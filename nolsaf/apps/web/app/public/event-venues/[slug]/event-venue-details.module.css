@@ -107,7 +107,7 @@
 
 .occasions {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.25rem), 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0.375rem;
   margin: 0;
   padding: 0;
@@ -123,6 +123,38 @@
   border: 1px solid #e0ebe8;
   border-radius: 0.25rem;
   background: rgb(255 255 255 / 72%);
+  overflow-wrap: anywhere;
+}
+
+.moreOccasions {
+  margin-top: 0.35rem;
+}
+
+.moreOccasions summary {
+  display: flex;
+  width: fit-content;
+  min-height: 2rem;
+  align-items: center;
+  gap: 0.35rem;
+  color: #07574f;
+  font-size: 0.8rem;
+  font-weight: 650;
+  list-style: none;
+  cursor: pointer;
+}
+
+.moreOccasions summary::-webkit-details-marker,
+.hideOccasions,
+.moreOccasions[open] .showOccasions {
+  display: none;
+}
+
+.moreOccasions[open] .hideOccasions {
+  display: inline;
+}
+
+.moreOccasions[open] summary svg {
+  transform: rotate(180deg);
 }
 
 .occasionIcon {

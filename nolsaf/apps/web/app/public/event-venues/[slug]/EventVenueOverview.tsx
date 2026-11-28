@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { BriefcaseBusiness, Cake, Camera, Check, Church, CircleAlert, Clock3, CookingPot, GraduationCap, Heart, HeartHandshake, Music2, PartyPopper, Presentation, Users, type LucideIcon } from "lucide-react";
+import { BriefcaseBusiness, Cake, Camera, Check, ChevronDown, Church, CircleAlert, Clock3, CookingPot, GraduationCap, Heart, HeartHandshake, Music2, PartyPopper, Presentation, Users, type LucideIcon } from "lucide-react";
 import { EVENT_TYPES, eventWindowMinutes } from "@/components/events/eventHireTypes";
 import { formatClockTime } from "@/lib/propertyUtils";
 import type { EventVenueFilters, PublicEventHire } from "@/lib/publicEventVenue";
@@ -17,6 +17,18 @@ const occasionIcons: Record<string, LucideIcon> = {
   CHURCH: Church,
   PHOTO_SHOOT: Camera,
 };
+
+function OccasionGrid({ occasions }: { occasions: typeof EVENT_TYPES }) {
+  return <ul className={styles.occasions}>
+    {occasions.map(({ key, label }) => {
+      const Icon = occasionIcons[key] ?? PartyPopper;
+      return <li key={key} className={styles.occasion}>
+        <span className={styles.occasionIcon}><Icon className="h-4 w-4" aria-hidden /></span>
+        <span className="min-w-0 text-sm font-medium leading-5 text-slate-800">{label}</span>
+      </li>;
+    })}
+  </ul>;
+}
 
 function EventHoursWindow({ start, end }: { start: string; end: string }) {
   const totalMinutes = eventWindowMinutes(start, end);
@@ -137,17 +149,15 @@ export default function EventVenueOverview({ offer, search, resultsHref }: {
                 <div className={styles.fact}>
                   <dt className="flex items-center gap-1.5 text-sm font-semibold text-[#07574f]"><PartyPopper className="h-4 w-4" aria-hidden /> Suitable for</dt>
                   <dd className="m-0 mt-2">
-                    <ul className={styles.occasions}>
-                      {occasions.map(({ key, label }) => {
-                        const Icon = occasionIcons[key] ?? PartyPopper;
-                        return (
-                          <li key={key} className={styles.occasion}>
-                            <span className={styles.occasionIcon}><Icon className="h-4 w-4" aria-hidden /></span>
-                            <span className="min-w-0 text-sm font-medium leading-5 text-slate-800">{label}</span>
-                          </li>
-                        );
-                      })}
-                    </ul>
+                    <OccasionGrid occasions={occasions.slice(0, 4)} />
+                    {occasions.length > 4 && <details className={styles.moreOccasions}>
+                      <summary>
+                        <span className={styles.showOccasions}>Show {occasions.length - 4} more</span>
+                        <span className={styles.hideOccasions}>Show fewer</span>
+                        <ChevronDown className="h-4 w-4" aria-hidden />
+                      </summary>
+                      <OccasionGrid occasions={occasions.slice(4)} />
+                    </details>}
                   </dd>
                 </div>
               )}
