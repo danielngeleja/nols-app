@@ -249,6 +249,22 @@
   font-size: 0.8rem;
 }
 
+.timeline .holdCountdown {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.3rem 0.55rem;
+  margin-top: 0.4rem;
+}
+
+.holdCountdown strong {
+  padding: 0.15rem 0.4rem;
+  border-radius: 0.25rem;
+  background: #e8f3ed;
+  color: #07574f;
+  font-variant-numeric: tabular-nums;
+}
+
 .ownerDecision {
   padding: 0.75rem 0.85rem;
   border: 1px solid #bcd8cd;

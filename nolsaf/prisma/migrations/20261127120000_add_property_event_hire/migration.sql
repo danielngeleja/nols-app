@@ -38,4 +38,4 @@ CREATE TABLE `property_event_hire` (
     PRIMARY KEY (`id`)
 ) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
-ALTER TABLE `property_event_hire` ADD CONSTRAINT `property_event_hire_propertyId_fkey` FOREIGN KEY (`propertyId`) REFERENCES `Property`(`id`) ON DELETE CASCADE ON UPDATE CASCADE;
+ALTER TABLE `property_event_hire` ADD CONSTRAINT `property_event_hire_propertyId_fkey` FOREIGN KEY (`propertyId`) REFERENCES `property`(`id`) ON DELETE CASCADE ON UPDATE CASCADE;

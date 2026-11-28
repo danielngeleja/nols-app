@@ -6,6 +6,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { CalendarClock, CheckCircle2, ChevronDown, CircleDashed, Loader2, PhoneCall, Search, ShieldCheck, UserPlus, XCircle } from "lucide-react";
 import apiClient from "@/lib/apiClient";
 import { ALLOWED, endLabel, EVENT_TYPES, SPACE_TYPES, tsh } from "../eventHireTypes";
+import { formatRequestCountdown, requestDeadline, useRequestClock } from "../eventRequestTiming";
 import {
   ACTIVE_REQUEST, NEED_LABEL, REQUEST_LABEL, errorText, refreshEventHire, relative, requestNeeds, span, usePulse, when,
   type RequestRow,
@@ -219,8 +220,15 @@ function RequestDialog({ reference, onClose }: { reference: string; onClose: () 
   useEffect(() => { void apiClient.get("/api/admin/event-requests/assignment/partners").then(r => setPartners(r.data.partners)).catch(() => setPartners([])); }, []);
 
   const d = detail;
-  const canAssign = Boolean(d && d.assisted && !d.partnerApprovedAt && ACTIVE_REQUEST.includes(d.status) && d.status !== "PAYMENT_PENDING");
-  const canVerify = Boolean(d && d.status === "OWNER_CONFIRMED" && d.confirmationVia === "PARTNER_CALL");
+  const deadline = d ? requestDeadline(d) : null;
+  const now = useRequestClock(deadline?.at ?? null);
+  const expiredWhileOpen = deadline !== null && now >= deadline.at;
+  const status = expiredWhileOpen ? "EXPIRED" : d?.status;
+  useEffect(() => {
+    if (expiredWhileOpen) { void load(); refreshEventHire(); }
+  }, [expiredWhileOpen, load]);
+  const canAssign = Boolean(d && deadline && !expiredWhileOpen && d.assisted && !d.partnerApprovedAt && status !== "PAYMENT_PENDING");
+  const canVerify = Boolean(d && status === "OWNER_CONFIRMED" && d.confirmationVia === "PARTNER_CALL");
 
   const decide = async (action: "ASSIGN" | "VERIFY_CALL") => {
     if (!d) return;
@@ -241,7 +249,7 @@ function RequestDialog({ reference, onClose }: { reference: string; onClose: () 
   const t = d?.terms;
   return (
     <RecordDialog open onClose={onClose} busy={busy} kicker="Date request" title={d?.propertyTitle || "Event request"}
-      status={d && <><Pill status={d.status}>{REQUEST_LABEL[d.status] || d.status}</Pill>{requestNeeds(d).filter(n => n === "escalated").map(n => <Pill key={n} kind="amber">{NEED_LABEL[n]}</Pill>)}</>}>
+      status={d && status && <><Pill status={status}>{REQUEST_LABEL[status] || status}</Pill>{status !== "EXPIRED" && requestNeeds(d).filter(n => n === "escalated").map(n => <Pill key={n} kind="amber">{NEED_LABEL[n]}</Pill>)}</>}>
       {!d ? (error ? <ErrorNote>{error}</ErrorNote> : <Loading />) : (
         <div className="space-y-4">
           {notice && <p role="status" className="m-0 flex items-center gap-2 rounded-md border border-solid border-emerald-200 bg-emerald-50 px-3 py-2 text-[13px] text-emerald-900"><ShieldCheck className="h-4 w-4 shrink-0" />{notice}</p>}
@@ -271,9 +279,13 @@ function RequestDialog({ reference, onClose }: { reference: string; onClose: () 
                 <div className="mt-0.5 border-0 border-t border-solid border-[#d9e5e0] pt-1.5"><dt>Owner receives</dt><dd>{tsh(d.quote.ownerReceives)}</dd></div>
               </dl>
             </section>
-            {d.expiresAt && <p className="m-0 flex flex-wrap gap-x-2 border-0 border-t border-solid border-[#d9e5e0] px-3.5 py-2 text-xs text-neutral-600 sm:col-span-2">
-              <strong className="font-semibold text-neutral-800">Request expires {relative(d.expiresAt)}</strong><span>{when(d.expiresAt)} EAT</span>
-            </p>}
+            {(status === "EXPIRED" || deadline) && <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-0 border-t border-solid border-[#d9e5e0] px-3.5 py-2 text-xs text-neutral-600 sm:col-span-2">
+              {status === "EXPIRED" ? <strong className="font-semibold text-neutral-800">The request has expired.</strong> : deadline && <>
+                <strong className="font-semibold text-neutral-800">{deadline.kind} ends</strong>
+                <time dateTime={new Date(deadline.at).toISOString()}>{when(new Date(deadline.at).toISOString())} EAT</time>
+                <span role="timer" className="rounded border border-solid border-[#c2dacf] bg-[#edf6f1] px-1.5 py-0.5 font-semibold tabular-nums text-[#07574f]">{formatRequestCountdown(deadline.at - now)} remaining</span>
+              </>}
+            </div>}
           </div>
 
           {canVerify && (
