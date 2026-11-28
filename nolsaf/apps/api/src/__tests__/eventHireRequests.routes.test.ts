@@ -3,7 +3,7 @@ import request from "supertest";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 const h = vi.hoisted(() => ({
   session: { user: null as any, partnerId: 30 as number | null },
-  db: { eventHireRequest: { findMany: vi.fn(), findFirst: vi.fn() }, eventHireBlock: { updateMany: vi.fn() }, property: { findFirst: vi.fn() }, propertyEventHire: { findMany: vi.fn() },eventHireBooking:{findFirst:vi.fn()} },
+  db: { eventHireRequest: { findMany: vi.fn(), findFirst: vi.fn() }, eventHireBlock: { updateMany: vi.fn() }, property: { findFirst: vi.fn() }, propertyEventHire: { findMany: vi.fn(), findFirst: vi.fn() },eventHireBooking:{findFirst:vi.fn()} },
   gate: { failure: null as string | null },
   create: vi.fn(), decide: vi.fn(),
 }));
@@ -43,10 +43,28 @@ beforeEach(() => {
   h.db.eventHireRequest.findMany.mockResolvedValue([]);
   h.db.eventHireRequest.findFirst.mockResolvedValue(null);
   h.db.propertyEventHire.findMany.mockResolvedValue([]);
+  h.db.propertyEventHire.findFirst.mockResolvedValue(null);
   h.db.eventHireBooking.findFirst.mockResolvedValue(null);
 });
 
 describe("approved event hire navigation", () => {
+  it("includes a requested approved venue outside the default chooser results", async () => {
+    const bookingKey = "a".repeat(24);
+    h.db.propertyEventHire.findFirst.mockResolvedValue({
+      status: "APPROVED", termsFingerprint: "approved", approvedFingerprint: "approved",
+      property: { id: 7, title: "Renamed hall", nrmsBookingKey: bookingKey,
+        photos: ["https://example.com/bedroom.jpg", "https://example.com/hall.jpg"],
+        photoAreas: { "https://example.com/bedroom.jpg": "BEDROOM", "https://example.com/hall.jpg": "EVENT_SPACE" },
+      },
+      terms: { spaceType: "HALL", fullDayPrice: 500000 },
+    });
+    const response = await request(app).get("/api/customer/event-requests/venues/approved").query({ venue: `original-hall-${bookingKey}` });
+    expect(response.status).toBe(200);
+    expect(response.body).toMatchObject({ selectedVenueId: 7, venues: [{ propertyId: 7, photo: "https://example.com/hall.jpg", terms: { fullDayPrice: 500000 } }] });
+    expect(h.db.propertyEventHire.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: {
+      status: "APPROVED", property: { status: "APPROVED", rentalMode: "NIGHTLY", ownerId: { not: 10 }, nrmsBookingKey: bookingKey },
+    } }));
+  });
   it("requires an owner session", async () => {
     h.session.user = null;
     expect((await request(app).get("/api/owner/event-hire/approved")).status).toBe(401);

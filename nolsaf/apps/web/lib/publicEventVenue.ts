@@ -37,7 +37,7 @@ export type PublicEventHire = {
   earliestStart: string | null;
   latestEnd: string | null;
   noiseCutoff: string | null;
-  packages: Array<{ key: "HALF_DAY" | "FULL_DAY" | "EVENING"; clientPrice: number; deposit: number | null }>;
+  packages: Array<{ key: EventHirePackageKey; clientPrice: number; deposit: number | null }>;
   fromPrice: number | null;
   cleaningFee: number | null;
   allowed: Record<string, boolean>;
@@ -46,6 +46,8 @@ export type PublicEventHire = {
   currency: "TZS";
   requestsOpen: boolean;
 };
+
+export type EventHirePackageKey = "HALF_DAY" | "FULL_DAY" | "EVENING";
 
 export type PublicEventVenue = {
   slug: string;
@@ -65,6 +67,12 @@ export type EventVenueMultiDayEstimate = {
 
 export function eventVenueCheckoutTotal(clientPrice: number, cleaning: number, deposit: number | null) {
   return deposit == null ? null : clientPrice + cleaning + deposit;
+}
+
+export function eventVenueRequestHref(slug: string, packageKey?: EventHirePackageKey) {
+  const params = new URLSearchParams({ tab: "requests", venue: slug });
+  if (packageKey) params.set("package", packageKey);
+  return `/account/event-requests?${params}`;
 }
 
 export function eventVenueDetailHref(slug: string, resultsHref?: string) {

@@ -8,6 +8,7 @@ const TABS = [
   { href: "/sales/agency/quotes", label: "Quotes" },
   { href: "/sales/agency/clients", label: "Clients" },
   { href: "/sales/agency/groups", label: "Group stays" },
+  ...(process.env.NEXT_PUBLIC_EVENT_HIRE_REQUESTS_ENABLED === "true" ? [{ href: "/sales/event-requests", label: "Hired events" }] : []),
 ];
 
 /** Underline tabs across the Agency Desk pages. */

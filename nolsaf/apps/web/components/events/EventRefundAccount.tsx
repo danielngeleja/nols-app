@@ -75,14 +75,14 @@ export default function EventRefundAccount() {
         challengeToken: preview.challengeToken
       });
       setPreview(null);
-      setSuccess("Destination verified and saved. No money was transferred; refund review and account security checks still apply.");
+      setSuccess("Refund destination verified and saved. Refunds are sent after review and security checks.");
     } catch (e: any) {
       setError(e?.response?.data?.error || "Could not save the verified destination. Verify it again if the confirmation expired.");
     } finally {
       setBusy(false);
     }
   };
-  return <details className={s.claimForm}><summary>Your verified refund destination</summary><p className={s.help}>Security-deposit and approved cancellation refunds use your verified NoLSAF payout destination. Destination changes remain subject to the existing security waiting period and finance release checks.</p>{loading ? <p className={s.help}>Loading your account…</p> : <SecurePayoutPreferenceCard value={value} onChange={patch => {
+  return <details className={s.claimForm}><summary>Where refunds are sent</summary><p className={s.help}>NoLSAF uses your verified account for refundable deposit balances and approved cancellation refunds. Changes to this account are subject to a security waiting period.</p>{loading ? <p className={s.help}>Loading your account…</p> : <SecurePayoutPreferenceCard purpose="refund" value={value} onChange={patch => {
       setValue(old => ({
         ...old,
         ...patch

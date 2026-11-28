@@ -1,10 +1,15 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import { CalendarClock, RefreshCw, ShieldCheck } from "lucide-react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { Dialog, DialogDescription, DialogPanel, DialogTitle } from "@headlessui/react";
+import Link from "next/link";
+import { CalendarClock, Check, ChevronDown, Clock3, Handshake, RefreshCw, ShieldCheck, UsersRound } from "lucide-react";
 import apiClient from "@/lib/apiClient";
 import DateTimeField from "@/components/ui/DateTimeField";
-import { EVENT_TYPES, SPACE_TYPES, tsh, type EventTerms } from "./eventHireTypes";
+import EventRequestForm from "./EventRequestForm";
+import EventVenueRecommendations, { ClientVenueRecommendations, type RecommendedVenue } from "./EventVenueRecommendations";
+import { ALLOWED, endLabel, EVENT_TYPES, tsh, type EventTerms } from "./eventHireTypes";
+import s from "./event-request-desk.module.css";
 
 type Audience = "customer" | "owner" | "sales" | "admin";
 type RequestRow = {
@@ -12,26 +17,130 @@ type RequestRow = {
   startsAt: string; endsAt: string; people: number; eventType: string;
   assisted: boolean; partnerAssigned: boolean; confirmationVia?: string;
   canPay?: boolean;
+  hasVenueRecommendations?: boolean;
   terms?: EventTerms;
   holdExpiresAt?: string; needsAssistance: boolean;
   quote: { total: number; deposit: number; cleaningFee: number; clientFee: number; ownerReceives: number };
 };
 const label: Record<string, string> = { WAITING_OWNER: "Awaiting owner", OWNER_CONFIRMED: "Partner check pending", READY_TO_PAY: "Availability confirmed", DECLINED: "Declined", CANCELLED: "Cancelled", EXPIRED: "Expired", BOOKED: "Booking confirmed", PAYMENT_PENDING: "Payment pending", PAYMENT_REVIEW: "Payment under review" };
 const when = (v: string) => new Date(v).toLocaleString("en-GB", { timeZone: "Africa/Dar_es_Salaam", day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
+const eventSchedule = new Intl.DateTimeFormat("en-GB", {
+  timeZone: "Africa/Dar_es_Salaam", day: "numeric", month: "short", year: "numeric",
+  hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+});
+const requestActivity: Record<string, { title: string; actor?: string }> = {
+  REQUESTED: { title: "Date request submitted", actor: "Client" },
+  CONFIRM: { title: "Availability confirmed", actor: "Venue owner" },
+  DECLINE: { title: "Requested time declined", actor: "Venue owner" },
+  CANCEL: { title: "Request cancelled", actor: "Client" },
+  ASSIGN: { title: "Sales partner assigned", actor: "NoLSAF team" },
+  ACCEPT: { title: "Sales partner took the request", actor: "Sales partner" },
+  VENUES_RECOMMENDED: { title: "Venue recommendations sent", actor: "Sales partner" },
+  RECORD_CALL: { title: "Owner call recorded", actor: "Sales partner" },
+  VERIFY_CALL: { title: "Owner callback verified", actor: "NoLSAF team" },
+  APPROVE: { title: "Availability check approved", actor: "Sales partner" },
+  OWNER_REMINDER: { title: "Reminder sent to venue owner", actor: "NoLSAF" },
+  ESCALATED: { title: "Request escalated for follow-up", actor: "NoLSAF" },
+  EXPIRED: { title: "Request expired" },
+  CHECKOUT_STARTED: { title: "Checkout opened", actor: "Client" },
+  BOOKING_CONFIRMED: { title: "Booking confirmed after payment", actor: "NoLSAF" },
+  LATE_PAYMENT_REVIEW: { title: "Payment sent for review" },
+  EXTRA_PAYMENT_REVIEW: { title: "Additional payment sent for review" },
+  PAYMENT_DECLINED: { title: "Payment declined" },
+  CHECKOUT_EXPIRED: { title: "Checkout expired" },
+};
 const field = "min-h-10 w-full rounded-lg border border-solid border-slate-300 bg-white px-3 py-2 text-sm text-slate-900";
 const button = "inline-flex min-h-9 items-center justify-center gap-2 rounded-lg border border-solid border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 disabled:opacity-50";
 const primary = `${button} !border-[#02665e] !bg-[#02665e] !text-white`;
 const errorText = (e: any) => e?.response?.status === 404 ? "Event requests are not available for this account yet." : e?.response?.data?.error || "Could not complete that action. Please try again.";
 
-export default function EventRequestDesk({ audience, propertyId, embedded = false, paymentsEnabled = false }: { audience: Audience; propertyId?: number; embedded?: boolean; paymentsEnabled?: boolean }) {
+const decisionCopy = {
+  CONFIRM: { title: "Confirm this time?", detail: "This tells NoLSAF the venue is available and places a temporary hold on the time.", button: "Confirm availability" },
+  DECLINE: { title: "Decline this time?", detail: "This closes the request and releases any hold on the time.", button: "Decline request" },
+  CANCEL: { title: "Cancel this request?", detail: "This closes your request and releases any hold on the time.", button: "Cancel request" },
+};
+type ReviewedDecision = keyof typeof decisionCopy;
+
+function requestNext(row: RequestRow, paymentsEnabled: boolean) {
+  if (row.status === "WAITING_OWNER") return row.needsAssistance ? "NoLSAF is following up on availability." : "The venue owner is checking availability.";
+  if (row.status === "OWNER_CONFIRMED") return "The owner confirmed. NoLSAF is completing the availability check.";
+  if (row.status === "READY_TO_PAY") return paymentsEnabled ? "Open the request to review the venue rules and pay." : "Availability is confirmed. Online checkout is awaiting activation.";
+  return "";
+}
+
+function customerPartnerStatus(row: RequestRow) {
+  if (row.partnerAssigned) return "Sales partner assigned";
+  return row.assisted ? "Sales partner assistance requested" : "";
+}
+
+function ownerDecisionPending(row: RequestRow) {
+  return row.status === "WAITING_OWNER" || (row.status === "OWNER_CONFIRMED" && row.confirmationVia === "PARTNER_CALL");
+}
+
+function RequestOverview({ row, paymentsEnabled, owner, ownerAction }: { row: RequestRow; paymentsEnabled: boolean; owner: boolean; ownerAction?: ReactNode }) {
+  const { terms, quote } = row;
+  const allowed = terms ? ALLOWED.filter(rule => terms.allowed[rule.key]) : [];
+  const next = requestNext(row, paymentsEnabled);
+  const partner = customerPartnerStatus(row);
+  return <div className={s.overview}>
+    <div className={s.journey}>
+      <ol className={s.timeline} aria-label="Request progress">
+        <li><span className={s.completeMarker}><Check size={13} aria-hidden /></span><strong>Request sent</strong></li>
+        <li aria-current="step"><span className={s.currentMarker}><Clock3 size={14} aria-hidden /></span>
+          <div>
+            {ownerAction || <><strong>{label[row.status] || row.status}</strong>{next && <p>{next}</p>}</>}
+            {partner && <p className={s.partner}><Handshake size={15} aria-hidden />{partner}</p>}
+            {row.holdExpiresAt && ["OWNER_CONFIRMED", "READY_TO_PAY"].includes(row.status) && <p>Held until {when(row.holdExpiresAt)} EAT</p>}
+          </div>
+        </li>
+      </ol>
+      {terms && <details className={s.rules}>
+        <summary><ShieldCheck size={17} aria-hidden />Venue rules<ChevronDown size={15} aria-hidden /></summary>
+        {terms.description && <p>{terms.description}</p>}
+        {(terms.earliestStart && terms.latestEnd || terms.noiseCutoff) && <dl>
+          {terms.earliestStart && terms.latestEnd && <div><dt>Event hours</dt><dd>{terms.earliestStart}–{endLabel(terms.earliestStart, terms.latestEnd)} EAT</dd></div>}
+          {terms.noiseCutoff && <div><dt>Noise cutoff</dt><dd>{terms.noiseCutoff} EAT</dd></div>}
+        </dl>}
+        {allowed.length ? <ul aria-label="Allowed activities">{allowed.map(rule => <li key={rule.key}>{rule.label}</li>)}</ul>
+          : <p>Only activities agreed in the approved venue rules are allowed.</p>}
+      </details>}
+    </div>
+    <div className={s.quote}>
+      <h3>Price breakdown</h3>
+      <dl>
+        <div><dt>Venue hire</dt><dd>{tsh(quote.total - quote.deposit - quote.cleaningFee)}</dd></div>
+        {quote.cleaningFee > 0 && <div><dt>Cleaning</dt><dd>{tsh(quote.cleaningFee)}</dd></div>}
+        {quote.deposit > 0 && <div><dt>Refundable deposit</dt><dd>{tsh(quote.deposit)}</dd></div>}
+        <div className={s.quoteTotal}><dt>Total at checkout</dt><dd>{tsh(quote.total)}</dd></div>
+        {owner && <div><dt>Owner receives</dt><dd>{tsh(quote.ownerReceives)}</dd></div>}
+      </dl>
+    </div>
+  </div>;
+}
+
+export default function EventRequestDesk({ audience, propertyId, embedded = false, paymentsEnabled = false, requestRef }: { audience: Audience; propertyId?: number; embedded?: boolean; paymentsEnabled?: boolean; requestRef?: string }) {
   const base = `/api/${audience}/event-requests`;
+  const isCustomer = audience === "customer";
+  const isOwner = audience === "owner";
+  const isSales = audience === "sales";
+  const styled = isCustomer || isOwner || isSales;
+  const trackedRef = styled && requestRef && /^er_[A-Za-z0-9_-]{32}$/.test(requestRef) ? requestRef : undefined;
   const [rows, setRows] = useState<RequestRow[]>([]);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState("");
   const [notice, setNotice] = useState("");
   const [selected, setSelected] = useState<RequestRow | null>(null);
-  const [detail, setDetail] = useState<{ ownerContact?: { name: string; phone?: string };clientContact?:{name?:string;fullName?:string;phone?:string;email?:string}; events: { action: string; createdAt: string; details?: { note?: string } }[] } | null>(null);
+  const [pendingDecision, setPendingDecision] = useState<{ action: ReviewedDecision; reference: string; reason: string; termsAccepted: boolean } | null>(null);
+  const [detail, setDetail] = useState<{
+    ownerContact?: { name: string; phone?: string }; clientContact?: { name?: string; fullName?: string; phone?: string; email?: string };
+    partnerAccepted?: boolean; recommendations?: RecommendedVenue[]; recommendationNote?: string;
+    events: { action: string; createdAt: string; details?: { note?: string } }[];
+  } | null>(null);
+  const selectedHeading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (styled && selected && !loading) selectedHeading.current?.focus();
+  }, [styled, loading, selected]);
   const [note, setNote] = useState("");
   const [attested, setAttested] = useState(false);
   const [quoteAccepted, setQuoteAccepted] = useState(false);
@@ -49,47 +158,185 @@ export default function EventRequestDesk({ audience, propertyId, embedded = fals
   useEffect(() => {
     const refresh = () => { void load(); };
     window.addEventListener("event-hire-refresh", refresh);
-    return () => window.removeEventListener("event-hire-refresh", refresh);
-  }, [load]);
+    if (isOwner) window.addEventListener("nols:owner-notification-arrived", refresh);
+    return () => {
+      window.removeEventListener("event-hire-refresh", refresh);
+      if (isOwner) window.removeEventListener("nols:owner-notification-arrived", refresh);
+    };
+  }, [isOwner, load]);
   useEffect(() => {
     if (audience !== "admin") return;
     void apiClient.get(`${base}/assignment/partners`).then(r => setPartners(r.data.partners)).catch(() => setPartners([]));
   }, [audience, base]);
-  const open = async (row: RequestRow) => {
-    setBusy(row.reference); setError(""); setNote(""); setAttested(false); setQuoteAccepted(false); setPartner("");
+  const open = useCallback(async (reference: string) => {
+    setBusy(reference); setError(""); setNote(""); setAttested(false); setQuoteAccepted(false); setPartner("");
     try {
-      const r = await apiClient.get(`${base}/${row.reference}`);
+      const r = await apiClient.get(`${base}/${encodeURIComponent(reference)}`);
       setSelected(r.data); setDetail(r.data);
     } catch (e) { setError(errorText(e)); }
     finally { setBusy(""); }
-  };
-  const decide = async (action: string) => {
+  }, [base]);
+  useEffect(() => {
+    if (trackedRef) void open(trackedRef);
+  }, [trackedRef, open]);
+  const decide = async (action: string, options?: { reason?: string; termsAccepted?: boolean }) => {
     if (!selected) return;
     setBusy(selected.reference); setError(""); setNotice("");
     try {
       await apiClient.post(`${base}/${selected.reference}/decide`, { version: selected.version, action,
         ...(["RECORD_CALL", "VERIFY_CALL"].includes(action) ? { note, attested } : {}),
         ...(action === "APPROVE" ? { attested } : {}),
-        ...(action === "ASSIGN" ? { partnerId: Number(partner) } : {}) });
-      setSelected(null); setDetail(null); setNotice("Request updated."); await load();
-    } catch (e) { setError(errorText(e)); await load(); }
+        ...(action === "ASSIGN" ? { partnerId: Number(partner) } : {}),
+        ...(action === "DECLINE" ? { reason: options?.reason } : {}),
+        ...(action === "CONFIRM" ? { termsAccepted: options?.termsAccepted } : {}) });
+      if (isSales) await open(selected.reference);
+      else { setSelected(null); setDetail(null); }
+      setNotice(action === "ACCEPT" ? "Request accepted." : isOwner && action === "CONFIRM" ? "Availability confirmed." : isOwner && action === "DECLINE" ? "Requested time declined." : "Request updated.");
+      await load();
+    } catch (e) {
+      await load();
+      setError(errorText(e));
+    }
     finally { setBusy(""); }
   };
   const active = selected && ["WAITING_OWNER", "OWNER_CONFIRMED", "READY_TO_PAY"].includes(selected.status);
+  const needsOwnerDecision = isOwner && selected && ownerDecisionPending(selected);
+  const reviewedAction = active && pendingDecision?.reference === selected.reference ? pendingDecision.action : undefined;
+  const confirmation = reviewedAction ? decisionCopy[reviewedAction] : undefined;
+  const reviewDecision = (action: ReviewedDecision) => {
+    if (selected && !busy) setPendingDecision({ action, reference: selected.reference, reason: "", termsAccepted: false });
+  };
+  const declineReason = pendingDecision?.reason.trim() ?? "";
+  const termsAccepted = pendingDecision?.termsAccepted ?? false;
+  const canSubmitDecision = !busy && (reviewedAction !== "DECLINE" || Boolean(declineReason)) && (reviewedAction !== "CONFIRM" || termsAccepted);
+  const ownerAction = needsOwnerDecision && <div className={s.ownerDecision}>
+    <h3>{selected.confirmationVia === "PARTNER_CALL" ? "Confirm the date discussed with your sales partner" : "Can you host this event?"}</h3>
+    <p className={s.decisionSlot}>{eventSchedule.formatRange(new Date(selected.startsAt), new Date(selected.endsAt))} EAT · {selected.people} {selected.people === 1 ? "guest" : "guests"}</p>
+    <p>Check your calendar and make sure guests can access the venue for the full time shown. Confirm to hold the slot temporarily, or decline if you can’t host.</p>
+    <div className={s.requestActions}>
+      <button type="button" className={primary} disabled={Boolean(busy)} onClick={() => reviewDecision("CONFIRM")}>Confirm this time</button>
+      <button type="button" className={button} disabled={Boolean(busy)} onClick={() => reviewDecision("DECLINE")}>Decline this time</button>
+    </div>
+    {error && <p role="alert" className={s.decisionError}>{error}</p>}
+  </div>;
+  const selectedInList = selected && rows.some(row => row.reference === selected.reference);
+  const close = () => { setSelected(null); setDetail(null); };
+  const activity = <ol className={s.activity}>{detail?.events.map((e, i) => {
+    const entry = requestActivity[e.action];
+    const humanAction = e.action.toLowerCase().replace(/_/g, " ");
+    const title = entry?.title || humanAction.charAt(0).toUpperCase() + humanAction.slice(1);
+    return <li key={`${e.createdAt}-${i}`}>
+      <div className={s.activityLine}>
+        <strong>{title}</strong>
+        <time dateTime={e.createdAt}>{when(e.createdAt)} EAT</time>
+      </div>
+      {entry?.actor && <p>{entry.actor}</p>}
+      {e.details?.note && <p className={s.activityNote}>{e.details.note}</p>}
+    </li>;
+  })}</ol>;
+  const selectedPanel = selected && <section aria-label="Selected event request" className={styled ? s.detail : "rounded-xl border border-solid border-teal-200 bg-[#f7fbfa] p-4"}>
+      <div className="flex justify-between gap-3">
+        <h2 ref={selectedHeading} tabIndex={-1} className="m-0 text-base font-semibold">
+          {styled && selectedInList ? "Request details" : `${selected.propertyTitle || "Event request"} · ${label[selected.status] || selected.status}`}
+        </h2>
+        {(!styled || !selectedInList) && <button className={button} onClick={close}>Close</button>}
+      </div>
+      {styled ? <>
+        {!selectedInList && <p className={s.reference}>{eventSchedule.formatRange(new Date(selected.startsAt), new Date(selected.endsAt))} EAT</p>}
+        <RequestOverview row={selected} paymentsEnabled={paymentsEnabled} owner={isOwner} ownerAction={ownerAction} />
+      </> : <>
+        <p className="text-sm">{when(selected.startsAt)} — {when(selected.endsAt)} · {selected.people} guests</p>
+        <p className="text-sm">Estimated total {tsh(selected.quote.total)} · refundable deposit {tsh(selected.quote.deposit)} · cleaning {tsh(selected.quote.cleaningFee)}.</p>
+      </>}
+      {!styled && selected.terms&&<details className="mb-3 rounded-lg border border-solid border-slate-200 bg-white p-3 text-sm"><summary className="cursor-pointer font-semibold">Approved venue rules</summary><p>{selected.terms.description}</p><p>Event hours: {selected.terms.earliestStart}–{selected.terms.latestEnd}. Noise cutoff: {selected.terms.noiseCutoff}.</p><p>Allowed: {Object.entries(selected.terms.allowed).filter(([,allowed])=>allowed).map(([key])=>key.replace(/([A-Z])/g," $1").toLowerCase()).join(", ")||"Only activities explicitly agreed in the approved venue rules"}.</p></details>}
+      {audience === "customer" && selected.canPay && paymentsEnabled && <div className="my-3 space-y-3 rounded-lg border border-solid border-teal-200 bg-white p-3"><p className="text-xs text-slate-600">Checkout holds the slot for up to 20 minutes. NoLSAF holds the security deposit separately. Owners have 48 hours after the event to report damage; clients have 48 hours to respond. No deduction is automatic. Cancellation and service concerns are reviewed by NoLSAF before any refund decision.</p><label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={quoteAccepted} onChange={e=>setQuoteAccepted(e.target.checked)} />I accept this quote, the approved venue rules and these deposit and review conditions.</label><button className={primary} disabled={!quoteAccepted||Boolean(busy)} onClick={async()=>{
+        setBusy(selected.reference);setError("");try{const r=await apiClient.post("/api/customer/event-hire/checkout",{requestRef:selected.reference,consent:true});const url=new URL(r.data.checkoutUrl);if(url.protocol!=="https:")throw new Error("Invalid payment URL");window.location.assign(url.toString());}catch(e){setError(errorText(e));}finally{setBusy("");}
+      }}>Pay {tsh(selected.quote.total)} and confirm</button></div>}
+      {detail?.ownerContact && <p className="text-sm">Owner contact: {detail.ownerContact.name} · {detail.ownerContact.phone || "Phone unavailable; contact NoLSAF support"}</p>}
+      {detail?.clientContact&&<p className="text-sm">Client contact: {detail.clientContact.fullName||detail.clientContact.name||"NoLSAF client"} · {detail.clientContact.phone||detail.clientContact.email||"Contact NoLSAF support"}</p>}
+      {!needsOwnerDecision && selected.confirmationVia === "PARTNER_CALL" && <p className="text-sm text-amber-900">A partner recorded a phone confirmation. It needs owner acknowledgement or an independent NoLSAF callback.</p>}
+      {active && (isSales || !styled) && <div className="mt-4 space-y-3 rounded-md border border-solid border-[#d5e4de] px-3 py-3">
+        {isSales && <h3 className="m-0 text-sm font-semibold text-[#12322b]">Availability check</h3>}
+        {isSales && !detail?.partnerAccepted && selected.status !== "READY_TO_PAY" && <button type="button" className={primary} disabled={Boolean(busy)} onClick={() => void decide("ACCEPT")}>Accept assigned request</button>}
+        {isSales && detail?.partnerAccepted && <p className="m-0 text-xs font-semibold text-teal-800">You accepted this request.</p>}
+        {audience === "sales" && <><label className="block text-sm">Call record<textarea className={`${field} mt-1`} value={note} maxLength={500} onChange={e => setNote(e.target.value)} placeholder="Who confirmed the date and time, and when you spoke" /></label>
+          <label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={attested} onChange={e => setAttested(e.target.checked)} />I contacted the owner and checked the exact event time and capacity.</label></>}
+        {audience === "admin" && selected.assisted && <label className="block text-sm">Assign sales partner<select className={`${field} mt-1`} value={partner} onChange={e => setPartner(e.target.value)}><option value="">Choose an eligible partner</option>{partners.map(p => <option key={p.id} value={p.id}>{p.name || p.agentCode} · {p.agentCode}</option>)}</select></label>}
+        {audience === "admin" && selected.confirmationVia === "PARTNER_CALL" && <><label className="block text-sm">Independent callback record<textarea className={`${field} mt-1`} value={note} maxLength={500} onChange={e => setNote(e.target.value)} placeholder="Who you spoke with, when, and the exact event time confirmed" /></label><label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={attested} onChange={e => setAttested(e.target.checked)} />I independently contacted the owner and verified this confirmation.</label></>}
+        <div className="flex flex-wrap gap-2">
+          {audience === "sales" && selected.status === "WAITING_OWNER" && <button className={primary} disabled={Boolean(busy) || !attested || note.trim().length < 12} onClick={() => void decide("RECORD_CALL")}>Record owner call</button>}
+          {audience === "sales" && selected.status === "OWNER_CONFIRMED" && ["APP", "DESK_CALL"].includes(selected.confirmationVia || "") && <button className={primary} disabled={Boolean(busy) || !attested} onClick={() => void decide("APPROVE")}>Approve availability</button>}
+          {audience === "admin" && selected.assisted && <button className={primary} disabled={Boolean(busy) || !partner} onClick={() => void decide("ASSIGN")}>Assign partner</button>}
+          {audience === "admin" && selected.confirmationVia === "PARTNER_CALL" && <button className={primary} disabled={Boolean(busy) || !attested || note.trim().length < 12} onClick={() => void decide("VERIFY_CALL")}>Verify owner callback</button>}
+        </div>
+      </div>}
+      {isSales && new Date(selected.startsAt).getTime() > Date.now() && ["WAITING_OWNER", "OWNER_CONFIRMED", "READY_TO_PAY", "DECLINED", "EXPIRED"].includes(selected.status) &&
+        <EventVenueRecommendations key={selected.reference} reference={selected.reference}
+          schedule={`${eventSchedule.formatRange(new Date(selected.startsAt), new Date(selected.endsAt))} EAT`}
+          event={EVENT_TYPES.find(event => event.key === selected.eventType)?.label} guests={`${selected.people} guests`}
+          onSent={() => void open(selected.reference)} />}
+      {(isCustomer || isSales) && detail?.recommendations && detail.recommendations.length > 0 &&
+        <ClientVenueRecommendations venues={detail.recommendations} note={detail.recommendationNote} forPartner={isSales} />}
+      {styled && <footer className={s.detailFooter}>
+        <p className={s.reference}>Request reference <code>{selected.reference}</code></p>
+        {active && isCustomer && <button type="button" className={s.cancel} disabled={Boolean(busy)} onClick={() => reviewDecision("CANCEL")}>Cancel request</button>}
+        {active && isOwner && !needsOwnerDecision && <button type="button" className={button} disabled={Boolean(busy)} onClick={() => reviewDecision("DECLINE")}>Decline request</button>}
+      </footer>}
+      {Boolean(detail?.events.length) && (styled ? <details className={s.history}>
+        <summary>Request activity <ChevronDown size={16} aria-hidden /></summary>{activity}
+      </details> : activity)}
+    </section>;
   return <div className="space-y-4 text-slate-900">
     {!embedded && <header className="flex flex-wrap items-center justify-between gap-3">
       <div><h1 className="m-0 flex items-center gap-2 text-xl font-bold"><CalendarClock className="h-5 w-5 text-[#02665e]" />Event requests</h1>
         <p className="m-0 mt-1 text-sm text-slate-600">Track venue requests and confirmed time slots. All times are East Africa Time.</p></div>
       <button className={button} disabled={loading || Boolean(busy)} onClick={() => void load()}><RefreshCw className="h-4 w-4" />Refresh</button>
     </header>}
-    <p className="m-0 flex gap-2 rounded-lg border border-solid border-teal-200 bg-teal-50 px-3 py-3 text-sm text-teal-900"><ShieldCheck className="h-4 w-4 shrink-0" />{paymentsEnabled ? "Availability must be confirmed before checkout. A booking is confirmed only after NoLSAF verifies the payment." : "Availability must be confirmed first. Online event checkout is awaiting activation."}</p>
-    {error && <p role="alert" className="rounded-lg bg-rose-50 p-3 text-sm text-rose-800">{error}</p>}
+    {!styled && <p className="m-0 flex gap-2 rounded-lg border border-solid border-teal-200 bg-teal-50 px-3 py-3 text-sm text-teal-900"><ShieldCheck className="h-4 w-4 shrink-0" />{paymentsEnabled ? "Availability must be confirmed before checkout. A booking is confirmed only after NoLSAF verifies the payment." : "Availability must be confirmed first. Online event checkout is awaiting activation."}</p>}
+    {error && !needsOwnerDecision && <p role="alert" className="rounded-lg bg-rose-50 p-3 text-sm text-rose-800">{error}</p>}
     {notice && <p role="status" className="text-sm text-teal-800">{notice}</p>}
-    {audience === "customer" && !loading && !error && <EventRequestForm onCreated={load} />}
-    {audience === "owner" && propertyId && <EventAvailability propertyId={propertyId} />}
+    {isCustomer && <div className={s.toolbar}>
+      <div><h2>Venue requests</h2><p>Availability is confirmed before payment.</p></div>
+      {!trackedRef && !loading && !error && <div className={s.newRequest}><EventRequestForm onCreated={load} /></div>}
+    </div>}
+    {isOwner && <div className={s.toolbar}><div><h2>Date requests</h2><p>Confirm availability or decline the requested time.</p></div></div>}
+    {isSales && <div className={s.toolbar}>
+      <div><h2>Assigned event requests</h2><p>Review the brief, check availability, or recommend another venue.</p></div>
+      <Link className={s.detailsButton} href="/public/properties?rental=events">Browse approved venues</Link>
+    </div>}
+    {isOwner && propertyId && <EventAvailability propertyId={propertyId} />}
     {loading ? <p role="status">Loading requests…</p> : <div className="space-y-3">
       {!rows.length && !error && <p className="rounded-lg border border-solid border-slate-200 bg-white p-5 text-sm text-slate-600">No event requests yet.</p>}
-      {rows.map(row => <article key={row.reference} className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-solid border-slate-200 bg-white p-4">
+      {rows.map(row => {
+        if (styled) {
+          const expanded = selected?.reference === row.reference;
+          const occasion = EVENT_TYPES.find(event => event.key === row.eventType)?.label;
+          return <article key={row.reference} className={s.request} data-expanded={expanded || undefined}>
+            <div className={s.requestBody}>
+              <div className={s.requestIdentity}>
+                <span className={s.requestIcon}><CalendarClock size={19} aria-hidden /></span>
+                <div>
+                  <h3>{row.propertyTitle || "Event venue"}</h3>
+                  <p>{eventSchedule.formatRange(new Date(row.startsAt), new Date(row.endsAt))} EAT</p>
+                  <p className={s.guests}><UsersRound size={15} aria-hidden />{occasion && <><strong>{occasion}</strong><span aria-hidden="true">·</span></>}{row.people} {row.people === 1 ? "guest" : "guests"}</p>
+                  {!expanded && <p className={s.status}><Clock3 size={14} aria-hidden />{label[row.status] || row.status}</p>}
+                  {!expanded && isCustomer && row.hasVenueRecommendations && <p className={s.partner}><Handshake size={14} aria-hidden />Venue recommendations available</p>}
+                </div>
+              </div>
+              <div className={s.requestActions}>
+              {!expanded && <div className={s.requestPrice}>
+                <span>{isOwner ? "Owner receives" : "Total at checkout"}</span><strong>{tsh(isOwner ? row.quote.ownerReceives : row.quote.total)}</strong>
+              </div>}
+              <button type="button" className={s.detailsButton} disabled={Boolean(busy)} aria-expanded={expanded}
+                onClick={expanded ? close : () => void open(row.reference)}>
+                {busy === row.reference ? expanded ? "Working…" : "Opening…" : expanded ? "Hide details" : isOwner && ownerDecisionPending(row) ? "Review request" : "View details"} <ChevronDown size={16} aria-hidden />
+              </button>
+              </div>
+            </div>
+            {expanded && selectedPanel}
+          </article>;
+        }
+        return <article key={row.reference} className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-solid border-slate-200 bg-white p-4">
         <div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><h2 className="m-0 text-base font-semibold">{row.propertyTitle || "Event venue"}</h2><span className="rounded-full bg-teal-50 px-2 py-1 text-xs font-semibold text-teal-800">{label[row.status] || row.status}</span></div>
           <p className="m-0 mt-1 text-sm text-slate-700">{when(row.startsAt)} — {when(row.endsAt)}</p>
           <p className="m-0 mt-1 text-xs text-slate-500">{row.people} guests · {row.assisted ? row.partnerAssigned ? "Sales partner assigned" : "Sales assistance requested" : "Direct request"}</p>
@@ -97,89 +344,56 @@ export default function EventRequestDesk({ audience, propertyId, embedded = fals
           {row.holdExpiresAt && ["OWNER_CONFIRMED", "READY_TO_PAY"].includes(row.status) && <p className="m-0 mt-1 text-xs text-teal-800">Held until {when(row.holdExpiresAt)}</p>}
         </div>
         <div className="flex items-center gap-4"><div className="text-right"><strong className="text-sm">{tsh(row.quote.total)}</strong><p className="m-0 mt-1 text-xs text-slate-500">Includes {tsh(row.quote.deposit)} refundable deposit</p></div>
-          <button className={button} disabled={Boolean(busy)} onClick={() => void open(row)}>Details</button></div>
-      </article>)}
+          <button className={button} disabled={Boolean(busy)} onClick={() => void open(row.reference)}>Details</button></div>
+      </article>;
+      })}
       {rows.length === 100 && <p className="text-xs text-slate-500">Showing the 100 most recent requests.</p>}
     </div>}
-    {selected && <section aria-label="Selected event request" className="rounded-xl border border-solid border-teal-200 bg-[#f7fbfa] p-4">
-      <div className="flex justify-between gap-3"><h2 className="m-0 text-base font-semibold">{selected.propertyTitle || "Event request"} · {label[selected.status]}</h2><button className={button} onClick={() => { setSelected(null); setDetail(null); }}>Close</button></div>
-      <p className="text-sm">{when(selected.startsAt)} — {when(selected.endsAt)} · {selected.people} guests</p>
-      <p className="text-sm">Estimated total {tsh(selected.quote.total)} · refundable deposit {tsh(selected.quote.deposit)} · cleaning {tsh(selected.quote.cleaningFee)}.</p>
-      {selected.terms&&<details className="mb-3 rounded-lg border border-solid border-slate-200 bg-white p-3 text-sm"><summary className="cursor-pointer font-semibold">Approved venue rules</summary><p>{selected.terms.description}</p><p>Event hours: {selected.terms.earliestStart}–{selected.terms.latestEnd}. Noise cutoff: {selected.terms.noiseCutoff}.</p><p>Allowed: {Object.entries(selected.terms.allowed).filter(([,allowed])=>allowed).map(([key])=>key.replace(/([A-Z])/g," $1").toLowerCase()).join(", ")||"Only activities explicitly agreed in the approved venue rules"}.</p></details>}
-      {audience === "customer" && selected.canPay && paymentsEnabled && <div className="my-3 space-y-3 rounded-lg border border-solid border-teal-200 bg-white p-3"><p className="text-xs text-slate-600">Checkout holds the slot for up to 20 minutes. NoLSAF holds the security deposit separately. Owners have 48 hours after the event to report damage; clients have 48 hours to respond. No deduction is automatic. Cancellation and service concerns are reviewed by NoLSAF before any refund decision.</p><label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={quoteAccepted} onChange={e=>setQuoteAccepted(e.target.checked)} />I accept this quote, the approved venue rules and these deposit and review conditions.</label><button className={primary} disabled={!quoteAccepted||Boolean(busy)} onClick={async()=>{
-        setBusy(selected.reference);setError("");try{const r=await apiClient.post("/api/customer/event-hire/checkout",{requestRef:selected.reference,consent:true});const url=new URL(r.data.checkoutUrl);if(url.protocol!=="https:")throw new Error("Invalid payment URL");window.location.assign(url.toString());}catch(e){setError(errorText(e));}finally{setBusy("");}
-      }}>Pay {tsh(selected.quote.total)} and confirm</button></div>}
-      {detail?.ownerContact && <p className="text-sm">Owner contact: {detail.ownerContact.name} · {detail.ownerContact.phone || "Phone unavailable; contact NoLSAF support"}</p>}
-      {detail?.clientContact&&<p className="text-sm">Client contact: {detail.clientContact.fullName||detail.clientContact.name||"NoLSAF client"} · {detail.clientContact.phone||detail.clientContact.email||"Contact NoLSAF support"}</p>}
-      {selected.confirmationVia === "PARTNER_CALL" && <p className="text-sm text-amber-900">A partner recorded a phone confirmation. It needs owner acknowledgement or an independent NoLSAF callback.</p>}
-      {active && <div className="space-y-3">
-        {audience === "owner" && <p className="text-sm text-slate-600">Confirm only after checking your external bookings and access to this space.</p>}
-        {audience === "sales" && <><label className="block text-sm">Call record<textarea className={`${field} mt-1`} value={note} maxLength={500} onChange={e => setNote(e.target.value)} placeholder="Who confirmed the date and time, and when you spoke" /></label>
-          <label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={attested} onChange={e => setAttested(e.target.checked)} />I contacted the owner and checked the exact event time and capacity.</label></>}
-        {audience === "admin" && selected.assisted && <label className="block text-sm">Assign sales partner<select className={`${field} mt-1`} value={partner} onChange={e => setPartner(e.target.value)}><option value="">Choose an eligible partner</option>{partners.map(p => <option key={p.id} value={p.id}>{p.name || p.agentCode} · {p.agentCode}</option>)}</select></label>}
-        {audience === "admin" && selected.confirmationVia === "PARTNER_CALL" && <><label className="block text-sm">Independent callback record<textarea className={`${field} mt-1`} value={note} maxLength={500} onChange={e => setNote(e.target.value)} placeholder="Who you spoke with, when, and the exact event time confirmed" /></label><label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={attested} onChange={e => setAttested(e.target.checked)} />I independently contacted the owner and verified this confirmation.</label></>}
-        <div className="flex flex-wrap gap-2">
-          {audience === "customer" && <button className={button} disabled={Boolean(busy)} onClick={() => void decide("CANCEL")}>Cancel request</button>}
-          {audience === "owner" && <><button className={button} disabled={Boolean(busy)} onClick={() => void decide("DECLINE")}>Decline</button>
-            {(selected.status === "WAITING_OWNER" || selected.confirmationVia === "PARTNER_CALL") && <button className={primary} disabled={Boolean(busy)} onClick={() => void decide("CONFIRM")}>Confirm availability</button>}</>}
-          {audience === "sales" && selected.status === "WAITING_OWNER" && <button className={primary} disabled={Boolean(busy) || !attested || note.trim().length < 12} onClick={() => void decide("RECORD_CALL")}>Record owner call</button>}
-          {audience === "sales" && selected.status === "OWNER_CONFIRMED" && ["APP", "DESK_CALL"].includes(selected.confirmationVia || "") && <button className={primary} disabled={Boolean(busy) || !attested} onClick={() => void decide("APPROVE")}>Approve availability</button>}
-          {audience === "admin" && selected.assisted && <button className={primary} disabled={Boolean(busy) || !partner} onClick={() => void decide("ASSIGN")}>Assign partner</button>}
-          {audience === "admin" && selected.confirmationVia === "PARTNER_CALL" && <button className={primary} disabled={Boolean(busy) || !attested || note.trim().length < 12} onClick={() => void decide("VERIFY_CALL")}>Verify owner callback</button>}
-        </div>
-      </div>}
-      <ol className="mt-4 space-y-1 pl-5 text-xs text-slate-600">{detail?.events.map((e, i) => <li key={`${e.createdAt}-${i}`}>{e.action.toLowerCase().replace(/_/g, " ")} · {when(e.createdAt)}{e.details?.note ? ` · ${e.details.note}` : ""}</li>)}</ol>
-    </section>}
-  </div>;
-}
-
-function EventRequestForm({ onCreated }: { onCreated: () => Promise<void> }) {
-  const [venues, setVenues] = useState<{ propertyId: number; title: string; slug?: string; terms: EventTerms }[]>([]);
-  const [formOpen, setFormOpen] = useState(false);
-  const [venueId, setVenueId] = useState("");
-  const [type, setType] = useState("");
-  const [startsAt, setStartsAt] = useState("");
-  const [endsAt, setEndsAt] = useState("");
-  const [people, setPeople] = useState(1);
-  const [seating, setSeating] = useState("SEATED");
-  const [pack, setPack] = useState("HALF_DAY");
-  const [assisted, setAssisted] = useState(true);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const venue = venues.find(v => v.propertyId === Number(venueId));
-  useEffect(() => { void apiClient.get("/api/customer/event-requests/venues/approved").then(r => {
-    const list = r.data.venues as typeof venues;
-    setVenues(list);
-    // Arriving from a property page's "Request a date" (?venue=<public slug>): preselect it and open the form.
-    const wanted = new URLSearchParams(window.location.search).get("venue");
-    const match = wanted ? list.find(v => v.slug === wanted) : undefined;
-    if (match) { setVenueId(String(match.propertyId)); setFormOpen(true); }
-  }).catch(e => setError(errorText(e))); }, []);
-  return <details open={formOpen} onToggle={e => setFormOpen((e.currentTarget as HTMLDetailsElement).open)} className="rounded-xl border border-solid border-slate-200 bg-white p-4"><summary className="cursor-pointer text-sm font-semibold text-[#02665e]">Request an event venue</summary>
-    <form className="mt-4 space-y-3" onSubmit={async e => {
-      e.preventDefault();
-      if (!startsAt || !endsAt) { setError("Choose both the start and end date and time."); return; }
-      setBusy(true); setError("");
-      try {
-        await apiClient.post("/api/customer/event-requests", { propertyId: Number(venueId), startsAt: `${startsAt}:00+03:00`, endsAt: `${endsAt}:00+03:00`, eventType: type, people, seating, package: pack, assisted });
-        await onCreated(); setStartsAt(""); setEndsAt("");
-      } catch (cause) { setError(errorText(cause)); } finally { setBusy(false); }
-    }}>
-      <div className="grid gap-3 sm:grid-cols-2">
-        <label className="text-sm">Venue<select className={`${field} mt-1`} required value={venueId} onChange={e => { setVenueId(e.target.value); setType(""); }}><option value="">Choose a venue</option>{venues.map(v => <option key={v.propertyId} value={v.propertyId}>{v.title}</option>)}</select></label>
-        <label className="text-sm">Event<select className={`${field} mt-1`} required value={type} onChange={e => setType(e.target.value)}><option value="">Choose an event</option>{venue?.terms.eventTypes.map(t => <option key={t} value={t}>{EVENT_TYPES.find(item => item.key === t)?.label || t}</option>)}</select></label>
-        <div className="text-sm">Starts (EAT)<div className="mt-1"><DateTimeField label="Starts (EAT)" value={startsAt} onChangeAction={setStartsAt} /></div></div>
-        <div className="text-sm">Ends (EAT)<div className="mt-1"><DateTimeField label="Ends (EAT)" value={endsAt} onChangeAction={setEndsAt} /></div></div>
-        <label className="text-sm">Guests<input className={`${field} mt-1`} type="number" min={1} max={3000} required value={people} onChange={e => setPeople(Number(e.target.value))} /></label>
-        <label className="text-sm">Arrangement<select className={`${field} mt-1`} value={seating} onChange={e => setSeating(e.target.value)}><option value="SEATED">Seated</option><option value="STANDING">Standing</option></select></label>
-        <label className="text-sm">Hire package<select className={`${field} mt-1`} value={pack} onChange={e => setPack(e.target.value)}><option value="HALF_DAY">Half day (up to 5 hours)</option><option value="FULL_DAY">Full day</option><option value="EVENING">Evening (from 17:00)</option></select></label>
+    {(!styled || !selectedInList) && selectedPanel}
+    {selected && reviewedAction && confirmation && <Dialog open onClose={() => setPendingDecision(null)} className={s.confirmation}>
+      <div className={s.confirmationBackdrop} aria-hidden="true" />
+      <div className={s.confirmationPosition}>
+        <DialogPanel className={s.confirmationPanel}>
+          <DialogTitle as="h2">{confirmation.title}</DialogTitle>
+          <div className={s.confirmationSlot}>
+            <CalendarClock size={17} aria-hidden />
+            <div>
+              <strong>{selected.propertyTitle || "Event venue"}</strong>
+              <span>{eventSchedule.formatRange(new Date(selected.startsAt), new Date(selected.endsAt))} EAT</span>
+            </div>
+          </div>
+          <DialogDescription>{confirmation.detail}</DialogDescription>
+          {reviewedAction === "CONFIRM" && <div className={s.confirmationTerms}>
+            <input type="checkbox" id="event-request-accept-terms" required checked={termsAccepted} onChange={event => {
+              const accepted = event.target.checked;
+              setPendingDecision(current => current ? { ...current, termsAccepted: accepted } : current);
+            }} />
+            <div>
+              <label htmlFor="event-request-accept-terms">I agree to NoLSAF’s Terms and Conditions.</label>
+              <a href="/owner/terms" target="_blank" rel="noopener noreferrer">Read the terms <span className="sr-only">(opens in a new tab)</span></a>
+            </div>
+          </div>}
+          {reviewedAction === "DECLINE" && <label className={s.confirmationReason}>
+            Reason for declining
+            <textarea className={s.confirmationInput} rows={3} maxLength={500} required value={pendingDecision?.reason ?? ""}
+              placeholder="Why is this time unavailable?"
+              onChange={event => {
+                const reason = event.target.value;
+                setPendingDecision(current => current ? { ...current, reason } : current);
+              }} />
+          </label>}
+          <div className={s.confirmationActions}>
+            <button type="button" className={button} data-autofocus onClick={() => setPendingDecision(null)}>Keep reviewing</button>
+            <button type="button" className={reviewedAction === "CONFIRM" ? s.confirmationPrimary : s.confirmationDestructive} disabled={!canSubmitDecision} onClick={() => {
+              if (!canSubmitDecision) return;
+              setPendingDecision(null);
+              void decide(reviewedAction, { reason: declineReason, termsAccepted });
+            }}>{confirmation.button}</button>
+          </div>
+        </DialogPanel>
       </div>
-      {venue && <p className="text-xs text-slate-600">{SPACE_TYPES.find(s => s.key === venue.terms.spaceType)?.label} · Event hours {venue.terms.earliestStart}–{venue.terms.latestEnd} · Up to {venue.terms.capacitySeated} seated / {venue.terms.capacityStanding} standing. Final price is calculated from the approved package.</p>}
-      <label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={assisted} onChange={e => setAssisted(e.target.checked)} />Use a NoLSAF sales partner to help confirm availability (recommended).</label>
-      {error && <p role="alert" className="text-sm text-rose-800">{error}</p>}
-      <button className={primary} disabled={busy || !venueId}>{busy ? "Sending…" : "Request venue"}</button>
-    </form>
-  </details>;
+    </Dialog>}
+  </div>;
 }
 
 export function EventAvailability({ propertyId }: { propertyId: number }) {

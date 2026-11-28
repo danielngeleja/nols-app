@@ -1,4 +1,24 @@
 import { prisma } from "@nolsaf/prisma";
+import type { Prisma } from "@prisma/client";
+
+export function ownerNotificationScope(ownerId: number): Prisma.NotificationWhereInput {
+  return {
+    OR: [
+      { ownerId },
+      // Older event alerts were written with only the recipient's user ID.
+      { ownerId: null, userId: ownerId, OR: [
+        { AND: [
+          { meta: { path: "$.notificationKind", equals: "event_hire_request" } },
+          { meta: { path: "$.href", equals: "/owner/event-requests" } },
+        ] },
+        { AND: [
+          { meta: { path: "$.notificationKind", equals: "event_hire_booking" } },
+          { meta: { path: "$.href", equals: "/owner/properties/events?tab=bookings" } },
+        ] },
+      ] },
+    ],
+  };
+}
 
 export type NotificationDto = {
   id: number | string;
@@ -31,7 +51,7 @@ export async function fetchNotifications(opts: { tab?: 'unread' | 'viewed', page
     if (userId) {
       where.userId = Number(userId);
     } else if (ownerId) {
-      where.ownerId = Number(ownerId);
+      Object.assign(where, ownerNotificationScope(Number(ownerId)));
     }
 
     if (types && types.length > 0) {
@@ -46,7 +66,7 @@ export async function fetchNotifications(opts: { tab?: 'unread' | 'viewed', page
     });
     const total = await prisma.notification.count({ where });
     
-    const unreadWhere: any = { unread: true, ...(userId ? { userId: Number(userId) } : ownerId ? { ownerId: Number(ownerId) } : {}) };
+    const unreadWhere: any = { unread: true, ...(userId ? { userId: Number(userId) } : ownerId ? ownerNotificationScope(Number(ownerId)) : {}) };
     if (types && types.length > 0) {
       unreadWhere.type = { in: types };
     }
@@ -76,7 +96,7 @@ export async function markNotificationRead(id: number | string, ownerId?: number
     if (userId) {
       where.userId = Number(userId);
     } else if (ownerId) {
-      where.ownerId = Number(ownerId);
+      Object.assign(where, ownerNotificationScope(Number(ownerId)));
     }
 
     const types = Array.isArray(opts?.types) ? opts?.types.filter((t) => typeof t === 'string' && t.trim()) : undefined;
@@ -102,7 +122,7 @@ export async function deleteReadNotification(id: number | string, ownerId?: numb
     if (userId) {
       where.userId = Number(userId);
     } else if (ownerId) {
-      where.ownerId = Number(ownerId);
+      Object.assign(where, ownerNotificationScope(Number(ownerId)));
     }
 
     const types = Array.isArray(opts?.types) ? opts?.types.filter((t) => typeof t === 'string' && t.trim()) : undefined;
@@ -125,7 +145,7 @@ export async function deleteReadNotifications(opts: { ownerId?: number; userId?:
     if (opts.userId) {
       where.userId = Number(opts.userId);
     } else if (opts.ownerId) {
-      where.ownerId = Number(opts.ownerId);
+      Object.assign(where, ownerNotificationScope(Number(opts.ownerId)));
     }
 
     const types = Array.isArray(opts.types) ? opts.types.filter((t) => typeof t === 'string' && t.trim()) : undefined;

@@ -2,7 +2,7 @@
 
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Dialog, DialogBackdrop, DialogPanel, DialogTitle, Menu, MenuButton, MenuItem, MenuItems } from "@headlessui/react";
-import { Check, ChevronsUpDown, PartyPopper, ShieldCheck, SlidersHorizontal, X } from "lucide-react";
+import { Check, ChevronsUpDown, PartyPopper, SlidersHorizontal, X } from "lucide-react";
 import PublicApprovedPropertyCard from "@/components/PublicApprovedPropertyCard";
 import { EVENT_TYPES, SPACE_TYPES } from "@/components/events/eventHireTypes";
 import { parseEventGuestCount, type EventVenueFilters, type EventVenueSort } from "@/lib/publicEventVenue";
@@ -248,10 +248,6 @@ export default function EventVenuesBrowse({ query, resultsHref, data, filters, s
         )}
       </div>
 
-      <p className="m-0 mt-5 flex items-start gap-2 text-sm text-slate-600">
-        <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-[#02665e]" aria-hidden />
-        Prices include the NoLSAF service fee. Pay after the owner confirms your date.
-      </p>
     </section>
   );
 }

@@ -7,9 +7,11 @@ import { asyncHandler } from "../middleware/errorHandler.js";
 import { rateLimitWithRedis } from "../lib/redisRateLimitStore.js";
 import { agencyGateFailure, loadAgencyGateInput } from "../lib/salesAgency.js";
 import { EventHireError, sanitizeEventTerms } from "../lib/eventHire.js";
-import { isPubliclyHireable } from "../lib/eventHirePublic.js";
+import { publicEventHireView } from "../lib/eventHirePublic.js";
 import { buildPropertySlug } from "../lib/publicPropertyDto.js";
+import { extractPublicKeyFromSlug } from "../lib/publicPropertyKey.js";
 import { createEventRequest, decideEventRequest, createEventBlock, eventActorScope, eventRequestView, validEventReference, type EventActor } from "../lib/eventHireRequests.js";
+import { eventVenueSearch, eventVenueShortlist, searchEventAlternatives, sendEventAlternatives } from "../lib/eventHireRecommendations.js";
 
 const db = prisma as any;
 const missing = { error: "Not found" };
@@ -60,15 +62,23 @@ function actorRouter(kind: EventActor["kind"]) {
     const propertyId = req.query.propertyId === undefined ? undefined : Number(req.query.propertyId);
     if (propertyId !== undefined && (!Number.isSafeInteger(propertyId) || propertyId <= 0)) return res.status(400).json({ error: "Invalid property" });
     const rows = await db.eventHireRequest.findMany({ where: { ...eventActorScope(req.eventActor), ...(propertyId ? { propertyId } : {}) },
-      include: { property: { select: { title: true } } }, orderBy: { createdAt: "desc" }, take: 100 });
-    return res.json({ requests: rows.map((row: any) => ({ ...eventRequestView(row), ...(kind === "ADMIN" ? { assignedPartnerId: row.salesPartnerId } : {}) })) });
+      include: { property: { select: { title: true } }, ...(kind === "CLIENT" ? {
+        events: { where: { action: "VENUES_RECOMMENDED" }, select: { id: true }, take: 1 },
+      } : {}) }, orderBy: { createdAt: "desc" }, take: 100 });
+    return res.json({ requests: rows.map((row: any) => ({ ...eventRequestView(row), ...(kind === "ADMIN" ? { assignedPartnerId: row.salesPartnerId } : {}),
+      ...(kind === "CLIENT" ? { hasVenueRecommendations: Boolean(row.events?.length) } : {}) })) });
   }));
   router.get("/:ref", run(async (req, res) => {
     if (!validEventReference(req.params.ref)) return res.status(404).json(missing);
     const row = await db.eventHireRequest.findFirst({ where: { reference: req.params.ref, ...eventActorScope(req.eventActor) },
-      include: { property: { select: { title: true, owner: { select: { name: true, phone: true } } } },client:{select:{name:true,fullName:true,phone:true,email:true}}, events: { orderBy: { createdAt: "desc" }, take: 50 } } });
+      include: { property: { select: { title: true, owner: { select: { name: true, phone: true } } } },client:{select:{name:true,fullName:true,phone:true,email:true}}, events: { orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: 50 } } });
     if (!row) return res.status(404).json(missing);
-    return res.json({ ...eventRequestView(row), ...(["ADMIN", "PARTNER"].includes(kind) ? { ownerContact: row.property.owner,clientContact:row.client } : {}), events: row.events.map((e: any) => ({ action: e.action, createdAt: e.createdAt,
+    const recommendation = row.events.find((e: any) => e.action === "VENUES_RECOMMENDED")?.details;
+    const assignment = kind === "PARTNER" ? row.events.find((e: any) => e.action === "ASSIGN" || e.action === "ACCEPT") : undefined;
+    return res.json({ ...eventRequestView(row), ...(["ADMIN", "PARTNER"].includes(kind) ? { ownerContact: row.property.owner,clientContact:row.client } : {}),
+      ...(kind === "PARTNER" ? { partnerAccepted: assignment?.action === "ACCEPT" && assignment.actorUserId === req.eventActor.userId } : {}),
+      ...((kind === "CLIENT" || kind === "PARTNER") && recommendation ? { recommendations: recommendation.recommendations, recommendationNote: recommendation.recommendationNote } : {}),
+      events: row.events.map((e: any) => ({ action: e.action, createdAt: e.createdAt,
       ...(["ADMIN", "PARTNER"].includes(kind) ? { details: e.details } : {}) })) });
   }));
   router.post("/:ref/decide", blockImpersonated as RequestHandler, writeLimit, run(async (req, res) => {
@@ -84,6 +94,19 @@ customerEventRequestsRouter.post("/", blockImpersonated as RequestHandler, write
 }));
 export const ownerEventRequestsRouter = actorRouter("OWNER");
 export const salesEventRequestsRouter = actorRouter("PARTNER");
+salesEventRequestsRouter.get("/:ref/venue-matches", run(async (req, res) => {
+  if (!validEventReference(req.params.ref)) return res.status(404).json(missing);
+  const filters = eventVenueSearch.safeParse(req.query);
+  if (!filters.success) return res.status(400).json({ error: "Check the area and budget." });
+  return res.json({ venues: await searchEventAlternatives(db, req.eventActor, req.params.ref, filters.data) });
+}));
+salesEventRequestsRouter.post("/:ref/recommendations", blockImpersonated as RequestHandler, writeLimit, run(async (req, res) => {
+  if (!validEventReference(req.params.ref)) return res.status(404).json(missing);
+  const input = eventVenueShortlist.safeParse(req.body);
+  if (!input.success) return res.status(400).json({ error: "Select one to three different venues and keep the note to 500 characters." });
+  await sendEventAlternatives(db, req.eventActor, req.params.ref, input.data);
+  return res.status(201).json({ ok: true });
+}));
 export const adminEventRequestsRouter = actorRouter("ADMIN");
 adminEventRequestsRouter.get("/assignment/partners", run(async (_req, res) => {
   const candidates = await db.salesPartnerProfile.findMany({ where: { status: "ACTIVE" }, select: { id: true, agentCode: true, user: { select: { name: true } } }, take: 100, orderBy: { id: "asc" } });
@@ -91,13 +114,29 @@ adminEventRequestsRouter.get("/assignment/partners", run(async (_req, res) => {
   return res.json({ partners: eligible.filter(Boolean) });
 }));
 customerEventRequestsRouter.get("/venues/approved", run(async (req, res) => {
-  const rows = await db.propertyEventHire.findMany({ where: { status: "APPROVED", property: { status: "APPROVED", rentalMode: "NIGHTLY", ownerId: { not: req.user.id } } },
-    include: { property: { select: { id: true, title: true, nrmsBookingKey: true } } }, orderBy: { propertyId: "desc" }, take: 100 });
-  // Same rule as the public property page (lib/eventHirePublic.ts). The slug lets a
-  // "Request this venue" link from that page preselect the venue without an id in the URL.
-  return res.json({ venues: rows.filter(isPubliclyHireable).map((r: any) => ({
-    propertyId: r.property.id, title: r.property.title, slug: buildPropertySlug(String(r.property.title || ""), String(r.property.nrmsBookingKey || "")), terms: sanitizeEventTerms(r.terms),
-  })) });
+  const where = { status: "APPROVED", property: { status: "APPROVED", rentalMode: "NIGHTLY", ownerId: { not: req.user.id } } };
+  const include = { property: { select: { id: true, title: true, nrmsBookingKey: true, photos: true, photoAreas: true } } };
+  const wantedKey = typeof req.query.venue === "string" ? extractPublicKeyFromSlug(req.query.venue) : null;
+  const rows = await db.propertyEventHire.findMany({ where, include, orderBy: { propertyId: "desc" }, take: 100 });
+  // Package links can point to an older venue outside the chooser's default list.
+  if (wantedKey && !rows.some((row: any) => row.property.nrmsBookingKey === wantedKey)) {
+    const requested = await db.propertyEventHire.findFirst({ where: { ...where, property: { ...where.property, nrmsBookingKey: wantedKey } }, include });
+    if (requested) rows.unshift(requested);
+  }
+  const approved: { row: any; photo: string | null }[] = rows.flatMap((row: any) => {
+    const view = publicEventHireView(row, row.property);
+    return view ? [{ row, photo: view.photos[0] ?? null }] : [];
+  });
+  return res.json({
+    selectedVenueId: wantedKey ? approved.find(({ row }) => row.property.nrmsBookingKey === wantedKey)?.row.property.id ?? null : null,
+    venues: approved.map(({ row: r, photo }) => ({
+      propertyId: r.property.id,
+      title: r.property.title,
+      slug: buildPropertySlug(String(r.property.title || ""), String(r.property.nrmsBookingKey || "")),
+      photo,
+      terms: sanitizeEventTerms(r.terms),
+    })),
+  });
 }));
 
 // Separate router avoids /:ref swallowing property availability routes.

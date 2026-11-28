@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("./salesAgency.js", () => ({ agencyGateFailure: (g: any) => g.failure, loadAgencyGateInput: vi.fn(async () => ({ failure: null })) }));
+vi.mock("./notifications.js", () => ({ publishUserNotification: vi.fn() }));
 import { loadAgencyGateInput } from "./salesAgency.js";
+import { publishUserNotification } from "./notifications.js";
 import { addEventOperatingMinutes, blockBody, createEventBlock, createEventRequest, decideEventRequest, effectiveEventStatus, eventActorScope, eventRequestView, quoteEventRequest, requestBody, runEventRequestLifecycle } from "./eventHireRequests.js";
 
 const now = new Date("2026-11-27T07:00:00Z"); // 10:00 EAT
@@ -22,12 +24,15 @@ function database(row = record()) {
       update: vi.fn(async ({ data }: any) => ({ ...row, ...data, version: row.version + 1 })) },
     eventHireBlock: { findFirst: vi.fn(async () => null), create: vi.fn(async ({ data }: any) => data) },
     eventHireBooking: { findFirst: vi.fn(async () => null) },
-    eventHireRequestEvent: { create: vi.fn(async () => ({})) }, notification: { create: vi.fn(async () => ({})) },
+    eventHireRequestEvent: { findFirst: vi.fn(async () => null), create: vi.fn(async () => ({})) }, notification: { create: vi.fn(async ({ data }: any) => ({ id: 1, createdAt: now, ...data })) },
   };
   db.$transaction = vi.fn(async (fn: any) => fn(db));
   return db;
 }
-beforeEach(() => vi.mocked(loadAgencyGateInput).mockResolvedValue({ failure: null } as any));
+beforeEach(() => {
+  vi.mocked(loadAgencyGateInput).mockResolvedValue({ failure: null } as any);
+  vi.mocked(publishUserNotification).mockClear();
+});
 
 describe("event request validation and pricing", () => {
   it("rejects extra identities, prices and arbitrary fields", () => {
@@ -68,13 +73,24 @@ describe("private creation and atomic availability", () => {
     expect(db.$queryRaw.mock.calls.map((call: any) => call.slice(1))).toEqual([[10], [7]]);
     expect(db.$transaction).toHaveBeenCalledWith(expect.any(Function), expect.objectContaining({ isolationLevel: "ReadCommitted" }));
     expect(db.eventHireRequestEvent.create).toHaveBeenCalled();
-    expect(db.notification.create).toHaveBeenCalled();
+    const ownerNotice = expect.objectContaining({ ownerId: 20, userId: 20, unread: true,
+      meta: { notificationKind: "event_hire_request", reference: row.reference,
+        href: `/owner/properties/events?tab=requests&ref=${row.reference}` } });
+    expect(db.notification.create).toHaveBeenCalledWith({ data: ownerNotice });
+    expect(publishUserNotification).toHaveBeenCalledWith(ownerNotice, "event_hire_request");
     expect(db.property.update).toBeUndefined();
   });
-  it("requires a verified phone", async () => {
+  it("does not publish an owner notice if the transaction fails to commit", async () => {
+    const db = database();
+    db.$transaction.mockImplementation(async (fn: any) => { await fn(db); throw new Error("commit failed"); });
+    await expect(createEventRequest(db, { kind: "CLIENT", userId: 10 }, input, now)).rejects.toThrow("commit failed");
+    expect(publishUserNotification).not.toHaveBeenCalled();
+  });
+  it("allows a signed-in client to request a venue without a verified phone", async () => {
     const db = database(); db.user.findUnique.mockResolvedValue({ phoneVerifiedAt: null });
-    await expect(createEventRequest(db, { kind: "CLIENT", userId: 10 }, input, now)).rejects.toMatchObject({ status: 403 });
-    expect(db.eventHireRequest.create).not.toHaveBeenCalled();
+    await expect(createEventRequest(db, { kind: "CLIENT", userId: 10 }, input, now)).resolves.toMatchObject({
+      clientUserId: 10, status: "WAITING_OWNER",
+    });
   });
   it("caps open requests even across authenticated submissions", async () => {
     const db = database(); db.eventHireRequest.count.mockResolvedValue(5);
@@ -100,6 +116,43 @@ describe("private creation and atomic availability", () => {
 });
 
 describe("decisions and authorisation", () => {
+  it("lets only the assigned partner accept and treats repeat acceptance as idempotent", async () => {
+    const db = database();
+    const partner = { kind: "PARTNER" as const, userId: 31, partnerId: 30 };
+    const action = { action: "ACCEPT", version: 1 };
+    await expect(decideEventRequest(db, { kind: "OWNER", userId: 20 }, ref, action, now)).rejects.toMatchObject({ status: 403 });
+    await expect(decideEventRequest(db, partner, ref, action, now)).resolves.toMatchObject({ status: "WAITING_OWNER" });
+    expect(db.eventHireRequestEvent.create).toHaveBeenCalledWith({ data: expect.objectContaining({ action: "ACCEPT", actorUserId: 31 }) });
+    db.eventHireRequestEvent.findFirst.mockResolvedValue({ action: "ACCEPT", actorUserId: 31 });
+    await decideEventRequest(db, partner, ref, action, now);
+    expect(db.eventHireRequestEvent.create).toHaveBeenCalledTimes(1);
+  });
+  it("requires the owner's acceptance of NoLSAF terms and records it with the confirmation", async () => {
+    const db = database();
+    const owner = { kind: "OWNER" as const, userId: 20 };
+    const action = { action: "CONFIRM", version: 1 };
+    for (const input of [action, { ...action, termsAccepted: false }]) {
+      await expect(decideEventRequest(db, owner, ref, input, now)).rejects.toMatchObject({ code: "TERMS_ACCEPTANCE_REQUIRED", status: 400 });
+    }
+    expect(db.eventHireRequest.update).not.toHaveBeenCalled();
+    await expect(decideEventRequest(db, owner, ref, { ...action, termsAccepted: true }, now)).resolves.toMatchObject({ status: "OWNER_CONFIRMED" });
+    expect(db.eventHireRequestEvent.create).toHaveBeenCalledWith({ data: expect.objectContaining({
+      action: "CONFIRM", details: { from: "WAITING_OWNER", to: "OWNER_CONFIRMED", termsAccepted: true },
+    }) });
+  });
+  it("requires a written owner decline reason and records it in the request activity", async () => {
+    const db = database();
+    const owner = { kind: "OWNER" as const, userId: 20 };
+    const decline = { action: "DECLINE", version: 1 };
+    for (const payload of [decline, { ...decline, reason: "   " }]) {
+      await expect(decideEventRequest(db, owner, ref, payload, now)).rejects.toMatchObject({ code: "DECLINE_REASON_REQUIRED", status: 400 });
+    }
+    expect(db.eventHireRequest.update).not.toHaveBeenCalled();
+    await expect(decideEventRequest(db, owner, ref, { ...decline, reason: "  Already booked  " }, now)).resolves.toMatchObject({ status: "DECLINED" });
+    expect(db.eventHireRequestEvent.create).toHaveBeenCalledWith({ data: expect.objectContaining({
+      action: "DECLINE", details: { from: "WAITING_OWNER", to: "DECLINED", note: "Already booked" },
+    }) });
+  });
   it.each([
     [{ kind: "CLIENT", userId: 10 }, { clientUserId: 10 }],
     [{ kind: "OWNER", userId: 20 }, { property: { ownerId: 20 } }],
@@ -107,29 +160,29 @@ describe("decisions and authorisation", () => {
   ])("scopes every actor %#", (actor, scope) => expect(eventActorScope(actor as any)).toEqual(scope));
   it("hides another owner's record", async () => {
     const db = database(); db.eventHireRequest.findFirst.mockResolvedValue(null);
-    await expect(decideEventRequest(db, { kind: "OWNER", userId: 999 }, ref, { action: "CONFIRM", version: 1 }, now)).rejects.toMatchObject({ status: 404 });
+    await expect(decideEventRequest(db, { kind: "OWNER", userId: 999 }, ref, { action: "CONFIRM", version: 1, termsAccepted: true }, now)).rejects.toMatchObject({ status: 404 });
   });
   it("checks version again after acquiring the venue lock", async () => {
     const db = database(); db.eventHireRequest.findFirst.mockResolvedValueOnce(record()).mockResolvedValueOnce(record({ version: 2 }));
-    await expect(decideEventRequest(db, { kind: "OWNER", userId: 20 }, ref, { action: "CONFIRM", version: 1 }, now)).rejects.toMatchObject({ code: "CHANGED" });
+    await expect(decideEventRequest(db, { kind: "OWNER", userId: 20 }, ref, { action: "CONFIRM", version: 1, termsAccepted: true }, now)).rejects.toMatchObject({ code: "CHANGED" });
     expect(db.eventHireRequest.update).not.toHaveBeenCalled();
   });
   it("does not allow expired confirmation or silent auto-approval", async () => {
     const db = database(record({ expiresAt: now }));
-    await expect(decideEventRequest(db, { kind: "OWNER", userId: 20 }, ref, { action: "CONFIRM", version: 1 }, now)).rejects.toMatchObject({ code: "CLOSED" });
+    await expect(decideEventRequest(db, { kind: "OWNER", userId: 20 }, ref, { action: "CONFIRM", version: 1, termsAccepted: true }, now)).rejects.toMatchObject({ code: "CLOSED" });
   });
   it("holds assisted requests for owner and partner checks", async () => {
     const db = database();
-    const row = await decideEventRequest(db, { kind: "OWNER", userId: 20 }, ref, { action: "CONFIRM", version: 1 }, now);
+    const row = await decideEventRequest(db, { kind: "OWNER", userId: 20 }, ref, { action: "CONFIRM", version: 1, termsAccepted: true }, now);
     expect(row).toMatchObject({ status: "OWNER_CONFIRMED", confirmationVia: "APP", confirmedOwnerId: 20 });
     expect(row.holdExpiresAt.getTime() - now.getTime()).toBe(3600000);
   });
   it("allows a direct request without forcing an Agency Desk partner", async () => {
     const db = database(record({ assisted: false, salesPartnerId: null }));
-    expect((await decideEventRequest(db, { kind: "OWNER", userId: 20 }, ref, { action: "CONFIRM", version: 1 }, now)).status).toBe("READY_TO_PAY");
+    expect((await decideEventRequest(db, { kind: "OWNER", userId: 20 }, ref, { action: "CONFIRM", version: 1, termsAccepted: true }, now)).status).toBe("READY_TO_PAY");
   });
   it("a client cannot confirm owner availability", async () => {
-    await expect(decideEventRequest(database(), { kind: "CLIENT", userId: 10 }, ref, { action: "CONFIRM", version: 1 }, now)).rejects.toMatchObject({ status: 403 });
+    await expect(decideEventRequest(database(), { kind: "CLIENT", userId: 10 }, ref, { action: "CONFIRM", version: 1, termsAccepted: true }, now)).rejects.toMatchObject({ status: 403 });
   });
   it("rechecks revoked agency capability inside the transaction", async () => {
     vi.mocked(loadAgencyGateInput).mockResolvedValue({ failure: "SUSPENDED" } as any);
@@ -144,12 +197,12 @@ describe("decisions and authorisation", () => {
   it("owner acknowledgement preserves the original hold deadline", async () => {
     const hold = new Date(now.getTime() + 600000);
     const db = database(record({ status: "OWNER_CONFIRMED", confirmationVia: "PARTNER_CALL", holdExpiresAt: hold }));
-    const row = await decideEventRequest(db, { kind: "OWNER", userId: 20 }, ref, { action: "CONFIRM", version: 1 }, now);
+    const row = await decideEventRequest(db, { kind: "OWNER", userId: 20 }, ref, { action: "CONFIRM", version: 1, termsAccepted: true }, now);
     expect(row.confirmationVia).toBe("APP"); expect(row.holdExpiresAt).toEqual(hold);
   });
   it("fails the transaction if its audit record cannot be written", async () => {
     const db = database(); db.eventHireRequestEvent.create.mockRejectedValue(new Error("disk unavailable"));
-    await expect(decideEventRequest(db, { kind: "OWNER", userId: 20 }, ref, { action: "CONFIRM", version: 1 }, now)).rejects.toThrow("disk unavailable");
+    await expect(decideEventRequest(db, { kind: "OWNER", userId: 20 }, ref, { action: "CONFIRM", version: 1, termsAccepted: true }, now)).rejects.toThrow("disk unavailable");
     expect(db.notification.create).not.toHaveBeenCalled();
   });
   it("does not expose actor identities or call notes in the request projection", () => {
@@ -173,5 +226,8 @@ describe("decisions and authorisation", () => {
     await runEventRequestLifecycle(db, now);
     expect(db.eventHireRequestEvent.create.mock.calls.map((c: any) => c[0].data.action)).toEqual(["OWNER_REMINDER", "ESCALATED"]);
     expect(db.eventHireRequest.update.mock.calls.every((c: any) => c[0].data.status === undefined)).toBe(true);
+    expect(publishUserNotification).toHaveBeenCalledWith(expect.objectContaining({
+      ownerId: 20, userId: 20, body: "Please confirm or decline the requested event time.",
+    }), "event_hire_request");
   });
 });

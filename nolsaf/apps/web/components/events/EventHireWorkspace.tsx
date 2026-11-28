@@ -57,7 +57,7 @@ export type Booking = {
   version: number;
   status: string;
   propertyTitle: string;
-  organizer:string;
+  organizer?: string;
   ownerContact?:{name?:string;fullName?:string;phone?:string;email?:string};
   clientContact?:{name?:string;fullName?:string;phone?:string;email?:string};
   paymentReference?:string;
@@ -208,8 +208,10 @@ function Workspace({
 }) {
   const params = useSearchParams(),
     router = useRouter();
-  const tab = section ?? (tabs.some(t => t.key === params.get("tab")) ? params.get("tab") : "overview") as Tab;
+  const tab = section ?? (tabs.some(t => t.key === params.get("tab")) ? params.get("tab") : audience === "sales" ? "requests" : "overview") as Tab;
   const venue = audience === "owner" ? params.get("venue") || "" : "";
+  const bookingRef = params.get("eventBooking");
+  const loadUpcoming = audience === "owner" || tab === "overview";
   const base = audience === "admin" ? "/api/admin/event-hire/operations" : `/api/${audience}/event-hire`;
   const [summary, setSummary] = useState<Summary | null>(null),
     [bookings, setBookings] = useState<Booking[]>([]),
@@ -239,7 +241,7 @@ function Workspace({
             venue
           } : {})
         }
-      }), tab === "overview" ? apiClient.get(`${base}/bookings`, { params: { upcoming: "true", ...(venue ? { venue } : {}) } }) : Promise.resolve(null)]);
+      }), loadUpcoming ? apiClient.get(`${base}/bookings`, { params: { upcoming: "true", ...(venue ? { venue } : {}) } }) : Promise.resolve(null)]);
       setSummary(a.data);
       setBookings(b.data.bookings);
       setUpcomingBookings(c?.data.bookings ?? []);
@@ -251,7 +253,7 @@ function Workspace({
     } finally {
       setLoading(false);
     }
-  }, [base, venue, tab]);
+  }, [base, venue, loadUpcoming]);
   useEffect(() => {
     void load();
   }, [load]);
@@ -291,9 +293,8 @@ function Workspace({
     }
   }, [base]);
   useEffect(() => {
-    const ref = params.get("eventBooking");
-    if (ref && /^ebk_[A-Za-z0-9_-]{32}$/.test(ref)) void open(ref);
-  }, [params, open]);
+    if (bookingRef && /^ebk_[A-Za-z0-9_-]{32}$/.test(bookingRef)) void open(bookingRef);
+  }, [bookingRef, open]);
   const navigate = (next: Tab, nextVenue = venue) => {
     if (audience === "admin" && section) {
       const route = next === "overview" ? "" : `/${next === "calendar" ? "availability" : next}`;
@@ -303,7 +304,16 @@ function Workspace({
     const p = new URLSearchParams();
     p.set("tab", next);
     if (nextVenue) p.set("venue", nextVenue);
-    router.push(`?${p}`, {
+    const search = `?${p}`;
+    if (audience === "owner" && !section) {
+      // Next keeps useSearchParams in sync with native history for same-page navigation.
+      if (search !== window.location.search) {
+        setSelected(null);
+        window.history.pushState(null, "", search);
+      }
+      return;
+    }
+    router.push(search, {
       scroll: false
     });
   };
@@ -364,7 +374,7 @@ function Workspace({
     {tab === "payments" && audience === "customer" && <EventRefundAccount />}
     {tab === "payments" && audience === "owner" && <p className={s.notice}><ShieldCheck size={16} /><span>Event earnings use your verified payout destination. <Link href="/owner/payouts/account" className={s.textLink}>Manage payout account</Link></span></p>}
     {selected && <section ref={detailRef} className={s.detail} aria-label="Event booking details"><div className={s.panelHeading}><div><span className={s.kicker}>Booking details</span><h2>{selected.propertyTitle}</h2></div><button className={s.iconButton} onClick={() => setSelected(null)} aria-label="Close booking details"><X size={18} /></button></div><BookingDetails key={selected.reference} booking={selected} audience={audience} base={base} busy={busy} onAction={action} onReload={() => open(selected.reference)} /></section>}
-    {tab === "venues" && audience === "owner" ? <ApprovedEventVenues embedded /> : tab === "requests" ? <EventRequestDesk audience={audience} propertyId={requestPropertyId} embedded paymentsEnabled={Boolean(summary?.paymentsEnabled)} /> : tab === "calendar" ? <EventCalendar base={base} audience={audience} venues={venues} venueFilter={venue} onOpen={open} /> : <>
+    {tab === "venues" && audience === "owner" ? <ApprovedEventVenues embedded /> : tab === "requests" ? <EventRequestDesk audience={audience} propertyId={requestPropertyId} embedded paymentsEnabled={Boolean(summary?.paymentsEnabled)} requestRef={audience !== "admin" ? params.get("ref") ?? undefined : undefined} /> : tab === "calendar" ? <EventCalendar base={base} audience={audience} venues={venues} venueFilter={venue} onOpen={open} /> : <>
       {tab === "overview" && <>{audience !== "admin" && <div className={s.metrics}>{[{
             label: "Confirmed events",
             value: summary ? String(summary.statuses.CONFIRMED || 0) : "—",
@@ -384,18 +394,18 @@ function Workspace({
           }].map(m => <div key={m.label} className={s.metric}><span><m.Icon size={15} aria-hidden />{m.label}</span><strong>{m.value}</strong></div>)}</div>}<div className={s.overviewGrid}><section className={s.panel}><div className={s.panelHeading}><div><h2>Upcoming events</h2><p>Confirmed bookings, ordered by event date.</p></div><button className={s.textLink} onClick={() => navigate("bookings")}>All bookings<ArrowRight size={14} /></button></div><BookingList bookings={upcoming.slice(0, 5)} loading={loading} onOpen={open} empty="No confirmed upcoming events." /></section><section className={s.panel}><div className={s.panelHeading}><h2>Next actions</h2></div><div className={s.actionsList}><button onClick={() => audience === "admin" ? router.push("/admin/event-hire/venues") : navigate("requests")}><ListChecks size={18} /><span><strong>{audience === "admin" ? "Review venue approvals" : "Review venue requests"}</strong><small>{audience === "admin" ? "Check owner consent, capacity and venue rules." : "Confirm the exact event time before payment."}</small></span><ArrowRight size={15} /></button><button onClick={() => navigate(audience === "admin" ? "requests" : "calendar")}><CalendarDays size={18} /><span><strong>{audience === "admin" ? "Coordinate pending requests" : "Keep event availability accurate"}</strong><small>{audience === "admin" ? "Review owner confirmations and partner assignments." : "Block external bookings and closures."}</small></span><ArrowRight size={15} /></button><button onClick={() => audience === "admin" ? router.push("/admin/event-hire/settlements") : navigate("payments")}><ShieldCheck size={18} /><span><strong>{audience === "admin" ? "Review refunds and owner payouts" : "Track deposits and settlement"}</strong><small>Review evidence and release decisions.</small></span><ArrowRight size={15} /></button></div></section></div></>}
       {tab === "bookings" && <section className={s.panel}><div className={s.panelHeading}><div><h2>Event bookings</h2><p>Payment progress, confirmed events and completed bookings.</p></div></div><BookingList bookings={bookings} loading={loading} onOpen={open} empty="No event bookings yet. Approved requests become bookings through checkout." />{hasMore && <button className={s.secondary} disabled={busy} onClick={() => void loadMore()}>Load more bookings</button>}</section>}
       {tab === "payments" && <><div className={s.metrics}>{[{
-            label: "Client payments collected",
+            label: audience === "customer" ? "Payments made" : "Client payments collected",
             value: summary?.collected
           }, {
             label: "Refundable deposits held",
             value: summary?.depositHeld
           }, {
-            label: "Settlement awaiting release",
+            label: audience === "customer" ? "Refunds awaiting release" : "Settlement awaiting release",
             value: summary?.settlementPending
           }, {
-            label: "Verified transfers paid",
+            label: audience === "customer" ? "Refunds sent" : "Verified transfers paid",
             value: summary?.settled
-          }].map(m => <div className={s.metric} key={m.label}><span>{m.label}</span><strong>{m.value === undefined ? "—" : tsh(m.value)}</strong></div>)}</div><p className={s.notice}><ShieldCheck size={16} />Deposits are held separately from venue earnings. An approved transfer is paid only after the payout provider confirms it.</p><section className={s.panel}><div className={s.panelHeading}><div><h2>Payments & security deposits</h2><p>Open a booking to see its receipt, claim evidence, refund and payout progress.</p></div></div><div className={s.tableScroll}><table className={s.table}><thead><tr><th>Event venue</th><th>Payment</th><th>Security deposit</th><th>Settlement</th><th><span className={s.srOnly}>Details</span></th></tr></thead><tbody>{bookings.map(b => <tr key={b.reference}><td><strong>{b.propertyTitle}</strong><small>{when(b.startsAt)}</small></td><td><strong>{tsh(b.total)}</strong><small>{b.paidAt ? `Verified ${when(b.paidAt)}` : text(b.checkoutStatus)}</small></td><td><strong>{tsh(b.deposit)}</strong><small>{text(b.depositStatus)}</small></td><td><span className={s.badge}>{text(b.payoutStatus)}</span>{b.transfers.map(t => <small key={t.reference}>{text(t.kind)} · {text(t.status)}</small>)}</td><td><button className={s.textLink} onClick={() => void open(b.reference)}>Details<ArrowRight size={13} /></button></td></tr>)}</tbody></table></div>{!bookings.length && !loading && <p className={s.empty}>No event payment records yet.</p>}{hasMore && <button className={s.secondary} disabled={busy} onClick={() => void loadMore()}>Load more records</button>}</section></>}
+          }].map(m => <div className={s.metric} key={m.label}><span>{m.label}</span><strong>{m.value === undefined ? "—" : tsh(m.value)}</strong></div>)}</div><p className={s.notice}><ShieldCheck size={16} />{audience === "customer" ? "NoLSAF holds your security deposit separately. You can track approved refunds here." : "Deposits are held separately from venue earnings. An approved transfer is paid only after the payout provider confirms it."}</p><section className={s.panel}><div className={s.panelHeading}><div><h2>Payments & security deposits</h2><p>{audience === "customer" ? "Open a booking to view your receipt, deposit claims and refund status." : "Open a booking to see its receipt, claim evidence, refund and payout progress."}</p></div></div><div className={s.tableScroll}><table className={s.table}><thead><tr><th>Event venue</th><th>Payment</th><th>Security deposit</th><th>{audience === "customer" ? "Refunds" : "Settlement"}</th><th><span className={s.srOnly}>Details</span></th></tr></thead><tbody>{bookings.map(b => <tr key={b.reference}><td><strong>{b.propertyTitle}</strong><small>{when(b.startsAt)}</small></td><td><strong>{tsh(b.total)}</strong><small>{b.paidAt ? `Verified ${when(b.paidAt)}` : text(b.checkoutStatus)}</small></td><td><strong>{tsh(b.deposit)}</strong><small>{text(b.depositStatus)}</small></td><td>{audience !== "customer" && <span className={s.badge}>{text(b.payoutStatus)}</span>}{audience === "customer" && b.transfers.length === 0 && <span>—</span>}{b.transfers.map(t => <small key={t.reference}>{text(t.kind)} · {text(t.status)}</small>)}</td><td><button className={s.textLink} onClick={() => void open(b.reference)}>Details<ArrowRight size={13} /></button></td></tr>)}</tbody></table></div>{!bookings.length && !loading && <p className={s.empty}>No event payment records yet.</p>}{hasMore && <button className={s.secondary} disabled={busy} onClick={() => void loadMore()}>Load more records</button>}</section></>}
     </>}
     <p className={s.footnote}>Times are shown in East Africa Time. Event hire is managed separately from accommodation approval.</p>
   </div>;
@@ -458,7 +468,7 @@ export function BookingDetails({
     ...p
   });
   return <div className={s.detailBody}>
-    <div className={s.bookingFacts}><span className={s.badge}>{text(b.status)}</span><span>{when(b.startsAt)} to {when(b.endsAt)}</span><span>{b.people} guests</span><span>{b.organizer}</span></div>
+    <div className={s.bookingFacts}><span className={s.badge}>{text(b.status)}</span><span>{when(b.startsAt)} to {when(b.endsAt)}</span><span>{b.people} guests</span>{b.organizer && <span>{b.organizer}</span>}</div>
     {b.paidAt&&audience!=="sales"&&<Link className={s.textLink} href={`${audience==="owner"?"/owner/properties/events":audience==="admin"?"/admin/event-hire":"/account/event-requests"}/payments/${encodeURIComponent(b.reference)}`} target="_blank" rel="noopener noreferrer"><FileText size={14}/>Print payment confirmation<ArrowRight size={13}/></Link>}
     {audience==="admin"&&b.paymentReference&&<p className={s.help}>Provider payment reference: {b.paymentReference}{b.providerTransactionId?` · Transaction: ${b.providerTransactionId}`:" · No verified collection yet"}</p>}
     {audience==="admin"&&(b.ownerContact||b.clientContact)&&<div className={s.moneyBreakdown}>{[{label:"Owner contact",person:b.ownerContact},{label:"Client contact",person:b.clientContact}].map(({label,person})=><div key={label}><span>{label}</span><strong>{person?.fullName||person?.name||"NoLSAF account"}</strong><small>{person?.phone||person?.email||"No verified contact available"}</small></div>)}</div>}
@@ -484,7 +494,7 @@ export function BookingDetails({
         })}>Resolve deposit claim</button></div>}
     </section>}
     {audience === "owner" && ended && active && !claim && new Date() < new Date(b.claimDeadline) && b.deposit > 0 && <DamageClaimForm booking={b} base={base} onReload={onReload} />}
-    <section className={s.subsection}><h3>Refunds & payouts</h3>{!b.transfers.some(t => !t.kind.startsWith("EXTRA_REFUND_")) ? <p className={s.help}>Settlement is prepared after completion and the claim window, once any dispute or cancellation review is resolved.</p> : <div className={s.transferList}>{b.transfers.map(t => <div key={t.reference}><span><strong>{text(t.kind)}</strong><small>{text(t.status)}{t.paidAt ? ` · ${when(t.paidAt)}` : ""}</small></span><strong>{tsh(t.amount)}</strong>{audience === "admin" && t.status === "REVIEW" && <button className={s.secondary} disabled={busy || !attested || note.trim().length < 12} onClick={() => void doAction("APPROVE_TRANSFER", {
+    <section className={s.subsection}><h3>{audience === "customer" ? "Refunds" : "Refunds & payouts"}</h3>{(audience === "customer" ? b.transfers.length === 0 : !b.transfers.some(t => !t.kind.startsWith("EXTRA_REFUND_"))) ? <p className={s.help}>{audience === "customer" ? "No refunds have been recorded for this booking." : "Settlement is prepared after completion and the claim window, once any dispute or cancellation review is resolved."}</p> : <div className={s.transferList}>{b.transfers.map(t => <div key={t.reference}><span><strong>{text(t.kind)}</strong><small>{text(t.status)}{t.paidAt ? ` · ${when(t.paidAt)}` : ""}</small></span><strong>{tsh(t.amount)}</strong>{audience === "admin" && t.status === "REVIEW" && <button className={s.secondary} disabled={busy || !attested || note.trim().length < 12} onClick={() => void doAction("APPROVE_TRANSFER", {
             transferRef: t.reference
           })}>Approve entitlement</button>}{audience === "admin" && t.status === "APPROVED" && <Link href={`/admin/disbursements?sourceType=EVENT_HIRE&sourceId=${t.sourceId}`} className={s.textLink}>Release through finance<ArrowRight size={13} /></Link>}</div>)}</div>}</section>
     {b.entries && <details className={s.history}><summary>Financial journal & activity</summary><ul>{b.entries.map((e, i) => <li key={i}><span>{text(e.kind)} · {when(e.createdAt)}</span><strong>{tsh(e.amount)}</strong></li>)}</ul><ol>{b.history?.map((h, i) => <li key={i}>{text(h.action)} · {when(h.createdAt)}{h.details?.note ? ` · ${h.details.note}` : ""}</li>)}</ol></details>}

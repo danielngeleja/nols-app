@@ -15,6 +15,7 @@ import { z } from "zod";
 import { EventHireError, EVENT_TYPES, sanitizeEventTerms, eventMoney, depositFor, isEventHireAvailable } from "./eventHire.js";
 import { agencyGateFailure, loadAgencyGateInput } from "./salesAgency.js";
 import { assertEventInventory, eventPaymentsEnabled } from "./eventHireBookings.js";
+import { publishUserNotification } from "./notifications.js";
 import { eventActorScope,effectiveEventStatus,lockEventProperty,EVENT_PENDING_STATUSES as pending,type EventActor } from "./eventHireShared.js";
 export {eventActorScope,effectiveEventStatus,lockEventProperty,type EventActor} from "./eventHireShared.js";
 
@@ -27,10 +28,12 @@ export const requestBody = z.object({
 }).strict();
 export const decisionBody = z.object({
   version: z.number().int().positive(),
-  action: z.enum(["CONFIRM", "DECLINE", "CANCEL", "APPROVE", "RECORD_CALL", "VERIFY_CALL", "ASSIGN"]),
+  action: z.enum(["CONFIRM", "DECLINE", "CANCEL", "APPROVE", "RECORD_CALL", "VERIFY_CALL", "ASSIGN", "ACCEPT"]),
   partnerId: z.number().int().positive().optional(),
   note: z.string().trim().min(12).max(500).optional(),
+  reason: z.string().trim().max(500).optional(),
   attested: z.literal(true).optional(),
+  termsAccepted: z.boolean().optional(),
 }).strict();
 export const blockBody = z.object({
   startsAt: z.string().datetime({ offset: true }), endsAt: z.string().datetime({ offset: true }),
@@ -94,7 +97,7 @@ export function quoteEventRequest(offering: any, input: z.infer<typeof requestBo
 
 const transaction = (db: any, fn: (tx: any) => Promise<any>) => db.$transaction(fn, { isolationLevel: "ReadCommitted", maxWait: 5000, timeout: 10000 });
 
-async function assertSpaceFree(tx: any, propertyId: number, startsAt: Date, endsAt: Date, now: Date, exceptId?: number) {
+export async function assertSpaceFree(tx: any, propertyId: number, startsAt: Date, endsAt: Date, now: Date, exceptId?: number) {
   await assertEventInventory(tx, propertyId, startsAt, endsAt, now, exceptId);
   const overlap = { propertyId, startsAt: { lt: endsAt }, endsAt: { gt: startsAt } };
   const block = await tx.eventHireBlock.findFirst({ where: { ...overlap, cancelledAt: null }, select: { id: true } });
@@ -118,14 +121,32 @@ async function event(tx: any, row: any, actor: EventActor | null, action: string
 }
 async function inbox(tx: any, userId: number, row: any, body: string, href: string) {
   await tx.notification.create({ data: { userId, type: "booking", title: "Event hire request", body,
-    meta: { notificationKind: "event_hire_request", reference: row.reference, href } } });
+    meta: { notificationKind: "event_hire_request", reference: row.reference, href, actionPath: href } } });
 }
-async function notifyDecision(tx: any, row: any, property: any, body: string) {
+
+type OwnerNotices = Parameters<typeof publishUserNotification>[0][];
+
+async function withOwnerNotices(db: any, work: (tx: any, notices: OwnerNotices) => Promise<any>) {
+  const notices: OwnerNotices = [];
+  const result = await transaction(db, tx => work(tx, notices));
+  for (const notice of notices) publishUserNotification(notice, "event_hire_request");
+  return result;
+}
+
+async function ownerInbox(tx: any, notices: OwnerNotices, ownerId: number, row: any, body: string) {
+  notices.push(await tx.notification.create({ data: {
+    ownerId, userId: ownerId, unread: true, type: "booking", title: "Event hire request", body,
+    meta: { notificationKind: "event_hire_request", reference: row.reference,
+      href: `/owner/properties/events?tab=requests&ref=${encodeURIComponent(row.reference)}` },
+  } }));
+}
+
+async function notifyDecision(tx: any, notices: OwnerNotices, row: any, property: any, body: string) {
   await inbox(tx, row.clientUserId, row, body, "/account/event-requests");
-  await inbox(tx, property.ownerId, row, body, "/owner/event-requests");
+  await ownerInbox(tx, notices, property.ownerId, row, body);
   if (row.salesPartnerId) {
     const partner = await tx.salesPartnerProfile.findUnique({ where: { id: row.salesPartnerId }, select: { userId: true } });
-    if (partner) await inbox(tx, partner.userId, row, body, "/sales/event-requests");
+    if (partner) await inbox(tx, partner.userId, row, body, `/sales/event-requests?tab=requests&ref=${row.reference}`);
   }
 }
 async function notifyDesk(tx: any, row: any, body: string) {
@@ -138,11 +159,9 @@ export async function createEventRequest(db: any, actor: EventActor, raw: unknow
   const parsed = requestBody.safeParse(raw);
   if (!parsed.success) fail("Check the event request details.", "INVALID_REQUEST", 400);
   const input = parsed.data!;
-  return transaction(db, async (tx) => {
+  return withOwnerNotices(db, async (tx, notices) => {
     // Account lock prevents concurrent submissions bypassing the active-request cap.
     await tx.$queryRaw`SELECT id FROM user WHERE id = ${actor.userId} FOR UPDATE`;
-    const client = await tx.user.findUnique({ where: { id: actor.userId }, select: { phoneVerifiedAt: true } });
-    if (!client?.phoneVerifiedAt) fail("Verify your phone before requesting a venue.", "PHONE_REQUIRED", 403);
     if (await tx.eventHireRequest.count({ where: { clientUserId: actor.userId, status: { in: pending }, expiresAt: { gt: now }, OR: [{ holdExpiresAt: null }, { holdExpiresAt: { gt: now } }] } }) >= 5) {
       fail("You already have five open venue requests.", "REQUEST_LIMIT", 429);
     }
@@ -164,7 +183,8 @@ export async function createEventRequest(db: any, actor: EventActor, raw: unknow
       reminderAt: addEventOperatingMinutes(now, 30), escalateAt: urgent ? now : addEventOperatingMinutes(now, 120),
     } });
     await event(tx, row, actor, "REQUESTED", { assisted: input.assisted });
-    await notifyDecision(tx, row, property, "A venue has been requested. Availability must be confirmed before payment.");
+    await inbox(tx, row.clientUserId, row, "Your request was sent. The venue owner will check availability.", "/account/event-requests");
+    await ownerInbox(tx, notices, property.ownerId, row, `New date request for ${property.title || "your venue"}. Open the request to confirm or decline availability.`);
     if (input.assisted || urgent) await notifyDesk(tx, row, "A venue request needs NoLSAF assistance. Assign an Agency Desk partner.");
     return row;
   });
@@ -175,7 +195,7 @@ export async function decideEventRequest(db: any, actor: EventActor, ref: string
   const parsed = decisionBody.safeParse(raw);
   if (!parsed.success) fail("Check the decision details.", "INVALID_DECISION", 400);
   const input = parsed.data!;
-  return transaction(db, async (tx) => {
+  return withOwnerNotices(db, async (tx, notices) => {
     if (actor.kind === "PARTNER") await agency(tx, actor.partnerId!, now);
     const scope = eventActorScope(actor);
     let row = await tx.eventHireRequest.findFirst({ where: { reference: ref, ...scope } });
@@ -190,8 +210,17 @@ export async function decideEventRequest(db: any, actor: EventActor, ref: string
     const property = await tx.property.findUnique({ where: { id: row.propertyId }, select: { id: true, ownerId: true, title: true } });
     let data: any = {};
     if (input.action === "CANCEL" && actor.kind === "CLIENT") data = { status: "CANCELLED", holdExpiresAt: null };
-    else if (input.action === "DECLINE" && actor.kind === "OWNER") data = { status: "DECLINED", holdExpiresAt: null };
-    else if (input.action === "ASSIGN" && actor.kind === "ADMIN" && input.partnerId && row.assisted && !row.partnerApprovedAt) {
+    else if (input.action === "DECLINE" && actor.kind === "OWNER") {
+      if (!input.reason) fail("Enter a reason for declining this request.", "DECLINE_REASON_REQUIRED", 400);
+      data = { status: "DECLINED", holdExpiresAt: null };
+    }
+    else if (input.action === "ACCEPT" && actor.kind === "PARTNER" && row.assisted && !row.partnerApprovedAt) {
+      const latest = await tx.eventHireRequestEvent.findFirst({
+        where: { requestId: row.id, action: { in: ["ASSIGN", "ACCEPT"] } },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      });
+      if (latest?.action === "ACCEPT" && latest.actorUserId === actor.userId) return row;
+    } else if (input.action === "ASSIGN" && actor.kind === "ADMIN" && input.partnerId && row.assisted && !row.partnerApprovedAt) {
       await agency(tx, input.partnerId, now);
       const partner = await tx.salesPartnerProfile.findUnique({ where: { id: input.partnerId }, select: { userId: true } });
       if (!partner || [property.ownerId, row.clientUserId].includes(partner.userId)) fail("Assign an independent sales partner.", "SELF_APPROVAL", 403);
@@ -199,6 +228,7 @@ export async function decideEventRequest(db: any, actor: EventActor, ref: string
     } else if ((input.action === "CONFIRM" && actor.kind === "OWNER") || (input.action === "RECORD_CALL" && actor.kind === "PARTNER")) {
       const acknowledgingCall = actor.kind === "OWNER" && row.status === "OWNER_CONFIRMED" && row.confirmationVia === "PARTNER_CALL";
       if (row.status !== "WAITING_OWNER" && !acknowledgingCall) fail("Availability has already been decided.", "CHANGED");
+      if (actor.kind === "OWNER" && !input.termsAccepted) fail("Accept NoLSAF’s Terms and Conditions to confirm availability.", "TERMS_ACCEPTANCE_REQUIRED", 400);
       if (actor.kind === "PARTNER" && (!input.attested || !input.note)) fail("Record who confirmed availability and the call details.", "EVIDENCE_REQUIRED", 400);
       const current = await offeringFor(tx, row.propertyId);
       if (current.eventHire.termsFingerprint !== row.termsFingerprint) fail("Venue terms changed. Request a fresh quote.", "TERMS_CHANGED");
@@ -225,8 +255,10 @@ export async function decideEventRequest(db: any, actor: EventActor, ref: string
         holdExpiresAt: new Date(Math.min(now.getTime() + 30 * 60_000, new Date(row.holdExpiresAt).getTime())) };
     } else fail("This action is not permitted.", "FORBIDDEN", 403);
     const updated = await tx.eventHireRequest.update({ where: { id: row.id }, data: { ...data, version: { increment: 1 } } });
-    await event(tx, row, actor, input.action, { from: row.status, to: updated.status, ...(input.note ? { note: input.note } : {}), ...(input.partnerId ? { partnerId: input.partnerId } : {}) });
-    await notifyDecision(tx, updated, property, `Event request: ${updated.status.toLowerCase().replace(/_/g, " ")}. Check the request for details.`);
+    const note = input.action === "DECLINE" ? input.reason : input.note;
+    await event(tx, row, actor, input.action, { from: row.status, to: updated.status, ...(note ? { note } : {}), ...(input.partnerId ? { partnerId: input.partnerId } : {}),
+      ...(input.action === "CONFIRM" && actor.kind === "OWNER" ? { termsAccepted: true } : {}) });
+    if (input.action !== "ACCEPT") await notifyDecision(tx, notices, updated, property, `Event request: ${updated.status.toLowerCase().replace(/_/g, " ")}. Check the request for details.`);
     return updated;
   });
 }
@@ -269,7 +301,7 @@ export async function runEventRequestLifecycle(db: any, now = new Date()) {
     { status: "WAITING_OWNER", remindedAt: null, reminderAt: { lte: now } },
     { status: "WAITING_OWNER", escalatedAt: null, escalateAt: { lte: now } },
   ] }, select: { id: true, propertyId: true }, orderBy: { createdAt: "asc" }, take: 100 });
-  for (const candidate of rows) await transaction(db, async (tx) => {
+  for (const candidate of rows) await withOwnerNotices(db, async (tx, notices) => {
     await lockEventProperty(tx, candidate.propertyId);
     const row = await tx.eventHireRequest.findUnique({ where: { id: candidate.id } });
     if (!row || !pending.includes(row.status)) return;
@@ -277,20 +309,20 @@ export async function runEventRequestLifecycle(db: any, now = new Date()) {
     if (effectiveEventStatus(row, now) === "EXPIRED") {
       await tx.eventHireRequest.update({ where: { id: row.id }, data: { status: "EXPIRED", holdExpiresAt: null, version: { increment: 1 } } });
       await event(tx, row, null, "EXPIRED");
-      await notifyDecision(tx, row, property, "The event request or availability hold expired. No payment was taken.");
+      await notifyDecision(tx, notices, row, property, "The event request or availability hold expired. No payment was taken.");
       return;
     }
     if (row.status !== "WAITING_OWNER") return;
     if (!row.remindedAt && new Date(row.reminderAt) <= now) {
       await tx.eventHireRequest.update({ where: { id: row.id }, data: { remindedAt: now } });
       await event(tx, row, null, "OWNER_REMINDER");
-      await inbox(tx, property.ownerId, row, "Please confirm or decline the requested event time.", "/owner/event-requests");
+      await ownerInbox(tx, notices, property.ownerId, row, "Please confirm or decline the requested event time.");
     }
     if (!row.escalatedAt && new Date(row.escalateAt) <= now) {
       await tx.eventHireRequest.update({ where: { id: row.id }, data: { escalatedAt: now } });
       await event(tx, row, null, "ESCALATED");
       await notifyDesk(tx, row, "Owner confirmation is overdue or the event is urgent. Contact the owner or offer an alternative venue.");
-      await notifyDecision(tx, row, property, "NoLSAF assistance is needed to confirm this venue. Payment remains closed.");
+      await notifyDecision(tx, notices, row, property, "NoLSAF assistance is needed to confirm this venue. Payment remains closed.");
     }
   });
   return rows.length;

@@ -1,22 +1,22 @@
 import Link from "next/link";
-import { CalendarRange, MessageSquareText, ReceiptText, ShieldCheck, Wallet, WalletCards } from "lucide-react";
+import { ChevronDown, ReceiptText, ShieldCheck, Undo2, Wallet, WalletCards } from "lucide-react";
 import styles from "./event-venue-details.module.css";
 
-const bookingDetails = [
+const bookingSteps = [
   {
     Icon: WalletCards,
-    title: "Pay after confirmation",
-    description: <>Once the owner confirms your slot, review the total, including any cleaning fee and refundable deposit. <strong>Pay in TSh</strong> using the options shown at checkout.</>,
+    title: "Confirm and pay",
+    description: "Pay in TSh after the owner confirms your slot.",
   },
   {
     Icon: Wallet,
-    title: "Your deposit stays separate",
-    description: <>NoLSAF holds any deposit separately. The owner has <strong>48 hours after the event</strong> to report damage. You can respond to a claim before NoLSAF reviews it and returns the refundable balance.</>,
+    title: "Deposit held",
+    description: "NoLSAF keeps any deposit separate from the hire fee.",
   },
   {
-    Icon: MessageSquareText,
-    title: "Help if plans change",
-    description: <>Request a cancellation or report a concern from your booking. NoLSAF reviews the case. Track approved refunds under <strong>Payments &amp; deposits</strong>.</>,
+    Icon: Undo2,
+    title: "Deposit return",
+    description: "The refundable balance is returned after the claim window and any review.",
   },
 ];
 
@@ -28,29 +28,28 @@ export default function EventVenueBookingGuide({ hasMultiDayRates }: { hasMultiD
         What NoLSAF offers
       </h2>
       <div className={styles.bookingGuide}>
-        <dl className={styles.bookingGuideDetails}>
-          {bookingDetails.map(({ Icon, title, description }) => (
-            <div key={title}>
-              <dt><span className={styles.bookingGuideDetailIcon}><Icon className="h-4 w-4" aria-hidden /></span>{title}</dt>
-              <dd>{description}</dd>
-            </div>
+        <ol aria-label="How event payments work" className={styles.bookingGuideFlow}>
+          {bookingSteps.map(({ Icon, title, description }) => (
+            <li key={title} className={styles.bookingGuideStep}>
+              <span className={styles.bookingGuideDetailIcon}><Icon className="h-5 w-5" aria-hidden /></span>
+              <div>
+                <h3>{title}</h3>
+                <p>{description}</p>
+              </div>
+            </li>
           ))}
-        </dl>
-        {hasMultiDayRates && (
-          <p className={styles.bookingGuideMultiDay}>
-            <CalendarRange className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
-            <span><strong>Booking consecutive days?</strong> Use the published total above and confirm your dates with NoLSAF.</span>
-          </p>
-        )}
+        </ol>
         <div className={styles.bookingGuideFooter}>
-          <div className="flex min-w-0 items-start gap-2.5">
-            <ReceiptText className="mt-0.5 h-4 w-4 shrink-0 text-[#02665e]" aria-hidden />
-            <div>
-              <p className="m-0 text-sm font-semibold leading-5 text-slate-900">Payment confirmation</p>
-              <p className="m-0 mt-0.5 text-sm leading-5 text-slate-600">Print it from your booking once NoLSAF verifies your payment.</p>
-            </div>
-          </div>
-          <Link href="/account/event-requests?tab=bookings" className={styles.bookingGuideLink}>My event bookings</Link>
+          <details className={styles.bookingGuidePolicy}>
+            <summary>Payment and protection details <ChevronDown className="h-4 w-4 shrink-0" aria-hidden /></summary>
+            <ul>
+              <li>Review hire, cleaning and any deposit before you pay using the options shown at checkout.</li>
+              <li>The owner has <strong>48 hours after the event</strong> to report damage. You can respond before NoLSAF reviews the claim.</li>
+              <li>Use your booking to request a cancellation, report an issue or print your verified payment confirmation. Track approved refunds under <strong>Payments &amp; deposits</strong>.</li>
+              {hasMultiDayRates && <li>For consecutive days, use the published total above and confirm date availability with NoLSAF.</li>}
+            </ul>
+          </details>
+          <Link href="/account/event-requests?tab=bookings" className={styles.bookingGuideLink}><ReceiptText className="h-4 w-4 shrink-0" aria-hidden />My event bookings</Link>
         </div>
       </div>
     </section>

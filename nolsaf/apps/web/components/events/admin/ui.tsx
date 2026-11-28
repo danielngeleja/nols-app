@@ -8,6 +8,7 @@
  */
 import { useEffect, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { Dialog, DialogPanel, DialogTitle } from "@headlessui/react";
 import { ArrowDown, ArrowUp, ArrowUpDown, Eye, KeyRound, Loader2, X } from "lucide-react";
 import { askFinanceGrant, tone } from "./eventAdmin";
 
@@ -48,7 +49,7 @@ export function Chips<T extends string>({ value, onChange, items, label }: {
   );
 }
 
-/** A slim connected strip of filters with counts (same look as Venue approvals). */
+/** Queue filters size to their labels in a single scrollable row. */
 export function Segments<T extends string>({ value, onChange, items, label }: {
   value: T;
   onChange: (v: T) => void;
@@ -56,20 +57,23 @@ export function Segments<T extends string>({ value, onChange, items, label }: {
   label: string;
 }) {
   return (
-    <nav aria-label={label} className="min-w-0 overflow-x-auto rounded-lg border border-solid border-neutral-200 bg-white [scrollbar-width:thin]">
-     <div className="grid" style={{ gridTemplateColumns: `repeat(${items.length}, minmax(7.5rem, 1fr))` }}>
-      {items.map((s, i) => {
+    <div role="group" aria-label={label} className="flex min-w-0 flex-nowrap items-stretch gap-1 overflow-x-auto rounded-lg border border-solid border-neutral-200 bg-white p-1 [scrollbar-width:thin]">
+      {items.map(s => {
         const on = s.key === value;
+        const needsAction = Boolean(s.warm && s.count && s.count > 0);
         return (
-          <button key={s.key} type="button" onClick={() => onChange(s.key)} aria-current={on ? "true" : undefined} title={s.hint}
-            className={`flex h-9 min-w-0 items-center justify-between gap-2 border-0 px-3 text-left text-[12px] font-semibold transition-colors ${i ? "border-l border-solid border-neutral-200" : ""} ${on ? "bg-[#0b2420] text-white" : "bg-white text-neutral-600 hover:bg-neutral-50 hover:text-neutral-900"}`}>
-            <span className="flex min-w-0 items-center gap-1.5 truncate">{s.warm && s.count ? <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-400" aria-hidden /> : null}{s.label}</span>
-            {s.count !== undefined && <span className={`shrink-0 rounded px-1.5 text-[11px] tabular-nums leading-5 ${on ? "bg-white/15 text-white" : s.count ? "bg-neutral-100 text-neutral-800" : "text-neutral-400"}`}>{s.count ?? "..."}</span>}
+          <button key={s.key} type="button" onClick={() => onChange(s.key)} aria-pressed={on} title={s.hint}
+            className={`inline-flex min-h-9 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md border border-solid px-2 py-1 text-left text-xs font-semibold leading-snug transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#02665e] ${on ? "border-[#90beb0] bg-[#e9f4ef] text-[#07574f]" : "border-transparent bg-transparent text-neutral-700 hover:border-neutral-200 hover:bg-neutral-50 hover:text-neutral-950"}`}>
+            <span>{s.label}</span>
+            {s.count !== undefined && (
+              <span className={`min-w-4 shrink-0 rounded px-1 text-center text-[11px] leading-5 tabular-nums ${needsAction ? "bg-amber-100 text-amber-900" : on ? "bg-[#d3e8df] text-[#07574f]" : "bg-neutral-100 text-neutral-600"}`}>
+                {s.count ?? "…"}
+              </span>
+            )}
           </button>
         );
       })}
-     </div>
-    </nav>
+    </div>
   );
 }
 
@@ -155,8 +159,7 @@ export const btn = "inline-flex h-9 items-center justify-center gap-2 rounded-md
 export const btnPrimary = "inline-flex h-9 items-center justify-center gap-2 rounded-md border border-solid border-[#02665e] bg-[#02665e] px-4 text-[12px] font-semibold text-white no-underline hover:bg-[#014f49] hover:no-underline disabled:cursor-not-allowed disabled:border-neutral-200 disabled:bg-neutral-200 disabled:text-neutral-500";
 export const field = "min-h-9 w-full min-w-0 rounded-md border border-solid border-neutral-300 bg-white px-3 py-2 text-[13px] text-neutral-900 outline-none focus:border-[#02665e] focus:ring-2 focus:ring-[#02665e]/15";
 
-/** A right-hand record drawer: the list stays in view, the record opens beside it. */
-export function Drawer({ open, onClose, title, kicker, status, children, footer, busy }: {
+type RecordProps = {
   open: boolean;
   onClose: () => void;
   title: ReactNode;
@@ -165,7 +168,36 @@ export function Drawer({ open, onClose, title, kicker, status, children, footer,
   children: ReactNode;
   footer?: ReactNode;
   busy?: boolean;
-}) {
+};
+
+function RecordHeader({ title, kicker, status, busy, onClose, modal }: Pick<RecordProps, "title" | "kicker" | "status" | "busy" | "onClose"> & { modal?: boolean }) {
+  const Title = modal ? DialogTitle : "h2";
+  return <header className="flex shrink-0 items-start gap-3 bg-[#0b2420] px-4 py-4 text-white sm:px-5">
+    <div className="min-w-0 flex-1">
+      {kicker && <p className="m-0 text-[11px] font-semibold text-emerald-300/80">{kicker}</p>}
+      <Title className={`m-0 mt-0.5 text-[17px] font-semibold text-white ${modal ? "[overflow-wrap:anywhere]" : "truncate"}`}>{title}</Title>
+      {status && <div className="mt-2 flex flex-wrap items-center gap-1.5">{status}</div>}
+    </div>
+    <button type="button" onClick={onClose} disabled={busy} aria-label="Close" data-autofocus={modal || undefined}
+      className="grid h-8 w-8 shrink-0 cursor-pointer place-items-center rounded-md border-0 bg-white/10 text-white/75 hover:bg-white/20 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-white disabled:opacity-50"><X className="h-4 w-4" aria-hidden /></button>
+  </header>;
+}
+
+export function RecordDialog({ open, onClose, title, kicker, status, children, footer, busy }: RecordProps) {
+  return <Dialog open={open} onClose={() => { if (!busy) onClose(); }} className="relative z-[90]">
+    <div className="fixed inset-0 bg-neutral-950/45" aria-hidden />
+    <div className="fixed inset-0 grid place-items-center p-3 sm:p-6">
+      <DialogPanel className="box-border flex max-h-[calc(100dvh_-_1.5rem)] w-full min-w-0 max-w-[52rem] flex-col overflow-hidden rounded-lg border border-solid border-neutral-200 bg-white shadow-2xl sm:max-h-[calc(100dvh_-_3rem)]">
+        <RecordHeader title={title} kicker={kicker} status={status} busy={busy} onClose={onClose} modal />
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4 sm:px-5">{children}</div>
+        {footer && <footer className="shrink-0 border-0 border-t border-solid border-neutral-200 bg-neutral-50 px-4 py-3 sm:px-5">{footer}</footer>}
+      </DialogPanel>
+    </div>
+  </Dialog>;
+}
+
+/** A right-hand drawer for the booking workspace. */
+export function Drawer({ open, onClose, title, kicker, status, children, footer, busy }: RecordProps) {
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && !busy) onClose(); };
@@ -181,14 +213,7 @@ export function Drawer({ open, onClose, title, kicker, status, children, footer,
       <style>{`#event-hire-drawer, #event-hire-drawer * { box-sizing: border-box; }`}</style>
       <button type="button" aria-label="Close" className="absolute inset-0 border-0 bg-neutral-950/40 backdrop-blur-[1px]" onClick={() => { if (!busy) onClose(); }} />
       <aside role="dialog" aria-modal="true" className="relative flex h-full w-full max-w-[44rem] flex-col bg-white shadow-2xl">
-        <header className="flex shrink-0 items-start gap-3 bg-[#0b2420] px-5 py-4 text-white">
-          <div className="min-w-0 flex-1">
-            {kicker && <p className="m-0 text-[11px] font-semibold text-emerald-300/80">{kicker}</p>}
-            <h2 className="m-0 mt-0.5 truncate text-[17px] font-semibold text-white">{title}</h2>
-            {status && <div className="mt-2 flex flex-wrap items-center gap-1.5">{status}</div>}
-          </div>
-          <button type="button" onClick={onClose} disabled={busy} aria-label="Close" className="grid h-8 w-8 shrink-0 place-items-center rounded-md border-0 bg-white/10 text-white/75 hover:bg-white/20 hover:text-white"><X className="h-4 w-4" /></button>
-        </header>
+        <RecordHeader title={title} kicker={kicker} status={status} busy={busy} onClose={onClose} />
         <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">{children}</div>
         {footer && <footer className="shrink-0 border-0 border-t border-solid border-neutral-200 bg-neutral-50 px-5 py-3">{footer}</footer>}
       </aside>

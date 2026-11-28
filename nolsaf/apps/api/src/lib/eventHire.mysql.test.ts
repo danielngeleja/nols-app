@@ -51,18 +51,18 @@ describe.skipIf(!connection)("event-hire MySQL isolation",()=>{
   });
   it("exactly one concurrent request can acquire the same venue slot",async()=>{
     const requests=await Promise.all(clientIds.map(userId=>createEventRequest(db,{kind:"CLIENT",userId},input())));
-    const outcomes=await Promise.allSettled(requests.map(r=>decideEventRequest(db,{kind:"OWNER",userId:ownerId},r.reference,{version:r.version,action:"CONFIRM"})));
+    const outcomes=await Promise.allSettled(requests.map(r=>decideEventRequest(db,{kind:"OWNER",userId:ownerId},r.reference,{version:r.version,action:"CONFIRM",termsAccepted:true})));
     expect(outcomes.filter(r=>r.status==="fulfilled")).toHaveLength(1);
     expect(await db.eventHireRequest.count({where:{propertyId,status:"READY_TO_PAY"}})).toBe(1);
   });
   it("a concurrent external block and confirmation cannot both win",async()=>{
     const request=await createEventRequest(db,{kind:"CLIENT",userId:clientIds[0]},input());
-    const outcomes=await Promise.allSettled([decideEventRequest(db,{kind:"OWNER",userId:ownerId},request.reference,{version:request.version,action:"CONFIRM"}),createEventBlock(db,{kind:"OWNER",userId:ownerId},propertyId,{startsAt:input().startsAt,endsAt:input().endsAt,reason:"EXTERNAL_BOOKING"})]);
+    const outcomes=await Promise.allSettled([decideEventRequest(db,{kind:"OWNER",userId:ownerId},request.reference,{version:request.version,action:"CONFIRM",termsAccepted:true}),createEventBlock(db,{kind:"OWNER",userId:ownerId},propertyId,{startsAt:input().startsAt,endsAt:input().endsAt,reason:"EXTERNAL_BOOKING"})]);
     expect(outcomes.filter(r=>r.status==="fulfilled")).toHaveLength(1);
   });
   it("simultaneous provider retries confirm one booking and one collection",async()=>{
     const request=await createEventRequest(db,{kind:"CLIENT",userId:clientIds[0]},input());
-    await decideEventRequest(db,{kind:"OWNER",userId:ownerId},request.reference,{version:request.version,action:"CONFIRM"});
+    await decideEventRequest(db,{kind:"OWNER",userId:ownerId},request.reference,{version:request.version,action:"CONFIRM",termsAccepted:true});
     const prepared=await prepareEventCheckout(db,{kind:"CLIENT",userId:clientIds[0]},request.reference);
     const payment={paymentRef:prepared.booking.paymentRef,transactionId:Date.now().toString()+randomBytes(4).readUInt32BE().toString(),amount:prepared.booking.total,currency:"TZS"};
     await Promise.all([settleEventCollection(db,payment),settleEventCollection(db,payment)]);

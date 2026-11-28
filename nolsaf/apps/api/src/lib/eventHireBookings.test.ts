@@ -14,7 +14,7 @@ vi.mock("./salesAgency.js", () => ({
 vi.mock("./revenueLedger.js", () => ({
   recognizeRevenue: h.revenue
 }));
-import { actOnEventBooking, bookingFor, damageValue, eligibleEventTransfer, eventBookingView, frozenEventMoney, markEventTransferPaid, openDamageClaim, prepareEventCheckout, prepareEventSettlement, recordEventDecline, respondToDamage, runEventBookingLifecycle, settleEventCollection, tokenHash } from "./eventHireBookings.js";
+import { actOnEventBooking, bookingFor, bookingNotice, damageValue, eligibleEventTransfer, eventBookingView, frozenEventMoney, markEventTransferPaid, openDamageClaim, prepareEventCheckout, prepareEventSettlement, recordEventDecline, respondToDamage, runEventBookingLifecycle, settleEventCollection, tokenHash } from "./eventHireBookings.js";
 import { createEventBlock } from "./eventHireRequests.js";
 import { eventMoney } from "./eventHire.js";
 const now = new Date("2026-11-27T10:00:00Z"),
@@ -925,6 +925,17 @@ describe("completion, refunds and the shared payout boundary", () => {
       amount: -25000
     }));
   });
+  it("saves event booking notices in the owner inbox with a record-specific link", async () => {
+    const db = ready();
+    await bookingNotice(db, { ownerId: 20, reference: ref, request: { clientUserId: 10 } }, "Booking updated");
+    expect(db.notification.create).toHaveBeenCalledWith({ data: expect.objectContaining({
+      userId: 20, ownerId: 20, meta: { notificationKind: "event_hire_booking", reference: ref,
+        href: `/owner/properties/events?tab=bookings&eventBooking=${ref}` },
+    }) });
+    const clientNotice = db.notification.create.mock.calls.find(([entry]: any) => entry.data.userId === 10);
+    expect(clientNotice?.[0].data).toBeDefined();
+    expect(clientNotice?.[0].data).not.toHaveProperty("ownerId");
+  });
   it("retains privacy in client financial projections", () => {
     const db = ready();
     const view = eventBookingView({
@@ -945,6 +956,18 @@ describe("completion, refunds and the shared payout boundary", () => {
     expect(view.transfers).toHaveLength(1);
     expect(view).not.toHaveProperty("callbackTokenHash");
     expect(view).not.toHaveProperty("providerTransactionId");
+  });
+  it("shows the owner only the organizer's first name after a paid booking is confirmed", () => {
+    const db = ready();
+    const booking = {
+      ...db.state.book, clientName: "Amina Hassan", paidAt: null,
+      request: { ...db.state.request, status: "PAYMENT_PENDING" }, evidence: [], claims: [], transfers: [],
+    };
+    const owner = { kind: "OWNER" as const, userId: 20 };
+    expect(eventBookingView(booking, owner).organizer).toBeUndefined();
+    expect(eventBookingView({ ...booking, paidAt: now, request: { ...booking.request, status: "PAYMENT_REVIEW" } }, owner).organizer).toBeUndefined();
+    expect(eventBookingView({ ...booking, paidAt: now, request: { ...booking.request, status: "BOOKED" } }, owner).organizer).toBe("Amina");
+    expect(eventBookingView(booking, { kind: "ADMIN", userId: 40 }).organizer).toBe("Amina Hassan");
   });
   it("worker expiry never confirms an unpaid booking", async () => {
     const db = database();

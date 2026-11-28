@@ -3,14 +3,14 @@
 import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { CheckCircle2, CircleDashed, Loader2, PhoneCall, Search, ShieldCheck, UserPlus, XCircle } from "lucide-react";
+import { CalendarClock, CheckCircle2, ChevronDown, CircleDashed, Loader2, PhoneCall, Search, ShieldCheck, UserPlus, XCircle } from "lucide-react";
 import apiClient from "@/lib/apiClient";
-import { EVENT_TYPES, SPACE_TYPES, tsh } from "../eventHireTypes";
+import { ALLOWED, endLabel, EVENT_TYPES, SPACE_TYPES, tsh } from "../eventHireTypes";
 import {
   ACTIVE_REQUEST, NEED_LABEL, REQUEST_LABEL, errorText, refreshEventHire, relative, requestNeeds, span, usePulse, when,
   type RequestRow,
 } from "./eventAdmin";
-import { Drawer, ErrorNote, EyeButton, Fact, Loading, Pill, Segments, SortTh, btnPrimary, field, sortRows, type SortState } from "./ui";
+import { ErrorNote, EyeButton, Loading, Pill, RecordDialog, Segments, SortTh, btnPrimary, field, sortRows, type SortState } from "./ui";
 
 type View = "needs" | "open" | "callback" | "partner" | "escalated" | "WAITING_OWNER" | "READY_TO_PAY" | "closed" | "all";
 const VIEWS: View[] = ["needs", "open", "callback", "partner", "escalated", "WAITING_OWNER", "READY_TO_PAY", "closed", "all"];
@@ -81,7 +81,7 @@ function Requests() {
         { key: "needs", label: "Needs you", count: count("needs"), warm: true, hint: "Callbacks, partner assignments and silent owners" },
         { key: "open", label: "All open", count: count("open") },
         { key: "callback", label: "Callbacks", count: count("callback"), warm: true, hint: "A partner recorded the owner's yes; call the owner yourself" },
-        { key: "partner", label: "Need a partner", count: count("partner"), warm: true },
+        { key: "partner", label: "Needs a partner", count: count("partner"), warm: true },
         { key: "escalated", label: "Owner silent", count: count("escalated"), warm: true, hint: "Past the reminder window without an answer" },
         { key: "WAITING_OWNER", label: "With owner", count: count("WAITING_OWNER") },
         { key: "READY_TO_PAY", label: "Ready to pay", count: count("READY_TO_PAY") },
@@ -137,7 +137,7 @@ function Requests() {
         {rows.length >= 100 && <p className="m-0 border-0 border-t border-solid border-neutral-100 px-3 py-1.5 text-[11px] text-neutral-400">Showing the 100 most recent requests.</p>}
       </section>
 
-      {openRef && <RequestDrawer key={openRef} reference={openRef} onClose={() => { setOpenRef(null); if (params.get("request")) router.replace(`${pathname}?view=${view}`, { scroll: false }); }} />}
+      {openRef && <RequestDialog key={openRef} reference={openRef} onClose={() => { setOpenRef(null); if (params.get("request")) router.replace(`${pathname}?view=${view}`, { scroll: false }); }} />}
     </div>
   );
 }
@@ -201,7 +201,7 @@ function RequestsOff() {
   );
 }
 
-function RequestDrawer({ reference, onClose }: { reference: string; onClose: () => void }) {
+function RequestDialog({ reference, onClose }: { reference: string; onClose: () => void }) {
   const [detail, setDetail] = useState<Detail | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -240,24 +240,40 @@ function RequestDrawer({ reference, onClose }: { reference: string; onClose: () 
 
   const t = d?.terms;
   return (
-    <Drawer open onClose={onClose} busy={busy} kicker="Date request" title={d?.propertyTitle || "Event request"}
-      status={d && <><Pill status={d.status}>{REQUEST_LABEL[d.status] || d.status}</Pill>{requestNeeds(d).map(n => <Pill key={n} kind="amber">{NEED_LABEL[n]}</Pill>)}</>}>
+    <RecordDialog open onClose={onClose} busy={busy} kicker="Date request" title={d?.propertyTitle || "Event request"}
+      status={d && <><Pill status={d.status}>{REQUEST_LABEL[d.status] || d.status}</Pill>{requestNeeds(d).filter(n => n === "escalated").map(n => <Pill key={n} kind="amber">{NEED_LABEL[n]}</Pill>)}</>}>
       {!d ? (error ? <ErrorNote>{error}</ErrorNote> : <Loading />) : (
-        <div className="space-y-5">
+        <div className="space-y-4">
           {notice && <p role="status" className="m-0 flex items-center gap-2 rounded-md border border-solid border-emerald-200 bg-emerald-50 px-3 py-2 text-[13px] text-emerald-900"><ShieldCheck className="h-4 w-4 shrink-0" />{notice}</p>}
           {error && <ErrorNote>{error}</ErrorNote>}
 
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-            <Fact label="Event" value={eventName(d.eventType)} sub={`${d.people} guests${d.seating ? `, ${d.seating.toLowerCase()}` : ""}`} />
-            <Fact label="Client pays" value={tsh(d.quote.total)} sub={`incl. ${tsh(d.quote.deposit)} deposit`} />
-            <Fact label="Owner receives" value={tsh(d.quote.ownerReceives)} sub={`Cleaning ${tsh(d.quote.cleaningFee)}`} />
-            <Fact label="Request expires" value={d.expiresAt ? relative(d.expiresAt) : "-"} sub={d.expiresAt ? when(d.expiresAt) : undefined} />
-          </div>
-          <p className="m-0 text-[13px] text-neutral-700"><strong className="font-semibold">When:</strong> {span(d.startsAt, d.endsAt)} EAT</p>
-
-          <div className="grid gap-2 sm:grid-cols-2">
-            <div className="rounded-md border border-solid border-neutral-200 px-3 py-2.5"><p className="m-0 text-[11px] text-neutral-500">Owner</p><p className="m-0 mt-0.5 text-[13px] font-semibold text-neutral-900">{d.ownerContact?.name || "Owner"}</p><p className="m-0 text-[12px] text-neutral-500">{d.ownerContact?.phone || "Phone unavailable"}</p></div>
-            <div className="rounded-md border border-solid border-neutral-200 px-3 py-2.5"><p className="m-0 text-[11px] text-neutral-500">Client</p><p className="m-0 mt-0.5 text-[13px] font-semibold text-neutral-900">{d.clientContact?.fullName || d.clientContact?.name || "NoLSAF client"}</p><p className="m-0 text-[12px] text-neutral-500">{d.clientContact?.phone || d.clientContact?.email || "No verified contact"}</p></div>
+          <div className="grid overflow-hidden rounded-lg border border-solid border-[#d9e5e0] sm:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
+            <section aria-label="Event and contacts" className="min-w-0 px-3.5 py-3">
+              <div className="flex items-start gap-2.5">
+                <span className="grid h-9 w-9 shrink-0 place-items-center rounded-md bg-[#eaf4ef] text-[#02665e]"><CalendarClock size={17} aria-hidden /></span>
+                <div className="min-w-0">
+                  <h3 className="m-0 text-base font-semibold tracking-tight text-neutral-900">{eventName(d.eventType)}</h3>
+                  <p className="m-0 mt-0.5 text-[13px] font-medium text-neutral-800">{span(d.startsAt, d.endsAt)} EAT</p>
+                  <p className="m-0 mt-0.5 text-xs text-neutral-600">{d.people} {d.people === 1 ? "guest" : "guests"}{d.seating ? ` · ${d.seating.toLowerCase()}` : ""}</p>
+                </div>
+              </div>
+              <dl className="m-0 mt-3 grid grid-cols-2 gap-3 border-0 border-t border-solid border-[#e4ece8] pt-2.5 text-xs [overflow-wrap:anywhere]">
+                <div><dt className="text-neutral-600">Venue owner</dt><dd className="m-0 mt-0.5 font-semibold text-neutral-900">{d.ownerContact?.name || "Owner"}</dd><dd className="m-0 text-neutral-600">{d.ownerContact?.phone || "Phone unavailable"}</dd></div>
+                <div><dt className="text-neutral-600">Client</dt><dd className="m-0 mt-0.5 font-semibold text-neutral-900">{d.clientContact?.fullName || d.clientContact?.name || "NoLSAF client"}</dd><dd className="m-0 text-neutral-600">{d.clientContact?.phone || d.clientContact?.email || "Contact unavailable"}</dd></div>
+              </dl>
+            </section>
+            <section aria-label="Request quote" className="min-w-0 border-0 border-t border-solid border-[#d9e5e0] bg-[#f4f8f6] px-3.5 py-3 sm:border-l sm:border-t-0">
+              <h3 className="m-0 text-[13px] font-semibold text-[#12322b]">Quote</h3>
+              <dl className="m-0 mt-2 grid gap-1.5 text-xs text-neutral-600 [&_dd]:m-0 [&_dd]:text-right [&_dd]:font-semibold [&_dd]:tabular-nums [&_dd]:text-[#12322b] [&>div]:flex [&>div]:items-baseline [&>div]:justify-between [&>div]:gap-2">
+                <div><dt>Client pays</dt><dd className="text-sm">{tsh(d.quote.total)}</dd></div>
+                <div><dt>Refundable deposit included</dt><dd>{tsh(d.quote.deposit)}</dd></div>
+                <div><dt>Cleaning fee</dt><dd>{tsh(d.quote.cleaningFee)}</dd></div>
+                <div className="mt-0.5 border-0 border-t border-solid border-[#d9e5e0] pt-1.5"><dt>Owner receives</dt><dd>{tsh(d.quote.ownerReceives)}</dd></div>
+              </dl>
+            </section>
+            {d.expiresAt && <p className="m-0 flex flex-wrap gap-x-2 border-0 border-t border-solid border-[#d9e5e0] px-3.5 py-2 text-xs text-neutral-600 sm:col-span-2">
+              <strong className="font-semibold text-neutral-800">Request expires {relative(d.expiresAt)}</strong><span>{when(d.expiresAt)} EAT</span>
+            </p>}
           </div>
 
           {canVerify && (
@@ -274,11 +290,11 @@ function RequestDrawer({ reference, onClose }: { reference: string; onClose: () 
           )}
 
           {canAssign && (
-            <section className="rounded-lg border border-solid border-neutral-200 p-3.5">
+            <section className="rounded-lg border border-solid border-[#b9d6ca] bg-[#f7fbf9] p-3.5">
               <p className="m-0 flex items-center gap-2 text-[13px] font-semibold text-neutral-900"><UserPlus className="h-4 w-4 text-[#02665e]" />{d.partnerAssigned ? "Reassign the sales partner" : "Assign a sales partner"}</p>
-              <p className="m-0 mt-1 text-[12px] text-neutral-500">The partner calls the owner and confirms the date. They cannot be the owner or the client.</p>
-              <div className="mt-3 flex flex-wrap gap-2">
-                <select className={`${field} flex-1 basis-56`} value={partner} onChange={e => setPartner(e.target.value)} aria-label="Sales partner">
+              <p className="m-0 mt-1 text-xs text-neutral-600">Choose an eligible partner to confirm the date with the venue owner.</p>
+              <div className="mt-3 grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
+                <select className={`${field} bg-white`} disabled={busy} value={partner} onChange={e => setPartner(e.target.value)} aria-label="Sales partner">
                   <option value="">Choose an eligible partner</option>
                   {partners.map(p => <option key={p.id} value={p.id}>{p.name || p.agentCode} · {p.agentCode}</option>)}
                 </select>
@@ -288,12 +304,12 @@ function RequestDrawer({ reference, onClose }: { reference: string; onClose: () 
           )}
 
           {t && (
-            <details className="rounded-md border border-solid border-neutral-200 px-3 py-2.5">
-              <summary className="cursor-pointer text-[13px] font-semibold text-neutral-800">Venue rules agreed for this quote</summary>
+            <details className="group rounded-md border border-solid border-neutral-200 px-3 py-2.5">
+              <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-[13px] font-semibold text-neutral-800 [&::-webkit-details-marker]:hidden">Venue rules agreed for this quote<ChevronDown size={15} className="shrink-0 text-[#02665e] group-open:rotate-180" aria-hidden /></summary>
               <div className="mt-2 space-y-1.5 text-[12px] text-neutral-600">
                 {t.description && <p className="m-0">{t.description}</p>}
-                <p className="m-0">{SPACE_TYPES.find(x => x.key === t.spaceType)?.label || "Space"} · hours {t.earliestStart} to {t.latestEnd} · quiet from {t.noiseCutoff || "not set"}</p>
-                <p className="m-0">Allowed: {Object.entries(t.allowed || {}).filter(([, on]) => on).map(([k]) => k.replace(/([A-Z])/g, " $1").toLowerCase()).join(", ") || "only what the venue rules state"}.</p>
+                <p className="m-0">{SPACE_TYPES.find(x => x.key === t.spaceType)?.label || "Event venue"}{t.earliestStart && t.latestEnd && ` · ${t.earliestStart}–${endLabel(t.earliestStart, t.latestEnd)} EAT`}{t.noiseCutoff && ` · Quiet from ${t.noiseCutoff} EAT`}</p>
+                <p className="m-0">{ALLOWED.filter(rule => t.allowed?.[rule.key]).map(rule => rule.label).join(" · ") || "Only activities agreed in the venue rules are allowed."}</p>
               </div>
             </details>
           )}
@@ -314,6 +330,6 @@ function RequestDrawer({ reference, onClose }: { reference: string; onClose: () 
           </section>
         </div>
       )}
-    </Drawer>
+    </RecordDialog>
   );
 }

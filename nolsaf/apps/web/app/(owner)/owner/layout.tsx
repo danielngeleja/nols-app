@@ -39,9 +39,9 @@ export default function OwnerLayout({ children }: { children: ReactNode }) {
     const refreshNotifications = () => window.dispatchEvent(new Event("nols:owner-notification-arrived"));
     const onNotification = (notice: { notificationKind?: string; title?: string; body?: string }) => {
       refreshNotifications();
-      if (notice?.notificationKind === "long_stay_reservation_received") {
+      if (notice?.notificationKind === "long_stay_reservation_received" || notice?.notificationKind === "event_hire_request") {
         window.dispatchEvent(new CustomEvent("nols:toast", { detail: {
-          type: "info", title: notice.title || "New long-stay reservation", message: notice.body, duration: 7000,
+          type: "info", title: notice.title || "New booking update", message: notice.body, duration: 7000,
         } }));
       }
     };

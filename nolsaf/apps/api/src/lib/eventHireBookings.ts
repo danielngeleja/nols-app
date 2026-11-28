@@ -75,13 +75,14 @@ export async function bookingNotice(tx: any, b: any, body: string) {
   for (const userId of new Set([b.ownerId, b.request.clientUserId])) await tx.notification.create({
     data: {
       userId,
+      ...(userId === b.ownerId ? { ownerId: b.ownerId } : {}),
       type: "booking",
       title: "Event hire",
       body,
       meta: {
         notificationKind: "event_hire_booking",
         reference: b.reference,
-        href: userId === b.ownerId ? "/owner/properties/events?tab=bookings" : "/account/event-requests"
+        href: userId === b.ownerId ? `/owner/properties/events?tab=bookings&eventBooking=${encodeURIComponent(b.reference)}` : "/account/event-requests"
       }
     }
   });
@@ -769,13 +770,17 @@ export async function actOnEventBooking(db: any, actor: EventActor, ref: string,
   });
 }
 export function eventBookingView(b: any, actor: EventActor) {
+  const clientName = b.clientName?.trim() || "NoLSAF client";
+  const organizer = actor.kind === "OWNER"
+    ? b.paidAt && b.request.status === "BOOKED" && clientName !== "NoLSAF client" ? clientName.split(/\s+/, 1)[0] : undefined
+    : clientName;
   return {
     reference: b.reference,
     version: b.version,
     status: b.status,
     propertyRef: undefined,
     propertyTitle: b.venueTitle || b.request.property.title,
-    organizer:b.clientName || "NoLSAF client",
+    organizer,
     startsAt: b.request.startsAt,
     endsAt: b.request.endsAt,
     people: b.request.people,

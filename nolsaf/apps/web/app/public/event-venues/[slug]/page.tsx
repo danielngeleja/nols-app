@@ -4,7 +4,7 @@ import { notFound } from "next/navigation";
 import { cache } from "react";
 import { ArrowLeft, CalendarDays, MapPin } from "lucide-react";
 import { tsh } from "@/components/events/eventHireTypes";
-import { eventVenueBrowseContext, eventVenueDetailHref, type PublicEventVenue } from "@/lib/publicEventVenue";
+import { eventVenueBrowseContext, eventVenueDetailHref, eventVenueRequestHref, type PublicEventVenue } from "@/lib/publicEventVenue";
 import EventVenueGallery from "./EventVenueGallery";
 import EventVenueOverview from "./EventVenueOverview";
 import EventVenueHireOptions from "./EventVenueHireOptions";
@@ -53,7 +53,7 @@ export default async function PublicEventVenuePage({ params, searchParams }: Pag
   const { title, location, offer } = venue;
   const browse = eventVenueBrowseContext(returnTo);
   const canRequest = offer.requestsOpen && process.env.NEXT_PUBLIC_EVENT_HIRE_REQUESTS_ENABLED === "true";
-  const requestHref = `/account/event-requests?${new URLSearchParams({ tab: "requests", venue: venue.slug })}`;
+  const requestHref = eventVenueRequestHref(venue.slug);
   const photos = [...new Set(offer.photos)];
 
   return (
@@ -93,7 +93,7 @@ export default async function PublicEventVenuePage({ params, searchParams }: Pag
 
           {offer.packages.length > 0 && (
             <div className="grid min-w-0 items-start gap-5 lg:col-span-2 lg:row-start-2 lg:grid-cols-[minmax(0,1fr)_22rem] lg:gap-10">
-              <EventVenueHireOptions packages={offer.packages} cleaningFee={offer.cleaningFee} />
+              <EventVenueHireOptions packages={offer.packages} cleaningFee={offer.cleaningFee} venueSlug={venue.slug} canRequest={canRequest} />
               <EventVenueCostCalculator
                 venueSlug={venue.slug}
                 offer={{ packages: offer.packages, cleaningFee: offer.cleaningFee, earliestStart: offer.earliestStart, latestEnd: offer.latestEnd }}
