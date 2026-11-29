@@ -35,7 +35,7 @@ type Detail = RequestRow & {
 type Queue = "new" | "working" | "outcomes";
 type Decision = "ACCEPT" | "RECORD_CALL" | "APPROVE";
 const queues = [
-  { key: "new", label: "New assignments" }, { key: "working", label: "In progress" }, { key: "outcomes", label: "Outcomes" },
+  { key: "new", label: "New Assign" }, { key: "working", label: "In progress" }, { key: "outcomes", label: "Outcomes" },
 ] as const;
 const inactive = ["BOOKED", "CANCELLED", "DECLINED", "EXPIRED"];
 const labels: Record<string, string> = {
@@ -142,12 +142,12 @@ export default function PartnerEventWorkspace() {
 
   return (
     <div className="space-y-4 text-[#152f2a]">
-      <header className="flex flex-wrap items-end justify-between gap-4 rounded-lg bg-[#0d302a] px-5 py-5 text-white sm:px-6">
-        <div className="flex min-w-0 items-start gap-3">
-          <span className="grid h-10 w-10 shrink-0 place-items-center rounded-md bg-white/10 text-emerald-200"><Handshake size={21} aria-hidden /></span>
-          <div><h1 className="m-0 text-2xl font-bold tracking-tight sm:text-3xl">Hired events</h1><p className="m-0 mt-1 text-sm text-emerald-50/85">Coordinate venue availability and send clients a shortlist that fits their event.</p></div>
+      <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-md bg-[#0d302a] px-3 py-2.5 text-white sm:px-4">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <span className="grid h-8 w-8 shrink-0 place-items-center rounded-md bg-white/10 text-emerald-200"><Handshake size={17} aria-hidden /></span>
+          <div><h1 className="m-0 text-lg font-bold leading-tight tracking-tight">Hired events</h1><p className="m-0 mt-0.5 text-xs leading-snug text-emerald-50/85">Check venue availability and send clients a shortlist.</p></div>
         </div>
-        <Link href={venueDirectory} className="inline-flex min-h-10 items-center gap-2 rounded-md border border-solid border-white/25 px-3 text-sm font-semibold text-white no-underline hover:bg-white/10 hover:text-white hover:no-underline"><MapPinned size={16} aria-hidden /> Approved venues <ArrowUpRight size={14} aria-hidden /></Link>
+        <Link href={venueDirectory} className="inline-flex min-h-8 shrink-0 items-center gap-1.5 rounded-md border border-solid border-white/25 px-2.5 text-xs font-semibold text-white no-underline hover:bg-white/10 hover:text-white hover:no-underline"><MapPinned size={14} aria-hidden /> Approved venues <ArrowUpRight size={12} aria-hidden /></Link>
       </header>
 
       <div className="grid items-start gap-4 lg:grid-cols-[minmax(17rem,0.72fr)_minmax(0,1.6fr)]">
