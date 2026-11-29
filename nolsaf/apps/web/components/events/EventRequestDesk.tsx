@@ -5,6 +5,7 @@ import { Dialog, DialogDescription, DialogPanel, DialogTitle } from "@headlessui
 import Link from "next/link";
 import { CalendarClock, Check, ChevronDown, Clock3, Handshake, RefreshCw, ShieldCheck, UsersRound } from "lucide-react";
 import apiClient from "@/lib/apiClient";
+import { useSocket } from "@/hooks/useSocket";
 import DateTimeField from "@/components/ui/DateTimeField";
 import EventRequestForm from "./EventRequestForm";
 import EventVenueRecommendations, { ClientVenueRecommendations, type RecommendedVenue } from "./EventVenueRecommendations";
@@ -69,7 +70,14 @@ function requestNext(row: RequestRow, paymentsEnabled: boolean) {
   return "";
 }
 
+function customerRequestStatus(row: RequestRow) {
+  if (row.status !== "OWNER_CONFIRMED") return label[row.status] || row.status;
+  if (row.confirmationVia === "PARTNER_CALL") return "Owner callback verification pending";
+  return row.partnerAssigned ? "Partner approval pending" : "Waiting for a sales partner";
+}
+
 function customerPartnerStatus(row: RequestRow) {
+  if (row.partnerApprovedAt) return "Availability approved by your sales partner";
   if (row.partnerAssigned) return "Sales partner assigned";
   return row.assisted ? "Sales partner assistance requested" : "";
 }
@@ -83,7 +91,9 @@ function RequestOverview({ row, paymentsEnabled, owner, ownerAction, hold }: {
 }) {
   const { terms, quote } = row;
   const allowed = terms ? ALLOWED.filter(rule => terms.allowed[rule.key]) : [];
-  const next = requestNext(row, paymentsEnabled);
+  const next = !owner && row.status === "OWNER_CONFIRMED" && row.confirmationVia === "PARTNER_CALL"
+    ? "Your sales partner recorded the call. The venue owner or NoLSAF still needs to verify it."
+    : requestNext(row, paymentsEnabled);
   const partner = owner && row.partnerApprovedAt ? "" : customerPartnerStatus(row);
   return <div className={s.overview}>
     <div className={s.journey}>
@@ -91,8 +101,8 @@ function RequestOverview({ row, paymentsEnabled, owner, ownerAction, hold }: {
         <li><span className={s.completeMarker}><Check size={13} aria-hidden /></span><strong>Request sent</strong></li>
         <li aria-current="step"><span className={s.currentMarker}><Clock3 size={14} aria-hidden /></span>
           <div>
-            {ownerAction || <><strong>{label[row.status] || row.status}</strong>{next && <p>{next}</p>}</>}
-            {partner && <p className={s.partner}><Handshake size={15} aria-hidden />{partner}</p>}
+            {ownerAction || <><strong>{owner ? label[row.status] || row.status : customerRequestStatus(row)}</strong>{next && <p>{next}</p>}</>}
+            {partner && <p className={s.partner}>{row.partnerApprovedAt ? <Check size={15} aria-hidden /> : <Handshake size={15} aria-hidden />}{partner}</p>}
             {hold}
           </div>
         </li>
@@ -133,7 +143,9 @@ export default function EventRequestDesk({ audience, propertyId, embedded = fals
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState("");
   const [notice, setNotice] = useState("");
-  const [selected, setSelected] = useState<RequestRow | null>(null);
+  const [opened, setSelected] = useState<RequestRow | null>(null);
+  const listedSelection = opened && rows.find(row => row.reference === opened.reference);
+  const selected = listedSelection && opened && listedSelection.version >= opened.version ? listedSelection : opened;
   const deadline = selected ? requestDeadline(selected) : null;
   const now = useRequestClock(deadline?.at ?? null);
   const expiredWhileOpen = deadline !== null && now >= deadline.at;
@@ -144,32 +156,52 @@ export default function EventRequestDesk({ audience, propertyId, embedded = fals
     events: { action: string; createdAt: string; details?: { note?: string } }[];
   } | null>(null);
   const selectedHeading = useRef<HTMLHeadingElement>(null);
+  const selectedReference = selected?.reference;
   useEffect(() => {
-    if (styled && selected && !loading) selectedHeading.current?.focus();
-  }, [styled, loading, selected]);
+    if (styled && selectedReference && !loading) selectedHeading.current?.focus();
+  }, [styled, loading, selectedReference]);
   const [note, setNote] = useState("");
   const [attested, setAttested] = useState(false);
   const [quoteAccepted, setQuoteAccepted] = useState(false);
   const [partner, setPartner] = useState("");
   const [partners, setPartners] = useState<{ id: number; name: string; agentCode: string }[]>([]);
+  const latestLoad = useRef(0);
   const load = useCallback(async () => {
+    const sequence = ++latestLoad.current;
     try {
-      const response = await apiClient.get(base, { params: propertyId ? { propertyId } : undefined });
+      const response = await apiClient.get<{ requests: RequestRow[] }>(base, { params: propertyId ? { propertyId } : undefined });
+      if (sequence !== latestLoad.current) return;
       setRows(response.data.requests);
       setError("");
-    } catch (e) { setError(errorText(e)); }
-    finally { setLoading(false); }
+    } catch (e) { if (sequence === latestLoad.current) setError(errorText(e)); }
+    finally { if (sequence === latestLoad.current) setLoading(false); }
   }, [base, propertyId]);
   useEffect(() => { void load(); }, [load]);
   useEffect(() => {
     const refresh = () => { void load(); };
     window.addEventListener("event-hire-refresh", refresh);
+    if (isCustomer || isOwner) window.addEventListener("focus", refresh);
     if (isOwner) window.addEventListener("nols:owner-notification-arrived", refresh);
     return () => {
       window.removeEventListener("event-hire-refresh", refresh);
+      if (isCustomer || isOwner) window.removeEventListener("focus", refresh);
       if (isOwner) window.removeEventListener("nols:owner-notification-arrived", refresh);
     };
-  }, [isOwner, load]);
+  }, [isCustomer, isOwner, load]);
+  const { socket } = useSocket(undefined, { enabled: isCustomer, joinDriverRoom: false });
+  useEffect(() => {
+    if (!socket) return;
+    const onConnect = () => { void load(); };
+    const onNotice = (notice?: { notificationKind?: string }) => {
+      if (notice?.notificationKind === "event_hire_request" || notice?.notificationKind === "event_hire_booking") void load();
+    };
+    socket.on("connect", onConnect);
+    socket.on("notification:new", onNotice);
+    return () => {
+      socket.off("connect", onConnect);
+      socket.off("notification:new", onNotice);
+    };
+  }, [socket, load]);
   useEffect(() => {
     if (audience !== "admin") return;
     void apiClient.get(`${base}/assignment/partners`).then(r => setPartners(r.data.partners)).catch(() => setPartners([]));
@@ -179,12 +211,22 @@ export default function EventRequestDesk({ audience, propertyId, embedded = fals
     try {
       const r = await apiClient.get(`${base}/${encodeURIComponent(reference)}`);
       setSelected(r.data); setDetail(r.data);
+      setRows(current => current.map(row => row.reference === reference && row.version <= r.data.version ? { ...row, ...r.data } : row));
     } catch (e) { setError(errorText(e)); }
     finally { setBusy(""); }
   }, [base]);
   useEffect(() => {
     if (trackedRef) void open(trackedRef);
   }, [trackedRef, open]);
+  const needsFreshActivity = Boolean(opened && listedSelection && listedSelection.version > opened.version);
+  useEffect(() => {
+    if (!selectedReference || !needsFreshActivity) return;
+    const controller = new AbortController();
+    void apiClient.get(`${base}/${encodeURIComponent(selectedReference)}`, { signal: controller.signal }).then(({ data }) => {
+      if (!controller.signal.aborted) { setSelected(data); setDetail(data); }
+    }).catch(() => { /* The latest list status remains visible if history is temporarily unavailable. */ });
+    return () => controller.abort();
+  }, [base, needsFreshActivity, selectedReference, listedSelection?.version]);
   const decide = async (action: string, options?: { reason?: string; termsAccepted?: boolean }) => {
     if (!selected) return;
     setBusy(selected.reference); setError(""); setNotice("");
@@ -333,13 +375,16 @@ export default function EventRequestDesk({ audience, propertyId, embedded = fals
                   <p>{eventSchedule.formatRange(new Date(row.startsAt), new Date(row.endsAt))} EAT</p>
                   <p className={s.guests}><UsersRound size={15} aria-hidden />{occasion && <><strong>{occasion}</strong><span aria-hidden="true">·</span></>}{row.people} {row.people === 1 ? "guest" : "guests"}</p>
                   {isOwner ? (
-                    <div className={s.ownerStatuses}>
+                    <div className={s.requestStatuses}>
                       {!expanded && <span className={s.ownerStatus} data-action={ownerDecisionPending(row) || undefined}>{ownerStatus}</span>}
                       {row.partnerApprovedAt && <span className={s.partnerApproval}>
                         <Check size={13} aria-hidden /> Availability approved by sales partner
                       </span>}
                     </div>
-                  ) : !expanded && <p className={s.status}><Clock3 size={14} aria-hidden />{label[row.status] || row.status}</p>}
+                  ) : !expanded && (isCustomer ? <div className={s.requestStatuses}>
+                    <p className={s.status}>{row.status === "READY_TO_PAY" || row.status === "BOOKED" ? <Check size={14} aria-hidden /> : <Clock3 size={14} aria-hidden />}{customerRequestStatus(row)}</p>
+                    {row.partnerApprovedAt && <span className={s.partnerApproval}><Check size={13} aria-hidden /> Approved by your sales partner</span>}
+                  </div> : <p className={s.status}><Clock3 size={14} aria-hidden />{label[row.status] || row.status}</p>)}
                   {!expanded && isCustomer && row.hasVenueRecommendations && <p className={s.partner}><Handshake size={14} aria-hidden />Venue recommendations available</p>}
                 </div>
               </div>

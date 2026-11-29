@@ -142,14 +142,18 @@
   height: 2.15rem;
 }
 
-.ownerStatuses {
+.requestStatuses {
   display: flex;
   flex-wrap: wrap;
   gap: 0.35rem;
 }
 
-.ownerStatuses:not(:empty) {
+.requestStatuses:not(:empty) {
   margin-top: 0.45rem;
+}
+
+.requestIdentity .requestStatuses .status {
+  margin: 0;
 }
 
 .ownerStatus,

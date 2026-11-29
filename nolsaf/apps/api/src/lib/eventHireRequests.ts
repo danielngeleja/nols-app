@@ -120,7 +120,7 @@ async function event(tx: any, row: any, actor: EventActor | null, action: string
   await tx.eventHireRequestEvent.create({ data: { requestId: row.id, actorUserId: actor?.userId ?? null, action, details } });
 }
 async function inbox(tx: any, userId: number, row: any, body: string, href: string) {
-  await tx.notification.create({ data: { userId, type: "booking", title: "Event hire request", body,
+  return tx.notification.create({ data: { userId, type: "booking", title: "Event hire request", body,
     meta: { notificationKind: "event_hire_request", reference: row.reference, href, actionPath: href } } });
 }
 
@@ -142,7 +142,7 @@ async function ownerInbox(tx: any, notices: RequestNotices, ownerId: number, row
 }
 
 async function notifyDecision(tx: any, notices: RequestNotices, row: any, property: any, body: string, assigned = false) {
-  await inbox(tx, row.clientUserId, row, body, "/account/event-requests");
+  notices.push(await inbox(tx, row.clientUserId, row, body, `/account/event-requests?tab=requests&ref=${encodeURIComponent(row.reference)}`));
   await ownerInbox(tx, notices, property.ownerId, row, body);
   if (row.salesPartnerId) {
     const partner = await tx.salesPartnerProfile.findUnique({ where: { id: row.salesPartnerId }, select: { userId: true } });

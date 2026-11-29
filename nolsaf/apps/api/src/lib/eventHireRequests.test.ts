@@ -232,12 +232,17 @@ describe("decisions and authorisation", () => {
     await expect(decideEventRequest(database(row), { kind: "ADMIN", userId: 31 }, ref, { action: "VERIFY_CALL", version: 1, attested: true, note: "I called the owner back." }, now)).rejects.toMatchObject({ code: "SELF_APPROVAL" });
     const result = await decideEventRequest(database(row), { kind: "ADMIN", userId: 40 }, ref, { action: "VERIFY_CALL", version: 1, attested: true, note: "I called the owner back." }, now);
     expect(result.confirmationVia).toBe("DESK_CALL"); expect(result.status).toBe("OWNER_CONFIRMED");
+    expect(result.partnerApprovedAt).toBeUndefined();
   });
   it("partner approval preserves the shorter hold deadline", async () => {
     const expires = new Date(now.getTime() + 10 * 60000);
     const db = database(record({ status: "OWNER_CONFIRMED", confirmationVia: "APP", confirmedOwnerId: 20, holdExpiresAt: expires }));
     const result = await decideEventRequest(db, { kind: "PARTNER", userId: 31, partnerId: 30 }, ref, { action: "APPROVE", version: 1, attested: true }, now);
     expect(result.status).toBe("READY_TO_PAY"); expect(result.holdExpiresAt).toEqual(expires);
+    expect(eventRequestView(result, now)).toMatchObject({ status: "READY_TO_PAY", partnerAssigned: true, partnerApprovedAt: now });
+    expect(publishUserNotification).toHaveBeenCalledWith(expect.objectContaining({ userId: 10, meta: expect.objectContaining({
+      actionPath: `/account/event-requests?tab=requests&ref=${ref}`,
+    }) }), "event_hire_request");
   });
   it("escalates overdue owner requests without confirming them", async () => {
     const db = database(); db.eventHireRequest.findMany.mockResolvedValue([{ id: 1, propertyId: 7 }]);
