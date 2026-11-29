@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Dialog, DialogDescription, DialogPanel, DialogTitle } from "@headlessui/react";
 import Link from "next/link";
-import { CalendarClock, Check, ChevronDown, Clock3, Handshake, RefreshCw, ShieldCheck, UsersRound } from "lucide-react";
+import { ArrowRight, CalendarClock, Check, ChevronDown, Clock3, CreditCard, Handshake, RefreshCw, ShieldCheck, UsersRound } from "lucide-react";
 import apiClient from "@/lib/apiClient";
 import { useSocket } from "@/hooks/useSocket";
 import DateTimeField from "@/components/ui/DateTimeField";
@@ -30,6 +30,8 @@ const eventSchedule = new Intl.DateTimeFormat("en-GB", {
   timeZone: "Africa/Dar_es_Salaam", day: "numeric", month: "short", year: "numeric",
   hour: "2-digit", minute: "2-digit", hourCycle: "h23",
 });
+const eventDay = new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Dar_es_Salaam", day: "numeric", month: "short", year: "numeric" });
+const eventTime = new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Dar_es_Salaam", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 const requestActivity: Record<string, { title: string; actor?: string }> = {
   REQUESTED: { title: "Date request submitted", actor: "Client" },
   CONFIRM: { title: "Availability confirmed", actor: "Venue owner" },
@@ -63,10 +65,11 @@ const decisionCopy = {
 };
 type ReviewedDecision = keyof typeof decisionCopy;
 
-function requestNext(row: RequestRow, paymentsEnabled: boolean) {
+function requestNext(row: RequestRow) {
   if (row.status === "WAITING_OWNER") return row.needsAssistance ? "NoLSAF is following up on availability." : "The venue owner is checking availability.";
   if (row.status === "OWNER_CONFIRMED") return "The owner confirmed. NoLSAF is completing the availability check.";
-  if (row.status === "READY_TO_PAY") return paymentsEnabled ? "Open the request to review the venue rules and pay." : "Availability is confirmed. Online checkout is awaiting activation.";
+  if (row.status === "READY_TO_PAY") return row.canPay ? "Review the venue rules and pay to confirm your booking." : "Online checkout is currently unavailable for this request.";
+  if (row.status === "PAYMENT_PENDING") return "NoLSAF is checking your payment status. You can track it under Bookings.";
   return "";
 }
 
@@ -86,14 +89,14 @@ function ownerDecisionPending(row: RequestRow) {
   return row.status === "WAITING_OWNER" || (row.status === "OWNER_CONFIRMED" && row.confirmationVia === "PARTNER_CALL");
 }
 
-function RequestOverview({ row, paymentsEnabled, owner, ownerAction, hold }: {
-  row: RequestRow; paymentsEnabled: boolean; owner: boolean; ownerAction?: ReactNode; hold?: ReactNode;
+function RequestOverview({ row, owner, ownerAction, hold }: {
+  row: RequestRow; owner: boolean; ownerAction?: ReactNode; hold?: ReactNode;
 }) {
   const { terms, quote } = row;
   const allowed = terms ? ALLOWED.filter(rule => terms.allowed[rule.key]) : [];
   const next = !owner && row.status === "OWNER_CONFIRMED" && row.confirmationVia === "PARTNER_CALL"
     ? "Your sales partner recorded the call. The venue owner or NoLSAF still needs to verify it."
-    : requestNext(row, paymentsEnabled);
+    : requestNext(row);
   const partner = owner && row.partnerApprovedAt ? "" : customerPartnerStatus(row);
   return <div className={s.overview}>
     <div className={s.journey}>
@@ -163,6 +166,16 @@ export default function EventRequestDesk({ audience, propertyId, embedded = fals
   const [note, setNote] = useState("");
   const [attested, setAttested] = useState(false);
   const [quoteAccepted, setQuoteAccepted] = useState(false);
+  const [checkoutFocus, setCheckoutFocus] = useState<string | null>(null);
+  const [checkoutError, setCheckoutError] = useState<{ message: string; verifyPhone: boolean } | null>(null);
+  const checkoutHeading = useRef<HTMLHeadingElement>(null);
+  const checkoutReady = Boolean(isCustomer && selected?.canPay && !expiredWhileOpen);
+  useEffect(() => {
+    if (checkoutFocus && checkoutFocus === selectedReference && checkoutReady) {
+      checkoutHeading.current?.focus();
+      setCheckoutFocus(null);
+    }
+  }, [checkoutFocus, checkoutReady, selectedReference]);
   const [partner, setPartner] = useState("");
   const [partners, setPartners] = useState<{ id: number; name: string; agentCode: string }[]>([]);
   const latestLoad = useRef(0);
@@ -207,7 +220,7 @@ export default function EventRequestDesk({ audience, propertyId, embedded = fals
     void apiClient.get(`${base}/assignment/partners`).then(r => setPartners(r.data.partners)).catch(() => setPartners([]));
   }, [audience, base]);
   const open = useCallback(async (reference: string) => {
-    setBusy(reference); setError(""); setNote(""); setAttested(false); setQuoteAccepted(false); setPartner("");
+    setBusy(reference); setError(""); setNote(""); setAttested(false); setQuoteAccepted(false); setCheckoutError(null); setPartner("");
     try {
       const r = await apiClient.get(`${base}/${encodeURIComponent(reference)}`);
       setSelected(r.data); setDetail(r.data);
@@ -268,7 +281,26 @@ export default function EventRequestDesk({ audience, propertyId, embedded = fals
     {error && <p role="alert" className={s.decisionError}>{error}</p>}
   </div>;
   const selectedInList = selected && rows.some(row => row.reference === selected.reference);
-  const close = () => { setSelected(null); setDetail(null); };
+  const close = () => { setSelected(null); setDetail(null); setCheckoutFocus(null); };
+  const reviewCheckout = (reference: string) => {
+    setCheckoutFocus(reference);
+    if (selectedReference !== reference) void open(reference);
+  };
+  const startCheckout = async () => {
+    if (!selected || !checkoutReady || !quoteAccepted || busy) return;
+    setBusy(selected.reference);
+    setCheckoutError(null);
+    try {
+      const { data } = await apiClient.post<{ checkoutUrl: string }>("/api/customer/event-hire/checkout", { requestRef: selected.reference, consent: true });
+      const url = new URL(data.checkoutUrl);
+      if (url.protocol !== "https:") throw new Error("Invalid payment URL");
+      window.location.assign(url.toString());
+    } catch (cause) {
+      const code = (cause as { response?: { data?: { code?: string } } }).response?.data?.code;
+      setCheckoutError({ message: errorText(cause), verifyPhone: code === "PHONE_REQUIRED" });
+      void load();
+    } finally { setBusy(""); }
+  };
   const activity = <ol className={s.activity}>{detail?.events.map((e, i) => {
     const entry = requestActivity[e.action];
     const humanAction = e.action.toLowerCase().replace(/_/g, " ");
@@ -282,7 +314,7 @@ export default function EventRequestDesk({ audience, propertyId, embedded = fals
       {e.details?.note && <p className={s.activityNote}>{e.details.note}</p>}
     </li>;
   })}</ol>;
-  const selectedPanel = selected && <section aria-label="Selected event request" className={styled ? s.detail : "rounded-xl border border-solid border-teal-200 bg-[#f7fbfa] p-4"}>
+  const selectedPanel = selected && <section id={`event-request-details-${selected.reference}`} aria-label="Selected event request" className={styled ? s.detail : "rounded-xl border border-solid border-teal-200 bg-[#f7fbfa] p-4"}>
       <div className="flex justify-between gap-3">
         <h2 ref={selectedHeading} tabIndex={-1} className="m-0 text-base font-semibold">
           {styled && selectedInList ? "Request details" : `${selected.propertyTitle || "Event request"} · ${expiredWhileOpen ? "Expired" : label[selected.status] || selected.status}`}
@@ -291,7 +323,7 @@ export default function EventRequestDesk({ audience, propertyId, embedded = fals
       </div>
       {styled ? <>
         {!selectedInList && <p className={s.reference}>{eventSchedule.formatRange(new Date(selected.startsAt), new Date(selected.endsAt))} EAT</p>}
-        <RequestOverview row={expiredWhileOpen ? { ...selected, status: "EXPIRED" } : selected} paymentsEnabled={paymentsEnabled} owner={isOwner} ownerAction={ownerAction}
+        <RequestOverview row={expiredWhileOpen ? { ...selected, status: "EXPIRED" } : selected} owner={isOwner} ownerAction={ownerAction}
           hold={!expiredWhileOpen && deadline && deadline.kind !== "Request window" ? <p className={s.holdCountdown}>
             <span>{deadline.kind} ends {when(new Date(deadline.at).toISOString())} EAT</span>
             <strong role="timer">{formatRequestCountdown(deadline.at - now)} remaining</strong>
@@ -301,9 +333,27 @@ export default function EventRequestDesk({ audience, propertyId, embedded = fals
         <p className="text-sm">Estimated total {tsh(selected.quote.total)} · refundable deposit {tsh(selected.quote.deposit)} · cleaning {tsh(selected.quote.cleaningFee)}.</p>
       </>}
       {!styled && selected.terms&&<details className="mb-3 rounded-lg border border-solid border-slate-200 bg-white p-3 text-sm"><summary className="cursor-pointer font-semibold">Approved venue rules</summary><p>{selected.terms.description}</p><p>Event hours: {selected.terms.earliestStart}–{selected.terms.latestEnd}. Noise cutoff: {selected.terms.noiseCutoff}.</p><p>Allowed: {Object.entries(selected.terms.allowed).filter(([,allowed])=>allowed).map(([key])=>key.replace(/([A-Z])/g," $1").toLowerCase()).join(", ")||"Only activities explicitly agreed in the approved venue rules"}.</p></details>}
-      {audience === "customer" && !expiredWhileOpen && selected.canPay && paymentsEnabled && <div className="my-3 space-y-3 rounded-lg border border-solid border-teal-200 bg-white p-3"><p className="text-xs text-slate-600">Checkout holds the slot for up to 20 minutes. NoLSAF holds the security deposit separately. Owners have 48 hours after the event to report damage; clients have 48 hours to respond. No deduction is automatic. Cancellation and service concerns are reviewed by NoLSAF before any refund decision.</p><label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={quoteAccepted} onChange={e=>setQuoteAccepted(e.target.checked)} />I accept this quote, the approved venue rules and these deposit and review conditions.</label><button className={primary} disabled={!quoteAccepted||Boolean(busy)} onClick={async()=>{
-        setBusy(selected.reference);setError("");try{const r=await apiClient.post("/api/customer/event-hire/checkout",{requestRef:selected.reference,consent:true});const url=new URL(r.data.checkoutUrl);if(url.protocol!=="https:")throw new Error("Invalid payment URL");window.location.assign(url.toString());}catch(e){setError(errorText(e));}finally{setBusy("");}
-      }}>Pay {tsh(selected.quote.total)} and confirm</button></div>}
+      {checkoutReady && <section className={s.checkoutReview} aria-labelledby="event-checkout-heading">
+        <header>
+          <CreditCard size={19} aria-hidden />
+          <div><h3 id="event-checkout-heading" ref={checkoutHeading} tabIndex={-1}>Review and pay</h3><p>Pay by card. Your booking is confirmed once NoLSAF verifies payment.</p></div>
+        </header>
+        <div className={s.checkoutReviewBody}>
+          <p>Checkout holds the slot for up to 20 minutes, subject to the time remaining on your hold.</p>
+          {selected.quote.deposit > 0 && <p>NoLSAF holds the refundable deposit separately. The owner has 48 hours after the event to report damage, and you have 48 hours to respond. NoLSAF reviews claims and refund requests before deciding.</p>}
+          <div className={s.confirmationTerms}>
+            <label className={s.confirmationTermsLabel}>
+              <input type="checkbox" checked={quoteAccepted} onChange={event => setQuoteAccepted(event.target.checked)} />
+              <span className={s.confirmationTermsBox} aria-hidden="true"><Check size={14} strokeWidth={3} /></span>
+              <span>I accept this quote, the approved venue rules, and the deposit and review conditions.</span>
+            </label>
+          </div>
+          <button type="button" className={s.checkoutPrimary} disabled={!quoteAccepted || Boolean(busy)} onClick={() => void startCheckout()}>
+            {busy === selected.reference ? "Opening checkout…" : `Continue to card payment · ${tsh(selected.quote.total)}`} <ArrowRight size={15} aria-hidden />
+          </button>
+        </div>
+      </section>}
+      {checkoutError && <p role="alert" className={s.decisionError}>{checkoutError.message}{checkoutError.verifyPhone && <> <Link href="/account/security">Open Account security</Link></>}</p>}
       {detail?.ownerContact && <p className="text-sm">Owner contact: {detail.ownerContact.name} · {detail.ownerContact.phone || "Phone unavailable; contact NoLSAF support"}</p>}
       {detail?.clientContact&&<p className="text-sm">Client contact: {detail.clientContact.fullName||detail.clientContact.name||"NoLSAF client"} · {detail.clientContact.phone||detail.clientContact.email||"Contact NoLSAF support"}</p>}
       {!needsOwnerDecision && selected.confirmationVia === "PARTNER_CALL" && <p className="text-sm text-amber-900">A partner recorded a phone confirmation. It needs owner acknowledgement or an independent NoLSAF callback.</p>}
@@ -363,6 +413,55 @@ export default function EventRequestDesk({ audience, propertyId, embedded = fals
         if (styled) {
           const expanded = selected?.reference === row.reference;
           const occasion = EVENT_TYPES.find(event => event.key === row.eventType)?.label;
+          if (isCustomer) {
+            const start = new Date(row.startsAt);
+            const end = new Date(row.endsAt);
+            const dateParts = eventDay.formatToParts(start);
+            const day = dateParts.find(part => part.type === "day")?.value;
+            const month = dateParts.find(part => part.type === "month")?.value;
+            const year = dateParts.find(part => part.type === "year")?.value;
+            const schedule = eventDay.format(start) === eventDay.format(end) ? eventTime.formatRange(start, end) : eventSchedule.formatRange(start, end);
+            const closed = ["EXPIRED", "CANCELLED", "DECLINED"].includes(row.status);
+            const confirmed = row.status === "READY_TO_PAY" || row.status === "BOOKED";
+            const payable = row.canPay && (requestDeadline(row)?.at ?? 0) > Date.now();
+            return <article key={row.reference} className={`${s.request} ${s.customerRequest}`} data-expanded={expanded || undefined}>
+              <div className={s.customerGrid}>
+                <div className={s.customerVenue}>
+                  <time className={s.customerDate} dateTime={row.startsAt} aria-label={eventDay.format(start)}>
+                    <span>{month} {year}</span><strong>{day}</strong>
+                  </time>
+                  <div className={s.customerVenueInfo}>
+                    <h3>{row.propertyTitle || "Event venue"}</h3>
+                    <p><strong>{occasion || "Event"}</strong><span aria-hidden="true">·</span>{row.people} {row.people === 1 ? "guest" : "guests"}</p>
+                  </div>
+                </div>
+                <div className={s.customerSchedule}>
+                  <p><Clock3 size={14} aria-hidden />{schedule} EAT</p>
+                </div>
+                <div className={s.customerProgress}>
+                  <p className={s.customerStatus} data-tone={closed ? "closed" : confirmed ? "confirmed" : "pending"}>
+                    {confirmed ? <Check size={14} aria-hidden /> : <span className={s.customerStatusDot} aria-hidden="true" />}
+                    {customerRequestStatus(row)}
+                  </p>
+                  {row.partnerApprovedAt && <span className={s.customerPartnerApproval}><Handshake size={14} aria-hidden /> Approved by your sales partner</span>}
+                  {!expanded && row.hasVenueRecommendations && <p className={s.partner}><Handshake size={14} aria-hidden /> Venue recommendations available</p>}
+                </div>
+                <div className={s.customerCheckout} data-payable={payable || undefined}>
+                  <div className={s.requestPrice}><span>{row.status === "BOOKED" ? "Booking total" : closed ? "Quoted total" : "Total at checkout"}</span><strong>{tsh(row.quote.total)}</strong></div>
+                  {payable && !expanded && <button type="button" className={s.checkoutPrimary} disabled={Boolean(busy)} onClick={() => reviewCheckout(row.reference)}>Review and pay <ArrowRight size={15} aria-hidden /></button>}
+                  <button type="button" className={`${s.detailsButton} ${s.customerDetailsToggle}`} disabled={Boolean(busy)} aria-expanded={expanded}
+                    aria-controls={expanded ? `event-request-details-${row.reference}` : undefined} aria-busy={!expanded && busy === row.reference}
+                    onClick={expanded ? close : () => void open(row.reference)}>
+                    <span>{expanded ? "Hide details" : busy === row.reference ? "Opening…" : "View details"}</span>
+                    <span className={s.customerToggleIcon} aria-hidden="true">
+                      {!expanded && busy === row.reference ? <RefreshCw size={13} className={s.customerToggleSpinner} /> : <ChevronDown size={16} />}
+                    </span>
+                  </button>
+                </div>
+              </div>
+              {expanded && selectedPanel}
+            </article>;
+          }
           const ownerStatus = ownerDecisionPending(row)
             ? row.confirmationVia === "PARTNER_CALL" ? "Verify the partner’s call" : "Your confirmation needed"
             : label[row.status] || row.status;
@@ -381,11 +480,7 @@ export default function EventRequestDesk({ audience, propertyId, embedded = fals
                         <Check size={13} aria-hidden /> Availability approved by sales partner
                       </span>}
                     </div>
-                  ) : !expanded && (isCustomer ? <div className={s.requestStatuses}>
-                    <p className={s.status}>{row.status === "READY_TO_PAY" || row.status === "BOOKED" ? <Check size={14} aria-hidden /> : <Clock3 size={14} aria-hidden />}{customerRequestStatus(row)}</p>
-                    {row.partnerApprovedAt && <span className={s.partnerApproval}><Check size={13} aria-hidden /> Approved by your sales partner</span>}
-                  </div> : <p className={s.status}><Clock3 size={14} aria-hidden />{label[row.status] || row.status}</p>)}
-                  {!expanded && isCustomer && row.hasVenueRecommendations && <p className={s.partner}><Handshake size={14} aria-hidden />Venue recommendations available</p>}
+                  ) : !expanded && <p className={s.status}><Clock3 size={14} aria-hidden />{label[row.status] || row.status}</p>}
                 </div>
               </div>
               <div className={s.requestActions}>
@@ -429,14 +524,15 @@ export default function EventRequestDesk({ audience, propertyId, embedded = fals
           </div>
           <DialogDescription>{confirmation.detail}</DialogDescription>
           {reviewedAction === "CONFIRM" && <div className={s.confirmationTerms}>
-            <input type="checkbox" id="event-request-accept-terms" required checked={termsAccepted} onChange={event => {
-              const accepted = event.target.checked;
-              setPendingDecision(current => current ? { ...current, termsAccepted: accepted } : current);
-            }} />
-            <div>
-              <label htmlFor="event-request-accept-terms">I agree to NoLSAF’s Terms and Conditions.</label>
-              <a href="/owner/terms" target="_blank" rel="noopener noreferrer">Read the terms <span className="sr-only">(opens in a new tab)</span></a>
-            </div>
+            <label className={s.confirmationTermsLabel}>
+              <input type="checkbox" required checked={termsAccepted} onChange={event => {
+                const accepted = event.target.checked;
+                setPendingDecision(current => current ? { ...current, termsAccepted: accepted } : current);
+              }} />
+              <span className={s.confirmationTermsBox} aria-hidden="true"><Check size={14} strokeWidth={3} /></span>
+              <span>I agree to NoLSAF’s Terms and Conditions.</span>
+            </label>
+            <a href="/owner/terms" target="_blank" rel="noopener noreferrer">Read the terms <span className="sr-only">(opens in a new tab)</span></a>
           </div>}
           {reviewedAction === "DECLINE" && <label className={s.confirmationReason}>
             Reason for declining

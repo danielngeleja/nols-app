@@ -42,6 +42,185 @@
   border-color: #8bb5a7;
 }
 
+.customerRequest {
+  container-type: inline-size;
+}
+
+.customerGrid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-areas: "venue venue" "schedule progress" "checkout checkout";
+  gap: 0.8rem 1rem;
+  padding: 0.8rem clamp(0.75rem, 2vw, 1.1rem);
+}
+
+.customerRequest[data-expanded] .customerGrid {
+  border-radius: 0.5rem 0.5rem 0 0;
+  background: #f2f7f4;
+}
+
+.customerGrid > div { min-width: 0; }
+.customerSchedule { grid-area: schedule; }
+.customerProgress { grid-area: progress; }
+
+.customerVenue {
+  grid-area: venue;
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+}
+
+.customerDate {
+  display: grid;
+  align-content: center;
+  flex: none;
+  min-width: 3.6rem;
+  min-height: 3.35rem;
+  padding: 0.25rem 0.35rem;
+  border-radius: 0.35rem;
+  background: #123d34;
+  color: #fff;
+  line-height: 1.05;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.customerDate span {
+  color: #d7eee4;
+  font-size: 0.62rem;
+  font-weight: 650;
+}
+
+.customerDate strong { margin-top: 0.2rem; font-size: 1.35rem; }
+.customerVenueInfo { min-width: 0; }
+
+.customerVenueInfo h3 {
+  margin: 0;
+  color: #12322b;
+  font-size: 1rem;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+
+.customerVenueInfo p,
+.customerSchedule p,
+.customerPartnerApproval,
+.customerProgress .partner {
+  display: flex;
+  align-items: baseline;
+  gap: 0.3rem;
+  margin: 0.25rem 0 0;
+  color: #405b53;
+  font-size: 0.8rem;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.customerVenueInfo p { flex-wrap: wrap; }
+.customerSchedule p { align-items: flex-start; margin: 0; font-weight: 600; }
+.customerSchedule svg,
+.customerPartnerApproval svg { flex: none; margin-top: 0.1rem; color: #02665e; }
+
+.customerStatus {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  margin: 0;
+  padding: 0.25rem 0.45rem;
+  border-radius: 0.3rem;
+  background: #fbf1df;
+  color: #714818;
+  font-size: 0.75rem;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.customerStatus svg { flex: none; }
+.customerStatus[data-tone="closed"] { background: #edf1ef; color: #405b53; }
+.customerStatus[data-tone="confirmed"] { background: #e4f3eb; color: #07574f; }
+.customerStatusDot { width: 0.375rem; height: 0.375rem; flex: none; border-radius: 50%; background: currentColor; }
+.customerPartnerApproval,
+.customerProgress .partner { align-items: flex-start; font-size: 0.75rem; }
+
+.customerCheckout {
+  grid-area: checkout;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 0.75rem;
+  border-top: 1px solid #e1ebe6;
+  padding-top: 0.7rem;
+}
+
+.customerCheckout .requestPrice { margin: 0; text-align: start; }
+
+.checkoutPrimary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  min-height: 2.25rem;
+  padding: 0.4rem 0.65rem;
+  border: 1px solid transparent;
+  border-radius: 0.375rem;
+  background: #00645e;
+  color: #fff;
+  font-size: 0.8rem;
+  font-weight: 650;
+}
+
+.checkoutPrimary svg { flex: none; }
+.checkoutPrimary:hover:not(:disabled) { background: #004d48; cursor: pointer; }
+.checkoutPrimary:focus-visible { outline: 2px solid #02665e; outline-offset: 2px; }
+.checkoutPrimary:disabled { opacity: 0.55; }
+
+.checkoutReview {
+  margin-top: 0.9rem;
+  overflow: hidden;
+  border: 1px solid #cce1d9;
+  border-radius: 0.45rem;
+  color: #12322b;
+}
+
+.checkoutReview header {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  padding: 0.65rem 0.85rem;
+  background: #edf6f1;
+}
+
+.checkoutReview header svg { flex: none; color: #02665e; }
+.checkoutReview h3 { margin: 0; font-size: 0.9rem; }
+.checkoutReview p { margin: 0.15rem 0 0; color: #405b53; font-size: 0.8rem; line-height: 1.4; }
+.checkoutReviewBody { display: grid; justify-items: start; gap: 0.5rem; padding: 0.7rem 0.85rem; }
+.checkoutReviewBody .confirmationTerms { margin: 0; }
+
+@container (min-width: 48rem) {
+  .customerGrid {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr) auto;
+    grid-template-areas: "venue schedule checkout" "venue progress checkout";
+    align-items: center;
+    row-gap: 0.4rem;
+  }
+
+  .customerCheckout {
+    border-top: 0;
+    border-inline-start: 1px solid #e1ebe6;
+    padding: 0 0 0 1rem;
+  }
+
+  .customerCheckout[data-payable] { max-width: 17rem; }
+}
+
+@container (min-width: 66rem) {
+  .customerGrid {
+    grid-template-columns: minmax(0, 1.45fr) minmax(0, 1.15fr) minmax(0, 0.95fr) auto;
+    grid-template-areas: "venue schedule progress checkout";
+  }
+}
+
 .requestBody {
   display: flex;
   flex-wrap: wrap;
@@ -152,10 +331,6 @@
   margin-top: 0.45rem;
 }
 
-.requestIdentity .requestStatuses .status {
-  margin: 0;
-}
-
 .ownerStatus,
 .partnerApproval {
   display: inline-flex;
@@ -233,6 +408,56 @@
 
 .detailsButton[aria-expanded="true"] svg {
   transform: rotate(180deg);
+}
+
+.detailsButton.customerDetailsToggle {
+  display: inline-grid;
+  grid-template-columns: minmax(5rem, auto) 1.5rem;
+  min-height: 2.25rem;
+  gap: 0.4rem;
+  padding: 0.2rem 0.25rem 0.2rem 0.6rem;
+  border-color: #cce1d9;
+  background: #f4f9f6;
+  text-align: start;
+  transition: background-color 150ms ease, border-color 150ms ease;
+}
+
+.detailsButton.customerDetailsToggle:hover:not(:disabled) {
+  border-color: #8bb5a7;
+  background: #eaf5ef;
+}
+
+.customerToggleIcon {
+  display: grid;
+  width: 1.5rem;
+  height: 1.5rem;
+  place-items: center;
+  border-radius: 0.25rem;
+  background: #dcefe6;
+  color: #07574f;
+}
+
+.customerToggleIcon svg { transition: transform 150ms ease; }
+
+.detailsButton.customerDetailsToggle[aria-expanded="true"] {
+  border-color: #07574f;
+  background: #07574f;
+  color: #fff;
+}
+
+.customerDetailsToggle[aria-expanded="true"] .customerToggleIcon {
+  background: #246b60;
+  color: #fff;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .customerToggleSpinner { animation: customerToggleSpin 800ms linear infinite; }
+  @keyframes customerToggleSpin { to { transform: rotate(360deg); } }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .customerDetailsToggle,
+  .customerToggleIcon svg { transition: none; }
 }
 
 .request[data-expanded] .requestBody {
@@ -690,10 +915,6 @@
 }
 
 .confirmationTerms {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  align-items: start;
-  gap: 0.55rem;
   margin-top: 0.8rem;
   padding: 0.65rem;
   border: 1px solid #d2e0db;
@@ -702,21 +923,65 @@
   font-size: 0.875rem;
 }
 
-.confirmationTerms input {
-  width: 1rem;
-  height: 1rem;
-  margin: 0.15rem 0 0;
-  accent-color: #02665e;
+.confirmationTermsLabel {
+  position: relative;
+  display: grid;
+  grid-template-columns: 1.25rem minmax(0, 1fr);
+  align-items: start;
+  gap: 0.55rem;
+  cursor: pointer;
 }
 
-.confirmationTerms label {
-  cursor: pointer;
+.confirmationTermsLabel input {
+  position: absolute;
+  display: block;
+  inset: 0 auto auto 0;
+  width: 1.25rem;
+  height: 1.25rem;
+  margin: 0;
+  opacity: 0;
+}
+
+.confirmationTermsBox {
+  box-sizing: border-box;
+  display: grid;
+  width: 1.25rem;
+  height: 1.25rem;
+  place-items: center;
+  border: 1.5px solid #5a8075;
+  border-radius: 0.25rem;
+  background: #fff;
+  color: #fff;
+}
+
+.confirmationTermsBox svg { visibility: hidden; }
+
+.confirmationTermsLabel input:checked + .confirmationTermsBox {
+  border-color: #00645e;
+  background: #00645e;
+}
+
+.confirmationTermsLabel input:checked + .confirmationTermsBox svg { visibility: visible; }
+
+.confirmationTermsLabel input:focus-visible + .confirmationTermsBox {
+  outline: 2px solid #00645e;
+  outline-offset: 2px;
+}
+
+@media (forced-colors: active) {
+  .confirmationTermsBox { border-color: CanvasText; }
+  .confirmationTermsLabel input:checked + .confirmationTermsBox {
+    border-color: Highlight;
+    background: Highlight;
+    color: HighlightText;
+  }
 }
 
 .confirmationTerms a {
   display: block;
   width: fit-content;
   margin-top: 0.2rem;
+  margin-inline-start: 1.8rem;
   color: #07574f;
   font-weight: 650;
   text-decoration: underline;
