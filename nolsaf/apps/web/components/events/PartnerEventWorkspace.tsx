@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { ArrowLeft, ArrowRight, ArrowUpRight, CalendarClock, Check, ChevronRight, Clock3, Handshake, Inbox, Loader2, MapPinned, Phone, RefreshCw, UsersRound } from "lucide-react";
+import { ArrowLeft, ArrowRight, ArrowUpRight, CalendarClock, Check, ChevronDown, ChevronRight, CircleAlert, Clock3, Handshake, Inbox, Loader2, MapPinned, Phone, RefreshCw, ShieldCheck, UsersRound, VolumeX } from "lucide-react";
 import apiClient from "@/lib/apiClient";
 import ConsentCheck from "./ConsentCheck";
 import EventVenueRecommendations, { ClientVenueRecommendations, type RecommendedVenue } from "./EventVenueRecommendations";
@@ -232,10 +232,14 @@ function Assignment({ request, reload }: { request: Detail; reload: () => void }
     } finally { setBusy(false); }
   }
 
-  const step = nextStep(request, status);
+  const takingAssignment = canAct && !request.partnerAccepted;
+  const step = takingAssignment ? "Take this request" : nextStep(request, status);
   let action: ReactNode;
-  if (canAct && !request.partnerAccepted) {
-    action = <><p className="m-0 text-sm text-[#475f57]">Take responsibility for the availability check and any venue options the client needs.</p><button type="button" className={primary} disabled={actionsLocked} onClick={() => void decide("ACCEPT")}>Accept assignment <ArrowRight size={15} aria-hidden /></button></>;
+  if (takingAssignment) {
+    action = <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
+      <p className="m-0 min-w-0 flex-[1_1_16rem] text-sm leading-snug text-[#475f57]">Check the date with the owner and suggest other venues if needed.</p>
+      <button type="button" className={primary} disabled={actionsLocked} onClick={() => void decide("ACCEPT")}>Accept assignment <ArrowRight size={15} aria-hidden /></button>
+    </div>;
   } else if (canAct && !waitingForCallback) {
     const recording = status === "WAITING_OWNER";
     action = <form className="m-0 space-y-3" onSubmit={e => { e.preventDefault(); void decide(recording ? "RECORD_CALL" : "APPROVE"); }}>
@@ -251,38 +255,34 @@ function Assignment({ request, reload }: { request: Detail; reload: () => void }
 
   return (
     <article className="min-w-0 space-y-3">
-      <section className={`${panel} overflow-hidden`} aria-label="Client brief">
+      <section className={`${panel} @container overflow-hidden`} aria-label="Client brief">
         <header className="px-4 py-4 sm:px-5">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-semibold text-[#47635b]"><span>{event}</span><span className="rounded bg-[#eaf4ef] px-2 py-1 text-[#12584d]">{statusLabel(request.bookingStatus ?? status)}</span></div>
           <h2 ref={heading} tabIndex={-1} className="m-0 mt-2 break-words text-xl font-bold leading-tight sm:text-2xl">{request.propertyTitle || "Event venue"}</h2>
           <div className="mt-3 flex flex-wrap gap-x-4 gap-y-2 text-sm text-[#38584f]"><span className="inline-flex items-start gap-1.5"><CalendarClock size={16} className="mt-0.5 shrink-0 text-[#00645e]" aria-hidden />{schedule}</span><span className="inline-flex items-center gap-1.5"><UsersRound size={16} className="text-[#00645e]" aria-hidden />{guests}</span></div>
         </header>
-        <div className="grid gap-3 border-0 border-t border-solid border-[#e1ebe6] bg-[#f5f9f7] px-4 py-3 text-sm sm:grid-cols-3 sm:px-5">
+        <div className="mx-3 mb-3 grid grid-cols-2 gap-x-3 gap-y-2.5 rounded-md bg-[#f5f9f7] px-3 py-3 text-sm @[32rem]:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.15fr)]">
           <ContactInfo label="Client" contact={request.clientContact} />
           <ContactInfo label="Venue owner" contact={request.ownerContact} />
-          <div><p className="m-0 text-xs font-semibold text-[#4b655e]">Client total</p><p className="m-0 mt-0.5 font-bold tabular-nums">{tsh(request.quote.total)}</p>{request.quote.deposit > 0 && <p className="m-0 text-xs text-[#475f57]">Includes {tsh(request.quote.deposit)} refundable deposit</p>}</div>
+          <div className="col-span-2 min-w-0 border-0 border-t border-solid border-[#dbe5e0] pt-2 @[32rem]:col-span-1 @[32rem]:border-l @[32rem]:border-t-0 @[32rem]:pl-3 @[32rem]:pt-0">
+            <p className="m-0 text-xs font-semibold text-[#4b655e]">Client total</p>
+            <p className="m-0 mt-0.5 font-bold tabular-nums">{tsh(request.quote.total)}</p>
+            {request.quote.deposit > 0 && <p className="m-0 mt-0.5 text-xs leading-snug text-[#475f57]">Includes {tsh(request.quote.deposit)} refundable deposit</p>}
+          </div>
         </div>
       </section>
 
-      <section className={`${panel} border-l-4 border-l-[#128174] px-4 py-4 sm:px-5`} aria-label="Next step">
-        <div className="flex flex-wrap items-start justify-between gap-2">
+      <section className={`${panel} px-4 py-3 sm:px-5`} aria-label="Next step">
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
           <div><p className="m-0 text-xs font-semibold text-[#00645e]">{inactive.includes(status) ? "Outcome" : "Next step"}</p><h3 className="m-0 mt-1 text-base font-bold">{step}</h3></div>
-          {deadline && deadline.at > now && <span className="inline-flex items-center gap-1.5 rounded-md bg-[#eef5f1] px-2 py-1.5 text-xs font-medium text-[#22594d]"><Clock3 size={13} aria-hidden />{deadline.kind} <strong className="tabular-nums">{formatRequestCountdown(deadline.at - now)}</strong></span>}
+          {deadline && deadline.at > now && <span className="inline-flex items-center gap-1.5 rounded-md bg-[#eef5f1] px-2 py-1 text-xs font-medium text-[#22594d]"><Clock3 size={13} aria-hidden />{deadline.kind} <strong className="tabular-nums">{formatRequestCountdown(deadline.at - now)}</strong></span>}
         </div>
-        {action && <div className="mt-3 space-y-3">{action}</div>}
+        {action && <div className="mt-2.5">{action}</div>}
         {notice && <p className="m-0 mt-2 text-sm text-[#00645e]" role="status">{notice}</p>}
         {error && <p className="m-0 mt-2 text-sm text-rose-800" role="alert">{error}</p>}
       </section>
 
-      {request.terms && <details className={`${panel} px-4 py-3 sm:px-5`}>
-        <summary className="cursor-pointer text-sm font-semibold">Venue rules for this request</summary>
-        <div className="mt-2 space-y-1 text-sm text-[#475f57]">
-          {request.terms.earliestStart && request.terms.latestEnd && <p className="m-0">Event hours {request.terms.earliestStart}–{endLabel(request.terms.earliestStart, request.terms.latestEnd)} EAT</p>}
-          {request.terms.noiseCutoff && <p className="m-0">Quiet from {endLabel(request.terms.earliestStart, request.terms.noiseCutoff)} EAT</p>}
-          <ul className="m-0 grid list-none gap-1 p-0 sm:grid-cols-2">{ALLOWED.filter(({ key }) => typeof request.terms?.allowed?.[key] === "boolean").map(({ key, label }) => <li key={key}>{label} · {request.terms?.allowed[key] ? "Allowed" : "Restricted"}</li>)}</ul>
-          {request.terms.permitNote && <p className="m-0">{request.terms.permitNote}</p>}
-        </div>
-      </details>}
+      {request.terms && <VenueRules terms={request.terms} />}
 
       {recommendationOpen && <details ref={venueOptions} id="partner-venue-options" className={`${panel} scroll-mt-4`}>
         <summary className="cursor-pointer px-4 py-3 text-sm font-semibold sm:px-5">Find and recommend alternative venues</summary>
@@ -297,11 +297,48 @@ function Assignment({ request, reload }: { request: Detail; reload: () => void }
   );
 }
 
+function VenueRules({ terms }: { terms: EventTerms }) {
+  const hours = terms.earliestStart && terms.latestEnd ? `${terms.earliestStart}–${endLabel(terms.earliestStart, terms.latestEnd)}` : null;
+  const quietFrom = terms.noiseCutoff ? endLabel(terms.earliestStart, terms.noiseCutoff) : null;
+  const groups = [
+    { label: "Restricted", items: ALLOWED.filter(({ key }) => terms.allowed?.[key] === false), icon: CircleAlert, color: "text-amber-800" },
+    { label: "Allowed", items: ALLOWED.filter(({ key }) => terms.allowed?.[key] === true), icon: Check, color: "text-[#00645e]" },
+  ].filter(group => group.items.length);
+  if (!hours && !quietFrom && !groups.length && !terms.permitNote) return null;
+
+  return <details className={`${panel} @container group`}>
+    <summary className="flex cursor-pointer list-none items-center gap-2 rounded-md px-4 py-3 text-sm font-semibold hover:bg-[#f5f9f7] [&::-webkit-details-marker]:hidden">
+      <ShieldCheck size={16} className="shrink-0 text-[#00645e]" aria-hidden />
+      <span className="flex-1">Venue rules for this request</span>
+      <ChevronDown size={16} className="shrink-0 text-[#4b655e] transition-transform group-open:rotate-180" aria-hidden />
+    </summary>
+    <div className="space-y-3 px-4 pb-3">
+      {(hours || quietFrom) && <dl className="m-0 grid gap-x-4 gap-y-2 rounded-md bg-[#f5f9f7] px-3 py-2 @[24rem]:grid-cols-2">
+        {hours && <div className="flex min-w-0 items-start gap-2">
+          <Clock3 size={14} className="mt-0.5 shrink-0 text-[#00645e]" aria-hidden />
+          <div><dt className="text-xs text-[#4b655e]">Event hours</dt><dd className="m-0 text-xs font-semibold tabular-nums">{hours} EAT</dd></div>
+        </div>}
+        {quietFrom && <div className="flex min-w-0 items-start gap-2">
+          <VolumeX size={14} className="mt-0.5 shrink-0 text-[#00645e]" aria-hidden />
+          <div><dt className="text-xs text-[#4b655e]">Quiet from</dt><dd className="m-0 text-xs font-semibold tabular-nums">{quietFrom} EAT</dd></div>
+        </div>}
+      </dl>}
+      {groups.map(({ label, items, icon: Icon, color }) => <div key={label}>
+        <h3 className={`m-0 flex items-center gap-1.5 text-xs font-semibold ${color}`}><Icon size={14} aria-hidden />{label}</h3>
+        <ul className="m-0 mt-1.5 flex list-none flex-wrap gap-1.5 p-0">
+          {items.map(item => <li key={item.key} className="rounded border border-solid border-[#e1ebe6] px-2 py-1 text-xs text-[#38584f]">{item.label}</li>)}
+        </ul>
+      </div>)}
+      {terms.permitNote && <p className="m-0 text-xs leading-snug text-[#4b655e]"><strong className="text-[#152f2a]">Permit note</strong> {terms.permitNote}</p>}
+    </div>
+  </details>;
+}
+
 function ContactInfo({ label, contact }: { label: string; contact?: Contact }) {
   const phone = contact?.phone?.replace(/[^\d+]/g, "");
   return <div className="min-w-0">
     <p className="m-0 text-xs font-semibold text-[#4b655e]">{label}</p>
     <p className="m-0 mt-0.5 break-words font-semibold">{contact?.fullName || contact?.name || contact?.email || "Contact unavailable"}</p>
-    {phone && <a href={`tel:${phone}`} className="mt-0.5 inline-flex items-center gap-1 text-xs font-semibold text-[#00645e]"><Phone size={12} aria-hidden />{contact?.phone}</a>}
+    {phone && <a href={`tel:${phone}`} className="mt-0.5 inline-flex max-w-full items-center gap-1 text-xs font-semibold text-[#00645e] underline-offset-2"><Phone size={12} className="shrink-0" aria-hidden /><span className="min-w-0 break-all tabular-nums">{contact?.phone}</span></a>}
   </div>;
 }
