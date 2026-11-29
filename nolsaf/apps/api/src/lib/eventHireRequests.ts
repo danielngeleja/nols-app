@@ -43,6 +43,7 @@ export const validEventReference = (s: unknown) => typeof s === "string" && /^er
 const reference = (prefix: string) => `${prefix}_${randomBytes(24).toString("base64url")}`;
 function fail(message: string, code: string, status = 409): never { throw new EventHireError(message, status, code); }
 const hour = 3_600_000;
+const assistedReviewHoldMs = 2 * hour;
 
 /** Operating hours: 09:00–18:00 EAT daily. Absolute expiry still applies overnight. */
 export function addEventOperatingMinutes(date: Date, count: number): Date {
@@ -242,9 +243,10 @@ export async function decideEventRequest(db: any, actor: EventActor, ref: string
       const current = await offeringFor(tx, row.propertyId);
       if (current.eventHire.termsFingerprint !== row.termsFingerprint) fail("Venue terms changed. Request a fresh quote.", "TERMS_CHANGED");
       await assertSpaceFree(tx, row.propertyId, row.startsAt, row.endsAt, now, row.id);
+      const holdDuration = row.assisted ? assistedReviewHoldMs : hour;
       data = { status: row.assisted ? "OWNER_CONFIRMED" : "READY_TO_PAY", ownerConfirmedAt: now,
         confirmedOwnerId: property.ownerId, confirmationVia: actor.kind === "OWNER" ? "APP" : "PARTNER_CALL",
-        holdExpiresAt: acknowledgingCall ? row.holdExpiresAt : new Date(Math.min(now.getTime() + hour, new Date(row.expiresAt).getTime())) };
+        holdExpiresAt: acknowledgingCall ? row.holdExpiresAt : new Date(Math.min(now.getTime() + holdDuration, new Date(row.expiresAt).getTime(), new Date(row.startsAt).getTime())) };
     } else if (input.action === "VERIFY_CALL" && actor.kind === "ADMIN" && row.status === "OWNER_CONFIRMED" && row.confirmationVia === "PARTNER_CALL") {
       if (!input.attested || !input.note) fail("Record your independent call with the owner.", "EVIDENCE_REQUIRED", 400);
       const assigned = await tx.salesPartnerProfile.findUnique({ where: { id: row.salesPartnerId }, select: { userId: true } });

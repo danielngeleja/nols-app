@@ -274,11 +274,11 @@ export default function EventRequestDesk({ audience, propertyId, embedded = fals
     const humanAction = e.action.toLowerCase().replace(/_/g, " ");
     const title = entry?.title || humanAction.charAt(0).toUpperCase() + humanAction.slice(1);
     return <li key={`${e.createdAt}-${i}`}>
-      <div className={s.activityLine}>
-        <strong>{title}</strong>
+      <strong className={s.activityTitle}>{title}</strong>
+      <p className={s.activityMeta}>
+        {entry?.actor && <><span>{entry.actor}</span><span aria-hidden="true">·</span></>}
         <time dateTime={e.createdAt}>{when(e.createdAt)} EAT</time>
-      </div>
-      {entry?.actor && <p>{entry.actor}</p>}
+      </p>
       {e.details?.note && <p className={s.activityNote}>{e.details.note}</p>}
     </li>;
   })}</ol>;

@@ -193,11 +193,19 @@ describe("decisions and authorisation", () => {
     const db = database();
     const row = await decideEventRequest(db, { kind: "OWNER", userId: 20 }, ref, { action: "CONFIRM", version: 1, termsAccepted: true }, now);
     expect(row).toMatchObject({ status: "OWNER_CONFIRMED", confirmationVia: "APP", confirmedOwnerId: 20 });
-    expect(row.holdExpiresAt.getTime() - now.getTime()).toBe(3600000);
+    expect(row.holdExpiresAt.getTime() - now.getTime()).toBe(2 * 3600000);
+  });
+  it.each(["expiresAt", "startsAt"])("caps a phone-confirmed assisted hold at %s", async (limit) => {
+    const cutoff = new Date(now.getTime() + 75 * 60_000);
+    const db = database(record({ [limit]: cutoff }));
+    const row = await decideEventRequest(db, { kind: "PARTNER", userId: 31, partnerId: 30 }, ref,
+      { action: "RECORD_CALL", version: 1, attested: true, note: "The owner confirmed the requested slot." }, now);
+    expect(row).toMatchObject({ status: "OWNER_CONFIRMED", confirmationVia: "PARTNER_CALL", holdExpiresAt: cutoff });
   });
   it("allows a direct request without forcing an Agency Desk partner", async () => {
     const db = database(record({ assisted: false, salesPartnerId: null }));
-    expect((await decideEventRequest(db, { kind: "OWNER", userId: 20 }, ref, { action: "CONFIRM", version: 1, termsAccepted: true }, now)).status).toBe("READY_TO_PAY");
+    const row = await decideEventRequest(db, { kind: "OWNER", userId: 20 }, ref, { action: "CONFIRM", version: 1, termsAccepted: true }, now);
+    expect(row).toMatchObject({ status: "READY_TO_PAY", holdExpiresAt: new Date(now.getTime() + 3600000) });
   });
   it("a client cannot confirm owner availability", async () => {
     await expect(decideEventRequest(database(), { kind: "CLIENT", userId: 10 }, ref, { action: "CONFIRM", version: 1, termsAccepted: true }, now)).rejects.toMatchObject({ status: 403 });

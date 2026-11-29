@@ -533,7 +533,7 @@
 
 .activity {
   margin: 0;
-  padding: 0.65rem 0.8rem;
+  padding: 0.7rem 0.85rem;
   color: #405b53;
   font-size: 0.8rem;
   list-style: none;
@@ -542,18 +542,24 @@
 .activity li {
   position: relative;
   margin-inline-start: 0.25rem;
-  padding: 0 0 0.65rem 0.8rem;
-  border-inline-start: 1px solid #c7ddd4;
+  padding: 0 0 0.55rem 0.8rem;
 }
 
 .activity li:last-child {
   padding-bottom: 0;
-  border-color: transparent;
+}
+
+.activity li:not(:last-child)::after {
+  position: absolute;
+  inset: 0.5rem auto -0.5rem 0;
+  border-inline-start: 1px solid #c7ddd4;
+  content: "";
 }
 
 .activity li::before {
   position: absolute;
-  inset-block-start: 0.32rem;
+  z-index: 1;
+  inset-block-start: 0.35rem;
   inset-inline-start: -0.25rem;
   width: 0.45rem;
   height: 0.45rem;
@@ -566,29 +572,30 @@
   background: #02665e;
 }
 
-.activityLine {
+.activityTitle {
+  display: block;
+  color: #12322b;
+  overflow-wrap: anywhere;
+}
+
+.activityMeta {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  justify-content: space-between;
-  gap: 0.2rem 0.75rem;
-}
-
-.activityLine strong {
-  color: #12322b;
-}
-
-.activityLine time {
+  gap: 0.05rem 0.35rem;
+  margin: 0.125rem 0 0;
   color: #526862;
   font-size: 0.75rem;
   font-variant-numeric: tabular-nums;
 }
 
-.activity p {
-  margin: 0.15rem 0 0;
-}
-
 .activity .activityNote {
+  width: fit-content;
+  max-width: 100%;
+  margin: 0.3rem 0 0;
+  border-radius: 0.25rem;
+  background: #f3f7f5;
+  padding: 0.25rem 0.5rem;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
