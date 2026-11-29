@@ -53,6 +53,13 @@ const latestPartnerAction = {
 const partnerAccepted = (action: { action: string; actorUserId: number | null } | undefined, userId: number) =>
   action?.action === "ACCEPT" && action.actorUserId === userId;
 
+type AuditEvent = { action: string; actorUserId: number | null; details: Prisma.JsonValue };
+function assignmentTarget(event: AuditEvent) {
+  if (event.action !== "ASSIGN" || !event.details || typeof event.details !== "object" || Array.isArray(event.details)) return null;
+  const id = event.details.partnerId;
+  return typeof id === "number" && Number.isSafeInteger(id) && id > 0 ? id : null;
+}
+
 // Actor middleware uses Express next explicitly; handlers below share the same
 // actor scope for list, detail and mutation. References are not authorisation.
 function actorRouter(kind: EventActor["kind"]) {
@@ -91,14 +98,44 @@ function actorRouter(kind: EventActor["kind"]) {
         ...(kind === "PARTNER" ? { booking: { select: { status: true } } } : {}) } });
     if (!row) return res.status(404).json(missing);
     const recommendation = row.events.find((e: any) => e.action === "VENUES_RECOMMENDED")?.details;
-    const assignment = kind === "PARTNER" ? await prisma.eventHireRequestEvent.findFirst({
-      where: { requestId: row.id, ...latestPartnerAction.where }, orderBy: latestPartnerAction.orderBy, select: latestPartnerAction.select,
+    const assignment = (kind === "PARTNER" || (kind === "ADMIN" && row.salesPartnerId)) ? await prisma.eventHireRequestEvent.findFirst({
+      where: { requestId: row.id, ...latestPartnerAction.where }, orderBy: latestPartnerAction.orderBy,
+      select: { ...latestPartnerAction.select, createdAt: true },
     }) : null;
+    let adminDetail;
+    if (kind === "ADMIN") {
+      const audit: AuditEvent[] = row.events;
+      const actorIds = [...new Set(audit.flatMap(event => event.actorUserId == null ? [] : [event.actorUserId]))];
+      const partnerIds = [...new Set([row.salesPartnerId, ...audit.map(assignmentTarget)].filter((id): id is number => typeof id === "number"))];
+      const partnerSelect = { id: true, agentCode: true, userId: true, user: { select: { name: true, fullName: true } } } satisfies Prisma.SalesPartnerProfileSelect;
+      type AuditPartner = Prisma.SalesPartnerProfileGetPayload<{ select: typeof partnerSelect }>;
+      const [actors, partners] = await Promise.all([
+        actorIds.length ? prisma.user.findMany({ where: { id: { in: actorIds } }, select: { id: true, name: true, fullName: true } }) : [],
+        partnerIds.length ? prisma.salesPartnerProfile.findMany({ where: { id: { in: partnerIds } }, select: partnerSelect }) : [],
+      ]);
+      const actorNames = new Map(actors.map(actor => [actor.id, actor.fullName || actor.name] as const));
+      const partnerProfiles = new Map<number, AuditPartner>(partners.map(partner => [partner.id, partner] as const));
+      const partnerIdentity = (id: number) => {
+        const profile = partnerProfiles.get(id);
+        return { id, name: profile?.user.fullName || profile?.user.name || null, agentCode: profile?.agentCode ?? null };
+      };
+      const accepted = partnerAccepted(assignment ?? undefined, partnerProfiles.get(row.salesPartnerId)?.userId ?? -1);
+      adminDetail = {
+        assignedPartner: row.salesPartnerId ? { ...partnerIdentity(row.salesPartnerId), accepted, acceptedAt: accepted ? assignment?.createdAt : null } : null,
+        assignedPartnerId: row.salesPartnerId ?? null,
+        events: row.events.map((event: AuditEvent & { id: number; createdAt: Date }) => {
+          const target = assignmentTarget(event);
+          return { id: event.id, action: event.action, createdAt: event.createdAt, details: event.details,
+            actor: event.actorUserId == null ? null : { id: event.actorUserId, name: actorNames.get(event.actorUserId) ?? null },
+            ...(target !== null ? { assignedPartner: partnerIdentity(target) } : {}) };
+        }),
+      };
+    }
     return res.json({ ...eventRequestView(row), ...(["ADMIN", "PARTNER"].includes(kind) ? { ownerContact: row.property.owner,clientContact:row.client } : {}),
       ...(kind === "PARTNER" ? { partnerAccepted: partnerAccepted(assignment ?? undefined, req.eventActor.userId), bookingStatus: row.booking?.status ?? null } : {}),
       ...((kind === "CLIENT" || kind === "PARTNER") && recommendation ? { recommendations: recommendation.recommendations, recommendationNote: recommendation.recommendationNote } : {}),
       events: row.events.map((e: any) => ({ action: e.action, createdAt: e.createdAt,
-      ...(["ADMIN", "PARTNER"].includes(kind) ? { details: e.details } : {}) })) });
+      ...(kind === "PARTNER" ? { details: e.details } : {}) })), ...adminDetail });
   }));
   router.post("/:ref/decide", blockImpersonated as RequestHandler, writeLimit, run(async (req, res) => {
     return res.json(eventRequestView(await decideEventRequest(db, req.eventActor, req.params.ref, req.body)));

@@ -3,7 +3,7 @@
 import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { CalendarClock, CheckCircle2, ChevronDown, CircleDashed, Loader2, PhoneCall, Search, ShieldCheck, UserPlus, XCircle } from "lucide-react";
+import { CalendarClock, CheckCircle2, ChevronDown, CircleDashed, Handshake, Loader2, PhoneCall, Search, ShieldCheck, UserPlus, XCircle } from "lucide-react";
 import apiClient from "@/lib/apiClient";
 import { ALLOWED, endLabel, EVENT_TYPES, SPACE_TYPES, tsh } from "../eventHireTypes";
 import { formatRequestCountdown, requestDeadline, useRequestClock } from "../eventRequestTiming";
@@ -11,16 +11,41 @@ import {
   ACTIVE_REQUEST, NEED_LABEL, REQUEST_LABEL, errorText, refreshEventHire, relative, requestNeeds, span, usePulse, when,
   type RequestRow,
 } from "./eventAdmin";
-import { ErrorNote, EyeButton, Loading, Pill, RecordDialog, Segments, SortTh, btnPrimary, field, sortRows, type SortState } from "./ui";
+import { ErrorNote, EyeButton, Loading, Pill, RecordDialog, Segments, SortTh, btn, btnPrimary, field, sortRows, type SortState } from "./ui";
 
 type View = "needs" | "open" | "callback" | "partner" | "escalated" | "WAITING_OWNER" | "READY_TO_PAY" | "closed" | "all";
 const VIEWS: View[] = ["needs", "open", "callback", "partner", "escalated", "WAITING_OWNER", "READY_TO_PAY", "closed", "all"];
 type SortKey = "date" | "event" | "venue" | "route" | "total" | "status" | "next";
+type PartnerIdentity = { id: number; name: string | null; agentCode: string | null };
 type Detail = RequestRow & {
   ownerContact?: { name: string; phone?: string };
   clientContact?: { name?: string; fullName?: string; phone?: string; email?: string };
-  events: { action: string; createdAt: string; details?: { note?: string } }[];
+  assignedPartner?: (PartnerIdentity & { accepted: boolean; acceptedAt: string | null }) | null;
+  events: { id: number; action: string; createdAt: string; details?: { note?: string }; actor: { id: number; name: string | null } | null; assignedPartner?: PartnerIdentity }[];
 };
+
+const activityLabels: Record<string, [label: string, role?: string]> = {
+  REQUESTED: ["Date request submitted", "Client"],
+  ASSIGN: ["Sales partner assigned", "NoLSAF admin"],
+  ACCEPT: ["Assignment accepted", "Sales partner"],
+  RECORD_CALL: ["Owner call recorded", "Sales partner"],
+  CONFIRM: ["Availability confirmed", "Venue owner"],
+  VERIFY_CALL: ["Owner callback verified", "NoLSAF admin"],
+  APPROVE: ["Availability approved", "Sales partner"],
+  DECLINE: ["Requested time declined", "Venue owner"],
+  CANCEL: ["Request cancelled", "Client"],
+  VENUES_RECOMMENDED: ["Venue recommendations sent", "Sales partner"],
+  OWNER_REMINDER: ["Reminder sent to venue owner"],
+  ESCALATED: ["Request escalated for follow-up"],
+  EXPIRED: ["Request expired"],
+  CHECKOUT_STARTED: ["Checkout started", "Client"],
+  BOOKING_CONFIRMED: ["Booking confirmed after payment"],
+  LATE_PAYMENT_REVIEW: ["Late payment sent for review"],
+  EXTRA_PAYMENT_REVIEW: ["Additional payment sent for review"],
+  PAYMENT_DECLINED: ["Payment declined"],
+  CHECKOUT_EXPIRED: ["Checkout expired"],
+};
+const partnerName = (partner: PartnerIdentity) => partner.name || partner.agentCode || `Partner #${partner.id}`;
 
 const TZ = "Africa/Dar_es_Salaam";
 const eventName = (key: string) => EVENT_TYPES.find(e => e.key === key)?.label || key.toLowerCase().replace(/_/g, " ");
@@ -207,7 +232,9 @@ function RequestDialog({ reference, onClose }: { reference: string; onClose: () 
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
-  const [partners, setPartners] = useState<{ id: number; name: string; agentCode: string }[]>([]);
+  const [partners, setPartners] = useState<PartnerIdentity[] | null>(null);
+  const [partnerError, setPartnerError] = useState("");
+  const [changingPartner, setChangingPartner] = useState(false);
   const [partner, setPartner] = useState("");
   const [note, setNote] = useState("");
   const [attested, setAttested] = useState(false);
@@ -217,7 +244,6 @@ function RequestDialog({ reference, onClose }: { reference: string; onClose: () 
     catch (e) { setError(errorText(e, "Could not open this request.")); }
   }, [reference]);
   useEffect(() => { void load(); }, [load]);
-  useEffect(() => { void apiClient.get("/api/admin/event-requests/assignment/partners").then(r => setPartners(r.data.partners)).catch(() => setPartners([])); }, []);
 
   const d = detail;
   const deadline = d ? requestDeadline(d) : null;
@@ -229,20 +255,38 @@ function RequestDialog({ reference, onClose }: { reference: string; onClose: () 
   }, [expiredWhileOpen, load]);
   const canAssign = Boolean(d && deadline && !expiredWhileOpen && d.assisted && !d.partnerApprovedAt && status !== "PAYMENT_PENDING");
   const canVerify = Boolean(d && status === "OWNER_CONFIRMED" && d.confirmationVia === "PARTNER_CALL");
+  const showPartnerPicker = canAssign && (!d?.partnerAssigned || changingPartner);
+  useEffect(() => {
+    if (!showPartnerPicker) return;
+    const controller = new AbortController();
+    setPartners(null); setPartnerError("");
+    apiClient.get<{ partners: PartnerIdentity[] }>("/api/admin/event-requests/assignment/partners", { signal: controller.signal })
+      .then(({ data }) => { if (!controller.signal.aborted) setPartners(data.partners); })
+      .catch(cause => { if (!controller.signal.aborted) setPartnerError(errorText(cause, "Could not load eligible partners.")); });
+    return () => controller.abort();
+  }, [showPartnerPicker]);
+
+  const candidates = partners?.filter(candidate => candidate.id !== d?.assignedPartnerId);
 
   const decide = async (action: "ASSIGN" | "VERIFY_CALL") => {
     if (!d) return;
     setBusy(true); setError(""); setNotice("");
     try {
-      await apiClient.post(`/api/admin/event-requests/${encodeURIComponent(d.reference)}/decide`, {
+      const { data } = await apiClient.post<{ version: number }>(`/api/admin/event-requests/${encodeURIComponent(d.reference)}/decide`, {
         version: d.version, action,
         ...(action === "ASSIGN" ? { partnerId: Number(partner) } : { note, attested }),
       });
-      setNotice(action === "ASSIGN" ? "Partner assigned. They can now confirm the date with the owner." : "Callback recorded. The request can move to checkout.");
+      if (action === "ASSIGN") {
+        const assigned = candidates?.find(candidate => candidate.id === Number(partner));
+        if (assigned) setDetail({ ...d, version: data.version, partnerAssigned: true, assignedPartnerId: assigned.id,
+          assignedPartner: { ...assigned, accepted: false, acceptedAt: null } });
+        setChangingPartner(false);
+      }
+      setNotice(action === "ASSIGN" ? "Assignment saved. The sales partner can now review the request." : "Callback recorded. The sales partner can now approve availability.");
       setNote(""); setAttested(false); setPartner("");
       await load();
       refreshEventHire();
-    } catch (e) { setError(errorText(e)); await load(); }
+    } catch (e) { await load(); setError(errorText(e)); }
     finally { setBusy(false); }
   };
 
@@ -301,17 +345,36 @@ function RequestDialog({ reference, onClose }: { reference: string; onClose: () 
             </section>
           )}
 
-          {canAssign && (
+          {(d.partnerAssigned || canAssign) && (
             <section className="rounded-lg border border-solid border-[#b9d6ca] bg-[#f7fbf9] p-3.5">
-              <p className="m-0 flex items-center gap-2 text-[13px] font-semibold text-neutral-900"><UserPlus className="h-4 w-4 text-[#02665e]" />{d.partnerAssigned ? "Reassign the sales partner" : "Assign a sales partner"}</p>
-              <p className="m-0 mt-1 text-xs text-neutral-600">Choose an eligible partner to confirm the date with the venue owner.</p>
-              <div className="mt-3 grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
-                <select className={`${field} bg-white`} disabled={busy} value={partner} onChange={e => setPartner(e.target.value)} aria-label="Sales partner">
-                  <option value="">Choose an eligible partner</option>
-                  {partners.map(p => <option key={p.id} value={p.id}>{p.name || p.agentCode} · {p.agentCode}</option>)}
-                </select>
-                <button type="button" className={btnPrimary} disabled={busy || !partner} onClick={() => void decide("ASSIGN")}>{busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <UserPlus className="h-4 w-4" />}Assign</button>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex min-w-0 items-start gap-2.5">
+                  <span className="grid h-8 w-8 shrink-0 place-items-center rounded-md bg-[#e8f3ee] text-[#02665e]"><Handshake size={16} aria-hidden /></span>
+                  <div className="min-w-0">
+                    <h3 className="m-0 text-xs font-medium text-neutral-600">{d.partnerAssigned ? "Assigned sales partner" : "Assign a sales partner"}</h3>
+                    {d.assignedPartner && <p className="m-0 mt-0.5 flex flex-wrap items-baseline gap-x-2 text-sm font-semibold text-neutral-900">
+                      {partnerName(d.assignedPartner)}{d.assignedPartner.name && d.assignedPartner.agentCode && <span className="font-mono text-[11px] font-normal text-neutral-600">{d.assignedPartner.agentCode}</span>}
+                    </p>}
+                    {d.partnerAssigned && !d.assignedPartner && <p className="m-0 mt-0.5 text-sm text-neutral-700">Partner details unavailable</p>}
+                    {d.assignedPartner?.acceptedAt && <p className="m-0 mt-0.5 text-xs text-neutral-600">Accepted <time dateTime={d.assignedPartner.acceptedAt}>{when(d.assignedPartner.acceptedAt)} EAT</time></p>}
+                  </div>
+                </div>
+                {d.partnerAssigned && <div className="flex flex-wrap items-center gap-2">
+                  <Pill kind={d.partnerApprovedAt || d.assignedPartner?.accepted ? "teal" : "slate"}>{d.partnerApprovedAt ? "Availability approved" : d.assignedPartner?.accepted ? "Accepted" : "Assigned"}</Pill>
+                  {canAssign && <button type="button" className={btn} aria-expanded={showPartnerPicker} disabled={busy} onClick={() => { setChangingPartner(value => !value); setPartner(""); }}>{changingPartner ? "Cancel change" : "Change partner"}</button>}
+                </div>}
               </div>
+              {showPartnerPicker && <div className="mt-3 border-0 border-t border-solid border-[#dbe8e1] pt-3">
+                {partnerError ? <ErrorNote>{partnerError}</ErrorNote> : candidates === undefined ? <p role="status" className="m-0 text-xs text-neutral-600">Loading eligible partners…</p> : candidates.length === 0 ? <p className="m-0 text-xs text-neutral-600">{d.partnerAssigned ? "No other eligible partners are available." : "No eligible partners are available."}</p> : (
+                  <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
+                    <select className={`${field} bg-white`} disabled={busy} value={partner} onChange={e => setPartner(e.target.value)} aria-label={d.partnerAssigned ? "Replacement sales partner" : "Sales partner"}>
+                      <option value="">Choose an eligible partner</option>
+                      {candidates.map(p => <option key={p.id} value={p.id}>{partnerName(p)}{p.name && p.agentCode && ` · ${p.agentCode}`}</option>)}
+                    </select>
+                    <button type="button" className={btnPrimary} disabled={busy || !partner} onClick={() => void decide("ASSIGN")}>{busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <UserPlus className="h-4 w-4" />}{d.partnerAssigned ? "Reassign" : "Assign"}</button>
+                  </div>
+                )}
+              </div>}
             </section>
           )}
 
@@ -326,19 +389,24 @@ function RequestDialog({ reference, onClose }: { reference: string; onClose: () 
             </details>
           )}
 
-          <section>
-            <p className="m-0 mb-2 text-[11px] font-semibold text-neutral-500">Activity</p>
+          <section aria-labelledby="event-request-activity" className="rounded-lg border border-solid border-neutral-200">
+            <h3 id="event-request-activity" className="m-0 border-0 border-b border-solid border-neutral-100 px-3.5 py-2.5 text-[13px] font-semibold text-neutral-900">Request activity</h3>
             {d.events.length ? (
-              <ol className="m-0 list-none space-y-0 border-0 border-l border-solid border-neutral-200 p-0 pl-4">
-                {d.events.map((e, i) => (
-                  <li key={`${e.createdAt}-${i}`} className="relative pb-3 last:pb-0">
-                    <span className="absolute -left-[21px] top-1.5 h-2 w-2 rounded-full bg-neutral-300" aria-hidden />
-                    <p className="m-0 text-[12px] font-medium text-neutral-800">{e.action.charAt(0) + e.action.slice(1).toLowerCase().replace(/_/g, " ")}</p>
-                    <p className="m-0 text-[11px] text-neutral-500">{when(e.createdAt)}{e.details?.note ? ` · ${e.details.note}` : ""}</p>
-                  </li>
-                ))}
+              <ol className="m-0 list-none divide-y divide-neutral-100 p-0">
+                {d.events.map(e => {
+                  const [title, role] = activityLabels[e.action] ?? [e.action.charAt(0) + e.action.slice(1).toLowerCase().replace(/_/g, " ")];
+                  return <li key={e.id} className="grid gap-x-4 gap-y-1 px-3.5 py-2.5 sm:grid-cols-[minmax(0,1fr)_auto]">
+                    <div className="min-w-0">
+                      <p className="m-0 text-[13px] font-semibold text-neutral-900">{title}</p>
+                      <p className="m-0 mt-0.5 text-xs text-neutral-600">{e.actor ? <><span className="font-medium text-neutral-800">{e.actor.name || `User #${e.actor.id}`}</span>{role && ` · ${role}`}</> : role ? `${role} · Name not recorded` : "NoLSAF system"}</p>
+                      {e.assignedPartner && <p className="m-0 mt-1 text-xs text-[#07574f]">Assigned to <strong>{partnerName(e.assignedPartner)}</strong>{e.assignedPartner.name && e.assignedPartner.agentCode && ` · ${e.assignedPartner.agentCode}`}</p>}
+                    </div>
+                    <time dateTime={e.createdAt} className="text-xs tabular-nums text-neutral-600">{when(e.createdAt)} EAT</time>
+                    {e.details?.note && <p className="m-0 mt-0.5 whitespace-pre-wrap break-words rounded-md bg-neutral-50 px-2.5 py-1.5 text-xs text-neutral-700 sm:col-span-2">{e.details.note}</p>}
+                  </li>;
+                })}
               </ol>
-            ) : <p className="m-0 text-[12px] text-neutral-500">No activity recorded yet.</p>}
+            ) : <p className="m-0 px-3.5 py-2.5 text-[12px] text-neutral-600">No activity recorded yet.</p>}
           </section>
         </div>
       )}

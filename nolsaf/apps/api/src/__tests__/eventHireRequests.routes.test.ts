@@ -3,7 +3,7 @@ import request from "supertest";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 const h = vi.hoisted(() => ({
   session: { user: null as any, partnerId: 30 as number | null },
-  db: { eventHireRequest: { findMany: vi.fn(), findFirst: vi.fn(), count: vi.fn() }, eventHireRequestEvent: { findFirst: vi.fn() }, salesPartnerProfile: { findUnique: vi.fn() }, eventHireBlock: { updateMany: vi.fn() }, property: { findFirst: vi.fn() }, propertyEventHire: { findMany: vi.fn(), findFirst: vi.fn() },eventHireBooking:{findFirst:vi.fn()} },
+  db: { eventHireRequest: { findMany: vi.fn(), findFirst: vi.fn(), count: vi.fn() }, eventHireRequestEvent: { findFirst: vi.fn() }, salesPartnerProfile: { findUnique: vi.fn(), findMany: vi.fn() }, user: { findMany: vi.fn() }, eventHireBlock: { updateMany: vi.fn() }, property: { findFirst: vi.fn() }, propertyEventHire: { findMany: vi.fn(), findFirst: vi.fn() },eventHireBooking:{findFirst:vi.fn()} },
   gate: { failure: null as string | null },
   create: vi.fn(), decide: vi.fn(),
 }));
@@ -144,6 +144,34 @@ describe("partner record Hired events", () => {
 });
 
 describe("private event routes", () => {
+  it("identifies the current partner and historical assignment actors and targets for admins only", async () => {
+    h.session.user.role = "ADMIN";
+    const createdAt = new Date("2026-11-29T01:15:00Z");
+    h.db.eventHireRequest.findFirst.mockResolvedValue({ id: 12, reference: ref, status: "OWNER_CONFIRMED", salesPartnerId: 30, property: { title: "Venue" }, events: [
+      { id: 3, action: "ASSIGN", actorUserId: 10, createdAt, details: { partnerId: 30 } },
+      { id: 2, action: "ASSIGN", actorUserId: 10, createdAt, details: { partnerId: 25 } },
+      { id: 1, action: "EXPIRED", actorUserId: null, createdAt, details: {} },
+    ] });
+    h.db.eventHireRequestEvent.findFirst.mockResolvedValue({ action: "ACCEPT", actorUserId: 31, createdAt });
+    h.db.user.findMany.mockResolvedValue([{ id: 10, fullName: "Admin One" }]);
+    h.db.salesPartnerProfile.findMany.mockResolvedValue([
+      { id: 30, agentCode: "NSA-DAR-0030", userId: 31, user: { fullName: "Current Partner" } },
+      { id: 25, agentCode: "NSA-DAR-0025", userId: 26, user: { name: "Previous Partner" } },
+    ]);
+    const admin = await request(app).get(`/api/admin/event-requests/${ref}`);
+    expect(admin.status).toBe(200);
+    expect(admin.body).toMatchObject({ assignedPartnerId: 30, assignedPartner: { name: "Current Partner", agentCode: "NSA-DAR-0030", accepted: true, acceptedAt: createdAt.toISOString() }, events: [
+      { id: 3, actor: { name: "Admin One" }, assignedPartner: { id: 30, name: "Current Partner" }, createdAt: createdAt.toISOString() },
+      { id: 2, actor: { name: "Admin One" }, assignedPartner: { id: 25, name: "Previous Partner" } },
+      { id: 1, actor: null },
+    ] });
+    h.session.user.role = "USER";
+    const customer = await request(app).get(`/api/customer/event-requests/${ref}`);
+    expect(customer.status).toBe(200);
+    expect(customer.body.assignedPartner).toBeUndefined();
+    expect(customer.body.events[0]).toEqual({ action: "ASSIGN", createdAt: createdAt.toISOString() });
+  });
+
   it("projects partner acceptance and the booking outcome for the assigned request queue", async () => {
     const row = { id: 12, reference: ref, salesPartnerId: 30, status: "BOOKED", property: { title: "Venue" }, booking: { status: "COMPLETED" } };
     h.db.eventHireRequest.findMany.mockResolvedValue([
