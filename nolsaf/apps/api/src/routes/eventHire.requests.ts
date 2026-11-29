@@ -60,16 +60,49 @@ function assignmentTarget(event: AuditEvent) {
   return typeof id === "number" && Number.isSafeInteger(id) && id > 0 ? id : null;
 }
 
+type AssignmentTiming = { started: number; phase: string; phaseStarted: number; durations: Record<string, number> };
+
+function markAssignmentTiming(res: Response, nextPhase: string) {
+  const timing: AssignmentTiming | undefined = res.locals.assignmentTiming;
+  if (!timing) return;
+  const now = performance.now();
+  timing.durations[timing.phase] = Math.round(now - timing.phaseStarted);
+  timing.phase = nextPhase;
+  timing.phaseStarted = now;
+}
+
+const startAssignmentTiming: RequestHandler = (req, res, next) => {
+  if (req.method !== "GET" || req.path !== "/") return next();
+  const started = performance.now();
+  const timing: AssignmentTiming = { started, phase: "ip_limit", phaseStarted: started, durations: {} };
+  res.locals.assignmentTiming = timing;
+  res.once("close", () => {
+    const elapsed = Math.round(performance.now() - timing.started);
+    if (elapsed < 1000 && res.writableFinished && res.statusCode < 500) return;
+    const phase = timing.phase;
+    markAssignmentTiming(res, "closed");
+    console.warn(JSON.stringify({ event: "sales_event_assignments_timing", requestId: res.getHeader("x-request-id"),
+      status: res.headersSent ? res.statusCode : null, aborted: !res.writableFinished, durationMs: elapsed,
+      phase, phasesMs: timing.durations }));
+  });
+  next();
+};
+
+function assignmentPhase(name: string): RequestHandler {
+  return (_req, res, next) => { markAssignmentTiming(res, name); next(); };
+}
+
 // Actor middleware uses Express next explicitly; handlers below share the same
 // actor scope for list, detail and mutation. References are not authorisation.
 function actorRouter(kind: EventActor["kind"]) {
   const router = Router();
-  router.use(ipLimit, requireAuth as RequestHandler, feature);
+  if (kind === "PARTNER") router.use(startAssignmentTiming);
+  router.use(ipLimit, assignmentPhase("authentication"), requireAuth as RequestHandler, feature);
   if (kind === "CLIENT") router.use(requireRole("USER") as RequestHandler);
   if (kind === "OWNER") router.use(requireRole("OWNER") as RequestHandler);
   if (kind === "ADMIN") router.use(requireAdmin as RequestHandler);
-  if (kind === "PARTNER") router.use(requireWorkspaceAccess("SALES"));
-  router.use(accountLimit, asyncHandler(async (req: any, res: Response, next: any) => {
+  if (kind === "PARTNER") router.use(assignmentPhase("sales_access"), requireWorkspaceAccess("SALES"));
+  router.use(assignmentPhase("account_limit"), accountLimit, assignmentPhase("agency_access"), asyncHandler(async (req: any, res: Response, next: any) => {
     const actor: EventActor = { userId: req.user.id, kind };
     if (kind === "PARTNER") {
       actor.partnerId = partnerIdFor(req) ?? undefined;
@@ -81,12 +114,16 @@ function actorRouter(kind: EventActor["kind"]) {
   router.get("/", run(async (req, res) => {
     const propertyId = req.query.propertyId === undefined ? undefined : Number(req.query.propertyId);
     if (propertyId !== undefined && (!Number.isSafeInteger(propertyId) || propertyId <= 0)) return res.status(400).json({ error: "Invalid property" });
+    markAssignmentTiming(res, "assignment_query");
     const rows = await db.eventHireRequest.findMany({ where: { ...eventActorScope(req.eventActor), ...(propertyId ? { propertyId } : {}) },
       include: { property: { select: { title: true } }, ...(kind === "CLIENT" ? {
         events: { where: { action: "VENUES_RECOMMENDED" }, select: { id: true }, take: 1 },
       } : kind === "PARTNER" ? {
         events: latestPartnerAction, booking: { select: { status: true } },
       } : {}) }, orderBy: { createdAt: "desc" }, take: 100 });
+    markAssignmentTiming(res, "response");
+    const timing: AssignmentTiming | undefined = res.locals.assignmentTiming;
+    if (timing) res.setHeader("Server-Timing", Object.entries(timing.durations).map(([name, duration]) => `${name};dur=${duration}`).join(", "));
     return res.json({ requests: rows.map((row: any) => ({ ...eventRequestView(row), ...(kind === "ADMIN" ? { assignedPartnerId: row.salesPartnerId } : {}),
       ...(kind === "PARTNER" ? { partnerAccepted: partnerAccepted(row.events?.[0], req.eventActor.userId), bookingStatus: row.booking?.status ?? null } : {}),
       ...(kind === "CLIENT" ? { hasVenueRecommendations: Boolean(row.events?.length) } : {}) })) });

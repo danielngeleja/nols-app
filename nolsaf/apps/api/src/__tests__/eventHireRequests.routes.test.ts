@@ -3,7 +3,7 @@ import request from "supertest";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 const h = vi.hoisted(() => ({
   session: { user: null as any, partnerId: 30 as number | null },
-  db: { eventHireRequest: { findMany: vi.fn(), findFirst: vi.fn(), count: vi.fn() }, eventHireRequestEvent: { findFirst: vi.fn() }, salesPartnerProfile: { findUnique: vi.fn(), findMany: vi.fn() }, user: { findMany: vi.fn() }, eventHireBlock: { updateMany: vi.fn() }, property: { findFirst: vi.fn() }, propertyEventHire: { findMany: vi.fn(), findFirst: vi.fn() },eventHireBooking:{findFirst:vi.fn()} },
+  db: { eventHireRequest: { findMany: vi.fn(), findFirst: vi.fn(), count: vi.fn() }, eventHireRequestEvent: { findFirst: vi.fn() }, salesPartnerProfile: { findUnique: vi.fn(), findMany: vi.fn() }, userWorkspaceAccess: { findUnique: vi.fn() }, user: { findMany: vi.fn() }, eventHireBlock: { updateMany: vi.fn() }, property: { findFirst: vi.fn() }, propertyEventHire: { findMany: vi.fn(), findFirst: vi.fn() },eventHireBooking:{findFirst:vi.fn()} },
   gate: { failure: null as string | null },
   create: vi.fn(), decide: vi.fn(),
 }));
@@ -144,6 +144,15 @@ describe("partner record Hired events", () => {
 });
 
 describe("private event routes", () => {
+  it("forwards a rejected Sales access lookup to Express instead of leaving the request open", async () => {
+    const { requireWorkspaceAccess } = await vi.importActual<typeof import("../middleware/salesWorkspace.js")>("../middleware/salesWorkspace.js");
+    const failure = new Error("Database connection lost");
+    const next = vi.fn();
+    h.db.userWorkspaceAccess.findUnique.mockRejectedValueOnce(failure);
+    requireWorkspaceAccess("SALES")({ user: { id: 10, role: "USER" } } as any, {} as any, next);
+    await vi.waitFor(() => expect(next).toHaveBeenCalledWith(failure));
+  });
+
   it("identifies the current partner and historical assignment actors and targets for admins only", async () => {
     h.session.user.role = "ADMIN";
     const createdAt = new Date("2026-11-29T01:15:00Z");
@@ -180,6 +189,7 @@ describe("private event routes", () => {
     ]);
     const response = await request(app).get("/api/sales/event-requests");
     expect(response.status).toBe(200);
+    expect(response.headers["server-timing"]).toEqual(expect.stringMatching(/ip_limit;dur=\d+.*authentication;dur=\d+.*sales_access;dur=\d+.*agency_access;dur=\d+.*assignment_query;dur=\d+/));
     expect(response.body.requests).toMatchObject([{ partnerAccepted: true, bookingStatus: "COMPLETED" }, { partnerAccepted: false }]);
     expect(h.db.eventHireRequest.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { salesPartnerId: 30 }, include: expect.objectContaining({
       events: expect.objectContaining({ where: { action: { in: ["ASSIGN", "ACCEPT"] } }, take: 1 }),

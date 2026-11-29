@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { ArrowLeft, ArrowRight, ArrowUpRight, CalendarClock, Check, ChevronDown, ChevronRight, CircleAlert, Clock3, Handshake, Inbox, Loader2, MapPinned, Phone, RefreshCw, ShieldCheck, UsersRound, VolumeX } from "lucide-react";
@@ -12,6 +12,7 @@ import { formatRequestCountdown, requestDeadline, useRequestClock } from "./even
 
 const href = "/sales/event-requests";
 const api = "/api/sales/event-requests";
+const requestTimeoutMs = 20_000;
 const venueDirectory = "/public/properties?rental=events";
 const date = new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Dar_es_Salaam", day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 const eventName = (key: string) => EVENT_TYPES.find(event => event.key === key)?.label ?? "Event";
@@ -73,6 +74,12 @@ const message = (error: unknown, fallback: string) => {
   return response?.status === 404 ? fallback : response?.data?.error || fallback;
 };
 
+function readError(error: unknown, fallback: string, requestId?: string) {
+  const code = (error as { code?: string }).code;
+  const detail = code === "ECONNABORTED" || code === "ETIMEDOUT" ? "The server took too long to respond. Try refreshing." : message(error, fallback);
+  return requestId ? `${detail} Request ID ${requestId}` : detail;
+}
+
 export default function PartnerEventWorkspace() {
   const param = useSearchParams().get("ref");
   const reference = param && /^er_[A-Za-z0-9_-]{32}$/.test(param) ? param : null;
@@ -83,30 +90,43 @@ export default function PartnerEventWorkspace() {
   const [refresh, setRefresh] = useState(0);
   const [loading, setLoading] = useState(true);
   const [queueTime, setQueueTime] = useState(Date.now);
-  const reload = () => setRefresh(value => value + 1);
-
-  useEffect(() => {
-    const refresh = () => setRefresh(value => value + 1);
-    window.addEventListener("sales-notification-arrived", refresh);
-    window.addEventListener("focus", refresh);
-    return () => {
-      window.removeEventListener("sales-notification-arrived", refresh);
-      window.removeEventListener("focus", refresh);
-    };
+  const listInFlight = useRef(false);
+  const refreshQueued = useRef(false);
+  const reload = useCallback(() => {
+    if (listInFlight.current) refreshQueued.current = true;
+    else setRefresh(value => value + 1);
   }, []);
 
   useEffect(() => {
+    window.addEventListener("sales-notification-arrived", reload);
+    window.addEventListener("focus", reload);
+    return () => {
+      window.removeEventListener("sales-notification-arrived", reload);
+      window.removeEventListener("focus", reload);
+    };
+  }, [reload]);
+
+  useEffect(() => {
     const controller = new AbortController();
+    const requestId = globalThis.crypto?.randomUUID?.();
+    listInFlight.current = true;
+    let loaded = false;
     setLoading(true);
-    apiClient.get<{ requests: RequestRow[] }>(api, { signal: controller.signal }).then(({ data }) => {
-      if (!controller.signal.aborted) { setRows(data.requests); setQueueTime(Date.now()); setListError(""); }
+    apiClient.get<{ requests: RequestRow[] }>(api, {
+      signal: controller.signal, timeout: requestTimeoutMs, headers: requestId ? { "x-request-id": requestId } : undefined,
+    }).then(({ data }) => {
+      if (!controller.signal.aborted) { loaded = true; setRows(data.requests); setQueueTime(Date.now()); setListError(""); }
     }).catch(error => {
       if (!controller.signal.aborted) {
         setRows(null);
-        setListError(message(error, "Could not open your event queue. Check your Agency Desk access or try again."));
+        setListError(readError(error, "Could not open your event queue. Check your Agency Desk access or try again.", requestId));
       }
     }).finally(() => {
-      if (!controller.signal.aborted) setLoading(false);
+      if (controller.signal.aborted) return;
+      listInFlight.current = false;
+      if (loaded && refreshQueued.current) setRefresh(value => value + 1);
+      refreshQueued.current = false;
+      setLoading(false);
     });
     return () => controller.abort();
   }, [refresh]);
@@ -114,10 +134,13 @@ export default function PartnerEventWorkspace() {
   useEffect(() => {
     if (!reference) return;
     const controller = new AbortController();
-    apiClient.get<Detail>(`${api}/${encodeURIComponent(reference)}`, { signal: controller.signal }).then(({ data }) => {
+    const requestId = globalThis.crypto?.randomUUID?.();
+    apiClient.get<Detail>(`${api}/${encodeURIComponent(reference)}`, {
+      signal: controller.signal, timeout: requestTimeoutMs, headers: requestId ? { "x-request-id": requestId } : undefined,
+    }).then(({ data }) => {
       if (!controller.signal.aborted) setResult({ reference, detail: data });
     }).catch(error => {
-      if (!controller.signal.aborted) setResult({ reference, error: message(error, "This request may have been reassigned or is unavailable. Refresh or open another assignment.") });
+      if (!controller.signal.aborted) setResult({ reference, error: readError(error, "This request may have been reassigned or is unavailable. Refresh or open another assignment.", requestId) });
     });
     return () => controller.abort();
   }, [reference, refresh]);
@@ -163,7 +186,7 @@ export default function PartnerEventWorkspace() {
               </button>
             ))}
           </div>
-          {listError && <p role="alert" className="m-0 px-4 py-3 text-sm text-rose-800">{listError}</p>}
+          {listError && <p role="alert" className="m-0 break-words px-4 py-3 text-sm text-rose-800">{listError}</p>}
           {!rows && !listError && <p role="status" className="m-0 flex items-center gap-2 px-4 py-5 text-sm text-[#4b655e]"><Loader2 size={15} className="animate-spin" aria-hidden /> Loading assignments</p>}
           {rows && !listError && !visible.length && <p className="m-0 px-4 py-5 text-sm text-[#4b655e]">{activeQueue === "new" ? "New assignments will appear here." : activeQueue === "working" ? "Requests you’re coordinating will appear here." : "No completed or closed requests yet."}</p>}
           <ul className="m-0 list-none divide-y divide-[#e8eeeb] p-0 lg:max-h-[min(56vh,36rem)] lg:overflow-y-auto">
@@ -185,7 +208,7 @@ export default function PartnerEventWorkspace() {
           ) : selected?.detail ? (
             <Assignment key={reference} request={selected.detail} reload={reload} />
           ) : (
-            <p className={`${panel} m-0 px-4 py-5 text-sm`} role={selected?.error ? "alert" : "status"}>{selected?.error ?? "Opening assignment…"}{selected?.error && <button type="button" className={`${secondary} ml-2`} onClick={reload}>Try again</button>}</p>
+            <p className={`${panel} m-0 break-words px-4 py-5 text-sm`} role={selected?.error ? "alert" : "status"}>{selected?.error ?? "Opening assignment…"}{selected?.error && <button type="button" className={`${secondary} ml-2`} onClick={reload}>Try again</button>}</p>
           )}
         </div>
       </div>
