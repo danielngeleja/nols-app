@@ -20,6 +20,23 @@ export function ownerNotificationScope(ownerId: number): Prisma.NotificationWher
   };
 }
 
+const eventHireNotificationKind: Prisma.NotificationWhereInput = {
+  meta: { path: "$.notificationKind", equals: "event_hire_request" },
+};
+
+export const salesEventNotificationScope: Prisma.NotificationWhereInput = {
+  AND: [eventHireNotificationKind, {
+    OR: [
+      { type: "sales" },
+      { type: "booking", meta: { path: "$.actionPath", string_starts_with: "/sales/event-requests?" } },
+    ],
+  }],
+};
+
+export const salesNotificationScope: Prisma.NotificationWhereInput = {
+  OR: [{ type: "sales" }, salesEventNotificationScope],
+};
+
 export type NotificationDto = {
   id: number | string;
   title: string;
@@ -34,7 +51,7 @@ export type NotificationDto = {
  * Fetch notifications for a user (admin, owner, driver, or customer).
  * Supports both ownerId (legacy) and userId (for drivers and other users).
  */
-export async function fetchNotifications(opts: { tab?: 'unread' | 'viewed', page?: number, pageSize?: number, ownerId?: number, userId?: number }) {
+export async function fetchNotifications(opts: { tab?: 'unread' | 'viewed', page?: number, pageSize?: number, ownerId?: number, userId?: number, types?: string[], scope?: Prisma.NotificationWhereInput, topic?: Prisma.NotificationWhereInput }) {
   const { tab = 'unread', page = 1, pageSize = 20, ownerId, userId } = opts as any;
   const types: string[] | undefined = Array.isArray((opts as any)?.types)
     ? (opts as any).types.filter((t: any) => typeof t === 'string' && t.trim())
@@ -57,6 +74,7 @@ export async function fetchNotifications(opts: { tab?: 'unread' | 'viewed', page
     if (types && types.length > 0) {
       where.type = { in: types };
     }
+    if (opts.scope || opts.topic) where.AND = [opts.scope, opts.topic].filter(Boolean);
 
     const items = await prisma.notification.findMany({ 
       where, 
@@ -70,6 +88,7 @@ export async function fetchNotifications(opts: { tab?: 'unread' | 'viewed', page
     if (types && types.length > 0) {
       unreadWhere.type = { in: types };
     }
+    if (opts.scope) unreadWhere.AND = [opts.scope];
     const totalUnread = await prisma.notification.count({ where: unreadWhere });
 
     const dto: NotificationDto[] = items.map((i) => ({ 
@@ -89,7 +108,7 @@ export async function fetchNotifications(opts: { tab?: 'unread' | 'viewed', page
   }
 }
 
-export async function markNotificationRead(id: number | string, ownerId?: number, userId?: number, opts?: { types?: string[] }) {
+export async function markNotificationRead(id: number | string, ownerId?: number, userId?: number, opts?: { types?: string[], scope?: Prisma.NotificationWhereInput }) {
   try {
     // Support both ownerId (legacy) and userId (for drivers)
     const where: any = { id: Number(id) };
@@ -103,6 +122,7 @@ export async function markNotificationRead(id: number | string, ownerId?: number
     if (types && types.length > 0) {
       where.type = { in: types };
     }
+    if (opts?.scope) where.AND = [opts.scope];
 
     const r = await prisma.notification.updateMany({ 
       where, 

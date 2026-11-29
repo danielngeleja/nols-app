@@ -52,6 +52,7 @@ function monthLabel(key: string): string {
   return new Date(Date.UTC(y, m - 1, 15)).toLocaleDateString("en-GB", { month: "short", year: "numeric", timeZone: "UTC" });
 }
 import apiClient from "@/lib/apiClient";
+import { useSocket } from "@/hooks/useSocket";
 import WorkspaceSwitcher from "@/components/WorkspaceSwitcher";
 import SystemHealthPopover from "@/components/SystemHealthPopover";
 export type { SalesMe } from "@/components/sales/SalesWorkspaceContext";
@@ -183,6 +184,7 @@ function SalesOperationalFooter() {
 export default function SalesShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const { me, loading, denied } = useSalesWorkspace();
+  const { socket } = useSocket(undefined, { enabled: Boolean(me), joinDriverRoom: false });
   const [navigation, setNavigation] = useState<{ href: string; label: string } | null>(null);
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -232,6 +234,23 @@ export default function SalesShell({ children }: { children: ReactNode }) {
     if (!me) return;
     void refreshUnread();
   }, [me, pathname, refreshUnread]);
+
+  useEffect(() => {
+    if (!socket) return;
+    const refresh = () => {
+      void refreshUnread();
+      window.dispatchEvent(new Event("sales-notification-arrived"));
+    };
+    const onNotification = (notice: { type?: string } | null) => {
+      if (notice?.type === "sales") refresh();
+    };
+    socket.on("connect", refresh);
+    socket.on("notification:new", onNotification);
+    return () => {
+      socket.off("connect", refresh);
+      socket.off("notification:new", onNotification);
+    };
+  }, [socket, refreshUnread]);
 
   useEffect(() => {
     if (!me) return;

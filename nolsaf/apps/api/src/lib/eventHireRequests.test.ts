@@ -116,6 +116,24 @@ describe("private creation and atomic availability", () => {
 });
 
 describe("decisions and authorisation", () => {
+  it("writes a venue assignment to the selected partner's Sales inbox and publishes it after commit", async () => {
+    const db = database(record({ salesPartnerId: null }));
+    db.$transaction.mockImplementationOnce(async (operation: any) => {
+      const result = await operation(db);
+      expect(publishUserNotification).not.toHaveBeenCalled();
+      return result;
+    });
+    await decideEventRequest(db, { kind: "ADMIN", userId: 40 }, ref, { action: "ASSIGN", version: 1, partnerId: 30 }, now);
+    const notice = {
+      userId: 31, type: "sales", title: "New venue assignment",
+      body: "Review and accept the request for Hotel hall to start coordinating availability.",
+      meta: { notificationKind: "event_hire_request", reference: ref, action: "ASSIGN",
+        href: `/sales/event-requests?tab=requests&ref=${ref}`, actionPath: `/sales/event-requests?tab=requests&ref=${ref}` },
+    };
+    expect(db.notification.create).toHaveBeenCalledWith({ data: notice });
+    expect(publishUserNotification).toHaveBeenCalledWith(expect.objectContaining(notice), "event_hire_request");
+  });
+
   it("lets only the assigned partner accept and treats repeat acceptance as idempotent", async () => {
     const db = database();
     const partner = { kind: "PARTNER" as const, userId: 31, partnerId: 30 };

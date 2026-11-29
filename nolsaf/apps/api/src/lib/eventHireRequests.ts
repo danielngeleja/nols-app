@@ -124,16 +124,16 @@ async function inbox(tx: any, userId: number, row: any, body: string, href: stri
     meta: { notificationKind: "event_hire_request", reference: row.reference, href, actionPath: href } } });
 }
 
-type OwnerNotices = Parameters<typeof publishUserNotification>[0][];
+type RequestNotices = Parameters<typeof publishUserNotification>[0][];
 
-async function withOwnerNotices(db: any, work: (tx: any, notices: OwnerNotices) => Promise<any>) {
-  const notices: OwnerNotices = [];
+async function withRequestNotices(db: any, work: (tx: any, notices: RequestNotices) => Promise<any>) {
+  const notices: RequestNotices = [];
   const result = await transaction(db, tx => work(tx, notices));
   for (const notice of notices) publishUserNotification(notice, "event_hire_request");
   return result;
 }
 
-async function ownerInbox(tx: any, notices: OwnerNotices, ownerId: number, row: any, body: string) {
+async function ownerInbox(tx: any, notices: RequestNotices, ownerId: number, row: any, body: string) {
   notices.push(await tx.notification.create({ data: {
     ownerId, userId: ownerId, unread: true, type: "booking", title: "Event hire request", body,
     meta: { notificationKind: "event_hire_request", reference: row.reference,
@@ -141,12 +141,21 @@ async function ownerInbox(tx: any, notices: OwnerNotices, ownerId: number, row: 
   } }));
 }
 
-async function notifyDecision(tx: any, notices: OwnerNotices, row: any, property: any, body: string) {
+async function notifyDecision(tx: any, notices: RequestNotices, row: any, property: any, body: string, assigned = false) {
   await inbox(tx, row.clientUserId, row, body, "/account/event-requests");
   await ownerInbox(tx, notices, property.ownerId, row, body);
   if (row.salesPartnerId) {
     const partner = await tx.salesPartnerProfile.findUnique({ where: { id: row.salesPartnerId }, select: { userId: true } });
-    if (partner) await inbox(tx, partner.userId, row, body, `/sales/event-requests?tab=requests&ref=${row.reference}`);
+    if (partner) {
+      const href = `/sales/event-requests?tab=requests&ref=${encodeURIComponent(row.reference)}`;
+      notices.push(await tx.notification.create({ data: {
+        userId: partner.userId,
+        type: "sales",
+        title: assigned ? "New venue assignment" : "Venue request updated",
+        body: assigned ? `Review and accept the request for ${property.title} to start coordinating availability.` : `${property.title} · ${body}`,
+        meta: { notificationKind: "event_hire_request", reference: row.reference, href, actionPath: href, ...(assigned ? { action: "ASSIGN" } : {}) },
+      } }));
+    }
   }
 }
 async function notifyDesk(tx: any, row: any, body: string) {
@@ -159,7 +168,7 @@ export async function createEventRequest(db: any, actor: EventActor, raw: unknow
   const parsed = requestBody.safeParse(raw);
   if (!parsed.success) fail("Check the event request details.", "INVALID_REQUEST", 400);
   const input = parsed.data!;
-  return withOwnerNotices(db, async (tx, notices) => {
+  return withRequestNotices(db, async (tx, notices) => {
     // Account lock prevents concurrent submissions bypassing the active-request cap.
     await tx.$queryRaw`SELECT id FROM user WHERE id = ${actor.userId} FOR UPDATE`;
     if (await tx.eventHireRequest.count({ where: { clientUserId: actor.userId, status: { in: pending }, expiresAt: { gt: now }, OR: [{ holdExpiresAt: null }, { holdExpiresAt: { gt: now } }] } }) >= 5) {
@@ -195,7 +204,7 @@ export async function decideEventRequest(db: any, actor: EventActor, ref: string
   const parsed = decisionBody.safeParse(raw);
   if (!parsed.success) fail("Check the decision details.", "INVALID_DECISION", 400);
   const input = parsed.data!;
-  return withOwnerNotices(db, async (tx, notices) => {
+  return withRequestNotices(db, async (tx, notices) => {
     if (actor.kind === "PARTNER") await agency(tx, actor.partnerId!, now);
     const scope = eventActorScope(actor);
     let row = await tx.eventHireRequest.findFirst({ where: { reference: ref, ...scope } });
@@ -258,7 +267,7 @@ export async function decideEventRequest(db: any, actor: EventActor, ref: string
     const note = input.action === "DECLINE" ? input.reason : input.note;
     await event(tx, row, actor, input.action, { from: row.status, to: updated.status, ...(note ? { note } : {}), ...(input.partnerId ? { partnerId: input.partnerId } : {}),
       ...(input.action === "CONFIRM" && actor.kind === "OWNER" ? { termsAccepted: true } : {}) });
-    if (input.action !== "ACCEPT") await notifyDecision(tx, notices, updated, property, `Event request: ${updated.status.toLowerCase().replace(/_/g, " ")}. Check the request for details.`);
+    if (input.action !== "ACCEPT") await notifyDecision(tx, notices, updated, property, `Event request: ${updated.status.toLowerCase().replace(/_/g, " ")}. Check the request for details.`, input.action === "ASSIGN");
     return updated;
   });
 }
@@ -301,7 +310,7 @@ export async function runEventRequestLifecycle(db: any, now = new Date()) {
     { status: "WAITING_OWNER", remindedAt: null, reminderAt: { lte: now } },
     { status: "WAITING_OWNER", escalatedAt: null, escalateAt: { lte: now } },
   ] }, select: { id: true, propertyId: true }, orderBy: { createdAt: "asc" }, take: 100 });
-  for (const candidate of rows) await withOwnerNotices(db, async (tx, notices) => {
+  for (const candidate of rows) await withRequestNotices(db, async (tx, notices) => {
     await lockEventProperty(tx, candidate.propertyId);
     const row = await tx.eventHireRequest.findUnique({ where: { id: candidate.id } });
     if (!row || !pending.includes(row.status)) return;
