@@ -8,7 +8,7 @@
 import { Fragment, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
-  AlertTriangle, ArrowRight, BadgeCheck, Building2, CheckCircle2, Coins, FileSignature, Footprints, Handshake, History, IdCard, ListChecks, Loader2, Lock, MapPin,
+  AlertTriangle, ArrowRight, BadgeCheck, Building2, CalendarClock, CheckCircle2, Coins, FileSignature, Footprints, Handshake, History, IdCard, ListChecks, Loader2, Lock, MapPin,
   PauseCircle, PlayCircle, Send, ShieldAlert, ShieldCheck, Users, Wallet, X,
 } from "lucide-react";
 import AdminReasonDialog from "./AdminReasonDialog";
@@ -17,6 +17,7 @@ import PartnerIdCardAdmin, { type AdminIdCard, type CardReadiness, cardGapText }
 import PartnerTeamAdmin from "./PartnerTeamAdmin";
 import PartnerAgencyAdmin from "./PartnerAgencyAdmin";
 import PartnerAssistedListingAdmin from "./PartnerAssistedListingAdmin";
+import PartnerHiredEvents, { usePartnerHiredEvents } from "./PartnerHiredEvents";
 import PartnerFileSection, { FactGrid, PartnerAccountFacts, usePartnerFile, type FileSection } from "./PartnerFile";
 
 export type RecordPartner = {
@@ -67,7 +68,7 @@ export type RecordAttention = {
 };
 type Access = { status: string; expiresAt: string | null } | null;
 
-type Tab = "overview" | "agreements" | FileSection | "team" | "card" | "agency" | "assisted";
+type Tab = "overview" | "agreements" | FileSection | "team" | "card" | "agency" | "assisted" | "hired-events";
 
 const field = "h-10 w-full min-w-0 rounded-md border border-solid border-neutral-200 bg-white px-3 text-sm text-neutral-900 outline-none placeholder:text-neutral-400 focus:border-emerald-400";
 const STATUS_TONE: Record<string, string> = {
@@ -139,6 +140,7 @@ export default function PartnerRecord({
 
   // The partner's whole file (leads, visits, properties, ledger, withdrawals, history), reloaded with the record.
   const file = usePartnerFile(partner?.id ?? null, partner);
+  const hiredEvents = usePartnerHiredEvents(partner);
   const name = partner ? partner.user.fullName || partner.user.name || partner.user.email || "Partner" : "Partner";
   const now = Date.now();
   const signed = partner?.contracts.find((c) => c.status === "SIGNED") ?? null;
@@ -238,6 +240,7 @@ export default function PartnerRecord({
         { key: "leads", label: "Leads", icon: ListChecks, count: partner?._count.leads },
         { key: "visits", label: "Field visits", icon: Footprints, count: file.data?.visits.length, alert: Boolean(attention?.flaggedVisits) },
         { key: "properties", label: "Properties", icon: Building2, count: partner?._count.attributions, alert: Boolean(attention?.disputedProperties) },
+        { key: "hired-events", label: "Hired events", icon: CalendarClock, count: hiredEvents.counts?.openCount },
       ],
     },
     {
@@ -525,6 +528,7 @@ export default function PartnerRecord({
               {tab === "team" ? <PartnerTeamAdmin partnerId={partner.id} partnerActive={partner.status === "ACTIVE"} /> : null}
               {tab === "agency" ? <PartnerAgencyAdmin partnerId={partner.id} agentCode={partner.agentCode} /> : null}
               {tab === "assisted" ? <PartnerAssistedListingAdmin partnerId={partner.id} partnerActive={partner.status === "ACTIVE"} /> : null}
+              {tab === "hired-events" ? <PartnerHiredEvents state={hiredEvents} onOpen={onClose} /> : null}
               {tab === "leads" || tab === "visits" || tab === "properties" || tab === "earnings" || tab === "withdrawals" || tab === "history" ? (
                 <PartnerFileSection
                   section={tab}

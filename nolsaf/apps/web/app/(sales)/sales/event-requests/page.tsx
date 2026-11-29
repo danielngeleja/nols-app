@@ -1,6 +1,8 @@
 "use client";
+import { Suspense } from "react";
 import SalesShell from "@/components/SalesShell";
-import EventHireWorkspace from "@/components/events/EventHireWorkspace";
+import PartnerEventWorkspace from "@/components/events/PartnerEventWorkspace";
+
 export default function SalesEventRequestsPage() {
-  return <SalesShell><EventHireWorkspace audience="sales" /></SalesShell>;
+  return <SalesShell><Suspense fallback={<p role="status">Loading Hired events…</p>}><PartnerEventWorkspace /></Suspense></SalesShell>;
 }

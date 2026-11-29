@@ -37,8 +37,8 @@ export function ClientVenueRecommendations({ venues, note, forPartner = false }:
   </section>;
 }
 
-export default function EventVenueRecommendations({ reference, schedule, event, guests, onSent }: {
-  reference: string; schedule: string; event?: string; guests: string; onSent: () => void;
+export default function EventVenueRecommendations({ reference, schedule, event, guests, onSent, embedded = false }: {
+  reference: string; schedule: string; event?: string; guests: string; onSent: () => void; embedded?: boolean;
 }) {
   const [area, setArea] = useState("");
   const [budget, setBudget] = useState("");
@@ -51,8 +51,8 @@ export default function EventVenueRecommendations({ reference, schedule, event, 
   const path = `/api/sales/event-requests/${encodeURIComponent(reference)}`;
   const errorText = (cause: any, fallback: string) => cause?.response?.data?.error || fallback;
 
-  return <section className={s.panel} aria-label="Find alternative venues">
-    <header><h3>Find alternative venues</h3><p>{[event, guests, schedule].filter(Boolean).join(" · ")}</p></header>
+  return <section className={`${s.panel}${embedded ? ` ${s.embedded}` : ""}`} aria-label="Find alternative venues">
+    {!embedded && <header><h3>Find alternative venues</h3><p>{[event, guests, schedule].filter(Boolean).join(" · ")}</p></header>}
     <form className={s.filters} onSubmit={async e => {
       e.preventDefault();
       setWorking("search"); setError(""); setSent(false); setResults(null); setPicks([]);

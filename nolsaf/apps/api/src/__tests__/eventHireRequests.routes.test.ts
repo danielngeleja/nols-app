@@ -3,7 +3,7 @@ import request from "supertest";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 const h = vi.hoisted(() => ({
   session: { user: null as any, partnerId: 30 as number | null },
-  db: { eventHireRequest: { findMany: vi.fn(), findFirst: vi.fn() }, eventHireBlock: { updateMany: vi.fn() }, property: { findFirst: vi.fn() }, propertyEventHire: { findMany: vi.fn(), findFirst: vi.fn() },eventHireBooking:{findFirst:vi.fn()} },
+  db: { eventHireRequest: { findMany: vi.fn(), findFirst: vi.fn(), count: vi.fn() }, eventHireRequestEvent: { findFirst: vi.fn() }, salesPartnerProfile: { findUnique: vi.fn() }, eventHireBlock: { updateMany: vi.fn() }, property: { findFirst: vi.fn() }, propertyEventHire: { findMany: vi.fn(), findFirst: vi.fn() },eventHireBooking:{findFirst:vi.fn()} },
   gate: { failure: null as string | null },
   create: vi.fn(), decide: vi.fn(),
 }));
@@ -42,6 +42,7 @@ beforeEach(() => {
   h.session.user = { id: 10, role: "USER" }; h.session.partnerId = 30; h.gate.failure = null;
   h.db.eventHireRequest.findMany.mockResolvedValue([]);
   h.db.eventHireRequest.findFirst.mockResolvedValue(null);
+  h.db.eventHireRequestEvent.findFirst.mockResolvedValue(null);
   h.db.propertyEventHire.findMany.mockResolvedValue([]);
   h.db.propertyEventHire.findFirst.mockResolvedValue(null);
   h.db.eventHireBooking.findFirst.mockResolvedValue(null);
@@ -100,7 +101,70 @@ describe("approved event hire navigation", () => {
   });
 });
 
+describe("partner record Hired events", () => {
+  const path = "/api/admin/event-requests/assignment/partners/30/requests";
+
+  it("restricts assignment history to admins and respects the request feature switch", async () => {
+    expect((await request(app).get(path)).status).toBe(403);
+    h.session.user.role = "ADMIN";
+    delete process.env.EVENT_HIRE_REQUESTS_ENABLED;
+    expect((await request(app).get(path)).status).toBe(404);
+    expect(h.db.salesPartnerProfile.findUnique).not.toHaveBeenCalled();
+  });
+
+  it("scopes both counts and records to the selected partner and uses the most recent assignment action", async () => {
+    h.session.user.role = "ADMIN";
+    h.db.salesPartnerProfile.findUnique.mockResolvedValue({ userId: 31 });
+    h.db.eventHireRequest.count.mockResolvedValueOnce(11).mockResolvedValueOnce(2);
+    const row = { reference: ref, status: "WAITING_OWNER", startsAt: new Date(Date.now() + 7_200_000),
+      endsAt: new Date(Date.now() + 10_800_000), expiresAt: new Date(Date.now() + 3_600_000), holdExpiresAt: null,
+      property: { title: "Hotel hall" }, eventType: "MEETING", people: 45 };
+    h.db.eventHireRequest.findMany.mockResolvedValue([
+      { ...row, events: [{ action: "ACCEPT", actorUserId: 31 }] },
+      { ...row, reference: `er_${"b".repeat(32)}`, events: [{ action: "ASSIGN", actorUserId: 10 }] },
+    ]);
+    const result = await request(app).get(path).query({ view: "open", page: 9 });
+    expect(result.status).toBe(200);
+    expect(result.body).toMatchObject({ openCount: 11, closedCount: 2, page: 2, requests: [
+      { reference: ref, propertyTitle: "Hotel hall", status: "WAITING_OWNER", partnerAccepted: true },
+      { partnerAccepted: false },
+    ] });
+    const openWhere = expect.objectContaining({ salesPartnerId: 30, OR: [
+      { status: "PAYMENT_REVIEW" },
+      expect.objectContaining({ expiresAt: { gt: expect.any(Date) }, startsAt: { gt: expect.any(Date) }, OR: [
+        { holdExpiresAt: null }, { holdExpiresAt: { gt: expect.any(Date) } },
+      ] }),
+    ] });
+    expect(h.db.eventHireRequest.count).toHaveBeenNthCalledWith(1, { where: openWhere });
+    expect(h.db.eventHireRequest.count).toHaveBeenNthCalledWith(2, { where: { salesPartnerId: 30, NOT: expect.objectContaining({ OR: expect.any(Array) }) } });
+    expect(h.db.eventHireRequest.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: openWhere, skip: 10, take: 10,
+      select: expect.objectContaining({ events: expect.objectContaining({ take: 1, orderBy: [{ createdAt: "desc" }, { id: "desc" }] }) }),
+    }));
+  });
+});
+
 describe("private event routes", () => {
+  it("projects partner acceptance and the booking outcome for the assigned request queue", async () => {
+    const row = { id: 12, reference: ref, salesPartnerId: 30, status: "BOOKED", property: { title: "Venue" }, booking: { status: "COMPLETED" } };
+    h.db.eventHireRequest.findMany.mockResolvedValue([
+      { ...row, events: [{ action: "ACCEPT", actorUserId: 10 }] },
+      { ...row, events: [{ action: "ASSIGN", actorUserId: 40 }] },
+    ]);
+    const response = await request(app).get("/api/sales/event-requests");
+    expect(response.status).toBe(200);
+    expect(response.body.requests).toMatchObject([{ partnerAccepted: true, bookingStatus: "COMPLETED" }, { partnerAccepted: false }]);
+    expect(h.db.eventHireRequest.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { salesPartnerId: 30 }, include: expect.objectContaining({
+      events: expect.objectContaining({ where: { action: { in: ["ASSIGN", "ACCEPT"] } }, take: 1 }),
+    }) }));
+
+    h.db.eventHireRequest.findFirst.mockResolvedValue({ ...row, events: [{ action: "VENUES_RECOMMENDED", details: { recommendationNote: "Two local options" } }] });
+    h.db.eventHireRequestEvent.findFirst.mockResolvedValue({ action: "ACCEPT", actorUserId: 10 });
+    const detail = await request(app).get(`/api/sales/event-requests/${ref}`);
+    expect(detail.status).toBe(200);
+    expect(detail.body).toMatchObject({ partnerAccepted: true, bookingStatus: "COMPLETED", recommendationNote: "Two local options" });
+    expect(h.db.eventHireRequestEvent.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { requestId: 12, action: { in: ["ASSIGN", "ACCEPT"] } } }));
+  });
+
   it.each(["customer", "owner", "sales", "admin"])("requires authentication on %s", async (area) => {
     h.session.user = null;
     expect((await request(app).get(`/api/${area}/event-requests`)).status).toBe(401);

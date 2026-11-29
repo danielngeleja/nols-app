@@ -1,4 +1,5 @@
 import { Router, type RequestHandler, type Response } from "express";
+import type { Prisma } from "@prisma/client";
 import { prisma } from "@nolsaf/prisma";
 import { requireAuth, requireRole, blockImpersonated } from "../middleware/auth.js";
 import { requireAdmin } from "../middleware/admin.js";
@@ -10,7 +11,9 @@ import { EventHireError, sanitizeEventTerms } from "../lib/eventHire.js";
 import { publicEventHireView } from "../lib/eventHirePublic.js";
 import { buildPropertySlug } from "../lib/publicPropertyDto.js";
 import { extractPublicKeyFromSlug } from "../lib/publicPropertyKey.js";
-import { createEventRequest, decideEventRequest, createEventBlock, eventActorScope, eventRequestView, validEventReference, type EventActor } from "../lib/eventHireRequests.js";
+import { createEventRequest, decideEventRequest, createEventBlock, effectiveEventStatus, eventActorScope, eventRequestView, validEventReference, type EventActor } from "../lib/eventHireRequests.js";
+import { EVENT_PENDING_STATUSES } from "../lib/eventHireShared.js";
+import { eventPaymentsEnabled } from "../lib/eventHireBookings.js";
 import { eventVenueSearch, eventVenueShortlist, searchEventAlternatives, sendEventAlternatives } from "../lib/eventHireRecommendations.js";
 
 const db = prisma as any;
@@ -40,6 +43,16 @@ function run(fn: (req: any, res: Response) => Promise<any>): RequestHandler {
   }) as RequestHandler;
 }
 
+const latestPartnerAction = {
+  where: { action: { in: ["ASSIGN", "ACCEPT"] } },
+  orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+  take: 1,
+  select: { action: true, actorUserId: true },
+} satisfies Prisma.EventHireRequest$eventsArgs;
+
+const partnerAccepted = (action: { action: string; actorUserId: number | null } | undefined, userId: number) =>
+  action?.action === "ACCEPT" && action.actorUserId === userId;
+
 // Actor middleware uses Express next explicitly; handlers below share the same
 // actor scope for list, detail and mutation. References are not authorisation.
 function actorRouter(kind: EventActor["kind"]) {
@@ -64,19 +77,25 @@ function actorRouter(kind: EventActor["kind"]) {
     const rows = await db.eventHireRequest.findMany({ where: { ...eventActorScope(req.eventActor), ...(propertyId ? { propertyId } : {}) },
       include: { property: { select: { title: true } }, ...(kind === "CLIENT" ? {
         events: { where: { action: "VENUES_RECOMMENDED" }, select: { id: true }, take: 1 },
+      } : kind === "PARTNER" ? {
+        events: latestPartnerAction, booking: { select: { status: true } },
       } : {}) }, orderBy: { createdAt: "desc" }, take: 100 });
     return res.json({ requests: rows.map((row: any) => ({ ...eventRequestView(row), ...(kind === "ADMIN" ? { assignedPartnerId: row.salesPartnerId } : {}),
+      ...(kind === "PARTNER" ? { partnerAccepted: partnerAccepted(row.events?.[0], req.eventActor.userId), bookingStatus: row.booking?.status ?? null } : {}),
       ...(kind === "CLIENT" ? { hasVenueRecommendations: Boolean(row.events?.length) } : {}) })) });
   }));
   router.get("/:ref", run(async (req, res) => {
     if (!validEventReference(req.params.ref)) return res.status(404).json(missing);
     const row = await db.eventHireRequest.findFirst({ where: { reference: req.params.ref, ...eventActorScope(req.eventActor) },
-      include: { property: { select: { title: true, owner: { select: { name: true, phone: true } } } },client:{select:{name:true,fullName:true,phone:true,email:true}}, events: { orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: 50 } } });
+      include: { property: { select: { title: true, owner: { select: { name: true, phone: true } } } },client:{select:{name:true,fullName:true,phone:true,email:true}}, events: { orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: 50 },
+        ...(kind === "PARTNER" ? { booking: { select: { status: true } } } : {}) } });
     if (!row) return res.status(404).json(missing);
     const recommendation = row.events.find((e: any) => e.action === "VENUES_RECOMMENDED")?.details;
-    const assignment = kind === "PARTNER" ? row.events.find((e: any) => e.action === "ASSIGN" || e.action === "ACCEPT") : undefined;
+    const assignment = kind === "PARTNER" ? await prisma.eventHireRequestEvent.findFirst({
+      where: { requestId: row.id, ...latestPartnerAction.where }, orderBy: latestPartnerAction.orderBy, select: latestPartnerAction.select,
+    }) : null;
     return res.json({ ...eventRequestView(row), ...(["ADMIN", "PARTNER"].includes(kind) ? { ownerContact: row.property.owner,clientContact:row.client } : {}),
-      ...(kind === "PARTNER" ? { partnerAccepted: assignment?.action === "ACCEPT" && assignment.actorUserId === req.eventActor.userId } : {}),
+      ...(kind === "PARTNER" ? { partnerAccepted: partnerAccepted(assignment ?? undefined, req.eventActor.userId), bookingStatus: row.booking?.status ?? null } : {}),
       ...((kind === "CLIENT" || kind === "PARTNER") && recommendation ? { recommendations: recommendation.recommendations, recommendationNote: recommendation.recommendationNote } : {}),
       events: row.events.map((e: any) => ({ action: e.action, createdAt: e.createdAt,
       ...(["ADMIN", "PARTNER"].includes(kind) ? { details: e.details } : {}) })) });
@@ -108,6 +127,51 @@ salesEventRequestsRouter.post("/:ref/recommendations", blockImpersonated as Requ
   return res.status(201).json({ ok: true });
 }));
 export const adminEventRequestsRouter = actorRouter("ADMIN");
+adminEventRequestsRouter.get("/assignment/partners/:id/requests", run(async (req, res) => {
+  const salesPartnerId = Number(req.params.id);
+  const page = req.query.page === undefined ? 1 : Number(req.query.page);
+  const view = req.query.view ?? "open";
+  if (!Number.isSafeInteger(salesPartnerId) || salesPartnerId <= 0 || !Number.isSafeInteger(page) || page < 1 || !["open", "closed"].includes(view)) {
+    return res.status(400).json({ error: "Invalid partner or request view." });
+  }
+  const partner = await prisma.salesPartnerProfile.findUnique({ where: { id: salesPartnerId }, select: { userId: true } });
+  if (!partner) return res.status(404).json({ code: "PARTNER_NOT_FOUND", error: "Partner not found." });
+
+  const now = new Date();
+  const active: Prisma.EventHireRequestWhereInput = {
+    OR: [
+      { status: "PAYMENT_REVIEW" },
+      { status: { in: EVENT_PENDING_STATUSES }, expiresAt: { gt: now }, startsAt: { gt: now },
+        OR: [{ holdExpiresAt: null }, { holdExpiresAt: { gt: now } }] },
+    ],
+  };
+  const openWhere = { salesPartnerId, ...active };
+  const where = view === "open" ? openWhere : { salesPartnerId, NOT: active };
+  const [openCount, closedCount] = await Promise.all([
+    prisma.eventHireRequest.count({ where: openWhere }),
+    prisma.eventHireRequest.count({ where: { salesPartnerId, NOT: active } }),
+  ]);
+  const pageSize = 10;
+  const total = view === "open" ? openCount : closedCount;
+  const currentPage = Math.min(page, Math.max(1, Math.ceil(total / pageSize)));
+  const rows = await prisma.eventHireRequest.findMany({
+    where,
+    orderBy: view === "open" ? [{ startsAt: "asc" }, { id: "asc" }] : [{ updatedAt: "desc" }, { id: "desc" }],
+    skip: (currentPage - 1) * pageSize,
+    take: pageSize,
+    select: {
+      reference: true, status: true, startsAt: true, endsAt: true, expiresAt: true, holdExpiresAt: true,
+      confirmationVia: true, eventType: true, people: true, property: { select: { title: true } },
+      events: latestPartnerAction,
+    },
+  });
+  return res.json({ openCount, closedCount, page: currentPage, pageSize, paymentsEnabled: eventPaymentsEnabled(), requests: rows.map((row) => ({
+    reference: row.reference, status: effectiveEventStatus(row, now), propertyTitle: row.property.title,
+    startsAt: row.startsAt, endsAt: row.endsAt, eventType: row.eventType, people: row.people,
+    confirmationVia: row.confirmationVia,
+    partnerAccepted: partnerAccepted(row.events[0], partner.userId),
+  })) });
+}));
 adminEventRequestsRouter.get("/assignment/partners", run(async (_req, res) => {
   const candidates = await db.salesPartnerProfile.findMany({ where: { status: "ACTIVE" }, select: { id: true, agentCode: true, user: { select: { name: true } } }, take: 100, orderBy: { id: "asc" } });
   const eligible = await Promise.all(candidates.map(async (p: any) => agencyGateFailure(await loadAgencyGateInput(db, p.id)) ? null : { id: p.id, name: p.user.name, agentCode: p.agentCode }));
