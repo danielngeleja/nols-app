@@ -24,7 +24,7 @@ function OccasionGrid({ occasions }: { occasions: typeof EVENT_TYPES }) {
       const Icon = occasionIcons[key] ?? PartyPopper;
       return <li key={key} className={styles.occasion}>
         <span className={styles.occasionIcon}><Icon className="h-4 w-4" aria-hidden /></span>
-        <span className="min-w-0 text-sm font-medium leading-5 text-slate-800">{label}</span>
+        <span className="min-w-0 text-sm font-medium leading-tight text-slate-800">{label}</span>
       </li>;
     })}
   </ul>;
@@ -38,7 +38,7 @@ function EventHoursWindow({ start, end }: { start: string; end: string }) {
 
   return (
     <>
-      <time dateTime={`PT${totalMinutes}M`} className="block text-2xl font-semibold leading-7 tracking-tight tabular-nums text-slate-900">{duration}</time>
+      <time dateTime={`PT${totalMinutes}M`} className="block text-xl font-semibold leading-6 tracking-tight tabular-nums text-slate-900">{duration}</time>
       <div className={styles.hourTrack} aria-hidden="true">
         {Array.from({ length: Math.ceil(totalMinutes / 60) }, (_, index) => (
           <span key={index} className={styles.hourSegment} style={{ flexGrow: Math.min(60, totalMinutes - index * 60) }} />
@@ -139,16 +139,16 @@ export default function EventVenueOverview({ offer, search, resultsHref }: {
               {hasHours && (
                 <div className={styles.fact}>
                   <dt className="flex items-center gap-1.5 text-sm font-semibold text-[#07574f]"><Clock3 className="h-4 w-4" aria-hidden /> Event hours</dt>
-                  <dd className="m-0 mt-1 text-sm leading-6 text-slate-700">
+                  <dd className="m-0 mt-0.5 text-sm leading-5 text-slate-700">
                     {earliestStart && latestEnd && <EventHoursWindow start={earliestStart} end={latestEnd} />}
-                    {noiseCutoff && <p className="m-0 mt-2">Quiet hours start at <time dateTime={noiseCutoff} className="whitespace-nowrap">{formatClockTime(noiseCutoff)}</time>.</p>}
+                    {noiseCutoff && <p className="m-0 mt-1 text-xs leading-5">Quiet hours start at <time dateTime={noiseCutoff} className="whitespace-nowrap">{formatClockTime(noiseCutoff)}</time>.</p>}
                   </dd>
                 </div>
               )}
               {occasions.length > 0 && (
                 <div className={styles.fact}>
                   <dt className="flex items-center gap-1.5 text-sm font-semibold text-[#07574f]"><PartyPopper className="h-4 w-4" aria-hidden /> Suitable for</dt>
-                  <dd className="m-0 mt-2">
+                  <dd className="m-0 mt-1.5">
                     <OccasionGrid occasions={occasions.slice(0, 4)} />
                     {occasions.length > 4 && <details className={styles.moreOccasions}>
                       <summary>
