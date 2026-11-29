@@ -128,6 +128,76 @@
   font-weight: 700;
 }
 
+.request[data-owner] {
+  container-type: inline-size;
+}
+
+.request[data-owner] .requestBody {
+  display: grid;
+  gap: 0.75rem 1.25rem;
+}
+
+.request[data-owner] .requestIcon {
+  width: 2.15rem;
+  height: 2.15rem;
+}
+
+.ownerStatuses {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.ownerStatuses:not(:empty) {
+  margin-top: 0.45rem;
+}
+
+.ownerStatus,
+.partnerApproval {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  border-radius: 0.25rem;
+  padding: 0.15rem 0.4rem;
+  background: #f0f4f2;
+  color: #405b53;
+  font-size: 0.75rem;
+  font-weight: 650;
+}
+
+.ownerStatus[data-action] {
+  background: #fbf2e2;
+  color: #794b19;
+}
+
+.partnerApproval {
+  background: #e4f3eb;
+  color: #07574f;
+}
+
+.partnerApproval svg {
+  flex: none;
+}
+
+.request[data-owner] .requestActions {
+  justify-content: space-between;
+}
+
+.request[data-owner] .requestActions .requestPrice {
+  margin: 0;
+  text-align: start;
+}
+
+@container (min-width: 38rem) {
+  .request[data-owner] .requestBody {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .request[data-owner] .requestActions .requestPrice {
+    text-align: end;
+  }
+}
+
 .detailsButton {
   display: inline-flex;
   min-height: 2.25rem;

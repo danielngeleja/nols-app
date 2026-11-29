@@ -16,7 +16,7 @@ type Audience = "customer" | "owner" | "sales" | "admin";
 type RequestRow = {
   reference: string; version: number; status: string; propertyTitle?: string;
   startsAt: string; endsAt: string; people: number; eventType: string;
-  assisted: boolean; partnerAssigned: boolean; confirmationVia?: string;
+  assisted: boolean; partnerAssigned: boolean; partnerApprovedAt?: string | null; confirmationVia?: string;
   canPay?: boolean;
   hasVenueRecommendations?: boolean;
   terms?: EventTerms;
@@ -84,7 +84,7 @@ function RequestOverview({ row, paymentsEnabled, owner, ownerAction, hold }: {
   const { terms, quote } = row;
   const allowed = terms ? ALLOWED.filter(rule => terms.allowed[rule.key]) : [];
   const next = requestNext(row, paymentsEnabled);
-  const partner = customerPartnerStatus(row);
+  const partner = owner && row.partnerApprovedAt ? "" : customerPartnerStatus(row);
   return <div className={s.overview}>
     <div className={s.journey}>
       <ol className={s.timeline} aria-label="Request progress">
@@ -115,7 +115,7 @@ function RequestOverview({ row, paymentsEnabled, owner, ownerAction, hold }: {
         {quote.cleaningFee > 0 && <div><dt>Cleaning</dt><dd>{tsh(quote.cleaningFee)}</dd></div>}
         {quote.deposit > 0 && <div><dt>Refundable deposit</dt><dd>{tsh(quote.deposit)}</dd></div>}
         <div className={s.quoteTotal}><dt>Total at checkout</dt><dd>{tsh(quote.total)}</dd></div>
-        {owner && <div><dt>Owner receives</dt><dd>{tsh(quote.ownerReceives)}</dd></div>}
+        {owner && <div><dt>Your venue earnings</dt><dd>{tsh(quote.ownerReceives)}</dd></div>}
       </dl>
     </div>
   </div>;
@@ -321,7 +321,10 @@ export default function EventRequestDesk({ audience, propertyId, embedded = fals
         if (styled) {
           const expanded = selected?.reference === row.reference;
           const occasion = EVENT_TYPES.find(event => event.key === row.eventType)?.label;
-          return <article key={row.reference} className={s.request} data-expanded={expanded || undefined}>
+          const ownerStatus = ownerDecisionPending(row)
+            ? row.confirmationVia === "PARTNER_CALL" ? "Verify the partner’s call" : "Your confirmation needed"
+            : label[row.status] || row.status;
+          return <article key={row.reference} className={s.request} data-expanded={expanded || undefined} data-owner={isOwner || undefined}>
             <div className={s.requestBody}>
               <div className={s.requestIdentity}>
                 <span className={s.requestIcon}><CalendarClock size={19} aria-hidden /></span>
@@ -329,13 +332,20 @@ export default function EventRequestDesk({ audience, propertyId, embedded = fals
                   <h3>{row.propertyTitle || "Event venue"}</h3>
                   <p>{eventSchedule.formatRange(new Date(row.startsAt), new Date(row.endsAt))} EAT</p>
                   <p className={s.guests}><UsersRound size={15} aria-hidden />{occasion && <><strong>{occasion}</strong><span aria-hidden="true">·</span></>}{row.people} {row.people === 1 ? "guest" : "guests"}</p>
-                  {!expanded && <p className={s.status}><Clock3 size={14} aria-hidden />{label[row.status] || row.status}</p>}
+                  {isOwner ? (
+                    <div className={s.ownerStatuses}>
+                      {!expanded && <span className={s.ownerStatus} data-action={ownerDecisionPending(row) || undefined}>{ownerStatus}</span>}
+                      {row.partnerApprovedAt && <span className={s.partnerApproval}>
+                        <Check size={13} aria-hidden /> Availability approved by sales partner
+                      </span>}
+                    </div>
+                  ) : !expanded && <p className={s.status}><Clock3 size={14} aria-hidden />{label[row.status] || row.status}</p>}
                   {!expanded && isCustomer && row.hasVenueRecommendations && <p className={s.partner}><Handshake size={14} aria-hidden />Venue recommendations available</p>}
                 </div>
               </div>
               <div className={s.requestActions}>
               {!expanded && <div className={s.requestPrice}>
-                <span>{isOwner ? "Owner receives" : "Total at checkout"}</span><strong>{tsh(isOwner ? row.quote.ownerReceives : row.quote.total)}</strong>
+                <span>{isOwner ? "Your venue earnings" : "Total at checkout"}</span><strong>{tsh(isOwner ? row.quote.ownerReceives : row.quote.total)}</strong>
               </div>}
               <button type="button" className={s.detailsButton} disabled={Boolean(busy)} aria-expanded={expanded}
                 onClick={expanded ? close : () => void open(row.reference)}>
