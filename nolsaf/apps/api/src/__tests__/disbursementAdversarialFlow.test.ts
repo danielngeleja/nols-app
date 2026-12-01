@@ -371,17 +371,25 @@ describe("disbursement state-machine attack resistance", () => {
     expect(tx.disbursement.update).not.toHaveBeenCalled();
   });
 
-  it("never accepts a success that names our source rail", async () => {
+  it.each(["CALLBACK", "STATUS_POLL"] as const)("settles a held payout from a repeated %s naming the funding provider", async (eventType) => {
+    vi.stubEnv("AZAMPAY_DISBURSE_SOURCE_PROVIDER", "azampesa");
     const { tx, current } = stuckSourceFailure("PROCESSING");
-    tx.disbursementEvent.createMany.mockResolvedValue({ count: 1 });
 
     await applyProviderEvent(77, {
-      eventType: "STATUS_POLL",
+      eventType,
       callback: { ...providerEvent("success").callback, operator: "azampesa" },
     });
 
-    expect(current().status).toBe("PROCESSING");
-    expect(current().securityReviewReason).toContain("operator does not match");
+    expect(current().status).toBe("PAID");
+    expect(current().fspReferenceId).toBe("FSP-77");
+    expect(current().securityReviewReason).toBeNull();
+
+    const settlementCalls = tx.disbursement.updateMany.mock.calls.length;
+    await applyProviderEvent(77, {
+      eventType,
+      callback: { ...providerEvent("success").callback, operator: "azampesa" },
+    });
+    expect(tx.disbursement.updateMany).toHaveBeenCalledTimes(settlementCalls);
   });
 });
 

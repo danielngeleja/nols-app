@@ -307,7 +307,8 @@ describe("AzamPay callback correlation", () => {
     ).toBeNull();
   });
 
-  it("accepts our source rail on a failure, never on a success", () => {
+  it("accepts our funding provider on success and failure", () => {
+    vi.stubEnv("AZAMPAY_DISBURSE_SOURCE_PROVIDER", "azampesa");
     const vodacomPayout = { ...stored, bankName: "vodacom" };
     // First production payout: failed in our funding wallet, reported as Azampesa.
     expect(
@@ -317,7 +318,7 @@ describe("AzamPay callback correlation", () => {
     ).toBeNull();
     expect(
       validateDisbursementCallbackCorrelation(vodacomPayout, { ...callback, status: "success", operator: "azampesa" })
-    ).toMatchObject({ code: "operator_mismatch" });
+    ).toBeNull();
     // A failure naming some other network is still a mismatch.
     expect(
       validateDisbursementCallbackCorrelation(vodacomPayout, { ...callback, status: "failure", operator: "Airtel" })
@@ -337,6 +338,27 @@ describe("AzamPay callback correlation", () => {
     expect(
       validateDisbursementCallbackCorrelation(stored, { ...callback, pgReferenceId: "" })
     ).toMatchObject({ code: "pg_reference_mismatch" });
+  });
+
+  it.each([
+    [{ initiatorReferenceId: "OTHER" }, "initiator_reference_mismatch"],
+    [{ pgReferenceId: "PG-OTHER" }, "pg_reference_mismatch"],
+    [{ amount: "150001" }, "amount_mismatch"],
+  ])("checks payout identity and amount when the operator is the funding provider (%j)", (overrides, code) => {
+    vi.stubEnv("AZAMPAY_DISBURSE_SOURCE_PROVIDER", "azampesa");
+    expect(validateDisbursementCallbackCorrelation(
+      { ...stored, bankName: "vodacom" },
+      { ...callback, operator: "azampesa", ...overrides }
+    )).toMatchObject({ code });
+  });
+
+  it("uses the configured funding provider when accepting successful callbacks", () => {
+    vi.stubEnv("AZAMPAY_DISBURSE_SOURCE_PROVIDER", "airtel");
+    const vodacomPayout = { ...stored, bankName: "vodacom" };
+    expect(validateDisbursementCallbackCorrelation(vodacomPayout, callback)).toBeNull();
+    expect(validateDisbursementCallbackCorrelation(
+      vodacomPayout, { ...callback, operator: "azampesa" }
+    )).toMatchObject({ code: "operator_mismatch" });
   });
 });
 

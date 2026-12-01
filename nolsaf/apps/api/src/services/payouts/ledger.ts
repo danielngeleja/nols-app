@@ -1448,9 +1448,8 @@ export async function applyProviderEvent(
         correlationFailures.push("reported amount does not match the payout");
       }
     }
-    // Alias-aware, and a failure inside our funding wallet may name the source
-    // rail. An exact string compare here held the first production failure
-    // ("azampesa" vs "vodacom") in PROCESSING with no way forward.
+    // Final events may name the destination network or the funding provider.
+    // References and amount above still bind the event to this payout.
     if (
       event.callback.operator &&
       !azamPayOperatorMatchesPayout(event.callback.operator, disbursement.bankName, event.callback.status)
