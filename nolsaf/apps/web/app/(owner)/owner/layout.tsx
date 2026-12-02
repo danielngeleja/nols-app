@@ -54,6 +54,10 @@ export default function OwnerLayout({ children }: { children: ReactNode }) {
   }, [socket]);
 
   // Owner MFA policy: paid owners need a passkey or authenticator app.
+  // Re-checked whenever the owner enters or leaves the passkey / 2FA settings,
+  // so the banner goes away as soon as they add one there, not only after a
+  // full reload (this layout stays mounted across owner pages).
+  const onMfaSettings = pathname.startsWith("/owner/settings/passkeys") || pathname.startsWith("/owner/settings/2fa");
   useEffect(() => {
     let mounted = true;
     apiClient.get("/api/auth/owner-mfa/status")
@@ -67,7 +71,7 @@ export default function OwnerLayout({ children }: { children: ReactNode }) {
       })
       .catch(() => { if (mounted) setOwnerMfa(null); });
     return () => { mounted = false; };
-  }, []);
+  }, [onMfaSettings]);
 
   useEffect(() => {
     let mounted = true;

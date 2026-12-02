@@ -1,7 +1,7 @@
 "use client"
 
-import { useEffect, useState } from "react"
-import { AlertCircle, Fingerprint, KeyRound, LockKeyhole, MessageSquareText, ShieldCheck } from "lucide-react"
+import { useEffect, useState, type ReactNode } from "react"
+import { AlertCircle, Check, Clock, Fingerprint, KeyRound, LockKeyhole, MessageSquareText, ShieldCheck } from "lucide-react"
 
 export type AdminMfaStart = {
   adminMfaRequired: true
@@ -93,12 +93,14 @@ export default function AdminMfaLoginGate({ initial, onComplete, onCancel }: Pro
   const [now, setNow] = useState(() => Date.now())
   const [smsExpiresAt, setSmsExpiresAt] = useState<number | null>(null)
   const [smsResendAt, setSmsResendAt] = useState<number | null>(null)
+  // The server gives this step a short window; show it so an admin who
+  // stepped away knows to start again rather than hitting a vague error.
+  const [gateExpiresAt] = useState(() => Date.now() + Math.max(0, Number(initial.expiresInSeconds) || 0) * 1000)
 
   useEffect(() => {
-    if (!smsExpiresAt && !smsResendAt) return
     const timer = window.setInterval(() => setNow(Date.now()), 1000)
     return () => window.clearInterval(timer)
-  }, [smsExpiresAt, smsResendAt])
+  }, [])
 
   const formatCountdown = (milliseconds: number) => {
     const totalSeconds = Math.max(0, Math.ceil(milliseconds / 1000))
@@ -109,6 +111,8 @@ export default function AdminMfaLoginGate({ initial, onComplete, onCancel }: Pro
 
   const smsRemainingMs = smsExpiresAt ? Math.max(0, smsExpiresAt - now) : 0
   const resendRemainingMs = smsResendAt ? Math.max(0, smsResendAt - now) : 0
+  const gateRemainingMs = initial.expiresInSeconds > 0 ? Math.max(0, gateExpiresAt - now) : null
+  const gateExpired = gateRemainingMs === 0
 
   const ensurePasskeysAvailable = () => {
     if (typeof window === "undefined" || typeof PublicKeyCredential === "undefined" || !navigator.credentials) {
@@ -285,29 +289,92 @@ export default function AdminMfaLoginGate({ initial, onComplete, onCancel }: Pro
         inputMode="numeric"
         autoComplete="one-time-code"
         placeholder="000000"
-        className="w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-center font-mono text-lg tracking-[0.35em] text-slate-900 outline-none focus:border-[#02665e] focus:ring-2 focus:ring-[#02665e]/15"
+        className="box-border w-full rounded-xl border border-solid border-slate-200 bg-white px-4 py-3 text-center font-mono text-lg tracking-[0.35em] text-slate-900 outline-none focus:border-[#02665e] focus:ring-2 focus:ring-[#02665e]/15"
       />
     </div>
   )
 
+  const passkeyStep = initial.methods.passkey && !showTotp
+  const codeStep = showTotp && !bootstrapVerified
+  // Steps whose action is a round icon button instead of a wide bar; the
+  // header mark is hidden there so the icon appears once.
+  const iconActionStep = passkeyStep || codeStep
+
+  const roundAction = (props: { onClick: () => void; disabled: boolean; label: string; icon: ReactNode; hint: string }) => (
+    <div className="flex flex-col items-center pt-1">
+      <button
+        type="button"
+        onClick={props.onClick}
+        disabled={props.disabled}
+        aria-busy={loading || undefined}
+        aria-label={props.label}
+        title={props.label}
+        className="group relative grid h-16 w-16 cursor-pointer place-items-center rounded-full border-0 bg-transparent p-0 outline-none disabled:cursor-not-allowed"
+      >
+        <span className={`absolute inset-0 rounded-full bg-[#02665e]/15 ${loading ? "animate-ping" : "transition group-hover:scale-110 group-disabled:scale-100"}`} aria-hidden />
+        <span className="relative grid h-14 w-14 place-items-center rounded-full bg-[#02665e] text-white shadow-[0_8px_20px_-8px_rgba(2,102,94,0.8)] transition group-hover:bg-[#014e47] group-focus-visible:ring-4 group-focus-visible:ring-[#02665e]/20 group-disabled:bg-[#02665e] group-disabled:opacity-50">
+          {props.icon}
+        </span>
+      </button>
+      <span className="mt-2 text-[11px] font-medium text-slate-500" aria-live="polite">{props.hint}</span>
+    </div>
+  )
+
+  // Where the admin is in sign-in; the middle step names the method in use.
+  const stepsLine = (current: string) => (
+    <ol className="m-0 flex list-none items-center p-0 pt-1 text-[10.5px] font-semibold" aria-label="Sign-in steps">
+      <li className="flex flex-none items-center gap-1 text-emerald-700">
+        <span className="grid h-4 w-4 place-items-center rounded-full bg-emerald-600 text-white">
+          <Check className="h-2.5 w-2.5" strokeWidth={3.5} aria-hidden />
+        </span>
+        Password
+      </li>
+      <li className="mx-2 h-px flex-1 bg-emerald-300" aria-hidden />
+      <li className="flex flex-none items-center gap-1 text-[#02665e]" aria-current="step">
+        <span className="grid h-4 w-4 place-items-center rounded-full bg-[#02665e] text-[9px] text-white">2</span>
+        {current}
+      </li>
+      <li className="mx-2 h-px flex-1 bg-slate-200" aria-hidden />
+      <li className="flex flex-none items-center gap-1 text-slate-400">
+        <span className="grid h-4 w-4 place-items-center rounded-full bg-slate-200 text-[9px] text-slate-500">3</span>
+        Dashboard
+      </li>
+    </ol>
+  )
+
   return (
-    <div className="relative flex w-full flex-col bg-white">
-      <div className="border-b border-slate-100 px-5 pb-4 pt-5 sm:px-6">
-        <div className="flex items-center gap-3">
-          <span className="grid h-11 w-11 place-items-center rounded-xl bg-emerald-50 text-[#02665e] ring-1 ring-emerald-100">
-            <ShieldCheck className="h-6 w-6" />
+    <div className="relative flex w-full flex-col overflow-hidden bg-white">
+      {/* Centered header: a quiet mark that reflects the method, then the ask.
+          On the passkey step the fingerprint itself is the button, below. */}
+      <div className="flex flex-col items-center px-6 pb-4 pt-7 text-center">
+        <span className={`relative h-14 w-14 place-items-center ${iconActionStep ? "hidden" : "grid"}`}>
+          {loading && <span className="absolute inset-0 animate-ping rounded-full bg-[#02665e]/15" aria-hidden />}
+          <span className="absolute inset-0 rounded-full bg-[#02665e]/[0.07]" aria-hidden />
+          <span className="relative grid h-10 w-10 place-items-center rounded-full bg-[#02665e]/[0.12] text-[#02665e]">
+            {showTotp ? (
+              <KeyRound className="h-5 w-5" strokeWidth={1.9} aria-hidden />
+            ) : passkeyStep || bootstrapVerified ? (
+              <Fingerprint className="h-5 w-5" strokeWidth={1.9} aria-hidden />
+            ) : (
+              <ShieldCheck className="h-5 w-5" strokeWidth={1.9} aria-hidden />
+            )}
           </span>
-          <div>
-            <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-[#02776c]">Admin security gate</p>
-            <h1 className="mt-0.5 text-xl font-bold tracking-tight text-slate-950">Verify it&apos;s you</h1>
-            <p className="mt-0.5 text-xs text-slate-500">Your password was accepted. Verify your identity to continue.</p>
-          </div>
-        </div>
+        </span>
+        <h1 className={`m-0 text-lg font-bold tracking-tight text-slate-950 ${iconActionStep ? "" : "mt-3"}`}>Verify it&apos;s you</h1>
+        <p className="m-0 mt-1 max-w-[19rem] text-[12.5px] leading-relaxed text-slate-500" aria-live="polite">
+          {loading && passkeyStep
+            ? "Confirm on the prompt your browser shows."
+            : showTotp
+              ? "Password accepted. Enter the code from your authenticator app."
+              : passkeyStep
+                ? "Password accepted. Confirm with your passkey to continue."
+                : "Password accepted. Finish the security check to continue."}
+        </p>
       </div>
 
-      <div className="space-y-4 px-5 pb-8 pt-5 sm:px-6 sm:pb-9">
+      <div className="space-y-3 px-6 pb-5">
         {initial.enrollmentRequired && (
-          <div aria-label="Admin security setup progress" className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-3">
+          <div aria-label="Admin security setup progress" className="rounded-xl border border-solid border-slate-200 bg-slate-50 px-3.5 py-3">
             <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-[0.1em] text-slate-500">
               <span className={`grid h-6 w-6 place-items-center rounded-full ${bootstrapVerified ? "bg-emerald-100 text-emerald-700" : "bg-[#02665e] text-white"}`}>1</span>
               <span className={bootstrapVerified ? "text-emerald-700" : "text-slate-800"}>Verify identity</span>
@@ -319,43 +386,59 @@ export default function AdminMfaLoginGate({ initial, onComplete, onCancel }: Pro
         )}
 
         {error && (
-          <div className="flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700">
-            <AlertCircle className="mt-0.5 h-4 w-4 flex-none text-red-500" />
+          <div role="alert" className="flex items-start gap-2.5 rounded-xl border border-solid border-red-200 bg-red-50 p-3 text-[13px] leading-relaxed text-red-700">
+            <AlertCircle className="mt-0.5 h-4 w-4 flex-none text-red-500" aria-hidden />
             <span>{error}</span>
           </div>
         )}
 
-        {initial.methods.passkey && !showTotp && (
+        {passkeyStep && (
           <>
-            <div className="rounded-xl border border-emerald-100 bg-emerald-50/60 p-4 text-sm text-slate-700">
-              Use the fingerprint, face, device PIN or security key registered to this administrator.
-            </div>
-            <button onClick={usePasskey} disabled={loading} className="flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#02665e] px-4 font-semibold text-white hover:bg-[#014e47] disabled:opacity-50">
-              <Fingerprint className="h-5 w-5" />
-              {loading ? "Verifying…" : "Continue with passkey"}
-            </button>
-            {initial.methods.totp && (
-              <button onClick={() => { setShowTotp(true); setError(null) }} className="w-full rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50">
-                Use authenticator code instead
-              </button>
-            )}
+            {/* The fingerprint is the action: one round target, no wide bar. */}
+            {roundAction({
+              onClick: usePasskey,
+              disabled: loading || gateExpired,
+              label: loading ? "Waiting for your passkey" : "Continue with passkey",
+              icon: <Fingerprint className="h-7 w-7" strokeWidth={1.7} aria-hidden />,
+              hint: loading ? "Waiting for your device" : "Tap to verify",
+            })}
+            {!initial.enrollmentRequired && stepsLine("Passkey")}
           </>
         )}
 
-        {showTotp && !bootstrapVerified && (
-          <>
-            <div className="flex items-center gap-2 text-sm font-semibold text-slate-800"><KeyRound className="h-4 w-4 text-[#02665e]" /> Authenticator app</div>
-            {codeInput("Six-digit authenticator code")}
-            <button onClick={verifyTotp} disabled={loading || code.length !== 6} className="min-h-11 w-full rounded-xl bg-[#02665e] px-4 text-sm font-semibold text-white disabled:opacity-50">
-              {loading ? "Checking…" : "Verify code"}
-            </button>
-            {initial.methods.passkey && <button onClick={() => { setShowTotp(false); setCode(""); setError(null) }} className="w-full text-sm font-semibold text-[#02665e]">Back to passkey</button>}
-          </>
+        {codeStep && (
+          <form
+            className="m-0 space-y-3"
+            onSubmit={(event) => { event.preventDefault(); if (!loading && code.length === 6 && !gateExpired) void verifyTotp() }}
+          >
+            <label className="sr-only" htmlFor="admin-mfa-code">Six-digit authenticator code</label>
+            <input
+              id="admin-mfa-code"
+              value={code}
+              onChange={(event) => setCode(event.target.value.replace(/\D/g, "").slice(0, 6))}
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              autoFocus
+              placeholder="000000"
+              aria-label="Six-digit authenticator code"
+              className="box-border w-full rounded-xl border border-solid border-slate-200 bg-white px-4 py-2.5 text-center font-mono text-lg tracking-[0.35em] text-slate-900 outline-none focus:border-[#02665e] focus:ring-2 focus:ring-[#02665e]/15"
+            />
+            {roundAction({
+              onClick: () => { void verifyTotp() },
+              disabled: loading || code.length !== 6 || gateExpired,
+              label: loading ? "Checking your code" : "Verify code",
+              icon: loading
+                ? <span className="h-6 w-6 animate-spin rounded-full border-2 border-solid border-white/30 border-t-white" aria-hidden />
+                : <KeyRound className="h-7 w-7" strokeWidth={1.7} aria-hidden />,
+              hint: loading ? "Checking your code" : code.length === 6 ? "Tap to verify" : `${6 - code.length} digit${6 - code.length === 1 ? "" : "s"} to go`,
+            })}
+            {!initial.enrollmentRequired && stepsLine("Code")}
+          </form>
         )}
 
         {initial.enrollmentRequired && !bootstrapVerified && !showTotp && (
           <>
-            <div className="rounded-xl border border-amber-200 bg-amber-50 p-4">
+            <div className="rounded-xl border border-solid border-amber-200 bg-amber-50 p-4">
               <div className="flex items-start gap-3">
                 <LockKeyhole className="mt-0.5 h-5 w-5 flex-none text-amber-700" />
                 <div>
@@ -366,46 +449,97 @@ export default function AdminMfaLoginGate({ initial, onComplete, onCancel }: Pro
             </div>
             {initial.methods.smsBootstrap ? (
               !smsSent ? (
-                <button onClick={sendBootstrapSms} disabled={loading} className="flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-[#02665e] px-4 text-sm font-semibold text-white disabled:opacity-50">
+                <button onClick={sendBootstrapSms} disabled={loading} className="flex min-h-11 w-full items-center justify-center gap-2 cursor-pointer rounded-xl border-0 bg-[#02665e] px-4 text-sm font-semibold text-white disabled:opacity-50">
                   <MessageSquareText className="h-4 w-4" /> {loading ? "Sending…" : `Send code to ${initial.maskedPhone || "verified phone"}`}
                 </button>
               ) : (
                 <>
                   {codeInput(`Security code sent to ${initial.maskedPhone || "your verified phone"}`)}
                   <div className="flex items-center justify-between gap-3 text-[11px] text-slate-500">
-                    <span>{smsRemainingMs > 0 ? `Code expires in ${formatCountdown(smsRemainingMs)}` : "Code expired — request a new one"}</span>
+                    <span>{smsRemainingMs > 0 ? `Code expires in ${formatCountdown(smsRemainingMs)}` : "Code expired. Request a new one."}</span>
                     <span className="font-medium text-slate-600">Never share this code</span>
                   </div>
-                  <button onClick={verifyBootstrapSms} disabled={loading || code.length !== 6 || smsRemainingMs <= 0} className="min-h-11 w-full rounded-xl bg-[#02665e] px-4 text-sm font-semibold text-white disabled:opacity-50">
+                  <button onClick={verifyBootstrapSms} disabled={loading || code.length !== 6 || smsRemainingMs <= 0} className="min-h-11 w-full cursor-pointer rounded-xl border-0 bg-[#02665e] px-4 text-sm font-semibold text-white disabled:opacity-50">
                     {loading ? "Checking…" : "Verify phone"}
                   </button>
                   <button
                     onClick={sendBootstrapSms}
                     disabled={loading || resendRemainingMs > 0}
-                    className="min-h-10 w-full rounded-xl border border-slate-200 bg-white px-4 text-xs font-semibold text-[#02665e] transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-400"
+                    className="min-h-10 w-full cursor-pointer rounded-xl border border-solid border-slate-200 bg-white px-4 text-xs font-semibold text-[#02665e] transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-400"
                   >
                     {resendRemainingMs > 0 ? `Send a new code in ${formatCountdown(resendRemainingMs)}` : "Send a new code"}
                   </button>
                 </>
               )
             ) : (
-              <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700">No verified bootstrap method is available. Contact security support to restore administrator access.</div>
+              <div className="rounded-xl border border-solid border-red-200 bg-red-50 p-3 text-sm text-red-700">No verified bootstrap method is available. Contact security support to restore administrator access.</div>
             )}
           </>
         )}
 
         {bootstrapVerified && (
           <>
-            <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-900">
+            <div className="rounded-xl border border-solid border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-900">
               Identity verified. Register a passkey on this device to finish securing the administrator account.
             </div>
-            <button onClick={registerPasskey} disabled={loading} className="flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#02665e] px-4 font-semibold text-white hover:bg-[#014e47] disabled:opacity-50">
+            <button onClick={registerPasskey} disabled={loading} className="flex min-h-12 w-full items-center justify-center gap-2 cursor-pointer rounded-xl border-0 bg-[#02665e] px-4 font-semibold text-white hover:bg-[#014e47] disabled:opacity-50">
               <Fingerprint className="h-5 w-5" /> {loading ? "Registering…" : "Register passkey and continue"}
             </button>
           </>
         )}
 
-        <button onClick={cancel} disabled={loading} className="w-full border-0 bg-transparent py-1 text-xs font-semibold text-slate-500 hover:text-slate-800">Cancel and return to sign in</button>
+        {gateExpired && (
+          <div role="alert" className="flex items-start gap-2.5 rounded-xl border border-solid border-amber-200 bg-amber-50 p-3 text-[13px] leading-relaxed text-amber-900">
+            <Clock className="mt-0.5 h-4 w-4 flex-none text-amber-600" aria-hidden />
+            <span>This check timed out. Return to sign in and enter your password again.</span>
+          </div>
+        )}
+      </div>
+
+      {/* Quiet links, centered: switch method, leave, and the time left. */}
+      <div className="flex flex-wrap items-center justify-center gap-x-2 gap-y-1 px-6 pb-6 text-xs">
+        {passkeyStep && initial.methods.totp && (
+          <>
+            <button
+              type="button"
+              onClick={() => { setShowTotp(true); setError(null) }}
+              disabled={loading}
+              className="cursor-pointer border-0 bg-transparent p-0 font-semibold text-[#02665e] hover:underline disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              Use a code
+            </button>
+            <span className="text-slate-300" aria-hidden>&middot;</span>
+          </>
+        )}
+        {codeStep && initial.methods.passkey && (
+          <>
+            <button
+              type="button"
+              onClick={() => { setShowTotp(false); setCode(""); setError(null) }}
+              disabled={loading}
+              className="cursor-pointer border-0 bg-transparent p-0 font-semibold text-[#02665e] hover:underline disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              Use passkey
+            </button>
+            <span className="text-slate-300" aria-hidden>&middot;</span>
+          </>
+        )}
+        <button
+          type="button"
+          onClick={cancel}
+          disabled={loading}
+          className={`cursor-pointer border-0 bg-transparent p-0 font-semibold hover:underline disabled:cursor-not-allowed disabled:opacity-50 ${gateExpired ? "text-[#02665e]" : "text-slate-500 hover:text-slate-800"}`}
+        >
+          {gateExpired ? "Back to sign in" : "Cancel"}
+        </button>
+        {gateRemainingMs !== null && !gateExpired && (
+          <>
+            <span className="text-slate-300" aria-hidden>&middot;</span>
+            <span className="text-slate-400">
+              Expires in <span className="tabular-nums text-slate-500">{formatCountdown(gateRemainingMs)}</span>
+            </span>
+          </>
+        )}
       </div>
     </div>
   )

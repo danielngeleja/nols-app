@@ -2595,27 +2595,34 @@ const postAccountPasskeysVerify: RequestHandler = async (req, res) => {
     const publicKey = toBase64Url(registeredCredential.publicKey);
     const signCount = typeof registeredCredential.counter === "number" ? registeredCredential.counter : 0;
 
-    if ((prisma as any).passkey) {
-      try {
-        const rec = await (prisma as any).passkey.create({
-          data: {
-            userId,
-            credentialId,
-            publicKey,
-            signCount,
-          },
-        });
-        return res.json({ ok: true, item: { id: credentialId, name: name ?? "passkey", createdAt: rec.createdAt } });
-      } catch {
-        // fallthrough to memory
-      }
-    }
+    // Transports (internal, hybrid, usb...) let later prompts offer the right
+    // route, e.g. "use a phone" for a passkey that lives on the owner's phone.
+    const rawTransports = credential?.response?.transports;
+    const transports = Array.isArray(rawTransports)
+      ? rawTransports.filter((t: unknown): t is string => typeof t === "string" && t.length > 0 && t.length <= 32).slice(0, 8)
+      : [];
 
-    const item = { id: credentialId, name: name ?? "passkey", createdAt: new Date().toISOString(), publicKey, signCount };
-    const list = accountPasskeyStore.get(String(userId)) || [];
-    list.unshift(item);
-    accountPasskeyStore.set(String(userId), list);
-    return res.json({ ok: true, item });
+    // The passkey must be in the database: sign-in and the owner security
+    // policy only read it from there. Never report success on a copy kept in
+    // process memory, which no sign-in can use and a restart wipes.
+    try {
+      const rec = await prisma.passkey.create({
+        data: {
+          userId,
+          credentialId,
+          publicKey,
+          signCount,
+          ...(transports.length ? { transports } : {}),
+        },
+      });
+      return res.json({ ok: true, item: { id: credentialId, name: name ?? "passkey", createdAt: rec.createdAt } });
+    } catch (e: any) {
+      if (e?.code === "P2002") {
+        return res.status(409).json({ error: "passkey_exists", message: "This passkey is already saved on an account." });
+      }
+      console.error("[account.passkeys.verify] could not save passkey", { userId, error: String(e?.message ?? e) });
+      return res.status(503).json({ error: "passkey_not_saved", message: "We could not save your passkey. Please try again." });
+    }
   } catch {
     return res.status(500).json({ error: "failed" });
   }

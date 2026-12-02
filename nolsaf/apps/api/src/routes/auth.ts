@@ -1525,7 +1525,7 @@ async function ownerWeakSignInGate(
     res.status(403).json({
       error: 'passkey_required',
       code: 'OWNER_PASSKEY_SIGNIN_REQUIRED',
-      message: 'Your account is protected by a passkey. Sign in with your passkey instead.',
+      message: 'Your account is protected by a passkey, so a code or password alone cannot sign you in. Tap the Passkey button. On a computer without your passkey, pick "Use a phone or tablet" and scan the code with the phone that holds it.',
     });
     return true;
   }

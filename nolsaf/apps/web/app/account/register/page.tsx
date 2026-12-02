@@ -1592,6 +1592,8 @@ export default function RegisterPage() {
   };
 
   const renderModeToggleFooter = () => {
+    // The admin security gate is a sign-in in progress, not a place to sign up.
+    if (adminMfa) return null;
     if (authMode === 'register') {
       if (step !== 'phone') return null;
       return (
