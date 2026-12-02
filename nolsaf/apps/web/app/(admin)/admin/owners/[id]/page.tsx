@@ -26,7 +26,9 @@ type Owner = {
 };
 
 type Snapshot = {
+  /** Owner payout claims (OINV-) issued, and how many NoLSAF has paid. */
   invoicesCount: number;
+  invoicesPaidCount?: number;
   revenue: { netSum:number; grossSum:number; commissionSum:number; paidCount:number };
   /** NRMS pay-as-you-go billing across every property this owner runs. */
   nrmsBilling?: {
@@ -1167,11 +1169,12 @@ function OwnerDetail({ ownerId }: { ownerId: number }) {
             // Each value is split into a unit and a figure, so "TZS" can be small
             // and the number never gets cut off in a narrow cell.
             const issued = Number(snap.invoicesCount || 0);
-            const paid = Number(snap.revenue.paidCount || 0);
+            const paid = Number(snap.invoicesPaidCount || 0);
             const paidPct = issued > 0 ? Math.min(100, Math.round((paid / issued) * 100)) : 0;
-            const gross = moneyShort(snap.revenue.grossSum);
-            const grossFigure = gross.replace(/^[A-Z]{3}\s/, "");
-            const grossUnit = gross === grossFigure ? null : gross.slice(0, 3);
+            // The owner's share of paid bookings, not what guests paid in total.
+            const earned = moneyShort(snap.revenue.netSum);
+            const earnedFigure = earned.replace(/^[A-Z]{3}\s/, "");
+            const earnedUnit = earned === earnedFigure ? null : earned.slice(0, 3);
             const joined = new Date(owner.createdAt);
             const joinedDay = joined.toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "Africa/Dar_es_Salaam" });
             const joinedYear = joined.toLocaleDateString("en-GB", { year: "numeric", timeZone: "Africa/Dar_es_Salaam" });
@@ -1199,8 +1202,8 @@ function OwnerDetail({ ownerId }: { ownerId: number }) {
                 ),
               },
               {
-                label: "Bookings value", Icon: DollarSign, unit: grossUnit, value: grossFigure, title: moneyWhole(snap.revenue.grossSum),
-                sub: <p className="m-0 truncate text-xs text-slate-500">Paid by guests</p>,
+                label: "Owner earnings", Icon: DollarSign, unit: earnedUnit, value: earnedFigure, title: moneyWhole(snap.revenue.netSum),
+                sub: <p className="m-0 truncate text-xs text-slate-500">Owner's share of paid bookings</p>,
               },
               {
                 label: "Joined", Icon: Calendar, value: `${joinedDay} ${joinedYear}`, unit: null,

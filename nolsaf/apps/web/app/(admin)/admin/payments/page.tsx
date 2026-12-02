@@ -11,6 +11,25 @@ interface InvoicePayment {
   id: number;
   invoiceId: number;
   invoiceNumber: string;
+  /** GUEST_PAYMENT = the guest paid NoLSAF (INV-); OWNER_PAYOUT = NoLSAF pays the owner (OINV-). */
+  kind?: "GUEST_PAYMENT" | "OWNER_PAYOUT";
+  guestPaid?: number;
+  ownerShare?: number | null;
+  commission?: number | null;
+  transfers?: Array<{
+    reference: string;
+    route: "DIRECT" | "WITHDRAWAL";
+    status: string;
+    amount: number;
+    currency: string;
+    method: string | null;
+    account: string | null;
+    providerReference: string | null;
+    message: string | null;
+    createdAt: string;
+    paidAt: string | null;
+    failedAt: string | null;
+  }>;
   receiptNumber?: string | null;
   issuedAt?: string | null;
   bankName?: string | null;
@@ -387,7 +406,7 @@ export default function Page() {
               <div class="header">
                 <h1>NoLSAF</h1>
                 <div class="subtitle">Payment receipt</div>
-                <div class="subtitle">Booking settlement</div>
+                <div class="subtitle">${payment.kind === 'OWNER_PAYOUT' ? 'Owner payout' : 'Guest payment'}</div>
               </div>
 
               <div class="code-box">
@@ -403,7 +422,7 @@ export default function Page() {
                 <div class="section-title">Payment Information</div>
                 <div class="section-content">
                   <div class="detail-row">
-                    <span class="detail-label">Amount:</span>
+                    <span class="detail-label">${payment.kind === 'OWNER_PAYOUT' ? 'Paid to owner:' : 'Paid by guest:'}</span>
                     <span class="detail-value"><strong>${safeText(formatCurrency(payment.amount, payment.currency))}</strong></span>
                   </div>
                   <div class="detail-row">
@@ -459,7 +478,7 @@ export default function Page() {
                     <p class="footer-title">NoLSAF</p>
                     <div class="footer-meta">Quality Stay For Every Wallet</div>
                     <div class="footer-meta">
-                      Booking settlement invoice receipt.<br />Generated ${safeText(formatPaymentTimestamp(new Date().toISOString()))}<br /><br />Invoice payment status does not independently confirm owner payout delivery.
+                      ${payment.kind === 'OWNER_PAYOUT' ? 'Owner payout receipt.' : 'Guest payment receipt.'}<br />Generated ${safeText(formatPaymentTimestamp(new Date().toISOString()))}<br /><br />${payment.kind === 'OWNER_PAYOUT' ? 'Paid to the account shown above.' : 'A guest payment does not confirm that the owner has been paid.'}
                     </div>
                   </div>
                   <div style="text-align: center;">
@@ -1173,6 +1192,7 @@ export default function Page() {
                         <code className="text-xs text-gray-700 bg-gray-50 px-2 py-1 rounded border border-gray-200 font-mono">
                           {payment.invoiceNumber}
                         </code>
+                        <span className="mt-1 block text-[11px] text-gray-500">{payment.kind === "OWNER_PAYOUT" ? "Owner payout" : "Guest payment"}</span>
                       </td>
                       <td className="px-6 py-4 whitespace-nowrap">
                         <div className="flex items-center gap-2">
@@ -1246,6 +1266,7 @@ export default function Page() {
                       <code className="ml-1 text-gray-700 bg-gray-50 px-1.5 py-0.5 rounded text-xs font-mono">
                         {payment.invoiceNumber}
                       </code>
+                      <span className="ml-1 text-[11px] text-gray-500">{payment.kind === "OWNER_PAYOUT" ? "Owner payout" : "Guest payment"}</span>
                     </div>
                     <div className="text-right">
                       <span className="text-gray-500">Amount:</span>
@@ -1314,209 +1335,214 @@ export default function Page() {
           className="fixed inset-0 z-50 flex items-center justify-center p-4"
           style={{ background: "rgba(0,0,0,0.72)", backdropFilter: "blur(6px)" }}
         >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="payment-detail-title"
-            className="payment-detail-modal relative w-full min-w-0 max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl shadow-2xl"
-            style={{
-              background: "linear-gradient(160deg, #071e1c 0%, #0b2e2a 40%, #0e3832 100%)",
-              border: "1px solid rgba(255,255,255,0.08)",
-            }}
-          >
-            {/* ── Modal header ── */}
-            <div
-              className="sticky top-0 z-10 flex items-start justify-between gap-4 px-6 py-5"
-              style={{
-                background: "linear-gradient(135deg, #01312e 0%, #02504a 100%)",
-                borderBottom: "1px solid rgba(255,255,255,0.07)",
-              }}
-            >
-              <div className="min-w-0">
-                <p className="text-xs font-semibold uppercase tracking-widest mb-1" style={{ color: "rgba(255,255,255,0.45)" }}>Invoice</p>
-                <h3 id="payment-detail-title" className="text-lg sm:text-xl font-bold break-all" style={{ color: "#fff" }}>
-                  {selectedPayment.invoiceNumber}
-                </h3>
-              </div>
-              <div className="flex items-center gap-3 flex-shrink-0 mt-1">
-                {/* Status pill */}
-                {(() => {
-                  const s = selectedPayment.status;
-                  const isPaid = s === 'PAID' || s === 'SUCCESS' || s === 'Completed';
-                  const isApproved = s === 'APPROVED';
-                  return (
-                    <span
-                      className="px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wide"
-                      style={{
-                        background: isPaid ? "rgba(16,185,129,0.25)" : isApproved ? "rgba(245,158,11,0.25)" : "rgba(148,163,184,0.18)",
-                        color: isPaid ? "#6ee7b7" : isApproved ? "#fcd34d" : "#94a3b8",
-                        border: `1px solid ${isPaid ? "rgba(16,185,129,0.35)" : isApproved ? "rgba(245,158,11,0.35)" : "rgba(148,163,184,0.22)"}`,
-                      }}
-                    >
-                      {s}
-                    </span>
-                  );
-                })()}
-                <button
-                  onClick={() => { setModalOpen(false); setSelectedPayment(null); }}
-                  aria-label="Close"
-                  className="rounded-xl transition-all duration-150"
-                  style={{
-                    width: 34, height: 34,
-                    background: "rgba(0,0,0,0.35)",
-                    border: "1px solid rgba(255,255,255,0.10)",
-                    color: "rgba(148,163,184,0.85)",
-                    display: "flex", alignItems: "center", justifyContent: "center",
-                  }}
-                  onMouseEnter={(e) => { (e.currentTarget as HTMLButtonElement).style.background = "rgba(0,0,0,0.55)"; (e.currentTarget as HTMLButtonElement).style.color = "#e2e8f0"; }}
-                  onMouseLeave={(e) => { (e.currentTarget as HTMLButtonElement).style.background = "rgba(0,0,0,0.35)"; (e.currentTarget as HTMLButtonElement).style.color = "rgba(148,163,184,0.85)"; }}
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
-            </div>
-
-            <div className="p-6 space-y-5">
-              <p className="m-0 text-sm text-emerald-100">This status belongs to the booking settlement invoice. It does not independently confirm delivery of an owner payout.</p>
-              {/* Modal Error */}
-              {modalError && (
-                <div
-                  className="rounded-xl p-3 flex items-start gap-2"
-                  style={{ background: "rgba(239,68,68,0.14)", border: "1px solid rgba(239,68,68,0.28)" }}
-                >
-                  <AlertCircle className="h-4 w-4 flex-shrink-0 mt-0.5" style={{ color: "#fca5a5" }} />
-                  <p className="text-sm flex-1" style={{ color: "#fca5a5" }}>{modalError}</p>
-                  <button onClick={() => setModalError(null)} style={{ color: "#fca5a5" }}>
-                    <X className="h-3 w-3" />
-                  </button>
-                </div>
-              )}
-
-              {/* Amount hero */}
-              <div
-                className="rounded-xl px-5 py-4 flex items-center justify-between"
-                style={{ background: "rgba(2,102,94,0.18)", border: "1px solid rgba(2,102,94,0.30)" }}
-              >
-                <div>
-                  <p className="text-xs font-semibold uppercase tracking-widest mb-1" style={{ color: "rgba(255,255,255,0.4)" }}>Amount</p>
-                  <p className="text-2xl sm:text-3xl font-bold" style={{ color: "#6ee7b7" }}>
-                    {formatCurrency(selectedPayment.amount, selectedPayment.currency)}
-                  </p>
-                </div>
-                <div
-                  className="rounded-xl flex items-center justify-center"
-                  style={{ width: 52, height: 52, background: "rgba(2,102,94,0.30)", border: "1px solid rgba(2,102,94,0.40)" }}
-                >
-                  <Wallet className="h-6 w-6" style={{ color: "#6ee7b7" }} />
-                </div>
-              </div>
-
-              {/* Info grid */}
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                {([
-                  { label: "Invoice issued", value: formatPaymentTimestamp(selectedPayment.issuedAt) },
-                  { label: "Invoice approved", value: formatPaymentTimestamp(selectedPayment.approvedAt) },
-                  { label: "Payment confirmed", value: formatPaymentTimestamp(selectedPayment.paidAt) },
-                  { label: "Payment Method", value: formatPaymentMethod(selectedPayment.paymentMethod) || "Not specified" },
-                  { label: "Owner", value: selectedPayment.owner.name || selectedPayment.owner.email || "N/A", sub: selectedPayment.owner.phone || undefined },
-                  { label: "Property", value: selectedPayment.property?.title || "N/A" },
-                  ...(selectedPayment.paymentMethod?.toUpperCase() === "BANK" ? [{ label: "Bank name", value: selectedPayment.bankName || "Not recorded" }] : []),
-                  { label: "Recorded payer account (masked)", value: selectedPayment.accountNumber || "Not recorded", mono: true },
-                  { label: "Internal / merchant reference", value: selectedPayment.paymentRef || "Not recorded", mono: true, colSpan: true },
-                  { label: "Bank / provider transaction reference", value: selectedPayment.providerReference || "Not recorded", mono: true, colSpan: true },
-                  { label: "Reconciliation", value: "Not recorded", sub: "No dedicated invoice reconciliation record is available. Payment status and provider events are shown separately.", colSpan: true },
-                  ...(selectedPayment.receiptNumber ? [{ label: "Receipt Number", value: selectedPayment.receiptNumber, mono: true, colSpan: true }] : []),
-                ] as Array<{ label: string; value: string; sub?: string; mono?: boolean; colSpan?: boolean }>).map(({ label, value, sub, mono, colSpan }) => (
-                  <div
-                    key={label}
-                    className={`min-w-0 rounded-xl px-4 py-3${colSpan ? " sm:col-span-2" : ""}`}
-                    style={{ background: "rgba(255,255,255,0.04)", border: "1px solid rgba(255,255,255,0.07)" }}
-                  >
-                    <p className="text-xs font-semibold uppercase tracking-widest mb-1" style={{ color: "rgba(255,255,255,0.35)" }}>{label}</p>
-                    <p className={`text-sm font-medium break-all${mono ? " font-mono" : ""}`} style={{ color: "rgba(255,255,255,0.88)" }}>{value}</p>
-                    {sub && <p className="text-xs mt-0.5" style={{ color: "rgba(255,255,255,0.40)" }}>{sub}</p>}
-                    {label === "Receipt Number" && selectedPayment.status === 'PAID' && (
-                      <button type="button" disabled={receiptDownloading} aria-busy={receiptDownloading} onClick={() => void generateReceiptPDF(selectedPayment).catch(() => setModalError('Failed to generate receipt. Please try again.'))} className="mt-2 inline-flex items-center gap-2 rounded-lg border border-emerald-300/40 bg-emerald-900/40 px-3 py-2 text-sm font-semibold text-emerald-100 disabled:cursor-wait disabled:opacity-60">
-                        <Download className="h-4 w-4" />{receiptDownloading ? 'Preparing receipt…' : 'Download receipt'}
-                      </button>
-                    )}
-                  </div>
-                ))}
-              </div>
-
-              {/* Payment Event */}
-              {selectedPayment.paymentEvent && (
-                <div
-                  className="rounded-xl px-4 py-4 space-y-2"
-                  style={{ background: "rgba(255,255,255,0.04)", border: "1px solid rgba(255,255,255,0.07)" }}
-                >
-                  <p className="text-xs font-semibold uppercase tracking-widest mb-2" style={{ color: "rgba(255,255,255,0.35)" }}>Payment Event</p>
-                  {[
-                    { k: "Provider", v: selectedPayment.paymentEvent.provider },
-                    { k: "Event ID", v: selectedPayment.paymentEvent.eventId, mono: true },
-                    { k: "Event recorded", v: formatPaymentTimestamp(selectedPayment.paymentEvent.createdAt) },
-                  ].map(({ k, v, mono }) => (
-                    <div key={k} className="flex flex-wrap justify-between items-center gap-2 text-sm" style={{ borderTop: "1px solid rgba(255,255,255,0.05)", paddingTop: 6 }}>
-                      <span style={{ color: "rgba(255,255,255,0.40)" }}>{k}</span>
-                      <span className={`min-w-0 break-all ${mono ? "font-mono" : "font-medium"}`} style={{ color: "rgba(255,255,255,0.80)" }}>{v}</span>
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              {/* Receipt QR Code */}
-              {selectedPayment.status === 'PAID' && selectedPayment.receiptNumber && (
-                <div
-                  className="rounded-xl px-4 py-5 flex flex-col items-center"
-                  style={{ background: "rgba(2,102,94,0.12)", border: "1px solid rgba(2,102,94,0.25)" }}
-                >
-                  <p className="text-xs font-semibold uppercase tracking-widest mb-4" style={{ color: "rgba(255,255,255,0.35)" }}>Receipt QR Code</p>
-                  <div
-                    className="rounded-xl p-4"
-                    style={{ background: "#fff", boxShadow: "0 8px 32px rgba(0,0,0,0.40)", border: "2px solid rgba(2,102,94,0.30)" }}
-                  >
-                    <Image
-                      src={`/api/admin/invoices/${selectedPayment.invoiceId}/receipt.png`}
-                      alt="Receipt QR Code"
-                      width={224} height={224}
-                      unoptimized
-                      className="w-44 h-44 sm:w-52 sm:h-52 object-contain"
-                      onError={(e) => { (e.currentTarget as any).style.display = 'none'; }}
-                    />
-                  </div>
-                  <p className="text-xs mt-4 text-center" style={{ color: "rgba(255,255,255,0.38)" }}>Scan to verify receipt authenticity</p>
-                  <span
-                    className="mt-2 px-3 py-1 rounded-lg text-xs font-mono"
-                    style={{ background: "rgba(2,102,94,0.25)", color: "#6ee7b7", border: "1px solid rgba(2,102,94,0.35)" }}
-                  >
-                    {selectedPayment.receiptNumber}
-                  </span>
-                </div>
-              )}
-
-              {/* Actions */}
-              <div
-                className="flex flex-wrap gap-3 pt-2"
-                style={{ borderTop: "1px solid rgba(255,255,255,0.07)" }}
-              >
-                <button
-                  onClick={() => { setModalOpen(false); setSelectedPayment(null); }}
-                  className="px-4 py-2 rounded-xl text-sm font-semibold transition-all duration-200"
-                  style={{
-                    background: "rgba(0,0,0,0.35)",
-                    border: "1px solid rgba(255,255,255,0.08)",
-                    color: "rgba(148,163,184,0.85)",
-                  }}
-                  onMouseEnter={(e) => { (e.currentTarget as HTMLButtonElement).style.background = "rgba(0,0,0,0.55)"; (e.currentTarget as HTMLButtonElement).style.color = "#e2e8f0"; }}
-                  onMouseLeave={(e) => { (e.currentTarget as HTMLButtonElement).style.background = "rgba(0,0,0,0.35)"; (e.currentTarget as HTMLButtonElement).style.color = "rgba(148,163,184,0.85)"; }}
-                >
-                  Close
-                </button>
-              </div>
-            </div>
-          </div>
+          <PaymentReceiptCard
+            payment={selectedPayment}
+            onClose={() => { setModalOpen(false); setSelectedPayment(null); }}
+            onDownload={() => void generateReceiptPDF(selectedPayment).catch(() => setModalError('Failed to generate receipt. Please try again.'))}
+            downloading={receiptDownloading}
+            error={modalError}
+            onDismissError={() => setModalError(null)}
+            formatCurrency={formatCurrency}
+            formatPaymentMethod={formatPaymentMethod}
+            formatPaymentTimestamp={formatPaymentTimestamp}
+          />
         </div>
       )}
+    </div>
+  );
+}
+
+/**
+ * The View card, laid out as the same NoLSAF receipt that "Download receipt"
+ * prints: green header, receipt number with a status stamp, detail sections,
+ * and the verification QR in the footer. Guest payments and owner payouts use
+ * their own wording, and an owner payout lists every transfer attempt.
+ */
+function PaymentReceiptCard({
+  payment, onClose, onDownload, downloading, error, onDismissError,
+  formatCurrency, formatPaymentMethod, formatPaymentTimestamp,
+}: {
+  payment: InvoicePayment;
+  onClose: () => void;
+  onDownload: () => void;
+  downloading: boolean;
+  error: string | null;
+  onDismissError: () => void;
+  formatCurrency: (amount: number, currency?: string) => string;
+  formatPaymentMethod: (method?: string | null) => string;
+  formatPaymentTimestamp: (value?: string | null) => string;
+}) {
+  const payout = payment.kind === "OWNER_PAYOUT";
+  const paid = payment.status === "PAID";
+  const hasReceipt = paid && !!payment.receiptNumber;
+  const stamp = paid
+    ? { text: "PAID", color: "#02665e", border: "#8dc7b7", bg: "rgba(255,255,255,0.8)" }
+    : payment.status === "APPROVED"
+      ? { text: "APPROVED", color: "#92400e", border: "#fcd34d", bg: "#fffbeb" }
+      : { text: payment.status, color: "#475569", border: "#cbd5e1", bg: "#f8fafc" };
+  const Row = ({ label, value, mono, strong, sub }: { label: string; value: React.ReactNode; mono?: boolean; strong?: boolean; sub?: React.ReactNode }) => (
+    <div className="flex items-start justify-between gap-3 py-1.5">
+      <span className="w-[38%] shrink-0 text-[13px] text-[#5a6e69]">{label}</span>
+      <span className={`min-w-0 text-right ${strong ? "text-xl font-bold text-[#02665e]" : "text-[13px] font-medium text-[#18332f]"} ${mono ? "break-all font-mono text-[12px]" : "break-words"}`}>
+        {value}
+        {sub ? <span className="mt-0.5 block text-[11px] font-normal text-[#5a6e69]">{sub}</span> : null}
+      </span>
+    </div>
+  );
+  const Section = ({ title, children }: { title: string; children: React.ReactNode }) => (
+    <section className="mt-3">
+      <h4 className="m-0 rounded-t-md bg-[#f0f6f5] px-3 py-2 text-[10px] font-bold uppercase tracking-[0.1em] text-[#02665e]">{title}</h4>
+      <div className="px-3 py-1">{children}</div>
+    </section>
+  );
+  const transfers = payment.transfers ?? [];
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="payment-detail-title"
+      className="payment-detail-modal relative w-full min-w-0 max-w-xl max-h-[90vh] overflow-y-auto rounded-2xl bg-white p-4 shadow-2xl sm:p-5"
+      style={{ fontFamily: '"Trebuchet MS", Trebuchet, Arial, sans-serif', color: "#18332f", boxSizing: "border-box" }}
+    >
+      {/* Faint brand watermark, as on the printed receipt */}
+      <span aria-hidden className="pointer-events-none absolute inset-0 flex select-none items-center justify-center text-[72px] font-extrabold tracking-[6px]" style={{ color: "rgba(2,102,94,0.05)", transform: "rotate(-18deg)" }}>NoLSAF</span>
+
+      <div className="relative">
+        <header className="flex items-start justify-between gap-3 rounded-lg bg-[#02665e] p-4">
+          <div className="min-w-0">
+            <p className="m-0 text-[22px] font-bold leading-tight text-white">NoLSAF</p>
+            <p className="m-0 mt-1 text-[11px] font-semibold text-[#d1fae5]">Payment receipt</p>
+            <p className="m-0 text-[11px] font-semibold text-[#d1fae5]">{payout ? "Owner payout" : "Guest payment"}</p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close"
+            className="grid h-8 w-8 shrink-0 cursor-pointer place-items-center rounded-lg border border-solid border-white/25 bg-white/10 text-white hover:bg-white/20"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </header>
+
+        <div className="relative mt-3 rounded-[10px] border border-solid border-[#c6ded8] bg-[#f0f8f6] px-4 py-3">
+          <span className="absolute right-3 top-3 rounded-full border border-solid px-2.5 py-1 text-[10px] font-bold uppercase tracking-[0.12em]" style={{ color: stamp.color, borderColor: stamp.border, background: stamp.bg }}>{stamp.text}</span>
+          <p className="m-0 text-[10px] uppercase tracking-[0.1em] text-[#5a6e69]">{hasReceipt ? "Receipt number" : "Invoice number"}</p>
+          <h3 id="payment-detail-title" className="m-0 mt-1 break-all pr-24 text-base font-bold text-[#02665e]">{hasReceipt ? payment.receiptNumber : payment.invoiceNumber}</h3>
+          <p className="m-0 mt-1 text-[11px] text-[#5a6e69]">
+            {payout
+              ? "Money NoLSAF sends to the owner for this booking."
+              : "Money the guest paid NoLSAF for this booking. It does not confirm that the owner has been paid."}
+          </p>
+        </div>
+
+        {error && (
+          <div className="mt-3 flex items-start gap-2 rounded-lg border border-solid border-red-200 bg-red-50 p-3 text-sm text-red-700">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+            <p className="m-0 flex-1">{error}</p>
+            <button type="button" onClick={onDismissError} aria-label="Dismiss" className="cursor-pointer border-0 bg-transparent p-0 text-red-700"><X className="h-3.5 w-3.5" /></button>
+          </div>
+        )}
+
+        <Section title="Payment information">
+          <Row
+            label={payout ? "Paid to owner" : "Paid by guest"}
+            value={formatCurrency(payment.amount, payment.currency)}
+            strong
+            sub={!payout && payment.ownerShare != null
+              ? `Owner share ${formatCurrency(payment.ownerShare, payment.currency)}${payment.commission != null ? ` · NoLSAF commission ${formatCurrency(payment.commission, payment.currency)}` : ""}`
+              : undefined}
+          />
+          <Row label="Payment method" value={formatPaymentMethod(payment.paymentMethod)} />
+          {payment.paymentMethod?.toUpperCase() === "BANK" ? <Row label="Bank name" value={payment.bankName || "Not recorded"} /> : null}
+          <Row label={payout ? "Paid to account" : "Payer account"} value={payment.accountNumber || "Not recorded"} mono />
+          {payment.paymentRef ? <Row label="Merchant reference" value={payment.paymentRef} mono /> : null}
+          <Row label="Provider reference" value={payment.providerReference || "Not recorded"} mono />
+          <Row label="Invoice issued" value={formatPaymentTimestamp(payment.issuedAt)} />
+          {payout ? <Row label="Payout approved" value={formatPaymentTimestamp(payment.approvedAt)} sub={payment.approvedBy?.name ? `by ${payment.approvedBy.name}` : undefined} /> : null}
+          <Row label={payout ? "Owner paid" : "Payment confirmed"} value={formatPaymentTimestamp(payment.paidAt)} />
+        </Section>
+
+        <Section title="Invoice details">
+          <Row label="Invoice number" value={payment.invoiceNumber} mono />
+          <Row label="Owner" value={payment.owner.name || payment.owner.email || "Not recorded"} sub={payment.owner.phone || undefined} />
+          <Row label="Property" value={payment.property?.title || "Not recorded"} />
+        </Section>
+
+        {payout && (
+          <Section title="Transfers to the owner">
+            {transfers.length === 0 ? (
+              <p className="m-0 py-1.5 text-[13px] text-[#5a6e69]">No transfer has been recorded for this payout yet.</p>
+            ) : transfers.map((t) => {
+              const tone = t.status === "PAID" ? "border-emerald-200 bg-emerald-50 text-emerald-700" : t.status === "FAILED" ? "border-red-200 bg-red-50 text-red-700" : "border-slate-200 bg-slate-50 text-slate-600";
+              return (
+                <div key={`${t.reference}-${t.amount}`} className="border-0 border-b border-solid border-[#e6efed] py-2 last:border-b-0">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[13px] font-semibold text-[#18332f]">{formatCurrency(t.amount, t.currency)}{t.route === "WITHDRAWAL" ? " · withdrawal" : ""}</span>
+                    <span className={`rounded-full border border-solid px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${tone}`}>{t.status}</span>
+                  </div>
+                  <p className="m-0 mt-0.5 text-[11px] text-[#5a6e69]">{[t.method ? formatPaymentMethod(t.method) : null, t.account, formatPaymentTimestamp(t.paidAt || t.failedAt || t.createdAt)].filter(Boolean).join(" · ")}</p>
+                  <p className="m-0 break-all font-mono text-[11px] text-[#5a6e69]">{t.reference}{t.providerReference ? ` · ${t.providerReference}` : ""}</p>
+                  {t.message ? <p className="m-0 mt-0.5 text-[11px] text-red-700">{t.message}</p> : null}
+                </div>
+              );
+            })}
+          </Section>
+        )}
+
+        {!payout && payment.paymentEvent && (
+          <Section title="Provider confirmation">
+            <Row label="Provider" value={payment.paymentEvent.provider} />
+            <Row label="Event ID" value={payment.paymentEvent.eventId} mono />
+            <Row label="Recorded" value={formatPaymentTimestamp(payment.paymentEvent.createdAt)} />
+          </Section>
+        )}
+
+        <footer className="mt-4 flex items-start justify-between gap-4 border-0 border-t border-solid border-slate-300/60 pt-3">
+          <div className="min-w-0 flex-1">
+            <p className="m-0 text-[12px] font-bold text-black">NoLSAF</p>
+            <p className="m-0 mt-1 text-[11px] text-[#334155]">Quality Stay For Every Wallet</p>
+            <p className="m-0 mt-1 text-[11px] text-[#334155]">
+              {payout ? "Owner payout receipt. Transfers above show every attempt, failed ones included." : "Guest payment receipt. Owner payout is shown on the matching owner payout record."}
+            </p>
+          </div>
+          {hasReceipt ? (
+            <div className="shrink-0 text-center">
+              <Image
+                src={`/api/admin/invoices/${payment.invoiceId}/receipt.png`}
+                alt="Receipt QR code"
+                width={100}
+                height={100}
+                unoptimized
+                className="block h-[100px] w-[100px] object-contain"
+                onError={(e) => { (e.currentTarget as HTMLImageElement).style.display = "none"; }}
+              />
+              <p className="m-0 mt-1.5 text-[11px] font-extrabold text-[#334155]">Scan to verify</p>
+            </div>
+          ) : null}
+        </footer>
+
+        <div className="mt-4 flex flex-wrap justify-end gap-2">
+          {hasReceipt ? (
+            <button
+              type="button"
+              disabled={downloading}
+              aria-busy={downloading}
+              onClick={onDownload}
+              className="inline-flex cursor-pointer items-center gap-2 rounded-lg border-0 bg-[#02665e] px-4 py-2 text-sm font-semibold text-white hover:bg-[#015750] disabled:cursor-wait disabled:opacity-60"
+            >
+              <Download className="h-4 w-4" />{downloading ? "Preparing receipt…" : "Download receipt"}
+            </button>
+          ) : null}
+          <button
+            type="button"
+            onClick={onClose}
+            className="cursor-pointer rounded-lg border border-solid border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+          >
+            Close
+          </button>
+        </div>
+      </div>
     </div>
   );
 }

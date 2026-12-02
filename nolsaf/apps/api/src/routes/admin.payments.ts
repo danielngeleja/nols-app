@@ -5,6 +5,77 @@ import { requireAdminFinanceGrant } from "../middleware/financeGrant.js";
 import { extractPaymentMetadata, extractRecordedPayerAccount, formatPaymentExportTimestamp, maskPaymentAccount } from "../lib/adminPaymentsView.js";
 
 const router = Router();
+
+/** OINV- rows are the owner's payout claim (money out); every other invoice is the guest's booking payment (money in). */
+const isOwnerPayoutInvoice = (invoiceNumber: string | null | undefined) => String(invoiceNumber ?? "").startsWith("OINV-");
+
+export type OwnerPayoutTransfer = {
+  reference: string;
+  route: "DIRECT" | "WITHDRAWAL";
+  status: string;
+  amount: number;
+  currency: string;
+  method: string | null;
+  account: string | null;
+  providerReference: string | null;
+  message: string | null;
+  createdAt: Date;
+  paidAt: Date | null;
+  failedAt: Date | null;
+};
+
+/**
+ * Every transfer that carried an owner payout claim, failed ones included:
+ * direct OWNER_INVOICE disbursements, and OWNER_WITHDRAWAL disbursements that
+ * reach the claim through withdrawal allocations (cancelled allocations too,
+ * so a failed withdrawal still shows). The invoice row itself never records
+ * where the money went, so without this a paid claim showed no method or account.
+ */
+async function ownerPayoutTransfers(invoiceIds: number[]): Promise<Map<number, OwnerPayoutTransfer[]>> {
+  const byInvoice = new Map<number, OwnerPayoutTransfer[]>();
+  if (!invoiceIds.length) return byInvoice;
+  const allocations = await prisma.payoutWithdrawalAllocation.findMany({
+    where: { invoiceId: { in: invoiceIds } },
+    select: { invoiceId: true, challengeId: true, grossAmount: true },
+  });
+  const challengeIds = [...new Set(allocations.map((row) => row.challengeId))];
+  const rows = await prisma.disbursement.findMany({
+    where: {
+      OR: [
+        { sourceType: "OWNER_INVOICE", sourceId: { in: invoiceIds } },
+        ...(challengeIds.length ? [{ sourceType: "OWNER_WITHDRAWAL", sourceId: { in: challengeIds } }] : []),
+      ],
+    },
+    select: {
+      sourceType: true, sourceId: true, externalReferenceId: true, pgReferenceId: true, fspReferenceId: true,
+      status: true, amount: true, currency: true, provider: true, bankName: true, operator: true,
+      providerMessage: true, createdAt: true, paidAt: true, failedAt: true,
+      payoutAccount: { select: { provider: true, accountNumber: true } },
+    },
+    orderBy: { id: "asc" },
+  });
+  for (const d of rows) {
+    const transfer = (amount: number): OwnerPayoutTransfer => ({
+      reference: d.externalReferenceId,
+      route: d.sourceType === "OWNER_WITHDRAWAL" ? "WITHDRAWAL" : "DIRECT",
+      status: d.status,
+      amount,
+      currency: d.currency,
+      method: d.payoutAccount?.provider || d.bankName || d.operator || d.provider || null,
+      account: maskPaymentAccount(d.payoutAccount?.accountNumber),
+      providerReference: d.fspReferenceId || d.pgReferenceId || null,
+      message: d.status === "FAILED" ? d.providerMessage || null : null,
+      createdAt: d.createdAt,
+      paidAt: d.paidAt,
+      failedAt: d.failedAt,
+    });
+    const push = (invoiceId: number, t: OwnerPayoutTransfer) => byInvoice.set(invoiceId, [...(byInvoice.get(invoiceId) ?? []), t]);
+    if (d.sourceType === "OWNER_INVOICE") push(d.sourceId, transfer(Number(d.amount)));
+    else for (const a of allocations.filter((row) => row.challengeId === d.sourceId)) push(a.invoiceId, transfer(Number(a.grossAmount)));
+  }
+  return byInvoice;
+}
+
 router.use(
   requireAuth as unknown as RequestHandler,
   requireRole("ADMIN") as unknown as RequestHandler
@@ -82,20 +153,35 @@ router.get("/invoices", async (req, res) => {
       prisma.invoice.count({ where }),
     ]);
 
+    const transfers = await ownerPayoutTransfers(items.filter((inv) => isOwnerPayoutInvoice(inv.invoiceNumber)).map((inv) => inv.id));
+
     // Transform to payment-like format
     const transformed = items.map((inv) => {
-      const paymentEvent = inv.paymentEvents?.[0] || null;
-      const accountNumber = maskPaymentAccount(extractRecordedPayerAccount(inv, paymentEvent));
-      
+      const payout = isOwnerPayoutInvoice(inv.invoiceNumber);
+      const paymentEvent = payout ? null : inv.paymentEvents?.[0] || null;
+      const payoutTransfers = payout ? transfers.get(inv.id) ?? [] : [];
+      // The transfer that actually paid the owner, else the latest attempt.
+      const settled = payoutTransfers.filter((t) => t.status === "PAID").at(-1) ?? payoutTransfers.at(-1) ?? null;
+      const accountNumber = payout ? settled?.account ?? null : maskPaymentAccount(extractRecordedPayerAccount(inv, paymentEvent));
+      const metadata = payout
+        ? { bankName: null, providerReference: settled?.providerReference ?? null }
+        : extractPaymentMetadata(paymentEvent?.payload, inv.checkoutSessionId);
+
       return {
         id: inv.id,
         invoiceId: inv.id,
         invoiceNumber: inv.invoiceNumber || `INV-${inv.id}`,
+        kind: payout ? "OWNER_PAYOUT" : "GUEST_PAYMENT",
         receiptNumber: inv.receiptNumber,
         issuedAt: inv.issuedAt,
-        ...extractPaymentMetadata(paymentEvent?.payload, inv.checkoutSessionId),
+        ...metadata,
         date: tab === "paid" ? (inv.paidAt || inv.updatedAt) : (inv.approvedAt || inv.updatedAt),
-        amount: Number(inv.netPayable || inv.total || 0),
+        // A guest payment shows what the guest paid; an owner payout shows what the owner is paid.
+        amount: Number(payout ? inv.netPayable ?? inv.total ?? 0 : inv.total ?? 0),
+        guestPaid: Number(inv.total ?? 0),
+        ownerShare: inv.netPayable == null ? null : Number(inv.netPayable),
+        commission: inv.commissionAmount == null ? null : Number(inv.commissionAmount),
+        transfers: payoutTransfers,
         currency: "TZS", // Default, can be extended if needed
         status: inv.status,
         owner: {
@@ -109,7 +195,7 @@ router.get("/invoices", async (req, res) => {
           title: inv.booking.property.title,
           type: inv.booking.property.type,
         } : null,
-        paymentMethod: inv.paymentMethod || paymentEvent?.provider || null,
+        paymentMethod: payout ? settled?.method ?? inv.paymentMethod ?? null : inv.paymentMethod || paymentEvent?.provider || null,
         paymentRef: inv.paymentRef,
         accountNumber: accountNumber, // Add account number
         approvedBy: inv.approvedByUser ? {
@@ -316,6 +402,7 @@ router.get("/export.csv", blockImpersonated as RequestHandler, requireAdminFinan
     const headers = [
       'Invoice ID',
       'Invoice Number',
+      'Type',
       'Receipt Number',
       'Status',
       'Status Date (EAT UTC+3)',
@@ -340,26 +427,34 @@ router.get("/export.csv", blockImpersonated as RequestHandler, requireAdminFinan
       'Paid At (EAT UTC+3)',
     ];
 
+    const transfers = await ownerPayoutTransfers(items.filter((inv) => isOwnerPayoutInvoice(inv.invoiceNumber)).map((inv) => inv.id));
+
     const rows = items.map((inv) => {
-      const paymentEvent = inv.paymentEvents?.[0] || null;
-      const accountNumber = maskPaymentAccount(extractRecordedPayerAccount(inv, paymentEvent));
+      const payout = isOwnerPayoutInvoice(inv.invoiceNumber);
+      const paymentEvent = payout ? null : inv.paymentEvents?.[0] || null;
+      const payoutTransfers = payout ? transfers.get(inv.id) ?? [] : [];
+      const settled = payoutTransfers.filter((t) => t.status === "PAID").at(-1) ?? payoutTransfers.at(-1) ?? null;
+      const accountNumber = payout ? settled?.account ?? null : maskPaymentAccount(extractRecordedPayerAccount(inv, paymentEvent));
       const date = tab === "paid" ? (inv.paidAt || inv.updatedAt) : (inv.approvedAt || inv.updatedAt);
-      const metadata = extractPaymentMetadata(paymentEvent?.payload, inv.checkoutSessionId);
+      const metadata = payout
+        ? { bankName: null, providerReference: settled?.providerReference ?? null }
+        : extractPaymentMetadata(paymentEvent?.payload, inv.checkoutSessionId);
 
       return {
         'Invoice ID': inv.id,
         'Invoice Number': inv.invoiceNumber || `INV-${inv.id}`,
+        'Type': payout ? 'Owner payout' : 'Guest payment',
         'Receipt Number': inv.receiptNumber || '',
         'Status': inv.status,
         'Status Date (EAT UTC+3)': formatPaymentExportTimestamp(date),
         'Invoice Issued At (EAT UTC+3)': formatPaymentExportTimestamp(inv.issuedAt),
-        'Amount (TZS)': Number(inv.netPayable || inv.total || 0),
+        'Amount (TZS)': Number(payout ? inv.netPayable ?? inv.total ?? 0 : inv.total ?? 0),
         'Owner Name': inv.owner.name || '',
         'Owner Email': inv.owner.email || '',
         'Owner Phone': inv.owner.phone || '',
         'Property Title': inv.booking?.property?.title || '',
         'Property Type': inv.booking?.property?.type || '',
-        'Payment Method': inv.paymentMethod || paymentEvent?.provider || '',
+        'Payment Method': payout ? settled?.method || inv.paymentMethod || '' : inv.paymentMethod || paymentEvent?.provider || '',
         'Bank Name': metadata.bankName || '',
         'Merchant Reference': inv.paymentRef || '',
         'Bank / Provider Transaction Reference': metadata.providerReference || '',

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Wallet, Calendar, Eye, Building2, Receipt, Download, ChevronLeft, ChevronRight, ArrowUpDown, CheckSquare, Square, Printer, Filter, X, CheckCircle2, ArrowUp, ArrowDown, HandCoins, CreditCard, RefreshCw, Search, Send, Clock, ArrowRight, Info } from "lucide-react";
+import { Wallet, Calendar, Eye, Building2, Receipt, Download, ChevronLeft, ChevronRight, ArrowUpDown, CheckSquare, Square, Printer, Filter, X, CheckCircle2, ArrowUp, ArrowDown, HandCoins, CreditCard, RefreshCw, Search, Send, Clock, ArrowRight, Info, AlertTriangle } from "lucide-react";
 import DatePicker from "@/components/ui/DatePicker";
 import TableRow from "@/components/TableRow";
 import apiClient from "@/lib/apiClient";
@@ -396,7 +396,7 @@ export default function AdminRevenue() {
   const fetchCounts = useMemo(() => {
     return async function () {
       try {
-        const statuses = ["", "REQUESTED", "VERIFIED", "APPROVED", "PAID", "REJECTED"];
+        const statuses = ["", "REQUESTED", "VERIFIED", "APPROVED", "PAID", "PAYOUT_FAILED", "REJECTED"];
         const map: Record<string, number> = {};
 
         // helper to fetch total for a given status
@@ -724,6 +724,8 @@ export default function AdminRevenue() {
     { value: "VERIFIED", label: "Verified", hint: "Needs approval", icon: CheckSquare },
     { value: "APPROVED", label: "Approved", hint: "Ready to disburse", icon: Send },
     { value: "PAID", label: "Paid / disbursed", hint: "Completed invoices", icon: Wallet },
+    // A failed transfer returns the claim to Approved; this pulls those out so they are seen.
+    { value: "PAYOUT_FAILED", label: "Payout failed", hint: "Transfer failed, not yet paid", icon: AlertTriangle },
     { value: "REJECTED", label: "Rejected", hint: "Declined claims", icon: X },
   ];
   const fmtShortDate = (iso: string) =>
@@ -801,7 +803,7 @@ export default function AdminRevenue() {
 
       {/* Status cards filter the invoice list below. */}
       <section aria-label="Filter by status" className="rounded-2xl border border-solid border-neutral-200 bg-white p-2">
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-6">
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4 2xl:grid-cols-7">
           {STATUS_TABS.map((tab) => {
             const on = status === tab.value;
             const Icon = tab.icon;
