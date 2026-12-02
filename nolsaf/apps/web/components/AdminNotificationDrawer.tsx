@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { cleanAlertBody } from "@/lib/adminAlertText";
 import {
   AlertTriangle,
   Bell,
@@ -254,7 +255,9 @@ export default function AdminNotificationDrawer() {
 
   const isCritical = (item: NotificationItem) => item.severity === "critical" || item.priority === "urgent";
   const active = [...needsYou, ...updates];
-  // Latest: everything still open, newest first, so what just happened is always on top.
+  // Latest: everything still open, grouped by day. Inside a day the order is
+  // critical, then what needs you, then updates, and newest first within each.
+  const urgencyOf = (item: NotificationItem) => (isCritical(item) && item.requiresAction ? 0 : item.requiresAction ? 1 : 2);
   const latestGroups = groupOf(active).sort((a, b) => new Date(b.latest.createdAt).getTime() - new Date(a.latest.createdAt).getTime());
   // Needs you: critical first, then newest.
   const needsGroups = groupOf(needsYou).sort((a, b) => Number(isCritical(b.latest)) - Number(isCritical(a.latest)) || new Date(b.latest.createdAt).getTime() - new Date(a.latest.createdAt).getTime());
@@ -263,8 +266,9 @@ export default function AdminNotificationDrawer() {
 
   const tabs: Array<{ key: typeof tab; label: string; count: number }> = [
     { key: "latest", label: "Latest", count: latestGroups.length },
-    { key: "needs", label: "Needs you", count: needsYou.length },
-    { key: "updates", label: "Updates", count: updates.length },
+    // Rows, not raw alerts: a repeated alert is one row, so the count matches the list.
+    { key: "needs", label: "Needs you", count: needsGroups.length },
+    { key: "updates", label: "Updates", count: updateGroups.length },
     { key: "done", label: "Done", count: done.length },
   ];
 
@@ -303,7 +307,7 @@ export default function AdminNotificationDrawer() {
             </Link>
             <time className={`shrink-0 text-[11px] tabular-nums ${fresh ? "font-semibold text-[#02665e]" : "text-slate-400"}`} dateTime={item.createdAt}>{relativeTime(item.createdAt)}</time>
           </div>
-          {item.body ? <p className="m-0 mt-0.5 line-clamp-1 text-[12px] leading-5 text-slate-500" title={item.body}>{item.body}</p> : null}
+          {item.body ? <p className="m-0 mt-0.5 line-clamp-1 text-[12px] leading-5 text-slate-500" title={cleanAlertBody(item.body)}>{cleanAlertBody(item.body)}</p> : null}
           <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px]">
             <span className={`rounded px-1.5 py-0.5 font-semibold ${presentation.classes.replace(/border-\S+/g, "")}`}>{presentation.label}</span>
             {group.members.length > 1 ? <span className="rounded bg-slate-100 px-1.5 py-0.5 font-semibold text-slate-600">{group.members.length} times</span> : null}
@@ -327,7 +331,7 @@ export default function AdminNotificationDrawer() {
                   aria-label={`Resolve: ${item.title}`}
                 >
                   {resolving === item.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CircleCheck className="h-3.5 w-3.5" />}
-                  {group.members.length > 1 ? `Resolve ${group.members.length}` : "Resolve"}
+                  {group.members.length > 1 ? `Resolve all ${group.members.length}` : "Resolve"}
                 </button>
               ) : anyUnread ? (
                 <button
@@ -354,6 +358,8 @@ export default function AdminNotificationDrawer() {
       const b = bucketOf(g.latest.createdAt);
       buckets.set(b, [...(buckets.get(b) ?? []), g]);
     }
+    // Groups arrive newest first; a stable sort lifts urgent work to the top of each day.
+    for (const [b, list] of buckets) buckets.set(b, [...list].sort((x, y) => urgencyOf(x.latest) - urgencyOf(y.latest)));
     return ["Today", "Yesterday", "This week", "Older"].filter((b) => buckets.has(b)).map((b) => {
       const list = buckets.get(b)!;
       const folded = b === "Older" && !showOlder;
