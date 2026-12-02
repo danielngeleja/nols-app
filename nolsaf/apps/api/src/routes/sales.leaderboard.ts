@@ -23,7 +23,11 @@ const router = Router();
 const db = prisma as any;
 const LIST_LIMIT = 50;
 
-router.use(requireAuth as RequestHandler, requireWorkspaceAccess("SALES"), requireActivePartnerContract, limitSalesLeaderboard as unknown as RequestHandler);
+router.use(requireAuth as RequestHandler, requireWorkspaceAccess("SALES"), requireActivePartnerContract);
+// Scoped to this router's own paths. Every /api/sales router shares the mount,
+// so a path-less limiter here counted every later sales request (Agency Desk,
+// region, properties...) against this 30/min budget and hid sections with a 429.
+router.use(["/leaderboard", "/team/status"], limitSalesLeaderboard as unknown as RequestHandler);
 
 const querySchema = z.object({
   period: z.enum(["month", "quarter", "all"]).default("month"),
