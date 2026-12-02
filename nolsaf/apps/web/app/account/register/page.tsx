@@ -942,6 +942,44 @@ export default function RegisterPage() {
     }
     return (
       <div className="relative flex w-full flex-col bg-white">
+        {loginSent && !isLockedOut && !blockedAccount ? (
+          /* Code step: the same centered mark, heading and step line as the sign-up code step. */
+          <div className="flex flex-col items-center px-6 pt-8 text-center sm:px-8">
+            <span className="relative grid h-14 w-14 place-items-center">
+              <span className="absolute inset-0 rounded-full bg-[#02665e]/[0.07]" aria-hidden />
+              <span className="relative grid h-10 w-10 place-items-center rounded-full bg-[#02665e]/[0.12] text-[#02665e]">
+                <MessageSquareText className="h-5 w-5" strokeWidth={1.9} aria-hidden />
+              </span>
+            </span>
+            <h1 className="m-0 mt-3 text-[20px] font-bold leading-tight tracking-tight text-slate-950">Check your phone</h1>
+            <p className="m-0 mt-1 max-w-[20rem] text-[13px] leading-relaxed text-slate-500">
+              Enter the 6-digit code sent to <span className="font-semibold tabular-nums text-slate-800">{maskedLoginPhone}</span>{' '}
+              <button
+                type="button"
+                onClick={() => { setLoginSent(false); setLoginOtp(''); setError(null); }}
+                className="cursor-pointer border-0 bg-transparent p-0 text-[13px] font-semibold text-[#02665e] [font-family:inherit] hover:underline"
+              >
+                Change
+              </button>
+            </p>
+            <ol className="m-0 mt-5 flex w-full max-w-[18rem] list-none items-center p-0 text-[10.5px] font-semibold" aria-label="Sign-in steps">
+              <li className="flex flex-none items-center gap-1 text-emerald-700">
+                <span className="grid h-4 w-4 place-items-center rounded-full bg-emerald-600 text-white"><Check className="h-2.5 w-2.5" strokeWidth={3.5} aria-hidden /></span>
+                Phone
+              </li>
+              <li className="mx-2 h-px flex-1 bg-emerald-300" aria-hidden />
+              <li className="flex flex-none items-center gap-1 text-[#02665e]" aria-current="step">
+                <span className="grid h-4 w-4 place-items-center rounded-full bg-[#02665e] text-[9px] text-white">2</span>
+                Code
+              </li>
+              <li className="mx-2 h-px flex-1 bg-slate-200" aria-hidden />
+              <li className="flex flex-none items-center gap-1 text-slate-400">
+                <span className="grid h-4 w-4 place-items-center rounded-full bg-slate-200 text-[9px] text-slate-500">3</span>
+                Signed in
+              </li>
+            </ol>
+          </div>
+        ) : (
         <div className="px-6 pb-1 pt-7 sm:px-8 md:pt-8">
           <span className="mb-4 flex h-10 w-10 items-center justify-center rounded-lg bg-white ring-1 ring-slate-200">
             {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -960,6 +998,7 @@ export default function RegisterPage() {
                   : 'Welcome back. Good to see you again.'}
           </p>
         </div>
+        )}
 
         <div className="min-w-0 px-6 pb-6 pt-5 sm:px-8">
           {renderBlockedAccountCard()}
@@ -1409,8 +1448,32 @@ export default function RegisterPage() {
                       }
                 }}
               >
-                <div className="space-y-1.5 min-w-0">
-                  <label htmlFor="login-otp" className="block text-[12.5px] font-semibold text-slate-700">6-digit code</label>
+                {/* Six boxes over one real input: typing, paste and SMS autofill
+                    all go into the input; the boxes only show it. */}
+                <label htmlFor="login-otp" className="sr-only">6-digit code</label>
+                <div className="relative mx-auto w-full max-w-[19rem]">
+                  <div className="grid grid-cols-6 gap-2" aria-hidden>
+                    {Array.from({ length: 6 }).map((_, i) => {
+                      const digit = loginOtp[i] ?? '';
+                      const active = i === Math.min(loginOtp.length, 5) && loginOtp.length < 6;
+                      return (
+                        <span
+                          key={i}
+                          className={`grid h-12 place-items-center rounded-md border border-solid font-mono text-[20px] font-semibold text-slate-900 transition-colors ${
+                            error
+                              ? 'border-rose-300 bg-rose-50/40'
+                              : active
+                                ? 'border-[#02665e] bg-white shadow-[0_0_0_3px_rgba(2,102,94,0.14)]'
+                                : digit
+                                  ? 'border-slate-300 bg-white'
+                                  : 'border-slate-300 bg-slate-50'
+                          }`}
+                        >
+                          {digit}
+                        </span>
+                      );
+                    })}
+                  </div>
                   <input
                     ref={loginOtpInputRef}
                     id="login-otp"
@@ -1419,38 +1482,28 @@ export default function RegisterPage() {
                     inputMode="numeric"
                     pattern="[0-9]*"
                     value={loginOtp}
-                    onChange={(e) => setLoginOtp(e.target.value.replace(/[^0-9]/g, '').slice(0, 6))}
-                    placeholder="000000"
+                    onChange={(e) => { setLoginOtp(e.target.value.replace(/[^0-9]/g, '').slice(0, 6)); if (error) setError(null); }}
                     maxLength={6}
                     autoComplete="one-time-code"
                     autoFocus
                     required
                     aria-required="true"
                     aria-invalid={error ? true : undefined}
-                    aria-describedby={`login-otp-help${error ? ' login-error' : ''}`}
-                    className="box-border h-14 w-full max-w-full rounded-lg border border-solid border-slate-300 bg-white px-4 text-center font-mono text-[22px] font-bold tracking-[0.4em] text-slate-900 outline-none transition placeholder:text-slate-300 focus:border-[#02665e] focus:shadow-[0_0_0_4px_rgba(2,102,94,0.12)]"
+                    aria-describedby={error ? 'login-error' : undefined}
+                    className="absolute inset-0 h-full w-full cursor-text border-0 bg-transparent p-0 text-transparent caret-transparent outline-none"
+                    style={{ letterSpacing: '2.4em' }}
                   />
-                  <p id="login-otp-help" className="m-0 text-[12px] text-slate-500">
-                    Sent by SMS to <span className="font-semibold text-slate-700 tabular-nums">{maskedLoginPhone}</span>
-                  </p>
                 </div>
-                <div className="flex items-center gap-3 min-w-0">
-                  <button
-                    type="button"
-                    onClick={() => { setLoginSent(false); setLoginOtp(''); setError(null); }}
-                    className="box-border inline-flex h-12 min-w-0 flex-1 items-center justify-center rounded-lg border border-solid border-slate-300 bg-white px-3 text-[14px] font-semibold text-slate-700 transition-colors hover:bg-slate-50"
-                  >
-                    Edit phone
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={loginLoading || loginOtp.length !== 6}
-                    aria-busy={loginLoading || undefined}
-                    className="box-border inline-flex h-12 min-w-0 flex-1 items-center justify-center rounded-lg border-0 bg-[#02665e] px-4 text-[14px] font-semibold text-white transition hover:bg-[#014e47] disabled:cursor-not-allowed disabled:opacity-40"
-                  >
-                    {loginLoading ? 'Verifying...' : 'Verify and sign in'}
-                  </button>
-                </div>
+                <button
+                  type="submit"
+                  disabled={loginLoading || loginOtp.length !== 6}
+                  aria-busy={loginLoading || undefined}
+                  className="inline-flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-md border-0 bg-[#02665e] px-4 text-[14.5px] font-semibold text-white transition-colors [font-family:inherit] hover:bg-[#014e47] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#02665e]/25 disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  {loginLoading ? (
+                    <><span className="h-4 w-4 animate-spin rounded-full border-2 border-solid border-white/40 border-t-white" aria-hidden />Verifying</>
+                  ) : 'Verify and sign in'}
+                </button>
                 <div className="flex items-center justify-center text-[12.5px] text-slate-500" aria-live="polite">
                   {loginOtpCountdown > 0 ? (
                     <span className="tabular-nums">Resend code in {formatOtpCountdown(loginOtpCountdown)}</span>
