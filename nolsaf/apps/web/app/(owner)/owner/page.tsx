@@ -1,7 +1,7 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { Building2, CalendarCheck, TrendingUp, Wallet, ChevronRight } from "lucide-react";
+import { AlertTriangle, BedDouble, Building2, CalendarCheck, CheckCircle2, ChevronRight, DoorOpen, KeyRound, LogIn, LogOut, PauseCircle, RefreshCw, TrendingUp, Wallet } from "lucide-react";
 import apiClient from "@/lib/apiClient";
 import { fetchAccountSession } from "@/lib/accountSession";
 import { io } from "socket.io-client";
@@ -19,6 +19,50 @@ import {
 
 // Use same-origin requests to leverage Next.js rewrites and avoid CORS
 const api = apiClient;
+
+const EAT = "Africa/Dar_es_Salaam";
+
+type AgendaRow = {
+  bookingReference: string;
+  guestName: string | null;
+  propertyTitle: string | null;
+  room: string | null;
+  at: string;
+  overdue?: boolean;
+};
+
+/** Each half loads on its own; null means that half could not be loaded. */
+type TodaySnapshot = {
+  stays: {
+    arrivingCount: number;
+    departingCount: number;
+    stayingCount: number;
+    weekArrivals: number;
+    arrivals: AgendaRow[];
+    departures: AgendaRow[];
+    nextArrival: AgendaRow | null;
+  } | null;
+  money: {
+    enabled: boolean;
+    readyAmount: number;
+    onHoldCount: number;
+    onHoldReason: string | null;
+    inProgressAmount: number;
+  } | null;
+};
+
+/** "Tomorrow" or "Friday 5 December", in EAT. */
+function relativeEatDay(iso: string, now: number): string {
+  const day = (t: number) => new Intl.DateTimeFormat("en-CA", { timeZone: EAT }).format(t);
+  if (day(new Date(iso).getTime()) === day(now + 86_400_000)) return "Tomorrow";
+  return new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: EAT }).format(new Date(iso));
+}
+
+/** "14:00" in EAT, or null when the time is midnight (a date with no set time). */
+function eatTime(iso: string): string | null {
+  const parts = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: EAT }).format(new Date(iso));
+  return parts === "00:00" ? null : parts;
+}
 
 function readOwnerName(): string | null {
   if (typeof window === "undefined") return null;
@@ -56,12 +100,69 @@ export default function OwnerPage() {
   const [loadingOverview, setLoadingOverview] = useState(false);
   const [lastOverviewUpdatedAt, setLastOverviewUpdatedAt] = useState<number | null>(null);
   const [nowTick, setNowTick] = useState(() => Date.now());
+  const [today, setToday] = useState<TodaySnapshot | null>(null);
+  const [loadingToday, setLoadingToday] = useState(true);
   const aliveRef = useRef(true);
+
+  // One owner of the "still mounted" flag. It must be set back on every mount:
+  // React runs effects, cleans them up and runs them again in development, and
+  // a flag only ever cleared left every result dropped (all tiles "Not available").
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     const n = readOwnerName();
     if (n) setOwnerName(n);
+    // The signed-in account is the real source; the local copy only fills the gap.
+    (async () => {
+      try {
+        const me = await fetchAccountSession();
+        const name = me.data?.fullName || me.data?.name;
+        if (name && aliveRef.current) setOwnerName(String(name));
+      } catch {}
+    })();
   }, []);
+
+  /** Today's arrivals and stays, and where the owner's money stands. Each part fails on its own. */
+  const fetchToday = useCallback(async () => {
+    setLoadingToday(true);
+    const [stays, payouts] = await Promise.allSettled([
+      api.get("/api/owner/bookings/today"),
+      api.get("/api/owner/payouts/releases"),
+    ]);
+    if (!aliveRef.current) return;
+    const s = stays.status === "fulfilled" ? stays.value.data : null;
+    const p = payouts.status === "fulfilled" ? payouts.value.data : null;
+    const releases: any[] = Array.isArray(p?.releases) ? p.releases : [];
+    const onHold = releases.filter((r) => r.stage === "ON_HOLD");
+    setToday({
+      stays: s ? {
+        arrivingCount: Number(s.arrivingCount ?? 0),
+        departingCount: Number(s.departingCount ?? 0),
+        stayingCount: Number(s.stayingCount ?? 0),
+        weekArrivals: Number(s.weekArrivals ?? 0),
+        arrivals: Array.isArray(s.arrivals) ? s.arrivals : [],
+        departures: Array.isArray(s.departures) ? s.departures : [],
+        nextArrival: s.nextArrival ?? null,
+      } : null,
+      money: p ? {
+        enabled: p.enabled !== false,
+        readyAmount: releases.filter((r) => r.stage === "READY").reduce((sum, r) => sum + Number(r.readyAmount ?? r.amount ?? 0), 0),
+        onHoldCount: onHold.length,
+        onHoldReason: onHold.find((r) => r.reason)?.reason ?? null,
+        inProgressAmount: releases.reduce((sum, r) => sum + Number(r.inProgressAmount ?? 0), 0),
+      } : null,
+    });
+    setLoadingToday(false);
+  }, []);
+
+  useEffect(() => {
+    void fetchToday();
+  }, [fetchToday]);
 
   const fetchOverview = useCallback(async (opts?: { silent?: boolean }) => {
     const now = new Date();
@@ -91,9 +192,6 @@ export default function OwnerPage() {
 
   useEffect(() => {
     fetchOverview();
-    return () => {
-      aliveRef.current = false;
-    };
   }, [fetchOverview]);
 
   useEffect(() => {
@@ -106,6 +204,7 @@ export default function OwnerPage() {
 
     const refresh = () => {
       fetchOverview({ silent: true });
+      void fetchToday();
     };
 
     (async () => {
@@ -133,7 +232,7 @@ export default function OwnerPage() {
       socket.off("owner:bookings:updated", refresh);
       socket.disconnect();
     };
-  }, [fetchOverview]);
+  }, [fetchOverview, fetchToday]);
 
   useEffect(() => {
     const id = window.requestAnimationFrame(() => setMounted(true));
@@ -179,180 +278,275 @@ export default function OwnerPage() {
     return nowTick - lastOverviewUpdatedAt < 15000;
   }, [lastOverviewUpdatedAt, nowTick]);
 
+  // Owners are in Tanzania: greet and date by EAT, whatever the device says.
+  const eatHour = Number(new Intl.DateTimeFormat("en-GB", { hour: "numeric", hour12: false, timeZone: EAT }).format(nowTick));
+  const greeting = eatHour < 12 ? "Good morning" : eatHour < 17 ? "Good afternoon" : "Good evening";
+  const todayLabel = new Intl.DateTimeFormat("en-GB", { weekday: "long", day: "numeric", month: "long", timeZone: EAT }).format(nowTick);
+  const firstName = ownerName ? ownerName.trim().split(/\s+/)[0] : null;
+
+  const tzs = (n: number) => `TSh ${Math.round(Number(n || 0)).toLocaleString("en-US")}`;
+  const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+  const stays = today?.stays ?? null;
+  const money = today?.money ?? null;
+  const overdue = stays?.departures.filter((d) => d.overdue) ?? [];
+
+  // Clickable status chips, most urgent first. Each opens where it is handled.
+  type Chip = { label: string; href: string; tone: "red" | "amber" | "sky" | "green" };
+  const chips: Chip[] = [];
+  if (overdue.length) chips.push({ label: `${plural(overdue.length, "check-out", "check-outs")} overdue`, href: "/owner/bookings/check-out", tone: "red" });
+  if (stays?.arrivingCount) chips.push({ label: `${plural(stays.arrivingCount, "guest arrives", "guests arrive")} today`, href: "/owner/bookings/validate", tone: "sky" });
+  const leavingOnTime = (stays?.departingCount ?? 0) - overdue.length;
+  if (leavingOnTime > 0) chips.push({ label: `${plural(leavingOnTime, "guest checks", "guests check")} out today`, href: "/owner/bookings/check-out", tone: "amber" });
+  if (money?.onHoldCount) chips.push({ label: `${plural(money.onHoldCount, "payout", "payouts")} on hold`, href: "/owner/payouts/in-progress", tone: "amber" });
+  if (money?.readyAmount) chips.push({ label: `${tzs(money.readyAmount)} ready to withdraw`, href: "/owner/payouts", tone: "green" });
+
+  // On a quiet day, what is coming: "Friday 5 December" or "Tomorrow".
+  const nextArrival = stays?.nextArrival ?? null;
+  const nextWhen = nextArrival ? relativeEatDay(nextArrival.at, nowTick) : null;
+  if (stays?.weekArrivals && chips.length < 4) {
+    chips.push({ label: `${plural(stays.weekArrivals, "arrival", "arrivals")} this week`, href: "/owner/bookings", tone: "green" });
+  }
+
+  // The one thing to do next, chosen from what is most time-sensitive.
+  const nextAction: { label: string; href: string; icon: typeof DoorOpen } =
+    overdue.length ? { label: `Check out ${overdue[0].guestName?.split(/\s+/)[0] ?? "guest"}`, href: "/owner/bookings/check-out", icon: LogOut }
+    : stays?.arrivingCount ? { label: "Validate a code", href: "/owner/bookings/validate", icon: KeyRound }
+    : stays && stays.departingCount > 0 ? { label: "Check out guests", href: "/owner/bookings/check-out", icon: LogOut }
+    : money?.readyAmount ? { label: `Withdraw ${tzs(money.readyAmount)}`, href: "/owner/payouts", icon: Wallet }
+    : nextArrival ? { label: "Upcoming bookings", href: "/owner/bookings", icon: CalendarCheck }
+    : { label: "Block dates", href: "/owner/properties/availability", icon: CalendarCheck };
+
+  const agenda = [
+    ...(stays?.departures.map((d) => ({ ...d, kind: "out" as const })) ?? []),
+    ...(stays?.arrivals.map((a) => ({ ...a, kind: "in" as const })) ?? []),
+  ];
+  const agendaMore = Math.max(0, (stays?.arrivingCount ?? 0) + (stays?.departingCount ?? 0) - agenda.length);
+
+  const figures = [
+    {
+      label: "Arriving today",
+      icon: DoorOpen,
+      ready: stays !== null,
+      value: stays ? String(stays.arrivingCount) : "",
+      note: "",
+      hot: Boolean(stays?.arrivingCount),
+      href: "/owner/bookings/validate",
+    },
+    {
+      label: "Staying now",
+      icon: BedDouble,
+      ready: stays !== null,
+      value: stays ? String(stays.stayingCount) : "",
+      note: stays?.departingCount ? `${stays.departingCount} leaving` : "",
+      hot: Boolean(stays?.stayingCount),
+      href: "/owner/bookings/checked-in",
+    },
+    {
+      label: "Ready to withdraw",
+      icon: Wallet,
+      ready: money !== null,
+      value: money ? tzs(money.readyAmount) : "",
+      note: money?.inProgressAmount ? `+${tzs(money.inProgressAmount)} on its way` : "",
+      hot: Boolean(money?.readyAmount),
+      href: "/owner/payouts",
+    },
+    {
+      label: "On hold",
+      icon: PauseCircle,
+      ready: money !== null,
+      value: money ? String(money.onHoldCount) : "",
+      note: money?.onHoldCount ? money.onHoldReason || "" : "",
+      hot: Boolean(money?.onHoldCount),
+      href: "/owner/payouts/in-progress",
+    },
+  ];
+  const chipTone: Record<Chip["tone"], string> = {
+    red: "bg-rose-400/15 text-rose-200 ring-rose-300/30 hover:bg-rose-400/25",
+    amber: "bg-amber-300/15 text-amber-100 ring-amber-200/30 hover:bg-amber-300/25",
+    sky: "bg-sky-300/15 text-sky-100 ring-sky-200/30 hover:bg-sky-300/25",
+    green: "bg-[#5eead4]/15 text-[#a7f3e4] ring-[#5eead4]/30 hover:bg-[#5eead4]/25",
+  };
+
   return (
     <div className="w-full pb-6 space-y-4">
 
       {/* ══════════════════════════════════════════════════════════════
-          HERO
+          TODAY (greeting, what needs you, the next step, today's guests)
       ══════════════════════════════════════════════════════════════ */}
       <section
-        className={`relative overflow-hidden rounded-lg transition-all duration-700 ease-out ${mounted ? "opacity-100 translate-y-0" : "opacity-0 translate-y-4"}`}
-        style={{ background: "linear-gradient(135deg,#020f0d 0%,#011c18 22%,#023a32 48%,#025549 72%,#02705f 90%,#048070 100%)" }}
+        className={`overflow-hidden rounded-md bg-[#012a26] text-white transition-all duration-500 ease-out ${mounted ? "opacity-100 translate-y-0" : "opacity-0 translate-y-3"}`}
       >
-        {/* ── dot grid ── */}
-        <div className="pointer-events-none absolute inset-0" style={{ backgroundImage: "radial-gradient(circle,rgba(255,255,255,0.06) 1px,transparent 1px)", backgroundSize: "24px 24px" }} />
-
-        {/* ── horizontal line grid (depth) ── */}
-        <div className="pointer-events-none absolute inset-0 opacity-[0.04]" style={{ backgroundImage: "repeating-linear-gradient(0deg,transparent,transparent 39px,rgba(255,255,255,1) 39px,rgba(255,255,255,1) 40px)" }} />
-
-        {/* ── vignette ── */}
-        <div className="pointer-events-none absolute inset-0" style={{ background: "radial-gradient(ellipse 80% 60% at 50% 0%,rgba(0,0,0,0) 0%,rgba(0,0,0,0.45) 100%)" }} />
-
-        {/* ── ambient glows ── */}
-        <div className="pointer-events-none absolute -top-20 left-1/3 h-72 w-72 rounded-full" style={{ background: "radial-gradient(circle,rgba(4,180,150,0.22) 0%,transparent 70%)" }} />
-        <div className="pointer-events-none absolute -bottom-16 -left-10 h-56 w-56 rounded-full" style={{ background: "radial-gradient(circle,rgba(0,240,190,0.10) 0%,transparent 70%)" }} />
-
-        {/* ═══════════════════════ BACKGROUND VISUALIZATION ═══════════════════════ */}
-        {/* Decorative bar chart — rendered from live series data */}
-        <div className="pointer-events-none absolute inset-0 flex items-end justify-end pr-6 pb-0" aria-hidden>
-          <div className="flex items-end gap-[5px] h-full" style={{ paddingBottom: 0, paddingTop: 24, opacity: 0.13 }}>
-            {(series.length > 0 ? series : Array.from({ length: 14 }, (_, i) => ({ key: i, bookings: Math.floor(Math.sin(i * 0.7 + 1) * 3 + 4) }))).map((s: any, i: number) => {
-              const maxVal = Math.max(...(series.length > 0 ? series : Array.from({ length: 14 }, (_: any, j: number) => ({ bookings: Math.floor(Math.sin(j * 0.7 + 1) * 3 + 4) }))).map((x: any) => Number(x.bookings || 0)), 1);
-              const pct = Math.max(0.08, Number(s.bookings || 0) / maxVal);
-              return (
-                <div key={i} className="rounded-t-sm flex-shrink-0" style={{ width: 14, height: `${pct * 100}%`, background: "linear-gradient(to top,rgba(0,255,200,0.9),rgba(0,255,200,0.3))" }} />
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Decorative SVG area curve in background */}
-        <svg className="pointer-events-none absolute inset-0 w-full h-full" preserveAspectRatio="none" viewBox="0 0 400 180" style={{ opacity: 0.07 }}>
-          <defs>
-            <linearGradient id="heroWave" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#00ffcc" stopOpacity="0.9" />
-              <stop offset="100%" stopColor="#00ffcc" stopOpacity="0" />
-            </linearGradient>
-          </defs>
-          {series.length > 2 && (() => {
-            const pts = series.map((s: any, i: number) => ({ x: (i / (series.length - 1)) * 400, y: 160 - (Number(s.net || 0) / Math.max(...series.map((x: any) => Number(x.net || 1)))) * 140 }));
-            const d = pts.map((p: any, i: number) => `${i === 0 ? "M" : "L"}${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
-            const area = `${d} L400,180 L0,180 Z`;
-            return (
-              <>
-                <path d={area} fill="url(#heroWave)" />
-                <path d={d} fill="none" stroke="#00ffcc" strokeWidth="2" />
-              </>
-            );
-          })()}
-          {/* fallback static wave when no data */}
-          {series.length <= 2 && (
-            <>
-              <path d="M0,140 C60,100 100,160 160,90 C220,30 260,120 320,70 C360,30 380,60 400,50 L400,180 L0,180 Z" fill="url(#heroWave)" />
-              <path d="M0,140 C60,100 100,160 160,90 C220,30 260,120 320,70 C360,30 380,60 400,50" fill="none" stroke="#00ffcc" strokeWidth="2" />
-            </>
-          )}
-        </svg>
-
-        {/* ════ CONTENT ══════ */}
-        <div className="relative flex flex-col lg:flex-row lg:items-stretch gap-0">
-
-          {/* ── LEFT: greeting + KPI tiles ── */}
-          <div className="flex-1 px-5 sm:px-8 lg:px-10 pt-7 pb-6 lg:pb-7">
-
-            {/* chrome row */}
-            <div className="mb-6 flex flex-col items-center gap-3 text-center sm:flex-row sm:items-center sm:justify-between sm:text-left">
-              <div className="flex items-center justify-center gap-2 sm:justify-start">
-                <div className="h-[3px] w-5 rounded-full" style={{ background: "rgba(0,255,190,0.5)" }} />
-                <span className="text-[12px] font-semibold" style={{ color: "rgba(255,255,255,0.5)" }}>Owner portal</span>
+        <div className="grid gap-4 p-4 sm:p-5 lg:grid-cols-[minmax(0,1fr)_340px] lg:gap-6">
+          {/* Left: who, what needs you, the next step. */}
+          <div className="flex min-w-0 flex-col">
+            <div className="flex items-center justify-between gap-3">
+              <p className="m-0 text-xs font-semibold text-white/55">{todayLabel}</p>
+              <div className="flex items-center gap-2">
+                {liveAgeLabel && (
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-white/50">
+                    <span className={`h-1.5 w-1.5 rounded-full ${isFreshLiveUpdate ? "bg-[#5eead4] animate-pulse" : "bg-white/30"}`} />
+                    {isFreshLiveUpdate ? "Live" : `${liveAgeLabel} ago`}
+                  </span>
+                )}
+                <button
+                  type="button"
+                  onClick={() => { void fetchOverview({ silent: true }); void fetchToday(); }}
+                  aria-label="Refresh"
+                  title="Refresh"
+                  className="grid h-7 w-7 cursor-pointer place-items-center rounded border-0 bg-transparent text-white/60 transition hover:bg-white/[0.08] hover:text-white"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${loadingToday ? "animate-spin" : ""}`} aria-hidden />
+                </button>
               </div>
-              {liveAgeLabel && (
-                <div className="inline-flex items-center gap-1.5 rounded-md px-2.5 py-0.5 text-[9px] font-bold" style={{ background: "rgba(255,255,255,0.07)", border: "1px solid rgba(255,255,255,0.1)", color: "rgba(255,255,255,0.4)" }}>
-                  <span className={`h-1.5 w-1.5 rounded-full flex-shrink-0 ${isFreshLiveUpdate ? "bg-emerald-400 animate-pulse" : "bg-white/25"}`} />
-                  {isFreshLiveUpdate ? "Live" : `${liveAgeLabel} ago`}
-                </div>
-              )}
             </div>
 
-            {/* greeting + title */}
-            <div className="mb-7 text-center sm:text-left">
-              {ownerName && (
-                <p className="mb-2 text-[11px] font-semibold" style={{ color: "rgba(0,255,190,0.5)" }}>
-                  Welcome back
+            <h1 className="m-0 mt-1 text-2xl font-bold leading-tight tracking-tight">
+              {greeting}{firstName ? `, ${firstName}` : ""}
+            </h1>
+
+            <div className="mt-2 min-h-[24px]">
+              {loadingToday && !today ? (
+                <span className="block h-6 w-48 animate-pulse rounded bg-white/10" aria-hidden />
+              ) : chips.length ? (
+                <div className="flex flex-wrap gap-1.5">
+                  {chips.map((chip) => (
+                    <Link
+                      key={chip.label}
+                      href={chip.href}
+                      className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-xs font-semibold no-underline ring-1 ring-inset transition ${chipTone[chip.tone]}`}
+                    >
+                      {chip.tone === "red" && <AlertTriangle className="h-3 w-3" aria-hidden />}
+                      {chip.label}
+                    </Link>
+                  ))}
+                </div>
+              ) : stays && money ? (
+                <p className="m-0 inline-flex items-center gap-1.5 text-sm font-semibold text-[#a7f3e4]">
+                  <CheckCircle2 className="h-4 w-4" aria-hidden /> All quiet today
                 </p>
+              ) : (
+                <p className="m-0 text-sm text-white/55">Some details did not load.</p>
               )}
-              <h1 className="font-black text-white leading-[1.0] tracking-tight" style={{ fontSize: "clamp(2.1rem,5.5vw,3.2rem)", textShadow: "0 2px 30px rgba(0,0,0,0.5)" }}>
-                {ownerName ?? "Your workspace"}
-              </h1>
-              <p className="mx-auto mt-3 text-[12px] font-medium sm:mx-0" style={{ color: "rgba(255,255,255,0.32)", maxWidth: 320 }}>
-                Bookings, revenue and live insights in one place.
-              </p>
             </div>
 
-            {/* KPI tiles — stacked horizontally */}
-            <div className="grid grid-cols-2 gap-2.5">
-              {/* Bookings */}
-              <div className="relative overflow-hidden rounded-lg p-4" style={{ background: "rgba(255,255,255,0.065)", border: "1px solid rgba(255,255,255,0.10)" }}>
-                {/* shimmer top line */}
-                <div className="absolute inset-x-0 top-0 h-px" style={{ background: "linear-gradient(90deg,transparent 0%,rgba(255,255,255,0.4) 50%,transparent 100%)" }} />
-                <div className="flex items-center justify-between mb-3">
-                  <span className="text-[12px] font-semibold" style={{ color: "rgba(125,211,252,0.85)" }}>Bookings</span>
-                  <div className="h-5 w-5 rounded-md flex items-center justify-center" style={{ background: "rgba(56,189,248,0.15)", border: "1px solid rgba(56,189,248,0.2)" }}>
-                    <CalendarCheck className="h-2.5 w-2.5 text-sky-300" />
-                  </div>
-                </div>
-                <div className="text-[2.8rem] font-black text-white leading-none tabular-nums" style={{ textShadow: "0 0 30px rgba(56,189,248,0.3)" }}>
-                  {loadingOverview ? <span style={{ color: "rgba(255,255,255,0.15)", fontSize: "2rem" }}>—</span> : kpis.bookings}
-                </div>
-                <div className="mt-2 flex items-center gap-1">
-                  <TrendingUp className="h-2.5 w-2.5" style={{ color: "rgba(52,211,153,0.6)" }} />
-                  <span className="text-[11px] font-medium" style={{ color: "rgba(255,255,255,0.45)" }}>Last 14 days</span>
-                </div>
-              </div>
-
-              {/* Revenue */}
-              <div className="relative overflow-hidden rounded-lg p-4" style={{ background: "rgba(255,255,255,0.065)", border: "1px solid rgba(255,255,255,0.10)" }}>
-                <div className="absolute inset-x-0 top-0 h-px" style={{ background: "linear-gradient(90deg,transparent 0%,rgba(255,255,255,0.4) 50%,transparent 100%)" }} />
-                <div className="flex items-center justify-between mb-3">
-                  <span className="text-[12px] font-semibold" style={{ color: "rgba(110,231,183,0.85)" }}>Net revenue</span>
-                  <div className="h-5 w-5 rounded-md flex items-center justify-center" style={{ background: "rgba(52,211,153,0.15)", border: "1px solid rgba(52,211,153,0.2)" }}>
-                    <Wallet className="h-2.5 w-2.5 text-emerald-300" />
-                  </div>
-                </div>
-                <div className="text-[11px] font-semibold mb-0.5" style={{ color: "rgba(255,255,255,0.45)" }}>TZS</div>
-                <div className="text-[1.7rem] sm:text-[2rem] font-black text-white leading-none tabular-nums truncate" style={{ textShadow: "0 0 30px rgba(52,211,153,0.3)" }}>
-                  {loadingOverview ? <span style={{ color: "rgba(255,255,255,0.15)" }}>—</span> : fmtTZS(kpis.net)}
-                </div>
-                <div className="mt-2 flex items-center gap-1">
-                  <TrendingUp className="h-2.5 w-2.5" style={{ color: "rgba(52,211,153,0.6)" }} />
-                  <span className="text-[11px] font-medium" style={{ color: "rgba(255,255,255,0.45)" }}>Last 14 days</span>
-                </div>
-              </div>
+            <div className="mt-4 flex flex-wrap items-center gap-2 lg:mt-auto lg:pt-4">
+              <Link
+                href={nextAction.href}
+                className="inline-flex h-9 items-center justify-center gap-1.5 rounded bg-[#5eead4] px-4 text-sm font-bold text-[#012a26] no-underline shadow-[0_6px_16px_-8px_rgba(94,234,212,0.6)] transition hover:bg-[#8ff3e1]"
+              >
+                <nextAction.icon className="h-4 w-4" aria-hidden /> {nextAction.label}
+              </Link>
+              <Link
+                href="/owner/bookings"
+                className="inline-flex h-9 items-center justify-center gap-1 rounded border border-solid border-white/15 bg-white/[0.03] px-3.5 text-sm font-semibold text-white/85 no-underline transition hover:border-white/30 hover:bg-white/[0.07] hover:text-white"
+              >
+                Bookings <ChevronRight className="h-4 w-4" aria-hidden />
+              </Link>
             </div>
           </div>
 
-          {/* ── RIGHT: decorative live bar visualization ── */}
-          <div className="hidden lg:flex items-end justify-center w-[260px] xl:w-[300px] flex-shrink-0 pr-8 pb-0 pt-8 relative">
-            {/* label */}
-            <div className="absolute top-7 right-8 flex items-center gap-1.5">
-              <span className="text-[12px] font-semibold" style={{ color: "rgba(255,255,255,0.45)" }}>14-day bookings</span>
-              <div className="h-1.5 w-1.5 rounded-full" style={{ background: isFreshLiveUpdate ? "#34d399" : "rgba(255,255,255,0.2)", animation: isFreshLiveUpdate ? "pulse 2s infinite" : "none" }} />
+          {/* Right: today's guests, or the next one. */}
+          <div className="flex min-w-0 flex-col rounded border border-solid border-white/10 bg-white/[0.04] p-3">
+            <div className="flex items-center justify-between gap-2">
+              <p className="m-0 text-[11px] font-bold uppercase tracking-[0.12em] text-white/50">Today</p>
+              {stays && <span className="text-[11px] font-semibold text-white/45">{stays.arrivingCount} in · {stays.departingCount} out</span>}
             </div>
-            {/* bar chart */}
-            <div className="flex items-end gap-[5px] w-full" style={{ height: 120 }}>
-              {(series.length > 0 ? series : Array.from({ length: 14 }, (_: any, i: number) => ({ bookings: Math.floor(Math.sin(i * 0.8 + 1) * 3 + 5) }))).map((s: any, i: number) => {
-                const all = series.length > 0 ? series : Array.from({ length: 14 }, (_: any, j: number) => ({ bookings: Math.floor(Math.sin(j * 0.8 + 1) * 3 + 5) }));
-                const maxB = Math.max(...all.map((x: any) => Number(x.bookings || 0)), 1);
-                const pct = Math.max(0.06, Number(s.bookings || 0) / maxB);
-                const isLast = i === all.length - 1;
-                return (
-                  <div key={i} className="flex-1 rounded-t-md" style={{
-                    height: `${pct * 100}%`,
-                    background: isLast
-                      ? "linear-gradient(to top,rgba(52,211,153,1),rgba(52,211,153,0.5))"
-                      : `linear-gradient(to top,rgba(255,255,255,${0.18 + pct * 0.22}),rgba(255,255,255,${0.05 + pct * 0.08}))`,
-                    boxShadow: isLast ? "0 0 12px rgba(52,211,153,0.5)" : "none",
-                  }} />
-                );
-              })}
-            </div>
-            {/* x-axis line */}
-            <div className="absolute bottom-0 left-0 right-8 h-px" style={{ background: "rgba(255,255,255,0.08)" }} />
+            {loadingToday && !today ? (
+              <div className="mt-2 space-y-1.5" aria-hidden>
+                {[0, 1].map((i) => <div key={i} className="h-10 animate-pulse rounded bg-white/[0.06]" />)}
+              </div>
+            ) : !stays ? (
+              <p className="m-0 mt-2 text-[13px] text-white/55">Could not load.</p>
+            ) : agenda.length === 0 ? (
+              nextArrival ? (
+                <Link href="/owner/bookings" className="mt-1.5 flex items-center gap-2.5 rounded px-1.5 py-1.5 no-underline transition hover:bg-white/[0.06]">
+                  <LogIn className="h-4 w-4 shrink-0 text-sky-200" aria-hidden />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-sm font-semibold text-white">Next: {nextArrival.guestName ?? "Guest"}</span>
+                    <span className="block truncate text-[11px] text-white/50">{nextArrival.propertyTitle ?? "Property"}</span>
+                  </span>
+                  <span className="shrink-0 text-[11px] font-semibold text-white/70">{nextWhen}</span>
+                </Link>
+              ) : (
+                <div className="flex flex-1 flex-col items-center justify-center gap-2 py-4 text-center">
+                  <span className="grid h-9 w-9 place-items-center rounded bg-white/[0.06] text-white/55">
+                    <CalendarCheck className="h-4 w-4" aria-hidden />
+                  </span>
+                  <p className="m-0 text-[13px] text-white/65">No upcoming bookings</p>
+                  <Link
+                    href="/owner/properties/availability"
+                    className="inline-flex h-7 items-center rounded border border-solid border-[#5eead4]/30 px-2.5 text-xs font-semibold text-[#a7f3e4] no-underline transition hover:bg-[#5eead4]/10"
+                  >
+                    Block dates
+                  </Link>
+                </div>
+              )
+            ) : (
+              <ul className="m-0 mt-1.5 list-none p-0">
+                {agenda.map((row) => {
+                  const time = eatTime(row.at);
+                  const out = row.kind === "out";
+                  return (
+                    <li key={`${row.kind}-${row.bookingReference}`}>
+                      <Link
+                        href={out ? `/owner/bookings/checked-in/${encodeURIComponent(row.bookingReference)}` : "/owner/bookings/validate"}
+                        className="flex items-center gap-2.5 rounded px-1.5 py-1.5 no-underline transition hover:bg-white/[0.06]"
+                      >
+                        {out
+                          ? <LogOut className={`h-4 w-4 shrink-0 ${row.overdue ? "text-rose-300" : "text-amber-200"}`} aria-hidden />
+                          : <LogIn className="h-4 w-4 shrink-0 text-sky-200" aria-hidden />}
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-sm font-semibold text-white">{row.guestName ?? "Guest"}</span>
+                          <span className="block truncate text-[11px] text-white/50">{row.propertyTitle ?? "Property"}{row.room ? ` · ${row.room}` : ""}</span>
+                        </span>
+                        <span className={`shrink-0 text-[11px] font-semibold ${row.overdue ? "text-rose-300" : "text-white/60"}`}>
+                          {row.overdue ? "Overdue" : time ?? (out ? "Out" : "In")}
+                        </span>
+                      </Link>
+                    </li>
+                  );
+                })}
+                {agendaMore > 0 && (
+                  <li>
+                    <Link href="/owner/bookings" className="block px-1.5 pt-1 text-xs font-semibold text-[#a7f3e4] no-underline hover:underline">+{agendaMore} more</Link>
+                  </li>
+                )}
+              </ul>
+            )}
           </div>
         </div>
 
-        {/* bottom breathing space */}
-        <div className="h-1" />
+        {/* Four figures. Each opens the page where it is handled. */}
+        <div className="grid grid-cols-2 border-0 border-t border-solid border-white/10 lg:grid-cols-4">
+          {figures.map((figure, index) => {
+            const Icon = figure.icon;
+            return (
+              <Link
+                key={figure.label}
+                href={figure.href}
+                className={`group min-w-0 border-0 border-solid border-white/10 px-4 py-3 no-underline transition hover:bg-white/[0.04] sm:px-5 ${index % 2 === 1 ? "border-l" : ""} ${index >= 2 ? "border-t lg:border-t-0" : ""} ${index === 2 ? "lg:border-l" : ""}`}
+              >
+                <span className="flex items-center gap-2 text-[10.5px] font-bold uppercase tracking-[0.12em] text-white/45">
+                  <span className={`grid h-6 w-6 shrink-0 place-items-center rounded transition ${figure.hot ? "bg-[#5eead4]/15 text-[#5eead4]" : "bg-white/[0.06] text-white/45 group-hover:text-white/70"}`}>
+                    <Icon className="h-3.5 w-3.5" aria-hidden />
+                  </span>
+                  {figure.label}
+                </span>
+                {figure.ready ? (
+                  <span className="mt-0.5 flex items-baseline gap-2">
+                    <span className={`truncate text-lg font-extrabold tabular-nums ${figure.hot ? "text-white" : "text-white/35"}`}>{figure.value}</span>
+                    {figure.note && <span className="truncate text-[11px] text-white/50">{figure.note}</span>}
+                  </span>
+                ) : loadingToday ? (
+                  <span className="mt-1.5 block h-5 w-14 animate-pulse rounded bg-white/10" aria-hidden />
+                ) : (
+                  <span className="mt-0.5 block text-[13px] text-white/40">Could not load</span>
+                )}
+              </Link>
+            );
+          })}
+        </div>
       </section>
 
       {/* ══════════════════════════════════════════════════════════════

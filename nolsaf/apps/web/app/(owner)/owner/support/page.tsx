@@ -80,11 +80,11 @@ const FAQS: Faq[] = [
   {
     topic: "payouts",
     q: "When do I get paid for a stay?",
-    a: "From 28 October 2026 a stay's payout is ready as soon as you validate the guest's check-in code and NoLSAF has confirmed the guest's payment. When it shows Ready, tap Withdraw and confirm with the one-time code.",
+    a: "From 28 October 2026 a stay's payout is ready as soon as you validate the guest's check-in code and NoLSAF has confirmed the guest's payment. When it shows Ready, tap Withdraw and confirm with your passkey, or with the one-time code if you have no passkey.",
     steps: [
       "Check-in: validate the guest's code at arrival",
       "Ready: tap Withdraw on My Payouts",
-      "Enter the one-time code sent to you",
+      "Confirm with your passkey, or enter the one-time code sent to you",
       "Sending: NoLSAF pays your verified payout account",
       "Paid: the receipt appears under History",
     ],
@@ -94,7 +94,12 @@ const FAQS: Faq[] = [
   {
     topic: "payouts",
     q: "Where does the one-time code come from?",
-    a: "When you tap Withdraw, NoLSAF sends a code by SMS to your registered phone, and by email if the SMS cannot be delivered. The code confirms that you, and only you, asked for the money.",
+    a: "If you have no passkey, NoLSAF sends a code by SMS to your registered phone when you tap Withdraw, and by email if the SMS cannot be delivered. The code confirms that you, and only you, asked for the money. If you have a passkey, no code is sent: you confirm with your fingerprint, face or screen lock PIN instead.",
+  },
+  {
+    topic: "payouts",
+    q: "Why does Withdraw ask for my passkey?",
+    a: "Once a passkey is registered on your account, every withdrawal is confirmed with it instead of a code. It approves only that amount to your payout account, and nobody can read it from a message or trick you into sharing it. If you are on a device without your passkey, add one in your account security settings or contact NoLSAF support.",
   },
   {
     topic: "payouts",

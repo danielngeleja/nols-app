@@ -20,6 +20,7 @@ import {
   WithdrawalError,
 } from "./withdrawal.js";
 import { assertOwnerWithdrawalAmount, lockOwnerWithdrawalDay, ownerWithdrawalAllowance } from "./ownerWithdrawalLimit.js";
+import { passkeyConfirmOptions, verifyPasskeyConfirmation } from "../../lib/passkeyAssertion.js";
 
 const TTL_MS = 5 * 60_000;
 const HOUR_MS = 60 * 60_000;
@@ -153,21 +154,47 @@ export async function startAmountWithdrawal(ownerId: number, amount: number, now
   if (!account) throw new WithdrawalError("NO_PAYOUT_ACCOUNT", "Add and verify a payout account first.");
   const { plan, openDebt, allowance, grossTotal } = await planWithdrawal(ownerId, amount, now);
   const accountFingerprint = withdrawalAccountFingerprint(account);
-  const code = generate6();
-  const challenge = await prisma.payoutWithdrawalChallenge.create({ data: {
-    reference: `wd_${randomBytes(18).toString("base64url")}`,
+  const reference = `wd_${randomBytes(18).toString("base64url")}`;
+  const fingerprint = amountWithdrawalFingerprint({ ownerId, amount, plan, openDebt, accountFingerprint });
+  const base = {
+    reference,
     userId: ownerId,
     releaseIds: plan.map((row) => row.releaseId),
     totalAmount: new Prisma.Decimal(amount),
     currency: "TZS",
-    fingerprint: amountWithdrawalFingerprint({ ownerId, amount, plan, openDebt, accountFingerprint }),
+    fingerprint,
     planVersion: 2,
     allocationPlan: plan as unknown as Prisma.InputJsonValue,
     payoutAccountId: account.id,
     accountFingerprint,
-    codeHash: hashCode(code), channel: "SMS",
     destinationMasked: maskDestination(account.provider, account.accountNumber),
     expiresAt: new Date(now.getTime() + TTL_MS),
+  };
+
+  // An owner with a passkey confirms with it: their device signs a challenge
+  // bound to this exact amount, booking portions and destination. Nothing is
+  // sent by SMS or email, so there is no code to phish or intercept.
+  const passkey = await passkeyConfirmOptions(ownerId, `${reference}|${fingerprint}`);
+  if (passkey) {
+    const challenge = await prisma.payoutWithdrawalChallenge.create({ data: {
+      ...base, codeHash: passkey.challengeHash, channel: "PASSKEY",
+    } });
+    await prisma.payoutWithdrawalChallenge.updateMany({
+      where: { userId: ownerId, id: { not: challenge.id }, usedAt: null, expiresAt: { gt: now } },
+      data: { expiresAt: now },
+    });
+    return {
+      challengeRef: challenge.reference, method: "PASSKEY" as const, channel: "PASSKEY", sentTo: null,
+      publicKey: passkey.publicKey,
+      expiresAt: challenge.expiresAt, total: amount, grossTotal,
+      recoveryDeduction: openDebt, currency: "TZS", destination: challenge.destinationMasked,
+      count: plan.length, dailyLimit: allowance.limit, dailyRemaining: allowance.remaining,
+    };
+  }
+
+  const code = generate6();
+  const challenge = await prisma.payoutWithdrawalChallenge.create({ data: {
+    ...base, codeHash: hashCode(code), channel: "SMS",
   } });
   try {
     await assertWithdrawalOtpUnlocked(ownerId);
@@ -180,7 +207,7 @@ export async function startAmountWithdrawal(ownerId: number, amount: number, now
       data: { expiresAt: now },
     });
     return {
-      challengeRef: challenge.reference, channel: delivered.channel, sentTo: delivered.sentTo,
+      challengeRef: challenge.reference, method: "CODE" as const, channel: delivered.channel, sentTo: delivered.sentTo,
       expiresAt: challenge.expiresAt, total: amount, grossTotal,
       recoveryDeduction: openDebt, currency: "TZS", destination: challenge.destinationMasked,
       count: plan.length, dailyLimit: allowance.limit, dailyRemaining: allowance.remaining,
@@ -191,7 +218,10 @@ export async function startAmountWithdrawal(ownerId: number, amount: number, now
   }
 }
 
-export async function confirmAmountWithdrawal(ownerId: number, challengeRef: string, code: string, now = new Date()) {
+/** What the owner presents: the six-digit code, or a passkey signature over the challenge. */
+export type WithdrawalProof = string | { passkey: unknown };
+
+export async function confirmAmountWithdrawal(ownerId: number, challengeRef: string, proof: WithdrawalProof, now = new Date()) {
   if (!payoutReleaseEnabled()) throw new WithdrawalError("FEATURE_OFF", "Withdrawals are not available yet.", 404);
   if (!disbursementSendingEnabled()) throw new WithdrawalError("SENDING_PAUSED", "Withdrawals are temporarily paused.", 503);
   await assertWithdrawalOtpUnlocked(ownerId);
@@ -204,10 +234,28 @@ export async function confirmAmountWithdrawal(ownerId: number, challengeRef: str
   if (challenge.usedAt) throw new WithdrawalError("ALREADY_USED", "This code was already used. Start again.");
   if (challenge.expiresAt <= now) throw new WithdrawalError("EXPIRED", "This code has expired. Start again.");
   if (challenge.attempts >= 3) throw new WithdrawalError("TOO_MANY_ATTEMPTS", "Too many wrong codes. Start again.");
-  if (!codeMatches(code, challenge.codeHash)) {
+  // The proof must match how this withdrawal was started: a passkey
+  // withdrawal never accepts a code, and a code withdrawal never a passkey.
+  const byPasskey = challenge.channel === "PASSKEY";
+  if (byPasskey && typeof proof === "string") {
+    throw new WithdrawalError("INVALID_CODE", "Confirm this withdrawal with your passkey.", 400, { method: "PASSKEY" });
+  }
+  if (!byPasskey && typeof proof !== "string") {
+    throw new WithdrawalError("INVALID_CODE", "Enter the 6-digit code we sent you.", 400, { method: "CODE" });
+  }
+  const proven = byPasskey
+    ? await verifyPasskeyConfirmation(ownerId, challenge.codeHash, (proof as { passkey: unknown }).passkey)
+    : codeMatches(proof as string, challenge.codeHash);
+  if (!proven) {
+    // Counts toward the same three-strike lock as a wrong code.
     const failures = await recordWrongWithdrawalCode(ownerId, challenge.id, now);
     if (failures >= 3) throw new WithdrawalError("OTP_LOCKED", "Withdrawal verification is locked. Contact NoLSAF support.", 423);
-    throw new WithdrawalError("INVALID_CODE", "That code is not correct.", 400, { attemptsRemaining: 3 - failures });
+    throw new WithdrawalError(
+      "INVALID_CODE",
+      byPasskey ? "Your passkey could not confirm this withdrawal. Try again." : "That code is not correct.",
+      400,
+      { attemptsRemaining: 3 - failures },
+    );
   }
   const amount = Number(challenge.totalAmount);
   const storedPlan = challenge.allocationPlan;

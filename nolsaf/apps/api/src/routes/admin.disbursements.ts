@@ -40,6 +40,7 @@ import { adminBookingReference, resolveAdminBookingReference } from "../lib/admi
 import { retentionFields } from "../lib/auditRetention.js";
 import { reverseAccommodationChargeback, REVENUE_TX_OPTIONS } from "../lib/revenueRecognition.js";
 import { provisionPayoutAccountFromProfile, NoPayoutProfileError } from "../services/payouts/provisioning.js";
+import { READY_TO_BATCH_WHERE, readyToBatchSummary, syncReadyToBatchAlert } from "../services/payouts/readyToBatch.js";
 import { AzamPayDisburseError } from "../services/azampay/disbursement/errors.js";
 import {
   formBatch,
@@ -64,10 +65,20 @@ import {
 } from "../services/payouts/report.js";
 import {
   consumeBatchReleaseChallenge,
+  consumePasskeyRelease,
   issueBatchReleaseChallenge,
+  issuePasskeyReleaseOptions,
+  releaseMethodFor,
   twoPersonReleaseRequired,
   ReleaseChallengeError,
 } from "../services/payouts/releaseChallenge.js";
+
+/** HTTP status for a refused release challenge. */
+function challengeStatus(err: ReleaseChallengeError, fallback: number): number {
+  if (err.reason === "LOCKED") return 429;
+  if (err.reason === "PASSKEY_REQUIRED" || err.reason === "NO_PASSKEY") return 409;
+  return fallback;
+}
 
 /**
  * Payout destinations are shown truncated in list views. The queue is a
@@ -614,7 +625,11 @@ router.get(
     const scope = query.sourceType ? { sourceType: query.sourceType } : {};
     const staleCutoff = new Date(Date.now() - STALE_THRESHOLD_MINUTES * 60 * 1000);
 
-    const [total, disbursements, stuck, failed, autoWaiting, adminToApprove] = await Promise.all([
+    // Start of today in Tanzania time (UTC+3, no DST), for "paid today".
+    const eatNow = new Date(Date.now() + 3 * 60 * 60 * 1000);
+    const startOfTodayEat = new Date(Date.UTC(eatNow.getUTCFullYear(), eatNow.getUTCMonth(), eatNow.getUTCDate()) - 3 * 60 * 60 * 1000);
+
+    const [total, disbursements, stuck, failed, autoWaiting, adminToApprove, byStatus, paidToday, batchesAwaitingRelease] = await Promise.all([
       prisma.disbursement.count({ where }),
       prisma.disbursement.findMany({
         where,
@@ -631,6 +646,15 @@ router.get(
       // and payouts waiting for a person to approve them.
       prisma.disbursement.count({ where: { ...scope, status: "APPROVED", batchId: null, releaseLane: "AUTO" } }),
       prisma.disbursement.count({ where: { ...scope, status: "REQUESTED" } }),
+      // How many payouts, and how much money, sit at each pipeline stage.
+      prisma.disbursement.groupBy({ by: ["status"], where: scope, _count: { _all: true }, _sum: { amount: true } }),
+      prisma.disbursement.aggregate({
+        where: { ...scope, status: "PAID", paidAt: { gte: startOfTodayEat } },
+        _count: { _all: true },
+        _sum: { amount: true },
+      }),
+      // Manual batches formed and waiting for a person to release them.
+      prisma.disbursementBatch.count({ where: { status: "DRAFT", mode: { not: "AUTO" } } }),
     ]);
 
     const masked = disbursements.map((d) => ({
@@ -638,7 +662,27 @@ router.get(
       payoutAccount: { ...d.payoutAccount, accountNumber: maskAccountNumber(d.payoutAccount.accountNumber) },
     }));
 
-    res.json({ ok: true, total, page: query.page, pageSize: query.pageSize, disbursements: masked, stats: { stuck, failed, autoWaiting, adminToApprove } });
+    const pipeline: Record<string, { count: number; amount: number }> = {};
+    for (const row of byStatus) {
+      pipeline[row.status] = { count: row._count._all, amount: Number(row._sum.amount ?? 0) };
+    }
+
+    res.json({
+      ok: true,
+      total,
+      page: query.page,
+      pageSize: query.pageSize,
+      disbursements: masked,
+      stats: {
+        stuck,
+        failed,
+        autoWaiting,
+        adminToApprove,
+        pipeline,
+        paidToday: { count: paidToday._count._all, amount: Number(paidToday._sum.amount ?? 0) },
+        batchesAwaitingRelease,
+      },
+    });
   })
 );
 
@@ -755,6 +799,8 @@ router.post(
   asyncHandler(async (req: AuthedRequest, res: Response) => {
     try {
       const result = await formBatch(req.user!.id);
+      // Batched payouts no longer wait; resolve or refresh the admin alert.
+      await syncReadyToBatchAlert(req.user!.id);
       res.status(result.batches.length ? 201 : 200).json({ ok: true, ...result });
     } catch (err) {
       handlePayoutServiceError(err, res);
@@ -795,7 +841,39 @@ router.get(
       }),
       prisma.disbursementBatch.count({ where: { status: "ABANDONED" } }),
     ]);
-    res.json({ ok: true, batches, abandonedCount, status: status ?? null });
+
+    // What the next "Form batch" would pick up, so the page can say it plainly.
+    const [ready, readyPreview, autoWaiting] = await Promise.all([
+      readyToBatchSummary(),
+      prisma.disbursement.findMany({
+        where: READY_TO_BATCH_WHERE,
+        orderBy: { approvedAt: "asc" },
+        take: 8,
+        select: {
+          id: true, externalReferenceId: true, amount: true, currency: true, sourceType: true, approvedAt: true, riskLevel: true,
+          payoutAccount: { select: { accountName: true, provider: true, accountNumber: true } },
+        },
+      }),
+      prisma.disbursement.count({ where: { status: "APPROVED", batchId: null, releaseLane: "AUTO" } }),
+    ]);
+
+    res.json({
+      ok: true,
+      batches,
+      abandonedCount,
+      status: status ?? null,
+      readyToBatch: {
+        ...ready,
+        autoWaiting,
+        preview: readyPreview.map((d) => ({
+          ...d,
+          amount: Number(d.amount),
+          payoutAccount: d.payoutAccount
+            ? { ...d.payoutAccount, accountNumber: maskAccountNumber(d.payoutAccount.accountNumber) }
+            : null,
+        })),
+      },
+    });
   })
 );
 
@@ -819,7 +897,10 @@ router.get(
     // present the release-code step instead of discovering the requirement
     // through a 403 after the admin clicks Authorize.
     const self = describeSelfRelease(batch, req.user!.id);
+    const { method } = await releaseMethodFor(req.user!.id);
     const release = {
+      /** PASSKEY when this admin has one; CODE (emailed) only when they do not. */
+      method,
       isSelfRelease: self.isSelfRelease,
       formedByActor: self.formedByActor,
       approvedByActorCount: self.approvedByActor.length,
@@ -857,7 +938,27 @@ router.get(
  * minute. It used to run inline here, which meant a gateway timeout partway
  * through a batch stranded the remainder with no way back in.
  */
-const authorizeSchema = z.object({ releaseCode: z.string().trim().regex(/^\d{6}$/).optional() }).strict();
+const authorizeSchema = z
+  .object({
+    releaseCode: z.string().trim().regex(/^\d{6}$/).optional(),
+    /** A WebAuthn assertion over the batch-bound challenge from /release-passkey/options. */
+    passkey: z
+      .object({
+        id: z.string().max(1024),
+        rawId: z.string().max(1024),
+        type: z.literal("public-key"),
+        response: z.object({
+          authenticatorData: z.string().max(4096),
+          clientDataJSON: z.string().max(4096),
+          signature: z.string().max(4096),
+          userHandle: z.string().max(1024).nullable().optional(),
+        }),
+        clientExtensionResults: z.record(z.string(), z.unknown()).optional(),
+        authenticatorAttachment: z.string().max(40).nullable().optional(),
+      })
+      .optional(),
+  })
+  .strict();
 
 /** Loads a DRAFT batch and works out whether this caller would be releasing their own work. */
 async function loadDraftBatchForRelease(batchId: number, actorId: number) {
@@ -923,7 +1024,46 @@ router.post(
       res.json({ ok: true, ...issued });
     } catch (err) {
       if (err instanceof ReleaseChallengeError) {
-        return res.status(err.reason === "LOCKED" ? 429 : 409).json({ error: err.message, reason: err.reason });
+        return res.status(challengeStatus(err, 409)).json({ error: err.message, reason: err.reason });
+      }
+      throw err;
+    }
+  })
+);
+
+/**
+ * POST /admin/disbursements/batches/:id/release-passkey/options — WebAuthn
+ * request options whose challenge is committed to this batch's id,
+ * fingerprint and total. The admin's passkey signs it in the browser and the
+ * assertion goes to /authorize as `passkey`.
+ */
+router.post(
+  "/batches/:id/release-passkey/options",
+  limitDisbursementAdminWrite,
+  requireAdminFinanceGrant,
+  asyncHandler(async (req: AuthedRequest, res: Response) => {
+    const { id } = idSchema.parse(req.params);
+    const { batch, self } = await loadDraftBatchForRelease(id, req.user!.id);
+    if (!batch) return res.status(404).json({ error: "Not found" });
+    if (batch.status !== "DRAFT") {
+      return res.status(409).json({ error: `Batch ${id} is ${batch.status}, expected DRAFT` });
+    }
+    if (!self!.isSelfRelease) {
+      return res.status(409).json({ error: "Another admin formed this batch, so you can release it directly.", challengeRequired: false });
+    }
+    if (twoPersonReleaseRequired()) {
+      return res.status(403).json({ error: "Two-person release is required. A different admin must release this batch.", separationOfDuties: true });
+    }
+    try {
+      const issued = await issuePasskeyReleaseOptions(
+        req.user!.id,
+        { id: batch.id, batchReference: batch.batchReference, itemCount: batch.itemCount, totalAmount: batch.totalAmount.toString(), currency: batch.currency },
+        batch.batchFingerprint
+      );
+      res.json({ ok: true, ...issued });
+    } catch (err) {
+      if (err instanceof ReleaseChallengeError) {
+        return res.status(challengeStatus(err, 409)).json({ error: err.message, reason: err.reason });
       }
       throw err;
     }
@@ -959,31 +1099,50 @@ router.post(
     if (!batch) return res.status(404).json({ error: "Not found" });
 
     let releaseChallengePassed = false;
+    let releasedWith: "PASSKEY" | "CODE" | null = null;
 
-    // Spend the code before authorizing. A code proves possession of the
-    // second channel at this moment; it must be burned whether or not the
+    // Spend the challenge before authorizing. It proves possession of the
+    // second factor at this moment; it must be burned whether or not the
     // authorization that follows succeeds, so it cannot be reused after a
-    // fingerprint mismatch or a state conflict.
+    // fingerprint mismatch or a state conflict. An admin with a passkey must
+    // use it; the emailed code is only for an admin without one.
     if (self!.isSelfRelease && batch.status === "DRAFT" && !twoPersonReleaseRequired()) {
-      if (!body.releaseCode) {
-        return res.status(403).json({
-          error:
-            "Releasing your own batch requires a release code sent to your registered email or phone. " +
-            "Request one for this batch, then authorize again with the code.",
-          separationOfDuties: true,
-          challengeRequired: true,
-        });
-      }
+      const { method } = await releaseMethodFor(req.user!.id);
+      const target = { id: batch.id, batchReference: batch.batchReference };
       try {
-        await consumeBatchReleaseChallenge(req.user!.id, id, batch.batchFingerprint, body.releaseCode);
+        if (method === "PASSKEY") {
+          if (!body.passkey) {
+            return res.status(403).json({
+              error: "Releasing your own batch requires confirming with your passkey.",
+              separationOfDuties: true,
+              challengeRequired: true,
+              method,
+            });
+          }
+          await consumePasskeyRelease(req.user!.id, target, batch.batchFingerprint, body.passkey);
+        } else {
+          if (!body.releaseCode) {
+            return res.status(403).json({
+              error:
+                "Releasing your own batch requires a release code sent to your registered email or phone. " +
+                "Request one for this batch, then authorize again with the code.",
+              separationOfDuties: true,
+              challengeRequired: true,
+              method,
+            });
+          }
+          await consumeBatchReleaseChallenge(req.user!.id, target, batch.batchFingerprint, body.releaseCode);
+        }
         releaseChallengePassed = true;
+        releasedWith = method;
       } catch (err) {
         if (err instanceof ReleaseChallengeError) {
-          await writeAdminAudit(req, "DISBURSEMENT_BATCH_RELEASE_CHALLENGE_FAILED", id, { reason: err.reason });
-          return res.status(err.reason === "LOCKED" ? 429 : 403).json({
+          await writeAdminAudit(req, "DISBURSEMENT_BATCH_RELEASE_CHALLENGE_FAILED", id, { reason: err.reason, method });
+          return res.status(challengeStatus(err, 403)).json({
             error: err.message,
             reason: err.reason,
             challengeRequired: true,
+            method,
           });
         }
         throw err;
@@ -996,7 +1155,9 @@ router.post(
         ok: true,
         batch: authorized,
         queued: true,
-        releaseAuthority: self!.isSelfRelease ? "SELF_RELEASE_WITH_CHALLENGE" : "TWO_PERSON",
+        releaseAuthority: self!.isSelfRelease
+          ? releasedWith === "PASSKEY" ? "SELF_RELEASE_WITH_PASSKEY" : "SELF_RELEASE_WITH_CHALLENGE"
+          : "TWO_PERSON",
         message: "Batch authorized. Submission to AzamPay runs in the background and starts within a minute.",
       });
     } catch (err) {

@@ -361,6 +361,14 @@ export async function notifyAdmins(template: string, data: any) {
           title: "Payout transfer failed",
           body: `Payout #${data.disbursementId} of ${data.currency || "TZS"} ${Number(data.amount || 0).toLocaleString("en-US")} (${data.sourceLabel || "payout"}) failed at the provider${data.message ? `: ${data.message}` : ""}. The payee has not been paid. Check the account details and request it again in Disbursements.`
         },
+        payout_failed_then_paid: {
+          title: "Failed payout reported paid: possible double payment",
+          body: `AzamPay now reports payout ${data.reference || `#${data.disbursementId}`} (${data.currency || "TZS"} ${Number(data.amount || 0).toLocaleString("en-US")}) as PAID, after NoLSAF recorded it as FAILED.${data.holdFailed ? " Holding other payouts to this payee FAILED: hold them by hand now." : ` ${Number(data.frozenCount || 0)} other payout(s) to this payee were held in security review.`}${Number(data.inFlightCount || 0) > 0 ? ` ${data.inFlightCount} are already with AzamPay and could not be stopped.` : ""} Confirm with AzamPay, then reconcile the payee's balance before clearing anything.`
+        },
+        payout_ready_to_batch: {
+          title: Number(data.count) === 1 ? "Approved payout waiting for a batch" : `${data.count || "Some"} approved payouts waiting for a batch`,
+          body: `${Number(data.count) === 1 ? "1 approved payout is" : `${data.count || "Some"} approved payouts are`} waiting to be batched (TZS ${Number(data.amount || 0).toLocaleString("en-US")}). Nothing is sent until a batch is formed and released. Form a batch in Disbursements, Batches.`
+        },
         payout_security_review: {
           title: "Payout held for security review",
           body: `Payout #${data.disbursementId} was stopped before sending and moved to security review: ${data.reason || "an integrity check failed"}. Nothing was sent. Review it in Disbursements.`

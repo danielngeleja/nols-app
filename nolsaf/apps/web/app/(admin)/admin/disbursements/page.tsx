@@ -9,7 +9,6 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
-  Clock3,
   Layers,
   Loader2,
   PlusCircle,
@@ -338,52 +337,96 @@ function sourceLabel(sourceType: string) {
   }
 }
 
-function Summary({
+type StageTotals = { count: number; amount: number };
+
+type QueueStats = {
+  stuck: number;
+  failed: number;
+  autoWaiting: number;
+  adminToApprove: number;
+  /** Count and value of payouts at each status, across every page. */
+  pipeline: Record<string, StageTotals>;
+  paidToday: StageTotals;
+  batchesAwaitingRelease: number;
+};
+
+const EMPTY_STATS: QueueStats = {
+  stuck: 0, failed: 0, autoWaiting: 0, adminToApprove: 0, pipeline: {}, paidToday: { count: 0, amount: 0 }, batchesAwaitingRelease: 0,
+};
+
+/** Short money for tiles: TSh 1.2M, TSh 85K, TSh 900. */
+function shortMoney(value: number) {
+  const n = Number(value) || 0;
+  if (n >= 1_000_000) return `TSh ${(n / 1_000_000).toFixed(n >= 10_000_000 ? 0 : 1).replace(/\.0$/, "")}M`;
+  if (n >= 10_000) return `TSh ${Math.round(n / 1000)}K`;
+  return `TSh ${n.toLocaleString("en-US")}`;
+}
+
+function plural(n: number, one: string, many: string) {
+  return `${n} ${n === 1 ? one : many}`;
+}
+
+const TASK_TONES = {
+  amber: { icon: "bg-amber-50 text-amber-700", value: "text-amber-800", ring: "hover:border-amber-300" },
+  sky: { icon: "bg-sky-50 text-sky-700", value: "text-sky-800", ring: "hover:border-sky-300" },
+  red: { icon: "bg-red-50 text-red-700", value: "text-red-700", ring: "hover:border-red-300" },
+  emerald: { icon: "bg-emerald-50 text-emerald-700", value: "text-emerald-800", ring: "hover:border-emerald-300" },
+};
+
+/**
+ * One job on the queue: how many, how much, what it means, and the click that
+ * does it. At zero it says so plainly instead of showing a bare 0.
+ */
+function TaskCard({
   icon: Icon,
   label,
-  value,
-  detail,
+  count,
+  amount,
+  says,
+  idle,
+  action,
   tone,
-  onClick,
   active,
+  onClick,
+  href,
 }: {
   icon: typeof Wallet;
   label: string;
-  value: string;
-  detail: string;
-  tone: "emerald" | "amber" | "red" | "slate";
-  onClick?: () => void;
+  count: number;
+  amount?: string;
+  says: string;
+  idle: string;
+  action: string;
+  tone: keyof typeof TASK_TONES;
   active?: boolean;
+  onClick?: () => void;
+  href?: string;
 }) {
-  const tones = {
-    emerald: "border-emerald-100 bg-emerald-50 text-emerald-700",
-    amber: "border-amber-100 bg-amber-50 text-amber-700",
-    red: "border-red-100 bg-red-50 text-red-700",
-    slate: "border-neutral-200 bg-neutral-100 text-neutral-600",
-  };
-  const clickable = typeof onClick === "function";
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      disabled={!clickable}
-      aria-pressed={clickable ? Boolean(active) : undefined}
-      className={`w-full rounded-2xl border bg-white p-4 text-left shadow-[0_12px_35px_-32px_rgba(15,23,42,0.45)] transition ${
-        active ? "border-emerald-300 ring-2 ring-emerald-100" : "border-neutral-200"
-      } ${clickable ? "cursor-pointer hover:border-emerald-200 hover:shadow-[0_16px_40px_-30px_rgba(2,102,94,0.5)]" : "cursor-default"}`}
-    >
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <p className="m-0 text-[10px] font-bold uppercase tracking-[0.12em] text-neutral-400">{label}</p>
-          <p className="mb-0 mt-1 truncate text-xl font-black text-neutral-950">{value}</p>
-        </div>
-        <span className={`grid h-9 w-9 shrink-0 place-items-center rounded-xl border ${tones[tone]}`}>
+  const t = TASK_TONES[tone];
+  const busy = count > 0;
+  const body = (
+    <>
+      <div className="flex items-center justify-between gap-3">
+        <p className="m-0 text-[11px] font-bold uppercase tracking-wide text-neutral-500">{label}</p>
+        <span className={`grid h-8 w-8 shrink-0 place-items-center rounded-lg ${busy ? t.icon : "bg-neutral-100 text-neutral-400"}`}>
           <Icon className="h-4 w-4" />
         </span>
       </div>
-      <p className="mb-0 mt-2 text-[11px] text-neutral-500">{detail}</p>
-    </button>
+      <div className="mt-1.5 flex items-baseline gap-2">
+        <span className={`text-2xl font-bold tabular-nums tracking-tight ${busy ? t.value : "text-neutral-300"}`}>{count}</span>
+        {busy && amount && <span className="truncate text-[13px] font-bold tabular-nums text-neutral-700">{amount}</span>}
+      </div>
+      <p className="m-0 mt-1 min-h-[34px] text-xs leading-[17px] text-neutral-500">{busy ? says : idle}</p>
+      <p className={`m-0 mt-2 inline-flex items-center gap-1 text-xs font-bold ${busy ? "text-emerald-700" : "text-neutral-400"}`}>
+        {action} <ChevronRight className="h-3.5 w-3.5" />
+      </p>
+    </>
   );
+  const cls = `block w-full cursor-pointer rounded-lg border border-solid bg-white p-4 text-left no-underline transition [font-family:inherit] ${
+    active ? "border-emerald-600 ring-2 ring-emerald-600/15" : `border-neutral-200 ${t.ring}`
+  }`;
+  if (href) return <Link href={href} className={cls}>{body}</Link>;
+  return <button type="button" onClick={onClick} aria-pressed={active} className={cls}>{body}</button>;
 }
 
 function DisbursementsView() {
@@ -408,7 +451,7 @@ function DisbursementsView() {
     setPage(1);
   }, [urlSource]);
   const [total, setTotal] = useState(0);
-  const [stats, setStats] = useState({ stuck: 0, failed: 0, autoWaiting: 0, adminToApprove: 0 });
+  const [stats, setStats] = useState<QueueStats>(EMPTY_STATS);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
@@ -469,11 +512,15 @@ function DisbursementsView() {
         });
         setItems(response.data?.disbursements || []);
         setTotal(response.data?.total ?? 0);
+        const s = response.data?.stats ?? {};
         setStats({
-          stuck: response.data?.stats?.stuck ?? 0,
-          failed: response.data?.stats?.failed ?? 0,
-          autoWaiting: response.data?.stats?.autoWaiting ?? 0,
-          adminToApprove: response.data?.stats?.adminToApprove ?? 0,
+          stuck: s.stuck ?? 0,
+          failed: s.failed ?? 0,
+          autoWaiting: s.autoWaiting ?? 0,
+          adminToApprove: s.adminToApprove ?? 0,
+          pipeline: s.pipeline ?? {},
+          paidToday: s.paidToday ?? { count: 0, amount: 0 },
+          batchesAwaitingRelease: s.batchesAwaitingRelease ?? 0,
         });
       } catch (cause: any) {
         // A background poll that blips should not nuke the screen with an error.
@@ -540,16 +587,28 @@ function DisbursementsView() {
   const rangeStart = total === 0 ? 0 : (page - 1) * pageSize + 1;
   const rangeEnd = Math.min(page * pageSize, total);
 
-  const summary = useMemo(() => {
-    const currencies = [...new Set(visible.map((item) => item.currency))];
-    const pageValue = visible.reduce((sum, item) => sum + Number(item.amount || 0), 0);
-    return {
-      count: total,
-      value: currencies.length === 1 ? money(pageValue, currencies[0]) : visible.length ? "Mixed currencies" : "TSh 0",
-      staleCount: stats.stuck,
-      failedCount: stats.failed,
-    };
-  }, [visible, total, stats]);
+  const stage = (value: string): StageTotals => stats.pipeline[value] ?? { count: 0, amount: 0 };
+  const problemCount = stats.failed + stats.stuck + stage("SECURITY_REVIEW").count;
+
+  // Everything that is waiting on a person, as one line of clickable chips.
+  const attention: Array<{ label: string; tone: "amber" | "red"; href?: string; onClick?: () => void }> = [];
+  if (stats.adminToApprove) attention.push({ label: `${stats.adminToApprove} to approve`, tone: "amber", onClick: () => setFilterStatus("REQUESTED") });
+  if (stats.batchesAwaitingRelease) attention.push({ label: plural(stats.batchesAwaitingRelease, "batch to release", "batches to release"), tone: "amber", href: "/admin/disbursements/batches" });
+  if (stats.failed) attention.push({ label: `${stats.failed} failed`, tone: "red", onClick: () => setFilterStatus("FAILED") });
+  if (stats.stuck) attention.push({ label: `${stats.stuck} stuck over ${STALE_MINUTES} min`, tone: "red", onClick: () => setFilterStatus("PROCESSING") });
+  if (stage("SECURITY_REVIEW").count) attention.push({ label: `${stage("SECURITY_REVIEW").count} in security review`, tone: "red", href: "/admin/disbursements/security-review" });
+
+  const clearFilters = () => {
+    const params = new URLSearchParams(Array.from(searchParams.entries()));
+    params.delete("status");
+    params.delete("source");
+    const qs = params.toString();
+    router.push(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+    setSourceType("");
+    setLane("");
+    setQuery("");
+    setPage(1);
+  };
 
   const loadDetail = useCallback(async (id: number) => {
     setDetailLoading(true);
@@ -686,31 +745,43 @@ function DisbursementsView() {
   };
 
   return (
-    <div id="admin-disbursements" className="mx-auto w-full max-w-7xl space-y-4 px-4 py-5 sm:space-y-5 sm:py-6 2xl:max-w-[1720px]">
+    <div id="admin-disbursements" className="w-full space-y-4">
       <style>{`#admin-disbursements, #admin-disbursements * { box-sizing: border-box; }`}</style>
 
-      <section className="relative overflow-hidden rounded-2xl border border-emerald-100 bg-[linear-gradient(135deg,#ffffff_0%,#f4fbf8_58%,#ebf8f5_100%)] p-5 shadow-[0_18px_45px_-34px_rgba(2,102,94,0.45)] sm:p-6">
-        <div className="pointer-events-none absolute -right-10 -top-16 h-48 w-48 rounded-full border border-emerald-700/[0.06]" aria-hidden="true" />
-        <div className="pointer-events-none absolute right-8 top-2 text-6xl font-black tracking-tighter text-emerald-950/[0.025] sm:text-7xl" aria-hidden="true">
-          PAYOUTS
-        </div>
-        <div className="relative flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+      <section className="rounded-lg border border-solid border-neutral-200 bg-white px-5 py-4 shadow-sm sm:px-6">
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
           <div className="flex min-w-0 items-center gap-3.5">
-            <span className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl border border-emerald-100 bg-white text-emerald-700 shadow-sm">
+            <span className="grid h-11 w-11 shrink-0 place-items-center rounded-md bg-emerald-700 text-white">
               <Send className="h-5 w-5" />
             </span>
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
-                <p className="m-0 text-[10px] font-bold uppercase tracking-[0.16em] text-emerald-700">AzamPay disbursement</p>
-                <span className="rounded-full border border-amber-100 bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-700 shadow-sm">
-                  Finance OTP protected
+                <p className="m-0 text-[10px] font-bold uppercase tracking-[0.16em] text-emerald-700">AzamPay payouts</p>
+                <span className="inline-flex items-center gap-1 rounded-full border border-solid border-neutral-200 bg-neutral-50 px-2 py-0.5 text-[10px] font-bold text-neutral-600">
+                  <ShieldCheck className="h-3 w-3" /> Finance OTP protected
                 </span>
               </div>
-              <h1 className="m-0 mt-1 text-xl font-bold tracking-tight text-neutral-950 sm:text-2xl">Disbursements</h1>
-              <p className="mb-0 mt-1 max-w-3xl text-xs leading-5 text-neutral-500 sm:text-sm">
-                One queue across owner, tour, driver and sales-partner payouts. Approve here, then batch, authorize and reconcile in the Batches tab
-                from the workspace sidebar.
-              </p>
+              <h1 className="m-0 mt-0.5 text-xl font-bold tracking-tight text-neutral-950 sm:text-2xl">Disbursements</h1>
+              {/* The page's one-line answer to "is anything waiting on me?" */}
+              {attention.length === 0 ? (
+                <p className="mb-0 mt-1 inline-flex items-center gap-1.5 text-[13px] font-semibold text-emerald-700">
+                  <CheckCircle2 className="h-4 w-4" /> All clear. Nothing is waiting on you.
+                </p>
+              ) : (
+                <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                  <span className="text-[13px] font-semibold text-neutral-700">Waiting on you:</span>
+                  {attention.map((item) => {
+                    const cls = `inline-flex cursor-pointer items-center gap-1 rounded-full border border-solid px-2.5 py-0.5 text-xs font-bold no-underline [font-family:inherit] transition ${
+                      item.tone === "red" ? "border-red-200 bg-red-50 text-red-700 hover:bg-red-100" : "border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100"
+                    }`;
+                    return item.href ? (
+                      <Link key={item.label} href={item.href} className={cls}>{item.label}</Link>
+                    ) : (
+                      <button key={item.label} type="button" onClick={item.onClick} className={cls}>{item.label}</button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           </div>
           <div className="flex max-w-full flex-nowrap items-center gap-2 overflow-x-auto pb-1">
@@ -792,62 +863,106 @@ function DisbursementsView() {
         </div>
       )}
 
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Summary
-          icon={Send}
-          label="Total disbursements"
-          value={String(summary.count)}
-          detail={status || sourceType ? "Filtered, all pages. Click to clear" : "All disbursements, all pages"}
-          tone="slate"
-          active={!status && !sourceType}
+      {/* What needs a person, in the order it is usually done. */}
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <TaskCard
+          icon={UserCheck}
+          tone="amber"
+          label="To approve"
+          count={stats.adminToApprove}
+          amount={shortMoney(stage("REQUESTED").amount)}
+          says={`${plural(stats.adminToApprove, "payout request is", "payout requests are")} waiting for an admin to check and approve.`}
+          idle="No payout requests are waiting for approval."
+          action="Review requests"
+          active={status === "REQUESTED"}
+          onClick={() => setFilterStatus(status === "REQUESTED" ? "" : "REQUESTED")}
+        />
+        <TaskCard
+          icon={Layers}
+          tone="sky"
+          label="To release"
+          count={stats.batchesAwaitingRelease}
+          amount={shortMoney(stage("BATCHED").amount)}
+          says={`${plural(stats.batchesAwaitingRelease, "batch is", "batches are")} formed and waiting for release with a one-time code.`}
+          idle="No batches are waiting for release."
+          action="Open batches"
+          href="/admin/disbursements/batches"
+        />
+        <TaskCard
+          icon={AlertTriangle}
+          tone="red"
+          label="Needs a fix"
+          count={problemCount}
+          says={[
+            stats.failed ? plural(stats.failed, "failed", "failed") : "",
+            stats.stuck ? `${stats.stuck} stuck over ${STALE_MINUTES} min` : "",
+            stage("SECURITY_REVIEW").count ? `${stage("SECURITY_REVIEW").count} in security review` : "",
+          ].filter(Boolean).join(" · ") + ". Open each to retry or check status."}
+          idle="Nothing failed or stuck. Money is moving normally."
+          action={stats.failed ? "Show failed" : stats.stuck ? "Show processing" : "Open security review"}
+          active={problemCount > 0 && (status === "FAILED" || status === "PROCESSING")}
           onClick={() => {
-            setFilterStatus("");
-            setSourceType("");
+            if (stats.failed) setFilterStatus("FAILED");
+            else if (stats.stuck) setFilterStatus("PROCESSING");
+            else router.push("/admin/disbursements/security-review");
           }}
         />
-        <Summary icon={Wallet} label="This page's value" value={summary.value} detail={`Sum of the ${visible.length} rows shown`} tone="emerald" />
-        <Summary icon={Clock3} label="Stuck > 30 min" value={String(summary.staleCount)} detail="All pages, past the reconciliation threshold" tone={summary.staleCount > 0 ? "amber" : "slate"} />
-        <Summary
-          icon={XCircle}
-          label="Failed"
-          value={String(summary.failedCount)}
-          detail={summary.failedCount > 0 ? "All pages. Click to review" : "All pages, needs manual review"}
-          tone={summary.failedCount > 0 ? "red" : "slate"}
-          active={status === "FAILED"}
-          onClick={() => setFilterStatus("FAILED")}
+        <TaskCard
+          icon={BadgeCheck}
+          tone="emerald"
+          label="Paid today"
+          count={stats.paidToday.count}
+          amount={shortMoney(stats.paidToday.amount)}
+          says={`${money(stats.paidToday.amount, "TZS")} reached payees since midnight EAT.`}
+          idle="No payouts have landed yet today."
+          action="Show paid"
+          active={status === "PAID"}
+          onClick={() => setFilterStatus(status === "PAID" ? "" : "PAID")}
         />
       </div>
 
-      {/* Where payouts stand: the status filter, in the order money moves */}
-      <section className="overflow-hidden rounded-2xl border border-solid border-neutral-200 bg-white">
+      {/* Where every payout stands, in the order money moves. Each step is a filter. */}
+      <section className="overflow-hidden rounded-lg border border-solid border-neutral-200 bg-white">
         <div className="flex flex-wrap items-center justify-between gap-2 px-4 pt-3.5">
-          <p className="m-0 text-[10.5px] font-bold uppercase tracking-[0.14em] text-neutral-400">Payout pipeline</p>
+          <div>
+            <p className="m-0 text-[15px] font-bold text-neutral-950">Where payouts stand</p>
+            <p className="m-0 mt-0.5 text-xs text-neutral-500">Money moves left to right. Select a step to list only those payouts.</p>
+          </div>
           {status && (
-            <button type="button" onClick={() => setFilterStatus("")} className="border-0 bg-transparent p-0 text-[11px] font-bold text-emerald-700 hover:underline">
-              Show all statuses
+            <button type="button" onClick={() => setFilterStatus("")} className="cursor-pointer border-0 bg-transparent p-0 text-xs font-bold text-emerald-700 [font-family:inherit] hover:underline">
+              Show every status
             </button>
           )}
         </div>
-        <div className="overflow-x-auto px-3 pb-3 pt-2.5">
+        <div className="overflow-x-auto px-3 pb-3 pt-3">
           <ol className="m-0 flex min-w-max list-none items-stretch gap-1.5 p-0">
             {PIPELINE.map((step, index) => {
               const active = status === step.value;
+              const totals = stage(step.value);
+              const empty = totals.count === 0;
               return (
                 <li key={step.value} className="flex items-center gap-1.5">
                   {index > 0 && step.kind === "path" && PIPELINE[index - 1].kind === "path" && <ChevronRight className="h-3.5 w-3.5 shrink-0 text-neutral-300" aria-hidden />}
-                  {index > 0 && step.kind !== "path" && PIPELINE[index - 1].kind === "path" && <span className="mx-1 h-8 w-px shrink-0 bg-neutral-200" aria-hidden />}
+                  {index > 0 && step.kind !== "path" && PIPELINE[index - 1].kind === "path" && <span className="mx-1.5 h-12 w-px shrink-0 bg-neutral-200" aria-hidden />}
                   <button
                     type="button"
                     onClick={() => setFilterStatus(active ? "" : step.value)}
                     aria-pressed={active}
                     title={step.hint}
-                    className={`flex min-w-[118px] flex-col items-start rounded-lg border border-solid px-3 py-2 text-left transition ${active ? step.on : "border-neutral-200 bg-white hover:border-neutral-300 hover:bg-neutral-50"}`}
+                    className={`flex min-w-[124px] cursor-pointer flex-col items-start rounded-lg border border-solid px-3 py-2 text-left [font-family:inherit] transition ${
+                      active ? step.on : empty ? "border-neutral-200 bg-neutral-50/60 hover:border-neutral-300" : "border-neutral-300 bg-white hover:border-neutral-400 hover:bg-neutral-50"
+                    }`}
                   >
-                    <span className="flex items-center gap-1.5">
-                      <span className={`h-2 w-2 rounded-full ${step.dot}`} aria-hidden />
-                      <span className={`text-xs font-bold ${active ? "text-white" : "text-neutral-800"}`}>{step.label}</span>
+                    <span className="flex w-full items-center justify-between gap-2">
+                      <span className="flex items-center gap-1.5">
+                        <span className={`h-2 w-2 rounded-full ${empty && !active ? "bg-neutral-300" : step.dot}`} aria-hidden />
+                        <span className={`text-xs font-bold ${active ? "text-white" : empty ? "text-neutral-500" : "text-neutral-800"}`}>{step.label}</span>
+                      </span>
+                      <span className={`text-base font-bold tabular-nums ${active ? "text-white" : empty ? "text-neutral-300" : "text-neutral-950"}`}>{totals.count}</span>
                     </span>
-                    <span className={`mt-0.5 text-[10.5px] ${active ? "text-white/75" : "text-neutral-400"}`}>{step.hint}</span>
+                    <span className={`mt-0.5 text-[11px] ${active ? "text-white/80" : "text-neutral-500"}`}>
+                      {empty ? step.hint : shortMoney(totals.amount)}
+                    </span>
                   </button>
                 </li>
               );
@@ -1036,20 +1151,20 @@ function DisbursementsView() {
         </section>
       )}
 
-      <section className="rounded-2xl border border-neutral-200 bg-white p-3 shadow-[0_12px_35px_-32px_rgba(15,23,42,0.4)]">
-        <div className="grid gap-3 lg:grid-cols-[1fr_220px]">
+      <section className="rounded-lg border border-solid border-neutral-200 bg-white p-3">
+        <div className="grid gap-3 lg:grid-cols-[1fr_240px]">
           <label className="relative">
             <Search className="absolute left-3 top-3 h-4 w-4 text-neutral-400" />
             <input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               className={`${fieldClass} pl-9`}
-              placeholder="Reference, pgReferenceId, or account"
+              placeholder="Search by payee name, account number, payout or AzamPay reference"
               aria-label="Search disbursements"
             />
           </label>
-          <select value={sourceType} onChange={(e) => setFilterSourceType(e.target.value)} className={fieldClass}>
-            <option value="">ALL SOURCES</option>
+          <select value={sourceType} onChange={(e) => setFilterSourceType(e.target.value)} className={fieldClass} aria-label="Filter by what the payout is for">
+            <option value="">Every payout type</option>
             {SOURCE_TYPES.filter(Boolean).map((s) => (
               <option key={s} value={s}>
                 {sourceLabel(s)}
@@ -1058,11 +1173,13 @@ function DisbursementsView() {
           </select>
         </div>
         <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
-          <div className="inline-flex rounded-xl border border-solid border-neutral-200 bg-neutral-50 p-1" role="group" aria-label="Filter by lane">
+          <div className="flex flex-wrap items-center gap-2">
+          <span className="text-xs font-bold text-neutral-500">Approved by</span>
+          <div className="inline-flex rounded-lg border border-solid border-neutral-200 bg-neutral-50 p-1" role="group" aria-label="Filter by who approves the payout">
             {([
-              { value: "" as LaneFilter, label: "All lanes", icon: null, count: null as number | null },
-              { value: "AUTO" as LaneFilter, label: "Automatic", icon: Zap, count: stats.autoWaiting },
-              { value: "ADMIN" as LaneFilter, label: "Admin", icon: UserCheck, count: stats.adminToApprove },
+              { value: "" as LaneFilter, label: "Anyone", icon: null, count: null as number | null },
+              { value: "AUTO" as LaneFilter, label: "System", icon: Zap, count: stats.autoWaiting },
+              { value: "ADMIN" as LaneFilter, label: "An admin", icon: UserCheck, count: stats.adminToApprove },
             ]).map((option) => {
               const active = lane === option.value;
               const Icon = option.icon;
@@ -1085,11 +1202,26 @@ function DisbursementsView() {
               );
             })}
           </div>
-          <p className="m-0 text-[11px] text-neutral-400">
-            {stats.autoWaiting > 0 ? `${stats.autoWaiting} automatic waiting for the next automatic batch · ` : ""}
-            {stats.adminToApprove > 0 ? `${stats.adminToApprove} waiting for an admin to approve · ` : ""}
-            Status filters are in the sidebar.
-          </p>
+          </div>
+          {/* Say exactly what the list below is showing, and offer the way back. */}
+          <div className="flex flex-wrap items-center gap-2 text-xs text-neutral-600">
+            <span>
+              Showing <b className="text-neutral-900">{plural(total, "payout", "payouts")}</b>
+              {status ? <> · <b className="text-neutral-900">{PIPELINE.find((step) => step.value === status)?.label || readableStatus(status)}</b></> : null}
+              {sourceType ? <> · <b className="text-neutral-900">{sourceLabel(sourceType)}</b></> : null}
+              {lane ? <> · approved by <b className="text-neutral-900">{lane === "AUTO" ? "the system" : "an admin"}</b></> : null}
+              {debouncedQuery ? <> · matching &ldquo;<b className="text-neutral-900">{debouncedQuery}</b>&rdquo;</> : null}
+            </span>
+            {(status || sourceType || lane || query) && (
+              <button
+                type="button"
+                onClick={clearFilters}
+                className="cursor-pointer rounded-md border border-solid border-neutral-300 bg-white px-2 py-0.5 text-xs font-bold text-neutral-700 [font-family:inherit] hover:bg-neutral-50"
+              >
+                Clear filters
+              </button>
+            )}
+          </div>
         </div>
       </section>
 
@@ -1212,7 +1344,19 @@ function DisbursementsView() {
                                 Check status
                               </button>
                             )}
-                            {item.status === "FAILED" && (
+                            {/* A failed owner withdrawal gives its balance back to the owner, who
+                                confirms a new withdrawal with their own code. Re-requesting the old
+                                one is refused by the server, so do not offer it. */}
+                            {item.status === "FAILED" && item.sourceType === "OWNER_WITHDRAWAL" && (
+                              <span
+                                className="inline-flex max-w-[170px] items-center gap-1 text-[11px] font-semibold leading-4 text-neutral-500"
+                                title="Nothing was sent. The amount went back to the owner's ready balance, and the owner withdraws again from their account."
+                              >
+                                <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                                Balance returned. Owner withdraws again.
+                              </span>
+                            )}
+                            {item.status === "FAILED" && item.sourceType !== "OWNER_WITHDRAWAL" && (
                               <button
                                 type="button"
                                 disabled={!!busy}

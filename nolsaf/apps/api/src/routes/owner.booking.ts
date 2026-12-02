@@ -542,6 +542,82 @@ const getSidebarBookingCounts: RequestHandler = async (req, res) => {
 };
 router.get("/sidebar-counts", getSidebarBookingCounts);
 
+/** Fields the workspace header reads for each guest. Checked against the Prisma model in a test. */
+export const OWNER_TODAY_BOOKING_SELECT = {
+  id: true, guestName: true, checkIn: true, checkOut: true, roomCode: true,
+  property: { select: { title: true } },
+  user: { select: { name: true } },
+} as const;
+
+/** Start and end of "today" in Tanzania time (UTC+3, no DST). */
+export function eatDayBounds(now = new Date()) {
+  const eatNow = new Date(now.getTime() + 3 * 60 * 60 * 1000);
+  const start = new Date(Date.UTC(eatNow.getUTCFullYear(), eatNow.getUTCMonth(), eatNow.getUTCDate()) - 3 * 60 * 60 * 1000);
+  return { start, end: new Date(start.getTime() + 24 * 60 * 60 * 1000) };
+}
+
+/**
+ * GET /owner/bookings/today - the owner's day in Tanzania time: who arrives
+ * (paid, not checked in yet) and who checks out today, how many are staying,
+ * and on a quiet day the next guest and the week ahead. Feeds the workspace
+ * header. Only this owner's own properties.
+ */
+const getOwnerToday: RequestHandler = async (req, res) => {
+  const r = req as AuthedRequest;
+  try {
+    const ownerId = r.user?.id;
+    if (!ownerId) return res.status(401).json({ error: "Unauthorized" });
+
+    const { start, end } = eatDayBounds();
+    const weekEnd = new Date(end.getTime() + 7 * 24 * 60 * 60 * 1000);
+    const select = OWNER_TODAY_BOOKING_SELECT;
+    const mine = { property: { ownerId } };
+
+    const [arrivingCount, departingCount, stayingCount, weekArrivals, arrivals, departures, next] = await Promise.all([
+      prisma.booking.count({ where: { ...mine, status: "CONFIRMED", checkIn: { gte: start, lt: end } } }),
+      prisma.booking.count({ where: { ...mine, status: "CHECKED_IN", checkOut: { lt: end } } }),
+      prisma.booking.count({ where: { ...mine, status: "CHECKED_IN" } }),
+      prisma.booking.count({ where: { ...mine, status: "CONFIRMED", checkIn: { gte: end, lt: weekEnd } } }),
+      prisma.booking.findMany({
+        where: { ...mine, status: "CONFIRMED", checkIn: { gte: start, lt: end } },
+        select, orderBy: { checkIn: "asc" }, take: 6,
+      }),
+      prisma.booking.findMany({
+        where: { ...mine, status: "CHECKED_IN", checkOut: { lt: end } },
+        select, orderBy: { checkOut: "asc" }, take: 6,
+      }),
+      // The next paid guest after today, so a quiet day still says what is coming.
+      prisma.booking.findFirst({
+        where: { ...mine, status: "CONFIRMED", checkIn: { gte: end } },
+        select, orderBy: { checkIn: "asc" },
+      }),
+    ]);
+
+    const row = (b: NonNullable<typeof next>, when: Date) => ({
+      bookingReference: customerBookingReference(b.id),
+      guestName: b.guestName ?? b.user?.name ?? null,
+      propertyTitle: b.property?.title ?? null,
+      room: b.roomCode ?? null,
+      at: when,
+    });
+
+    return res.json({
+      arrivingCount,
+      departingCount,
+      stayingCount,
+      weekArrivals,
+      arrivals: arrivals.map((b) => row(b, b.checkIn)),
+      // A check-out already past is overdue, not just "today".
+      departures: departures.map((b) => ({ ...row(b, b.checkOut), overdue: b.checkOut.getTime() < Date.now() })),
+      nextArrival: next ? row(next, next.checkIn) : null,
+    });
+  } catch (err: any) {
+    console.error("GET /owner/bookings/today error:", err);
+    return res.status(500).json({ error: "Failed to load today's bookings" });
+  }
+};
+router.get("/today", getOwnerToday);
+
 /** GET /owner/bookings/checked-in - Get checked-in bookings for the owner */
 const getCheckedInBookings: RequestHandler = async (req, res) => {
   const r = req as AuthedRequest;

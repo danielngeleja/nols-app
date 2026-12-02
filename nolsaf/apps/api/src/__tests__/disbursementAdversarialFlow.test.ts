@@ -17,6 +17,8 @@ vi.mock("@nolsaf/prisma", () => ({
   prisma: {
     disbursement: {
       findUnique: mocks.findDisbursement,
+      // No earlier failed payouts to this payee: the pre-send guard passes.
+      findMany: vi.fn().mockResolvedValue([]),
       update: mocks.updateDisbursement,
       updateMany: mocks.updateManyDisbursement,
     },
