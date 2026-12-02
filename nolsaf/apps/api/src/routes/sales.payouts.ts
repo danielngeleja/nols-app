@@ -33,8 +33,10 @@ router.use(
   requireAuth as RequestHandler,
   requireWorkspaceAccess("SALES"),
   requireActivePartnerContract,
-  blockImpersonated as RequestHandler,
 );
+// Scoped to payouts. Path-less, it refused every later /api/sales request
+// (Agency Desk, event requests) for an admin viewing as the partner.
+router.use("/payouts", blockImpersonated as RequestHandler);
 
 const idSchema = z.object({ id: z.coerce.number().int().positive() });
 const listSchema = z.object({

@@ -2,7 +2,7 @@
 import type { ReactNode } from "react";
 import { useMemo, useRef, useState, useEffect, useCallback } from "react";
 import { twMerge } from "tailwind-merge";
-import { Check, Home, Building, Building2, TreePine, Hotel, HelpCircle, Car, Shield, Bus, Bed, BedDouble, BedSingle, CheckCircle2, AlertCircle, MapPin,
+import { Check, Home, Building, Building2, TreePine, Hotel, HelpCircle, Car, Shield, Bus, Bed, BedDouble, BedSingle, CheckCircle2, AlertCircle, MapPin, PartyPopper,
   Navigation, Crosshair, Users, X, ArrowRight, ImageIcon, Loader2, Hospital, Pill, Plane, Fuel, Route, Building as BuildingIcon, Lock, ExternalLink, Edit2, Clock, Bell } from "lucide-react";
 import axios from "axios";import apiClient from "@/lib/apiClient";
 import { ownerPropertyPath, resolveOwnerPropertyRef } from "@/lib/ownerPropertyRefs";
@@ -21,6 +21,13 @@ import { EMPTY_LONG_STAY_TERMS, LongStayTermsCard, RentalModeSwitch, longStayTer
 import { cleanFloorUses, parseFloorUses, type FloorUses } from "./floorUses";
 import { ServicesStep } from "./ServicesStep";
 import { ReviewStep } from "./ReviewStep";
+import EventHireListingStep, { type EventListingHandle } from "@/components/events/EventHireListingStep";
+import type { EventTerms } from "@/components/events/eventHireTypes";
+import { AddPropertySection } from "./AddPropertySection";
+import { StepFooter } from "./StepFooter";
+import { listingStepOrder } from "./listingFlow";
+import { ListingSetupStep, NightlyOffering } from "./ListingSetupStep";
+import { restoreListingStep } from "./listingFlow";
 import { BasicsStep } from "./BasicsStep";
 import { ResumeDraftScreen } from "./ResumeDraftScreen";
 import "@/styles/add-property.css";
@@ -99,6 +106,21 @@ type ReachMode = typeof REACH_MODES[number];
 /* Utility functions - moved up for use in components */
 function numOrEmpty(v: string|number){ if (v === "" || v == null) return ""; const n = Number(v); return Number.isFinite(n) ? n : ""; }
 function numOrNull(v: any){ return v==="" || v==null ? null : Number(v); }
+
+/**
+ * Split a saved check-in/out window back into its two dropdowns. Saving joins
+ * them as "14:00 – 22:00", "From 14:00" or "Until 11:00" (see fmtWindow), so
+ * reading must split them again; putting the whole string in "from" lost the
+ * "until" time and re-wrapped it on every save ("From 14:00 – 22:00"). Taking
+ * the times out by pattern also repairs windows already saved that way.
+ */
+export function parseRuleWindow(raw: unknown): { from: string; to: string } {
+  const text = String(raw ?? "").trim();
+  const times = (text.match(/\b\d{1,2}:\d{2}\b/g) || []).map((t) => t.padStart(5, "0"));
+  if (times.length >= 2) return { from: times[0], to: times[1] };
+  if (times.length === 1) return /^\s*until\b/i.test(text) ? { from: "", to: times[0] } : { from: times[0], to: "" };
+  return { from: "", to: "" };
+}
 function splitComma(s:string){ return s.split(",").map(x=>x.trim()).filter(Boolean); }
 function inferBasePrice(rooms: any[]){ 
   const prices = rooms.map(r => {
@@ -257,6 +279,8 @@ export type ListingWizardAdapter = {
   longStayApiBase?: string;
   /** Assisted mode: where a partner asks NoLSAF to switch long stay on. */
   longStayRequestHref?: string;
+  /** Scoped event endpoints for the assisted listing's optional child section. */
+  eventHireApiBase?: string;
 };
 
 export const OWNER_LISTING_ADAPTER: ListingWizardAdapter = {
@@ -285,6 +309,11 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
   useEffect(()=>{ authify(); },[]);
 
   const [propertyId, setPropertyId] = useState<number|null>(null);
+  const [eventHireIncluded, setEventHireIncluded] = useState(false);
+  const [eventDraftTerms, setEventDraftTerms] = useState<EventTerms>();
+  const [eventSummary, setEventSummary] = useState("Event hire can be completed later.");
+  const [eventSubmissionNote, setEventSubmissionNote] = useState("");
+  const eventListingRef = useRef<EventListingHandle>(null);
   const [systemCommission, setSystemCommission] = useState<number | null>(null);
   const [savedCommissionOverride, setSavedCommissionOverride] = useState<number | null>(null);
 
@@ -400,11 +429,16 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
                         smokingNotAllowed: null,
                         other: "",
                       };
+                      // The server stores each window as one string ("14:00 – 22:00");
+                      // split it back into the From and Until dropdowns.
+                      const savedIn = (hrObj as any).checkIn ? parseRuleWindow((hrObj as any).checkIn) : null;
+                      const savedOut = (hrObj as any).checkOut ? parseRuleWindow((hrObj as any).checkOut) : null;
                       return {
                         ...prevObj,
-                      // If backend stores a single string like "14:00 – 22:00", keep it in the "from" field.
-                        checkInFrom: String((hrObj as any).checkIn || prevObj.checkInFrom || ""),
-                        checkOutFrom: String((hrObj as any).checkOut || prevObj.checkOutFrom || ""),
+                        checkInFrom: savedIn ? savedIn.from : String(prevObj.checkInFrom || ""),
+                        checkInTo: savedIn ? savedIn.to : String((prevObj as any).checkInTo || ""),
+                        checkOutFrom: savedOut ? savedOut.from : String(prevObj.checkOutFrom || ""),
+                        checkOutTo: savedOut ? savedOut.to : String((prevObj as any).checkOutTo || ""),
                       petsAllowed:
                           typeof (hrObj as any).pets === "boolean" ? (hrObj as any).pets : prevObj.petsAllowed,
                         petsNote: String((hrObj as any).petsNote || prevObj.petsNote || ""),
@@ -543,6 +577,7 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
   // collapses — only the active step is expanded to keep focus.
   // By default show only the first step; others are hidden until navigated.
   const [showBasics, setShowBasics] = useState(true);
+  const [showSetup, setShowSetup] = useState(false);
   const [showRooms, setShowRooms] = useState(false);
   const [showServices, setShowServices] = useState(false);
   const [showPhotos, setShowPhotos] = useState(false);
@@ -785,7 +820,7 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
   const [roomFloors, setRoomFloors] = useState<number[]>([]);
   const [roomFloorDistribution, setRoomFloorDistribution] = useState<Record<number, number>>({});
   const [floorUses, setFloorUses] = useState<FloorUses>({});
-  const [smoking, setSmoking] = useState<"yes"|"no">("yes");
+  const [smoking, setSmoking] = useState<"yes"|"no">("no");
   const [bathPrivate, setBathPrivate] = useState<"yes"|"no">("yes");
   const [bathItems, setBathItems] = useState<string[]>([]);
   const [towelColor, setTowelColor] = useState("");
@@ -819,6 +854,8 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
     return () => { active = false; };
   }, [longStayApiBase]);
   const isLongStay = rentalMode === "LONG_STAY";
+  const includeEventStep = eventHireIncluded && !isLongStay;
+  const stepOrder = listingStepOrder(includeEventStep);
   const canOfferLongStay = Boolean(longStayApiBase)
     && Boolean(longStayEligibility?.granted && !longStayEligibility.paused)
     && Boolean(longStayEligibility?.propertyTypes?.includes(toServerType(type)));
@@ -952,6 +989,9 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
           acceptGroupBooking, freeCancellation, paymentModes,
           rentalMode, longStayTerms,
           currentStep,
+          flowVersion: 3,
+          savedPropertyId: propertyId,
+          eventHireIncluded, eventDraftTerms,
           visitedSteps: Array.from(visitedSteps),
           timestamp: new Date().toISOString(),
         };
@@ -977,7 +1017,7 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
     pricePerNight, unitPricingMode, unitIncludedGuests, unitExtraGuestFee,
     acceptGroupBooking, freeCancellation, paymentModes,
     houseRules,
-    rentalMode, longStayTerms,
+    rentalMode, longStayTerms, propertyId, eventHireIncluded, eventDraftTerms,
     currentStep, visitedSteps,
   ]);
   
@@ -1238,29 +1278,31 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
   };
 
   const goToNextStep = () => {
-    if (currentStep < 5) {
+    if (currentStep < 7) {
       if (currentStep === 0) {
         const ok = validateBasics();
         if (!ok) return;
       }
-      if (currentStep >= 1 && roomStepError) {
+      if (currentStep === 1 && (monthlyAsk || (isLongStay && !canOfferLongStay))) return;
+      if (currentStep >= 2 && roomStepError) {
         alert(roomStepError);
-        if (currentStep > 1) scrollToStep(1, true);
+        if (currentStep > 2) scrollToStep(2, true);
         return;
       }
-      if (currentStep === 2 && !servicesCompleted) {
+      if (currentStep === 3 && !servicesCompleted) {
         alert('Please complete the Services section before continuing.');
         return;
       }
-      if (currentStep === 3 && !totalsCompleted) {
+      if (currentStep === 4 && !totalsCompleted) {
         alert('Please complete the Totals & Description section before continuing.');
         return;
       }
-      if (currentStep === 4 && photos.length < 3) {
+      if (currentStep === 5 && photos.length < 3) {
         alert(`Please add at least 3 photos (${photos.length}/3 added).`);
         return;
       }
-      const nextStep = currentStep + 1;
+      const nextStep = stepOrder[stepOrder.indexOf(currentStep) + 1];
+      if (nextStep == null) return;
       setVisitedSteps(prev => new Set([...prev, nextStep]));
       setCurrentStep(nextStep);
       scrollToStep(nextStep, true);
@@ -1270,32 +1312,34 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
   
   const goToPreviousStep = () => {
     if (currentStep > 0) {
-      const prevStep = currentStep - 1;
+      const prevStep = stepOrder[stepOrder.indexOf(currentStep) - 1] ?? 0;
       setCurrentStep(prevStep);
       scrollToStep(prevStep);
     }
   };
 
   const scrollToStep = (i: number, skipValidation = false) => {
+    if (i === 6 && !includeEventStep && !skipValidation) i = 7;
     // Validate the current step before any forward jump
     if (!skipValidation && i > currentStep) {
+      if (currentStep === 1 && (monthlyAsk || (isLongStay && !canOfferLongStay))) return;
       if (currentStep === 0) {
         const ok = validateBasics();
         if (!ok) return;
       }
-      if (i > 1 && roomStepError) {
+      if (i > 2 && roomStepError) {
         alert(roomStepError);
         return;
       }
-      if (currentStep === 2 && !servicesCompleted) {
+      if (currentStep === 3 && !servicesCompleted) {
         alert('Please complete the Services section before continuing.');
         return;
       }
-      if (currentStep === 3 && !totalsCompleted) {
+      if (currentStep === 4 && !totalsCompleted) {
         alert('Please complete the Totals & Description section before continuing.');
         return;
       }
-      if (currentStep === 4 && photos.length < 3) {
+      if (currentStep === 5 && photos.length < 3) {
         alert(`Please add at least 3 photos (${photos.length}/3 added).`);
         return;
       }
@@ -1305,13 +1349,14 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
     setCurrentStep(i);
     // Open only the target step
     setShowBasics(i === 0);
-    setShowRooms(i === 1);
-    setShowServices(i === 2);
-    setShowTotals(i === 3);
-    setShowPhotos(i === 4);
-    setShowReview(i === 5);
+    setShowSetup(i === 1);
+    setShowRooms(i === 2);
+    setShowServices(i === 3);
+    setShowTotals(i === 4);
+    setShowPhotos(i === 5);
+    setShowReview(i === 7);
     // Announce opened step for screen readers
-    const stepNames = ['Basic details','Room & Bathroom','Services','Totals & Description','Property Photos','Review & Submit'];
+    const stepNames = ['Basic details','Listing setup','Room & Bathroom','Services','Totals & Description','Property Photos','Event hire','Review & Submit'];
     setAnnouncement(`Opened ${stepNames[i]}`);
 
     // small timeout to allow expand animation / layout before scrolling
@@ -1326,12 +1371,13 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
   // Update current step when sections change
   useEffect(() => {
     if (showBasics) setCurrentStep(0);
-    else if (showRooms) setCurrentStep(1);
-    else if (showServices) setCurrentStep(2);
-    else if (showTotals) setCurrentStep(3);
-    else if (showPhotos) setCurrentStep(4);
-    else if (showReview) setCurrentStep(5);
-  }, [showBasics, showRooms, showServices, showTotals, showPhotos, showReview]);
+    else if (showSetup) setCurrentStep(1);
+    else if (showRooms) setCurrentStep(2);
+    else if (showServices) setCurrentStep(3);
+    else if (showTotals) setCurrentStep(4);
+    else if (showPhotos) setCurrentStep(5);
+    else if (showReview) setCurrentStep(7);
+  }, [showBasics, showSetup, showRooms, showServices, showTotals, showPhotos, showReview]);
 
   type CloudinarySig = {
     timestamp: number;
@@ -1563,7 +1609,7 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
     setRoomMaxGuests("");
     setUnitBedrooms([{ name: "Bedroom 1", beds: { twin: 0, full: 0, queen: 0, king: 0 }, sleeps: 0 }]);
     setUnitPricingMode("FLAT"); setUnitIncludedGuests(""); setUnitExtraGuestFee("");
-    setRoomsCount(""); setSmoking("yes"); setBathPrivate("yes");
+    setRoomsCount(""); setSmoking("no"); setBathPrivate("yes");
     setRoomFloors([]); setRoomFloorDistribution({});
     setBathItems([]); setTowelColor(""); setOtherAmenities([]);
     setOtherAmenitiesText(""); setRoomDescription(""); setRoomImages([]);
@@ -1590,7 +1636,7 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
     setBeds({ twin: Number(r.beds?.twin) || 0, full: Number(r.beds?.full) || 0, queen: Number(r.beds?.queen) || 0, king: Number(r.beds?.king) || 0 });
     setRoomMaxGuests(Number(r.maxGuestsPerUnit) || "");
     setRoomsCount(Number(r.roomsCount) || "");
-    setSmoking(r.smoking === "no" ? "no" : "yes");
+    setSmoking(r.smoking === "yes" ? "yes" : "no");
     setBathPrivate(r.bathPrivate === "no" ? "no" : "yes");
     if (buildingType === "multi_storey") {
       const dist: Record<number, number> = {};
@@ -1898,6 +1944,13 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
     // if this is a Hotel, ensure a star rating was chosen
     (!isHotel || (typeof hotelStar === "string" && hotelStar !== ""));
 
+  async function ensureEventProperty(): Promise<number> {
+    if (propertyId) return propertyId;
+    const id = await adapter.save(null, payload());
+    if (!id) throw new Error("Could not save the property draft. Please try again.");
+    setPropertyId(id);
+    return id;
+  }
 
   function submitForReview() {
     if (!completeEnough) {
@@ -1930,6 +1983,10 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
       if (!id || !Number.isFinite(id)) {
         alert("Error: Could not determine property ID. Please try again.");
         return;
+      }
+      if (includeEventStep) {
+        const message = await eventListingRef.current?.submit();
+        setEventSubmissionNote(message ?? "Accommodation submitted. You can finish event hire from the property's event hire page.");
       }
       await adapter.submit(id);
       clearDraft();
@@ -2043,15 +2100,19 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
       if (draft.longStayTerms && typeof draft.longStayTerms === "object") setLongStayTerms({ ...EMPTY_LONG_STAY_TERMS, ...draft.longStayTerms });
     }
 
-    const step = typeof draft.currentStep === "number" ? Math.max(0, Math.min(5, draft.currentStep)) : 0;
+    if (typeof draft.eventHireIncluded === "boolean") setEventHireIncluded(draft.eventHireIncluded);
+    if (draft.eventDraftTerms && typeof draft.eventDraftTerms === "object") setEventDraftTerms(draft.eventDraftTerms);
+    if (Number.isInteger(draft.savedPropertyId) && draft.savedPropertyId > 0) setPropertyId(draft.savedPropertyId);
+    const restoreStep = (value: unknown) => restoreListingStep(value, draft.flowVersion);
+    const step = restoreStep(draft.currentStep);
     const visited = Array.isArray(draft.visitedSteps)
-      ? new Set<number>(draft.visitedSteps.map((n: any) => Number(n)).filter((n: number) => Number.isFinite(n)))
+      ? new Set<number>([0, ...(draft.flowVersion !== 2 && step > 0 ? [1] : []), ...draft.visitedSteps.map(restoreStep)])
       : new Set<number>(Array.from({ length: step + 1 }, (_, i) => i));
     setVisitedSteps(visited);
     setShowResumeDraft(false);
 
     // flip into the last step smoothly; skip validation (draft may already be partially filled)
-    setTimeout(() => scrollToStep(step, true), 50);
+    setTimeout(() => scrollToStep(step === 6 && !draft.eventHireIncluded ? 7 : step, true), 50);
   };
 
   const continueServerDraft = useCallback((id: number) => {
@@ -2092,16 +2153,18 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
   // stepper pill and the "Next" hint, so the thing they are told is coming is
   // spelled the same as the button they will click. Defined together because
   // these two drifted apart once already ("Rooms" against "Room & bathroom").
-  const stepTitles = ["Basic details", "Room & bathroom", "Services", "Totals & description", "Property photos", "Review & submit"] as const;
-  const stepShortTitles = ["Basic details", "Rooms", "Services", "Totals", "Photos", "Review"] as const;
+  const stepTitles = ["Basic details", "Listing setup", "Room & bathroom", "Services", "Totals & description", "Property photos", "Event hire", "Review & submit"] as const;
+  const stepShortTitles = ["Basic details", "Listing setup", "Rooms", "Services", "Totals", "Photos", "Event hire", "Review"] as const;
   // One line of purpose per step. The header used to repeat the step name and
   // the word "Pending" six times and say nothing about the work itself.
   const stepBlurbs = [
     "Name the place and pin exactly where guests will find it.",
+    "Choose how you offer the property and what each booking includes.",
     "Set up the rooms, beds and bathrooms guests can book.",
     "Tell guests what you offer on the property and nearby.",
     "Confirm capacity, pricing and how you describe the place.",
     "Add the photos guests will judge this listing by.",
+    "Add optional event details for this accommodation property, with a separate review.",
     "Check everything, then send it to NoLSAF for review.",
   ] as const;
 
@@ -2186,12 +2249,14 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
 
   const stepsMeta = [
     { index: 0, title: stepShortTitles[0], completed: title.trim().length >= 3 && !!regionId && !!district && typeof latitude === 'number' && typeof longitude === 'number' },
-    { index: 1, title: stepShortTitles[1], completed: !roomStepError },
-    { index: 2, title: stepShortTitles[2], completed: servicesCompleted },
-    { index: 3, title: stepShortTitles[3], completed: totalsCompleted },
-    { index: 4, title: stepShortTitles[4], completed: photos.length >= 3 },
-    { index: 5, title: stepShortTitles[5], completed: false },
-  ] as const;
+    { index: 1, title: stepShortTitles[1], completed: !monthlyAsk && (!isLongStay || canOfferLongStay) },
+    { index: 2, title: stepShortTitles[2], completed: !roomStepError },
+    { index: 3, title: stepShortTitles[3], completed: servicesCompleted },
+    { index: 4, title: stepShortTitles[4], completed: totalsCompleted },
+    { index: 5, title: stepShortTitles[5], completed: photos.length >= 3 },
+    { index: 6, title: stepShortTitles[6], completed: visitedSteps.has(6) },
+    { index: 7, title: stepShortTitles[7], completed: false },
+  ].filter((step) => stepOrder.includes(step.index));
 
   const totalDefinedRooms = definedRooms.reduce((sum, room) => sum + (Number(room?.roomsCount) || 0), 0);
   const totalBedsAcrossRooms = definedRooms.reduce((sum, room) => {
@@ -2216,7 +2281,7 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
                   {/* Where you are, and the save state */}
                   <div className="ap-head-top">
                     <span className="ap-kicker">
-                      Step {currentStep + 1} of {stepTitles.length}
+                      Step {stepOrder.indexOf(currentStep) + 1} of {stepOrder.length}
                       <span className="ap-kicker-sep" aria-hidden />
                       {adapter.mode === "assisted" ? "Listing for the owner" : "New listing"}
                     </span>
@@ -2237,8 +2302,8 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
                   {/* One stepper carries the progress: the line fills as steps are
                       done. Names show from tablet up; on a phone the title above
                       already names the step. */}
-                  <nav className="ap-rail" aria-label={`Step ${currentStep + 1} of ${stepTitles.length}`}>
-                    <ol>
+                  <nav className="ap-rail" aria-label={`Step ${stepOrder.indexOf(currentStep) + 1} of ${stepOrder.length}`}>
+                    <ol style={{ gridTemplateColumns: `repeat(${stepOrder.length}, minmax(0, 1fr))` }}>
                       {stepsMeta.map((s) => {
                         const isActive = currentStep === s.index;
                         const isPast = currentStep > s.index;
@@ -2257,7 +2322,7 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
                               title={s.title}
                             >
                               <span className="ap-node-dot">
-                                {isCompleted ? <Check className="h-3.5 w-3.5" aria-hidden /> : s.index + 1}
+                                {isCompleted ? <Check className="h-3.5 w-3.5" aria-hidden /> : stepOrder.indexOf(s.index) + 1}
                               </span>
                               <span className="ap-node-name">{s.title}</span>
                             </button>
@@ -2330,9 +2395,32 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
           REGIONS={REGIONS}
         />
 
-        {/* ROOM TYPES */}
-        <RoomsStep
+        <ListingSetupStep
+          isVisible={showSetup}
+          sectionRef={(el) => { sectionRefs.current[1] = el; }}
           monthly={isLongStay}
+          propertyType={type}
+          bookingMode={bookingMode}
+          savedCount={definedRooms.length}
+          onBookingModeChange={(mode) => {
+            setBookingMode(mode);
+            setRoomType(mode === "ENTIRE_UNIT" ? (type || "Villa") : mode === "UNITS" ? "" : "Single");
+            setRoomsCount(mode === "ROOM" ? "" : 1);
+          }}
+          onPrev={goToPreviousStep}
+          onNext={goToNextStep}
+          eventModeSlot={adapter.mode === "owner" || adapter.eventHireApiBase ? (
+            <div className="ap-setup-row ap-setup-booking">
+              <div className="ap-setup-heading"><h2>Event hire <span className="ap-setup-optional">Optional</span></h2><p>Add now or after approval.</p></div>
+              <div className="ap-setup-control">
+              <div className="ap-setup-booking-options" role="radiogroup" aria-label="Include event hire">
+                <button type="button" role="radio" aria-checked={!includeEventStep} className={`ap-setup-booking-choice${!includeEventStep ? " is-selected" : ""}`} onClick={() => setEventHireIncluded(false)}><span><strong>Not now</strong></span><span className="ap-setup-radio" aria-hidden>{!includeEventStep ? <Check /> : null}</span></button>
+                <button type="button" role="radio" aria-checked={includeEventStep} disabled={isLongStay} className={`ap-setup-booking-choice${includeEventStep ? " is-selected" : ""}`} onClick={() => setEventHireIncluded(true)}><PartyPopper className="ap-setup-booking-icon" aria-hidden /><span><strong>Include event hire</strong></span><span className="ap-setup-radio" aria-hidden>{includeEventStep ? <Check /> : null}</span></button>
+              </div>
+              {isLongStay ? <p className="ap-setup-note">Event hire is available for nightly accommodation properties, not monthly homes.</p> : null}
+              </div>
+            </div>
+          ) : null}
           rentalModeSlot={canOfferLongStay || isLongStay ? (
             <RentalModeSwitch
               value={rentalMode}
@@ -2343,17 +2431,24 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
               lockedReason={!canOfferLongStay && isLongStay ? (longStayEligibility?.refusal || "Long stays are not available for this listing type.") : null}
             />
           ) : longStayAskHref ? (
+            <><NightlyOffering />
             <a
               href={longStayAskHref}
-              className="mb-3 flex items-center justify-between gap-3 rounded-lg border border-solid border-slate-200 bg-white px-3 py-2.5 text-sm no-underline transition hover:border-[#02665e]/40 hover:bg-[#02665e]/[0.04] hover:no-underline"
+              className="ap-setup-choice ap-setup-request"
             >
               <span className="min-w-0">
-                <span className="block font-semibold text-slate-900">Monthly tenants?</span>
-                <span className="block text-xs text-slate-500">Ask NoLSAF to switch on long stay for this owner.</span>
+                <strong>Monthly rental</strong>
+                <span className="ap-setup-description">Ask NoLSAF to switch on long stay for this owner.</span>
               </span>
-              <span className="shrink-0 text-xs font-semibold text-[#02665e]">Request</span>
+              <span className="ap-setup-choice-meta">Request access <ArrowRight aria-hidden /></span>
             </a>
+            </>
           ) : null}
+        />
+
+        {/* ROOM TYPES */}
+        <RoomsStep
+          monthly={isLongStay}
           longStaySlot={isLongStay ? (
             <div className="mt-4">
               <LongStayTermsCard value={longStayTerms} onChange={setLongStayTerms} number={definedRooms.length > 0 ? 2 : 4} bookingsOpen={Boolean(longStayEligibility?.bookingsOpen)} onPreviewLease={() => setLeasePreviewOpen(true)} />
@@ -2361,7 +2456,7 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
           ) : null}
           isVisible={showRooms}
           sectionRef={(el) => {
-            sectionRefs.current[1] = el;
+            sectionRefs.current[2] = el;
           }}
           currentStep={currentStep}
           goToPreviousStep={goToPreviousStep}
@@ -2369,7 +2464,6 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
           buildingType={buildingType}
           propertyType={type}
           bookingMode={bookingMode}
-          setBookingMode={setBookingMode}
           unitBedrooms={unitBedrooms}
           setUnitBedrooms={setUnitBedrooms}
           totalFloors={totalFloors}
@@ -2434,7 +2528,7 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
         <ServicesStep
           isVisible={showServices}
           sectionRef={(el) => {
-            sectionRefs.current[2] = el;
+            sectionRefs.current[3] = el;
           }}
           currentStep={currentStep}
           goToPreviousStep={goToPreviousStep}
@@ -2454,7 +2548,7 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
         <TotalsStep
           isVisible={showTotals}
           sectionRef={(el) => {
-            sectionRefs.current[3] = el;
+            sectionRefs.current[4] = el;
           }}
           totalBedrooms={totalBedrooms}
           totalBathrooms={totalBathrooms}
@@ -2478,6 +2572,7 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
         {/* PROPERTY PHOTOS */}
         <PhotosStep
           isVisible={showPhotos}
+          sectionRef={(el) => { sectionRefs.current[5] = el; }}
           photos={photos}
           photosSaved={photosSaved}
           photosUploading={photosUploading}
@@ -2493,11 +2588,18 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
           currentStep={currentStep}
         />
 
+        {includeEventStep ? <AddPropertySection as="section" sectionRef={(el) => { sectionRefs.current[6] = el; }} isVisible={currentStep === 6} className="add-property-step-surface">
+          <EventHireListingStep ref={eventListingRef} active={currentStep === 6} propertyId={propertyId} apiBase={adapter.eventHireApiBase} audience={adapter.mode} ensureProperty={ensureEventProperty} draftTerms={eventDraftTerms} onDraftChange={setEventDraftTerms} onSummary={setEventSummary} />
+          <StepFooter onPrev={goToPreviousStep} onNext={goToNextStep} nextLabel="Continue to review" />
+        </AddPropertySection> : null}
+
+        {showReview && includeEventStep ? <div className="ap-setup"><h2 className="m-0 text-base font-semibold">Event hire · Separate review</h2><p className="ap-setup-note">{eventSummary}</p><p className="ap-setup-note">Accommodation can be approved while event hire needs changes. Event hire cannot become available before its accommodation property is approved.</p></div> : null}
+
         {/* REVIEW */}
         <ReviewStep
           isVisible={showReview}
           sectionRef={(el) => {
-            sectionRefs.current[5] = el;
+            sectionRefs.current[7] = el;
           }}
           goToPreviousStep={goToPreviousStep}
           submitForReview={submitForReview}
@@ -2549,7 +2651,7 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
               })(),
               rules: livingRuleLines(leaseRulesPayload(houseRules)),
               onPreviewLease: () => setLeasePreviewOpen(true),
-              onEditTerms: () => scrollToStep(1, true),
+              onEditTerms: () => scrollToStep(2, true),
             } : null,
           }}
         />
@@ -2620,6 +2722,7 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
             {/* Status note */}
             <div className="mx-5 rounded-lg bg-white/5 border border-solid border-white/10 p-2.5 mb-4">
               <p className="text-[10px] text-white/60 text-center">
+                {eventSubmissionNote ? <span className="mb-3 block">{eventSubmissionNote}</span> : null}
                 {adapter.doneNote}
               </p>
             </div>
@@ -2931,7 +3034,7 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
                 ) : submitIssue.kind === "photos" ? (
                   <button
                     type="button"
-                    onClick={() => { setSubmitIssue(null); scrollToStep(4, true); }}
+                    onClick={() => { setSubmitIssue(null); scrollToStep(5, true); }}
                     className="inline-flex h-9 flex-1 items-center justify-center gap-1.5 rounded-md border-0 bg-[#02665e] text-sm font-semibold text-white transition hover:bg-[#02554e]"
                   >
                     Go to photos

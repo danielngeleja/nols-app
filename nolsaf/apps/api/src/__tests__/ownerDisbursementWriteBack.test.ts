@@ -19,7 +19,8 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@nolsaf/prisma", () => ({
   prisma: {
-    disbursement: { findUnique: mocks.findDisbursement, updateMany: mocks.claimDisbursement },
+    // findMany: no earlier failed payouts to this payee, so the pre-send guard passes.
+    disbursement: { findUnique: mocks.findDisbursement, findMany: vi.fn().mockResolvedValue([]), updateMany: mocks.claimDisbursement },
     disbursementEvent: { create: vi.fn() },
     invoice: { findUnique: mocks.findInvoice, updateMany: mocks.updateInvoiceMany },
     booking: { findUnique: mocks.findBooking },

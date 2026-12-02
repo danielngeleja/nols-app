@@ -17,7 +17,7 @@ const h = vi.hoisted(() => {
     propertySalesAttribution: { findFirst: fn() },
     longStayInspection: { findUnique: fn(), findFirst: fn(), findMany: fn(), create: fn(), updateMany: fn(), count: fn() },
     longStayEnquiry: { findMany: fn(), count: fn() },
-    notification: { create: fn(), findMany: fn(), count: fn() },
+    notification: { create: fn(), findMany: fn(), count: fn(), updateMany: fn() },
     $transaction: vi.fn(async (operation: (tx: any) => unknown) => operation(db)),
   };
   return { db, session: { user: { id: 1, role: "ADMIN" } as any } };
@@ -44,6 +44,7 @@ import salesWorkspaceRouter from "../routes/sales.workspace.js";
 import { audit } from "../lib/audit.js";
 import { CHECKLIST } from "../lib/longStay/inspection.js";
 import { leadRef } from "../lib/salesReference.js";
+import { salesEventNotificationScope, salesNotificationScope } from "../services/notifications.js";
 
 const app = express();
 app.use(express.json());
@@ -237,9 +238,30 @@ describe("home inspection invitations", () => {
     h.session.user = { id: 50, role: "CUSTOMER" };
     const inbox = await request(app).get("/api/sales/notifications");
     expect(h.db.notification.findMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: { userId: 50, type: { in: ["sales"] }, unread: true },
+      where: { userId: 50, AND: [salesNotificationScope], unread: true },
     }));
     expect(inbox.body.items[0]).toMatchObject({ title: "Home inspection invitation", meta: { actionPath: path } });
+  });
+
+  it("filters venue alerts before pagination and scopes read changes to the signed-in partner", async () => {
+    h.session.user = { id: 50, role: "CUSTOMER" };
+    h.db.notification.findMany.mockResolvedValue([]);
+    h.db.notification.count.mockResolvedValue(0);
+    h.db.notification.updateMany.mockResolvedValue({ count: 1 });
+
+    const inbox = await request(app).get("/api/sales/notifications?topic=hired-events");
+    expect(inbox.status).toBe(200);
+    expect(h.db.notification.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { userId: 50, unread: true, AND: [salesNotificationScope, salesEventNotificationScope] },
+    }));
+    expect(h.db.notification.count).toHaveBeenCalledWith({
+      where: { userId: 50, unread: true, AND: [salesNotificationScope] },
+    });
+    const marked = await request(app).post("/api/sales/notifications/12/read");
+    expect(marked.status).toBe(200);
+    expect(h.db.notification.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: 12, userId: 50, AND: [salesNotificationScope] },
+    }));
   });
 
   it("sorts inspections before taking a page and uses the date shown in each tab", async () => {

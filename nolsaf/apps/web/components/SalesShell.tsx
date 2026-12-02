@@ -11,6 +11,7 @@ import {
   Suspense,
   useCallback,
   useEffect,
+  useRef,
   useState,
   type MouseEvent,
   type ReactNode,
@@ -52,34 +53,57 @@ function monthLabel(key: string): string {
   return new Date(Date.UTC(y, m - 1, 15)).toLocaleDateString("en-GB", { month: "short", year: "numeric", timeZone: "UTC" });
 }
 import apiClient from "@/lib/apiClient";
+import { useSocket } from "@/hooks/useSocket";
 import WorkspaceSwitcher from "@/components/WorkspaceSwitcher";
 import SystemHealthPopover from "@/components/SystemHealthPopover";
 export type { SalesMe } from "@/components/sales/SalesWorkspaceContext";
 
-const NAV = [
-  { href: "/sales", label: "Overview", Icon: LayoutDashboard },
-  { href: "/sales/leads", label: "Leads", Icon: UsersRound },
-  { href: "/sales/properties", label: "Properties", Icon: Building2 },
-  { href: "/sales/inspections", label: "Inspections", Icon: ClipboardCheck },
-  { href: "/sales/leaderboard", label: "Leaderboard", Icon: Trophy },
-  { href: "/sales/team", label: "My team", Icon: Users, teamLeadOnly: true },
-  { href: "/sales/region", label: "My region", Icon: MapPinned, regionLeadOnly: true },
-  { href: "/sales/agency", label: "Agency Desk", Icon: Handshake, agencyOnly: true },
-  { href: "/sales/earnings", label: "Earnings", Icon: WalletCards },
-  { href: "/sales/payouts", label: "Payouts", Icon: Send },
-  { href: "/sales/statements", label: "Statements", Icon: FileText },
-  { href: "/sales/contract", label: "Contract", Icon: FileSignature },
-  { href: "/sales/id-card", label: "My ID card", Icon: IdCard },
-  { href: "/sales/materials", label: "Marketing materials", Icon: BookOpen },
-  { href: "/sales/notifications", label: "Notifications", Icon: Bell },
-  { href: "/sales/support", label: "Support", Icon: LifeBuoy },
+type NavGroup = "Workspace" | "Finance" | "Resources";
+type NavItem = {
+  href: string;
+  label: string;
+  Icon: typeof LayoutDashboard;
+  group: NavGroup;
+  teamLeadOnly?: boolean;
+  regionLeadOnly?: boolean;
+  agencyOnly?: boolean;
+};
+
+// Each item names its own section. Groups used to be cut by position, so
+// turning "Hired events" on pushed Statements under Resources.
+const NAV: NavItem[] = [
+  { href: "/sales", label: "Overview", Icon: LayoutDashboard, group: "Workspace" },
+  { href: "/sales/leads", label: "Leads", Icon: UsersRound, group: "Workspace" },
+  { href: "/sales/properties", label: "Properties", Icon: Building2, group: "Workspace" },
+  { href: "/sales/inspections", label: "Inspections", Icon: ClipboardCheck, group: "Workspace" },
+  { href: "/sales/leaderboard", label: "Leaderboard", Icon: Trophy, group: "Workspace" },
+  { href: "/sales/team", label: "My team", Icon: Users, group: "Workspace", teamLeadOnly: true },
+  { href: "/sales/region", label: "My region", Icon: MapPinned, group: "Workspace", regionLeadOnly: true },
+  { href: "/sales/agency", label: "Agency Desk", Icon: Handshake, group: "Workspace", agencyOnly: true },
+  ...(process.env.NEXT_PUBLIC_EVENT_HIRE_REQUESTS_ENABLED === "true"
+    ? [{ href: "/sales/event-requests", label: "Hired events", Icon: Handshake, group: "Workspace" as const, agencyOnly: true }]
+    : []),
+  { href: "/sales/earnings", label: "Earnings", Icon: WalletCards, group: "Finance" },
+  { href: "/sales/payouts", label: "Payouts", Icon: Send, group: "Finance" },
+  { href: "/sales/statements", label: "Statements", Icon: FileText, group: "Finance" },
+  { href: "/sales/contract", label: "Contract", Icon: FileSignature, group: "Resources" },
+  { href: "/sales/id-card", label: "My ID card", Icon: IdCard, group: "Resources" },
+  { href: "/sales/materials", label: "Marketing materials", Icon: BookOpen, group: "Resources" },
+  { href: "/sales/notifications", label: "Notifications", Icon: Bell, group: "Resources" },
+  { href: "/sales/support", label: "Support", Icon: LifeBuoy, group: "Resources" },
 ];
 
-const NAV_GROUPS = [
-  { label: "Workspace", items: NAV.slice(0, 8) },
-  { label: "Finance", items: NAV.slice(8, 11) },
-  { label: "Resources", items: NAV.slice(11) },
-];
+const NAV_GROUPS = (["Workspace", "Finance", "Resources"] as const).map((label) => ({
+  label,
+  items: NAV.filter((item) => item.group === label),
+}));
+
+/** How often the "which sections do I have" checks run again on their own. */
+const ACCESS_RECHECK_MS = 5 * 60_000;
+/** A page change rechecks at most this often. */
+const ACCESS_MIN_GAP_MS = 30_000;
+
+type AgencyDeskAccess = { status: "ACTIVE" | "PENDING_ACCEPTANCE" };
 
 /** Status pill colours, per doc section 9.7. */
 /** Partner-facing wording for API codes: "PROPOSAL_SENT" reads "Proposal sent". */
@@ -182,6 +206,7 @@ function SalesOperationalFooter() {
 export default function SalesShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const { me, loading, denied } = useSalesWorkspace();
+  const { socket } = useSocket(undefined, { enabled: Boolean(me), joinDriverRoom: false });
   const [navigation, setNavigation] = useState<{ href: string; label: string } | null>(null);
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -192,29 +217,56 @@ export default function SalesShell({ children }: { children: ReactNode }) {
   const [isRegionLead, setIsRegionLead] = useState(false);
   // Last month's winning team, when it is this partner's team.
   const [topTeamMonth, setTopTeamMonth] = useState<string | null>(null);
-  const [hasAgencyDesk, setHasAgencyDesk] = useState(false);
-  useEffect(() => {
-    let alive = true;
-    apiClient
-      .get("/api/sales/team/status")
-      .then(({ data }) => {
-        if (!alive) return;
-        setIsTeamLead(Boolean(data?.isTeamLead));
-        setIsRegionLead(Boolean(data?.isRegionLead));
-        setTopTeamMonth(data?.topTeam?.mine ? String(data.topTeam.month) : null);
-      })
-      .catch(() => undefined);
-    // Agency Desk appears only when the server answers; everyone else gets a 404.
-    apiClient
-      .get("/api/sales/agency/status")
-      .then(({ data }) => {
-        if (alive) setHasAgencyDesk(Boolean(data?.status));
-      })
-      .catch(() => undefined);
-    return () => {
-      alive = false;
-    };
+  const [agencyDesk, setAgencyDesk] = useState<AgencyDeskAccess | null>(null);
+  const accessCheckedAt = useRef(0);
+  const accessAlive = useRef(true);
+
+  /**
+   * Which sections this partner has. Runs on load, on page changes, when the
+   * window regains focus and every few minutes, so access an admin grants
+   * shows up without a reload. Only a real "no" hides a section: a timeout,
+   * rate limit or server error keeps the last answer instead of hiding it.
+   */
+  const refreshAccess = useCallback(async (force = false) => {
+    const now = Date.now();
+    if (!force && now - accessCheckedAt.current < ACCESS_MIN_GAP_MS) return;
+    accessCheckedAt.current = now;
+    const [team, agency] = await Promise.allSettled([
+      apiClient.get("/api/sales/team/status"),
+      apiClient.get("/api/sales/agency/status"),
+    ]);
+    if (!accessAlive.current) return;
+    if (team.status === "fulfilled") {
+      const data = team.value.data;
+      setIsTeamLead(Boolean(data?.isTeamLead));
+      setIsRegionLead(Boolean(data?.isRegionLead));
+      setTopTeamMonth(data?.topTeam?.mine ? String(data.topTeam.month) : null);
+    }
+    if (agency.status === "fulfilled") {
+      const status = String(agency.value.data?.status || "");
+      setAgencyDesk(status === "ACTIVE" || status === "PENDING_ACCEPTANCE" ? { status } : null);
+    } else if ((agency.reason as any)?.response?.status === 404) {
+      // The server's definite answer: not granted, or revoked.
+      setAgencyDesk(null);
+    }
   }, []);
+
+  useEffect(() => {
+    accessAlive.current = true;
+    void refreshAccess(true);
+    const onFocus = () => void refreshAccess();
+    window.addEventListener("focus", onFocus);
+    const timer = window.setInterval(() => void refreshAccess(true), ACCESS_RECHECK_MS);
+    return () => {
+      accessAlive.current = false;
+      window.removeEventListener("focus", onFocus);
+      window.clearInterval(timer);
+    };
+  }, [refreshAccess]);
+
+  useEffect(() => {
+    void refreshAccess();
+  }, [pathname, refreshAccess]);
 
   // Unread count for the Notifications badges: refreshed on every page change,
   // once a minute, and at once when the notifications page marks one read.
@@ -231,6 +283,23 @@ export default function SalesShell({ children }: { children: ReactNode }) {
     if (!me) return;
     void refreshUnread();
   }, [me, pathname, refreshUnread]);
+
+  useEffect(() => {
+    if (!socket) return;
+    const refresh = () => {
+      void refreshUnread();
+      window.dispatchEvent(new Event("sales-notification-arrived"));
+    };
+    const onNotification = (notice: { type?: string } | null) => {
+      if (notice?.type === "sales") refresh();
+    };
+    socket.on("connect", refresh);
+    socket.on("notification:new", onNotification);
+    return () => {
+      socket.off("connect", refresh);
+      socket.off("notification:new", onNotification);
+    };
+  }, [socket, refreshUnread]);
 
   useEffect(() => {
     if (!me) return;
@@ -370,8 +439,11 @@ export default function SalesShell({ children }: { children: ReactNode }) {
             ) : null}
             <div className="space-y-0.5">
               {group.items
-                .filter((item) => (!("teamLeadOnly" in item) || isTeamLead) && (!("regionLeadOnly" in item) || isRegionLead) && (!("agencyOnly" in item) || hasAgencyDesk))
+                .filter((item) => (!item.teamLeadOnly || isTeamLead) && (!item.regionLeadOnly || isRegionLead) && (!item.agencyOnly || agencyDesk !== null))
                 .map((item) => {
+                // A newly granted desk waits for the partner to accept its terms.
+                const deskTag = item.href === "/sales/agency" && agencyDesk?.status === "PENDING_ACCEPTANCE" ? "Accept" : null;
+                const deskHint = deskTag ? "Accept the agency terms to open it" : null;
                 const active = item.href === "/sales" ? pathname === "/sales" : pathname?.startsWith(item.href);
                 const pending = navigation
                   ? item.href === "/sales"
@@ -383,7 +455,7 @@ export default function SalesShell({ children }: { children: ReactNode }) {
                   <Link
                     key={item.href}
                     href={item.href}
-                    title={sidebarCollapsed ? (badge ? `${item.label} (${badge} unread)` : item.label) : undefined}
+                    title={deskHint ? `${item.label}: ${deskHint}` : sidebarCollapsed ? (badge ? `${item.label} (${badge} unread)` : item.label) : undefined}
                     aria-label={badge ? `${item.label}, ${badge} unread` : undefined}
                     aria-current={active ? "page" : undefined}
                     className={`group relative flex h-9 items-center rounded-md text-[13px] font-medium no-underline transition-colors hover:no-underline ${
@@ -403,6 +475,11 @@ export default function SalesShell({ children }: { children: ReactNode }) {
                       )}
                     </span>
                     {!sidebarCollapsed ? <span className="flex-1 truncate">{item.label}</span> : null}
+                    {deskTag && !sidebarCollapsed ? (
+                      <span className="shrink-0 rounded bg-amber-400 px-1.5 text-[10px] font-bold leading-[18px] text-emerald-950">
+                        {deskTag}
+                      </span>
+                    ) : null}
                     {badge ? (
                       sidebarCollapsed ? (
                         <span className="absolute right-1.5 top-1 grid min-w-[1.05rem] place-items-center rounded bg-amber-400 px-1 text-[10px] font-bold leading-[1.05rem] text-emerald-950 ring-2 ring-[#0b2420]" aria-hidden>

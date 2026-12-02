@@ -55,8 +55,9 @@ router.use(
   requireAuth as RequestHandler,
   requireWorkspaceAccess("SALES"),
   requireActivePartnerContract,
-  limitSalesPropertyRead,
 );
+// Scoped: a path-less limiter on a shared /api/sales mount throttles every later sales router too.
+router.use("/earnings", limitSalesPropertyRead);
 
 const idSchema = z.object({ commissionId: z.coerce.number().int().positive() });
 const rangeFields = {

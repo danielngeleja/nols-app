@@ -1,20 +1,26 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Loader2, LockKeyhole, ShieldCheck } from "lucide-react";
+import { Fingerprint, Loader2, LockKeyhole, ShieldCheck } from "lucide-react";
 import apiClient from "@/lib/apiClient";
+import { passkeyErrorMessage, signWithPasskey } from "@/lib/passkeyConfirm";
 import { formatEat, formatTzs } from "./shared";
 
 /**
- * Withdraw with a one-time code (Property Owner Disbursement Policy 5.1.3).
- * The code is requested only when the owner taps Withdraw, never sent on its
- * own, and is bound to this exact amount and payout account.
+ * Withdraw with a passkey or a one-time code (Property Owner Disbursement
+ * Policy 5.1.3). An owner with a passkey confirms on their own device, and no
+ * code is sent; everyone else gets a code by SMS or email. Either way the
+ * confirmation is requested only when the owner taps Withdraw and is bound to
+ * this exact amount and payout account.
  */
 
 type Challenge = {
   challengeRef: string;
-  channel: "SMS" | "EMAIL";
-  sentTo: string;
+  /** PASSKEY: confirm on this device. CODE: a code was sent. */
+  method?: "PASSKEY" | "CODE";
+  publicKey?: unknown;
+  channel: "SMS" | "EMAIL" | "PASSKEY";
+  sentTo: string | null;
   expiresAt: string;
   total: number;
   grossTotal?: number;
@@ -108,26 +114,36 @@ export default function WithdrawPanel({
     }
   };
 
+  const byPasskey = challenge?.method === "PASSKEY";
+
   const confirm = async () => {
     if (!challenge) return;
-    if (!/^\d{6}$/.test(code)) {
+    if (!byPasskey && !/^\d{6}$/.test(code)) {
       setError("Enter the 6-digit code.");
       return;
     }
     setBusy(true);
     setError(null);
     try {
+      // The device signs a challenge bound to this amount and account.
+      const proof = byPasskey ? { passkey: await signWithPasskey(challenge.publicKey) } : { code };
       const res = await apiClient.post<ConfirmResult>("/api/owner/payouts/withdraw/confirm", {
         challengeRef: challenge.challengeRef,
-        code,
+        ...proof,
       });
       setChallenge(null);
       setCode("");
       setDone(confirmationText(res.data));
       onDone();
     } catch (err: any) {
+      // Cancelling the passkey prompt is not a failed attempt; nothing reached the server.
+      const browserError = passkeyErrorMessage(err);
+      if (browserError) {
+        setError(browserError);
+        return;
+      }
       const remaining = err?.response?.data?.attemptsRemaining;
-      const base = apiError(err, "That code could not be confirmed. Try again.");
+      const base = apiError(err, byPasskey ? "Your passkey could not confirm this withdrawal. Try again." : "That code could not be confirmed. Try again.");
       setError(Number.isInteger(remaining) ? `${base} ${remaining} attempt${remaining === 1 ? "" : "s"} left before withdrawals are locked.` : base);
       setSupportLocked(err?.response?.data?.code === "OTP_LOCKED");
       if (ENDS_REQUEST.includes(err?.response?.data?.code)) {
@@ -181,7 +197,7 @@ export default function WithdrawPanel({
             className="mt-3 inline-flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-md border-0 bg-[#02665e] px-4 text-sm font-semibold text-white transition-colors hover:bg-[#014d47] disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-400"
           >
             {busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <LockKeyhole className="h-4 w-4" aria-hidden />}
-            {busy ? "Sending code..." : nothingReady ? "Nothing to withdraw yet" : destination ? `Withdraw to ${destination}` : "Withdraw"}
+            {busy ? "Preparing..." : nothingReady ? "Nothing to withdraw yet" : destination ? `Withdraw to ${destination}` : "Withdraw"}
           </button>
           <p id="withdrawal-amount-hint" className="m-0 mt-2 text-center text-[11px] text-slate-400">
             {nothingReady ? `Daily limit ${formatTzs(dailyLimit)}` : limitLine}
@@ -193,7 +209,7 @@ export default function WithdrawPanel({
         <div className="rounded-md border border-solid border-slate-200 bg-slate-50/70 p-4">
           <div className="flex items-start gap-3">
             <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-[#02665e]/10 text-[#02665e]">
-              <ShieldCheck className="h-5 w-5" aria-hidden />
+              {byPasskey ? <Fingerprint className="h-5 w-5" aria-hidden /> : <ShieldCheck className="h-5 w-5" aria-hidden />}
             </span>
             <div className="min-w-0 text-sm text-slate-700">
               <p className="m-0">
@@ -204,13 +220,20 @@ export default function WithdrawPanel({
                 )}
                 .
               </p>
-              <p id="withdrawal-code-hint" className="m-0 mt-1 text-xs text-slate-500">
-                Code sent by {challenge.channel === "SMS" ? "SMS" : "email"} to {challenge.sentTo}. It expires at {formatEat(challenge.expiresAt)}.
-                Never share it. NoLSAF staff will never ask for it.
-              </p>
+              {byPasskey ? (
+                <p id="withdrawal-code-hint" className="m-0 mt-1 text-xs text-slate-500">
+                  Confirm with your passkey: your fingerprint, face or device PIN. It approves only this amount to this account,
+                  and works until {formatEat(challenge.expiresAt)}. No code is sent.
+                </p>
+              ) : (
+                <p id="withdrawal-code-hint" className="m-0 mt-1 text-xs text-slate-500">
+                  Code sent by {challenge.channel === "SMS" ? "SMS" : "email"} to {challenge.sentTo}. It expires at {formatEat(challenge.expiresAt)}.
+                  Never share it. NoLSAF staff will never ask for it.
+                </p>
+              )}
             </div>
           </div>
-          <div className="mt-4">
+          {!byPasskey && <div className="mt-4">
             <label htmlFor="withdrawal-code" className="mb-2 block text-xs font-semibold text-slate-700">Enter the 6-digit code</label>
             <div className="relative w-full max-w-[18rem]">
               <div className="grid grid-cols-6 gap-1.5" aria-hidden>
@@ -244,25 +267,27 @@ export default function WithdrawPanel({
                 className="absolute inset-0 h-full w-full cursor-text border-0 bg-transparent p-0 text-transparent caret-transparent outline-none selection:bg-transparent"
               />
             </div>
-          </div>
+          </div>}
           <div className="mt-3 flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={confirm}
-              disabled={busy || code.length !== 6}
+              disabled={busy || (!byPasskey && code.length !== 6)}
               className="inline-flex h-11 items-center gap-2 rounded-md border-0 bg-[#02665e] px-5 text-sm font-semibold text-white hover:bg-[#014d47] disabled:opacity-60"
             >
-              {busy && <Loader2 className="h-4 w-4 animate-spin" aria-hidden />}
-              Confirm withdrawal
+              {busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : byPasskey ? <Fingerprint className="h-4 w-4" aria-hidden /> : null}
+              {byPasskey ? "Confirm with passkey" : "Confirm withdrawal"}
             </button>
-            <button
-              type="button"
-              onClick={requestCode}
-              disabled={busy || Date.now() - sentAt < RESEND_AFTER_MS}
-              className="inline-flex h-11 items-center rounded-md border border-solid border-slate-300 bg-white px-4 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
-            >
-              Resend code
-            </button>
+            {!byPasskey && (
+              <button
+                type="button"
+                onClick={requestCode}
+                disabled={busy || Date.now() - sentAt < RESEND_AFTER_MS}
+                className="inline-flex h-11 items-center rounded-md border border-solid border-slate-300 bg-white px-4 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+              >
+                Resend code
+              </button>
+            )}
             <button
               type="button"
               onClick={() => {

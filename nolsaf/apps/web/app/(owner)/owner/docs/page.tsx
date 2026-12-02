@@ -236,7 +236,7 @@ const GUIDES: Guide[] = [
     steps: [
       "Check the guest in with their code. This starts the payout for that stay",
       "The payout unlocks once the check-in and the guest's payment are both confirmed",
-      "When it shows Ready, tap Withdraw on My Payouts and enter the one-time code sent to your phone",
+      "When it shows Ready, tap Withdraw on My Payouts and confirm with your passkey, or the one-time code sent to your phone if you have no passkey",
       "Sending: NoLSAF pays your verified payout account",
       "Paid: the receipt is under History, with a code anyone can scan to verify it",
     ],
@@ -364,7 +364,8 @@ const GLOSSARY = [
   { term: "Arrival pass", body: "What you see after entering a code: who the guest is and whether check-in is open today." },
   { term: "NRMS", body: "NoLSAF's property management system for front desk, rooms, folios and outlets." },
   { term: "Block", body: "A room marked taken for an outside booking, so NoLSAF does not sell it." },
-  { term: "One-time code", body: "The SMS code that confirms a withdrawal is really from you." },
+  { term: "One-time code", body: "The SMS code that confirms a withdrawal is really from you, used when you have no passkey." },
+  { term: "Passkey", body: "Your fingerprint, face or screen lock on your own device. Once registered, it confirms every withdrawal instead of a code." },
   { term: "Folio", body: "The guest's bill in NRMS: room, extras and payments." },
 ];
 

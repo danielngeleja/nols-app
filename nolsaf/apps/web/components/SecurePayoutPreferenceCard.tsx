@@ -38,6 +38,7 @@ type Props = {
   saveError?: string | null;
   saveSuccess?: string | null;
   className?: string;
+  purpose?: "payout" | "refund";
   /**
    * False where bank payouts cannot actually be paid (AzamPay has not enabled
    * bank rails): the bank option is shown as not available instead of a
@@ -100,7 +101,7 @@ export function PayoutBankFields({ value, onChange, disabled }: Pick<Props, "val
   }, [attempt]);
   return <>
     {failed && <p role="status">The bank list is unavailable. <button type="button" onClick={() => setAttempt(attempt + 1)}>Retry</button></p>}
-    {!loading && !failed && !payoutBanks.length && <p role="status">No banks are currently listed for payouts.</p>}
+    {!loading && !failed && !payoutBanks.length && <p role="status">No supported banks are currently listed.</p>}
     <Field icon={<Building2 />} label="Bank name">
       <div className="relative min-w-0">
         <select
@@ -165,7 +166,7 @@ function walletPrefixCheck(providerValue: unknown, subscriber: string): WalletPr
   if (!detectedProvider) {
     return {
       kind: "mismatch",
-      message: `Prefix ${localPrefix} is not assigned to one of the enabled payout networks. Check the provider and number.`,
+      message: `Prefix ${localPrefix} is not assigned to one of the supported mobile money networks. Check the provider and number.`,
     };
   }
 
@@ -193,10 +194,13 @@ export default function SecurePayoutPreferenceCard({
   saveError,
   saveSuccess,
   className = "",
+  purpose = "payout",
   bankPayoutsAvailable = true,
   bankTransfersEnabled = false,
   securityWaitingHours = 72,
 }: Props) {
+  const forRefunds = purpose === "refund";
+  const walletHint = forRefunds ? "Receive approved refunds in your verified mobile wallet." : "Receive earnings in your verified mobile wallet.";
   const preferred = clean(value.payoutPreferred).toUpperCase();
   const walletSubscriber = tanzaniaWalletSubscriberDigits(value.mobileMoneyNumber);
   const walletNetworkCheck = walletPrefixCheck(value.mobileMoneyProvider, walletSubscriber);
@@ -263,8 +267,8 @@ export default function SecurePayoutPreferenceCard({
     <section className={`box-border min-w-0 overflow-visible rounded-lg border border-solid border-slate-300 bg-white ${className}`}>
       <div className="box-border flex min-w-0 flex-col gap-2 border-0 border-b border-solid border-slate-200 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
         <div className="min-w-0">
-          <h2 className="m-0 text-[15px] font-semibold text-slate-900">Payout destination</h2>
-          <p className="m-0 mt-0.5 text-[13px] text-slate-500">Where your verified earnings are paid.</p>
+          <h2 className="m-0 text-[15px] font-semibold text-slate-900">{forRefunds ? "Refund destination" : "Payout destination"}</h2>
+          <p className="m-0 mt-0.5 text-[13px] text-slate-500">{forRefunds ? "Where NoLSAF sends approved event refunds." : "Where your verified earnings are paid."}</p>
         </div>
         <span className="inline-flex w-fit shrink-0 items-center gap-1.5 text-xs font-medium text-slate-500">
           <LockKeyhole className="h-3.5 w-3.5 text-[#02665e]" aria-hidden /> Protected by AzamPay
@@ -311,8 +315,8 @@ export default function SecurePayoutPreferenceCard({
           {confirmingChange && (
             <div className="flex flex-col gap-3 rounded-md border border-solid border-amber-200 bg-amber-50/60 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
               <p className="m-0 text-[13px] leading-5 text-amber-900">
-                Your current account keeps working until you save a new one. A new account is checked with the provider, and payouts to it
-                start after the {securityWaitingHours}-hour security wait.
+                Your current account stays on file until you save a new one. The provider checks the new account, and {forRefunds ? "refunds" : "payouts"} to it
+                can start after the {securityWaitingHours}-hour security wait.
               </p>
               <div className="flex shrink-0 gap-2">
                 <button
@@ -350,7 +354,7 @@ export default function SecurePayoutPreferenceCard({
                   disabled={disabled}
                   icon={<Phone className="h-5 w-5" />}
                   label="Mobile money"
-                  hint="Receive earnings in your verified mobile wallet."
+                  hint={walletHint}
                   onClick={() => choose("MOBILE_MONEY")}
                 />
               </div>
@@ -363,12 +367,12 @@ export default function SecurePayoutPreferenceCard({
                   disabled={disabled}
                   icon={<Phone className="h-5 w-5" />}
                   label="Mobile money"
-                  hint="Receive earnings in your verified mobile wallet."
+                  hint={walletHint}
                   onClick={() => choose("MOBILE_MONEY")}
                 />
                 <p className="m-0 flex items-center gap-1.5 px-1 text-xs text-slate-500">
                   <Building2 className="h-3.5 w-3.5 flex-none text-slate-400" aria-hidden />
-                  Bank payouts are not available yet, so all payouts go to mobile money.
+                  {forRefunds ? "Mobile money is currently available for refunds." : "Bank payouts are not available yet, so all payouts go to mobile money."}
                 </p>
               </div>
             )}
@@ -445,7 +449,7 @@ export default function SecurePayoutPreferenceCard({
 
             {!preferred && (
               <div className="flex items-start gap-2 rounded-lg border border-solid border-amber-200 bg-amber-50 px-3 py-2.5 text-xs leading-5 text-amber-800">
-                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" /> Select the destination that should receive your earnings.
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" /> {forRefunds ? "Choose a bank account or mobile wallet for approved refunds." : "Select the destination that should receive your earnings."}
               </div>
             )}
           </>
@@ -454,7 +458,7 @@ export default function SecurePayoutPreferenceCard({
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-slate-500">
           <SecurityPoint icon={<BadgeCheck />} text="Name matched by AzamPay" />
           <SecurityPoint icon={<LockKeyhole />} text="Encrypted and masked" />
-          <SecurityPoint icon={<ShieldCheck />} text="Risk-reviewed before payouts" />
+          <SecurityPoint icon={<ShieldCheck />} text={forRefunds ? "Security checks before refunds" : "Risk-reviewed before payouts"} />
         </div>
 
         {onSave && (editing || !configured || saveError || saveSuccess) && (
@@ -588,7 +592,7 @@ function ProviderPicker({ value, disabled, onChange }: { value: string; disabled
                 </span>
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-sm font-medium">{provider.label}</span>
-                  {unavailable && <span className="block text-[10px] text-slate-400">Unavailable for AzamPay payouts</span>}
+                  {unavailable && <span className="block text-[10px] text-slate-400">Unavailable through AzamPay</span>}
                 </span>
                 {isSelected && <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden />}
               </button>

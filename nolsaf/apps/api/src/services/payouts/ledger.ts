@@ -35,6 +35,7 @@ import { azamPayOperatorMatchesPayout } from "../azampay/disbursement/contract.j
 import type { AzamPayDisburseCallback } from "../azampay/disbursement/types.js";
 import { notifyAdmins, notifyOwner, notifyUser } from "../../lib/notifications.js";
 import { retentionFields } from "../../lib/auditRetention.js";
+import { markEventTransferPaid } from "../../lib/eventHireBookings.js";
 import { applyRecoveryDeduction, grossBalanceOf } from "../../lib/tourRecoveryOffset.js";
 
 const SOURCE_LABEL: Record<string, string> = {
@@ -44,6 +45,7 @@ const SOURCE_LABEL: Record<string, string> = {
   TOUR_ADVANCE: "tour operator advance",
   DRIVER_TRIP: "driver payout",
   SALES_PAYOUT: "sales partner payout",
+  EVENT_HIRE: "event hire settlement",
 };
 
 /** Admin alert about a payout. Never throws: the payout state is already committed. */
@@ -66,6 +68,7 @@ async function alertPayoutAdmins(kind: string, disbursementId: number, extra: Re
     console.error(`[payout-ledger] admin alert ${kind} failed for disbursement ${disbursementId}`, err);
   }
 }
+import { syncReadyToBatchAlert } from "./readyToBatch.js";
 import { sendMail } from "../../lib/mailer.js";
 import { markTenancyPayoutPaid } from "../../lib/longStay/payout.js";
 import { getOwnerDisbursementEmail } from "../../lib/bookingEmailTemplates.js";
@@ -112,6 +115,7 @@ const SOURCE_REF_CODE: Record<PayoutSourceType, string> = {
   DRIVER_TRIP: "D",
   SALES_PAYOUT: "S",
   TENANCY: "L",
+  EVENT_HIRE: "E",
 };
 
 // Alphanumeric only (no ambiguous chars excluded — collisions are guarded by
@@ -186,6 +190,79 @@ export async function divertToSecurityReview(disbursementId: number, reason: str
     });
   });
   if (diverted) await alertPayoutAdmins("payout_security_review", disbursementId, { reason: message });
+}
+
+/** A replacement in one of these states has not reached AzamPay and can still be stopped. */
+const STOPPABLE_STATUSES = ["REQUESTED", "APPROVED", "BATCHED", "AUTHORIZED"] as const;
+
+/**
+ * A payout we recorded as FAILED was later reported PAID by AzamPay.
+ *
+ * FAILED gave the source back (and, for an owner withdrawal, the balance), so
+ * a replacement may already be on its way to the same payee. Every payout to
+ * that payee that has not reached AzamPay yet is held in SECURITY_REVIEW, and
+ * finance gets a critical alert naming what was held and what is already with
+ * the provider. Holding unrelated payouts to the same payee is deliberate: a
+ * person must confirm with AzamPay before any more money goes to them.
+ */
+export async function freezeReplacementsAfterLateSuccess(failedPayoutId: number): Promise<{ frozen: number[]; inFlight: number[] }> {
+  const failed = await prisma.disbursement.findUnique({
+    where: { id: failedPayoutId },
+    select: { id: true, externalReferenceId: true, payoutAccount: { select: { userId: true } } },
+  });
+  if (!failed) return { frozen: [], inFlight: [] };
+
+  const live = await prisma.disbursement.findMany({
+    where: {
+      id: { not: failed.id },
+      payoutAccount: { is: { userId: failed.payoutAccount.userId } },
+      status: { in: [...STOPPABLE_STATUSES, "SUBMITTED", "PROCESSING"] },
+    },
+    select: { id: true, status: true, pgReferenceId: true },
+  });
+  const reason = truncateReason(
+    `Earlier payout ${failed.externalReferenceId} to this payee was reported FAILED, then PAID by AzamPay. ` +
+      `Held so the payee is not paid twice. Confirm with AzamPay before clearing.`
+  );
+
+  const frozen: number[] = [];
+  const inFlight: number[] = [];
+  for (const row of live) {
+    const stoppable = (STOPPABLE_STATUSES as readonly string[]).includes(row.status) && !row.pgReferenceId;
+    if (!stoppable) {
+      inFlight.push(row.id);
+      continue;
+    }
+    await prisma.$transaction(async (tx) => {
+      const moved = await tx.disbursement.updateMany({
+        where: { id: row.id, status: { in: [...STOPPABLE_STATUSES] }, pgReferenceId: null },
+        data: { status: "SECURITY_REVIEW", securityReviewReason: reason },
+      });
+      if (moved.count !== 1) {
+        inFlight.push(row.id);
+        return;
+      }
+      frozen.push(row.id);
+      await tx.disbursementEvent.create({
+        data: {
+          disbursementId: row.id,
+          eventType: "SECURITY_REVIEW",
+          eventHash: eventHashFor(row.id, "SECURITY_REVIEW", { reason, cause: failed.id, at: new Date().toISOString() }),
+          status: "SECURITY_REVIEW",
+          message: reason,
+        },
+      });
+    });
+  }
+
+  await alertPayoutAdmins("payout_failed_then_paid", failed.id, {
+    reference: failed.externalReferenceId,
+    frozenCount: frozen.length,
+    inFlightCount: inFlight.length,
+    frozenIds: frozen,
+    inFlightIds: inFlight,
+  });
+  return { frozen, inFlight };
 }
 
 /**
@@ -333,7 +410,7 @@ function eventHashFor(disbursementId: number, eventType: string, payload: Record
 
 async function requirePayableBank(sourceType: string, currency: string, provider: string, refresh = false) {
   // Sales partners may be paid to a bank as well as mobile money (2026-11-27).
-  if (!["OWNER_INVOICE", "OWNER_WITHDRAWAL", "TOUR_BOOKING", "TOUR_ADVANCE", "SALES_PAYOUT"].includes(sourceType) ||
+  if (!["OWNER_INVOICE", "OWNER_WITHDRAWAL", "TOUR_BOOKING", "TOUR_ADVANCE", "SALES_PAYOUT", "EVENT_HIRE"].includes(sourceType) ||
       currency !== "TZS" || !(await azamPayBankNames(refresh)).includes(provider)) {
     throw new PayoutStateError("This bank is unavailable for this payout.");
   }
@@ -447,6 +524,13 @@ export async function requestDisbursement(params: {
  * approval and routes the payout to SECURITY_REVIEW instead of paying it.
  */
 export async function approveDisbursement(disbursementId: number, approvedById: number): Promise<Disbursement> {
+  const approved = await approveDisbursementTx(disbursementId, approvedById);
+  // An approved admin-lane payout now waits for someone to form a batch; say so.
+  await syncReadyToBatchAlert(approvedById);
+  return approved;
+}
+
+function approveDisbursementTx(disbursementId: number, approvedById: number): Promise<Disbursement> {
   return prisma.$transaction(async (tx) => {
     const current = await tx.disbursement.findUnique({ where: { id: disbursementId }, include: { payoutAccount: true } });
     if (!current) throw new PayoutStateError(`Disbursement ${disbursementId} not found`);
@@ -557,6 +641,15 @@ export async function submitToAzamPay(disbursementId: number): Promise<Disbursem
       `Disbursement ${disbursementId} failed its approval fingerprint check at submission; diverted to SECURITY_REVIEW`
     );
   }
+  if(disbursement.sourceType==="EVENT_HIRE"){
+    try{
+      const source=await loadEligiblePayoutSource("EVENT_HIRE",disbursement.sourceId);
+      if(source.payeeUserId!==disbursement.payoutAccount.userId||Number(source.amount)!==Number(disbursement.amount)||source.currency!==disbursement.currency)throw new Error("Event settlement changed");
+    }catch{
+      await divertToSecurityReview(disbursementId,"Event settlement, funding or beneficiary changed before provider submission");
+      throw new PayoutStateError("Event payout was held for financial review before submission");
+    }
+  }
 
   // A dispute can arrive after the owner confirms the withdrawal or after a
   // batch is authorized. Recheck the booking at the final provider boundary.
@@ -653,6 +746,12 @@ export async function submitToAzamPay(disbursementId: number): Promise<Disbursem
     accountNumber: requestConfig.sourceAccount,
     currency: disbursement.currency,
   };
+
+  // Last step before money moves: an earlier FAILED payout to this payee must
+  // still be a failure at AzamPay, or this one may be paying them twice.
+  // Loaded lazily because the guard itself uses this module.
+  const { assertPriorFailuresConfirmed } = await import("./failedPayoutGuard.js");
+  await assertPriorFailuresConfirmed(disbursement, disbursement.payoutAccount.userId);
 
   // Cross-process submission claim. Without this, two workers (or a worker
   // racing the admin retry route) can both read AUTHORIZED and both call the
@@ -916,6 +1015,10 @@ async function writeBackSourcePaid(
   disbursement: Disbursement
 ): Promise<void> {
   const { sourceType, sourceId, externalReferenceId, amount, currency } = disbursement;
+  if (sourceType === "EVENT_HIRE") {
+    await markEventTransferPaid(tx, sourceId, Number(amount), externalReferenceId);
+    return;
+  }
   const now = new Date();
 
   try {
@@ -1369,6 +1472,7 @@ export async function applyProviderEvent(
   // Set inside the transaction by the one caller that wins PROCESSING -> FAILED.
   let transitionedToFailed = false;
   let failedWithdrawal: Awaited<ReturnType<typeof releaseFailedOwnerWithdrawal>> = null;
+  let lateSuccessAfterFailure = false;
   const result = await prisma.$transaction(
     async (tx): Promise<{ disbursement: Disbursement; transitionedToPaid: boolean }> => {
     const disbursement = await tx.disbursement.findUnique({ where: { id: disbursementId } });
@@ -1432,9 +1536,8 @@ export async function applyProviderEvent(
         correlationFailures.push("reported amount does not match the payout");
       }
     }
-    // Alias-aware, and a failure inside our funding wallet may name the source
-    // rail. An exact string compare here held the first production failure
-    // ("azampesa" vs "vodacom") in PROCESSING with no way forward.
+    // Final events may name the destination network or the funding provider.
+    // References and amount above still bind the event to this payout.
     if (
       event.callback.operator &&
       !azamPayOperatorMatchesPayout(event.callback.operator, disbursement.bankName, event.callback.status)
@@ -1460,6 +1563,9 @@ export async function applyProviderEvent(
             ? "FAILED"
             : null;
       if (expectedTerminal && expectedTerminal !== disbursement.status) {
+        // The one conflict that can mean money left twice: we gave the source
+        // back on FAILED, and AzamPay now says it was paid after all.
+        if (disbursement.status === "FAILED" && expectedTerminal === "PAID") lateSuccessAfterFailure = true;
         const conflicted = await tx.disbursement.update({
           where: { id: disbursementId },
           data: {
@@ -1539,6 +1645,16 @@ export async function applyProviderEvent(
     // Any other status: leave as-is (still PROCESSING), the event is recorded for audit.
     return { disbursement, transitionedToPaid: false };
   });
+
+  // Outside the transaction: the conflict note is committed either way.
+  if (lateSuccessAfterFailure) {
+    try {
+      await freezeReplacementsAfterLateSuccess(disbursementId);
+    } catch (err) {
+      console.error(`[payout-ledger] could not hold replacements after late success on disbursement ${disbursementId}`, err);
+      await alertPayoutAdmins("payout_failed_then_paid", disbursementId, { reference: null, frozenCount: 0, inFlightCount: 0, holdFailed: true });
+    }
+  }
 
   // Exactly one caller wins the PROCESSING -> FAILED claim, so this alerts once.
   if (transitionedToFailed) {

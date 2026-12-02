@@ -27,7 +27,7 @@ import {
 } from "../lib/salesPartner.js";
 import { resolveSalesPartnerLevel, type SalesPartnerLevel } from "../lib/salesPartnerLevel.js";
 import { prisma } from "@nolsaf/prisma";
-import { fetchNotifications, markNotificationRead } from "../services/notifications.js";
+import { fetchNotifications, markNotificationRead, salesEventNotificationScope, salesNotificationScope } from "../services/notifications.js";
 
 const router = Router();
 const db = prisma as any;
@@ -259,8 +259,9 @@ router.get(
       page,
       pageSize,
       userId: req.user!.id,
-      types: ["sales"],
-    } as any);
+      scope: salesNotificationScope,
+      topic: req.query.topic === "hired-events" ? salesEventNotificationScope : undefined,
+    });
     return res.json(result);
   }) as RequestHandler,
 );
@@ -272,7 +273,7 @@ router.post(
   asyncHandler(async (req: SalesAuthedRequest, res: Response) => {
     const id = Number(req.params.id);
     if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: "Invalid notification id" });
-    const result = await markNotificationRead(id, undefined, req.user!.id, { types: ["sales"] });
+    const result = await markNotificationRead(id, undefined, req.user!.id, { scope: salesNotificationScope });
     if (!result.ok) return res.status(404).json({ error: "Notification not found" });
     return res.json({ ok: true });
   }) as RequestHandler,

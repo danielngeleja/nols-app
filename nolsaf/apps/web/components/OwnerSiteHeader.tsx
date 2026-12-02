@@ -200,9 +200,9 @@ export default function OwnerSiteHeader({ unreadMessages = 0 }: { unreadMessages
                 }}
                 aria-haspopup="menu"
                 aria-expanded={createOpen}
-                className="inline-flex h-10 items-center gap-1.5 rounded-md border-0 bg-[#5eead4] px-3 text-sm font-bold text-[#012a26] transition hover:bg-[#8ff3e1] sm:px-3.5"
+                className={`inline-flex h-8 cursor-pointer items-center gap-1 rounded border border-solid px-2 text-[13px] font-semibold text-white transition sm:px-2.5 ${createOpen ? "border-[#5eead4]/60 bg-[#5eead4]/15" : "border-white/20 bg-transparent hover:border-white/35 hover:bg-white/[0.07]"}`}
               >
-                <Plus className="h-4 w-4" strokeWidth={2.75} aria-hidden />
+                <Plus className="h-3.5 w-3.5 text-[#5eead4]" strokeWidth={2.5} aria-hidden />
                 <span className="hidden sm:inline">New</span>
                 <span className="sr-only sm:hidden">New</span>
               </button>

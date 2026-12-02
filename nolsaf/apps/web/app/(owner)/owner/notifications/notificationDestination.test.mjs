@@ -34,3 +34,18 @@ test("long-stay alerts open the reservation and fall back to the list for legacy
   assert.equal(notificationDestination({ notificationKind: "long_stay_reservation_received" })?.href, "/owner/long-stays");
   assert.equal(notificationDestination({ notificationKind: "long_stay_reservation_received", tenancyRef: "../settings" })?.href, "/owner/long-stays");
 });
+
+test("venue alerts open the requested date using the saved reference", () => {
+  const ref = `er_${"x".repeat(32)}`;
+  assert.deepEqual(notificationDestination({ notificationKind: "event_hire_request", reference: ref, href: "/owner/event-requests" }), {
+    href: `/owner/properties/events?tab=requests&ref=${ref}`, label: "Review date request",
+  });
+  assert.equal(notificationDestination({ notificationKind: "event_hire_request", reference: "../settings" })?.href, "/owner/properties/events?tab=requests");
+});
+
+test("Hired Events bookings and Long Stay updates open the relevant workspace", () => {
+  const ref = `ebk_${"x".repeat(32)}`;
+  assert.equal(notificationDestination({ notificationKind: "event_hire_booking", reference: ref })?.href, `/owner/properties/events?tab=bookings&eventBooking=${ref}`);
+  assert.equal(notificationDestination({ notificationKind: "event_hire_booking", reference: "../settings" })?.href, "/owner/properties/events?tab=bookings");
+  assert.equal(notificationDestination({ notificationKind: "long_stay_lease_signed_owner" })?.href, "/owner/long-stays");
+});

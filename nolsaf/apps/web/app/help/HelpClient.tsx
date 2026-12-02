@@ -129,7 +129,7 @@ const DEFAULT_FAQS = [
   },
   {
     question: "When do I receive payment for bookings?",
-    answer: "From 28 October 2026 a stay's payout is ready as soon as you validate the guest's check-in code and NoLSAF has confirmed the guest's payment. You then withdraw it from My Payouts in your owner workspace and confirm with a one-time code.",
+    answer: "From 28 October 2026 a stay's payout is ready as soon as you validate the guest's check-in code and NoLSAF has confirmed the guest's payment. You then withdraw it from My Payouts in your owner workspace and confirm with your passkey, or with a one-time code if you have no passkey.",
     category: "Property Owner"
   },
   {

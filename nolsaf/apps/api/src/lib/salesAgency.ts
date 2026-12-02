@@ -37,6 +37,32 @@ export type AgencyCapabilityStatus = (typeof AGENCY_CAPABILITY_STATUSES)[number]
 
 export const AGENCY_ATTRIBUTION_STATUSES = ["ACTIVE", "BLOCKED", "VOID"] as const;
 
+/**
+ * One quote earns once. A quote can be opened on two devices and booked twice
+ * (each booking gets an AGENCY_QUOTE attribution, recorded in the audit log
+ * with its quoteId); whichever booking's commission accrues first wins, and
+ * any other booking for the same quote is reversed.
+ */
+export async function quoteAlreadyEarned(tx: any, bookingId: number): Promise<boolean> {
+  const actions = ["SALES_AGENCY_QUOTE_ATTRIBUTION", "SALES_AGENCY_QUOTE_ATTRIBUTION_BLOCKED"];
+  const own = await tx.auditLog.findFirst({
+    where: { entity: "BOOKING", entityId: bookingId, action: { in: actions } },
+    select: { afterJson: true },
+  });
+  const quoteId = Number((own?.afterJson as any)?.quoteId);
+  if (!Number.isSafeInteger(quoteId) || quoteId <= 0) return false;
+  const siblings = await tx.auditLog.findMany({
+    where: { entity: "BOOKING", action: { in: actions }, entityId: { not: bookingId }, afterJson: { path: "$.quoteId", equals: quoteId } },
+    select: { entityId: true },
+  });
+  const otherBookingIds = siblings.map((row: any) => Number(row.entityId)).filter((id: number) => Number.isSafeInteger(id));
+  if (!otherBookingIds.length) return false;
+  const earned = await tx.salesCommission.count({
+    where: { type: "AGENCY_STAY", sourceBookingId: { in: otherBookingIds }, status: { notIn: ["REVERSED", "CANCELLED"] } },
+  });
+  return earned > 0;
+}
+
 /** Bounds an admin may set. Open decision 1 in the plan; the rate is per grant. */
 export const AGENCY_STAY_RATE_MIN = 1;
 export const AGENCY_STAY_RATE_MAX = 40;
@@ -368,6 +394,9 @@ export async function accrueAgencySalesCommission(tx: any, invoiceId: number, no
     (identity ? partnerBookedStayReason(identity, invoice.booking) : null) ??
     (identity ? await partnerOwnsPropertyReason(tx, identity, invoice.booking.propertyId) : null) ??
     (referral ? "This booking already earns a driver referral." : null) ??
+    (attribution.channel === "AGENCY_QUOTE" && (await quoteAlreadyEarned(tx, invoice.bookingId))
+      ? "This quote already earned on another booking."
+      : null) ??
     (bookingWasCancelled(invoice.booking) ? "The booking was cancelled or refunded." : null) ??
     (commissionAmount <= 0 ? "The combined partner share cap is already reached on this invoice." : null);
 

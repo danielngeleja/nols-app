@@ -93,12 +93,30 @@ router.get(
   })
 );
 
+/** A WebAuthn assertion over the withdrawal's own challenge. */
+const passkeyAssertionSchema = z.object({
+  id: z.string().max(1024),
+  rawId: z.string().max(1024),
+  type: z.literal("public-key"),
+  response: z.object({
+    authenticatorData: z.string().max(4096),
+    clientDataJSON: z.string().max(4096),
+    signature: z.string().max(4096),
+    userHandle: z.string().max(1024).nullable().optional(),
+  }),
+  clientExtensionResults: z.record(z.string(), z.unknown()).optional(),
+  authenticatorAttachment: z.string().max(40).nullable().optional(),
+});
+
+/** Exactly one proof: the 6-digit code, or a passkey signature. */
 const confirmWithdrawalSchema = z
   .object({
     challengeRef: z.string().trim().min(10).max(40),
-    code: z.string().trim().regex(/^\d{6}$/),
+    code: z.string().trim().regex(/^\d{6}$/).optional(),
+    passkey: passkeyAssertionSchema.optional(),
   })
-  .strict();
+  .strict()
+  .refine((body) => Boolean(body.code) !== Boolean(body.passkey));
 const startWithdrawalSchema = z.object({ amount: z.number().int().positive() }).strict();
 
 function sendWithdrawalError(res: Response, err: unknown): boolean {
@@ -142,16 +160,24 @@ router.post(
   asyncHandler(async (req: AuthedRequest, res: Response) => {
     const body = confirmWithdrawalSchema.safeParse(req.body);
     if (!body.success) {
-      res.status(400).json({ ok: false, code: "INVALID_CODE", error: "Enter the 6-digit code." });
+      res.status(400).json({ ok: false, code: "INVALID_CODE", error: "Enter the 6-digit code, or confirm with your passkey." });
       return;
     }
     try {
       const pending = await prisma.payoutWithdrawalChallenge.findUnique({
         where: { reference: body.data.challengeRef }, select: { planVersion: true },
       });
+      if (pending?.planVersion === 1 && !body.data.code) {
+        res.status(400).json({ ok: false, code: "INVALID_CODE", error: "Enter the 6-digit code." });
+        return;
+      }
       const confirmed = pending?.planVersion === 1
-        ? await confirmWithdrawal(req.user!.id, body.data.challengeRef, body.data.code)
-        : await confirmAmountWithdrawal(req.user!.id, body.data.challengeRef, body.data.code);
+        ? await confirmWithdrawal(req.user!.id, body.data.challengeRef, body.data.code!)
+        : await confirmAmountWithdrawal(
+          req.user!.id,
+          body.data.challengeRef,
+          body.data.passkey ? { passkey: body.data.passkey } : body.data.code!,
+        );
       res.json({ ok: true, ...confirmed });
     } catch (err) {
       if (!sendWithdrawalError(res, err)) throw err;

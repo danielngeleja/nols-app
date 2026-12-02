@@ -54,6 +54,13 @@ const acceptedHistoricalMigrationHashes = {
       "20261002090000_add_platform_expense_ledger",
       new Set(["276129064ce4e13074357b6cc59031bf3050caa6647894fbf48c5cd7c79ee4d4"]),
     ],
+    // Previous revision with the `Property` FK case bug, recorded on staging
+    // 2026-11-29 by `migrate resolve --applied` after the corrected SQL was run
+    // by hand. See correctedMigrationRevisions in check-migration-integrity.mjs.
+    [
+      "20261127120000_add_property_event_hire",
+      new Set(["bf5ef5a5694429a28050f56ae11b4c5d46a90cb5f489327998b1d39c8aaafc73"]),
+    ],
   ]),
   clone: new Map([
     [
@@ -84,6 +91,11 @@ const acceptedHistoricalMigrationHashes = {
     [
       "20261002090000_add_platform_expense_ledger",
       new Set(["276129064ce4e13074357b6cc59031bf3050caa6647894fbf48c5cd7c79ee4d4"]),
+    ],
+    // Applied on the Railway dev database before the FK case fix.
+    [
+      "20261127120000_add_property_event_hire",
+      new Set(["bf5ef5a5694429a28050f56ae11b4c5d46a90cb5f489327998b1d39c8aaafc73"]),
     ],
   ]),
 };

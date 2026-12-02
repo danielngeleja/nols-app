@@ -46,6 +46,10 @@ export const ADMIN_NOTIFICATION_KINDS: Record<string, AdminKind> = {
   // Money out
   payout_disbursement_failed: act("critical", "money"),
   payout_security_review: act("critical", "money"),
+  // A FAILED payout later reported PAID: a replacement could double-pay the payee.
+  payout_failed_then_paid: act("critical", "money"),
+  // One open alert while approved payouts wait for a batch; resolves itself once batched.
+  payout_ready_to_batch: act("attention", "money"),
   payout_amount_mismatch: act("critical", "money"),
   payout_correlation_mismatch: act("critical", "money"),
   owner_payout_withdrawal_review: act("critical", "money"),
@@ -78,6 +82,7 @@ export const ADMIN_NOTIFICATION_KINDS: Record<string, AdminKind> = {
 
   // Properties and NRMS
   property_submitted: act("attention", "properties"),
+  event_hire_submitted: act("attention", "properties"),
   long_stay_tenant_id_submitted: act("attention", "people"),
   long_stay_reservation_created: info("bookings"),
   long_stay_inspection_needed: act("attention", "support"),

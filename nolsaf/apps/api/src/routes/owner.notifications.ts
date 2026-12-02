@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { prisma } from '@nolsaf/prisma';
 import { AuthedRequest, requireAuth, requireRole } from '../middleware/auth.js';
-import { deleteReadNotification, deleteReadNotifications, fetchNotifications, markNotificationRead } from '../services/notifications';
+import { deleteReadNotification, deleteReadNotifications, fetchNotifications, markNotificationRead, ownerNotificationScope } from '../services/notifications';
 import { customerBookingReference } from '../lib/customerBookingReference.js';
 import { OWNER_BOOKING_NOTIFICATION_KINDS, presentOwnerBookingNotification } from '../lib/ownerNotificationPresentation.js';
 
@@ -71,7 +71,7 @@ router.get('/', (async (req: AuthedRequest, res: any) => {
 // POST /api/owner/notifications/mark-all-read
 router.post('/mark-all-read', (async (req: AuthedRequest, res: any) => {
   const result = await prisma.notification.updateMany({
-    where: { ownerId: req.user!.id, unread: true },
+    where: { ...ownerNotificationScope(req.user!.id), unread: true },
     data: { unread: false, readAt: new Date() },
   });
   return res.json({ ok: true, updated: result.count });
