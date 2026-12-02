@@ -6,6 +6,7 @@ const m = vi.hoisted(() => ({
   status: vi.fn(),
   applyProviderEvent: vi.fn(),
   divert: vi.fn(),
+  freeze: vi.fn(),
 }));
 
 vi.mock("@nolsaf/prisma", () => ({
@@ -19,7 +20,7 @@ vi.mock("../services/payouts/ledger.js", () => {
       this.name = "PayoutStateError";
     }
   }
-  return { applyProviderEvent: m.applyProviderEvent, divertToSecurityReview: m.divert, PayoutStateError };
+  return { applyProviderEvent: m.applyProviderEvent, divertToSecurityReview: m.divert, freezeReplacementsAfterLateSuccess: m.freeze, PayoutStateError };
 });
 
 import { assertPriorFailuresConfirmed, FAILURE_RECONFIRMED_EVENT } from "../services/payouts/failedPayoutGuard";
@@ -67,7 +68,18 @@ describe("re-confirming an earlier failure before a replacement is sent", () => 
       callback: expect.objectContaining({ status: "success", pgReferenceId: "pg-3" }),
     }));
     expect(m.divert).toHaveBeenCalledWith(4, expect.stringContaining("FAILED, then PAID"));
+    expect(m.freeze).toHaveBeenCalledWith(3);
     expect(m.eventCreate).not.toHaveBeenCalled();
+  });
+
+  it("still holds every replacement when the status reply omits the provider reference", async () => {
+    m.status.mockResolvedValue({ status: "success", amount: "80000", message: "ok" });
+    await expect(assertPriorFailuresConfirmed(REPLACEMENT, OWNER)).rejects.toMatchObject({ name: "PayoutStateError" });
+    expect(m.applyProviderEvent).toHaveBeenCalledWith(3, expect.objectContaining({
+      callback: expect.objectContaining({ pgReferenceId: "pg-3" }),
+    }));
+    expect(m.freeze).toHaveBeenCalledWith(3);
+    expect(m.divert).toHaveBeenCalledWith(4, expect.stringContaining("FAILED, then PAID"));
   });
 
   it("holds the replacement when AzamPay answers without a final status", async () => {

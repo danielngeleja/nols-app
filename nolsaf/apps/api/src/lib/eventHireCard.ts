@@ -183,6 +183,13 @@ export async function startEventCard(db: any, actor: EventActor, requestRef: str
     eventFailure("Payment initiation needs checking. Do not pay again; contact NoLSAF.", "PAYMENT_STATUS_UNKNOWN", 503);
   }
 }
+/** The amount a Coral notice states, if it states one: a whole TZS number, "INVALID" if unreadable, null if absent. */
+export function reportedNoticeAmount(notice: any): number | null | "INVALID" {
+  const raw = notice?.Amount ?? notice?.TotalAmount ?? notice?.ProductTotal ?? notice?.Order?.ProductTotal;
+  if (raw === undefined || raw === null || raw === "") return null;
+  const value = Number(String(raw).replace(/,/g, "").trim());
+  return Number.isFinite(value) && Number.isInteger(value) && value >= 0 ? value : "INVALID";
+}
 export function validEventCallbackCapability(token: unknown, expectedHash: string) {
   if (typeof token !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(token) || !/^[a-f0-9]{64}$/.test(expectedHash)) return false;
   return timingSafeEqual(Buffer.from(tokenHash(token), "hex"), Buffer.from(expectedHash, "hex"));
@@ -205,10 +212,15 @@ export async function handleEventCardCallback(db: any, ref: unknown, capability:
   }
   if (notice.Identifier !== ref || notice.Stamp && notice.Stamp !== ref || !/^[0-9]{1,30}$/.test(String(notice.TransactionID || ""))) eventFailure("Payment target mismatch.", "CALLBACK_REJECTED", 403);
   if (String(notice.Status).toLowerCase() === "success" && notice.Code === "000" && notice.ISOCode === "00") {
+    const reported = reportedNoticeAmount(notice);
+    if (reported === "INVALID") eventFailure("Payment details do not match.", "PAYMENT_MISMATCH");
     return settleEventCollection(db, {
       paymentRef: ref,
       transactionId: String(notice.TransactionID),
-      amount: b.total,
+      // The amount is fixed server-side in our initiate request (ProductTotal).
+      // When the notice also states an amount, it must be that same total;
+      // settleEventCollection refuses any difference.
+      amount: reported ?? b.total,
       currency: "TZS"
     });
   }

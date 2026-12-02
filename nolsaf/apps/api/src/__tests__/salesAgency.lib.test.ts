@@ -14,6 +14,7 @@ import {
   hashAgencyToken,
   isWellFormedAgencyToken,
   propertyKeyFromInput,
+  quoteAlreadyEarned,
   recordAgencyAttribution,
 } from "../lib/salesAgency.js";
 
@@ -260,5 +261,31 @@ describe("accrueAgencySalesCommission", () => {
     db.invoice.findUnique.mockResolvedValue({ ...invoice, booking: { ...invoice.booking, guestPhone: "0712000111", user: null } });
     await accrueAgencySalesCommission(db, 70, NOW);
     expect(db.salesCommission.create.mock.calls[0][0].data.status).toBe("REVERSED");
+  });
+});
+
+describe("quoteAlreadyEarned", () => {
+  const tx = (own: any, siblings: number[], earned: number) => ({
+    auditLog: {
+      findFirst: vi.fn().mockResolvedValue(own),
+      findMany: vi.fn().mockResolvedValue(siblings.map((entityId) => ({ entityId }))),
+    },
+    salesCommission: { count: vi.fn().mockResolvedValue(earned) },
+  });
+
+  it("lets the first booking for a quote earn", async () => {
+    expect(await quoteAlreadyEarned(tx({ afterJson: { quoteId: 3 } }, [], 0), 10)).toBe(false);
+    expect(await quoteAlreadyEarned(tx({ afterJson: { quoteId: 3 } }, [11], 0), 10)).toBe(false);
+  });
+
+  it("refuses a second booking once another booking of the same quote has earned", async () => {
+    const db = tx({ afterJson: { quoteId: 3 } }, [11], 1);
+    expect(await quoteAlreadyEarned(db, 10)).toBe(true);
+    expect(db.auditLog.findMany.mock.calls[0][0].where.afterJson).toEqual({ path: "$.quoteId", equals: 3 });
+    expect(db.salesCommission.count.mock.calls[0][0].where).toMatchObject({ type: "AGENCY_STAY", sourceBookingId: { in: [11] } });
+  });
+
+  it("ignores bookings that did not come from a quote", async () => {
+    expect(await quoteAlreadyEarned(tx(null, [11], 1), 10)).toBe(false);
   });
 });

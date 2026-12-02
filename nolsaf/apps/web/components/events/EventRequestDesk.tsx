@@ -329,7 +329,7 @@ export default function EventRequestDesk({ audience, propertyId, embedded = fals
             <strong role="timer">{formatRequestCountdown(deadline.at - now)} remaining</strong>
           </p> : undefined} />
       </> : <>
-        <p className="text-sm">{when(selected.startsAt)} — {when(selected.endsAt)} · {selected.people} guests</p>
+        <p className="text-sm">{when(selected.startsAt)} to {when(selected.endsAt)} · {selected.people} guests</p>
         <p className="text-sm">Estimated total {tsh(selected.quote.total)} · refundable deposit {tsh(selected.quote.deposit)} · cleaning {tsh(selected.quote.cleaningFee)}.</p>
       </>}
       {!styled && selected.terms&&<details className="mb-3 rounded-lg border border-solid border-slate-200 bg-white p-3 text-sm"><summary className="cursor-pointer font-semibold">Approved venue rules</summary><p>{selected.terms.description}</p><p>Event hours: {selected.terms.earliestStart}–{selected.terms.latestEnd}. Noise cutoff: {selected.terms.noiseCutoff}.</p><p>Allowed: {Object.entries(selected.terms.allowed).filter(([,allowed])=>allowed).map(([key])=>key.replace(/([A-Z])/g," $1").toLowerCase()).join(", ")||"Only activities explicitly agreed in the approved venue rules"}.</p></details>}
@@ -498,7 +498,7 @@ export default function EventRequestDesk({ audience, propertyId, embedded = fals
         }
         return <article key={row.reference} className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-solid border-slate-200 bg-white p-4">
         <div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><h2 className="m-0 text-base font-semibold">{row.propertyTitle || "Event venue"}</h2><span className="rounded-full bg-teal-50 px-2 py-1 text-xs font-semibold text-teal-800">{label[row.status] || row.status}</span></div>
-          <p className="m-0 mt-1 text-sm text-slate-700">{when(row.startsAt)} — {when(row.endsAt)}</p>
+          <p className="m-0 mt-1 text-sm text-slate-700">{when(row.startsAt)} to {when(row.endsAt)}</p>
           <p className="m-0 mt-1 text-xs text-slate-500">{row.people} guests · {row.assisted ? row.partnerAssigned ? "Sales partner assigned" : "Sales assistance requested" : "Direct request"}</p>
           {row.needsAssistance && <p className="m-0 mt-1 text-xs font-semibold text-amber-800">Needs NoLSAF follow-up</p>}
           {row.holdExpiresAt && ["OWNER_CONFIRMED", "READY_TO_PAY"].includes(row.status) && <p className="m-0 mt-1 text-xs text-teal-800">Held until {when(row.holdExpiresAt)}</p>}
@@ -582,6 +582,6 @@ export function EventAvailability({ propertyId }: { propertyId: number }) {
       <button className={primary} disabled={busy}>Block time</button>
     </form>
     {error && <p role="alert" className="text-sm text-rose-800">{error}</p>}
-    <ul className="mt-3 list-none space-y-2 p-0">{blocks.map(b => <li key={b.reference} className="flex flex-wrap items-center justify-between gap-2 border-b border-solid border-slate-200 py-2 text-sm"><span>{when(b.startsAt)} — {when(b.endsAt)} · {b.reason.toLowerCase().replace(/_/g, " ")}</span><button className={button} disabled={busy} onClick={async () => { setBusy(true); setError(""); try { await apiClient.delete(`${base}/${b.reference}`); await load(); } catch (e) { setError(errorText(e)); } finally { setBusy(false); } }}>Reopen time</button></li>)}</ul>
+    <ul className="mt-3 list-none space-y-2 p-0">{blocks.map(b => <li key={b.reference} className="flex flex-wrap items-center justify-between gap-2 border-b border-solid border-slate-200 py-2 text-sm"><span>{when(b.startsAt)} to {when(b.endsAt)} · {b.reason.toLowerCase().replace(/_/g, " ")}</span><button className={button} disabled={busy} onClick={async () => { setBusy(true); setError(""); try { await apiClient.delete(`${base}/${b.reference}`); await load(); } catch (e) { setError(errorText(e)); } finally { setBusy(false); } }}>Reopen time</button></li>)}</ul>
   </details>;
 }

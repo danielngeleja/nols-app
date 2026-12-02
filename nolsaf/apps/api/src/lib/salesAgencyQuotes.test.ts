@@ -9,7 +9,7 @@ vi.mock("./salesAgency.js", () => ({
 }));
 
 import {
-  QuoteError, checkQuoteForBooking, dayOf, effectiveQuoteStatus, hasFeature, hashQuoteToken, isQuoteToken, isoDay, newQuoteRef, newQuoteToken, searchByNeed,
+  QuoteError, checkQuoteForBooking, dayOf, effectiveQuoteStatus, hasFeature, hashQuoteToken, isQuoteToken, isoDay, newQuoteRef, newQuoteToken, quotePriceMatches, searchByNeed,
 } from "./salesAgencyQuotes.js";
 
 describe("quote dates", () => {
@@ -82,7 +82,7 @@ describe("day use", () => {
 
 describe("paying a quote through the booking route", () => {
   const token = "A".repeat(32);
-  const option = { id: 11, position: 1, propertyId: 5, roomCode: "Suite", rooms: 2, checkIn: dayOf("2026-12-24"), checkOut: dayOf("2026-12-26"), adults: 4, children: 0 };
+  const option = { id: 11, position: 1, propertyId: 5, roomCode: "Suite", rooms: 2, checkIn: dayOf("2026-12-24"), checkOut: dayOf("2026-12-26"), adults: 4, children: 0, totalPrice: "480000.00" };
   const quote = (over: Record<string, unknown> = {}) => ({ id: 3, salesPartnerId: 7, status: "SENT", expiresAt: new Date(Date.now() + 3_600_000), bookingId: null, options: [option], ...over });
   const dbWith = (q: any, bookingStatus: string | null = null) => ({
     salesQuote: { findUnique: vi.fn().mockResolvedValue(q) },
@@ -94,8 +94,15 @@ describe("paying a quote through the booking route", () => {
 
   it("accepts exactly the quoted option", async () => {
     const db = dbWith(quote());
-    expect(await checkQuoteForBooking(db, token, 1, booking)).toEqual({ ok: true, check: { quoteId: 3, optionId: 11, salesPartnerId: 7 } });
+    expect(await checkQuoteForBooking(db, token, 1, booking)).toEqual({ ok: true, check: { quoteId: 3, optionId: 11, salesPartnerId: 7, quotedTotal: 480000 } });
     expect(db.salesQuote.findUnique.mock.calls[0][0].where.tokenHash).toBe(hashQuoteToken(token));
+  });
+  it("charges only the quoted price", () => {
+    const check = { quoteId: 3, optionId: 11, salesPartnerId: 7, quotedTotal: 480000 };
+    expect(quotePriceMatches(check, 480000)).toBe(true);
+    expect(quotePriceMatches(check, 480000.4)).toBe(true);
+    expect(quotePriceMatches(check, 552000)).toBe(false);
+    expect(quotePriceMatches(check, 470000)).toBe(false);
   });
   it("refuses any change to the option", async () => {
     for (const change of [{ rooms: 1 }, { roomCode: "Standard" }, { checkOut: "2026-12-27" }, { adults: 5 }, { propertyId: 6 }]) {

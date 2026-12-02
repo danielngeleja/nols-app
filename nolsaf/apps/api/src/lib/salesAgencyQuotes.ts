@@ -383,7 +383,17 @@ export async function assertCanQuote(db: any, salesPartnerId: number, clientPhon
 // The client pays through the public booking route
 // ---------------------------------------------------------------------------
 
-export type QuoteBookingCheck = { quoteId: number; optionId: number; salesPartnerId: number };
+export type QuoteBookingCheck = { quoteId: number; optionId: number; salesPartnerId: number; quotedTotal: number };
+
+/**
+ * The client is charged exactly what the quote showed, or nothing. The booking
+ * route prices from live rates; a change since the quote was sent (room price,
+ * owner discount or commission) refuses payment instead of charging a
+ * different amount. Whole shillings, as quotes store them.
+ */
+export function quotePriceMatches(check: QuoteBookingCheck, accommodationGross: number): boolean {
+  return Math.round(accommodationGross) === Math.round(check.quotedTotal);
+}
 
 /**
  * Called by POST /api/public/bookings when the request carries a quote token:
@@ -413,7 +423,7 @@ export async function checkQuoteForBooking(db: any, token: unknown, position: un
     option.adults === Number(booking.adults ?? 1) &&
     option.children === Number(booking.children ?? 0);
   if (!same) return { ok: false, reason: "The booking does not match the quoted option." };
-  return { ok: true, check: { quoteId: quote.id, optionId: option.id, salesPartnerId: quote.salesPartnerId } };
+  return { ok: true, check: { quoteId: quote.id, optionId: option.id, salesPartnerId: quote.salesPartnerId, quotedTotal: Number(option.totalPrice) } };
 }
 
 /**

@@ -846,6 +846,18 @@ export async function runEventBookingLifecycle(db: any, now = new Date()) {
         },
         payoutStatus: {
           in: ["HELD", "ON_HOLD"]
+        },
+        // Only rows this pass can move. A pending cancellation or an open
+        // claim waits for an admin; picking it up again every pass would fill
+        // the batch and starve expiries and settlements behind it.
+        cancellationRequestedAt: null,
+        settlementPreparedAt: null,
+        claims: {
+          none: {
+            status: {
+              not: "RESOLVED"
+            }
+          }
         }
       }, {
         status: "PAYMENT_PENDING",
@@ -861,6 +873,9 @@ export async function runEventBookingLifecycle(db: any, now = new Date()) {
           propertyId: true
         }
       }
+    },
+    orderBy: {
+      id: "asc"
     },
     take: 100
   });

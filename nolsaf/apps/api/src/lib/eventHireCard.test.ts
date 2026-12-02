@@ -38,7 +38,7 @@ vi.mock("./coralcommerce.helpers.js", () => ({
 vi.mock("./serviceAvailability.js", () => ({
   getPaymentMethodAvailability: h.gate
 }));
-import { eventCallbackSourceAllowed, handleEventCardCallback, startEventCard, validEventCallbackCapability } from "./eventHireCard.js";
+import { eventCallbackSourceAllowed, handleEventCardCallback, reportedNoticeAmount, startEventCard, validEventCallbackCapability } from "./eventHireCard.js";
 const token = "a".repeat(43),
   ref = `EHV-${"b".repeat(32)}`,
   actor = {
@@ -265,6 +265,22 @@ describe("callback capability and provider proof", () => {
       amount: 141000,
       currency: "TZS"
     });
+  });
+  it("passes the provider's stated amount on, so a short collection cannot confirm", async () => {
+    h.decrypt.mockReturnValue({ Identifier: ref, Stamp: ref, TransactionID: "123456", Status: "Success", Code: "000", ISOCode: "00", Amount: "70,500" });
+    await handleEventCardCallback(db, ref, token, "cipher");
+    expect(h.settle).toHaveBeenCalledWith(db, expect.objectContaining({ amount: 70500 }));
+  });
+  it("refuses an unreadable stated amount", async () => {
+    h.decrypt.mockReturnValue({ Identifier: ref, Stamp: ref, TransactionID: "123456", Status: "Success", Code: "000", ISOCode: "00", Amount: "141000.50" });
+    await expect(handleEventCardCallback(db, ref, token, "cipher")).rejects.toMatchObject({ code: "PAYMENT_MISMATCH" });
+    expect(h.settle).not.toHaveBeenCalled();
+  });
+  it("reads the stated amount from the known notice fields", () => {
+    expect(reportedNoticeAmount({})).toBeNull();
+    expect(reportedNoticeAmount({ ProductTotal: 141000 })).toBe(141000);
+    expect(reportedNoticeAmount({ Order: { ProductTotal: "141000.00" } })).toBe(141000);
+    expect(reportedNoticeAmount({ TotalAmount: "abc" })).toBe("INVALID");
   });
   it("a verified decline releases the slot without creating revenue", async () => {
     h.decrypt.mockReturnValue({

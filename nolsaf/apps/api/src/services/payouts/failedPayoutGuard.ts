@@ -26,7 +26,7 @@ import { prisma } from "@nolsaf/prisma";
 import type { Disbursement } from "@prisma/client";
 import { azamPayTransactionStatus } from "../azampay/disbursement/client.js";
 import { normalizeAzamPayFinalStatus } from "../azampay/disbursement/contract.js";
-import { applyProviderEvent, divertToSecurityReview, PayoutStateError } from "./ledger.js";
+import { applyProviderEvent, divertToSecurityReview, freezeReplacementsAfterLateSuccess, PayoutStateError } from "./ledger.js";
 
 export const PRIOR_FAILURE_LOOKBACK_DAYS = 30;
 export const FAILURE_RECONFIRMED_EVENT = "FAILURE_RECONFIRMED";
@@ -82,19 +82,26 @@ export async function assertPriorFailuresConfirmed(disbursement: Pick<Disburseme
     }
 
     if (verdict === "success") {
-      // The normal path records the conflict, alerts, and holds every replacement.
+      // The normal path records the conflict on the old payout. The status was
+      // asked by the old payout's own pgReferenceId, so that is the reference
+      // the event carries: a reply that omits or reformats it must not fail
+      // correlation and skip the hold.
       await applyProviderEvent(prior.id, {
         eventType: "STATUS_POLL",
         callback: {
           initiatorReferenceId: "",
           fspReferenceId: String((reply as any).fspReferenceId ?? ""),
-          pgReferenceId: reply.pgReferenceId,
+          pgReferenceId: prior.pgReferenceId!,
           amount: String((reply as any).amount ?? prior.amount),
           status: "success",
           message: reply.message ?? "",
           operator: String((reply as any).operator ?? ""),
         },
       });
+      // Hold every other replacement directly too, whatever the event path
+      // decided (an amount or operator mismatch only writes a note there).
+      // Rows already held are skipped, so a second pass is harmless.
+      await freezeReplacementsAfterLateSuccess(prior.id);
       await divertToSecurityReview(
         disbursement.id,
         `Earlier payout ${prior.externalReferenceId} to this payee was reported FAILED, then PAID by AzamPay. Held so the payee is not paid twice.`

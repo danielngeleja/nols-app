@@ -21,7 +21,7 @@ import { effectiveRoomSelectionCode, matchingRoomSelectionCodes, roomsSpecEntrie
 import { bedsPerSellableUnit } from "../lib/roomSpecBeds.js";
 import { accommodationTotals, effectiveCommissionPercent, nightlyNetFor, roomCodeToTypeKey, roomTypeKeyFromSpec } from "../lib/stayPrice.js";
 import { recordAgencyAttribution } from "../lib/salesAgency.js";
-import { attachQuoteBooking, checkQuoteForBooking, type QuoteBookingCheck } from "../lib/salesAgencyQuotes.js";
+import { attachQuoteBooking, checkQuoteForBooking, quotePriceMatches, type QuoteBookingCheck } from "../lib/salesAgencyQuotes.js";
 import { recordAcquisitionSource } from "../lib/acquisitionSource.js";
 
 /**
@@ -870,7 +870,10 @@ router.post("/", bookingLimiter, maybeAuth as any, async (req: Request, res: Res
       return res.status(400).json({ error: "Guest capacity exceeded", message: `This selection sleeps up to ${totals.maximumGuests} guests.`, maxGuests: totals.maximumGuests, requestId });
     }
     const { accommodationGross } = totals;
-    
+    if (quoteCheck && !quotePriceMatches(quoteCheck, accommodationGross)) {
+      return res.status(409).json({ error: "The price has changed since this quote was sent. Ask your sales partner for a new quote.", code: "QUOTE_PRICE_CHANGED", requestId });
+    }
+
     // Add transportation fare if included
     let transportFare = 0;
     if (data.includeTransport) {
