@@ -48,6 +48,7 @@ import {
   Banknote,
   Building2,
   BadgeCheck,
+  Sparkles,
   UsersRound,
   Fuel,
   Bus,
@@ -2160,6 +2161,33 @@ export default function PublicPropertyDetailPage() {
   const [availabilityData, setAvailabilityData] = useState<any | null>(null);
   const [selectedRoomCode, setSelectedRoomCode] = useState<string | null>(null);
   const [datePickerSignal, setDatePickerSignal] = useState(0);
+
+  // The phone booking bar is fixed to the bottom; tell the Twiga launcher how
+  // far up its top edge is so the two never sit on each other.
+  const stickyBarCleanup = useRef<(() => void) | null>(null);
+  const liftChatAboveBar = useCallback((el: HTMLDivElement | null) => {
+    stickyBarCleanup.current?.();
+    stickyBarCleanup.current = null;
+    const root = document.documentElement;
+    if (!el) {
+      delete root.dataset.stickyBar;
+      root.style.removeProperty("--sticky-bar-lift");
+      return;
+    }
+    const measure = () => {
+      const top = el.getBoundingClientRect().top;
+      root.style.setProperty("--sticky-bar-lift", `${Math.max(0, Math.round(window.innerHeight - top))}px`);
+    };
+    root.dataset.stickyBar = "1";
+    measure();
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : null;
+    ro?.observe(el);
+    window.addEventListener("resize", measure);
+    stickyBarCleanup.current = () => {
+      ro?.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, []);
   const [, setAvailabilitySocket] = useState<Socket | null>(null);
   const [, setAvailabilityConnected] = useState(false);
   const [availabilityRefreshTick, setAvailabilityRefreshTick] = useState(0);
@@ -3200,8 +3228,8 @@ export default function PublicPropertyDetailPage() {
                             <span>({count} review{count === 1 ? "" : "s"})</span>
                           </span>
                         ) : (
-                          <span className="inline-flex items-center gap-1 font-medium text-[#02665e]">
-                            <Star className="h-3.5 w-3.5" aria-hidden /> New on NoLSAF
+                          <span className="inline-flex items-center gap-1 rounded-full bg-[#02665e]/[0.07] px-2.5 py-0.5 text-[12.5px] font-semibold text-[#02665e]">
+                            <Sparkles className="h-3 w-3" aria-hidden /> New on NoLSAF
                           </span>
                         )}
                         {isLongStay && roomRows.length > 0 ? (
@@ -3224,29 +3252,31 @@ export default function PublicPropertyDetailPage() {
                     <ChevronDown className="h-4 w-4 shrink-0 text-[#02665e]" aria-hidden />
                   </a>
                 ) : (
-                <div className="relative box-border flex w-full flex-none items-center gap-3.5 overflow-hidden rounded-lg border border-solid border-slate-200 bg-white px-4 py-3 sm:w-auto lg:min-w-[340px]">
-                  <span className="relative flex h-10 w-10 flex-none items-center justify-center rounded-md bg-[#02665e]/[0.08] ring-1 ring-inset ring-[#02665e]/15">
-                    <ShieldCheck className="h-5 w-5 text-[#02665e]" aria-hidden />
-                    <span className="absolute -bottom-0.5 -right-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-emerald-500 ring-2 ring-white">
-                      <Check className="h-2.5 w-2.5 text-white" strokeWidth={3.5} aria-hidden />
-                    </span>
+                /* Verified strip: one mark, the claim with its three checks, and the policy link
+                   as its own column so nothing floats. Wraps cleanly on phones. */
+                <div className="box-border flex w-full flex-none items-center gap-3 rounded-lg border border-solid border-slate-200 bg-white py-2.5 pl-3 pr-2 sm:w-auto lg:min-w-[360px]">
+                  <span className="grid h-9 w-9 flex-none place-items-center rounded-full bg-[#02665e] text-white shadow-[0_0_0_4px_rgba(2,102,94,0.1)]">
+                    <BadgeCheck className="h-[18px] w-[18px]" aria-hidden />
                   </span>
                   <div className="min-w-0 flex-1">
-                    <p className="m-0 flex items-center justify-between gap-3 text-[13.5px] font-bold leading-tight text-slate-900">
-                      Verified by NoLSAF
-                      <Link href="/verification-policy" className="text-[11.5px] font-semibold text-[#02665e] no-underline hover:underline">
-                        How we verify
-                      </Link>
-                    </p>
-                    <ul className="m-0 mt-1.5 flex list-none flex-wrap gap-x-3 gap-y-1 p-0 text-[11.5px] text-slate-600">
-                      {["Site visited", "Location checked", "Documents reviewed"].map((item) => (
-                        <li key={item} className="inline-flex items-center gap-1 whitespace-nowrap">
-                          <Check className="h-3 w-3 text-emerald-600" strokeWidth={3} aria-hidden />
+                    <p className="m-0 text-[13.5px] font-bold leading-tight text-slate-900">Verified by NoLSAF</p>
+                    <ul className="m-0 mt-1 flex list-none flex-wrap items-center gap-y-0.5 p-0 text-[11.5px] font-medium text-slate-500">
+                      {["Site visited", "Location checked", "Documents reviewed"].map((item, i) => (
+                        <li key={item} className="inline-flex items-center whitespace-nowrap">
+                          {i > 0 && <span className="mx-1.5 h-1 w-1 rounded-full bg-slate-300" aria-hidden />}
                           {item}
                         </li>
                       ))}
                     </ul>
                   </div>
+                  <Link
+                    href="/verification-policy"
+                    aria-label="How we verify properties"
+                    className="inline-flex h-8 flex-none items-center gap-0.5 self-center rounded-md pl-2 pr-1 text-[12px] font-semibold text-[#02665e] no-underline transition-colors hover:bg-[#02665e]/[0.06]"
+                  >
+                    <span className="hidden sm:inline">How we verify</span>
+                    <ChevronRight className="h-4 w-4" aria-hidden />
+                  </Link>
                 </div>
                 )}
               </div>
@@ -3661,7 +3691,7 @@ export default function PublicPropertyDetailPage() {
                   {/* Phones and tablets: the booking card sits far down, so keep price and the next step one tap away */}
                   {typeof document !== "undefined" &&
                     createPortal(
-                      <div className="fixed inset-x-0 bottom-[calc(60px+env(safe-area-inset-bottom,0px))] z-40 border-0 border-t border-solid border-slate-200 bg-white/95 px-4 py-2.5 shadow-[0_-8px_24px_-12px_rgba(15,23,42,0.18)] backdrop-blur md:bottom-0 lg:hidden">
+                      <div ref={liftChatAboveBar} className="fixed inset-x-0 bottom-[calc(60px+env(safe-area-inset-bottom,0px))] z-40 border-0 border-t border-solid border-slate-200 bg-white/95 px-4 py-2.5 shadow-[0_-8px_24px_-12px_rgba(15,23,42,0.18)] backdrop-blur md:bottom-0 lg:hidden">
                         <div className="mx-auto flex max-w-3xl items-center gap-3">
                           <div className="min-w-0 flex-1">
                             <p className="m-0 flex items-baseline gap-1 text-[15px] font-bold text-slate-900">
@@ -3875,10 +3905,10 @@ export default function PublicPropertyDetailPage() {
                     <motion.div
                       key={r.roomType + "-" + idx}
                       transition={{ duration: 0.42, delay: idx * 0.07, ease: [0.2, 0.8, 0.2, 1] }}
-                      className="flex flex-col overflow-hidden rounded-2xl border border-solid border-slate-200 bg-white shadow-sm transition-shadow duration-300 hover:shadow-md md:flex-row"
+                      className="flex flex-col overflow-hidden rounded-lg border border-solid border-slate-200 bg-white shadow-sm transition-shadow duration-300 hover:shadow-md sm:rounded-2xl md:flex-row"
                     >
-                      {/* Details */}
-                      <div className="min-w-0 flex-1 p-4 sm:p-5">
+                      {/* Details: phones get one card with flat sections inside, not boxes in boxes */}
+                      <div className="min-w-0 flex-1 p-3.5 sm:p-5">
                         {/* Header */}
                         <div className="flex items-center gap-3">
                           <span className="inline-flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full bg-[#02665e] text-[13px] font-bold tabular-nums text-white">
@@ -3903,7 +3933,7 @@ export default function PublicPropertyDetailPage() {
 
                         {/* Spec strip */}
                         {specs.length ? (
-                          <div className="mt-3.5 grid grid-cols-2 overflow-hidden rounded-xl border border-solid border-slate-200 sm:grid-cols-4">
+                          <div className="mt-3.5 grid grid-cols-2 overflow-hidden rounded-md border border-solid border-slate-200 sm:grid-cols-4 sm:rounded-xl">
                             {specs.map(({ key, label, value, Icon }, i) => (
                               <div
                                 key={key}
@@ -3942,12 +3972,13 @@ export default function PublicPropertyDetailPage() {
                           </p>
                         ) : null}
 
-                        {r.bookingMode === "ENTIRE_UNIT" && r.bedrooms.length > 0 && <section className="mt-3.5 rounded-xl border border-solid border-slate-200 bg-white p-3 sm:p-4" aria-label="Sleeping arrangements">
-                          <div className="mb-3 flex items-center gap-2"><BedDouble className="h-4 w-4 text-[#02665e]" aria-hidden /><h4 className="m-0 text-[13px] font-bold text-slate-900">Sleeping arrangements</h4></div>
-                          <div className="grid gap-2 sm:grid-cols-2">{r.bedrooms.map((bedroom, bedroomIndex) => <div key={bedroomIndex} className="flex min-w-0 items-center gap-2.5 rounded-lg border border-solid border-slate-200 bg-slate-50 px-3 py-2.5">
-                            <span className="inline-flex h-7 w-7 flex-none items-center justify-center rounded-full bg-[#02665e]/10 text-[11px] font-bold tabular-nums text-[#02665e]">{bedroomIndex + 1}</span>
+                        {/* Phones: a heading and one divided list, full width. Larger screens: the boxed two-column version. */}
+                        {r.bookingMode === "ENTIRE_UNIT" && r.bedrooms.length > 0 && <section className="mt-3.5 sm:rounded-xl sm:border sm:border-solid sm:border-slate-200 sm:bg-white sm:p-4" aria-label="Sleeping arrangements">
+                          <div className="mb-2 flex items-center gap-2 sm:mb-3"><BedDouble className="h-4 w-4 text-[#02665e]" aria-hidden /><h4 className="m-0 text-[13px] font-bold text-slate-900">Sleeping arrangements</h4></div>
+                          <div className="overflow-hidden rounded-md border border-solid border-slate-200 sm:grid sm:grid-cols-2 sm:gap-2 sm:overflow-visible sm:rounded-none sm:border-0">{r.bedrooms.map((bedroom, bedroomIndex) => <div key={bedroomIndex} className={`flex min-w-0 items-center gap-2.5 px-3 py-2.5 sm:rounded-lg sm:border sm:border-solid sm:border-slate-200 sm:bg-slate-50 ${bedroomIndex > 0 ? "border-0 border-t border-solid border-slate-200 sm:border-t" : ""}`}>
+                            <span className="inline-flex h-6 w-6 flex-none items-center justify-center rounded-full bg-[#02665e]/10 text-[11px] font-bold tabular-nums text-[#02665e] sm:h-7 sm:w-7">{bedroomIndex + 1}</span>
                             <div className="min-w-0 flex-1"><div className="truncate text-[13px] font-semibold text-slate-900" title={bedroom.name}>{bedroom.name}</div><div className="truncate text-[12px] text-slate-600" title={bedroomBedsLabel(bedroom.bedsSummary)}>{bedroomBedsLabel(bedroom.bedsSummary)}</div></div>
-                            {bedroom.sleeps ? <span className="inline-flex flex-none items-center gap-1 rounded-full border border-solid border-[#02665e]/15 bg-[#02665e]/5 px-2 py-1 text-[11px] font-semibold whitespace-nowrap text-[#02665e]" title={`Sleeps ${bedroom.sleeps} ${bedroom.sleeps === 1 ? "guest" : "guests"}`}><Users className="h-3 w-3" aria-hidden />{bedroom.sleeps} {bedroom.sleeps === 1 ? "guest" : "guests"}</span> : null}
+                            {bedroom.sleeps ? <span className="inline-flex flex-none items-center gap-1 whitespace-nowrap text-[11.5px] font-semibold text-[#02665e] sm:rounded-full sm:border sm:border-solid sm:border-[#02665e]/15 sm:bg-[#02665e]/5 sm:px-2 sm:py-1 sm:text-[11px]" title={`Sleeps ${bedroom.sleeps} ${bedroom.sleeps === 1 ? "guest" : "guests"}`}><Users className="h-3 w-3" aria-hidden />{bedroom.sleeps} {bedroom.sleeps === 1 ? "guest" : "guests"}</span> : null}
                           </div>)}</div>
                         </section>}
 

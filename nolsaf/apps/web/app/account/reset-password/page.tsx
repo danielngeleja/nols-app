@@ -5,6 +5,7 @@ import { AlertCircle, ArrowBigUp, ArrowRight, Check, CheckCircle2, Clock, Eye, E
 import { useRouter, useSearchParams } from "next/navigation";
 import { validatePasswordAgainstPolicy } from "@/lib/passwordPolicy";
 import { useServerPasswordPolicy } from "@/hooks/useServerPasswordPolicy";
+import ResetSteps from "@/components/auth/ResetSteps";
 
 // The token is kept here for the life of the tab once it is taken out of the
 // address bar, so a reload still works but the link does not sit in history.
@@ -235,6 +236,14 @@ export default function ResetPasswordPage() {
           )}
 
           {link.state === "invalid" && <InvalidLink reason={link.reason} isOnboarding={isOnboarding} loginHref={loginHref} />}
+
+          {/* Resets only: the same three steps as the forgot-password screen.
+              A first password (onboarding) has no "Account / Verify" before it. */}
+          {link.state === "valid" && !firstPassword && done !== "already_set" && (
+            <div className="flex justify-center border-0 border-b border-solid border-slate-100 px-6 pb-4 pt-5">
+              <ResetSteps current={done === "saved" ? 4 : 3} />
+            </div>
+          )}
 
           {link.state === "valid" && done && (
             <div className="px-6 py-8">

@@ -49,11 +49,59 @@ export default function EventVenueHireOptions({ packages, cleaningFee, venueSlug
               </div>
               <details className={styles.packageBreakdown}>
                 <summary aria-label={`${title} price breakdown`}>Price breakdown <ChevronDown className="h-4 w-4 shrink-0" aria-hidden /></summary>
-                <dl className={styles.packageCosts}>
-                  <div><dt>Venue hire</dt><dd>{tsh(clientPrice)}</dd></div>
-                  {cleaning > 0 && <div><dt>Cleaning</dt><dd>{tsh(cleaning)}</dd></div>}
-                  <div><dt>Refundable deposit</dt><dd>{deposit == null ? "To confirm" : deposit === 0 ? "None" : tsh(deposit)}</dd></div>
-                </dl>
+                {(() => {
+                  const charges = [
+                    { tone: "hire", name: "Venue hire", value: clientPrice, amount: tsh(clientPrice), note: "Includes the NoLSAF service fee" },
+                    ...(cleaning > 0 ? [{ tone: "cleaning", name: "Cleaning", value: cleaning, amount: tsh(cleaning), note: "After the event" }] : []),
+                    {
+                      tone: "deposit",
+                      name: "Refundable deposit",
+                      value: deposit ?? 0,
+                      amount: deposit == null ? "To confirm" : deposit === 0 ? "None" : tsh(deposit),
+                      note: deposit ? "Returned once the venue is checked" : "Held against damage",
+                    },
+                  ];
+                  const totalText = total == null ? "To confirm" : tsh(total);
+                  return (
+                    <>
+                      {/* Wide screens: one bar split by each charge's share, and a legend row ending in the total */}
+                      <div className={styles.costSplit}>
+                        <div className={styles.costBar} aria-hidden>
+                          {charges.filter(c => c.value > 0).map(c => (
+                            <span key={c.tone} data-tone={c.tone} style={{ flexGrow: c.value }} />
+                          ))}
+                        </div>
+                        <dl className={styles.costLegend}>
+                          {charges.map(c => (
+                            <div key={c.tone} data-tone={c.tone}>
+                              <dt><span className={styles.costSwatch} aria-hidden />{c.name}</dt>
+                              <dd>{c.amount}</dd>
+                            </div>
+                          ))}
+                          <div data-tone="total">
+                            <dt>Total at checkout</dt>
+                            <dd>{totalText}</dd>
+                          </div>
+                        </dl>
+                        <p className={styles.costFootnote}>
+                          Venue hire includes the NoLSAF service fee.{deposit ? " The deposit is returned once the venue is checked." : ""}
+                        </p>
+                      </div>
+
+                      {/* Narrow screens: the vertical step line, ending at the total */}
+                      <ol className={styles.packageCosts}>
+                        {[...charges, { tone: "total", name: "Total at checkout", amount: totalText, note: "Due at checkout" }].map(step => (
+                          <li key={step.tone} data-tone={step.tone}>
+                            <span className={styles.costDot} aria-hidden />
+                            <span className={styles.costName}>{step.name}</span>
+                            <span className={styles.costAmount}>{step.amount}</span>
+                            <span className={styles.costNote}>{step.note}</span>
+                          </li>
+                        ))}
+                      </ol>
+                    </>
+                  );
+                })()}
               </details>
             </li>
           );

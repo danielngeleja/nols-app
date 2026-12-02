@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { motion } from "framer-motion";
 import { createPortal } from "react-dom";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -37,6 +37,8 @@ import {
   ShoppingBag,
   Store,
   PartyPopper,
+  BedDouble,
+  CalendarRange,
   Gamepad2,
   Dumbbell,
   Tag,
@@ -1132,15 +1134,22 @@ export default function PropertiesPage() {
 
           <SectionSeparator pillLabel="Browse" className="my-5" />
 
-          <div role="group" aria-label="What to browse" className="mb-4 inline-flex max-w-full flex-wrap gap-1 rounded-lg border border-solid border-slate-200 bg-slate-50 p-1">
-            {[
-              { key: "all", label: "All stays" },
-              { key: "nightly", label: "Nightly" },
-              { key: "long-stay", label: "Long stays" },
-              { key: "events", label: "Event venues" },
-            ].map(({ key, label }) => (
+          {/* One switcher: thin dividers between options, hidden beside the selected one. "All stays" needs no icon. */}
+          <div role="group" aria-label="What to browse" className="mb-4 inline-flex max-w-full items-center overflow-x-auto rounded-md border border-solid border-slate-200 bg-white p-1 [scrollbar-width:none]">
+            {([
+              { key: "all", label: "All stays", Icon: null },
+              { key: "nightly", label: "Nightly", Icon: BedDouble },
+              { key: "long-stay", label: "Long stays", Icon: CalendarRange },
+              { key: "events", label: "Event venues", Icon: PartyPopper },
+            ] as const).map(({ key, label, Icon }, i, all) => (
+              <Fragment key={key}>
+              {i > 0 && (
+                <span
+                  aria-hidden
+                  className={`mx-0.5 h-4 w-px flex-none transition-opacity ${rental === key || rental === all[i - 1].key ? "bg-transparent" : "bg-slate-200"}`}
+                />
+              )}
               <button
-                key={key}
                 type="button"
                 aria-pressed={rental === key}
                 onClick={() => {
@@ -1152,11 +1161,12 @@ export default function PropertiesPage() {
                   if (sortNow === "price_asc" || sortNow === "price_desc") next.delete("sort");
                   router.push(propertiesUrl(next));
                 }}
-                className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md border-0 px-3 py-1.5 text-xs font-semibold ${rental === key ? "bg-[#02665e] text-white" : "bg-transparent text-slate-600 hover:bg-slate-100"}`}
+                className={`inline-flex min-h-9 flex-none cursor-pointer items-center gap-1.5 whitespace-nowrap rounded border-0 px-3.5 text-sm font-semibold [font-family:inherit] transition-colors ${rental === key ? "bg-[#02665e] text-white" : "bg-transparent text-slate-600 hover:bg-slate-50 hover:text-[#02665e]"}`}
               >
-                {key === "events" ? <PartyPopper className="h-3.5 w-3.5" aria-hidden /> : null}
+                {Icon ? <Icon className={`size-4 shrink-0 ${rental === key ? "" : "text-slate-400"}`} aria-hidden /> : null}
                 {label}
               </button>
+              </Fragment>
             ))}
           </div>
 

@@ -1227,6 +1227,9 @@ export default function FloatingChatWidget({
       {mobileBottomOffset > 0 && (
         <style>{`@media (max-width:767px){.twiga-launcher{bottom:${20 + mobileBottomOffset}px !important}.twiga-panel{bottom:${20 + mobileBottomOffset}px !important}.twiga-preview{bottom:${88 + mobileBottomOffset}px !important}}`}</style>
       )}
+      {/* A page with a sticky action bar (property booking bar) sets html[data-sticky-bar] and
+          --sticky-bar-lift (viewport bottom to the bar's top); the launcher then sits above it. */}
+      <style>{`@media (max-width:1023px){html[data-sticky-bar] .twiga-launcher{bottom:calc(var(--sticky-bar-lift,0px) + 12px) !important}html[data-sticky-bar] .twiga-preview{bottom:calc(var(--sticky-bar-lift,0px) + 76px) !important}}`}</style>
 
       {isOpen && (
         <div
