@@ -27,9 +27,10 @@ export default function EventVenueFacilitiesRules({ provided, allowed, noiseCuto
   const hasFacilities = inventory.length > 0 || utilities.length > 0;
   const chairsNeeded = provided.chairs && capacitySeated ? Math.max(0, capacitySeated - provided.chairs) : 0;
 
+  // Allowed first, then what is not: two equal lists, read left to right.
   const ruleGroups = [
-    { title: "Restrictions", rules: ALLOWED.filter(({ key }) => !allowed[key]), Icon: CircleAlert, allowed: false },
     { title: "Allowed", rules: ALLOWED.filter(({ key }) => allowed[key]), Icon: CircleCheck, allowed: true },
+    { title: "Not allowed", rules: ALLOWED.filter(({ key }) => !allowed[key]), Icon: CircleAlert, allowed: false },
   ].filter(({ rules }) => rules.length > 0);
 
   return (
@@ -67,7 +68,7 @@ export default function EventVenueFacilitiesRules({ provided, allowed, noiseCuto
           <div className={styles.ruleGroups}>
             {ruleGroups.map(group => (
               <section key={group.title} aria-label={group.title} className={styles.ruleGroup} data-allowed={group.allowed}>
-                <h4><group.Icon className="h-4 w-4 shrink-0" aria-hidden />{group.title}</h4>
+                <h4><group.Icon className="h-4 w-4 shrink-0" aria-hidden />{group.title}<span className={styles.ruleCount}>{group.rules.length}</span></h4>
                 <ul>
                   {group.rules.map(({ key, label }) => {
                     const Icon = ruleIcons[key] ?? group.Icon;

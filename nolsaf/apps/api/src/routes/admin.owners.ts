@@ -1154,13 +1154,20 @@ router.get("/:id", async (req, res) => {
     });
     if (!owner) return res.status(404).json({ error: "Owner not found" });
 
-    const [money, invoices] = await Promise.all([
+    // A booking has two invoice rows under this owner: the guest's INV- invoice
+    // (PAID when the guest pays; total = what the guest paid, netPayable = the
+    // owner's share) and the owner's OINV- payout claim (PAID when NoLSAF pays
+    // the owner). Money comes from guest invoices only, and "paid invoices"
+    // counts payout claims only, so one paid booking never counts twice.
+    const payoutClaim = { invoiceNumber: { startsWith: "OINV-" } };
+    const [money, invoices, invoicesPaid] = await Promise.all([
       prisma.invoice.aggregate({
-        where: { ownerId: id, status: "PAID" },
+        where: { ownerId: id, status: "PAID", NOT: payoutClaim },
         _sum: { netPayable: true, total: true, commissionAmount: true },
         _count: { _all: true },
       }),
-      prisma.invoice.count({ where: { ownerId: id } }),
+      prisma.invoice.count({ where: { ownerId: id, ...payoutClaim } }),
+      prisma.invoice.count({ where: { ownerId: id, status: "PAID", ...payoutClaim } }),
     ]);
 
     // Convert dates to ISO strings
@@ -1191,6 +1198,7 @@ router.get("/:id", async (req, res) => {
       partners,
       snapshot: {
         invoicesCount: invoices,
+        invoicesPaidCount: invoicesPaid,
         revenue: {
           netSum: Number(money._sum.netPayable ?? 0),
           grossSum: Number(money._sum.total ?? 0),
@@ -1203,7 +1211,7 @@ router.get("/:id", async (req, res) => {
   } catch (err: any) {
     if (err instanceof Prisma.PrismaClientKnownRequestError && (err.code === 'P2021' || err.code === 'P2022')) {
       console.warn('Prisma schema mismatch when querying owner by id:', err.message);
-      return res.status(200).json({ owner: null, capabilities: null, partners: null, snapshot: { invoicesCount: 0, revenue: { netSum: 0, grossSum: 0, commissionSum: 0, paidCount: 0 }, nrmsBilling: null } });
+      return res.status(200).json({ owner: null, capabilities: null, partners: null, snapshot: { invoicesCount: 0, invoicesPaidCount: 0, revenue: { netSum: 0, grossSum: 0, commissionSum: 0, paidCount: 0 }, nrmsBilling: null } });
     }
     console.error('Unhandled error in GET /admin/owners/:id', err);
     return res.status(500).json({ error: 'Internal server error' });
@@ -1419,7 +1427,9 @@ router.get("/:id/statement", async (req, res) => {
 
     // Totals are computed from the same rows the document lists, so the
     // summary and the line items can never disagree.
-    const paidInvoices = invoices.filter(inv => inv.status === "PAID");
+    // Guest invoices only: the owner's OINV- payout claim for the same booking
+    // would count it twice (see GET /:id).
+    const paidInvoices = invoices.filter(inv => inv.status === "PAID" && !String(inv.invoiceNumber ?? "").startsWith("OINV-"));
     const bookings = {
       invoiceCount: invoices.length,
       paidCount: paidInvoices.length,

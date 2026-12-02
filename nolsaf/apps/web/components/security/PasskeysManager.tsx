@@ -238,13 +238,21 @@ export default function PasskeysManager({
           id,
           rawId,
           type,
-          response: { attestationObject: attObj, clientDataJSON: clientData },
+          response: {
+            attestationObject: attObj,
+            clientDataJSON: clientData,
+            transports: typeof cred.response.getTransports === "function" ? cred.response.getTransports() : undefined,
+          },
           clientExtensionResults,
           name: "My device",
         }),
       })
       if (!verifyRes.ok) {
         const b = await verifyRes.json().catch(() => null)
+        if (b && b.message && !b.details) {
+          setError(b.message)
+          return
+        }
         const extra = b && (b.details || b.message)
         setError(((b && b.error) || `Failed (status ${verifyRes.status})`) + (extra ? `: ${extra}` : ""))
         return

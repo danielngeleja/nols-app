@@ -11,7 +11,9 @@ import {
   CheckCheck,
   ChevronDown,
   ExternalLink,
+  Handshake,
   Inbox,
+  LifeBuoy,
   Loader2,
   LockKeyhole,
   Mail,
@@ -22,10 +24,12 @@ import {
   ShieldAlert,
   CheckCircle2,
   Truck,
+  UsersRound,
   Wallet,
   X,
 } from "lucide-react";
 import { adminRefOrId, useAdminHref } from "@/lib/adminRecordRefs";
+import { cleanAlertBody } from "@/lib/adminAlertText";
 
 type Message = {
   id: string;
@@ -47,7 +51,8 @@ type Message = {
   clearsAt?: string | null;
 };
 
-type Category = "system" | "privacy" | "money" | "bookings" | "properties" | "transport" | "other";
+// Mirrors AdminCategory in apps/api/src/lib/adminNotificationKinds.ts (security and system share one chip).
+type Category = "system" | "privacy" | "money" | "bookings" | "properties" | "sales" | "support" | "people" | "transport" | "other";
 
 const PAGE_SIZE = 50;
 
@@ -57,6 +62,9 @@ const CATEGORIES: Array<{ key: Category; label: string; icon: typeof Bell; text:
   { key: "money", label: "Payments and payouts", icon: Wallet, text: "text-emerald-700", tile: "bg-emerald-50 text-emerald-700", bar: "bg-emerald-500" },
   { key: "bookings", label: "Bookings", icon: CalendarCheck, text: "text-sky-700", tile: "bg-sky-50 text-sky-700", bar: "bg-sky-500" },
   { key: "properties", label: "Properties", icon: Building2, text: "text-indigo-700", tile: "bg-indigo-50 text-indigo-700", bar: "bg-indigo-500" },
+  { key: "sales", label: "Sales", icon: Handshake, text: "text-teal-700", tile: "bg-teal-50 text-teal-700", bar: "bg-teal-500" },
+  { key: "support", label: "Support", icon: LifeBuoy, text: "text-orange-700", tile: "bg-orange-50 text-orange-700", bar: "bg-orange-400" },
+  { key: "people", label: "People", icon: UsersRound, text: "text-cyan-700", tile: "bg-cyan-50 text-cyan-700", bar: "bg-cyan-500" },
   { key: "transport", label: "Transport", icon: Truck, text: "text-amber-700", tile: "bg-amber-50 text-amber-700", bar: "bg-amber-400" },
   { key: "other", label: "Other", icon: Bell, text: "text-neutral-600", tile: "bg-neutral-100 text-neutral-600", bar: "bg-neutral-400" },
 ];
@@ -66,7 +74,7 @@ function categoryOf(m: Message): Category {
   // The server's registry decides when it knows the kind.
   const server = String(m.category || "");
   if (server === "security" || server === "system") return "system";
-  if (["privacy", "money", "bookings", "properties", "transport"].includes(server)) return server as Category;
+  if (["privacy", "money", "bookings", "properties", "sales", "support", "people", "transport"].includes(server)) return server as Category;
   if (server) return "other";
   const kind = String(m.meta?.notificationKind || "");
   const type = String(m.type || "");
@@ -77,6 +85,7 @@ function categoryOf(m: Message): Category {
   if (type === "invoice" || kind.startsWith("payment") || kind.includes("payout")) return "money";
   if (type === "booking" || type === "cancellation" || kind.startsWith("group_stay")) return "bookings";
   if (type === "ride" || kind.startsWith("transport")) return "transport";
+  if (kind.startsWith("sales_")) return "sales";
   if (type === "property" && !kind.startsWith("nrms") && !kind.startsWith("sales")) return "properties";
   return "other";
 }
@@ -264,7 +273,7 @@ export default function Page() {
 
   const currentItems = tab === "unread" ? unread : viewed;
   const counts = useMemo(() => {
-    const out: Record<Category, number> = { system: 0, privacy: 0, money: 0, bookings: 0, properties: 0, transport: 0, other: 0 };
+    const out: Record<Category, number> = { system: 0, privacy: 0, money: 0, bookings: 0, properties: 0, sales: 0, support: 0, people: 0, transport: 0, other: 0 };
     for (const m of currentItems) out[categoryOf(m)] += 1;
     return out;
   }, [currentItems]);
@@ -566,7 +575,7 @@ export default function Page() {
                         <span className={`text-sm text-neutral-900 ${m.unread ? "font-bold" : "font-semibold"}`}>{m.title || "Notification"}</span>
                         <span className={`text-[11px] font-semibold ${c.text}`}>{c.label}</span>
                       </span>
-                      {!isOpen && m.body && <span className="mt-0.5 block truncate text-xs text-neutral-500">{m.body}</span>}
+                      {!isOpen && m.body && <span className="mt-0.5 block truncate text-xs text-neutral-500">{cleanAlertBody(m.body)}</span>}
                       <span className="mt-1 block text-[11px] text-neutral-400">{ago(when)}{when ? ` · ${eat(when)}` : ""}</span>
                     </button>
                     <span className="flex shrink-0 items-center gap-1">
@@ -607,7 +616,7 @@ export default function Page() {
 
                   {isOpen && (
                     <div className="px-4 pb-4 sm:pl-[68px] sm:pr-5">
-                      <p className="m-0 whitespace-pre-wrap text-sm leading-6 text-neutral-700">{m.body}</p>
+                      <p className="m-0 whitespace-pre-wrap text-sm leading-6 text-neutral-700">{cleanAlertBody(m.body)}</p>
                       {details.length > 0 && (
                         <dl className="m-0 mt-3 flex flex-wrap gap-px overflow-hidden rounded-lg bg-neutral-200 ring-1 ring-inset ring-neutral-200">
                           {details.map((d) => (

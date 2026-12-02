@@ -403,7 +403,7 @@ export async function notifyAdmins(template: string, data: any) {
 
     const templateData = isOwnerAccountChange ? {
       title: data.changeTitle,
-      body: `Owner #${data.accountOwnerId}. Open Account activity to review the change.`,
+      body: `${data.ownerName ? `Owner ${data.ownerName}` : "An owner"} made this change. Open their account activity to review it.`,
     } : notificationTemplates[template] || {
       title: "Admin Notification",
       body: `Update: ${JSON.stringify(data)}`

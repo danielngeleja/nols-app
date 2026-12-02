@@ -7,8 +7,8 @@
 // along the crossbar and into every card, so the connection reads as live.
 // Visitors who prefer reduced motion see the still tree.
 //
-// Each card carries one live fact from the platform (stays listed, operators
-// verified) beside what the role gets and where to start.
+// Each card carries one live fact from the platform (stays to book, owners
+// listing, operators verified) beside what the role gets and where to start.
 //
 // Phones: the same tree turned on its side, a rail down the left with a
 // branch into each card.
@@ -17,7 +17,7 @@ import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { ArrowRight, Building2, Car, Compass, Users } from "lucide-react";
 
-type Counts = { stays: number | null; operators: number | null };
+type Counts = { stays: number | null; owners: number | null; operators: number | null };
 
 type Role = {
   label: string;
@@ -54,7 +54,8 @@ const ROLES: Role[] = [
     href: "/account/register?role=owner",
     desc: "Reach verified guests and manage bookings.",
     cta: "List a property",
-    fact: (c) => (c.stays ? { text: `Join ${plural(c.stays, "listed stay", "listed stays")}`, live: true } : null),
+    // Owners, not stays: one owner can list several properties.
+    fact: (c) => (c.owners ? { text: `Join ${plural(c.owners, "owner", "owners")} already listing`, live: true } : null),
   },
   {
     label: "Tour operators",
@@ -137,7 +138,7 @@ function Root() {
 }
 
 export default function TravelRolesConnected() {
-  const [counts, setCounts] = useState<Counts>({ stays: null, operators: null });
+  const [counts, setCounts] = useState<Counts>({ stays: null, owners: null, operators: null });
   const [loading, setLoading] = useState(true);
 
   // Live facts for the cards. Both endpoints are cached public lists; a
@@ -146,11 +147,11 @@ export default function TravelRolesConnected() {
     let alive = true;
     const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : null);
     Promise.all([
-      fetch("/api/public/properties?page=1&pageSize=1").then((r) => (r.ok ? r.json() : null)).catch(() => null),
+      fetch("/api/public/properties/home-summary").then((r) => (r.ok ? r.json() : null)).catch(() => null),
       fetch("/api/public/agents?page=1&pageSize=50").then((r) => (r.ok ? r.json() : null)).catch(() => null),
-    ]).then(([stays, agents]) => {
+    ]).then(([summary, agents]) => {
       if (!alive) return;
-      setCounts({ stays: num(stays?.total), operators: num(agents?.total) });
+      setCounts({ stays: num(summary?.listing?.stays), owners: num(summary?.listing?.owners), operators: num(agents?.total) });
       setLoading(false);
     });
     return () => {

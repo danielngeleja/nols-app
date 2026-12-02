@@ -33,6 +33,7 @@ const finance = vi.hoisted(() => {
     prisma: {
       invoice: { aggregate: vi.fn(async () => emptyAggregate), findMany: vi.fn(async () => []) },
       disbursement: { findMany: vi.fn(async () => []) },
+      payoutWithdrawalAllocation: { findMany: vi.fn(async () => []) },
       salesCommission: { groupBy: vi.fn(async () => []) },
       referralEarning: { groupBy: vi.fn(async () => []) },
       tourFinancialTransaction: { groupBy: vi.fn(async () => []) },

@@ -10,8 +10,9 @@ import apiClient from "@/lib/apiClient";
 import { validatePasswordAgainstPolicy } from "@/lib/passwordPolicy";
 import { useServerPasswordPolicy } from "@/hooks/useServerPasswordPolicy";
 import { readShareToken, clearShareToken } from "@/lib/propertyShareToken";
+import { CountryCodePicker, getPhoneLengthHint, getPhonePlaceholder, isPhoneLengthValid, joinPhoneByCountry, sanitizePhoneInput, splitPhoneByCountry } from "@/components/auth/phoneCountry";
 import * as Icons from 'lucide-react';
-import { User, Mail, UserCircle, Globe, CreditCard, FileText, Upload, CheckCircle2, Truck, MapPin, Phone, ChevronDown, AlertCircle, ChevronLeft, ChevronRight, Loader2, Car, X, Clock, Building2, UserCircle2, ArrowLeft, Star, Shield, Lock, AlertTriangle, Calendar, Check } from 'lucide-react';
+import { User, Mail, UserCircle, Globe, CreditCard, FileText, Upload, CheckCircle2, Truck, MapPin, Phone, ChevronDown, AlertCircle, ChevronLeft, ChevronRight, Loader2, Car, X, Clock, Building2, UserCircle2, ArrowLeft, Star, Shield, Lock, AlertTriangle, Calendar, Check, Eye, EyeOff } from 'lucide-react';
 
 type CloudinarySig = {
   timestamp: number;
@@ -51,6 +52,91 @@ function getLatestDriverDoc(docs: DriverDocumentRecord[], type: string): DriverD
     if (String(doc?.type ?? '').toUpperCase() === normalizedType && doc?.url) return doc;
   }
   return null;
+}
+
+/** The stored account phone ("+447400123456") has the right digit count for its country. */
+function isAccountPhoneValid(phone: string): boolean {
+  const { code, national } = splitPhoneByCountry(phone);
+  return isPhoneLengthValid(national, code);
+}
+
+/**
+ * Typed or pasted text for the national-number box. A pasted "+44..." or
+ * "0044..." switches the country. A trunk "0" (0712...) may be typed and stays
+ * visible; it is dropped only when the international number is built.
+ */
+function readAccountPhoneInput(raw: string, currentCode: string): { code: string; national: string } {
+  const trimmed = raw.trim();
+  if (trimmed.startsWith('+') || (trimmed.startsWith('00') && trimmed.length > 2)) {
+    const { code, national } = splitPhoneByCountry(trimmed, currentCode);
+    return { code, national: sanitizePhoneInput(national, code) };
+  }
+  return { code: currentCode, national: sanitizePhoneInput(trimmed, currentCode) };
+}
+
+/**
+ * Full-screen hand-off shown from "Save & continue" until the role's home
+ * opens: saving (0), checking it stuck (1), opening the workspace (2).
+ */
+function SaveTransition({ role, stage, returning }: { role: string; stage: 0 | 1 | 2; returning: boolean }) {
+  const copy =
+    role === 'owner'
+      ? { icon: Building2, title: 'Setting up your owner workspace', first: 'Saving your details', last: 'Opening Owner workspace', note: 'Properties, bookings and payouts in one place.' }
+      : role === 'driver'
+        ? { icon: Truck, title: 'Sending your application', first: 'Uploading documents and details', last: 'Opening Driver dashboard', note: 'We review every driver before trips start.' }
+        : { icon: UserCircle, title: 'Getting your account ready', first: 'Saving your details', last: returning ? 'Taking you back' : 'Opening your account', note: 'Bookings, trips and saved stays in one place.' };
+  const Icon = copy.icon;
+  const steps = [copy.first, 'Securing your account', copy.last];
+
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className="fixed inset-0 z-[80] grid place-items-center bg-white/85 px-4 backdrop-blur-sm"
+    >
+      <style>{`@keyframes nolsafSaveSlide{0%{transform:translateX(-100%)}100%{transform:translateX(250%)}}`}</style>
+      <div className="w-full max-w-[360px] rounded-lg border border-solid border-slate-200 bg-white px-6 pb-6 pt-7 text-center shadow-[0_24px_60px_-30px_rgba(1,42,38,0.45)]">
+        <span className="relative mx-auto grid h-[72px] w-[72px] place-items-center">
+          <span className={`absolute inset-0 rounded-full border-4 border-solid ${stage === 2 ? 'border-emerald-100' : 'border-[#02665e]/10'}`} aria-hidden />
+          {stage < 2 && (
+            <span className="absolute inset-0 animate-spin rounded-full border-4 border-solid border-transparent border-t-[#02665e]" aria-hidden />
+          )}
+          <span className={`grid h-11 w-11 place-items-center rounded-full transition-colors ${stage === 2 ? 'bg-[#02665e] text-white' : 'bg-emerald-50 text-[#02665e]'}`}>
+            <Icon className="h-5 w-5" aria-hidden />
+          </span>
+        </span>
+        <p className="m-0 mt-4 text-[18px] font-bold tracking-tight text-slate-950">{copy.title}</p>
+        <p className="m-0 mt-1 text-[12.5px] text-slate-500">{copy.note}</p>
+
+        <ol className="m-0 mt-5 list-none space-y-2.5 p-0 text-left">
+          {steps.map((label, i) => {
+            const done = i < stage;
+            const active = i === stage;
+            return (
+              <li key={label} className="flex items-center gap-3">
+                <span
+                  className={`grid h-6 w-6 flex-none place-items-center rounded-full text-[11px] font-bold transition-colors ${
+                    done
+                      ? 'bg-emerald-600 text-white'
+                      : active
+                        ? 'bg-[#02665e] text-white shadow-[0_0_0_4px_rgba(2,102,94,0.12)]'
+                        : 'bg-slate-100 text-slate-400'
+                  }`}
+                >
+                  {done ? <Check className="h-3.5 w-3.5" strokeWidth={3} aria-hidden /> : i + 1}
+                </span>
+                <span className={`text-[13.5px] font-semibold ${done ? 'text-emerald-700' : active ? 'text-slate-900' : 'text-slate-400'}`}>{label}</span>
+              </li>
+            );
+          })}
+        </ol>
+
+        <div className="mt-5 h-1 overflow-hidden rounded-full bg-slate-100" aria-hidden>
+          <span className="block h-full w-2/5 rounded-full bg-[#02665e]" style={{ animation: 'nolsafSaveSlide 1.1s ease-in-out infinite' }} />
+        </div>
+      </div>
+    </div>
+  );
 }
 
 function todayIso() {
@@ -100,6 +186,9 @@ export default function OnboardRole() {
   const [paymentMessage, setPaymentMessage] = useState<string | null>(null);
   const [accountPhone, setAccountPhone] = useState<string>(''); // set from /api/account/me, used for auto-verify
   const [accountEmailLocked, setAccountEmailLocked] = useState(false);
+  const [accountCountryCode, setAccountCountryCode] = useState<string>('+255');
+  // What the box shows, as typed (a trunk "0" stays visible); accountPhone holds the international form.
+  const [accountPhoneNational, setAccountPhoneNational] = useState<string>('');
   const [accountPhoneLocked, setAccountPhoneLocked] = useState(false);
   const [accountPhoneVerified, setAccountPhoneVerified] = useState(false);
   const [checkingAccountPhone, setCheckingAccountPhone] = useState(false);
@@ -131,6 +220,7 @@ export default function OnboardRole() {
   const [error, setError] = useState<string | null>(null);
   const [errorReasons, setErrorReasons] = useState<string[] | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
+  const [saveStage, setSaveStage] = useState<0 | 1 | 2 | null>(null);
   const [checkingAuth, setCheckingAuth] = useState(true);
   const router = useRouter();
   const requestedRole = role === 'driver' ? 'DRIVER' : role === 'owner' ? 'OWNER' : 'TRAVELLER';
@@ -178,7 +268,10 @@ export default function OnboardRole() {
         setCheckingAuth(false);
         setNeedsPasswordSetup(me?.hasPassword === false);
         if (me?.phone) {
-          setAccountPhone(me.phone);
+          const parts = splitPhoneByCountry(String(me.phone));
+          setAccountCountryCode(parts.code);
+          setAccountPhoneNational(parts.national);
+          setAccountPhone(joinPhoneByCountry(parts.code, parts.national));
         }
         setAccountEmailLocked(Boolean(me?.email && me?.emailVerifiedAt));
         setAccountPhoneLocked(Boolean(me?.phone && me?.phoneVerifiedAt));
@@ -401,6 +494,7 @@ export default function OnboardRole() {
       }
     }
     setLoading(true);
+    setSaveStage(0);
     try {
       if (role === 'driver') {
         await uploadSelectedDriverDocuments();
@@ -442,6 +536,7 @@ export default function OnboardRole() {
       }
 
       const saveResponse = await apiClient.post('/api/auth/profile', fd);
+      setSaveStage(1);
 
       // Never leave onboarding based only on a 2xx response. Older API
       // processes accepted the form while silently ignoring the new phone
@@ -496,13 +591,13 @@ export default function OnboardRole() {
       // signup on the same browser from being credited to the same share.
       clearShareToken();
 
-      setSuccess(role === 'driver' ? 'Application submitted for professional review.' : 'Profile saved');
-      // navigate to role dashboard or public account area
+      // Hand off: the overlay stays up (stage 2) until the next page replaces this one.
+      setSaveStage(2);
       setTimeout(() => {
         if (role === 'driver') router.push('/driver');
         else if (role === 'owner') router.push('/owner');
         else router.push(nextPath || '/account');
-      }, 800);
+      }, 900);
     } catch (err: any) {
       const apiErr = (err as any)?.response?.data;
       if (apiErr?.error === 'weak_password') {
@@ -542,11 +637,13 @@ export default function OnboardRole() {
     } finally {
       setDocUploadState(null);
       setLoading(false);
+      // Any path that did not reach the hand-off returns the user to the form.
+      setSaveStage(prev => (prev === 2 ? 2 : null));
     }
   };
 
   const [visible, setVisible] = useState(true);
-
+  const [showOnboardPassword, setShowOnboardPassword] = useState(false);
   useEffect(() => {
     // small transition on step change
     setVisible(false);
@@ -559,12 +656,12 @@ export default function OnboardRole() {
   const isStepValid = () => {
     if (role !== 'driver') {
       if (stepIndex === 1) {
-        const baseValid = name.trim().length > 0 && emailRe.test(email.trim()) && accountPhone.trim().length >= 5;
+        const baseValid = name.trim().length > 0 && emailRe.test(email.trim()) && isAccountPhoneValid(accountPhone);
         if (needsPasswordSetup) return baseValid && passwordIsValid && confirmPassword === password;
         return baseValid;
       }
       if (stepIndex === 2) {
-        const baseValid = name.trim().length > 0 && emailRe.test(email.trim()) && accountPhone.trim().length >= 5;
+        const baseValid = name.trim().length > 0 && emailRe.test(email.trim()) && isAccountPhoneValid(accountPhone);
         if (needsPasswordSetup) return baseValid && passwordIsValid && confirmPassword === password;
         return baseValid;
       }
@@ -573,9 +670,9 @@ export default function OnboardRole() {
     switch (stepIndex) {
       case 1:
         if (needsPasswordSetup) {
-          return name.trim().length > 0 && emailRe.test(email.trim()) && accountPhone.trim().length >= 5 && dateOfBirth.trim().length > 0 && passwordIsValid && confirmPassword === password;
+          return name.trim().length > 0 && emailRe.test(email.trim()) && isAccountPhoneValid(accountPhone) && dateOfBirth.trim().length > 0 && passwordIsValid && confirmPassword === password;
         }
-        return name.trim().length > 0 && emailRe.test(email.trim()) && accountPhone.trim().length >= 5 && dateOfBirth.trim().length > 0;
+        return name.trim().length > 0 && emailRe.test(email.trim()) && isAccountPhoneValid(accountPhone) && dateOfBirth.trim().length > 0;
       case 2:
         return licenseNumber.trim().length > 0 && vehicleType.trim().length > 0 && plateNumber.trim().length > 0 && driverRegion.trim().length > 0 && driverDistrict.trim().length > 0 && operationArea.trim().length > 0;
       case 3:
@@ -592,8 +689,8 @@ export default function OnboardRole() {
     if (role !== 'driver') return true;
     if (step === 1) {
       return needsPasswordSetup
-        ? name.trim().length > 0 && emailRe.test(email.trim()) && accountPhone.trim().length >= 5 && dateOfBirth.trim().length > 0 && passwordIsValid && confirmPassword === password
-        : name.trim().length > 0 && emailRe.test(email.trim()) && accountPhone.trim().length >= 5 && dateOfBirth.trim().length > 0;
+        ? name.trim().length > 0 && emailRe.test(email.trim()) && isAccountPhoneValid(accountPhone) && dateOfBirth.trim().length > 0 && passwordIsValid && confirmPassword === password
+        : name.trim().length > 0 && emailRe.test(email.trim()) && isAccountPhoneValid(accountPhone) && dateOfBirth.trim().length > 0;
     }
     if (step === 2) {
       return licenseNumber.trim().length > 0 && vehicleType.trim().length > 0 && plateNumber.trim().length > 0 && driverRegion.trim().length > 0 && driverDistrict.trim().length > 0 && operationArea.trim().length > 0;
@@ -619,7 +716,7 @@ export default function OnboardRole() {
     if (role !== 'driver') return true;
     
     // Step 1: Personal Details
-    const step1Valid = name.trim().length > 0 && emailRe.test(email.trim()) && accountPhone.trim().length >= 5 && dateOfBirth.trim().length > 0;
+    const step1Valid = name.trim().length > 0 && emailRe.test(email.trim()) && isAccountPhoneValid(accountPhone) && dateOfBirth.trim().length > 0;
     
     // Step 2: Driving Details
     const step2Valid = licenseNumber.trim().length > 0 && 
@@ -673,6 +770,27 @@ export default function OnboardRole() {
   const paymentRef = useRef<HTMLInputElement | null>(null);
   const paymentOtpRef = useRef<HTMLInputElement | null>(null);
 
+  // Account phone is stored as one international string ("+255712345678");
+  // the box shows only the national digits beside the country picker.
+  const changeAccountPhone = (raw: string) => {
+    if (accountPhoneLocked) return;
+    const { code, national } = readAccountPhoneInput(raw, accountCountryCode);
+    if (code !== accountCountryCode) setAccountCountryCode(code);
+    setAccountPhoneNational(national);
+    setAccountPhone(joinPhoneByCountry(code, national));
+    setFieldErrors(prev => ({ ...prev, accountPhone: '' }));
+    setError(null);
+  };
+
+  const changeAccountCountryCode = (code: string) => {
+    if (accountPhoneLocked) return;
+    const national = sanitizePhoneInput(accountPhoneNational, code);
+    setAccountCountryCode(code);
+    setAccountPhoneNational(national);
+    setAccountPhone(joinPhoneByCountry(code, national));
+    setFieldErrors(prev => ({ ...prev, accountPhone: '' }));
+  };
+
   const validateField = (field: string) => {
     switch (field) {
       case 'name':
@@ -680,7 +798,10 @@ export default function OnboardRole() {
       case 'email':
         return email.trim() ? (emailRe.test(email.trim()) ? '' : 'Enter a valid email') : 'Email is required';
       case 'accountPhone':
-        return accountPhone.trim().length >= 5 ? '' : 'Phone number is required';
+      {
+        if (!accountPhone.trim()) return 'Phone number is required';
+        return isAccountPhoneValid(accountPhone) ? '' : getPhoneLengthHint(accountCountryCode);
+      }
       case 'dateOfBirth':
         return dateOfBirth.trim() ? '' : 'Date of birth is required';
       case 'password':
@@ -893,7 +1014,85 @@ export default function OnboardRole() {
 
   return (
     <main className={`min-h-screen flex items-center justify-center py-6 px-4 ${role === 'driver' ? 'bg-[#04080f]' : 'bg-slate-50'}`}>
-      <div className={`${role !== 'driver' ? 'max-w-6xl' : 'max-w-4xl'} w-full ${role === 'driver' ? 'bg-white rounded-2xl overflow-hidden ring-1 ring-amber-400/15 shadow-[0_32px_80px_rgba(0,0,0,0.65)]' : 'overflow-hidden rounded-2xl border border-solid border-slate-200 bg-white shadow-sm [:where(&)_:where(h1,h2,h3,p,ul,ol)]:m-0'}`}>
+      {saveStage !== null && <SaveTransition role={role} stage={saveStage} returning={role !== 'driver' && role !== 'owner' && Boolean(nextPath)} />}
+      <div className={`${role !== 'driver' ? 'max-w-5xl' : 'max-w-4xl'} w-full ${role === 'driver' ? 'bg-white rounded-2xl overflow-hidden ring-1 ring-amber-400/15 shadow-[0_32px_80px_rgba(0,0,0,0.65)]' : 'overflow-hidden rounded-lg border border-solid border-slate-300 bg-white shadow-[0_24px_60px_-30px_rgba(1,42,38,0.35)] lg:grid lg:min-h-[620px] lg:grid-cols-[300px_minmax(0,1fr)] [:where(&)_:where(h1,h2,h3,p,ul,ol)]:m-0'}`}>
+        {/* Split layout (traveller/owner, desktop): a brand panel on the left
+            with who this is for, where they are and why it matters; the form
+            gets the right side to itself. Phones keep the top band below. */}
+        {role !== 'driver' && (
+          <aside className="relative hidden overflow-hidden bg-[#012a26] px-7 py-8 text-white lg:flex lg:flex-col">
+            <div className="pointer-events-none absolute -right-24 -top-24 h-64 w-64 rounded-full bg-[#02665e]/40 blur-3xl" aria-hidden />
+            <div className="pointer-events-none absolute -bottom-20 -left-16 h-56 w-56 rounded-full bg-emerald-400/10 blur-3xl" aria-hidden />
+
+            <div className="relative flex items-center gap-2.5">
+              <span className="grid h-9 w-9 place-items-center rounded-lg bg-white">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src="/assets/NoLS2025-04.png" alt="NoLSAF" className="h-5 w-5 object-contain" />
+              </span>
+              <span className="text-[13px] font-semibold text-white/80">
+                {role === 'owner' ? 'Property owner account' : 'Traveller account'}
+              </span>
+            </div>
+
+            <h1 className="relative mt-8 text-[26px] font-bold leading-tight tracking-tight text-white">{title}</h1>
+            <p className="relative mt-2 text-[13px] leading-relaxed text-white/65">{help}</p>
+
+            {/* Vertical steps: done, current, next. */}
+            <ol className="relative m-0 mt-8 list-none p-0" aria-label="Setup steps">
+              {nonDriverSteps.map((step, index) => {
+                const isActive = stepIndex === step.num;
+                const isCompleted = stepIndex > step.num;
+                return (
+                  <li key={step.num} className="relative pb-6 last:pb-0">
+                    {index < nonDriverSteps.length - 1 && (
+                      <span aria-hidden className={`absolute left-[15px] top-9 h-[calc(100%-2.25rem)] w-px ${isCompleted ? 'bg-[#6ee7b7]' : 'bg-white/20'}`} />
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setStepIndex(step.num)}
+                      aria-current={isActive ? 'step' : undefined}
+                      className="flex w-full cursor-pointer items-center gap-3 border-0 bg-transparent p-0 text-left text-white"
+                    >
+                      <span
+                        className={`grid h-8 w-8 flex-none place-items-center rounded-full text-xs font-bold transition-colors ${
+                          isActive
+                            ? 'bg-white text-[#02665e] shadow-[0_0_0_4px_rgba(255,255,255,0.12)]'
+                            : isCompleted
+                              ? 'bg-[#6ee7b7] text-[#012a26]'
+                              : 'border border-solid border-white/30 text-white/60'
+                        }`}
+                      >
+                        {isCompleted ? <Check className="h-4 w-4" strokeWidth={3} /> : step.num}
+                      </span>
+                      <span className="min-w-0">
+                        <span className={`block text-[14px] font-semibold ${isActive || isCompleted ? 'text-white' : 'text-white/60'}`}>{step.label}</span>
+                        <span className="block text-[11.5px] text-white/50">{step.detail}</span>
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ol>
+
+            <div className="relative mt-auto pt-10">
+              <ul className="m-0 list-none space-y-2.5 p-0">
+                {nonDriverHighlights.map((item) => (
+                  <li key={item} className="flex items-center gap-2.5 text-[12.5px] text-white/75">
+                    <span className="grid h-5 w-5 flex-none place-items-center rounded-full bg-white/10">
+                      <Check className="h-3 w-3 text-[#6ee7b7]" strokeWidth={3} />
+                    </span>
+                    {item}
+                  </li>
+                ))}
+              </ul>
+              <p className="mt-5 flex items-center gap-2 border-0 border-t border-solid border-white/10 pt-4 text-[11.5px] text-white/50">
+                <Lock className="h-3.5 w-3.5 flex-none" aria-hidden />
+                Private by default. Only shown on your own bookings.
+              </p>
+            </div>
+          </aside>
+        )}
+        <div className="min-w-0">
         {/* Header */}
         {role === 'driver' ? (
           <div className="relative bg-gradient-to-br from-[#0a1628] via-[#0d1f3c] to-[#071424] border-b border-white/[0.07] overflow-hidden">
@@ -986,7 +1185,7 @@ export default function OnboardRole() {
             </div>
           </div>
         ) : (
-          <div className="bg-[#012a26] px-5 py-6 text-white sm:px-8 lg:px-10">
+          <div className="bg-[#012a26] px-5 py-6 text-white sm:px-8 lg:hidden">
             <div className="flex flex-col gap-6 lg:flex-row lg:items-center lg:justify-between">
               <div className="flex min-w-0 items-center gap-4">
                 <div className="flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-xl border border-solid border-white/15 bg-white/10">
@@ -1039,7 +1238,7 @@ export default function OnboardRole() {
           </div>
         )}
 
-        <div className={role !== 'driver' ? 'bg-slate-50/60 px-4 py-5 sm:px-6 sm:py-6 lg:px-10 lg:py-8' : 'p-6 bg-gradient-to-b from-slate-50/80 to-white'}>
+        <div className={role !== 'driver' ? 'bg-slate-50/60 px-4 py-5 sm:px-6 sm:py-6 lg:bg-white lg:px-12 lg:py-10' : 'p-6 bg-gradient-to-b from-slate-50/80 to-white'}>
           {error && !(error === 'Please provide both name and email' && role === 'driver' && stepIndex !== 5) && (
             <div className={`mb-4 ${role !== 'driver' ? 'p-2.5' : 'p-3'} bg-red-50 border-l-4 border-red-500 rounded-r-lg flex items-start gap-2`}>
               <AlertCircle className={`${role !== 'driver' ? 'w-3.5 h-3.5' : 'w-4 h-4'} text-red-500 flex-shrink-0 mt-0.5`} />
@@ -1080,41 +1279,40 @@ export default function OnboardRole() {
 
           {/* Content area */}
           {role !== 'driver' ? (
-            <form onSubmit={submitProfile} className="mx-auto grid w-full max-w-5xl grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_280px] lg:items-start">
-              <div className="box-border min-w-0 rounded-2xl border border-solid border-slate-200 bg-white p-5 sm:p-6">
+            <form onSubmit={submitProfile} className="mx-auto w-full max-w-2xl">
+              <div className="box-border min-w-0 rounded-lg border border-solid border-slate-300 bg-white p-5 sm:p-6 lg:rounded-none lg:border-0 lg:bg-transparent lg:p-0">
               {/* Step contents for traveller/owner */}
               {stepIndex === 1 && (
                 <div className={`transition-all duration-300 ${visible ? 'opacity-100 translate-y-0' : 'opacity-0 -translate-y-2'}`}>
-                  {/* Section header */}
-                  <div className="mb-5 flex items-center gap-3 border-0 border-b border-solid border-slate-100 pb-4">
-                    <div className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-lg bg-[#02665e]/[0.08]">
-                      <User className="h-4 w-4 text-[#02665e]" />
-                    </div>
-                    <div className="min-w-0">
-                      <h3 className="text-base font-semibold text-slate-900">Personal details</h3>
-                      <p className="mt-0.5 text-[13px] text-slate-500">The name and contacts used on your bookings and messages.</p>
-                    </div>
+                  {/* Step heading: where they are, then what this step is. */}
+                  <div className="mb-7">
+                    <p className="text-[12px] font-semibold text-[#02665e]">Step 1 of 2</p>
+                    <h2 className="mt-1 text-[24px] font-bold leading-tight tracking-tight text-slate-950">Personal details</h2>
+                    <p className="mt-1.5 text-[13.5px] text-slate-500">The name and contacts used on your bookings and messages.</p>
                   </div>
 
-                  <div className="grid gap-x-5 gap-y-4 md:grid-cols-2">
+                  <div className="grid gap-x-5 gap-y-5 md:grid-cols-2">
                     {/* Full name */}
-                    <div className="min-w-0 md:col-span-2 md:max-w-[calc(50%-10px)]">
+                    <div className="min-w-0 md:col-span-2">
                       <label htmlFor="onboard-name" className="block text-[13px] font-medium text-slate-700">
                         Full name <span className="text-red-500">*</span>
                       </label>
+                      <div className="relative mt-1.5">
+                        <User className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" aria-hidden />
                       <input
                         id="onboard-name"
                         ref={nameRef}
                         value={name}
                         onChange={e => setName(e.target.value)}
                         onBlur={() => { if (!name.trim()) return; setTouched(prev => ({ ...prev, name: true })); setFieldErrors(prev => ({ ...prev, name: validateField('name') })); }}
-                        className={`mt-1.5 box-border h-10 w-full rounded-lg border border-solid bg-white px-3 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-200 transition-colors ${
+                        className={`box-border h-11 w-full rounded-md border border-solid bg-white pl-10 pr-3 text-[14px] text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-200 transition-colors ${
                           touched.name && fieldErrors.name
                             ? 'border-red-300'
-                            : 'border-slate-200 hover:border-slate-300 focus:border-[#02665e]'
+                            : 'border-slate-300 hover:border-slate-400 focus:border-[#02665e]'
                         }`}
                         placeholder="e.g. Jane Doe"
                       />
+                      </div>
                       {touched.name && fieldErrors.name && (
                         <p className="mt-1.5 flex items-center gap-1 text-[11px] text-red-600">
                           <AlertCircle className="h-3 w-3" />{fieldErrors.name}
@@ -1122,7 +1320,10 @@ export default function OnboardRole() {
                       )}
                     </div>
 
-                    <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-400 md:col-span-2 md:mt-1">Contact</p>
+                    <div className="flex items-center gap-3 md:col-span-2 md:mt-2">
+                      <span className="text-[13px] font-semibold text-slate-900">Contact</span>
+                      <span className="h-px flex-1 bg-slate-200" aria-hidden />
+                    </div>
                     {/* Email */}
                     <div className="min-w-0">
                       <div className="flex items-center justify-between gap-2">
@@ -1136,6 +1337,8 @@ export default function OnboardRole() {
                           </span>
                         )}
                       </div>
+                      <div className="relative mt-1.5">
+                        <Mail className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" aria-hidden />
                       <input
                         id="onboard-email"
                         ref={emailRef}
@@ -1151,7 +1354,7 @@ export default function OnboardRole() {
                         onBlur={() => { if (!email.trim()) return; setTouched(prev => ({ ...prev, email: true })); setFieldErrors(prev => ({ ...prev, email: validateField('email') })); }}
                         readOnly={accountEmailLocked}
                         aria-readonly={accountEmailLocked}
-                        className={`mt-1.5 box-border h-10 w-full rounded-lg border border-solid px-3 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none transition-colors ${
+                        className={`box-border h-11 w-full rounded-md border border-solid pl-10 pr-3 text-[14px] text-slate-900 placeholder:text-slate-400 focus:outline-none transition-colors ${
                           touched.email && fieldErrors.email
                             ? 'border-red-300 bg-white focus:ring-2 focus:ring-red-100'
                             : accountEmailLocked
@@ -1160,6 +1363,7 @@ export default function OnboardRole() {
                         }`}
                         placeholder="you@example.com"
                       />
+                      </div>
                       {touched.email && fieldErrors.email && (
                         <p className="mt-1.5 flex items-center gap-1 text-[11px] text-red-600">
                           <AlertCircle className="h-3 w-3" />{fieldErrors.email}
@@ -1185,34 +1389,47 @@ export default function OnboardRole() {
                           </span>
                         )}
                       </div>
-                      <input
-                        id="onboard-phone"
-                        ref={accountPhoneRef}
-                        type="tel"
-                        value={accountPhone}
-                        onChange={(event) => {
-                          if (!accountPhoneLocked) {
-                            setAccountPhone(event.target.value);
-                            setFieldErrors(prev => ({ ...prev, accountPhone: '' }));
-                            setError(null);
-                          }
-                        }}
-                        onBlur={() => {
-                          if (!accountPhone.trim()) return;
-                          setTouched(prev => ({ ...prev, accountPhone: true }));
-                          setFieldErrors(prev => ({ ...prev, accountPhone: validateField('accountPhone') }));
-                        }}
-                        readOnly={accountPhoneLocked}
-                        aria-readonly={accountPhoneLocked}
-                        placeholder="+255 712 345 678"
-                        className={`mt-1.5 box-border h-10 w-full rounded-lg border border-solid px-3 text-sm text-slate-700 outline-none ${
-                          touched.accountPhone && fieldErrors.accountPhone
-                            ? 'border-red-300 bg-white focus:border-red-500 focus:ring-2 focus:ring-red-100'
-                            : accountPhoneLocked
-                              ? 'border-slate-200 bg-slate-50'
-                              : 'border-slate-200 bg-white hover:border-slate-300 focus:border-[#02665e] focus:ring-2 focus:ring-emerald-200'
-                        }`}
-                      />
+                      {accountPhoneLocked ? (
+                        <div className="relative mt-1.5">
+                          <Phone className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" aria-hidden />
+                          <input
+                            id="onboard-phone"
+                            ref={accountPhoneRef}
+                            type="tel"
+                            value={accountPhone}
+                            readOnly
+                            aria-readonly
+                            className="box-border h-11 w-full rounded-md border border-solid border-slate-300 bg-slate-50 pl-10 pr-3 text-[14px] text-slate-700 outline-none"
+                          />
+                        </div>
+                      ) : (
+                        <div
+                          className={`mt-1.5 flex h-11 min-w-0 items-stretch rounded-md border border-solid bg-white transition ${
+                            touched.accountPhone && fieldErrors.accountPhone
+                              ? 'border-red-300 focus-within:border-red-500 focus-within:ring-2 focus-within:ring-red-100'
+                              : 'border-slate-300 hover:border-slate-400 focus-within:border-[#02665e] focus-within:ring-2 focus-within:ring-emerald-200'
+                          }`}
+                        >
+                          <CountryCodePicker value={accountCountryCode} onChange={changeAccountCountryCode} embedded />
+                          <span className="my-2.5 w-px flex-shrink-0 bg-slate-200" aria-hidden />
+                          <input
+                            id="onboard-phone"
+                            ref={accountPhoneRef}
+                            type="tel"
+                            inputMode="tel"
+                            autoComplete="tel-national"
+                            value={accountPhoneNational}
+                            onChange={(event) => changeAccountPhone(event.target.value)}
+                            onBlur={() => {
+                              if (!accountPhone.trim()) return;
+                              setTouched(prev => ({ ...prev, accountPhone: true }));
+                              setFieldErrors(prev => ({ ...prev, accountPhone: validateField('accountPhone') }));
+                            }}
+                            placeholder={getPhonePlaceholder(accountCountryCode)}
+                            className="box-border h-full min-w-0 flex-1 rounded-r-md border-0 bg-transparent px-3 text-[14px] text-slate-700 outline-none placeholder:text-slate-400"
+                          />
+                        </div>
+                      )}
                       {touched.accountPhone && fieldErrors.accountPhone ? (
                         <div
                           role="alert"
@@ -1232,7 +1449,10 @@ export default function OnboardRole() {
 
                     {needsPasswordSetup && (
                       <>
-                        <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-400 md:col-span-2 md:mt-1">Sign-in</p>
+                        <div className="flex items-center gap-3 md:col-span-2 md:mt-2">
+                          <span className="text-[13px] font-semibold text-slate-900">Sign-in</span>
+                          <span className="h-px flex-1 bg-slate-200" aria-hidden />
+                        </div>
                         <div className="min-w-0">
                           <label htmlFor="onboard-password" className="block text-[13px] font-medium text-slate-700">
                             Password <span className="text-red-500">*</span>
@@ -1243,22 +1463,28 @@ export default function OnboardRole() {
                               {passwordPolicyStatus === 'error' && <button type="button" onClick={retryPolicy} className="ml-1 border-0 bg-transparent p-0 font-semibold underline">Retry</button>}
                             </p>
                           )}
+                          <div className="relative mt-1.5">
+                            <Lock className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" aria-hidden />
                           <input
                             id="onboard-password"
                             ref={passwordRef}
-                            type="password"
+                            type={showOnboardPassword ? "text" : "password"}
                             value={password}
                             onChange={e => setPassword(e.target.value)}
                             maxLength={passwordPolicy.maxLength}
                             disabled={!passwordPolicyReady}
                             onBlur={() => { if (!password) return; setTouched(prev => ({ ...prev, password: true })); setFieldErrors(prev => ({ ...prev, password: validateField('password') })); }}
-                            className={`mt-1.5 box-border h-10 w-full rounded-lg border border-solid bg-white px-3 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-200 transition-colors ${
+                            className={`box-border h-11 w-full rounded-md border border-solid bg-white pl-10 pr-10 text-[14px] text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-200 transition-colors ${
                               touched.password && fieldErrors.password
                                 ? 'border-red-300'
-                                : 'border-slate-200 hover:border-slate-300 focus:border-[#02665e]'
+                                : 'border-slate-300 hover:border-slate-400 focus:border-[#02665e]'
                             }`}
                             placeholder="Create a strong password"
                           />
+                          <button type="button" onClick={() => setShowOnboardPassword(v => !v)} aria-label={showOnboardPassword ? "Hide password" : "Show password"} className="absolute right-2 top-1/2 grid h-7 w-7 -translate-y-1/2 cursor-pointer place-items-center rounded border-0 bg-transparent p-0 text-slate-400 hover:text-slate-700">
+                            {showOnboardPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                          </button>
+                          </div>
                           {touched.password && fieldErrors.password && (
                             <p className="mt-1.5 flex items-center gap-1 text-[11px] text-red-600">
                               <AlertCircle className="h-3 w-3" />{fieldErrors.password}
@@ -1306,24 +1532,30 @@ export default function OnboardRole() {
                           <label htmlFor="onboard-confirm-password" className="block text-[13px] font-medium text-slate-700">
                             Confirm password <span className="text-red-500">*</span>
                           </label>
+                          <div className="relative mt-1.5">
+                            <Lock className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" aria-hidden />
                           <input
                             id="onboard-confirm-password"
                             ref={confirmPasswordRef}
-                            type="password"
+                            type={showOnboardPassword ? "text" : "password"}
                             value={confirmPassword}
                             onChange={e => setConfirmPassword(e.target.value)}
                             maxLength={passwordPolicy.maxLength}
                             disabled={!passwordPolicyReady}
                             onBlur={() => { if (!confirmPassword) return; setTouched(prev => ({ ...prev, confirmPassword: true })); setFieldErrors(prev => ({ ...prev, confirmPassword: validateField('confirmPassword') })); }}
-                            className={`mt-1.5 box-border h-10 w-full rounded-lg border border-solid bg-white px-3 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 transition-colors ${
+                            className={`box-border h-11 w-full rounded-md border border-solid bg-white pl-10 pr-10 text-[14px] text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 transition-colors ${
                               touched.confirmPassword && fieldErrors.confirmPassword
                                 ? 'border-red-300 focus:ring-red-100'
                                 : confirmPassword && confirmPassword === password
                                 ? 'border-emerald-300 focus:ring-emerald-100'
-                                : 'border-slate-200 hover:border-slate-300 focus:border-[#02665e] focus:ring-emerald-200'
+                                : 'border-slate-300 hover:border-slate-400 focus:border-[#02665e] focus:ring-emerald-200'
                             }`}
                             placeholder="Re-enter your password"
                           />
+                          <button type="button" onClick={() => setShowOnboardPassword(v => !v)} aria-label={showOnboardPassword ? "Hide password" : "Show password"} className="absolute right-2 top-1/2 grid h-7 w-7 -translate-y-1/2 cursor-pointer place-items-center rounded border-0 bg-transparent p-0 text-slate-400 hover:text-slate-700">
+                            {showOnboardPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                          </button>
+                          </div>
                           {confirmPassword.length > 0 && (
                             <p className={`mt-1.5 flex items-center gap-1 text-[11px] font-medium ${
                               confirmPassword === password ? 'text-emerald-600' : 'text-red-500'
@@ -1349,15 +1581,11 @@ export default function OnboardRole() {
 
               {stepIndex === 2 && (
                 <div className={`transition-all duration-300 ${visible ? 'opacity-100 translate-y-0' : 'opacity-0 -translate-y-2'}`}>
-                  {/* Section header */}
-                  <div className="mb-5 flex items-center gap-3 border-0 border-b border-solid border-slate-100 pb-4">
-                    <div className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-lg bg-[#02665e]/[0.08]">
-                      <CheckCircle2 className="h-4 w-4 text-[#02665e]" />
-                    </div>
-                    <div className="min-w-0">
-                      <h3 className="text-base font-semibold text-slate-900">Review your details</h3>
-                      <p className="mt-0.5 text-[13px] text-slate-500">Check everything once. You can still go back and change it.</p>
-                    </div>
+                  {/* Step heading, same shape as step 1. */}
+                  <div className="mb-7">
+                    <p className="text-[12px] font-semibold text-[#02665e]">Step 2 of 2</p>
+                    <h2 className="mt-1 text-[24px] font-bold leading-tight tracking-tight text-slate-950">Review your details</h2>
+                    <p className="mt-1.5 text-[13.5px] text-slate-500">Check everything once. You can still go back and change it.</p>
                   </div>
 
                   <div className="mx-auto max-w-2xl space-y-3">
@@ -1491,23 +1719,6 @@ export default function OnboardRole() {
               </div>
               </div>
 
-              <aside className="hidden lg:block">
-                <div className="rounded-2xl border border-solid border-slate-200 bg-white p-5">
-                  <p className="text-sm font-semibold text-slate-900">What a complete profile gives you</p>
-                  <ul className="m-0 mt-4 list-none space-y-3 p-0">
-                    {nonDriverHighlights.map((item) => (
-                      <li key={item} className="flex items-start gap-2.5 text-[13px] text-slate-600">
-                        <CheckCircle2 className="mt-0.5 h-4 w-4 flex-shrink-0 text-[#02665e]" />
-                        <span>{item}</span>
-                      </li>
-                    ))}
-                  </ul>
-                  <div className="mt-5 flex items-center gap-2 border-0 border-t border-solid border-slate-100 pt-4 text-[12px] text-slate-500">
-                    <Lock className="h-3.5 w-3.5 flex-shrink-0 text-[#02665e]" />
-                    Private by default. Only shown on your own bookings.
-                  </div>
-                </div>
-              </aside>
             </form>
           ) : (
             <form onSubmit={submitProfile} className="space-y-6">
@@ -1722,32 +1933,41 @@ export default function OnboardRole() {
                         </span>
                       )}
                     </label>
-                    <input
-                      ref={accountPhoneRef}
-                      type="tel"
-                      value={accountPhone}
-                      onChange={(event) => {
-                        if (!accountPhoneLocked) {
-                          setAccountPhone(event.target.value);
-                          setFieldErrors(prev => ({ ...prev, accountPhone: '' }));
-                          setError(null);
-                        }
-                      }}
-                      onBlur={() => {
-                        setTouched(prev => ({ ...prev, accountPhone: true }));
-                        setFieldErrors(prev => ({ ...prev, accountPhone: validateField('accountPhone') }));
-                      }}
-                      readOnly={accountPhoneLocked}
-                      aria-readonly={accountPhoneLocked}
-                      placeholder="+255 712 345 678"
-                      className={`w-full rounded-lg border-2 px-3 py-2.5 text-sm outline-none transition ${
-                        touched.accountPhone && fieldErrors.accountPhone
-                          ? 'border-red-300 bg-white focus:border-red-500 focus:ring-2 focus:ring-red-100'
-                          : accountPhoneLocked
-                            ? 'cursor-not-allowed border-slate-200 bg-slate-50 text-slate-600'
-                            : 'border-slate-200 bg-white hover:border-slate-300 focus:border-[#02665e] focus:ring-2 focus:ring-[#02665e]/10'
-                      }`}
-                    />
+                    {accountPhoneLocked ? (
+                      <input
+                        ref={accountPhoneRef}
+                        type="tel"
+                        value={accountPhone}
+                        readOnly
+                        aria-readonly
+                        className="w-full cursor-not-allowed rounded-lg border-2 border-slate-200 bg-slate-50 px-3 py-2.5 text-sm text-slate-600 outline-none"
+                      />
+                    ) : (
+                      <div
+                        className={`flex h-11 min-w-0 items-stretch rounded-lg border-2 border-solid bg-white transition ${
+                          touched.accountPhone && fieldErrors.accountPhone
+                            ? 'border-red-300 focus-within:border-red-500 focus-within:ring-2 focus-within:ring-red-100'
+                            : 'border-slate-200 hover:border-slate-300 focus-within:border-[#02665e] focus-within:ring-2 focus-within:ring-[#02665e]/10'
+                        }`}
+                      >
+                        <CountryCodePicker value={accountCountryCode} onChange={changeAccountCountryCode} embedded />
+                        <span className="my-2.5 w-px flex-shrink-0 bg-slate-200" aria-hidden />
+                        <input
+                          ref={accountPhoneRef}
+                          type="tel"
+                          inputMode="tel"
+                          autoComplete="tel-national"
+                          value={accountPhoneNational}
+                          onChange={(event) => changeAccountPhone(event.target.value)}
+                          onBlur={() => {
+                            setTouched(prev => ({ ...prev, accountPhone: true }));
+                            setFieldErrors(prev => ({ ...prev, accountPhone: validateField('accountPhone') }));
+                          }}
+                          placeholder={getPhonePlaceholder(accountCountryCode)}
+                          className="box-border h-full min-w-0 flex-1 rounded-r-lg border-0 bg-transparent px-3 text-sm text-slate-700 outline-none placeholder:text-slate-400"
+                        />
+                      </div>
+                    )}
                     {touched.accountPhone && fieldErrors.accountPhone ? (
                       <div className="mt-2 flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-700">
                         <AlertCircle className="mt-0.5 h-3.5 w-3.5 flex-none text-red-500" />
@@ -3012,6 +3232,7 @@ export default function OnboardRole() {
               </div>
             </form>
           )}
+        </div>
         </div>
       </div>
     </main>

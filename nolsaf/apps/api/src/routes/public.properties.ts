@@ -1175,7 +1175,7 @@ const homeSummary: RequestHandler = async (_req, res) => {
   try {
     const { result, duration } = await measureTime("public.properties.homeSummary", async () => {
       return await withCache(
-        publicCacheKey("properties-home-summary", { version: 2 }),
+        publicCacheKey("properties-home-summary", { version: 3 }),
         async () => {
           const aliasesByKey = new Map<string, Set<string>>();
           const allTypeAliases = new Set<string>();
@@ -1204,6 +1204,13 @@ const homeSummary: RequestHandler = async (_req, res) => {
               }
               throw err;
             });
+
+          // Listing totals for the home role cards: stays to book, and the
+          // distinct owners behind them (one owner can list many stays).
+          const listingPromise = Promise.all([
+            prisma.property.count({ where: { status: "APPROVED" } }),
+            prisma.property.groupBy({ by: ["ownerId"], where: { status: "APPROVED" } }),
+          ]).then(([stays, owners]) => ({ stays, owners: owners.length }));
 
           const groupedTypesPromise = allTypeAliasList.length
             ? prisma.property.groupBy({
@@ -1287,11 +1294,12 @@ const homeSummary: RequestHandler = async (_req, res) => {
             })
           );
 
-          const [trustPartners, groupedTypes, typeSampleRows, destinationCounts] = await Promise.all([
+          const [trustPartners, groupedTypes, typeSampleRows, destinationCounts, listing] = await Promise.all([
             trustPartnersPromise,
             groupedTypesPromise,
             typeSampleRowsPromise,
             destinationCountsPromise,
+            listingPromise,
           ]);
 
           const typeCounts: Record<string, number | null> = {};
@@ -1337,6 +1345,7 @@ const homeSummary: RequestHandler = async (_req, res) => {
             featuredDestinations: {
               counts: featuredCityCounts,
             },
+            listing,
           };
         },
         {

@@ -331,6 +331,8 @@ describe("secure payout destination update", () => {
       requiresAction: false,
       meta: {
         accountOwnerId: 44,
+        // The mocked owner has no name, so the alert says "An owner".
+        ownerName: null,
         change: "payoutChanged",
         changeTitle: "Changed the payout destination",
         href: "/admin/owners/44?tab=activity&category=payout",

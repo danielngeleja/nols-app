@@ -283,7 +283,21 @@ router.get("/invoices", async (req, res) => {
       .map((s) => s.trim().toUpperCase())
       .filter(Boolean)
       .slice(0, 8);
-    if (statusList.length === 1) where.status = statusList[0];
+    if (statusList.length === 1 && statusList[0] === "PAYOUT_FAILED") {
+      // Not an invoice status: a failed transfer returns the claim to APPROVED,
+      // so these hid under "Approved". An unpaid owner claim whose latest
+      // transfer (direct or amount withdrawal) failed, with none paid.
+      const claims = await prisma.invoice.findMany({
+        where: { invoiceNumber: { startsWith: "OINV-" }, status: { notIn: ["PAID", "REJECTED"] } },
+        select: { id: true },
+      });
+      const transfers = await loadOwnerInvoiceDisbursements(claims.map((c) => c.id));
+      const failedIds = claims.map((c) => c.id).filter((id) => {
+        const list = transfers.get(id) ?? [];
+        return String(list[0]?.status ?? "").toUpperCase() === "FAILED" && !list.some((d) => String(d.status).toUpperCase() === "PAID");
+      });
+      where.id = { in: failedIds };
+    } else if (statusList.length === 1) where.status = statusList[0];
     else if (statusList.length > 1) where.status = { in: statusList };
     if (ownerId) where.ownerId = Number(ownerId);
     if (from || to) {
