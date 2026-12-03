@@ -692,6 +692,7 @@ export default function TourConfirmPage() {
                     value={departureAirportId}
                     onChange={(e) => setDepartureAirportId(e.target.value)}
                     className={`${inputCls} appearance-none pl-10 pr-10`}
+                    style={{ appearance: "none", WebkitAppearance: "none", MozAppearance: "none", backgroundImage: "none" }}
                   >
                     <option value="">Select an airport</option>
                     {TANZANIA_INTERNATIONAL_AIRPORTS.map((airport) => (
