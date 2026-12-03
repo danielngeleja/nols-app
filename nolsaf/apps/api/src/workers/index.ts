@@ -6,6 +6,7 @@ import { startCloseUnpaidPastGroupStays } from "./closeUnpaidPastGroupStays.js";
 import { startExpireAgentHoldsWorker } from "./expireAgentHolds.js";
 import { startExpireStaleBookings } from "./expireStaleBookings.js";
 import { startOwnerBusinessLicenceExpiryReminders } from "./ownerBusinessLicenceExpiryReminders.js";
+import { startDriverLicenceExpiryReminders } from "./driverLicenceExpiryReminders.js";
 import { startTransportAutoDispatch } from "./transportAutoDispatch.js";
 import { setLeadershipLostHandler, startLeaderElection } from "./leaderLock.js";
 import { startLifecycleHealthWorker } from "./lifecycleHealth.js";
@@ -111,6 +112,8 @@ export function startBackgroundWorkers(io: SocketServer): void {
       // within the grace window, the trip will later become claimable.
       startTransportAutoDispatch({ io });
       startOwnerBusinessLicenceExpiryReminders({ io });
+      // Approved drivers and admins hear 14 days before a driving licence runs out, and when it has.
+      startDriverLicenceExpiryReminders({ io });
       startTravellerTripReminders({ io });
       // "How was your stay?" for stays that ended without a check-out press
       // (NRMS properties, or a forgotten check-out). Each booking is asked once.

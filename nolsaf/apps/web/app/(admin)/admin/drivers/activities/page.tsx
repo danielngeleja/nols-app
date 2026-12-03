@@ -5,6 +5,7 @@ import Link from "next/link";
 import apiClient from "@/lib/apiClient";
 import { useAdminQueryId } from "@/lib/adminRecordRefs";
 import { useSearchParams } from "next/navigation";
+import DriverWorkspaceTabs from "@/components/admin/drivers/DriverWorkspaceTabs";
 
 const api = apiClient;
 function authify() {}
@@ -103,6 +104,7 @@ export default function AdminDriversActivitiesPage() {
 
   return (
     <div className="space-y-6">
+      <DriverWorkspaceTabs group="overview" />
       {/* Premium Banner */}
       <div style={{ position: "relative", borderRadius: "1.25rem", overflow: "hidden", background: "linear-gradient(135deg, #0e2a7a 0%, #0a5c82 38%, #02665e 100%)", boxShadow: "0 28px 65px -15px rgba(2,102,94,0.45), 0 8px 22px -8px rgba(14,42,122,0.50)", padding: "2rem 2rem 1.75rem" }}>
         <svg style={{ position: "absolute", inset: 0, width: "100%", height: "100%", opacity: 0.13, pointerEvents: "none" }} viewBox="0 0 900 160" preserveAspectRatio="xMidYMid slice">

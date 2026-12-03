@@ -1492,6 +1492,35 @@ router.post("/:id/cancel", limitDriverTripAction, (async (req: AuthedRequest, re
       // ignore
     }
 
+    // Admins hear about it: always when the customer had paid (their money needs
+    // handling), and when one driver cancels again and again in a week.
+    try {
+      const who = await prisma.user.findUnique({ where: { id: user.id }, select: { name: true } });
+      const driverName = who?.name || `Driver ${user.id}`;
+      const paid = String((existing as any).paymentStatus || "").toUpperCase() === "PAID";
+      const weekAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
+      const recent = await prisma.transportBooking.count({
+        where: { driverId: user.id, status: "CANCELED", updatedAt: { gte: weekAgo }, notes: { contains: "Driver cancelled" } },
+      });
+      if (paid) {
+        void notifyAdmins("driver_trip_cancelled_paid", {
+          driverName,
+          reason: reason || null,
+          cancellationsThisWeek: recent,
+          href: "/admin/drivers/trips",
+        }).catch(() => undefined);
+      } else if (recent === 3 || (recent > 3 && recent % 5 === 0)) {
+        void notifyAdmins("driver_cancellations_repeated", {
+          driverName,
+          cancellationsThisWeek: recent,
+          lastReason: reason || null,
+          href: "/admin/drivers/trips",
+        }).catch(() => undefined);
+      }
+    } catch (notifyErr) {
+      console.warn("driver.trip.cancel admin alert failed", notifyErr);
+    }
+
     return res.json({ ok: true });
   } catch (err: any) {
     console.error("driver.trip.cancel failed", err);

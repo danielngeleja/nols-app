@@ -391,6 +391,44 @@ export async function notifyAdmins(template: string, data: any) {
           title: "Driver deleted their account",
           body: `${data.driverName || "A driver"} deleted their account.${Number(data.tripsReturned) > 0 ? ` ${data.tripsReturned} assigned trip${Number(data.tripsReturned) === 1 ? " was" : "s were"} returned to the pool and need a new driver.` : " No trips were affected."}`
         },
+        driver_application_submitted: data.resubmitted
+          ? {
+              title: "Driver sent their changes",
+              body: `${data.driverName || "A driver"} answered your change request${Array.isArray(data.updated) && data.updated.length ? ` and updated ${data.updated.join(", ")}` : ""}.${Array.isArray(data.unchanged) && data.unchanged.length ? ` Kept as before: ${data.unchanged.join(", ")}.` : ""} Check the updated items in Driver vetting.`
+            }
+          : {
+              title: "Driver application ready for review",
+              body: `${data.driverName || "A driver"} submitted their application. Check their details and documents in Driver vetting.`
+            },
+        driver_document_updated: {
+          title: "Driver uploaded a new document",
+          body: `${data.driverName || "An approved driver"} uploaded a new ${data.documentLabel || "document"}${data.expiresOn ? ` (expires ${data.expiresOn})` : ""}. It is waiting for your check in Driver vetting.`
+        },
+        driver_licence_expiry: data.stage === "expired"
+          ? {
+              title: "Driver licence expired",
+              body: `${data.driverName || "A driver"}'s driving licence expired on ${data.expiresOn || "its expiry date"} (EAT). Protected driver features are paused until a renewed licence is uploaded and checked. The driver has been told.`
+            }
+          : {
+              title: "Driver licence expires soon",
+              body: `${data.driverName || "A driver"}'s driving licence expires on ${data.expiresOn || "a near date"} (EAT), in ${data.daysLeft ?? "a few"} days. The driver has been asked to upload the renewed licence.`
+            },
+        driver_level_message: {
+          title: "Message from a driver about their level",
+          body: `${data.driverName || "A driver"} wrote: "${data.excerpt || ""}". Reply from Driver levels.`
+        },
+        driver_cancellations_repeated: {
+          title: "Driver keeps cancelling trips",
+          body: `${data.driverName || "A driver"} has cancelled ${data.cancellationsThisWeek || "several"} accepted trips in the last 7 days${data.lastReason ? `. Latest reason: ${data.lastReason}` : ""}. Review their trips.`
+        },
+        driver_trip_cancelled_paid: {
+          title: "Driver cancelled a paid trip",
+          body: `${data.driverName || "A driver"} cancelled a trip the customer had already paid for${data.reason ? ` (reason: ${data.reason})` : ""}. Arrange another driver or a refund.${Number(data.cancellationsThisWeek) > 1 ? ` This driver has cancelled ${data.cancellationsThisWeek} trips in 7 days.` : ""}`
+        },
+        driver_referral_withdrawal_requested: {
+          title: "Driver asked to withdraw referral earnings",
+          body: `${data.driverName || "A driver"} asked to withdraw ${data.currency || "TZS"} ${Number(data.amount || 0).toLocaleString("en-US")} of referral earnings. Review it in Referrals.`
+        },
         sales_partner_owner_disputed: {
           title: "Owner did not confirm a sales partner",
           body: `The owner of "${data.propertyTitle || "a property"}" said ${data.answer === "UNKNOWN_PARTNER" ? "they do not know" : "they were not helped by"} ${data.agentCode || "the sales partner"}. The claim is on hold. Review, revoke or reassign it in Sales.`

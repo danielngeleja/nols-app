@@ -73,6 +73,8 @@ type Item = {
   href: string;
   label: string;
   Icon: React.ComponentType<React.SVGProps<SVGSVGElement>>;
+  /** Other pages this row stands for, e.g. the tabs of one workspace. */
+  also?: string[];
 };
 
 type SidebarVariant = "light" | "dark";
@@ -87,6 +89,7 @@ function Item({
   variant,
   badge = 0,
   exact = false,
+  also = [],
 }: {
   href: string;
   label: string;
@@ -98,8 +101,9 @@ function Item({
   badge?: number;
   /** Only the exact path is active, not pages below it that have their own item. */
   exact?: boolean;
+  also?: string[];
 }) {
-  const active = path === href || (!exact && path?.startsWith(href + "/"));
+  const active = path === href || (!exact && path?.startsWith(href + "/")) || also.some((p) => path === p || Boolean(path?.startsWith(p + "/")));
   const dark = variant === "dark";
 
   // Dark variant mirrors the NRMS workspace sidebar exactly (see
@@ -264,20 +268,14 @@ const longStayDetails: Item[] = [
 ];
 
 const driverDetails: Item[] = [
-  { href: "/admin/drivers", label: "Dashboard", Icon: LayoutDashboard },
-  { href: "/admin/drivers/vetting", label: "Driver Vetting", Icon: ShieldCheck },
-  { href: "/admin/drivers/all", label: "All Drivers", Icon: Truck },
+  { href: "/admin/drivers", label: "Overview", Icon: LayoutDashboard, also: ["/admin/drivers/dashboard", "/admin/drivers/stats", "/admin/drivers/activities"] },
+  { href: "/admin/drivers/vetting", label: "Vetting", Icon: ShieldCheck },
+  { href: "/admin/drivers/all", label: "Drivers", Icon: Truck, also: ["/admin/drivers/file", "/admin/drivers/audit"] },
   { href: "/admin/drivers/trips", label: "Trips", Icon: Calendar },
-  { href: "/admin/drivers/trips/scheduled", label: "Scheduled Trips", Icon: Calendar },
-  { href: "/admin/drivers/invoices", label: "Invoices", Icon: FileText },
-  { href: "/admin/drivers/paid", label: "Paid", Icon: Wallet },
-  { href: "/admin/drivers/revenues", label: "Revenues", Icon: LineChart },
-  { href: "/admin/drivers/referrals", label: "Referrals", Icon: UserPlus },
-  { href: "/admin/drivers/bonuses", label: "Bonuses", Icon: Award },
-  { href: "/admin/drivers/levels", label: "Levels", Icon: Trophy },
-  { href: "/admin/drivers/reminders", label: "Reminders", Icon: Bell },
-  { href: "/admin/drivers/stats", label: "Stats", Icon: BarChart3 },
-  { href: "/admin/drivers/activities", label: "All Activities", Icon: Activity },
+  { href: "/admin/drivers/trips/scheduled", label: "Scheduled trips", Icon: CalendarRange },
+  { href: "/admin/drivers/invoices", label: "Payouts", Icon: Wallet, also: ["/admin/drivers/paid", "/admin/drivers/revenues"] },
+  { href: "/admin/drivers/levels", label: "Rewards", Icon: Trophy, also: ["/admin/drivers/bonuses", "/admin/drivers/referrals"] },
+  { href: "/admin/drivers/reminders", label: "Notices", Icon: Bell },
 ];
 
 const groupStayDetails: Item[] = [
@@ -679,8 +677,8 @@ export default function AdminNav({ variant = "light", collapsed = false }: { var
         <div className="mt-2">
           <SectionHeader title={title} active={active} />
           <div className="mt-2 space-y-2">
-            {items.map(({ href, label, Icon }) => (
-              <Item key={href} href={href} label={label} Icon={Icon} isSubItem collapsed={collapsed} path={path} variant={variant} badge={badges[href] ?? 0} exact={items.some((o) => o.href !== href && o.href.startsWith(href + "/"))} />
+            {items.map(({ href, label, Icon, also }) => (
+              <Item key={href} href={href} label={label} Icon={Icon} isSubItem collapsed={collapsed} path={path} variant={variant} badge={badges[href] ?? 0} also={also} exact={items.some((o) => o.href !== href && o.href.startsWith(href + "/"))} />
             ))}
           </div>
         </div>
@@ -696,8 +694,8 @@ export default function AdminNav({ variant = "light", collapsed = false }: { var
       >
         <div className="min-h-0 overflow-hidden">
           <div className="mb-1 ml-[1.35rem] mt-1 space-y-0.5 border-0 border-l border-solid border-white/10 pl-2.5">
-            {items.map(({ href, label, Icon }) => (
-              <Item key={href} href={href} label={label} Icon={Icon} isSubItem collapsed={collapsed} path={path} variant={variant} badge={badges[href] ?? 0} exact={items.some((o) => o.href !== href && o.href.startsWith(href + "/"))} />
+            {items.map(({ href, label, Icon, also }) => (
+              <Item key={href} href={href} label={label} Icon={Icon} isSubItem collapsed={collapsed} path={path} variant={variant} badge={badges[href] ?? 0} also={also} exact={items.some((o) => o.href !== href && o.href.startsWith(href + "/"))} />
             ))}
           </div>
         </div>

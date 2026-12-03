@@ -22,6 +22,7 @@ import adminContractTemplatesRouter from "./admin.contractTemplates";
 import adminDriversLevelMessagesRouter from "./admin.drivers.level-messages";
 import adminDriversLevelsRouter from "./admin.drivers.levels";
 import adminDriversSummaryRouter from "./admin.drivers.summary";
+import adminDriversInsightsRouter from "./admin.drivers.insights";
 import adminNavCountsRouter from "./admin.navCounts";
 import adminUsersTravellersRouter from "./admin.users.travellers";
 import adminSupportRouter from "./admin.support";
@@ -138,6 +139,7 @@ export function registerAdminPrimaryRoutes(app: Express): void {
   app.use("/api/admin/service-availability", adminServiceAvailabilityRouter as RequestHandler);
   app.use("/admin/fx", adminFxRouter);
   app.use("/api/admin/fx", adminFxRouter as RequestHandler);
+  app.use("/api/admin/drivers/insights", adminDriversInsightsRouter as RequestHandler);
   app.use("/admin/drivers/summary", adminDriversSummaryRouter);
   app.use("/api/admin/drivers/summary", adminDriversSummaryRouter as RequestHandler);
   app.use("/api/admin/nav-counts", adminNavCountsRouter as RequestHandler);

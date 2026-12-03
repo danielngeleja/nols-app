@@ -535,7 +535,7 @@ export default function AdminDriversRemindersPage() {
               <Bell style={{ width: 22, height: 22, color: "white" }} />
             </div>
             <div>
-              <h1 style={{ fontSize: "1.35rem", fontWeight: 800, color: "white", margin: 0, letterSpacing: "-0.01em" }}>Driver Reminders</h1>
+              <h1 style={{ fontSize: "1.35rem", fontWeight: 800, color: "white", margin: 0, letterSpacing: "-0.01em" }}>Driver notices</h1>
               <p style={{ fontSize: "0.78rem", color: "rgba(255,255,255,0.62)", margin: "2px 0 0" }}>Policy alerts · license &amp; insurance expiry · safety notifications</p>
             </div>
           </div>

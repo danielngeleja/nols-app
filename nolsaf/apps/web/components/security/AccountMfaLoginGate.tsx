@@ -33,10 +33,12 @@ function useTotpCountdown(active: boolean) {
   return left;
 }
 
-export default function AccountMfaLoginGate({ initial, onVerified, onCancel }: {
+export default function AccountMfaLoginGate({ initial, onVerified, onCancel, onDriverAppOnly }: {
   initial: AccountMfaStart;
   onVerified: (data: { token: string; user: { id: number; role: string } }) => Promise<void>;
   onCancel: () => void;
+  /** An approved driver passed the check on the website: they belong in the Driver app. */
+  onDriverAppOnly?: (firstName: string | null) => void;
 }) {
   const [code, setCode] = useState("");
   const [backup, setBackup] = useState(false);
@@ -64,6 +66,10 @@ export default function AccountMfaLoginGate({ initial, onVerified, onCancel }: {
         body: JSON.stringify({ challengeId: initial.challengeId, code: trimmed, useBackupCode: backup }),
       });
       const data = await response.json();
+      if (response.status === 403 && data?.code === "DRIVER_APP_ONLY" && onDriverAppOnly) {
+        onDriverAppOnly(data?.firstName ?? null);
+        return;
+      }
       if (!response.ok || !data?.ok || !data?.token || !data?.user?.role) {
         setError(data?.message || "That code did not work. Check it and try again.");
         setShake((n) => n + 1);

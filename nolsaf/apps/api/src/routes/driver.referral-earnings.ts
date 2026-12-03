@@ -2,6 +2,7 @@ import { Router } from "express";
 import type { RequestHandler } from "express";
 import { prisma } from "@nolsaf/prisma";
 import { requireAuth, AuthedRequest } from "../middleware/auth.js";
+import { notifyAdmins } from "../lib/notifications.js";
 
 const router = Router();
 router.use(requireAuth as unknown as RequestHandler);
@@ -235,11 +236,12 @@ const applyWithdrawal: RequestHandler = async (req, res) => {
       });
     }
 
-    // Notify admins via Socket.IO if available
+    // Admins only: the live ping goes to the admin room, never to every connected browser,
+    // and a lasting inbox entry makes sure the request is seen when no admin is online.
     try {
       const io = (req as any).app?.get?.('io');
       if (io) {
-        io.emit('admin:referral-withdrawal-requested', {
+        io.to('admin').emit('admin:referral-withdrawal-requested', {
           withdrawalId: withdrawal.id,
           driverId,
           amount: withdrawalAmount,
@@ -249,6 +251,12 @@ const applyWithdrawal: RequestHandler = async (req, res) => {
     } catch (e) {
       console.warn('Failed to emit withdrawal notification', e);
     }
+    void notifyAdmins('driver_referral_withdrawal_requested', {
+      driverName: user.name || user.email || null,
+      amount: withdrawalAmount,
+      currency: (withdrawal as any).currency || 'TZS',
+      href: '/admin/referrals',
+    }).catch(() => undefined);
 
     return res.json({
       success: true,

@@ -42,6 +42,13 @@ Schema: migration `20261111120000_add_admin_notification_lifecycle` adds
 | `group_stay_request_created` | A customer posts a group stay request | yes |
 | `partner_account_registered` | A property owner or driver account is created | yes |
 | `driver_account_deleted` | A driver deletes their account (with trips returned to the pool) | yes |
+| `driver_application_submitted` | A driver submits their application, or answers a change request (lists what they updated) | yes |
+| `driver_document_updated` | An approved driver uploads a new licence, ID, LATRA or insurance document | yes |
+| `driver_licence_expiry` | An approved driver's licence is 14 days from expiry, and again once expired (daily worker, once per stage) | yes |
+| `driver_level_message` | A driver writes to admin about their level (at most one alert per driver per 10 minutes) | yes |
+| `driver_cancellations_repeated` | A driver cancels their 3rd accepted trip in 7 days, then every 5th | yes |
+| `driver_trip_cancelled_paid` | A driver cancels a trip the customer already paid for (critical) | yes |
+| `driver_referral_withdrawal_requested` | A driver asks to withdraw referral earnings | yes |
 | `sales_partner_owner_disputed` | An owner answers "no" or "I don't know them" about a sales partner | yes |
 | `sales_partner_nrms_claim_lapsed` | An unadopted NRMS claim lapses after 90 days | no |
 | `tour_cancellation_auto_cancelled_unpaid` | Template added (it used to show raw data) | no |

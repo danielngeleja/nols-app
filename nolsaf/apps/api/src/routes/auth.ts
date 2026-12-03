@@ -34,7 +34,7 @@ import { asyncHandler } from '../middleware/errorHandler.js';
 import { buildDriverCaseRef } from '../lib/driverCaseRef.js';
 import { getRedis } from '../lib/redis.js';
 import { invalidateAuthSessionCacheForToken } from '../lib/authSessionCache.js';
-import { getLoginAppRoleError, normalizeAccountRole } from '../lib/loginAppRolePolicy.js';
+import { getDriverWebAppGate, getLoginAppRoleError, normalizeAccountRole } from '../lib/loginAppRolePolicy.js';
 import { beginAdminMfaChallenge } from './auth.adminMfa.js';
 import { accountMfaRouter, beginAccountMfaChallenge } from './auth.accountMfa.js';
 import { requiresAccountTotp } from '../lib/accountMfaPolicy.js';
@@ -950,6 +950,8 @@ router.post('/verify-otp', limitOtpVerify, async (req, res) => {
       }
 
       if (requiresAccountTotp(existing)) return await beginAccountMfaChallenge(req, res, existing.id);
+      const driverAppGate = getDriverWebAppGate(existing, loginApp, req.headers['x-nolsaf-client']);
+      if (driverAppGate) return res.status(403).json(driverAppGate);
       if (await ownerWeakSignInGate(req, res, existing, channel === 'PHONE' ? 'sms_otp' : 'email_otp')) return;
       const token = await signUserJwt({ id: existing.id, role: existing.role as any, email: existing.email });
       await setAuthCookie(res, token, existing.role as any);
@@ -1351,6 +1353,8 @@ router.post("/login-password", limitLoginAttempts, asyncHandler(async (req, res,
       return await beginAdminMfaChallenge(req, res, user as any);
     }
     if (requiresAccountTotp(user)) return await beginAccountMfaChallenge(req, res, user.id);
+    const driverAppGate = getDriverWebAppGate(user, loginApp, req.headers['x-nolsaf-client']);
+    if (driverAppGate) return res.status(403).json(driverAppGate);
     if (await ownerWeakSignInGate(req, res, user, 'password')) return;
 
     // Generate JWT token with error handling
@@ -1950,6 +1954,10 @@ router.post('/profile', requireAuth, blockImpersonated, upload.none(), async (re
     let currentName: string | null = null;
     let currentRegistrationSource = 'UNKNOWN';
     let currentProfileCompletedAt: Date | null = null;
+    let currentDriverSnapshot: Record<string, any> | null = null;
+    // Set when a driver answers a change request: what each flagged item became.
+    let resubmitChanges: Record<string, 'updated' | 'unchanged'> | null = null;
+    let resubmitLabels: Array<{ label: string; state: 'updated' | 'unchanged' }> = [];
     try {
       const dbUser = await prisma.user.findUnique({
         where: { id: userId },
@@ -1969,6 +1977,21 @@ router.post('/profile', requireAuth, blockImpersonated, upload.none(), async (re
         } as any,
       });
       if (!dbUser) return res.status(401).json({ error: 'Unauthorized' });
+      if (normalizeSignupRole(dbUser.role) === 'DRIVER' || String(dbUser.role || '').toUpperCase() === 'DRIVER') {
+        // What the review locked, read apart so a missing column cannot block the save.
+        try {
+          currentDriverSnapshot = (await prisma.user.findUnique({
+            where: { id: userId },
+            select: {
+              kycNote: true, kycFieldApprovals: true, gender: true, nationality: true, dateOfBirth: true,
+              nin: true, licenseNumber: true, plateNumber: true, vehicleType: true, region: true,
+              district: true, operationArea: true,
+            } as any,
+          })) as any;
+        } catch (snapErr) {
+          console.warn('[auth/profile] driver review snapshot unavailable', snapErr);
+        }
+      }
       currentKycStatus = (dbUser as any)?.kycStatus ?? null;
       currentEmail = (dbUser as any)?.email ?? null;
       currentPhone = (dbUser as any)?.phone ?? null;
@@ -2162,6 +2185,36 @@ router.post('/profile', requireAuth, blockImpersonated, upload.none(), async (re
           String(isVipDriver) === 'true' || String(isVipDriver) === '1';
       }
 
+      if (dbRole === 'DRIVER' && currentDriverSnapshot) {
+        const snap: Record<string, any> = { ...currentDriverSnapshot, name: currentName };
+        // While a change request is open, only what the team flagged (or what is
+        // still empty) may change. Approved details never change here.
+        const approvals = (snap.kycFieldApprovals && typeof snap.kycFieldApprovals === 'object'
+          ? snap.kycFieldApprovals
+          : {}) as Record<string, string>;
+        const fixRound = Boolean(String(snap.kycNote ?? '').trim()) &&
+          Object.values(approvals).some((v) => v === 'flagged');
+        const filled = (v: unknown) => v instanceof Date || Boolean(String(v ?? '').trim());
+        const locked = (key: string) =>
+          approvals[key] === 'approved' || (fixRound && approvals[key] !== 'flagged' && filled(snap[key]));
+        const areaKeys = ['region', 'district', 'operationArea'];
+        const areaLocked = areaKeys.every(locked);
+        for (const key of ['name', 'gender', 'nationality', 'dateOfBirth', 'nin', 'licenseNumber', 'plateNumber', 'vehicleType']) {
+          if (locked(key)) {
+            delete dataToUpdate[key];
+            if (key === 'plateNumber') delete dataToUpdate.vehiclePlate;
+          }
+        }
+        if (areaLocked) for (const key of areaKeys) delete dataToUpdate[key];
+
+        // VIP class is for cars and vans only.
+        const finalVehicleType = String(
+          (typeof dataToUpdate.vehicleType === 'string' ? dataToUpdate.vehicleType : snap.vehicleType) ?? '',
+        ).trim();
+        if (hasField('isVipDriver') && finalVehicleType !== 'Vehicle') dataToUpdate.isVipDriver = false;
+        else if (locked('vehicleType')) delete dataToUpdate.isVipDriver;
+      }
+
       // Only move driver to PENDING_KYC when they explicitly submit for review.
       const submitForReview = String(body?.submitForReview ?? '') === 'true';
       if ((dbRole === 'DRIVER') && submitForReview) {
@@ -2173,11 +2226,9 @@ router.post('/profile', requireAuth, blockImpersonated, upload.none(), async (re
         if (!(typeof region === 'string' && region.trim())) missingProfileFields.push('region');
         if (!(typeof district === 'string' && district.trim())) missingProfileFields.push('district');
         if (!(typeof operationArea === 'string' && operationArea.trim())) missingProfileFields.push('operation area');
-        if (!(typeof paymentPhone === 'string' && paymentPhone.trim())) missingProfileFields.push('payment phone');
-
-        const paymentIsVerified =
-          String(paymentVerified) === '1' || String(paymentVerified).toLowerCase() === 'true';
-        if (!paymentIsVerified) missingProfileFields.push('verified payment phone');
+        // Payout details are not part of the application any more: drivers set
+        // their payout account (mobile money or bank, with name lookup) from the
+        // driver dashboard after approval, and no payout goes out without it.
 
         if (missingProfileFields.length > 0) {
           return res.status(400).json({
@@ -2202,7 +2253,7 @@ router.post('/profile', requireAuth, blockImpersonated, upload.none(), async (re
 
         const docs = await prisma.userDocument.findMany({
           where: { userId, url: { not: null } } as any,
-          select: { type: true, url: true } as any,
+          select: { type: true, url: true, updatedAt: true } as any,
         });
         const presentTypes = new Set((docs as any[]).map((doc) => String(doc?.type ?? '').toUpperCase()));
         const missingDocuments = requiredDocumentGroups
@@ -2214,6 +2265,69 @@ router.post('/profile', requireAuth, blockImpersonated, upload.none(), async (re
             error: 'missing_driver_documents',
             message: `Upload all required driver documents before submission. Missing: ${missingDocuments.join(', ')}.`,
           });
+        }
+
+        // Answering a change request: flagged documents must be new copies, and the
+        // admin is told exactly what changed. Flags clear so each item is checked again.
+        const snap = currentDriverSnapshot;
+        const approvals = (snap?.kycFieldApprovals && typeof snap.kycFieldApprovals === 'object'
+          ? snap.kycFieldApprovals
+          : {}) as Record<string, string>;
+        const flaggedKeys = Object.keys(approvals).filter((k) => approvals[k] === 'flagged');
+        if (snap && String(snap.kycNote ?? '').trim() && flaggedKeys.length > 0) {
+          let requestedAt: Date | null = null;
+          try {
+            const lastRequest = await (prisma as any).kycAuditLog.findFirst({
+              where: { driverId: userId, action: 'request_info' },
+              orderBy: { createdAt: 'desc' },
+              select: { createdAt: true },
+            });
+            requestedAt = lastRequest?.createdAt ?? null;
+          } catch {
+            requestedAt = null;
+          }
+          const docGroups: Record<string, { label: string; types: string[] }> = {
+            drivingLicense: { label: 'Driving licence', types: requiredDocumentGroups[0].types },
+            nationalId: { label: 'National ID', types: requiredDocumentGroups[1].types },
+            latra: { label: 'LATRA certificate', types: requiredDocumentGroups[2].types },
+            insurance: { label: 'Insurance certificate', types: requiredDocumentGroups[3].types },
+          };
+          const fieldLabels: Record<string, string> = {
+            name: 'Full name', gender: 'Gender', nationality: 'Nationality', dateOfBirth: 'Date of birth',
+            nin: 'NIN', licenseNumber: 'Licence number', plateNumber: 'Plate number', vehicleType: 'Vehicle type',
+            region: 'Region', district: 'District', operationArea: 'Operating area',
+          };
+          const docReplacedSinceRequest = (key: string) =>
+            (docs as any[]).some((doc) =>
+              docGroups[key].types.includes(String(doc?.type ?? '').toUpperCase()) &&
+              (!requestedAt || (doc?.updatedAt && new Date(doc.updatedAt).getTime() > new Date(requestedAt).getTime())));
+          const staleDocs = flaggedKeys.filter((k) => docGroups[k] && !docReplacedSinceRequest(k));
+          if (staleDocs.length > 0) {
+            return res.status(400).json({
+              error: 'flagged_documents_unchanged',
+              message: `Upload a new copy of: ${staleDocs.map((k) => docGroups[k].label).join(', ')}.`,
+              fields: staleDocs,
+            });
+          }
+          const asText = (v: unknown) =>
+            v instanceof Date ? v.toISOString().slice(0, 10) : String(v ?? '').trim().toLowerCase();
+          const incoming: Record<string, unknown> = { name: cleanName, gender, nationality, dateOfBirth, nin, licenseNumber, plateNumber, vehicleType, region, district, operationArea };
+          const changed: Record<string, 'updated' | 'unchanged'> = {};
+          for (const key of flaggedKeys) {
+            if (docGroups[key]) changed[key] = 'updated';
+            else if (fieldLabels[key]) {
+              const before = key === 'name' ? currentName : snap[key];
+              changed[key] = asText(incoming[key]) !== asText(before) && asText(incoming[key]) ? 'updated' : 'unchanged';
+            }
+          }
+          const nextApprovals: Record<string, string> = {};
+          for (const [k, v] of Object.entries(approvals)) if (v !== 'flagged') nextApprovals[k] = v;
+          (dataToUpdate as any).kycFieldApprovals = nextApprovals;
+          resubmitChanges = changed;
+          resubmitLabels = Object.entries(changed).map(([k, state]) => ({
+            label: docGroups[k]?.label ?? fieldLabels[k] ?? k,
+            state,
+          }));
         }
       }
       if (
@@ -2248,21 +2362,35 @@ router.post('/profile', requireAuth, blockImpersonated, upload.none(), async (re
         }
       });
 
-      // After a successful resubmit, write an audit log entry so admin can see it
+      // After a successful submit, record it and tell the admins what to look at.
       if ((dbRole === 'DRIVER') && submitForReview) {
+        const updatedLabels = resubmitLabels.filter((c) => c.state === 'updated').map((c) => c.label);
+        const unchangedLabels = resubmitLabels.filter((c) => c.state === 'unchanged').map((c) => c.label);
         try {
           await (prisma as any).kycAuditLog.create({
             data: {
               driverId: userId,
               adminId: null,
               action: 'resubmitted',
-              note: 'Driver resubmitted application for review.',
-              fieldApprovals: null,
+              note: resubmitChanges
+                ? [
+                    updatedLabels.length ? `Updated: ${updatedLabels.join(', ')}.` : '',
+                    unchangedLabels.length ? `Kept as before: ${unchangedLabels.join(', ')}.` : '',
+                  ].filter(Boolean).join(' ') || 'Driver resubmitted application for review.'
+                : 'Driver submitted application for review.',
+              fieldApprovals: resubmitChanges,
             },
           });
         } catch {
-          // non-fatal — audit log table may not exist on older DBs
+          // non-fatal: audit log table may not exist on older DBs
         }
+        void notifyAdmins('driver_application_submitted', {
+          driverName: updatedUser?.name || cleanName || currentName || null,
+          resubmitted: Boolean(resubmitChanges),
+          updated: updatedLabels,
+          unchanged: unchangedLabels,
+          href: '/admin/drivers/vetting',
+        }).catch(() => undefined);
       }
     } catch (e: any) {
       if (e?.code === 'P2002') {
@@ -2598,6 +2726,8 @@ router.post('/passkeys/verify', async (req, res) => {
 
     const isAdmin = String((user as any).role || '').toUpperCase() === 'ADMIN';
     if (requiresAccountTotp(user)) return await beginAccountMfaChallenge(req, res, (user as any).id);
+    const driverAppGate = getDriverWebAppGate(user as any, loginApp, req.headers['x-nolsaf-client']);
+    if (driverAppGate) return res.status(403).json(driverAppGate);
     const token = await signUserJwt(
       { id: (user as any).id, role: (user as any).role, email: (user as any).email },
       isAdmin ? { adminMfa: 'passkey' } : { passkey: true },

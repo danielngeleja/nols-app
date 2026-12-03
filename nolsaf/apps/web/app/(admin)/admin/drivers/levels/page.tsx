@@ -1,40 +1,15 @@
 "use client";
-import { useEffect, useState, useMemo, useRef, useCallback } from "react";
-import { Trophy, Truck, Search, Star, TrendingUp, Users, Target, Award, CheckCircle, Eye, X, BarChart3, PieChart as PieChartIcon, Car, Bike, CarTaxiFront, MessageSquare, Send, Clock, Bell, ChevronUp, ChevronDown, ChevronsUpDown } from "lucide-react";
-import apiClient from "@/lib/apiClient";
-import { useAdminQueryId } from "@/lib/adminRecordRefs";
-import { io, Socket } from "socket.io-client";
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import {
-  PieChart,
-  Pie,
-  Cell,
-  BarChart,
-  Bar,
-  XAxis,
-  YAxis,
-  Tooltip,
-  Legend,
-  ResponsiveContainer,
-  CartesianGrid,
-} from "recharts";
+import { io, type Socket } from "socket.io-client";
+import { ArrowDown, ArrowUp, ArrowUpDown, Award, Bell, Check, CheckCircle2, ChevronRight, Clock, Gem, Loader2, MessageSquare, Search, Send, Star, Trophy, X } from "lucide-react";
+import apiClient from "@/lib/apiClient";
+import { useAdminHref, useAdminQueryId } from "@/lib/adminRecordRefs";
+import DriversHeader, { DRIVER_MOTION_CSS, DriverPanel, FigureBar, REWARD_TABS, initials, titleCase, vehicleLabel } from "@/components/admin/drivers/DriversHeader";
 
 const api = apiClient;
-function authify() {}
-
-const formatMoney = (value: number | null | undefined) => `${Math.round(Number(value ?? 0)).toLocaleString()} TZS`;
-const formatDateTime = (value: string | null | undefined) => {
-  if (!value) return "N/A";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "N/A";
-  return date.toLocaleString("en-GB", {
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-};
 
 type DriverWithLevel = {
   id: number;
@@ -46,7 +21,7 @@ type DriverWithLevel = {
   region: string | null;
   district: string | null;
   operationArea?: string | null;
-  vehicleType: string; // "Tuktuk" | "MotorCycle" | "Car"
+  vehicleType: string;
   plateNumber: string;
   vehiclePlate?: string | null;
   kycStatus?: string | null;
@@ -67,22 +42,12 @@ type DriverWithLevel = {
   goalsCompleted: number;
   lastTripAt: string | null;
   lastPaidAt: string | null;
-  progress: {
-    earnings: number;
-    trips: number;
-    rating: number;
-    reviews: number;
-    goals: number;
-  };
   levelBenefits: string[];
 };
 
-type Summary = {
-  total: number;
-  silver: number;
-  gold: number;
-  diamond: number;
-};
+type Summary = { total: number; silver: number; gold: number; diamond: number };
+type Rule = { earnings: number; trips: number; rating: number };
+type Rules = { gold: Rule; diamond: Rule; benefits: Record<string, string[]> };
 
 type DriverLevelMessage = {
   id: number;
@@ -93,60 +58,110 @@ type DriverLevelMessage = {
   message: string;
   status: "PENDING" | "RESPONDED" | "RESOLVED";
   createdAt: string;
-  responses?: Array<{
-    id: number;
-    message: string;
-    adminName: string;
-    createdAt: string;
-  }>;
+  responses?: Array<{ id: number; message: string; adminName: string; createdAt: string }>;
 };
 
-type DriverTableSortKey = "driver" | "vehicle" | "level" | "progress" | "metrics" | "rating";
+type SortKey = "driver" | "vehicle" | "level" | "progress" | "earnings" | "trips" | "rating" | "lastTrip";
+
+/** Fallback only; the API sends the live rules. */
+const DEFAULT_RULES: Rules = {
+  gold: { earnings: 500_000, trips: 200, rating: 4.6 },
+  diamond: { earnings: 2_000_000, trips: 500, rating: 4.8 },
+  benefits: {},
+};
+
+const LEVELS = [
+  { n: 1, name: "Silver", icon: Star, chip: "bg-slate-100 text-slate-700 ring-slate-200", dot: "bg-slate-400", bar: "bg-slate-400" },
+  { n: 2, name: "Gold", icon: Trophy, chip: "bg-amber-50 text-amber-800 ring-amber-200", dot: "bg-amber-400", bar: "bg-amber-400" },
+  { n: 3, name: "Diamond", icon: Gem, chip: "bg-violet-50 text-violet-800 ring-violet-200", dot: "bg-violet-500", bar: "bg-violet-500" },
+] as const;
+const levelOf = (n: number) => LEVELS.find((l) => l.n === n) ?? LEVELS[0];
+
+const REG_TH = "whitespace-nowrap border border-solid border-neutral-200 bg-neutral-100 px-3 py-2.5 text-[13px] font-semibold text-neutral-700";
+const REG_TD = "h-11 border border-solid border-neutral-200 px-3 py-1.5 align-middle";
+const EAT_TZ = "Africa/Dar_es_Salaam";
+const PAGE_SIZE = 15;
+
+const tzs = (n: number | null | undefined) => `TZS ${Math.round(Number(n ?? 0)).toLocaleString()}`;
+const short = (n: number) => (n >= 1_000_000 ? `${(n / 1_000_000).toFixed(n % 1_000_000 ? 1 : 0)}M` : n >= 1000 ? `${Math.round(n / 1000)}K` : String(Math.round(n)));
+const eatStamp = (iso: string | null | undefined) => {
+  const d = new Date(String(iso ?? ""));
+  return iso && Number.isFinite(d.getTime())
+    ? `${d.toLocaleString("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", hour12: false, timeZone: EAT_TZ })} EAT`
+    : "Not recorded";
+};
+const eatDay = (iso: string | null | undefined) => {
+  const d = new Date(String(iso ?? ""));
+  return iso && Number.isFinite(d.getTime()) ? d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: EAT_TZ }) : "Never";
+};
+
+/**
+ * The level rule is "earnings, OR trips with a high enough rating". Reviews and
+ * goals do not move a driver up, so they are not counted here.
+ */
+function nextStep(d: DriverWithLevel, rules: Rules) {
+  if (d.currentLevel >= 3) return { target: null as null | (typeof LEVELS)[number], pct: 100, earnPct: 100, tripPct: 100, ratingOk: true, rule: null as Rule | null, gap: "Top level reached" };
+  const target = levelOf(d.currentLevel + 1);
+  const rule = d.currentLevel === 1 ? rules.gold : rules.diamond;
+  const earned = Number(d.totalEarnings ?? 0);
+  const earnPct = Math.min(100, rule.earnings > 0 ? (earned / rule.earnings) * 100 : 0);
+  const tripPct = Math.min(100, rule.trips > 0 ? (d.totalTrips / rule.trips) * 100 : 0);
+  const ratingOk = Number(d.averageRating ?? 0) >= rule.rating;
+  const pct = Math.round(Math.max(earnPct, ratingOk ? tripPct : 0));
+  const moneyGap = Math.max(0, rule.earnings - earned);
+  const tripGap = Math.max(0, rule.trips - d.totalTrips);
+  // Point at whichever way has less left to do.
+  const gap = ratingOk && tripPct > earnPct ? `${tripGap.toLocaleString()} more trips` : `${tzs(moneyGap)} more earnings`;
+  return { target, pct, earnPct, tripPct, ratingOk, rule, gap };
+}
+
+function LevelChip({ n }: { n: number }) {
+  const l = levelOf(n);
+  const Icon = l.icon;
+  return (
+    <span className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[12px] font-semibold ring-1 ring-inset ${l.chip}`}>
+      <Icon className="h-3 w-3" aria-hidden />{l.name}
+    </span>
+  );
+}
+
+function Bar({ pct, tone = "bg-[#02665e]" }: { pct: number; tone?: string }) {
+  return (
+    <span className="block h-1.5 overflow-hidden rounded-full bg-neutral-100" aria-hidden>
+      <span className={`drv-seg block h-full rounded-full ${tone}`} style={{ width: `${Math.max(0, Math.min(100, pct))}%` }} />
+    </span>
+  );
+}
 
 export default function AdminDriversLevelsPage() {
   const searchParams = useSearchParams();
   const queryDriverId = useAdminQueryId("driver", searchParams?.get("driverId"), "driverId");
   const router = useRouter();
   const pathname = usePathname();
+  const recordHref = useAdminHref();
+
   const [drivers, setDrivers] = useState<DriverWithLevel[]>([]);
   const [summary, setSummary] = useState<Summary>({ total: 0, silver: 0, gold: 0, diamond: 0 });
+  const [rules, setRules] = useState<Rules>(DEFAULT_RULES);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
-  const [levelFilter, setLevelFilter] = useState<"" | "1" | "2" | "3">("");
-  const [tablePage, setTablePage] = useState(1);
-  const tablePageSize = 10;
-  const [sortBy, setSortBy] = useState<DriverTableSortKey>("level");
+  const [levelFilter, setLevelFilter] = useState<0 | 1 | 2 | 3>(0);
+  const [page, setPage] = useState(1);
+  const [sortBy, setSortBy] = useState<SortKey>("progress");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
-  const [selectedDriver, setSelectedDriver] = useState<DriverWithLevel | null>(null);
-  const [showDetailsModal, setShowDetailsModal] = useState(false);
-  const [activeTab, setActiveTab] = useState<"drivers" | "messages">("drivers");
-  
-  // Messages state
+  const [selected, setSelected] = useState<DriverWithLevel | null>(null);
+  const [view, setView] = useState<"drivers" | "messages">("drivers");
+
   const [messages, setMessages] = useState<DriverLevelMessage[]>([]);
   const [messagesLoading, setMessagesLoading] = useState(false);
   const [selectedMessage, setSelectedMessage] = useState<DriverLevelMessage | null>(null);
   const [responseText, setResponseText] = useState("");
   const [sending, setSending] = useState(false);
+  const [msgErr, setMsgErr] = useState<string | null>(null);
   const [messageSearch, setMessageSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<"ALL" | "PENDING" | "RESPONDED" | "RESOLVED">("ALL");
   const socketRef = useRef<Socket | null>(null);
-  const [notification, setNotification] = useState<{ message: string; type: 'info' | 'success' } | null>(null);
-
-  // Add box-sizing style to prevent overflow
-  useEffect(() => {
-    const style = document.createElement('style');
-    style.textContent = `
-      .driver-levels-container *,
-      .driver-levels-container *::before,
-      .driver-levels-container *::after {
-        box-sizing: border-box;
-      }
-    `;
-    document.head.appendChild(style);
-    return () => {
-      document.head.removeChild(style);
-    };
-  }, []);
+  const [notice, setNotice] = useState<string | null>(null);
 
   const loadMessages = useCallback(async () => {
     setMessagesLoading(true);
@@ -154,12 +169,7 @@ export default function AdminDriversLevelsPage() {
       const r = await api.get<{ messages: DriverLevelMessage[] }>("/api/admin/drivers/level-messages");
       setMessages(r.data?.messages ?? []);
     } catch (err: any) {
-      // Only log non-4xx errors to avoid console spam for expected errors (e.g., missing tables, permissions)
-      if (!err?.response || err.response.status >= 500) {
-        console.error("Failed to load messages", err);
-      } else {
-        console.debug("Could not load messages (expected):", err.response?.status, err.response?.data);
-      }
+      if (!err?.response || err.response.status >= 500) console.error("Failed to load messages", err);
       setMessages([]);
     } finally {
       setMessagesLoading(false);
@@ -169,16 +179,12 @@ export default function AdminDriversLevelsPage() {
   const loadDrivers = useCallback(async () => {
     setLoading(true);
     try {
-      const params: any = { page: 1, pageSize: 200 };
-      if (search) params.search = search;
-      if (levelFilter) params.level = levelFilter;
-      
-      const r = await api.get<{ drivers: DriverWithLevel[]; summary: Summary }>("/api/admin/drivers/levels", { params });
-      const apiDrivers = r.data?.drivers ?? [];
-      const apiSummary = r.data?.summary ?? { total: 0, silver: 0, gold: 0, diamond: 0 };
-      
-      setDrivers(apiDrivers);
-      setSummary(apiSummary);
+      const params: Record<string, unknown> = { page: 1, pageSize: 100 };
+      if (search.trim()) params.search = search.trim();
+      const r = await api.get<{ drivers: DriverWithLevel[]; summary: Summary; rules?: Rules }>("/api/admin/drivers/levels", { params });
+      setDrivers(r.data?.drivers ?? []);
+      setSummary(r.data?.summary ?? { total: 0, silver: 0, gold: 0, diamond: 0 });
+      if (r.data?.rules) setRules(r.data.rules);
     } catch (err) {
       console.error("Failed to load drivers", err);
       setDrivers([]);
@@ -186,83 +192,49 @@ export default function AdminDriversLevelsPage() {
     } finally {
       setLoading(false);
     }
-  }, [search, levelFilter]);
+  }, [search]);
 
   useEffect(() => {
-    authify();
-    if (activeTab === "drivers") {
-      void loadDrivers();
-    } else {
-      void loadMessages();
-    }
+    const id = setTimeout(() => void loadDrivers(), 300);
+    return () => clearTimeout(id);
+  }, [loadDrivers]);
 
-    // Setup Socket.IO for real-time driver messages
+  useEffect(() => {
+    void loadMessages();
+  }, [loadMessages]);
+
+  // Live driver messages
+  useEffect(() => {
+    let socket: Socket | null = null;
     try {
-      const socketUrl = process.env.NEXT_PUBLIC_API_URL || (typeof window !== 'undefined' ? window.location.origin : "http://localhost:4000");
-      const socket = io(socketUrl, {
-        transports: ["websocket", "polling"],
-        reconnection: true,
-        reconnectionAttempts: 3,
-        reconnectionDelay: 1000,
-      });
-
-      socket.on("connect", () => {
-        console.log("Socket connected for admin level messages");
-        // Join admin room
-        socket.emit("join-admin-room");
-      });
-
-      socket.on("connect_error", (err) => {
-        // Silently handle connection errors - Socket.IO will attempt reconnection
-        console.debug("Socket connection error (will retry):", err.message);
-      });
-
-      // Listen for new driver messages
-      socket.on("driver-level-message", (data: { driverId: number; driverName: string; message: string; timestamp: string }) => {
-        // Reload messages to get the latest
+      const socketUrl = process.env.NEXT_PUBLIC_API_URL || (typeof window !== "undefined" ? window.location.origin : "http://localhost:4000");
+      socket = io(socketUrl, { transports: ["websocket", "polling"], reconnection: true, reconnectionAttempts: 3, reconnectionDelay: 1000 });
+      socket.on("connect", () => socket?.emit("join-admin-room"));
+      socket.on("driver-level-message", (data: { driverName: string }) => {
         void loadMessages();
-        
-        // Show notification
-        setNotification({
-          message: `New message from ${data.driverName}`,
-          type: 'info',
-        });
-        
-        // Auto-dismiss notification after 5 seconds
-        setTimeout(() => setNotification(null), 5000);
+        setNotice(`New message from ${titleCase(data.driverName)}`);
+        setTimeout(() => setNotice(null), 5000);
       });
-
       socketRef.current = socket;
-    } catch (err) {
-      // If Socket.IO fails to initialize, just continue without real-time updates
-      console.debug("Socket.IO initialization failed, continuing without real-time updates:", err);
+    } catch {
       socketRef.current = null;
     }
-
     return () => {
-      if (socketRef.current) {
-        socketRef.current.disconnect();
-        socketRef.current = null;
-      }
+      socket?.disconnect();
+      socketRef.current = null;
     };
-  }, [activeTab, loadDrivers, loadMessages]);
+  }, [loadMessages]);
 
+  // Deep link ?driverId=
   useEffect(() => {
     const id = queryDriverId ?? 0;
-    if (!Number.isFinite(id) || id <= 0) return;
-    if (!drivers.length) return;
-    const found = drivers.find((d) => d.id === id) || null;
-    if (!found) return;
-    if (selectedDriver?.id === id && showDetailsModal) return;
-    setSelectedDriver(found);
-    setShowDetailsModal(true);
-  }, [queryDriverId, drivers, selectedDriver, showDetailsModal]);
+    if (!Number.isFinite(id) || id <= 0 || !drivers.length) return;
+    const found = drivers.find((d) => d.id === id);
+    if (found && selected?.id !== id) setSelected(found);
+  }, [queryDriverId, drivers, selected]);
 
-  const closeDetailsModal = useCallback(() => {
-    setShowDetailsModal(false);
-    setSelectedDriver(null);
-
-    // If the modal was opened via deep-link (?driverId=...), remove it so it doesn't instantly reopen.
+  const closeDetails = useCallback(() => {
+    setSelected(null);
     const params = new URLSearchParams(searchParams?.toString() || "");
     if (params.has("driverId")) {
       params.delete("driverId");
@@ -272,1166 +244,540 @@ export default function AdminDriversLevelsPage() {
   }, [pathname, router, searchParams]);
 
   useEffect(() => {
-    if (!showDetailsModal) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") closeDetailsModal();
+    if (!selected) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") closeDetails(); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [closeDetails, selected]);
+
+  const steps = useMemo(() => new Map(drivers.map((d) => [d.id, nextStep(d, rules)])), [drivers, rules]);
+
+  const filtered = useMemo(() => (levelFilter ? drivers.filter((d) => d.currentLevel === levelFilter) : drivers), [drivers, levelFilter]);
+
+  const sorted = useMemo(() => {
+    const read = (d: DriverWithLevel): string | number => {
+      switch (sortBy) {
+        case "driver": return (d.name || "").toLowerCase();
+        case "vehicle": return `${d.vehicleType || ""} ${d.plateNumber || ""}`.toLowerCase();
+        case "level": return d.currentLevel * 1000 + (steps.get(d.id)?.pct ?? 0);
+        case "progress": return d.currentLevel >= 3 ? -1 : steps.get(d.id)?.pct ?? 0;
+        case "earnings": return d.totalEarnings || 0;
+        case "trips": return d.totalTrips || 0;
+        case "rating": return d.averageRating || 0;
+        case "lastTrip": return d.lastTripAt ? new Date(d.lastTripAt).getTime() : 0;
+      }
     };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [closeDetailsModal, showDetailsModal]);
+    return [...filtered].sort((a, b) => {
+      const av = read(a);
+      const bv = read(b);
+      const cmp = typeof av === "number" && typeof bv === "number" ? av - bv : String(av).localeCompare(String(bv));
+      return sortDir === "asc" ? cmp : -cmp;
+    });
+  }, [filtered, sortBy, sortDir, steps]);
+
+  useEffect(() => setPage(1), [search, levelFilter, sortBy, sortDir]);
+
+  const pages = Math.max(1, Math.ceil(sorted.length / PAGE_SIZE));
+  const safePage = Math.min(page, pages);
+  const start = (safePage - 1) * PAGE_SIZE;
+  const paged = sorted.slice(start, start + PAGE_SIZE);
+
+  const closest = useMemo(
+    () => drivers.filter((d) => d.currentLevel < 3 && !d.suspendedAt).map((d) => ({ d, s: steps.get(d.id)! })).sort((a, b) => b.s.pct - a.s.pct).slice(0, 5),
+    [drivers, steps],
+  );
+  const nearUp = drivers.filter((d) => d.currentLevel < 3 && (steps.get(d.id)?.pct ?? 0) >= 75).length;
+  const pending = messages.filter((m) => m.status === "PENDING").length;
+  const total = summary.total || drivers.length;
+  const pctOf = (n: number) => (total ? (n / total) * 100 : 0);
+
+  function toggleSort(k: SortKey) {
+    if (sortBy === k) setSortDir((p) => (p === "asc" ? "desc" : "asc"));
+    else {
+      setSortBy(k);
+      setSortDir(k === "driver" || k === "vehicle" ? "asc" : "desc");
+    }
+  }
+
+  const SortTh = ({ k, label, align = "left" }: { k: SortKey; label: string; align?: "left" | "center" | "right" }) => (
+    <th scope="col" className={`${REG_TH} ${align === "right" ? "text-right" : align === "center" ? "text-center" : "text-left"}`}>
+      <button type="button" onClick={() => toggleSort(k)}
+        className={`inline-flex cursor-pointer items-center gap-1 border-0 bg-transparent p-0 text-[13px] font-semibold [font-family:inherit] ${sortBy === k ? "text-[#02665e]" : "text-neutral-700 hover:text-[#02665e]"}`}>
+        {label}
+        {sortBy === k ? (sortDir === "asc" ? <ArrowUp className="h-3 w-3" aria-hidden /> : <ArrowDown className="h-3 w-3" aria-hidden />) : <ArrowUpDown className="h-3 w-3 text-neutral-400" aria-hidden />}
+      </button>
+    </th>
+  );
 
   async function sendResponse(messageId: number) {
-    if (!responseText.trim() || !selectedMessage) return;
-
+    if (!responseText.trim()) return;
     setSending(true);
+    setMsgErr(null);
     try {
-      const r = await api.post(`/api/admin/drivers/level-messages/${messageId}/respond`, {
-        message: responseText.trim(),
-      });
-
-      if (r.status === 200) {
-        setResponseText("");
-        await loadMessages();
-        setSelectedMessage(null);
-      }
+      await api.post(`/api/admin/drivers/level-messages/${messageId}/respond`, { message: responseText.trim() });
+      setResponseText("");
+      await loadMessages();
+      setSelectedMessage(null);
     } catch (err) {
       console.error("Failed to send response", err);
-      alert("Failed to send response. Please try again.");
+      setMsgErr("The reply did not send. Try again.");
     } finally {
       setSending(false);
     }
   }
 
-  useEffect(() => {
-    const timeoutId = setTimeout(() => {
-      void loadDrivers();
-    }, 300);
-    return () => clearTimeout(timeoutId);
-  }, [loadDrivers]);
-
-  const getLevelColor = (level: number) => {
-    switch (level) {
-      case 3:
-        return { bg: "bg-purple-100", text: "text-purple-700", border: "border-purple-300", badge: "bg-purple-600" };
-      case 2:
-        return { bg: "bg-amber-100", text: "text-amber-700", border: "border-amber-300", badge: "bg-amber-500" };
-      case 1:
-        return { bg: "bg-slate-100", text: "text-slate-700", border: "border-slate-300", badge: "bg-slate-500" };
-      default:
-        return { bg: "bg-gray-100", text: "text-gray-700", border: "border-gray-300", badge: "bg-gray-500" };
+  async function resolveMessage(messageId: number) {
+    setMsgErr(null);
+    try {
+      await api.post(`/api/admin/drivers/level-messages/${messageId}/resolve`);
+      await loadMessages();
+      setSelectedMessage(null);
+    } catch (err) {
+      console.error("Failed to mark as resolved", err);
+      setMsgErr("Could not mark it resolved. Try again.");
     }
-  };
-
-  const getLevelIcon = (level: number) => {
-    switch (level) {
-      case 3:
-        return <Award className="h-5 w-5 text-purple-600" />;
-      case 2:
-        return <Trophy className="h-5 w-5 text-amber-600" />;
-      case 1:
-        return <Star className="h-5 w-5 text-slate-600" />;
-      default:
-        return <Trophy className="h-5 w-5 text-gray-600" />;
-    }
-  };
-
-  const viewDriverDetails = (driver: DriverWithLevel) => {
-    setSelectedDriver(driver);
-    setShowDetailsModal(true);
-  };
-
-  const overallProgress = (driver: DriverWithLevel) => {
-    if (driver.currentLevel === 3) return 100;
-    return Math.round(
-      (driver.progress.earnings +
-        driver.progress.trips +
-        driver.progress.rating +
-        driver.progress.reviews +
-        driver.progress.goals) /
-        5
-    );
-  };
-
-  // Filter drivers based on levelFilter
-  const filteredDrivers = useMemo(() => {
-    if (!levelFilter) {
-      return drivers; // Show all when "All" is selected
-    }
-    return drivers.filter((driver) => driver.currentLevel === Number(levelFilter));
-  }, [drivers, levelFilter]);
-
-  const sortedDrivers = useMemo(() => {
-    const next = [...filteredDrivers];
-    const readValue = (driver: DriverWithLevel): string | number => {
-      switch (sortBy) {
-        case "driver":
-          return `${driver.name || ""} ${driver.email || ""}`.toLowerCase();
-        case "vehicle":
-          return `${driver.vehicleType || ""} ${driver.plateNumber || ""}`.toLowerCase();
-        case "level":
-          return driver.currentLevel;
-        case "progress":
-          return overallProgress(driver);
-        case "metrics":
-          return (driver.paidEarnings || driver.totalEarnings || 0) + ((driver.totalTrips || 0) * 1000) + ((driver.paidTrips || 0) * 5000);
-        case "rating":
-          return driver.averageRating || 0;
-        default:
-          return "";
-      }
-    };
-
-    next.sort((a, b) => {
-      const av = readValue(a);
-      const bv = readValue(b);
-      if (typeof av === "number" && typeof bv === "number") {
-        return sortDir === "asc" ? av - bv : bv - av;
-      }
-      const cmp = String(av).localeCompare(String(bv));
-      return sortDir === "asc" ? cmp : -cmp;
-    });
-
-    return next;
-  }, [filteredDrivers, sortBy, sortDir]);
-
-  const tableTotal = sortedDrivers.length;
-  const tableTotalPages = Math.max(1, Math.ceil(tableTotal / tablePageSize));
-  const safeTablePage = Math.min(tablePage, tableTotalPages);
-  const tableStartIndex = (safeTablePage - 1) * tablePageSize;
-  const pagedDrivers = sortedDrivers.slice(tableStartIndex, tableStartIndex + tablePageSize);
-
-  function handleSort(field: DriverTableSortKey) {
-    if (sortBy === field) {
-      setSortDir((prev) => (prev === "asc" ? "desc" : "asc"));
-      return;
-    }
-    setSortBy(field);
-    setSortDir(field === "level" || field === "progress" || field === "metrics" || field === "rating" ? "desc" : "asc");
   }
 
-  function renderSortIcon(field: DriverTableSortKey) {
-    if (sortBy !== field) return <ChevronsUpDown className="h-3.5 w-3.5 text-slate-400" />;
-    return sortDir === "asc"
-      ? <ChevronUp className="h-3.5 w-3.5 text-emerald-600" />
-      : <ChevronDown className="h-3.5 w-3.5 text-emerald-600" />;
-  }
-
-  useEffect(() => {
-    setTablePage(1);
-  }, [search, levelFilter, sortBy, sortDir]);
-
-  // Calculate message counts
-  const messageCounts = useMemo(() => {
-    return {
-      pending: messages.filter((msg) => msg.status === "PENDING").length,
-      responded: messages.filter((msg) => msg.status === "RESPONDED").length,
-      resolved: messages.filter((msg) => msg.status === "RESOLVED").length,
-      total: messages.length,
-    };
-  }, [messages]);
-
-  // Prepare chart data
-  const levelDistributionData = [
-    { name: "Silver", value: summary.silver, color: "#64748b" },
-    { name: "Gold", value: summary.gold, color: "#f59e0b" },
-    { name: "Diamond", value: summary.diamond, color: "#9333ea" },
-  ];
-
-  const averageMetricsByLevel = () => {
-    const levelGroups = {
-      silver: drivers.filter((d) => d.currentLevel === 1),
-      gold: drivers.filter((d) => d.currentLevel === 2),
-      diamond: drivers.filter((d) => d.currentLevel === 3),
-    };
-
-    const calculateAverage = (group: DriverWithLevel[], key: keyof DriverWithLevel) => {
-      if (group.length === 0) return 0;
-      const sum = group.reduce((acc, d) => acc + (typeof d[key] === 'number' ? d[key] : 0), 0);
-      return Math.round(sum / group.length);
-    };
-
-    return [
-      {
-        level: "Silver",
-        earnings: calculateAverage(levelGroups.silver, 'totalEarnings'),
-        trips: calculateAverage(levelGroups.silver, 'totalTrips'),
-        rating: levelGroups.silver.length > 0 
-          ? parseFloat((levelGroups.silver.reduce((acc, d) => acc + d.averageRating, 0) / levelGroups.silver.length).toFixed(1))
-          : 0,
-        reviews: calculateAverage(levelGroups.silver, 'totalReviews'),
-      },
-      {
-        level: "Gold",
-        earnings: calculateAverage(levelGroups.gold, 'totalEarnings'),
-        trips: calculateAverage(levelGroups.gold, 'totalTrips'),
-        rating: levelGroups.gold.length > 0 
-          ? parseFloat((levelGroups.gold.reduce((acc, d) => acc + d.averageRating, 0) / levelGroups.gold.length).toFixed(1))
-          : 0,
-        reviews: calculateAverage(levelGroups.gold, 'totalReviews'),
-      },
-      {
-        level: "Diamond",
-        earnings: calculateAverage(levelGroups.diamond, 'totalEarnings'),
-        trips: calculateAverage(levelGroups.diamond, 'totalTrips'),
-        rating: levelGroups.diamond.length > 0 
-          ? parseFloat((levelGroups.diamond.reduce((acc, d) => acc + d.averageRating, 0) / levelGroups.diamond.length).toFixed(1))
-          : 0,
-        reviews: calculateAverage(levelGroups.diamond, 'totalReviews'),
-      },
-    ];
+  const msgCounts = {
+    ALL: messages.length,
+    PENDING: pending,
+    RESPONDED: messages.filter((m) => m.status === "RESPONDED").length,
+    RESOLVED: messages.filter((m) => m.status === "RESOLVED").length,
   };
+  const shownMessages = messages.filter((m) => {
+    const q = messageSearch.trim().toLowerCase();
+    const hit = !q || m.driverName.toLowerCase().includes(q) || m.driverEmail.toLowerCase().includes(q) || m.message.toLowerCase().includes(q);
+    return hit && (statusFilter === "ALL" || m.status === statusFilter);
+  });
 
-  const metricsComparisonData = averageMetricsByLevel();
-
+  const ruleText = (r: Rule) => `${tzs(r.earnings)} earned, or ${r.trips} trips at ${r.rating.toFixed(1)}+ stars`;
 
   return (
-    <div className="driver-levels-container w-full space-y-6 overflow-x-hidden" style={{ boxSizing: 'border-box', maxWidth: '100%' }}>
-      {/* Notification Banner */}
-      {notification && (
-        <div className={`fixed top-4 right-4 z-50 px-4 py-3 rounded-lg shadow-lg flex items-center gap-2 animate-fade-in ${
-          notification.type === 'success' ? 'bg-emerald-500 text-white' : 'bg-blue-500 text-white'
-        }`}>
-          <Bell className="h-5 w-5" />
-          <span>{notification.message}</span>
-          <button onClick={() => setNotification(null)} className="ml-2 hover:opacity-75">
-            ×
+    <div className="drv w-full min-w-0 space-y-4">
+      <style>{DRIVER_MOTION_CSS}</style>
+
+      {notice ? (
+        <div className="fixed right-4 top-4 z-50 flex items-center gap-2 rounded-md bg-[#0b2420] px-4 py-3 text-[13px] text-white shadow-lg" role="status">
+          <Bell className="h-4 w-4 text-emerald-300" aria-hidden />{notice}
+          <button type="button" onClick={() => setNotice(null)} aria-label="Dismiss" className="ml-1 cursor-pointer border-0 bg-transparent p-0 text-white/60 hover:text-white"><X className="h-4 w-4" /></button>
+        </div>
+      ) : null}
+
+      <DriversHeader
+        kicker="Rewards"
+        title="Driver levels"
+        subtitle="Drivers move up on paid earnings, or on completed trips with a strong rating."
+        loading={loading}
+        onRefresh={() => { void loadDrivers(); void loadMessages(); }}
+        activeHref="/admin/drivers/levels"
+        tabs={REWARD_TABS}
+        figures={[
+          { label: "Silver", value: summary.silver, visual: <FigureBar pct={pctOf(summary.silver)} tone="bg-slate-300" />, icon: <Star className="h-3 w-3" aria-hidden /> },
+          { label: "Gold", value: summary.gold, visual: <FigureBar pct={pctOf(summary.gold)} tone="bg-amber-300" />, icon: <Trophy className="h-3 w-3" aria-hidden /> },
+          { label: "Diamond", value: summary.diamond, visual: <FigureBar pct={pctOf(summary.diamond)} tone="bg-violet-300" />, icon: <Gem className="h-3 w-3" aria-hidden /> },
+          { label: "Close to moving up", value: nearUp, hint: "75% or more of the way" },
+        ]}
+      />
+
+      {/* Ladder + closest */}
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_380px]">
+        <DriverPanel title="The level ladder" meta={`${total.toLocaleString()} drivers`}>
+          <ol className="m-0 grid list-none grid-cols-1 gap-3 p-4 md:grid-cols-3">
+            {LEVELS.map((l, i) => {
+              const Icon = l.icon;
+              const count = l.n === 1 ? summary.silver : l.n === 2 ? summary.gold : summary.diamond;
+              const active = levelFilter === l.n;
+              const benefits = rules.benefits?.[String(l.n)] ?? [];
+              return (
+                <li key={l.name} className="relative min-w-0">
+                  {i < LEVELS.length - 1 ? <ChevronRight className="absolute -right-[13px] top-1/2 z-10 hidden h-4 w-4 -translate-y-1/2 text-neutral-300 md:block" aria-hidden /> : null}
+                  <button type="button" onClick={() => setLevelFilter(active ? 0 : l.n)} aria-pressed={active}
+                    className={`flex h-full w-full cursor-pointer flex-col rounded-md border border-solid p-3 text-left [font-family:inherit] transition-colors ${active ? "border-[#02665e] bg-[#02665e]/[0.04]" : "border-neutral-200 bg-white hover:border-neutral-300"}`}>
+                    <span className="flex items-center gap-2">
+                      <span className={`inline-flex h-8 w-8 items-center justify-center rounded-full ring-1 ring-inset ${l.chip}`}><Icon className="h-4 w-4" aria-hidden /></span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block text-[14px] font-semibold text-neutral-900">{l.name}</span>
+                        <span className="block text-[11.5px] text-neutral-500">{l.n === 1 ? "Every approved driver starts here" : ruleText(l.n === 2 ? rules.gold : rules.diamond)}</span>
+                      </span>
+                      <span className="text-[22px] font-semibold tabular-nums text-neutral-900">{count}</span>
+                    </span>
+                    <span className="mt-2.5 block"><Bar pct={pctOf(count)} tone={l.bar} /></span>
+                    {benefits.length ? (
+                      <ul className="m-0 mt-2.5 list-none space-y-1 p-0">
+                        {benefits.slice(0, 3).map((b) => (
+                          <li key={b} className="flex items-center gap-1.5 text-[12px] text-neutral-600"><Check className="h-3 w-3 flex-shrink-0 text-[#02665e]" aria-hidden />{b}</li>
+                        ))}
+                        {benefits.length > 3 ? <li className="text-[11.5px] text-neutral-400">and {benefits.length - 3} more</li> : null}
+                      </ul>
+                    ) : null}
+                  </button>
+                </li>
+              );
+            })}
+          </ol>
+        </DriverPanel>
+
+        <DriverPanel title="Closest to moving up" meta="Top 5">
+          {closest.length === 0 ? (
+            <p className="m-0 p-4 text-[13px] text-neutral-500">{loading ? "Loading..." : "No drivers below Diamond yet."}</p>
+          ) : (
+            <ul className="m-0 list-none divide-y divide-neutral-100 p-0">
+              {closest.map(({ d, s }) => (
+                <li key={d.id}>
+                  <button type="button" onClick={() => setSelected(d)}
+                    className="flex w-full cursor-pointer items-center gap-3 border-0 bg-transparent px-4 py-2.5 text-left [font-family:inherit] hover:bg-neutral-50">
+                    <span className="inline-flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full bg-[#02665e]/10 text-[11px] font-semibold text-[#02665e]" aria-hidden>{initials(d.name)}</span>
+                    <span className="min-w-0 flex-1">
+                      <span className="flex items-center justify-between gap-2">
+                        <span className="truncate text-[13px] font-medium text-neutral-900">{titleCase(d.name)}</span>
+                        <span className="text-[12px] font-semibold tabular-nums text-neutral-700">{s.pct}%</span>
+                      </span>
+                      <span className="mt-1 block"><Bar pct={s.pct} tone={s.target?.bar} /></span>
+                      <span className="mt-1 block truncate text-[11.5px] text-neutral-500">{s.gap} for {s.target?.name}</span>
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </DriverPanel>
+      </div>
+
+      {/* View switch */}
+      <nav className="flex gap-5 border-0 border-b border-solid border-neutral-200" aria-label="Levels views">
+        {([["drivers", "Drivers", drivers.length], ["messages", "Driver messages", pending]] as const).map(([k, label, n]) => (
+          <button key={k} type="button" onClick={() => setView(k)} aria-current={view === k ? "page" : undefined}
+            className={`-mb-px inline-flex cursor-pointer items-center gap-1.5 border-0 border-b-2 border-solid bg-transparent px-0 py-2.5 text-[13px] font-medium [font-family:inherit] ${view === k ? "border-[#02665e] text-neutral-900" : "border-transparent text-neutral-500 hover:text-neutral-800"}`}>
+            {label}
+            {n > 0 ? <span className={`rounded px-1.5 text-[11px] font-semibold tabular-nums ${k === "messages" ? "bg-amber-100 text-amber-800" : "bg-neutral-100 text-neutral-600"}`}>{n}</span> : null}
           </button>
-        </div>
-      )}
+        ))}
+      </nav>
 
-      {/* Premium Banner */}
-      <div style={{ position: "relative", borderRadius: "1.25rem", overflow: "hidden", background: "linear-gradient(135deg, #0e2a7a 0%, #0a5c82 38%, #02665e 100%)", boxShadow: "0 28px 65px -15px rgba(2,102,94,0.45), 0 8px 22px -8px rgba(14,42,122,0.50)", padding: "2rem 2rem 1.75rem" }}>
-        <svg style={{ position: "absolute", inset: 0, width: "100%", height: "100%", opacity: 0.13, pointerEvents: "none" }} viewBox="0 0 900 160" preserveAspectRatio="xMidYMid slice">
-          <circle cx="820" cy="30" r="90" fill="none" stroke="white" strokeWidth="1.2" />
-          <circle cx="820" cy="30" r="55" fill="none" stroke="white" strokeWidth="0.7" />
-          <circle cx="60" cy="140" r="70" fill="none" stroke="white" strokeWidth="1.0" />
-          <line x1="0" y1="40" x2="900" y2="40" stroke="white" strokeWidth="0.4" />
-          <line x1="0" y1="72" x2="900" y2="72" stroke="white" strokeWidth="0.4" />
-          <line x1="0" y1="104" x2="900" y2="104" stroke="white" strokeWidth="0.4" />
-          <line x1="0" y1="136" x2="900" y2="136" stroke="white" strokeWidth="0.4" />
-          <polyline points="0,130 90,112 180,96 270,80 360,65 450,88 540,52 630,68 720,36 810,50 900,32" fill="none" stroke="white" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
-          <polygon points="0,130 90,112 180,96 270,80 360,65 450,88 540,52 630,68 720,36 810,50 900,32 900,160 0,160" fill="white" opacity={0.06} />
-          <polyline points="0,145 90,133 180,119 270,130 360,112 450,125 540,100 630,115 720,92 810,105 900,82" fill="none" stroke="white" strokeWidth="1.2" strokeDasharray="6 4" opacity={0.5} />
-          <circle cx="540" cy="52" r="5" fill="white" opacity={0.75} />
-          <circle cx="720" cy="36" r="5" fill="white" opacity={0.75} />
-          <circle cx="900" cy="32" r="5" fill="white" opacity={0.75} />
-          <defs><radialGradient id="lvlBannerGlow" cx="50%" cy="50%" r="50%"><stop offset="0%" stopColor="white" stopOpacity="0.12" /><stop offset="100%" stopColor="white" stopOpacity="0" /></radialGradient></defs>
-          <ellipse cx="450" cy="90" rx="200" ry="70" fill="url(#lvlBannerGlow)" />
-        </svg>
-        <div style={{ position: "relative", zIndex: 1, display: "flex", alignItems: "center", gap: "1rem", marginBottom: "1.5rem" }}>
-          <div style={{ width: 46, height: 46, borderRadius: "50%", background: "rgba(255,255,255,0.10)", border: "1.5px solid rgba(255,255,255,0.18)", boxShadow: "0 0 0 8px rgba(255,255,255,0.05)", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
-            <Trophy style={{ width: 22, height: 22, color: "white" }} />
+      {view === "drivers" ? (
+        <section className="drv-rise rounded-lg border border-solid border-neutral-200 bg-white">
+          <div className="flex flex-wrap items-center gap-2 border-0 border-b border-solid border-neutral-100 p-3">
+            <label className="relative min-w-[220px] flex-1">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-neutral-400" aria-hidden />
+              <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search name, email or phone"
+                className="h-9 w-full rounded-md border border-solid border-neutral-200 bg-white pl-9 pr-3 text-[13px] outline-none focus:border-[#02665e]" />
+            </label>
+            <div className="flex gap-1">
+              {([0, 1, 2, 3] as const).map((n) => (
+                <button key={n} type="button" onClick={() => setLevelFilter(n)}
+                  className={`h-9 cursor-pointer rounded-md border border-solid px-3 text-[12.5px] font-medium [font-family:inherit] ${levelFilter === n ? "border-[#02665e] bg-[#02665e] text-white" : "border-neutral-200 bg-white text-neutral-700 hover:bg-neutral-50"}`}>
+                  {n === 0 ? "All" : levelOf(n).name}
+                </button>
+              ))}
+            </div>
           </div>
-          <div>
-            <h1 style={{ fontSize: "1.35rem", fontWeight: 800, color: "white", margin: 0, letterSpacing: "-0.01em" }}>Driver Levels</h1>
-            <p style={{ fontSize: "0.78rem", color: "rgba(255,255,255,0.62)", margin: "2px 0 0" }}>Connected to paid payouts, accomplished trips, ratings &amp; NoLSAF revenue</p>
-          </div>
-        </div>
-        <div style={{ position: "relative", zIndex: 1, display: "flex", flexWrap: "wrap", gap: "0.75rem" }}>
-          <div style={{ background: "rgba(255,255,255,0.10)", border: "1px solid rgba(255,255,255,0.20)", borderRadius: "0.85rem", padding: "0.6rem 1rem", minWidth: 90 }}>
-            <div style={{ fontSize: "0.63rem", fontWeight: 700, color: "rgba(255,255,255,0.70)", letterSpacing: "0.08em", textTransform: "uppercase" }}>Total</div>
-            <div style={{ fontSize: "1.3rem", fontWeight: 900, color: "white", fontVariantNumeric: "tabular-nums", lineHeight: 1.2 }}>{summary.total}</div>
-          </div>
-          <div style={{ background: "rgba(100,116,139,0.22)", border: "1px solid rgba(148,163,184,0.40)", borderRadius: "0.85rem", padding: "0.6rem 1rem", minWidth: 90 }}>
-            <div style={{ fontSize: "0.63rem", fontWeight: 700, color: "rgba(203,213,225,0.85)", letterSpacing: "0.08em", textTransform: "uppercase" }}>Silver</div>
-            <div style={{ fontSize: "1.3rem", fontWeight: 900, color: "#cbd5e1", fontVariantNumeric: "tabular-nums", lineHeight: 1.2 }}>{summary.silver}</div>
-          </div>
-          <div style={{ background: "rgba(245,158,11,0.16)", border: "1px solid rgba(245,158,11,0.35)", borderRadius: "0.85rem", padding: "0.6rem 1rem", minWidth: 90 }}>
-            <div style={{ fontSize: "0.63rem", fontWeight: 700, color: "rgba(252,211,77,0.85)", letterSpacing: "0.08em", textTransform: "uppercase" }}>Gold</div>
-            <div style={{ fontSize: "1.3rem", fontWeight: 900, color: "#fcd34d", fontVariantNumeric: "tabular-nums", lineHeight: 1.2 }}>{summary.gold}</div>
-          </div>
-          <div style={{ background: "rgba(147,51,234,0.18)", border: "1px solid rgba(196,181,253,0.40)", borderRadius: "0.85rem", padding: "0.6rem 1rem", minWidth: 90 }}>
-            <div style={{ fontSize: "0.63rem", fontWeight: 700, color: "rgba(216,180,254,0.85)", letterSpacing: "0.08em", textTransform: "uppercase" }}>Diamond</div>
-            <div style={{ fontSize: "1.3rem", fontWeight: 900, color: "#c4b5fd", fontVariantNumeric: "tabular-nums", lineHeight: 1.2 }}>{summary.diamond}</div>
-          </div>
-        </div>
-      </div>
 
-      {/* Tabs */}
-      <div style={{ borderRadius: "1rem", border: "1px solid rgba(255,255,255,0.08)", boxShadow: "0 8px 32px rgba(0,0,0,0.45), inset 0 1px 0 rgba(255,255,255,0.06)", background: "linear-gradient(135deg, #0a1a19 0%, #0d2320 60%, #0a1f2e 100%)", padding: "0.85rem 1.25rem" }}>
-        <div className="flex flex-wrap gap-2 justify-center">
-          <div
-            onClick={() => setActiveTab("drivers")}
-            className="px-4 py-2 rounded-lg font-medium transition-all duration-200 cursor-pointer"
-            style={activeTab === "drivers" ? { background: "linear-gradient(135deg,#059669,#047857)", color: "white", boxShadow: "0 4px 14px rgba(5,150,105,0.40)" } : { background: "rgba(255,255,255,0.07)", border: "1px solid rgba(255,255,255,0.12)", color: "rgba(255,255,255,0.70)" }}
-          >
-            <div className="flex items-center gap-2">
-              <Trophy className="h-4 w-4" />
-              <span>Drivers</span>
-            </div>
-          </div>
-          <div
-            onClick={() => setActiveTab("messages")}
-            className="px-4 py-2 rounded-lg font-medium transition-all duration-200 cursor-pointer"
-            style={activeTab === "messages" ? { background: "linear-gradient(135deg,#059669,#047857)", color: "white", boxShadow: "0 4px 14px rgba(5,150,105,0.40)" } : { background: "rgba(255,255,255,0.07)", border: "1px solid rgba(255,255,255,0.12)", color: "rgba(255,255,255,0.70)" }}
-          >
-            <div className="flex items-center gap-2">
-              <MessageSquare className="h-4 w-4" />
-              <span>Messages</span>
-              {messageCounts.total > 0 && (
-                <span style={{ background: activeTab === "messages" ? "rgba(255,255,255,0.20)" : "rgba(16,185,129,0.25)", color: activeTab === "messages" ? "white" : "#6ee7b7", border: "1px solid rgba(16,185,129,0.35)", borderRadius: "9999px", padding: "0 6px", fontSize: "0.7rem", fontWeight: 700 }}>
-                  {messageCounts.total}
-                </span>
-              )}
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Drivers Tab Content */}
-      {activeTab === "drivers" && (
-        <>
-      {/* Summary Cards */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div
-          onClick={() => setLevelFilter("")}
-          className="cursor-pointer transition-all hover:scale-[1.02]"
-          style={{ borderRadius: "1rem", border: levelFilter === "" ? "1px solid rgba(16,185,129,0.50)" : "1px solid rgba(255,255,255,0.08)", boxShadow: "0 8px 32px rgba(0,0,0,0.40), inset 0 1px 0 rgba(255,255,255,0.06)", background: "linear-gradient(135deg, #0a1a19 0%, #0d2320 60%, #0a1f2e 100%)", padding: "1rem 1.25rem" }}
-        >
-          <div className="flex items-center justify-between">
-            <div className="min-w-0 flex-1">
-              <p style={{ fontSize: "0.78rem", color: "rgba(255,255,255,0.55)", marginBottom: 4 }}>Total Drivers</p>
-              <p style={{ fontSize: "1.35rem", fontWeight: 800, color: "white" }}>{summary.total}</p>
-            </div>
-            <div style={{ width: 36, height: 36, borderRadius: "50%", background: "rgba(16,185,129,0.18)", border: "1px solid rgba(16,185,129,0.30)", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
-              <Truck className="h-5 w-5" style={{ color: "#6ee7b7" }} />
-            </div>
-          </div>
-        </div>
-        <div
-          onClick={() => setLevelFilter("1")}
-          className="cursor-pointer transition-all hover:scale-[1.02]"
-          style={{ borderRadius: "1rem", border: levelFilter === "1" ? "1px solid rgba(148,163,184,0.55)" : "1px solid rgba(255,255,255,0.08)", boxShadow: "0 8px 32px rgba(0,0,0,0.40), inset 0 1px 0 rgba(255,255,255,0.06)", background: "linear-gradient(135deg, #0a1a19 0%, #0d2320 60%, #0a1f2e 100%)", padding: "1rem 1.25rem" }}
-        >
-          <div className="flex items-center justify-between">
-            <div className="min-w-0 flex-1">
-              <p style={{ fontSize: "0.78rem", color: "rgba(255,255,255,0.55)", marginBottom: 4 }}>Silver Level</p>
-              <p style={{ fontSize: "1.35rem", fontWeight: 800, color: "#cbd5e1" }}>{summary.silver}</p>
-            </div>
-            <div style={{ width: 36, height: 36, borderRadius: "50%", background: "rgba(100,116,139,0.20)", border: "1px solid rgba(148,163,184,0.30)", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
-              <Star className="h-5 w-5" style={{ color: "#cbd5e1" }} />
-            </div>
-          </div>
-        </div>
-        <div
-          onClick={() => setLevelFilter("2")}
-          className="cursor-pointer transition-all hover:scale-[1.02]"
-          style={{ borderRadius: "1rem", border: levelFilter === "2" ? "1px solid rgba(245,158,11,0.55)" : "1px solid rgba(255,255,255,0.08)", boxShadow: "0 8px 32px rgba(0,0,0,0.40), inset 0 1px 0 rgba(255,255,255,0.06)", background: "linear-gradient(135deg, #0a1a19 0%, #0d2320 60%, #0a1f2e 100%)", padding: "1rem 1.25rem" }}
-        >
-          <div className="flex items-center justify-between">
-            <div className="min-w-0 flex-1">
-              <p style={{ fontSize: "0.78rem", color: "rgba(255,255,255,0.55)", marginBottom: 4 }}>Gold Level</p>
-              <p style={{ fontSize: "1.35rem", fontWeight: 800, color: "#fcd34d" }}>{summary.gold}</p>
-            </div>
-            <div style={{ width: 36, height: 36, borderRadius: "50%", background: "rgba(245,158,11,0.18)", border: "1px solid rgba(245,158,11,0.30)", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
-              <Trophy className="h-5 w-5" style={{ color: "#fcd34d" }} />
-            </div>
-          </div>
-        </div>
-        <div
-          onClick={() => setLevelFilter("3")}
-          className="cursor-pointer transition-all hover:scale-[1.02]"
-          style={{ borderRadius: "1rem", border: levelFilter === "3" ? "1px solid rgba(196,181,253,0.55)" : "1px solid rgba(255,255,255,0.08)", boxShadow: "0 8px 32px rgba(0,0,0,0.40), inset 0 1px 0 rgba(255,255,255,0.06)", background: "linear-gradient(135deg, #0a1a19 0%, #0d2320 60%, #0a1f2e 100%)", padding: "1rem 1.25rem" }}
-        >
-          <div className="flex items-center justify-between">
-            <div className="min-w-0 flex-1">
-              <p style={{ fontSize: "0.78rem", color: "rgba(255,255,255,0.55)", marginBottom: 4 }}>Diamond Level</p>
-              <p style={{ fontSize: "1.35rem", fontWeight: 800, color: "#c4b5fd" }}>{summary.diamond}</p>
-            </div>
-            <div style={{ width: 36, height: 36, borderRadius: "50%", background: "rgba(147,51,234,0.18)", border: "1px solid rgba(196,181,253,0.30)", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
-              <Award className="h-5 w-5" style={{ color: "#c4b5fd" }} />
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Statistical Visualizations */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Level Distribution Pie Chart */}
-        <div className="bg-white rounded-xl p-4 md:p-6 border-2 border-slate-200 shadow-sm">
-          <div className="flex items-center gap-2 mb-4">
-            <PieChartIcon className="h-5 w-5 text-emerald-600" />
-            <h2 className="text-lg font-semibold text-gray-900">Level Distribution</h2>
-          </div>
-          {summary.total > 0 ? (
-            <ResponsiveContainer width="100%" height={300}>
-              <PieChart>
-                <Pie
-                  data={levelDistributionData.filter((d) => d.value > 0)}
-                  cx="50%"
-                  cy="50%"
-                  labelLine={false}
-                  label={({ name, percent }) => `${name}: ${(percent * 100).toFixed(0)}%`}
-                  outerRadius={80}
-                  fill="#8884d8"
-                  dataKey="value"
-                >
-                  {levelDistributionData.map((entry, index) => (
-                    <Cell key={`cell-${index}`} fill={entry.color} />
-                  ))}
-                </Pie>
-                <Tooltip />
-              </PieChart>
-            </ResponsiveContainer>
+          {loading && drivers.length === 0 ? (
+            <div className="flex items-center justify-center gap-2 p-12 text-[13px] text-neutral-500"><Loader2 className="h-4 w-4 animate-spin" aria-hidden />Loading drivers...</div>
+          ) : sorted.length === 0 ? (
+            <div className="p-12 text-center text-[13px] text-neutral-500">No drivers{levelFilter ? ` at ${levelOf(levelFilter).name}` : ""}{search ? " match that search" : ""}.</div>
           ) : (
-            <div className="h-[300px] flex items-center justify-center text-gray-400">
-              <p>No data available</p>
-            </div>
-          )}
-        </div>
-
-        {/* Average Metrics Comparison Bar Chart */}
-        <div className="bg-white rounded-xl p-4 md:p-6 border-2 border-slate-200 shadow-sm">
-          <div className="flex items-center gap-2 mb-4">
-            <BarChart3 className="h-5 w-5 text-emerald-600" />
-            <h2 className="text-lg font-semibold text-gray-900">Average Metrics by Level</h2>
-          </div>
-          {drivers.length > 0 ? (
-            <ResponsiveContainer width="100%" height={300}>
-              <BarChart data={metricsComparisonData}>
-                <CartesianGrid strokeDasharray="3 3" />
-                <XAxis dataKey="level" />
-                <YAxis />
-                <Tooltip 
-                  formatter={(value: any, name: string) => {
-                    if (name === 'Paid Earnings (TZS)') {
-                      return [`${(value / 1000).toFixed(0)}K TZS`, name];
-                    }
-                    return [value, name];
-                  }}
-                />
-                <Legend />
-                <Bar dataKey="earnings" fill="#10b981" name="Paid Earnings (TZS)" />
-                <Bar dataKey="trips" fill="#3b82f6" name="Trips" />
-                <Bar dataKey="reviews" fill="#8b5cf6" name="Reviews" />
-              </BarChart>
-            </ResponsiveContainer>
-          ) : (
-            <div className="h-[300px] flex items-center justify-center text-gray-400">
-              <p>No data available</p>
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* Rating Comparison Chart */}
-      {drivers.length > 0 && (
-        <div className="bg-white rounded-xl p-4 md:p-6 border-2 border-slate-200 shadow-sm">
-          <div className="flex items-center gap-2 mb-4">
-            <TrendingUp className="h-5 w-5 text-emerald-600" />
-            <h2 className="text-lg font-semibold text-gray-900">Rating Comparison by Level</h2>
-          </div>
-          <ResponsiveContainer width="100%" height={300}>
-            <BarChart data={metricsComparisonData}>
-              <CartesianGrid strokeDasharray="3 3" />
-              <XAxis dataKey="level" />
-              <YAxis domain={[0, 5]} />
-              <Tooltip />
-              <Bar dataKey="rating" fill="#f59e0b" name="Average Rating" />
-            </BarChart>
-          </ResponsiveContainer>
-        </div>
-      )}
-
-      {/* Filters */}
-      <div className="bg-white rounded-xl p-4 border-2 border-slate-200 shadow-sm w-full" style={{ maxWidth: '100%', overflow: 'hidden' }}>
-        <div className="flex flex-col gap-4 w-full" style={{ maxWidth: '100%' }}>
-          {/* Search Bar - Properly Contained */}
-          <div className="w-full relative" style={{ maxWidth: '100%' }}>
-            <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-gray-400 pointer-events-none z-10" />
-                <input
-                  type="text"
-                  placeholder="Search drivers..."
-                  value={search}
-                  onChange={(e) => {
-                    setTablePage(1);
-                    setSearch(e.target.value);
-                  }}
-              className="w-full pl-10 pr-4 py-2.5 border-2 border-slate-200 rounded-lg focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 outline-none text-sm"
-              style={{ boxSizing: 'border-box', maxWidth: '100%', width: '100%' }}
-                />
-              </div>
-          {/* Level Filter Buttons - Responsive */}
-          <div className="flex flex-wrap gap-2 w-full">
-            <button
-              onClick={() => {
-                setTablePage(1);
-                setLevelFilter("");
-              }}
-              className={`px-3 md:px-4 py-2 rounded-lg border-2 transition-all text-xs md:text-sm font-medium whitespace-nowrap ${
-                levelFilter === ""
-                  ? "bg-emerald-600 text-white border-emerald-600"
-                  : "bg-white text-gray-700 border-slate-300 hover:border-emerald-300"
-              }`}
-            >
-              All
-            </button>
-            <button
-              onClick={() => {
-                setTablePage(1);
-                setLevelFilter("1");
-              }}
-              className={`px-3 md:px-4 py-2 rounded-lg border-2 transition-all text-xs md:text-sm font-medium whitespace-nowrap ${
-                levelFilter === "1"
-                  ? "bg-slate-600 text-white border-slate-600"
-                  : "bg-white text-gray-700 border-slate-300 hover:border-slate-300"
-              }`}
-            >
-              Silver
-            </button>
-            <button
-              onClick={() => {
-                setTablePage(1);
-                setLevelFilter("2");
-              }}
-              className={`px-3 md:px-4 py-2 rounded-lg border-2 transition-all text-xs md:text-sm font-medium whitespace-nowrap ${
-                levelFilter === "2"
-                  ? "bg-amber-500 text-white border-amber-500"
-                  : "bg-white text-gray-700 border-slate-300 hover:border-amber-300"
-              }`}
-            >
-              Gold
-            </button>
-            <button
-              onClick={() => {
-                setTablePage(1);
-                setLevelFilter("3");
-              }}
-              className={`px-3 md:px-4 py-2 rounded-lg border-2 transition-all text-xs md:text-sm font-medium whitespace-nowrap ${
-                levelFilter === "3"
-                  ? "bg-purple-600 text-white border-purple-600"
-                  : "bg-white text-gray-700 border-slate-300 hover:border-purple-300"
-              }`}
-            >
-              Diamond
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* Drivers Table */}
-      <div className="bg-white rounded-xl border-2 border-slate-200 shadow-sm overflow-hidden">
-        {loading ? (
-          <div className="p-12 text-center">
-            <div className="inline-block animate-spin rounded-full h-8 w-8 border-b-2 border-emerald-600"></div>
-            <p className="mt-4 text-gray-500">Loading drivers...</p>
-          </div>
-        ) : filteredDrivers.length === 0 ? (
-          <div className="p-12 text-center">
-            <Trophy className="h-12 w-12 text-gray-400 mx-auto mb-4" />
-            <p className="text-gray-500">No drivers found{levelFilter ? ` for ${levelFilter === "1" ? "Silver" : levelFilter === "2" ? "Gold" : "Diamond"} level` : ""}</p>
-          </div>
-        ) : (
-          <>
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[800px]">
-              <thead className="bg-slate-50 border-b-2 border-slate-200">
-                <tr>
-                  <th className="px-4 md:px-6 py-4 text-left text-xs font-semibold text-slate-700 uppercase whitespace-nowrap">
-                    <button type="button" onClick={() => handleSort("driver")} className="inline-flex items-center gap-1 bg-transparent border-0 p-0 m-0 appearance-none hover:text-slate-900">
-                      Driver {renderSortIcon("driver")}
-                    </button>
-                  </th>
-                  <th className="px-4 md:px-6 py-4 text-left text-xs font-semibold text-slate-700 uppercase whitespace-nowrap">
-                    <button type="button" onClick={() => handleSort("vehicle")} className="inline-flex items-center gap-1 bg-transparent border-0 p-0 m-0 appearance-none hover:text-slate-900">
-                      Vehicle {renderSortIcon("vehicle")}
-                    </button>
-                  </th>
-                  <th className="px-4 md:px-6 py-4 text-left text-xs font-semibold text-slate-700 uppercase whitespace-nowrap">
-                    <button type="button" onClick={() => handleSort("level")} className="inline-flex items-center gap-1 bg-transparent border-0 p-0 m-0 appearance-none hover:text-slate-900">
-                      Level {renderSortIcon("level")}
-                    </button>
-                  </th>
-                  <th className="px-4 md:px-6 py-4 text-left text-xs font-semibold text-slate-700 uppercase whitespace-nowrap">
-                    <button type="button" onClick={() => handleSort("progress")} className="inline-flex items-center gap-1 bg-transparent border-0 p-0 m-0 appearance-none hover:text-slate-900">
-                      Progress {renderSortIcon("progress")}
-                    </button>
-                  </th>
-                  <th className="px-4 md:px-6 py-4 text-left text-xs font-semibold text-slate-700 uppercase whitespace-nowrap">
-                    <button type="button" onClick={() => handleSort("metrics")} className="inline-flex items-center gap-1 bg-transparent border-0 p-0 m-0 appearance-none hover:text-slate-900">
-                      Metrics {renderSortIcon("metrics")}
-                    </button>
-                  </th>
-                  <th className="px-4 md:px-6 py-4 text-left text-xs font-semibold text-slate-700 uppercase whitespace-nowrap">
-                    <button type="button" onClick={() => handleSort("rating")} className="inline-flex items-center gap-1 bg-transparent border-0 p-0 m-0 appearance-none hover:text-slate-900">
-                      Rating {renderSortIcon("rating")}
-                    </button>
-                  </th>
-                  <th className="px-4 md:px-6 py-4 text-left text-xs font-semibold text-slate-700 uppercase whitespace-nowrap">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-200">
-                {pagedDrivers.map((driver) => {
-                  const colors = getLevelColor(driver.currentLevel);
-                  return (
-                    <tr key={driver.id} className="hover:bg-slate-50 transition-colors">
-                      <td className="px-4 md:px-6 py-4">
-                        <div className="flex items-center gap-3 min-w-0">
-                          <div className="h-10 w-10 rounded-full bg-emerald-100 flex items-center justify-center flex-shrink-0">
-                      <Truck className="h-5 w-5 text-emerald-600" />
-                    </div>
-                          <div className="min-w-0 flex-1">
-                            <p className="font-medium text-gray-900 truncate">{driver.name}</p>
-                            <p className="text-xs text-gray-500 truncate">{driver.email}</p>
-                            {driver.phone && <p className="text-xs text-gray-400 truncate">{driver.phone}</p>}
-                    </div>
-                  </div>
-                      </td>
-                      <td className="px-4 md:px-6 py-4">
-                        <div className="space-y-1 min-w-[120px]">
-                          <div className="flex items-center gap-2">
-                            {driver.vehicleType === "Car" && <Car className="h-4 w-4 text-blue-600 flex-shrink-0" />}
-                            {driver.vehicleType === "MotorCycle" && <Bike className="h-4 w-4 text-orange-600 flex-shrink-0" />}
-                            {driver.vehicleType === "Tuktuk" && <CarTaxiFront className="h-4 w-4 text-green-600 flex-shrink-0" />}
-                            <span className="text-xs font-medium text-gray-700 truncate">
-                              {driver.vehicleType}
-                            </span>
-                </div>
-                          <div className="flex items-center gap-2">
-                            <span className="text-xs text-gray-500 truncate font-mono">
-                              {driver.plateNumber}
-                            </span>
-            </div>
-          </div>
-                      </td>
-                      <td className="px-4 md:px-6 py-4">
-                        <div className="flex items-center gap-2">
-                          <div className="flex-shrink-0">{getLevelIcon(driver.currentLevel)}</div>
-                          <span className={`px-3 py-1 rounded-full text-xs font-semibold text-white whitespace-nowrap ${colors.badge}`}>
-                            {driver.levelName}
-                          </span>
-                        </div>
-                      </td>
-                      <td className="px-4 md:px-6 py-4">
-                        <div className="w-24 md:w-32 min-w-[96px]">
-                          <div className="flex items-center justify-between mb-1">
-                            <span className="text-xs text-gray-600">Overall</span>
-                            <span className="text-xs font-semibold text-emerald-600">{overallProgress(driver)}%</span>
-                          </div>
-                          <div className="w-full bg-slate-200 rounded-full h-2">
-                            <div
-                              className="bg-emerald-600 h-2 rounded-full transition-all"
-                              style={{ width: `${overallProgress(driver)}%` }}
-                            />
-                          </div>
-                        </div>
-                      </td>
-                      <td className="px-4 md:px-6 py-4">
-                        <div className="space-y-1 text-xs min-w-[120px]">
-                          <div className="flex items-center gap-2">
-                            <TrendingUp className="h-3 w-3 text-gray-400 flex-shrink-0" />
-                            <span className="text-gray-600 truncate">{formatMoney(driver.paidEarnings || driver.totalEarnings)}</span>
-                          </div>
-                          <div className="flex items-center gap-2">
-                            <Users className="h-3 w-3 text-gray-400 flex-shrink-0" />
-                            <span className="text-gray-600 truncate">{driver.totalTrips} accomplished</span>
-                          </div>
-                          <div className="flex items-center gap-2">
-                            <CheckCircle className="h-3 w-3 text-gray-400 flex-shrink-0" />
-                            <span className="text-gray-600 truncate">{driver.paidTrips} paid payouts</span>
-                          </div>
-                        </div>
-                      </td>
-                      <td className="px-4 md:px-6 py-4">
-                        <div className="flex items-center gap-1 whitespace-nowrap">
-                          <Star className="h-4 w-4 fill-amber-400 text-amber-400 flex-shrink-0" />
-                          <span className="font-semibold text-gray-900">{driver.averageRating.toFixed(1)}</span>
-                          <span className="text-xs text-gray-500">({driver.totalReviews})</span>
-                        </div>
-                      </td>
-                      <td className="px-4 md:px-6 py-4">
-                        <button
-                          onClick={() => viewDriverDetails(driver)}
-                          className="flex items-center justify-center p-2 bg-emerald-600 text-white rounded-lg hover:bg-emerald-700 transition-all"
-                          title="View Details"
-                        >
-                          <Eye className="h-4 w-4" />
-                        </button>
-                      </td>
+            <>
+              <div className={`overflow-x-auto p-3 ${loading ? "opacity-60" : ""}`}>
+                <table className="w-full min-w-[1080px] table-fixed border-collapse text-[13px]">
+                  <colgroup>
+                    <col className="w-[52px]" /><col /><col className="w-[140px]" /><col className="w-[110px]" /><col className="w-[230px]" />
+                    <col className="w-[140px]" /><col className="w-[80px]" /><col className="w-[110px]" /><col className="w-[120px]" /><col className="w-[64px]" />
+                  </colgroup>
+                  <thead>
+                    <tr>
+                      <th scope="col" className={`${REG_TH} text-center`}>S/N</th>
+                      <SortTh k="driver" label="Driver" />
+                      <SortTh k="vehicle" label="Vehicle" />
+                      <SortTh k="level" label="Level" />
+                      <SortTh k="progress" label="Next level" />
+                      <SortTh k="earnings" label="Earnings" align="right" />
+                      <SortTh k="trips" label="Trips" align="right" />
+                      <SortTh k="rating" label="Rating" />
+                      <SortTh k="lastTrip" label="Last trip" />
+                      <th scope="col" className={`${REG_TH} text-center`}>Open</th>
                     </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-            </div>
-            <div className="px-4 py-3 border-t border-slate-200 bg-slate-50 flex items-center justify-between">
-              <div className="text-xs text-slate-500">
-                Showing {tableTotal === 0 ? 0 : tableStartIndex + 1}-{Math.min(tableStartIndex + tablePageSize, tableTotal)} of {tableTotal}
+                  </thead>
+                  <tbody>
+                    {paged.map((d, idx) => {
+                      const s = steps.get(d.id)!;
+                      return (
+                        <tr key={d.id} onDoubleClick={() => setSelected(d)} className={`cursor-pointer transition-colors hover:bg-[#02665e]/[0.04] ${idx % 2 ? "bg-neutral-50/70" : "bg-white"}`}>
+                          <td className={`${REG_TD} text-center text-[12.5px] font-medium tabular-nums text-neutral-500`}>{start + idx + 1}</td>
+                          <td className={REG_TD}>
+                            <span className="flex min-w-0 items-center gap-2.5">
+                              <span className="inline-flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-full bg-[#02665e]/10 text-[11px] font-semibold text-[#02665e]" aria-hidden>{initials(d.name)}</span>
+                              <span className="min-w-0">
+                                <span className="block truncate font-medium text-neutral-900">{titleCase(d.name)}</span>
+                                <span className="block truncate text-[11.5px] text-neutral-500">{d.phone || d.email}</span>
+                              </span>
+                              {d.suspendedAt ? <span className="ml-auto rounded bg-rose-50 px-1.5 text-[11px] font-semibold text-rose-700">Suspended</span> : null}
+                            </span>
+                          </td>
+                          <td className={REG_TD}>
+                            <span className="block truncate text-neutral-800">{vehicleLabel(d.vehicleType) || "Not set"}</span>
+                            {d.plateNumber ? <span className="block truncate font-mono text-[11px] text-neutral-500">{d.plateNumber}</span> : null}
+                          </td>
+                          <td className={REG_TD}><LevelChip n={d.currentLevel} /></td>
+                          <td className={REG_TD}>
+                            {s.target ? (
+                              <span className="block">
+                                <span className="flex items-center justify-between text-[11.5px]">
+                                  <span className="truncate text-neutral-500">{s.gap}</span>
+                                  <span className="ml-2 font-semibold tabular-nums text-neutral-800">{s.pct}%</span>
+                                </span>
+                                <span className="mt-1 block"><Bar pct={s.pct} tone={s.target.bar} /></span>
+                              </span>
+                            ) : <span className="inline-flex items-center gap-1 text-[12px] font-medium text-violet-700"><Award className="h-3.5 w-3.5" aria-hidden />Top level</span>}
+                          </td>
+                          <td className={`${REG_TD} text-right tabular-nums text-neutral-900`}>{tzs(d.totalEarnings)}</td>
+                          <td className={`${REG_TD} text-right tabular-nums text-neutral-900`}>{d.totalTrips.toLocaleString()}</td>
+                          <td className={REG_TD}>
+                            {d.totalReviews > 0 ? (
+                              <span className="inline-flex items-center gap-1"><Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400" aria-hidden /><span className="font-semibold tabular-nums">{d.averageRating.toFixed(1)}</span><span className="text-[11.5px] text-neutral-400">({d.totalReviews})</span></span>
+                            ) : <span className="text-[12px] text-neutral-400">No ratings</span>}
+                          </td>
+                          <td className={`${REG_TD} whitespace-nowrap text-[12.5px] text-neutral-600`}>{eatDay(d.lastTripAt)}</td>
+                          <td className={`${REG_TD} text-center`}>
+                            <button type="button" onClick={() => setSelected(d)} aria-label={`Open ${titleCase(d.name)}`}
+                              className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md border border-solid border-neutral-200 bg-white text-neutral-600 hover:border-[#02665e] hover:text-[#02665e]">
+                              <ChevronRight className="h-4 w-4" aria-hidden />
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
               </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setTablePage((p) => Math.max(1, p - 1))}
-                  disabled={safeTablePage <= 1}
-                  className="px-3 py-1 text-sm border border-slate-300 rounded-lg disabled:opacity-50 disabled:cursor-not-allowed hover:bg-slate-100"
-                >
-                  Previous
-                </button>
-                <span className="text-xs font-semibold text-slate-600">Page {safeTablePage} of {tableTotalPages}</span>
-                <button
-                  type="button"
-                  onClick={() => setTablePage((p) => Math.min(tableTotalPages, p + 1))}
-                  disabled={safeTablePage >= tableTotalPages}
-                  className="px-3 py-1 text-sm border border-slate-300 rounded-lg disabled:opacity-50 disabled:cursor-not-allowed hover:bg-slate-100"
-                >
-                  Next
-                </button>
-              </div>
-            </div>
-          </>
-        )}
-        </div>
-
-      {/* Driver Details Modal */}
-      {showDetailsModal && selectedDriver && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-50 p-4"
-          onMouseDown={(e) => {
-            if (e.target === e.currentTarget) closeDetailsModal();
-          }}
-        >
-          <div className="bg-white rounded-xl p-4 md:p-6 max-w-4xl w-full max-h-[90vh] overflow-y-auto border-2 border-slate-200">
-            <div className="flex items-center justify-between mb-6">
-              <div className="flex items-center gap-3">
-                {getLevelIcon(selectedDriver.currentLevel)}
-                <div>
-                  <h2 className="text-2xl font-bold text-gray-900">{selectedDriver.name}</h2>
-                  <p className="text-sm text-gray-500">{selectedDriver.email}</p>
+              <div className="flex items-center justify-between border-0 border-t border-solid border-neutral-100 px-4 py-2.5">
+                <p className="m-0 text-[12.5px] text-neutral-500">{(start + 1).toLocaleString()} to {Math.min(start + PAGE_SIZE, sorted.length).toLocaleString()} of {sorted.length.toLocaleString()} drivers</p>
+                <div className="flex items-center gap-2">
+                  <button type="button" onClick={() => setPage((p) => Math.max(1, p - 1))} disabled={safePage <= 1}
+                    className="h-8 cursor-pointer rounded-md border border-solid border-neutral-200 bg-white px-3 text-[12.5px] font-medium text-neutral-700 [font-family:inherit] hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-50">Previous</button>
+                  <span className="text-[12.5px] tabular-nums text-neutral-600">{safePage} of {pages}</span>
+                  <button type="button" onClick={() => setPage((p) => Math.min(pages, p + 1))} disabled={safePage >= pages}
+                    className="h-8 cursor-pointer rounded-md border border-solid border-neutral-200 bg-white px-3 text-[12.5px] font-medium text-neutral-700 [font-family:inherit] hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-50">Next</button>
                 </div>
               </div>
-              <button
-                onClick={closeDetailsModal}
-                className="text-gray-400 hover:text-gray-600"
-              >
-                <X className="h-6 w-6" />
-              </button>
+            </>
+          )}
+        </section>
+      ) : (
+        <section className="drv-rise grid grid-cols-1 overflow-hidden rounded-lg border border-solid border-neutral-200 bg-white lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]">
+          <div className="min-w-0 border-0 border-solid border-neutral-100 lg:border-r">
+            <div className="space-y-2 border-0 border-b border-solid border-neutral-100 p-3">
+              <label className="relative block">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-neutral-400" aria-hidden />
+                <input value={messageSearch} onChange={(e) => setMessageSearch(e.target.value)} placeholder="Search driver or message"
+                  className="h-9 w-full rounded-md border border-solid border-neutral-200 bg-white pl-9 pr-3 text-[13px] outline-none focus:border-[#02665e]" />
+              </label>
+              <div className="flex gap-4">
+                {(["ALL", "PENDING", "RESPONDED", "RESOLVED"] as const).map((k) => (
+                  <button key={k} type="button" onClick={() => setStatusFilter(k)}
+                    className={`-mb-px inline-flex cursor-pointer items-center gap-1 border-0 border-b-2 border-solid bg-transparent px-0 py-1.5 text-[12.5px] font-medium [font-family:inherit] ${statusFilter === k ? "border-[#02665e] text-neutral-900" : "border-transparent text-neutral-500 hover:text-neutral-800"}`}>
+                    {k === "ALL" ? "All" : k === "PENDING" ? "Waiting" : k === "RESPONDED" ? "Replied" : "Resolved"}
+                    <span className="text-[11px] tabular-nums text-neutral-400">{msgCounts[k]}</span>
+                  </button>
+                ))}
               </div>
-
-            {/* Level Badge */}
-            <div className={`mb-6 p-6 rounded-lg border-2 ${getLevelColor(selectedDriver.currentLevel).bg} ${getLevelColor(selectedDriver.currentLevel).border}`}>
-                <div className="flex items-center justify-between">
-                  <div>
-                    <p className="text-sm text-gray-600 mb-1">Current Level</p>
-                    <div className="flex items-center gap-3">
-                    <span className={`px-4 py-2 rounded-lg text-white font-bold text-xl ${getLevelColor(selectedDriver.currentLevel).badge}`}>
-                      {selectedDriver.levelName}
-                    </span>
-                    {selectedDriver.currentLevel < 3 && (
-                        <div className="flex items-center gap-2">
-                        <TrendingUp className="h-5 w-5 text-gray-600" />
-                        <span className="text-sm text-gray-700">
-                          Next: {selectedDriver.currentLevel === 1 ? "Gold" : "Diamond"}
+            </div>
+            {messagesLoading ? (
+              <div className="flex items-center justify-center gap-2 p-10 text-[13px] text-neutral-500"><Loader2 className="h-4 w-4 animate-spin" aria-hidden />Loading messages...</div>
+            ) : shownMessages.length === 0 ? (
+              <p className="m-0 p-10 text-center text-[13px] text-neutral-500">No messages here.</p>
+            ) : (
+              <ul className="m-0 max-h-[560px] list-none divide-y divide-neutral-100 overflow-y-auto p-0">
+                {shownMessages.map((m) => (
+                  <li key={m.id}>
+                    <button type="button" onClick={() => { setSelectedMessage(m); setMsgErr(null); }}
+                      className={`flex w-full cursor-pointer gap-3 border-0 px-4 py-3 text-left [font-family:inherit] ${selectedMessage?.id === m.id ? "bg-[#02665e]/[0.06]" : "bg-transparent hover:bg-neutral-50"}`}>
+                      <span className="inline-flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full bg-neutral-100 text-[11px] font-semibold text-neutral-600" aria-hidden>{initials(m.driverName)}</span>
+                      <span className="min-w-0 flex-1">
+                        <span className="flex items-center justify-between gap-2">
+                          <span className="truncate text-[13px] font-semibold text-neutral-900">{titleCase(m.driverName)}</span>
+                          <span className={`flex-shrink-0 text-[11px] font-semibold ${m.status === "PENDING" ? "text-amber-700" : m.status === "RESPONDED" ? "text-sky-700" : "text-emerald-700"}`}>
+                            {m.status === "PENDING" ? "Waiting" : m.status === "RESPONDED" ? "Replied" : "Resolved"}
+                          </span>
                         </span>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                  <div className="text-right">
-                  <p className="text-sm text-gray-600 mb-1">Overall Progress</p>
-                  <p className="text-2xl font-bold text-gray-900">{overallProgress(selectedDriver)}%</p>
-                  </div>
-                </div>
-              </div>
-
-            {/* Progress Metrics */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6 w-full">
-              <div className="p-4 bg-slate-50 rounded-lg border border-slate-200">
-                <div className="flex items-center gap-2 mb-3">
-                  <TrendingUp className="h-5 w-5 text-emerald-600" />
-                  <h3 className="font-semibold text-gray-900">Paid Earnings</h3>
-                  </div>
-                <div className="flex items-center justify-between mb-2">
-                  <span className="text-2xl font-bold text-gray-900">{formatMoney(selectedDriver.paidEarnings || selectedDriver.totalEarnings)}</span>
-                  <span className="text-sm text-gray-500">{selectedDriver.progress.earnings}%</span>
-                </div>
-                <div className="w-full bg-slate-200 rounded-full h-2">
-                    <div
-                      className="bg-emerald-600 h-2 rounded-full transition-all"
-                    style={{ width: `${Math.min(selectedDriver.progress.earnings, 100)}%` }}
-                    />
-                  </div>
-                </div>
-
-              <div className="p-4 bg-blue-50 rounded-lg border border-blue-200">
-                <div className="flex items-center gap-2 mb-3">
-                  <Users className="h-5 w-5 text-blue-600" />
-                  <h3 className="font-semibold text-gray-900">Accomplished Trips</h3>
-                  </div>
-                <div className="flex items-center justify-between mb-2">
-                  <span className="text-2xl font-bold text-gray-900">{selectedDriver.totalTrips}</span>
-                  <span className="text-sm text-gray-500">{selectedDriver.progress.trips}%</span>
-                </div>
-                <div className="w-full bg-blue-200 rounded-full h-2">
-                    <div
-                      className="bg-blue-600 h-2 rounded-full transition-all"
-                    style={{ width: `${Math.min(selectedDriver.progress.trips, 100)}%` }}
-                    />
-                  </div>
-                </div>
-
-              <div className="p-4 bg-amber-50 rounded-lg border border-amber-200">
-                <div className="flex items-center gap-2 mb-3">
-                  <Star className="h-5 w-5 text-amber-600" />
-                  <h3 className="font-semibold text-gray-900">Average Rating</h3>
-                  </div>
-                <div className="flex items-center justify-between mb-2">
-                  <span className="text-2xl font-bold text-gray-900">{selectedDriver.averageRating.toFixed(1)}</span>
-                  <span className="text-sm text-gray-500">{selectedDriver.progress.rating}%</span>
-                </div>
-                <div className="w-full bg-amber-200 rounded-full h-2">
-                  <div
-                    className="bg-amber-600 h-2 rounded-full transition-all"
-                    style={{ width: `${Math.min(selectedDriver.progress.rating, 100)}%` }}
-                  />
-                </div>
-                <p className="text-xs text-gray-500 mt-1">{selectedDriver.totalReviews} reviews</p>
-              </div>
-
-              <div className="p-4 bg-purple-50 rounded-lg border border-purple-200">
-                <div className="flex items-center gap-2 mb-3">
-                  <Target className="h-5 w-5 text-purple-600" />
-                  <h3 className="font-semibold text-gray-900">Connected Achievements</h3>
-                </div>
-                <div className="flex items-center justify-between mb-2">
-                  <span className="text-2xl font-bold text-gray-900">{selectedDriver.goalsCompleted}</span>
-                  <span className="text-sm text-gray-500">{selectedDriver.progress.goals}%</span>
-                </div>
-                <div className="w-full bg-purple-200 rounded-full h-2">
-                    <div
-                      className="bg-purple-600 h-2 rounded-full transition-all"
-                    style={{ width: `${Math.min(selectedDriver.progress.goals, 100)}%` }}
-                    />
-                  </div>
-                </div>
-              </div>
-
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-6">
-              <div className="p-4 rounded-lg border border-emerald-200 bg-emerald-50">
-                <p className="text-xs font-semibold uppercase tracking-[0.12em] text-emerald-700 mb-2">Gross</p>
-                <p className="text-lg font-bold text-gray-950">{formatMoney(selectedDriver.grossRevenue)}</p>
-              </div>
-              <div className="p-4 rounded-lg border border-orange-200 bg-orange-50">
-                <p className="text-xs font-semibold text-orange-700 mb-2">NoLSAF</p>
-                <p className="text-lg font-bold text-orange-700">{formatMoney(selectedDriver.nolsafRevenue)}</p>
-              </div>
-              <div className="p-4 rounded-lg border border-slate-200 bg-slate-50">
-                <p className="text-xs font-semibold uppercase tracking-[0.12em] text-slate-600 mb-2">Payouts</p>
-                <p className="text-lg font-bold text-gray-950">{selectedDriver.paidTrips} paid / {selectedDriver.invoiceCount} total</p>
-              </div>
-              <div className="p-4 rounded-lg border border-blue-200 bg-blue-50">
-                <p className="text-xs font-semibold uppercase tracking-[0.12em] text-blue-700 mb-2">Last Paid</p>
-                <p className="text-sm font-semibold text-gray-950 leading-snug">{formatDateTime(selectedDriver.lastPaidAt)}</p>
-              </div>
-            </div>
-
-            {/* Level Benefits */}
-            <div className={`p-6 rounded-lg border-2 ${getLevelColor(selectedDriver.currentLevel).bg} ${getLevelColor(selectedDriver.currentLevel).border}`}>
-              <div className="flex items-center gap-2 mb-4">
-                <Award className={`h-6 w-6 ${getLevelColor(selectedDriver.currentLevel).text}`} />
-                <h3 className={`text-xl font-semibold ${getLevelColor(selectedDriver.currentLevel).text}`}>
-                  {selectedDriver.levelName} Level Benefits
-                </h3>
-              </div>
-              <ul className="space-y-2">
-                {selectedDriver.levelBenefits.map((benefit, idx) => (
-                      <li key={idx} className="flex items-start gap-2">
-                    <CheckCircle className={`h-5 w-5 mt-0.5 flex-shrink-0 ${getLevelColor(selectedDriver.currentLevel).text}`} />
-                    <span className={`text-sm ${getLevelColor(selectedDriver.currentLevel).text}`}>{benefit}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-          </div>
-        </div>
-      )}
-        </>
-      )}
-
-      {/* Messages Tab Content */}
-      {activeTab === "messages" && (
-        <div className="space-y-6">
-          {/* Messages Filters */}
-          <div className="bg-white rounded-xl p-4 border-2 border-slate-200 shadow-sm">
-            <div className="flex flex-col md:flex-row gap-4">
-              <div className="flex-1 relative">
-                <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-gray-400" />
-                <input
-                  type="text"
-                  placeholder="Search by driver name, email, or message..."
-                  value={messageSearch}
-                  onChange={(e) => setMessageSearch(e.target.value)}
-                  className="w-full pl-10 pr-4 py-2 border-2 border-slate-300 rounded-lg focus:outline-none focus:border-emerald-500"
-                />
-              </div>
-              <div className="flex flex-wrap gap-2">
-                <button
-                  onClick={() => setStatusFilter("ALL")}
-                  className={`px-4 py-2 rounded-lg border-2 transition-all text-sm shadow-sm ${
-                    statusFilter === "ALL"
-                      ? "bg-emerald-600 text-white border-emerald-600"
-                      : "bg-white text-gray-700 border-slate-300 hover:border-emerald-300"
-                  }`}
-                >
-                  All
-                  {messageCounts.total > 0 && (
-                    <span className={`ml-2 px-1.5 py-0.5 rounded-full text-xs font-semibold ${
-                      statusFilter === "ALL"
-                        ? "bg-white/20 text-white"
-                        : "bg-emerald-100 text-emerald-700"
-                    }`}>
-                      {messageCounts.total}
-                    </span>
-                  )}
-                </button>
-                <button
-                  onClick={() => setStatusFilter("PENDING")}
-                  className={`px-4 py-2 rounded-lg border-2 transition-all text-sm shadow-sm ${
-                    statusFilter === "PENDING"
-                      ? "bg-amber-500 text-white border-amber-500"
-                      : "bg-white text-gray-700 border-slate-300 hover:border-amber-300"
-                  }`}
-                >
-                  Pending
-                  {messageCounts.pending > 0 && (
-                    <span className={`ml-2 px-1.5 py-0.5 rounded-full text-xs font-semibold ${
-                      statusFilter === "PENDING"
-                        ? "bg-white/20 text-white"
-                        : "bg-amber-100 text-amber-700"
-                    }`}>
-                      {messageCounts.pending}
-                    </span>
-                  )}
-                </button>
-                <button
-                  onClick={() => setStatusFilter("RESPONDED")}
-                  className={`px-4 py-2 rounded-lg border-2 transition-all text-sm shadow-sm ${
-                    statusFilter === "RESPONDED"
-                      ? "bg-blue-500 text-white border-blue-500"
-                      : "bg-white text-gray-700 border-slate-300 hover:border-blue-300"
-                  }`}
-                >
-                  Responded
-                  {messageCounts.responded > 0 && (
-                    <span className={`ml-2 px-1.5 py-0.5 rounded-full text-xs font-semibold ${
-                      statusFilter === "RESPONDED"
-                        ? "bg-white/20 text-white"
-                        : "bg-blue-100 text-blue-700"
-                    }`}>
-                      {messageCounts.responded}
-                    </span>
-                  )}
-                </button>
-                <button
-                  onClick={() => setStatusFilter("RESOLVED")}
-                  className={`px-4 py-2 rounded-lg border-2 transition-all text-sm shadow-sm ${
-                    statusFilter === "RESOLVED"
-                      ? "bg-emerald-500 text-white border-emerald-500"
-                      : "bg-white text-gray-700 border-slate-300 hover:border-emerald-300"
-                  }`}
-                >
-                  Resolved
-                  {messageCounts.resolved > 0 && (
-                    <span className={`ml-2 px-1.5 py-0.5 rounded-full text-xs font-semibold ${
-                      statusFilter === "RESOLVED"
-                        ? "bg-white/20 text-white"
-                        : "bg-emerald-100 text-emerald-700"
-                    }`}>
-                      {messageCounts.resolved}
-                    </span>
-                  )}
-                </button>
-              </div>
-            </div>
+                        <span className="mt-0.5 block truncate text-[12.5px] text-neutral-600">{m.message}</span>
+                        <span className="mt-0.5 block text-[11px] text-neutral-400">{eatStamp(m.createdAt)}{m.responses?.length ? ` · ${m.responses.length} ${m.responses.length === 1 ? "reply" : "replies"}` : ""}</span>
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
 
-          {/* Messages List */}
-          {messagesLoading ? (
-            <div className="bg-white rounded-xl p-12 border-2 border-slate-200 shadow-sm text-center">
-              <div className="inline-block animate-spin rounded-full h-8 w-8 border-b-2 border-emerald-600"></div>
-              <p className="mt-4 text-gray-500">Loading messages...</p>
-            </div>
-          ) : (() => {
-            const filteredMessages = messages.filter((msg) => {
-              const matchesSearch =
-                !messageSearch ||
-                msg.driverName.toLowerCase().includes(messageSearch.toLowerCase()) ||
-                msg.driverEmail.toLowerCase().includes(messageSearch.toLowerCase()) ||
-                msg.message.toLowerCase().includes(messageSearch.toLowerCase());
-              const matchesStatus = statusFilter === "ALL" || msg.status === statusFilter;
-              return matchesSearch && matchesStatus;
-            });
-
-            const getStatusBadge = (status: string) => {
-              switch (status) {
-                case "PENDING":
-                  return (
-                    <span className="px-2 py-1 text-xs font-semibold rounded-full bg-amber-100 text-amber-700 border border-amber-300">
-                      Pending
-                    </span>
-                  );
-                case "RESPONDED":
-                  return (
-                    <span className="px-2 py-1 text-xs font-semibold rounded-full bg-blue-100 text-blue-700 border border-blue-300">
-                      Responded
-                    </span>
-                  );
-                case "RESOLVED":
-                  return (
-                    <span className="px-2 py-1 text-xs font-semibold rounded-full bg-emerald-100 text-emerald-700 border border-emerald-300">
-                      Resolved
-                    </span>
-                  );
-                default:
-                  return null;
-              }
-            };
-
-            return filteredMessages.length === 0 ? (
-              <div className="bg-white rounded-xl p-12 border-2 border-slate-200 shadow-sm text-center">
-                <MessageSquare className="h-12 w-12 text-gray-400 mx-auto mb-4" />
-                <p className="text-gray-500">No messages found</p>
+          <div className="min-w-0 p-4">
+            {selectedMessage ? (
+              <div className="space-y-3">
+                <div className="flex items-center gap-3">
+                  <span className="inline-flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full bg-[#02665e]/10 text-[12px] font-semibold text-[#02665e]" aria-hidden>{initials(selectedMessage.driverName)}</span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-[14px] font-semibold text-neutral-900">{titleCase(selectedMessage.driverName)}</span>
+                    <span className="block truncate text-[12px] text-neutral-500">{selectedMessage.driverPhone || selectedMessage.driverEmail}</span>
+                  </span>
+                  <Link href={recordHref("driver", selectedMessage.driverId)} className="text-[12.5px] font-semibold text-[#02665e] no-underline hover:underline">Driver file</Link>
+                </div>
+                <div className="rounded-md bg-neutral-50 p-3">
+                  <p className="m-0 whitespace-pre-wrap text-[13px] leading-6 text-neutral-800">{selectedMessage.message}</p>
+                  <p className="m-0 mt-1 flex items-center gap-1 text-[11px] text-neutral-400"><Clock className="h-3 w-3" aria-hidden />{eatStamp(selectedMessage.createdAt)}</p>
+                </div>
+                {selectedMessage.responses?.map((r) => (
+                  <div key={r.id} className="ml-8 rounded-md border border-solid border-[#02665e]/20 bg-[#02665e]/[0.04] p-3">
+                    <p className="m-0 whitespace-pre-wrap text-[13px] leading-6 text-neutral-800">{r.message}</p>
+                    <p className="m-0 mt-1 text-[11px] text-neutral-500">{r.adminName} · {eatStamp(r.createdAt)}</p>
+                  </div>
+                ))}
+                <div>
+                  <textarea value={responseText} onChange={(e) => setResponseText(e.target.value)} rows={4} placeholder="Write a reply to the driver"
+                    className="w-full resize-none rounded-md border border-solid border-neutral-200 p-3 text-[13px] outline-none [font-family:inherit] focus:border-[#02665e]" />
+                  {msgErr ? <p className="m-0 mt-1 text-[12px] text-rose-700">{msgErr}</p> : null}
+                  <div className="mt-2 flex justify-end gap-2">
+                    {selectedMessage.status !== "RESOLVED" ? (
+                      <button type="button" onClick={() => void resolveMessage(selectedMessage.id)}
+                        className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-md border border-solid border-neutral-200 bg-white px-3 text-[13px] font-semibold text-neutral-700 [font-family:inherit] hover:bg-neutral-50">
+                        <CheckCircle2 className="h-4 w-4" aria-hidden />Mark resolved
+                      </button>
+                    ) : null}
+                    <button type="button" onClick={() => void sendResponse(selectedMessage.id)} disabled={!responseText.trim() || sending}
+                      className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-md border-0 bg-[#02665e] px-4 text-[13px] font-semibold text-white [font-family:inherit] hover:bg-[#015049] disabled:cursor-not-allowed disabled:opacity-50">
+                      {sending ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <Send className="h-4 w-4" aria-hidden />}Send reply
+                    </button>
+                  </div>
+                </div>
               </div>
             ) : (
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                {/* Messages List */}
-                <div className="space-y-4">
-                  {filteredMessages.map((msg) => (
-                    <div
-                      key={msg.id}
-                      onClick={() => setSelectedMessage(msg)}
-                      className={`bg-white rounded-xl p-4 border-2 shadow-sm cursor-pointer transition-all hover:shadow-lg ${
-                        selectedMessage?.id === msg.id
-                          ? "border-emerald-500 bg-emerald-50"
-                          : "border-slate-200 hover:border-emerald-300"
-                      }`}
-                    >
-                      <div className="flex items-start justify-between mb-2">
-                        <div className="flex items-center gap-3">
-                          <div className="h-10 w-10 rounded-full bg-emerald-100 flex items-center justify-center flex-shrink-0">
-                            <Users className="h-5 w-5 text-emerald-600" />
-                          </div>
-                          <div>
-                            <p className="font-semibold text-gray-900">{msg.driverName}</p>
-                            <p className="text-xs text-gray-500">{msg.driverEmail}</p>
-                          </div>
-                        </div>
-                        {getStatusBadge(msg.status)}
+              <div className="flex h-full min-h-[240px] flex-col items-center justify-center text-center text-[13px] text-neutral-500">
+                <MessageSquare className="mb-2 h-8 w-8 text-neutral-300" aria-hidden />Pick a message to read and reply.
+              </div>
+            )}
+          </div>
+        </section>
+      )}
+
+      {selected ? (() => {
+        const d = selected;
+        const s = steps.get(d.id) ?? nextStep(d, rules);
+        const nextBenefits = s.target ? rules.benefits?.[String(s.target.n)] ?? [] : [];
+        const pipe = [
+          { label: "Waiting", n: d.pendingPayouts, tone: "bg-amber-400" },
+          { label: "Verified", n: d.verifiedPayouts, tone: "bg-teal-500" },
+          { label: "Approved", n: d.approvedPayouts, tone: "bg-sky-500" },
+          { label: "Paid", n: d.paidTrips, tone: "bg-[#02665e]" },
+        ];
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-neutral-950/50 p-4" role="dialog" aria-modal="true" onMouseDown={(e) => { if (e.target === e.currentTarget) closeDetails(); }}>
+            <div className="drv drv-rise flex max-h-[92vh] w-full max-w-3xl flex-col overflow-hidden rounded-lg border border-solid border-neutral-200 bg-white shadow-2xl">
+              <header className="bg-[#0b2420] px-5 pb-4 pt-4 text-white">
+                <div className="flex items-start gap-3">
+                  <span className="inline-flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-full bg-white/10 text-[14px] font-semibold" aria-hidden>{initials(d.name)}</span>
+                  <div className="min-w-0 flex-1">
+                    <p className="m-0 text-[12px] font-semibold text-emerald-300/90">Driver level</p>
+                    <h2 className="m-0 mt-0.5 truncate text-[18px] font-semibold">{titleCase(d.name)}</h2>
+                    <p className="m-0 mt-0.5 truncate text-[12px] text-white/55">{[vehicleLabel(d.vehicleType), d.plateNumber, d.region].filter(Boolean).join(" · ")}</p>
+                  </div>
+                  <button type="button" onClick={closeDetails} aria-label="Close" className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-md border border-solid border-white/15 bg-transparent text-white/70 hover:bg-white/10 hover:text-white"><X className="h-4 w-4" /></button>
+                </div>
+                <div className="mt-4 flex items-center gap-2 text-[12px]">
+                  {LEVELS.map((l, i) => (
+                    <span key={l.name} className="flex flex-1 items-center gap-2">
+                      <span className={`inline-flex items-center gap-1 rounded px-2 py-0.5 font-semibold ${l.n === d.currentLevel ? "bg-white text-neutral-900" : l.n < d.currentLevel ? "bg-white/15 text-white" : "bg-transparent text-white/40 ring-1 ring-inset ring-white/15"}`}>
+                        {l.n <= d.currentLevel ? <Check className="h-3 w-3" aria-hidden /> : null}{l.name}
+                      </span>
+                      {i < LEVELS.length - 1 ? (
+                        <span className="h-1 flex-1 overflow-hidden rounded-full bg-white/10" aria-hidden>
+                          <span className="drv-seg block h-full rounded-full bg-emerald-400" style={{ width: `${l.n < d.currentLevel ? 100 : l.n === d.currentLevel ? s.pct : 0}%` }} />
+                        </span>
+                      ) : null}
+                    </span>
+                  ))}
+                </div>
+              </header>
+
+              <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-5">
+                {s.target && s.rule ? (
+                  <section>
+                    <h3 className="m-0 text-[13.5px] font-semibold text-neutral-900">Two ways to reach {s.target.name}</h3>
+                    <p className="m-0 mt-0.5 text-[12px] text-neutral-500">Either one is enough. {s.gap} is the shorter way.</p>
+                    <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <div className="rounded-md border border-solid border-neutral-200 p-3">
+                        <p className="m-0 text-[12px] font-semibold text-neutral-500">Way 1: earnings</p>
+                        <p className="m-0 mt-1 text-[15px] font-semibold tabular-nums text-neutral-900">{tzs(d.totalEarnings)} <span className="text-[12px] font-normal text-neutral-400">of {short(s.rule.earnings)}</span></p>
+                        <span className="mt-2 block"><Bar pct={s.earnPct} tone={s.target.bar} /></span>
+                        <p className="m-0 mt-1.5 text-[11.5px] text-neutral-500">{s.earnPct >= 100 ? "Met" : `${tzs(Math.max(0, s.rule.earnings - d.totalEarnings))} to go`}</p>
                       </div>
-                      <p className="text-sm text-gray-700 line-clamp-2 mb-2">{msg.message}</p>
-                      <div className="flex items-center gap-2 text-xs text-gray-500">
-                        <Clock className="h-3 w-3" />
-                        <span>{new Date(msg.createdAt).toLocaleString()}</span>
-                        {msg.responses && msg.responses.length > 0 && (
-                          <>
-                            <span>•</span>
-                            <span>{msg.responses.length} response(s)</span>
-                          </>
-                        )}
+                      <div className="rounded-md border border-solid border-neutral-200 p-3">
+                        <p className="m-0 text-[12px] font-semibold text-neutral-500">Way 2: trips and rating</p>
+                        <p className="m-0 mt-1 text-[15px] font-semibold tabular-nums text-neutral-900">{d.totalTrips.toLocaleString()} trips <span className="text-[12px] font-normal text-neutral-400">of {s.rule.trips}</span></p>
+                        <span className="mt-2 block"><Bar pct={s.tripPct} tone={s.target.bar} /></span>
+                        <p className={`m-0 mt-1.5 flex items-center gap-1 text-[11.5px] ${s.ratingOk ? "text-emerald-700" : "text-amber-700"}`}>
+                          <Star className={`h-3 w-3 ${s.ratingOk ? "fill-emerald-600 text-emerald-600" : "fill-amber-500 text-amber-500"}`} aria-hidden />
+                          {d.totalReviews ? `Rated ${d.averageRating.toFixed(1)}` : "No ratings yet"}, needs {s.rule.rating.toFixed(1)}+{s.ratingOk ? ", met" : ""}
+                        </p>
                       </div>
                     </div>
+                  </section>
+                ) : (
+                  <section className="flex items-center gap-3 rounded-md bg-violet-50 p-3 text-[13px] text-violet-900">
+                    <Gem className="h-5 w-5 text-violet-600" aria-hidden />Diamond is the top level. Nothing more to unlock.
+                  </section>
+                )}
+
+                <section className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                  {[
+                    ["Trip fares", tzs(d.grossRevenue)],
+                    ["NoLSAF commission", tzs(d.nolsafRevenue)],
+                    ["Paid to driver", tzs(d.paidEarnings)],
+                    ["Last paid", eatDay(d.lastPaidAt)],
+                  ].map(([k, v]) => (
+                    <div key={k} className="rounded-md bg-neutral-50 p-3">
+                      <p className="m-0 text-[11.5px] text-neutral-500">{k}</p>
+                      <p className="m-0 mt-0.5 truncate text-[13.5px] font-semibold tabular-nums text-neutral-900">{v}</p>
+                    </div>
                   ))}
+                </section>
+
+                <section>
+                  <h3 className="m-0 text-[13.5px] font-semibold text-neutral-900">Payouts <span className="text-[12px] font-normal text-neutral-500">{d.invoiceCount} raised</span></h3>
+                  <div className="mt-2 flex h-2 overflow-hidden rounded-full bg-neutral-100" aria-hidden>
+                    {pipe.map((p) => <span key={p.label} className={`drv-seg block h-full ${p.tone}`} style={{ width: `${d.invoiceCount ? (p.n / d.invoiceCount) * 100 : 0}%` }} />)}
                   </div>
+                  <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[12px] text-neutral-600">
+                    {pipe.map((p) => <span key={p.label} className="inline-flex items-center gap-1.5"><span className={`h-2 w-2 rounded-full ${p.tone}`} aria-hidden />{p.label} <span className="font-semibold tabular-nums text-neutral-900">{p.n}</span></span>)}
+                  </div>
+                </section>
 
-                {/* Message Detail & Response */}
-                <div className="bg-white rounded-xl p-6 border-2 border-slate-200 shadow-sm">
-                  {selectedMessage ? (
-                    <div className="space-y-4">
-                      <div>
-                        <div className="flex items-center justify-between mb-4">
-                          <h2 className="text-lg font-semibold text-gray-900">Message Details</h2>
-                          {getStatusBadge(selectedMessage.status)}
-                        </div>
-                        <div className="bg-slate-50 rounded-lg p-4 mb-4">
-                          <div className="flex items-center gap-3 mb-3">
-                            <div className="h-10 w-10 rounded-full bg-emerald-100 flex items-center justify-center">
-                              <Users className="h-5 w-5 text-emerald-600" />
-                            </div>
-                            <div>
-                              <p className="font-semibold text-gray-900">{selectedMessage.driverName}</p>
-                              <p className="text-xs text-gray-500">{selectedMessage.driverEmail}</p>
-                              {selectedMessage.driverPhone && (
-                                <p className="text-xs text-gray-500">{selectedMessage.driverPhone}</p>
-                              )}
-                            </div>
-                          </div>
-                          <p className="text-sm text-gray-700 whitespace-pre-wrap">{selectedMessage.message}</p>
-                          <p className="text-xs text-gray-500 mt-2">
-                            {new Date(selectedMessage.createdAt).toLocaleString()}
-                          </p>
-                        </div>
-                      </div>
-
-                      {/* Previous Responses */}
-                      {selectedMessage.responses && selectedMessage.responses.length > 0 && (
-                        <div>
-                          <h3 className="text-sm font-semibold text-gray-900 mb-3">Previous Responses</h3>
-                          <div className="space-y-3">
-                            {selectedMessage.responses.map((response) => (
-                              <div key={response.id} className="bg-blue-50 border border-blue-200 rounded-lg p-3">
-                                <div className="flex items-center justify-between mb-2">
-                                  <span className="text-xs font-semibold text-blue-900">{response.adminName}</span>
-                                  <span className="text-xs text-blue-700">
-                                    {new Date(response.createdAt).toLocaleString()}
-                                  </span>
-                                </div>
-                                <p className="text-sm text-blue-900 whitespace-pre-wrap">{response.message}</p>
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-
-                      {/* Response Form */}
-                      <div>
-                        <h3 className="text-sm font-semibold text-gray-900 mb-3">Send Response</h3>
-                        <textarea
-                          value={responseText}
-                          onChange={(e) => setResponseText(e.target.value)}
-                          placeholder="Type your response here..."
-                          rows={4}
-                          className="w-full px-4 py-2 border-2 border-slate-300 rounded-lg focus:outline-none focus:border-emerald-500 resize-none"
-                        />
-                        <div className="flex gap-3 mt-3">
-                          <button
-                            onClick={() => sendResponse(selectedMessage.id)}
-                            disabled={!responseText.trim() || sending}
-                            className="flex-1 px-4 py-2 bg-emerald-600 text-white rounded-lg hover:bg-emerald-700 transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
-                          >
-                            <Send className="h-4 w-4" />
-                            {sending ? "Sending..." : "Send Response"}
-                          </button>
-                          {selectedMessage.status === "PENDING" && (
-                            <button
-                              onClick={async () => {
-                                try {
-                                  await api.post(`/api/admin/drivers/level-messages/${selectedMessage.id}/resolve`);
-                                  await loadMessages();
-                                  setSelectedMessage(null);
-                                } catch (err) {
-                                  console.error("Failed to mark as resolved", err);
-                                }
-                              }}
-                              className="px-4 py-2 bg-slate-600 text-white rounded-lg hover:bg-slate-700 transition-all flex items-center gap-2"
-                            >
-                              <CheckCircle className="h-4 w-4" />
-                              Mark Resolved
-                            </button>
-                          )}
-                        </div>
+                <section className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div className="rounded-md border border-solid border-neutral-200 p-3">
+                    <p className="m-0 flex items-center gap-1.5 text-[12px] font-semibold text-neutral-500"><LevelChip n={d.currentLevel} />has now</p>
+                    <ul className="m-0 mt-2 list-none space-y-1 p-0">
+                      {d.levelBenefits.map((b) => <li key={b} className="flex items-start gap-1.5 text-[12.5px] text-neutral-700"><Check className="mt-0.5 h-3 w-3 flex-shrink-0 text-[#02665e]" aria-hidden />{b}</li>)}
+                    </ul>
+                  </div>
+                  {s.target ? (
+                    <div className="rounded-md border border-dashed border-neutral-300 p-3">
+                      <p className="m-0 flex items-center gap-1.5 text-[12px] font-semibold text-neutral-500"><LevelChip n={s.target.n} />unlocks</p>
+                      <ul className="m-0 mt-2 list-none space-y-1 p-0">
+                        {nextBenefits.filter((b) => !d.levelBenefits.includes(b)).map((b) => <li key={b} className="flex items-start gap-1.5 text-[12.5px] text-neutral-500"><span className={`mt-1.5 h-1.5 w-1.5 flex-shrink-0 rounded-full ${s.target!.dot}`} aria-hidden />{b}</li>)}
+                      </ul>
+                    </div>
+                  ) : null}
+                </section>
               </div>
+
+              <footer className="flex items-center justify-between gap-2 border-0 border-t border-solid border-neutral-100 px-5 py-3">
+                <span className="text-[12px] text-neutral-500">Last trip {eatDay(d.lastTripAt)} · {d.totalReviews} {d.totalReviews === 1 ? "review" : "reviews"}</span>
+                <Link href={recordHref("driver", d.id)} className="inline-flex h-9 items-center gap-1.5 rounded-md bg-[#02665e] px-4 text-[13px] font-semibold text-white no-underline hover:bg-[#015049]">
+                  Driver file<ChevronRight className="h-4 w-4" aria-hidden />
+                </Link>
+              </footer>
             </div>
-          ) : (
-                    <div className="text-center py-12 text-gray-500">
-                      <MessageSquare className="h-12 w-12 mx-auto mb-4 text-gray-400" />
-                      <p>Select a message to view details and respond</p>
-            </div>
-          )}
-        </div>
-      </div>
-            );
-          })()}
-        </div>
-      )}
+          </div>
+        );
+      })() : null}
     </div>
   );
 }
