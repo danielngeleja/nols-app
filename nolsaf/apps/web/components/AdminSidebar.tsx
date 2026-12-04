@@ -40,9 +40,22 @@ function useTwigaQueueCount() {
   return count;
 }
 
+/** Motion for the dark rail; all of it stops under reduced motion. */
+const SIDEBAR_MOTION_CSS = `
+  @keyframes sbNotch { from { transform: scaleY(0); opacity: 0; } to { transform: none; opacity: 1; } }
+  @keyframes sbIn { from { opacity: 0; transform: translateX(-6px); } to { opacity: 1; transform: none; } }
+  @keyframes sbPop { from { opacity: 0; transform: scale(.6); } to { opacity: 1; transform: none; } }
+  @keyframes sbPing { 0% { transform: scale(1); opacity: .7; } 80%, 100% { transform: scale(2.6); opacity: 0; } }
+  .sb-notch { transform-origin: center; animation: sbNotch .35s cubic-bezier(.2,.8,.2,1) both; }
+  .sb-in { animation: sbIn .28s cubic-bezier(.2,.8,.2,1) both; }
+  .sb-pop { animation: sbPop .3s cubic-bezier(.3,1.4,.5,1) both; }
+  .sb-ping { animation: sbPing 2s cubic-bezier(0,0,.2,1) infinite; }
+  @media (prefers-reduced-motion: reduce) { .sb-notch, .sb-in, .sb-pop, .sb-ping { animation: none !important; } }
+`;
+
 /** The glowing notch that marks the page you are on (dark rail). */
 function ActiveNotch() {
-  return <span className="pointer-events-none absolute -left-px top-1.5 bottom-1.5 w-[3px] rounded-r-full bg-emerald-300 shadow-[0_0_10px_2px_rgba(110,231,183,0.55)]" aria-hidden />;
+  return <span className="pointer-events-none sb-notch absolute -left-px top-1.5 bottom-1.5 w-[3px] rounded-r-full bg-emerald-300 shadow-[0_0_10px_2px_rgba(110,231,183,0.55)]" aria-hidden />;
 }
 
 /** Small count pill for a sidebar row. */
@@ -50,8 +63,8 @@ function CountBadge({ count, dark }: { count: number; dark: boolean }) {
   if (count <= 0) return null;
   if (dark) {
     return (
-      <span aria-label={`${count} waiting`} className="inline-flex shrink-0 items-center gap-1.5 text-[11px] font-semibold tabular-nums text-amber-200">
-        <span className="h-1.5 w-1.5 rounded-full bg-amber-400 shadow-[0_0_6px_1px_rgba(251,191,36,0.7)]" aria-hidden />
+      <span aria-label={`${count} waiting`} className="sb-pop inline-flex h-[18px] shrink-0 items-center gap-1 rounded-full bg-amber-400/[0.14] px-1.5 text-[10.5px] font-bold tabular-nums text-amber-200 ring-1 ring-inset ring-amber-300/25">
+        <span className="relative flex h-1.5 w-1.5" aria-hidden><span className="sb-ping absolute inset-0 rounded-full bg-amber-400" /><span className="relative h-1.5 w-1.5 rounded-full bg-amber-400" /></span>
         {count > 99 ? "99+" : count}
       </span>
     );
@@ -111,8 +124,8 @@ function Item({
   // glyph inherits the row's text colour instead of a fixed teal.
   const iconWrapClass = dark
     ? active
-      ? "bg-emerald-300/15 text-emerald-200 shadow-[0_0_14px_rgba(110,231,183,0.22)]"
-      : "bg-white/[0.04] group-hover:bg-white/[0.08]"
+      ? "bg-emerald-300/15 text-emerald-200 shadow-[0_0_14px_rgba(110,231,183,0.22)] duration-200 group-hover:scale-110"
+      : "bg-white/[0.04] duration-200 group-hover:scale-110 group-hover:bg-white/[0.1] group-hover:text-emerald-100"
     : active
       ? "bg-[#02665e]/10 border border-[#02665e]/15"
       : "bg-[#02665e]/5 border border-[#02665e]/10";
@@ -168,7 +181,7 @@ function Item({
       href={href}
       title={label}
       className={dark
-        ? `group relative no-underline hover:no-underline flex min-h-9 items-center gap-2.5 rounded-lg border px-2.5 text-[13px] font-semibold transition
+        ? `group relative no-underline hover:no-underline flex min-h-9 items-center gap-2.5 rounded-lg border px-2.5 text-[13px] font-semibold transition-all duration-200 ease-out
           ${active
             ? isSubItem
               ? "border-transparent bg-white/[0.07] text-white"
@@ -205,7 +218,7 @@ function Item({
               <Icon className="h-3.5 w-3.5" aria-hidden />
             </span>
           ) : null}
-          <span className="min-w-0 flex-1 truncate whitespace-nowrap">{label}</span>
+          <span className="min-w-0 flex-1 truncate whitespace-nowrap transition-transform duration-200 ease-out group-hover:translate-x-0.5">{label}</span>
           <CountBadge count={badge} dark />
         </>
       ) : (
@@ -477,12 +490,14 @@ export default function AdminNav({ variant = "light", collapsed = false }: { var
     );
   };
 
-  const GroupHeader = ({ title }: { title: string }) => {
-    if (collapsed) return null;
+  const GroupHeader = ({ title, waiting = 0 }: { title: string; waiting?: number }) => {
+    if (collapsed) return dark ? <span className="mx-auto my-2 block h-px w-6 bg-white/10" aria-hidden /> : null;
     if (dark) {
       return (
-        <p className="mb-1.5 mt-2 px-2.5 text-[9px] font-bold uppercase tracking-[0.18em] text-emerald-100/45">
-          {title}
+        <p className="mb-1.5 mt-3 flex items-center gap-2 px-2.5 text-[9px] font-bold uppercase tracking-[0.18em] text-emerald-100/45 first:mt-1">
+          <span>{title}</span>
+          <span className="h-px flex-1 bg-white/[0.07]" aria-hidden />
+          {waiting > 0 ? <span className="normal-case tracking-normal text-[10px] font-semibold text-amber-200/80">{waiting} waiting</span> : null}
         </p>
       );
     }
@@ -585,7 +600,7 @@ export default function AdminNav({ variant = "light", collapsed = false }: { var
         >
           {dark && active ? <ActiveNotch /> : null}
           {dark ? (
-            <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-md transition ${active ? "bg-emerald-300/15 text-emerald-200 shadow-[0_0_14px_rgba(110,231,183,0.22)]" : "bg-white/[0.04] group-hover:bg-white/[0.08]"}`}>
+            <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-md transition ${active ? "bg-emerald-300/15 text-emerald-200 shadow-[0_0_14px_rgba(110,231,183,0.22)] duration-200 group-hover:scale-110" : "bg-white/[0.04] duration-200 group-hover:scale-110 group-hover:bg-white/[0.1] group-hover:text-emerald-100"}`}>
               <Icon className="h-3.5 w-3.5" aria-hidden />
             </span>
           ) : (
@@ -606,7 +621,7 @@ export default function AdminNav({ variant = "light", collapsed = false }: { var
         onClick={onClick}
         title={label}
         className={dark
-          ? `group relative w-full appearance-none flex min-h-9 items-center justify-between gap-2.5 rounded-lg border px-2.5 text-[13px] font-semibold transition focus:outline-none focus-visible:ring-2 focus-visible:ring-white/20
+          ? `group relative w-full appearance-none flex min-h-9 items-center justify-between gap-2.5 rounded-lg border px-2.5 text-[13px] font-semibold transition-all duration-200 ease-out focus:outline-none focus-visible:ring-2 focus-visible:ring-white/20
             ${active
               ? "border-transparent bg-transparent bg-gradient-to-r from-emerald-300/[0.16] via-emerald-300/[0.04] to-transparent text-white"
               // bg-transparent is required, not redundant: Tailwind preflight is
@@ -623,7 +638,7 @@ export default function AdminNav({ variant = "light", collapsed = false }: { var
         <span className={`flex min-w-0 items-center ${dark ? "gap-2.5" : "gap-3"}`}>
           {dark && active ? <ActiveNotch /> : null}
           {dark ? (
-            <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-md transition ${active ? "bg-emerald-300/15 text-emerald-200 shadow-[0_0_14px_rgba(110,231,183,0.22)]" : "bg-white/[0.04] group-hover:bg-white/[0.08]"}`}>
+            <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-md transition ${active ? "bg-emerald-300/15 text-emerald-200 shadow-[0_0_14px_rgba(110,231,183,0.22)] duration-200 group-hover:scale-110" : "bg-white/[0.04] duration-200 group-hover:scale-110 group-hover:bg-white/[0.1] group-hover:text-emerald-100"}`}>
               <Icon className="h-3.5 w-3.5" aria-hidden />
             </span>
           ) : (
@@ -631,7 +646,7 @@ export default function AdminNav({ variant = "light", collapsed = false }: { var
               <Icon className="h-4 w-4 text-[#02665e]" aria-hidden />
             </span>
           )}
-          <span className="flex min-w-0 flex-col items-start text-left">
+          <span className="flex min-w-0 flex-col items-start text-left transition-transform duration-200 ease-out group-hover:translate-x-0.5">
             <span className="truncate whitespace-nowrap">{label}</span>
             {dark && isOpen && pages > 0 ? (
               <span className="truncate text-[10px] font-medium leading-tight text-emerald-100/45">
@@ -644,10 +659,12 @@ export default function AdminNav({ variant = "light", collapsed = false }: { var
         <span className="flex shrink-0 items-center gap-2">
           {/* Folded group: the waiting count rides on the header. Open: the sub-item shows it. */}
           {!isOpen && <CountBadge count={badge} dark={dark} />}
-          {isOpen ? (
-            <ChevronDown className={dark ? "h-3.5 w-3.5 shrink-0 opacity-50" : `h-4 w-4 text-[#02665e] ${active ? "opacity-90" : "opacity-70"}`} aria-hidden />
+          {dark ? (
+            <ChevronRight className={`h-3.5 w-3.5 shrink-0 transition-transform duration-300 ease-out ${isOpen ? "rotate-90 opacity-80" : "opacity-45 group-hover:translate-x-0.5 group-hover:opacity-80"}`} aria-hidden />
+          ) : isOpen ? (
+            <ChevronDown className={`h-4 w-4 text-[#02665e] ${active ? "opacity-90" : "opacity-70"}`} aria-hidden />
           ) : (
-            <ChevronRight className={dark ? "h-3.5 w-3.5 shrink-0 opacity-50" : `h-4 w-4 text-[#02665e] ${active ? "opacity-90" : "opacity-70"}`} aria-hidden />
+            <ChevronRight className={`h-4 w-4 text-[#02665e] ${active ? "opacity-90" : "opacity-70"}`} aria-hidden />
           )}
         </span>
       </button>
@@ -694,8 +711,10 @@ export default function AdminNav({ variant = "light", collapsed = false }: { var
       >
         <div className="min-h-0 overflow-hidden">
           <div className="mb-1 ml-[1.35rem] mt-1 space-y-0.5 border-0 border-l border-solid border-white/10 pl-2.5">
-            {items.map(({ href, label, Icon, also }) => (
-              <Item key={href} href={href} label={label} Icon={Icon} isSubItem collapsed={collapsed} path={path} variant={variant} badge={badges[href] ?? 0} also={also} exact={items.some((o) => o.href !== href && o.href.startsWith(href + "/"))} />
+            {items.map(({ href, label, Icon, also }, i) => (
+              <div key={href} className={open ? "sb-in" : undefined} style={open ? { animationDelay: `${40 + i * 30}ms` } : undefined}>
+                <Item href={href} label={label} Icon={Icon} isSubItem collapsed={collapsed} path={path} variant={variant} badge={badges[href] ?? 0} also={also} exact={items.some((o) => o.href !== href && o.href.startsWith(href + "/"))} />
+              </div>
             ))}
           </div>
         </div>
@@ -714,8 +733,9 @@ export default function AdminNav({ variant = "light", collapsed = false }: { var
           : `rounded-lg border border-[#02665e]/10 shadow-[0_12px_30px_rgba(2,102,94,0.08)] ${collapsed ? "p-2 bg-gradient-to-b from-white via-white to-[#02665e]/[0.09]" : "p-3 bg-white"}`
       }
     >
+      {dark ? <style>{SIDEBAR_MOTION_CSS}</style> : null}
       <div className={dark ? "sidebar-scroll min-h-0 flex-1 space-y-0.5 overflow-y-auto" : `space-y-2 ${collapsed ? "space-y-1" : ""}`}>
-        <GroupHeader title="PAGES" />
+        <GroupHeader title="PAGES" waiting={(nav?.payouts ?? 0) + ownerQueueCount + (nav?.trips ?? 0)} />
 
         {/* Home */}
         <Item href="/admin/home" label="Home" Icon={Home} collapsed={collapsed} path={path} variant={variant} />
@@ -799,7 +819,7 @@ export default function AdminNav({ variant = "light", collapsed = false }: { var
           </div>
         )}
 
-        <GroupHeader title="PROGRAMS" />
+        <GroupHeader title="PROGRAMS" waiting={(nav?.groupStays ?? 0) + longStayQueueCount + twigaWaiting} />
 
         {/* Group Stay */}
         {collapsed ? (
@@ -877,7 +897,7 @@ export default function AdminNav({ variant = "light", collapsed = false }: { var
         )}
 
 
-        <GroupHeader title="ADMIN" />
+        <GroupHeader title="ADMIN" waiting={nav?.cancellations ?? 0} />
 
         {/* Cancellations */}
         {collapsed ? (
@@ -926,11 +946,14 @@ export default function AdminNav({ variant = "light", collapsed = false }: { var
           <button
             type="button"
             onClick={() => window.dispatchEvent(new Event("toggle-admin-sidebar"))}
-            className={`hidden h-8 w-8 cursor-pointer appearance-none items-center justify-center rounded-lg border border-solid border-white/[0.06] bg-white/[0.05] text-emerald-100/60 transition hover:bg-white/10 hover:text-white md:flex ${collapsed ? "mx-auto" : "ml-auto"}`}
+            className={`group hidden h-8 cursor-pointer appearance-none items-center gap-2 rounded-lg border border-solid border-white/[0.06] bg-white/[0.05] text-[12px] font-semibold text-emerald-100/60 transition-all duration-200 [font-family:inherit] hover:border-white/10 hover:bg-white/10 hover:text-white md:flex ${collapsed ? "mx-auto w-8 justify-center" : "w-full justify-between px-2.5"}`}
             aria-label={collapsed ? "Expand admin sidebar" : "Collapse admin sidebar"}
             title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
           >
-            {collapsed ? <ChevronRight className="h-4 w-4" aria-hidden /> : <ChevronLeft className="h-4 w-4" aria-hidden />}
+            {collapsed ? null : <span>Collapse</span>}
+            {collapsed
+              ? <ChevronRight className="h-4 w-4 transition-transform duration-200 group-hover:translate-x-0.5" aria-hidden />
+              : <ChevronLeft className="h-4 w-4 transition-transform duration-200 group-hover:-translate-x-0.5" aria-hidden />}
           </button>
         </div>
       )}
