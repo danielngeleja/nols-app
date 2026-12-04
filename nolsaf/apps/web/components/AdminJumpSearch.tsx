@@ -13,7 +13,7 @@ import { ADMIN_NAV_PAGES } from "@/components/AdminSidebar";
 type Suggestion = { label?: string; href?: string; type?: string };
 type Result = { key: string; href: string; label: string; meta: string; kind: "page" | "record" };
 
-export default function AdminJumpSearch() {
+export default function AdminJumpSearch({ compact = false }: { compact?: boolean } = {}) {
   const router = useRouter();
   const [q, setQ] = useState("");
   const [open, setOpen] = useState(false);
@@ -128,8 +128,7 @@ export default function AdminJumpSearch() {
   };
 
   return (
-    <div ref={boxRef} className="relative w-full max-w-[420px]">
-      <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-emerald-100/45" aria-hidden />
+    <div ref={boxRef} className={`relative w-full ${compact ? "" : "max-w-[420px]"}`}>
       <input
         ref={inputRef}
         value={q}
@@ -138,9 +137,10 @@ export default function AdminJumpSearch() {
         onKeyDown={onKeyDown}
         placeholder="Search people, listings, bookings or pages"
         aria-label="Search the admin console"
-        className="h-10 w-full rounded-md border border-solid border-white/10 bg-white/[0.06] pl-9 pr-12 text-[13px] text-white outline-none transition placeholder:text-emerald-100/40 hover:border-white/15 focus:border-emerald-300/40 focus:bg-white/[0.1]"
+        className={`peer ${compact ? "h-8 text-[12.5px]" : "h-10 text-[13px]"} w-full rounded-md border border-solid border-white/10 bg-white/[0.06] pl-9 pr-12 text-white outline-none transition duration-200 placeholder:text-emerald-100/40 hover:border-white/15 focus:border-emerald-300/40 focus:bg-white/[0.1] focus:shadow-[0_0_0_4px_rgba(110,231,183,0.08)]`}
       />
-      <kbd className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 rounded-md border border-solid border-white/15 bg-white/[0.06] px-1.5 py-0.5 font-sans text-[10px] font-semibold text-emerald-100/55">/</kbd>
+      <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-emerald-100/45 transition duration-200 peer-focus:scale-110 peer-focus:text-emerald-300" aria-hidden />
+      <kbd className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 transition-opacity duration-200 peer-focus:opacity-0 rounded-md border border-solid border-white/15 bg-white/[0.06] px-1.5 py-0.5 font-sans text-[10px] font-semibold text-emerald-100/55">/</kbd>
 
       {open && q.trim() ? (
         <div className="admin-fade-in-up absolute left-0 right-0 top-full z-[96] mt-2 overflow-hidden rounded-lg border border-solid border-white/10 bg-[#0b2420] p-1.5 shadow-[0_24px_60px_rgba(0,0,0,0.45)]">

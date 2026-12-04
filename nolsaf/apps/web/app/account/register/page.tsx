@@ -14,6 +14,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import LogoSpinner from "@/components/LogoSpinner";
 import AdminMfaLoginGate, { type AdminMfaStart } from "@/components/security/AdminMfaLoginGate";
 import AccountMfaLoginGate, { type AccountMfaStart } from "@/components/security/AccountMfaLoginGate";
+import DriverGetAppScreen from "@/components/driver/DriverGetAppScreen";
 import ResetSteps from "@/components/auth/ResetSteps";
 import { formatOtpCountdown, getOtpRetryAfterSeconds, getOtpSendErrorMessage } from "@/lib/otpRateLimit";
 import { CountryCodePicker, joinPhoneByCountry, stripTrunkZero, getPhoneLengthHint, getPhoneMaxLength, getPhonePlaceholder, isPhoneLengthValid, sanitizePhoneInput } from "@/components/auth/phoneCountry";
@@ -28,6 +29,50 @@ function useSecondCountdown() {
   }, [seconds]);
 
   return [seconds, setSeconds] as const;
+}
+
+/** Animated header mark for the auth card: sign in walks an arrow into a door,
+ *  register pops a plus beside a person, message pulses while a code is on its way.
+ *  Still for anyone who asked their device for reduced motion. */
+function AuthMarkIcon({ kind }: { kind: 'signin' | 'register' | 'message' }) {
+  return (
+    <span className="relative flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-xl bg-[#02665e]/[0.08] text-[#02665e]" aria-hidden>
+      <style>{`
+        @keyframes nolsafMarkArrow{0%{transform:translateX(-7px);opacity:0}22%{opacity:1}50%,78%{transform:translateX(0);opacity:1}100%{transform:translateX(0);opacity:0}}
+        @keyframes nolsafMarkPlus{0%,12%{transform:scale(0) rotate(-90deg);opacity:0}38%,80%{transform:scale(1) rotate(0);opacity:1}100%{transform:scale(1) rotate(0);opacity:0}}
+        @keyframes nolsafMarkHalo{0%,45%{transform:scale(1);opacity:0}55%{opacity:.45}100%{transform:scale(1.35);opacity:0}}
+        .nolsaf-mark-arrow{animation:nolsafMarkArrow 2.4s cubic-bezier(.22,1,.36,1) infinite}
+        .nolsaf-mark-plus{transform-box:fill-box;transform-origin:center;animation:nolsafMarkPlus 2.4s cubic-bezier(.34,1.56,.64,1) infinite}
+        .nolsaf-mark-halo{animation:nolsafMarkHalo 2.4s ease-out infinite}
+        @media (prefers-reduced-motion: reduce){.nolsaf-mark-arrow,.nolsaf-mark-plus,.nolsaf-mark-halo{animation:none}.nolsaf-mark-halo{opacity:0}}
+      `}</style>
+      <span className="nolsaf-mark-halo absolute inset-0 rounded-xl ring-2 ring-[#02665e]/40" />
+      {kind === 'message' ? (
+        <MessageSquareText className="h-[22px] w-[22px]" strokeWidth={2} />
+      ) : (
+        <svg viewBox="0 0 24 24" className="h-[22px] w-[22px]" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+          {kind === 'signin' ? (
+            <>
+              <path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4" />
+              <g className="nolsaf-mark-arrow">
+                <path d="m10 17 5-5-5-5" />
+                <path d="M15 12H3" />
+              </g>
+            </>
+          ) : (
+            <>
+              <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+              <circle cx="9" cy="7" r="4" />
+              <g className="nolsaf-mark-plus">
+                <path d="M19 8v6" />
+                <path d="M22 11h-6" />
+              </g>
+            </>
+          )}
+        </svg>
+      )}
+    </span>
+  );
 }
 
 export default function RegisterPage() {
@@ -95,7 +140,10 @@ export default function RegisterPage() {
   const [mfaResetNeeded, setMfaResetNeeded] = useState(false);
   const [blockedAccount, setBlockedAccount] = useState<null | { name: string; email?: string | null; caseRef?: string | null; reason: string; nextSteps: string; payoutMessage: string }>(null);
   const [blockedRefCopied, setBlockedRefCopied] = useState(false);
-  
+  // An approved driver signed in on the website: show the Driver app, no session was made.
+  const [driverAppOnly, setDriverAppOnly] = useState<null | { firstName: string | null }>(null);
+  const isDriverAppOnly = (status: number | undefined, data: any) => status === 403 && data?.code === 'DRIVER_APP_ONLY';
+
   // Returning visitors land on the sign-in method they used last (per browser only).
   useEffect(() => {
     if (roleParam === 'admin') return;
@@ -180,6 +228,10 @@ export default function RegisterPage() {
         credentials: 'include',
       });
       const verifyData = await verifyRes.json().catch(() => ({}));
+      if (isDriverAppOnly(verifyRes.status, verifyData)) {
+        setDriverAppOnly({ firstName: (verifyData as any)?.firstName ?? null });
+        return;
+      }
       if (!verifyRes.ok) {
         const serverError = (verifyData as any)?.error;
         const serverDetails = (verifyData as any)?.details;
@@ -194,7 +246,7 @@ export default function RegisterPage() {
       await redirectAfterAuth((verifyData as any)?.user?.role);
     } catch (e: any) {
       if (e?.name === 'NotAllowedError') {
-        setError('Passkey sign-in was cancelled or no passkey was found on this device. Sign in another way, then add a passkey from your security settings.');
+        setError('No passkey used. Sign in another way, then add one in your security settings.');
       } else {
         setError(e?.message || 'Passkey sign-in failed');
       }
@@ -625,35 +677,42 @@ export default function RegisterPage() {
     return (
       <div className="w-full flex flex-col bg-white relative box-border">
         {/* Header: the same calm white header as sign in, with a slim progress bar */}
-        <div className="px-6 pb-1 pt-7 sm:px-8 md:pt-8">
-          <div className="flex items-start justify-between gap-3">
-            <span className="mb-4 flex h-10 w-10 items-center justify-center rounded-lg bg-white ring-1 ring-slate-200">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src="/assets/NoLS2025-04.png" alt="NoLSAF" className="h-6 w-6 object-contain" />
-            </span>
-            <span className="text-[12px] font-medium tabular-nums text-slate-500">
-              {step === 'phone' ? 'Step 1 of 2' : step === 'otp' ? 'Step 2 of 2' : 'Done'}
-            </span>
+        <div className="px-6 pt-6 sm:px-8">
+          <div className="flex items-center gap-3">
+            <AuthMarkIcon kind="register" />
+            <div className="min-w-0 flex-1">
+              <h1 className="m-0 text-[20px] font-bold leading-tight tracking-tight text-slate-950">Create account</h1>
+              <p className="m-0 mt-0.5 text-[13px] leading-snug text-slate-500">Book stays, drive or list your property.</p>
+            </div>
           </div>
-          <h1 className="m-0 text-[24px] font-bold leading-tight tracking-tight text-slate-950">Create account</h1>
-          <p className="m-0 mt-1.5 text-[14px] leading-snug text-slate-500">Sign up to book stays, drive or list your property.</p>
-          <div className="mt-4 h-1 overflow-hidden rounded-sm bg-slate-100" aria-hidden>
-            <div className={`h-full rounded-sm bg-[#02665e] transition-all duration-500 ${step === 'phone' ? 'w-1/3' : step === 'otp' ? 'w-2/3' : 'w-full'}`} />
-          </div>
+          {/* Numbered stepper: you are on step 1, verifying comes next. */}
+          <ol className="m-0 mt-4 flex list-none items-center gap-2.5 p-0" aria-label="Sign-up progress">
+            <li className="flex flex-none items-center gap-2" aria-current="step">
+              <span className="grid h-6 w-6 place-items-center rounded-full bg-[#02665e] text-[11.5px] font-bold text-white shadow-[0_0_0_4px_rgba(2,102,94,0.12)]">1</span>
+              <span className="text-[12.5px] font-semibold text-slate-900">Your details</span>
+            </li>
+            <li className="h-0.5 min-w-[1.5rem] flex-1 overflow-hidden rounded-full bg-slate-200" aria-hidden>
+              <span className="block h-full w-1/2 rounded-full bg-[#02665e]" />
+            </li>
+            <li className="flex flex-none items-center gap-2">
+              <span className="box-border grid h-6 w-6 place-items-center rounded-full border-[1.5px] border-solid border-slate-300 bg-white text-[11.5px] font-bold text-slate-400">2</span>
+              <span className="text-[12.5px] font-semibold text-slate-400">Verify</span>
+            </li>
+          </ol>
         </div>
 
-        <div className="px-6 py-5 sm:px-8">
+        <div className="px-6 pb-5 pt-4 sm:px-8">
           {error && (
-            <div className="mb-4 flex items-start gap-2.5 rounded-lg border border-solid border-red-200 bg-red-50 p-3 text-sm text-red-700">
-              <AlertCircle className="w-4 h-4 mt-0.5 flex-shrink-0 text-red-500" />
-              <span className="flex-1">{error}</span>
+            <div role="alert" className="mb-3 flex items-start gap-2 rounded-md border border-solid border-rose-200 bg-rose-50 px-3 py-2 text-[12.5px] leading-snug text-rose-800">
+              <AlertCircle className="mt-px h-3.5 w-3.5 flex-shrink-0 text-rose-500" />
+              <span className="min-w-0 flex-1 break-words">{error}</span>
             </div>
           )}
 
           {success && (
-            <div className="mb-4 flex items-start gap-2.5 rounded-lg border border-solid border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-700">
-              <Check className="w-4 h-4 mt-0.5 flex-shrink-0 text-emerald-500" />
-              <span className="flex-1">{success}</span>
+            <div role="status" className="mb-3 flex items-start gap-2 rounded-md border border-solid border-emerald-200 bg-emerald-50 px-3 py-2 text-[12.5px] leading-snug text-emerald-800">
+              <Check className="mt-px h-3.5 w-3.5 flex-shrink-0 text-emerald-600" />
+              <span className="min-w-0 flex-1 break-words">{success}</span>
             </div>
           )}
 
@@ -678,11 +737,11 @@ export default function RegisterPage() {
                           setError(null);
                           setSuccess(null);
                         }}
-                        className={`flex h-9 items-center justify-center gap-2 rounded-md border-0 text-[13.5px] font-semibold [font-family:inherit] transition-colors ${
+                        className={`flex h-8 items-center justify-center gap-1.5 rounded-md border-0 text-[13px] font-semibold [font-family:inherit] transition-colors ${
                           on ? 'bg-white text-[#02665e] shadow-sm ring-1 ring-slate-200' : 'bg-transparent text-slate-600 hover:text-slate-900'
                         }`}
                       >
-                        <Icon className="h-4 w-4" aria-hidden />
+                        <Icon className="h-3.5 w-3.5" aria-hidden />
                         {label}
                       </button>
                     );
@@ -691,35 +750,46 @@ export default function RegisterPage() {
 
                 {registerMethod === 'phone' ? (
                 <div className="min-w-0">
-                  <label className="mb-1.5 block text-[13px] font-semibold text-slate-700">Phone number</label>
-                  <div className="flex items-center gap-2 w-full">
-                    <CountryCodePicker value={countryCode} onChange={setCountryCode} />
+                  <label htmlFor="register-phone" className="mb-1.5 block text-[12.5px] font-semibold text-slate-700">Phone number</label>
+                  <div className="flex h-11 w-full min-w-0 items-stretch rounded-lg border border-solid border-slate-300 bg-white transition hover:border-slate-400 focus-within:border-[#02665e] focus-within:shadow-[0_0_0_4px_rgba(2,102,94,0.12)]">
+                    <CountryCodePicker value={countryCode} onChange={setCountryCode} embedded />
+                    <span className="my-2.5 w-px flex-shrink-0 bg-slate-200" aria-hidden />
                     <input
+                      id="register-phone"
                       type="tel"
+                      inputMode="tel"
+                      autoComplete="tel-national"
                       value={phone}
                       onChange={(e) => setPhone(sanitizePhoneInput(e.target.value, countryCode))}
                       placeholder={getPhonePlaceholder(countryCode)}
                       maxLength={getPhoneMaxLength(countryCode)}
-                      className="box-border h-11 min-w-0 flex-1 rounded-lg border border-solid border-slate-300 bg-white px-4 text-[15px] text-slate-900 outline-none transition placeholder:text-slate-400 hover:border-slate-400 focus:border-[#02665e] focus:shadow-[0_0_0_4px_rgba(2,102,94,0.12)]"
+                      className="box-border h-full min-w-0 flex-1 rounded-r-lg border-0 bg-transparent px-3.5 text-[14px] font-medium tracking-wide text-slate-900 outline-none placeholder:font-normal placeholder:text-slate-400"
                     />
                   </div>
-                  <p className="m-0 mt-1.5 text-[12px] text-slate-500">We&apos;ll text you a verification code.</p>
+                  <p className="m-0 mt-1.5 flex items-center gap-1.5 text-[12px] text-slate-500">
+                    <MessageSquareText className="h-3.5 w-3.5 flex-shrink-0 text-[#02665e]" aria-hidden />
+                    We&apos;ll text you a 6-digit code.
+                  </p>
                   {phone.length > 0 && !isPhoneLengthValid(phone, countryCode) ? (
                     <p className="m-0 mt-1 text-[12px] font-medium text-amber-700">{getPhoneLengthHint(countryCode)}</p>
                   ) : null}
                 </div>
                 ) : (
                   <div className="min-w-0">
-                    <label className="mb-1.5 block text-[13px] font-semibold text-slate-700">Email address</label>
+                    <label htmlFor="register-email" className="mb-1.5 block text-[12.5px] font-semibold text-slate-700">Email address</label>
                     <input
+                      id="register-email"
                       type="email"
                       value={registerEmail}
                       onChange={(e) => setRegisterEmail(e.target.value)}
                       placeholder="you@example.com"
                       autoComplete="email"
-                      className="box-border h-11 w-full max-w-full rounded-lg border border-solid border-slate-300 bg-white px-4 text-[15px] text-slate-900 outline-none transition placeholder:text-slate-400 hover:border-slate-400 focus:border-[#02665e] focus:shadow-[0_0_0_4px_rgba(2,102,94,0.12)]"
+                      className="box-border h-11 w-full max-w-full rounded-lg border border-solid border-slate-300 bg-white px-3.5 text-[14px] text-slate-900 outline-none transition placeholder:text-slate-400 hover:border-slate-400 focus:border-[#02665e] focus:shadow-[0_0_0_4px_rgba(2,102,94,0.12)]"
                     />
-                    <p className="m-0 mt-1.5 text-[12px] text-slate-500">We&apos;ll email you a verification code.</p>
+                    <p className="m-0 mt-1.5 flex items-center gap-1.5 text-[12px] text-slate-500">
+                      <Mail className="h-3.5 w-3.5 flex-shrink-0 text-[#02665e]" aria-hidden />
+                      We&apos;ll email you a 6-digit code.
+                    </p>
                     {registerEmail.length > 0 && !isValidEmail(registerEmail) ? (
                       <p className="m-0 mt-1 text-[12px] font-medium text-amber-700">Enter a valid email address</p>
                     ) : null}
@@ -728,10 +798,10 @@ export default function RegisterPage() {
 
                 {/* Who is signing up: one radio card per role */}
                 <div>
-                  <p id="register-role-label" className="m-0 mb-1.5 text-[13px] font-semibold text-slate-700">I am a</p>
+                  <p id="register-role-label" className="m-0 mb-1.5 text-[12.5px] font-semibold text-slate-700">I am a</p>
                   <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-labelledby="register-role-label">
                     {([
-                      { key: 'traveller', label: 'Traveller', sub: 'Book stays and tours', Icon: User },
+                      { key: 'traveller', label: 'Traveller', sub: 'Stays and tours', Icon: User },
                       { key: 'driver', label: 'Driver', sub: 'Drive and earn', Icon: Truck },
                       { key: 'owner', label: 'Owner', sub: 'List a property', Icon: Building2 },
                     ] as const).map(({ key, label, sub, Icon }) => {
@@ -743,22 +813,22 @@ export default function RegisterPage() {
                           role="radio"
                           aria-checked={on}
                           onClick={() => setRole(key)}
-                          className={`relative flex flex-col items-start gap-2 rounded-lg border border-solid p-3 text-left [font-family:inherit] transition-colors focus:outline-none focus-visible:ring-4 focus-visible:ring-[#02665e]/15 ${
-                            on ? 'border-[#02665e] bg-[#02665e]/[0.05] ring-1 ring-[#02665e]' : 'border-slate-300 bg-white hover:border-slate-400'
+                          className={`relative flex min-w-0 flex-col items-start gap-1.5 rounded-lg border border-solid px-2.5 py-2.5 text-left [font-family:inherit] transition-all duration-200 focus:outline-none focus-visible:ring-4 focus-visible:ring-[#02665e]/15 ${
+                            on ? 'border-[#02665e] bg-[#02665e]/[0.05] shadow-[0_6px_16px_-10px_rgba(2,102,94,0.55)]' : 'border-slate-200 bg-white hover:-translate-y-px hover:border-slate-300 hover:shadow-sm'
                           }`}
                         >
                           <span
                             aria-hidden
-                            className={`absolute right-2.5 top-2.5 inline-flex h-4 w-4 items-center justify-center rounded-full border border-solid ${on ? 'border-[#02665e] bg-[#02665e]' : 'border-slate-300 bg-white'}`}
+                            className={`absolute right-2 top-2 inline-flex h-4 w-4 items-center justify-center rounded-full transition-colors ${on ? 'bg-[#02665e] text-white' : 'border border-solid border-slate-300 bg-white'}`}
                           >
-                            {on ? <span className="h-1.5 w-1.5 rounded-full bg-white" /> : null}
+                            {on ? <Check className="h-2.5 w-2.5" strokeWidth={3.5} /> : null}
                           </span>
-                          <span className={`inline-flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-md ${on ? 'bg-[#02665e] text-white' : 'bg-[#02665e]/[0.08] text-[#02665e]'}`}>
-                            <Icon className="h-4 w-4" />
+                          <span className={`inline-flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-md transition-colors ${on ? 'bg-[#02665e] text-white' : 'bg-[#02665e]/[0.08] text-[#02665e]'}`}>
+                            <Icon className="h-3.5 w-3.5" />
                           </span>
-                          <span className="min-w-0">
-                            <span className={`block text-[13.5px] font-semibold ${on ? 'text-[#02665e]' : 'text-slate-900'}`}>{label}</span>
-                            <span className="mt-0.5 block text-[11.5px] leading-tight text-slate-500">{sub}</span>
+                          <span className="min-w-0 max-w-full">
+                            <span className={`block truncate text-[13px] font-semibold ${on ? 'text-[#02665e]' : 'text-slate-900'}`}>{label}</span>
+                            <span className="mt-0.5 block truncate text-[11px] leading-tight text-slate-500">{sub}</span>
                           </span>
                         </button>
                       );
@@ -775,7 +845,7 @@ export default function RegisterPage() {
                       ? !isPhoneLengthValid(phone, countryCode)
                       : !isValidEmail(registerEmail))
                   }
-                  className="mt-1 flex h-11 w-full items-center justify-center gap-2 rounded-lg border-0 bg-[#02665e] px-4 text-[15px] font-semibold text-white [font-family:inherit] transition-colors hover:bg-[#014e47] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#02665e]/25 disabled:cursor-not-allowed disabled:bg-[#02665e]/35"
+                  className="flex h-11 w-full items-center justify-center gap-2 rounded-lg border-0 bg-[#02665e] px-4 text-[14.5px] font-semibold text-white [font-family:inherit] transition-colors hover:bg-[#014e47] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#02665e]/25 disabled:cursor-not-allowed disabled:bg-[#02665e]/35"
                 >
                   {loading ? (
                     <>
@@ -785,7 +855,10 @@ export default function RegisterPage() {
                   ) : countdown > 0 ? (
                     `Try again in ${formatOtpCountdown(countdown)}`
                   ) : (
-                    registerMethod === 'phone' ? 'Send code by phone' : 'Send code by email'
+                    <>
+                      {registerMethod === 'phone' ? 'Send code by phone' : 'Send code by email'}
+                      <ArrowRight className="h-4 w-4" aria-hidden />
+                    </>
                   )}
                 </button>
               </>
@@ -918,11 +991,25 @@ export default function RegisterPage() {
 
   // Login Page
   const renderLoginPage = () => {
+    if (driverAppOnly) {
+      return (
+        <div className="px-4 py-6 sm:px-6">
+          <DriverGetAppScreen
+            firstName={driverAppOnly.firstName}
+            secondary={{
+              label: 'Use another account',
+              onClick: () => { setDriverAppOnly(null); setLoginPassword(''); setLoginOtp(''); setLoginSent(false); setError(null); },
+            }}
+          />
+        </div>
+      );
+    }
     if (accountMfa) {
       return <AccountMfaLoginGate initial={accountMfa} onVerified={async (data) => {
         saveAuthToken(data.token);
         await redirectAfterAuth(data.user.role);
-      }} onCancel={() => { setAccountMfa(null); setLoginPassword(''); setLoginOtp(''); setError(null); }} />;
+      }} onCancel={() => { setAccountMfa(null); setLoginPassword(''); setLoginOtp(''); setError(null); }}
+        onDriverAppOnly={(firstName) => { setAccountMfa(null); setLoginPassword(''); setLoginOtp(''); setDriverAppOnly({ firstName }); }} />;
     }
     if (adminMfa) {
       return (
@@ -980,15 +1067,13 @@ export default function RegisterPage() {
             </ol>
           </div>
         ) : (
-        <div className="px-6 pb-1 pt-7 sm:px-8 md:pt-8">
-          <span className="mb-4 flex h-10 w-10 items-center justify-center rounded-lg bg-white ring-1 ring-slate-200">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src="/assets/NoLS2025-04.png" alt="NoLSAF" className="h-6 w-6 object-contain" />
-          </span>
-          <h1 className="m-0 text-[24px] font-bold leading-tight tracking-tight text-slate-950">
+        <div className="flex items-center gap-3 px-6 pb-0 pt-6 sm:px-8">
+          <AuthMarkIcon kind={loginSent ? 'message' : 'signin'} />
+          <div className="min-w-0">
+          <h1 className="m-0 text-[20px] font-bold leading-tight tracking-tight text-slate-950">
             {loginSent ? 'Check your phone' : 'Sign in'}
           </h1>
-          <p className="m-0 mt-1.5 text-[14px] leading-snug text-slate-500">
+          <p className="m-0 mt-0.5 text-[13px] leading-snug text-slate-500">
             {loginSent
               ? 'Enter the 6-digit code we just sent. It fills in automatically on most phones.'
               : roleParam === 'owner'
@@ -997,10 +1082,11 @@ export default function RegisterPage() {
                   ? 'Welcome back. Sign in to see your trips.'
                   : 'Welcome back. Good to see you again.'}
           </p>
+          </div>
         </div>
         )}
 
-        <div className="min-w-0 px-6 pb-6 pt-5 sm:px-8">
+        <div className="min-w-0 px-6 pb-5 pt-4 sm:px-8">
           {renderBlockedAccountCard()}
 
           {/* Locked out: every field is disabled anyway, so the countdown takes
@@ -1089,8 +1175,8 @@ export default function RegisterPage() {
               </div>
             </div>
           ) : error ? (
-            <div id="login-error" role="alert" className="mb-4 flex items-start gap-2.5 rounded-lg border border-solid border-rose-200 bg-rose-50 px-3.5 py-3 text-[13px] leading-snug text-rose-800">
-              <AlertCircle className="mt-px h-4 w-4 flex-shrink-0 text-rose-500" />
+            <div id="login-error" role="alert" className="mb-3 flex items-start gap-2 rounded-md border border-solid border-rose-200 bg-rose-50 px-3 py-2 text-[12.5px] leading-snug text-rose-800">
+              <AlertCircle className="mt-px h-3.5 w-3.5 flex-shrink-0 text-rose-500" />
               <span className="min-w-0 flex-1 break-words">{error}</span>
             </div>
           ) : null}
@@ -1116,7 +1202,7 @@ export default function RegisterPage() {
                   >
                     <div className="min-w-0 space-y-1.5">
                       <label htmlFor="login-phone" className="block text-[12.5px] font-semibold text-slate-700">Phone number</label>
-                      <div className="flex h-12 min-w-0 items-stretch rounded-lg border border-solid border-slate-300 bg-white transition hover:border-slate-400 focus-within:border-[#02665e] focus-within:shadow-[0_0_0_4px_rgba(2,102,94,0.12)]">
+                      <div className="flex h-11 min-w-0 items-stretch rounded-lg border border-solid border-slate-300 bg-white transition hover:border-slate-400 focus-within:border-[#02665e] focus-within:shadow-[0_0_0_4px_rgba(2,102,94,0.12)]">
                         <CountryCodePicker value={loginCountryCode} onChange={setLoginCountryCode} embedded />
                         <span className="my-2.5 w-px flex-shrink-0 bg-slate-200" aria-hidden />
                         <input
@@ -1148,7 +1234,7 @@ export default function RegisterPage() {
                       type="submit"
                       aria-busy={loginLoading || undefined}
                       disabled={loginLoading || loginOtpCountdown > 0 || !isPhoneLengthValid(loginPhone, loginCountryCode)}
-                      className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-lg border-0 bg-[#02665e] px-4 text-[15px] font-semibold text-white transition hover:bg-[#014e47] disabled:cursor-not-allowed disabled:opacity-40 disabled:shadow-none"
+                      className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-lg border-0 bg-[#02665e] px-4 text-[14.5px] font-semibold text-white transition hover:bg-[#014e47] disabled:cursor-not-allowed disabled:opacity-40 disabled:shadow-none"
                     >
                       {loginLoading ? (
                         <><span className="h-4 w-4 animate-spin rounded-full border-2 border-solid border-white/40 border-t-white" />Sending code</>
@@ -1163,7 +1249,7 @@ export default function RegisterPage() {
                   <>
                     {/* A real form, so Enter signs in and password managers recognise it. */}
                     <form className="min-w-0 space-y-4" onSubmit={(e) => e.preventDefault()} noValidate>
-                    <div className="space-y-3.5 min-w-0">
+                    <div className="space-y-3 min-w-0">
                       <div className="space-y-1.5 min-w-0">
                         <label htmlFor="login-email" className="block text-[12.5px] font-semibold text-slate-700">Email address</label>
                         <div className="relative">
@@ -1183,7 +1269,7 @@ export default function RegisterPage() {
                             onChange={(e) => setLoginIdentifier(e.target.value)}
                             placeholder="you@example.com"
                             disabled={isLockedOut}
-                            className="box-border h-12 w-full max-w-full rounded-lg border border-solid border-slate-300 bg-white pl-4 text-[15px] text-slate-900 outline-none transition placeholder:text-slate-400 hover:border-slate-400 focus:border-[#02665e] focus:shadow-[0_0_0_4px_rgba(2,102,94,0.12)] disabled:cursor-not-allowed disabled:bg-slate-50 [&:-webkit-autofill]:shadow-[inset_0_0_0_1000px_#ffffff] [&:-webkit-autofill]:[-webkit-text-fill-color:#0f172a] pr-4"
+                            className="box-border h-11 w-full max-w-full rounded-lg border border-solid border-slate-300 bg-white pl-3.5 text-[14px] text-slate-900 outline-none transition placeholder:text-slate-400 hover:border-slate-400 focus:border-[#02665e] focus:shadow-[0_0_0_4px_rgba(2,102,94,0.12)] disabled:cursor-not-allowed disabled:bg-slate-50 [&:-webkit-autofill]:shadow-[inset_0_0_0_1000px_#ffffff] [&:-webkit-autofill]:[-webkit-text-fill-color:#0f172a] pr-4"
                           />
                         </div>
                       </div>
@@ -1217,7 +1303,7 @@ export default function RegisterPage() {
                             aria-invalid={error && !loginPassword ? true : undefined}
                             aria-describedby={[capsLockOn ? 'login-capslock' : '', error ? 'login-error' : ''].filter(Boolean).join(' ') || undefined}
                             disabled={isLockedOut}
-                            className="box-border h-12 w-full max-w-full rounded-lg border border-solid border-slate-300 bg-white pl-4 text-[15px] text-slate-900 outline-none transition placeholder:text-slate-400 hover:border-slate-400 focus:border-[#02665e] focus:shadow-[0_0_0_4px_rgba(2,102,94,0.12)] disabled:cursor-not-allowed disabled:bg-slate-50 [&:-webkit-autofill]:shadow-[inset_0_0_0_1000px_#ffffff] [&:-webkit-autofill]:[-webkit-text-fill-color:#0f172a] pr-12"
+                            className="box-border h-11 w-full max-w-full rounded-lg border border-solid border-slate-300 bg-white pl-3.5 text-[14px] text-slate-900 outline-none transition placeholder:text-slate-400 hover:border-slate-400 focus:border-[#02665e] focus:shadow-[0_0_0_4px_rgba(2,102,94,0.12)] disabled:cursor-not-allowed disabled:bg-slate-50 [&:-webkit-autofill]:shadow-[inset_0_0_0_1000px_#ffffff] [&:-webkit-autofill]:[-webkit-text-fill-color:#0f172a] pr-12"
                           />
                           <button
                             type="button"
@@ -1291,6 +1377,13 @@ export default function RegisterPage() {
                               return;
                             }
 
+                            if (isDriverAppOnly(r.status, data)) {
+                              setLoginPassword('');
+                              setDriverAppOnly({ firstName: (data as any)?.firstName ?? null });
+                              setError(null);
+                              return;
+                            }
+
                             // Enabled authenticator with nothing behind it: explain, do not just shout.
                             if (code === 'MFA_UNAVAILABLE' && r.status === 403) {
                               setMfaResetNeeded(true);
@@ -1348,7 +1441,7 @@ export default function RegisterPage() {
                       }}
                       disabled={loginLoading || isLockedOut}
                       aria-busy={loginLoading || undefined}
-                      className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-lg border-0 bg-[#02665e] px-4 text-[15px] font-semibold text-white transition-colors hover:bg-[#014e47] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#02665e]/25 disabled:cursor-not-allowed disabled:opacity-40 disabled:shadow-none"
+                      className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-lg border-0 bg-[#02665e] px-4 text-[14.5px] font-semibold text-white transition-colors hover:bg-[#014e47] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#02665e]/25 disabled:cursor-not-allowed disabled:opacity-40 disabled:shadow-none"
                     >
                       {isLockedOut ? (
                         <><Lock className="h-4 w-4" aria-hidden />Locked ({formatRemaining(lockoutRemainingSeconds)})</>
@@ -1363,7 +1456,7 @@ export default function RegisterPage() {
                 )}
                 </div>
 
-                <div className="flex items-center gap-3 pt-1" aria-hidden>
+                <div className="flex items-center gap-3" aria-hidden>
                   <span className="h-px flex-1 bg-slate-200" />
                   <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-500">or</span>
                   <span className="h-px flex-1 bg-slate-200" />
@@ -1374,7 +1467,7 @@ export default function RegisterPage() {
                     type="button"
                     onClick={handlePasskeySignIn}
                     disabled={passkeyLoading || isLockedOut}
-                    className="inline-flex h-11 min-w-0 items-center justify-center gap-2 rounded-lg border border-solid border-slate-300 bg-white px-3 text-[14px] font-semibold text-slate-800 outline-none transition-colors hover:border-slate-400 hover:bg-slate-50 focus-visible:border-[#02665e] focus-visible:shadow-[0_0_0_4px_rgba(2,102,94,0.12)] disabled:cursor-not-allowed disabled:opacity-40"
+                    className="inline-flex h-10 min-w-0 items-center justify-center gap-2 rounded-lg border border-solid border-slate-300 bg-white px-3 text-[13.5px] font-semibold text-slate-800 outline-none transition-colors hover:border-slate-400 hover:bg-slate-50 focus-visible:border-[#02665e] focus-visible:shadow-[0_0_0_4px_rgba(2,102,94,0.12)] disabled:cursor-not-allowed disabled:opacity-40"
                     aria-label="Sign in with a passkey using face, fingerprint or screen lock"
                     aria-busy={passkeyLoading || undefined}
                   >
@@ -1390,7 +1483,7 @@ export default function RegisterPage() {
                       type="button"
                       onClick={() => selectLoginMethod(loginMethod === 'phone' ? 'credentials' : 'phone')}
                       disabled={isLockedOut}
-                      className="order-first inline-flex h-11 min-w-0 items-center justify-center gap-2 rounded-lg border border-solid border-slate-300 bg-white px-3 text-[14px] font-semibold text-slate-800 outline-none transition-colors hover:border-slate-400 hover:bg-slate-50 focus-visible:border-[#02665e] focus-visible:shadow-[0_0_0_4px_rgba(2,102,94,0.12)] disabled:cursor-not-allowed disabled:opacity-40"
+                      className="order-first inline-flex h-10 min-w-0 items-center justify-center gap-2 rounded-lg border border-solid border-slate-300 bg-white px-3 text-[13.5px] font-semibold text-slate-800 outline-none transition-colors hover:border-slate-400 hover:bg-slate-50 focus-visible:border-[#02665e] focus-visible:shadow-[0_0_0_4px_rgba(2,102,94,0.12)] disabled:cursor-not-allowed disabled:opacity-40"
                       aria-label={loginMethod === 'phone' ? 'Sign in with email instead' : 'Sign in with phone instead'}
                     >
                       {loginMethod === 'phone' ? (
@@ -1438,6 +1531,10 @@ export default function RegisterPage() {
                           const data = err?.response?.data;
                           if (err?.response?.status === 403 && data?.code === 'ACCOUNT_SUSPENDED' && data?.blockedAccount) {
                             setBlockedAccount(data.blockedAccount);
+                            setError(null);
+                          } else if (isDriverAppOnly(err?.response?.status, data)) {
+                            setLoginOtp('');
+                            setDriverAppOnly({ firstName: data?.firstName ?? null });
                             setError(null);
                           } else {
                             setError(data?.code === 'OWNER_PASSKEY_SIGNIN_REQUIRED' ? data.message : (data?.error || 'That code did not work. Check it and try again.'));
@@ -1551,7 +1648,7 @@ export default function RegisterPage() {
 
     if (authMode === 'login') {
       return (
-        <div className="shrink-0 border-0 border-t border-solid border-slate-100 bg-slate-50/60 px-6 py-4 sm:px-8">
+        <div className="shrink-0 border-0 border-t border-solid border-slate-100 bg-slate-50/60 px-6 py-3 sm:px-8">
           <div className="flex flex-wrap items-center justify-center gap-2 text-[13px] text-slate-600">
             <span>New to NoLSAF?</span>
             <button

@@ -42,6 +42,7 @@ import { getRedis } from "../lib/redis.js";
 import { invalidateAuthSessionCacheForUser } from "../lib/authSessionCache.js";
 import { accountMfaBinding, requiresAccountTotp } from "../lib/accountMfaPolicy.js";
 import { setAuthCookie, signUserJwt } from "../lib/sessionManager.js";
+import { getDriverWebAppGate } from "../lib/loginAppRolePolicy.js";
 import { getWebAuthnRp } from "../lib/webauthnRp.js";
 import {
   generateRegistrationOptions,
@@ -848,6 +849,9 @@ const getMe: RequestHandler = async (req, res) => {
       (user as any).payoutPreferred = null;
     }
 
+    // An approved driver still holding a website session is shown the Driver app screen.
+    (user as any).driverAppOnly = Boolean(getDriverWebAppGate(user as any, undefined, req.headers["x-nolsaf-client"]));
+
     // `user` is already a safe select (no passwordHash/totpSecretEnc/etc)
     sendSuccess(res, user);
   } catch (error: any) {
@@ -940,6 +944,33 @@ const upsertMyDocument: RequestHandler = async (req, res) => {
     ? candidates.find((candidate: any) => String(candidate?.metadata?.bookingId || "").trim() === bookingId) || null
     : candidates[0] || null;
 
+  // While a driver change request is open, documents the team did not flag stay as reviewed.
+  const docReviewKey: Record<string, string> = {
+    DRIVER_LICENSE: "drivingLicense",
+    NATIONAL_ID: "nationalId",
+    VEHICLE_REGISTRATION: "latra",
+    INSURANCE: "insurance",
+  };
+  if (role === "DRIVER" && docReviewKey[type] && existing?.url) {
+    try {
+      const reviewed: any = await prisma.user.findUnique({
+        where: { id: userId },
+        select: { kycNote: true, kycFieldApprovals: true } as any,
+      });
+      const approvals = (reviewed?.kycFieldApprovals && typeof reviewed.kycFieldApprovals === "object"
+        ? reviewed.kycFieldApprovals
+        : {}) as Record<string, string>;
+      const fixRound = Boolean(String(reviewed?.kycNote ?? "").trim()) &&
+        Object.values(approvals).some((v) => v === "flagged");
+      const key = docReviewKey[type];
+      if (fixRound && approvals[key] !== "flagged") {
+        return sendError(res, 409, "This document passed review and cannot be replaced right now. Update only the items marked Update required.");
+      }
+    } catch {
+      // Review state unavailable: fall through and save as before.
+    }
+  }
+
   const doc = existing
     ? await prisma.userDocument.update({
         where: { id: existing.id },
@@ -959,6 +990,33 @@ const upsertMyDocument: RequestHandler = async (req, res) => {
   }
 
   await notifyOwnerAccountChange((req as AuthedRequest).user?.role, userId, "documentUpdated");
+
+  // An approved driver replacing a document (a renewed licence, say) waits on a check:
+  // tell the admins. Drivers still in review are covered by their application alert.
+  if (role === "DRIVER" && docReviewKey[type]) {
+    try {
+      const driver: any = await prisma.user.findUnique({
+        where: { id: userId },
+        select: { name: true, kycStatus: true } as any,
+      });
+      if (String(driver?.kycStatus ?? "").toUpperCase() === "APPROVED_KYC") {
+        const labels: Record<string, string> = {
+          DRIVER_LICENSE: "driving licence",
+          NATIONAL_ID: "National ID",
+          VEHICLE_REGISTRATION: "LATRA certificate",
+          INSURANCE: "insurance certificate",
+        };
+        void notifyAdmins("driver_document_updated", {
+          driverName: driver?.name || null,
+          documentLabel: labels[type] ?? type.toLowerCase(),
+          expiresOn: typeof (metadata as any)?.expiresOn === "string" ? (metadata as any).expiresOn : null,
+          href: "/admin/drivers/vetting",
+        }).catch(() => undefined);
+      }
+    } catch {
+      // the upload is saved; the alert is best effort
+    }
+  }
   return sendSuccess(res, { doc });
 };
 router.put("/documents", upsertMyDocument as unknown as RequestHandler);

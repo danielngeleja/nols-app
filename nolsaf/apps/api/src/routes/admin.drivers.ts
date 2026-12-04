@@ -350,6 +350,7 @@ router.get("/", async (req, res) => {
             isAvailable: true,
             isVipDriver: true,
             kycStatus: true,
+            kycFieldApprovals: true,
             rating: true,
             vehicleType: true,
             plateNumber: true,
@@ -383,6 +384,7 @@ router.get("/", async (req, res) => {
               isAvailable: true,
               isVipDriver: true,
               kycStatus: true,
+              kycFieldApprovals: true,
               rating: true,
               vehicleType: true,
               plateNumber: true,
@@ -489,6 +491,10 @@ router.get("/", async (req, res) => {
       revocationCaseRef: item.suspendedAt ? buildDriverCaseRef(item.id, item.suspendedAt) : null,
       district: item.district ?? null,
       needsKycFix: (item.kycStatus === "PENDING_KYC") ? hasFlaggedKycFields(item.kycFieldApprovals) : false,
+      // Reviewed before, flags cleared by a resubmit: back in the queue with changes.
+      kycResubmitted: item.kycStatus === "PENDING_KYC" &&
+        !hasFlaggedKycFields(item.kycFieldApprovals) &&
+        Boolean(item.kycFieldApprovals && typeof item.kycFieldApprovals === "object" && Object.keys(item.kycFieldApprovals).length > 0),
       rating: numOrNull(item.rating),
       vehicleType: item.vehicleType ?? null,
       plateNumber: item.plateNumber ?? null,
@@ -598,13 +604,50 @@ router.get("/trips/:id(\\d+)/eligible-drivers", limitAdminTripsRead, async (req,
       take: term ? 400 : 600,
     });
 
-    const eligible = (candidates ?? []).filter((d: any) => driverEligibilityForBooking(d, booking).eligible);
+    const isOnline = (d: any) => d.available !== false && d.isAvailable !== false;
+    const eligible = (candidates ?? [])
+      .filter((d: any) => driverEligibilityForBooking(d, booking).eligible)
+      // Online drivers first, VIP next; the rest keep newest-first.
+      .sort((a: any, b: any) => Number(isOnline(b)) - Number(isOnline(a)) || Number(Boolean(b.isVipDriver)) - Number(Boolean(a.isVipDriver)));
     const total = eligible.length;
-    const items = eligible.slice((p - 1) * ps, (p - 1) * ps + ps).map((d: any) => ({
+    const pageRows = eligible.slice((p - 1) * ps, (p - 1) * ps + ps);
+    const ids = pageRows.map((d: any) => Number(d.id));
+
+    // Small track record per candidate so the admin can choose, not guess.
+    const done = new Map<number, { trips: number; rating: number | null }>();
+    const busy = new Map<number, number>();
+    if (ids.length) {
+      try {
+        const rows = await (prisma as any).transportBooking.groupBy({
+          by: ["driverId"],
+          where: { driverId: { in: ids }, status: "COMPLETED" },
+          _count: { _all: true },
+          _avg: { userRating: true },
+        });
+        for (const r of rows ?? []) done.set(Number(r.driverId), { trips: Number(r._count?._all ?? 0), rating: r._avg?.userRating != null ? Number(r._avg.userRating) : null });
+      } catch { /* history is a nice-to-have */ }
+      try {
+        const rows = await (prisma as any).transportBooking.groupBy({
+          by: ["driverId"],
+          where: { driverId: { in: ids }, status: { in: ["CONFIRMED", "ASSIGNED", "ACCEPTED", "IN_PROGRESS", "PICKED_UP", "IN_TRANSIT"] } },
+          _count: { _all: true },
+        });
+        for (const r of rows ?? []) busy.set(Number(r.driverId), Number(r._count?._all ?? 0));
+      } catch { /* same */ }
+    }
+
+    const items = pageRows.map((d: any) => ({
       id: d.id,
       name: String(d.fullName || d.name || `Driver #${d.id}`),
       email: String(d.email || ""),
       phone: d.phone ?? null,
+      area: d.operationArea || d.region || null,
+      vehicleType: d.vehicleType ?? null,
+      vip: Boolean(d.isVipDriver),
+      online: isOnline(d),
+      completedTrips: done.get(Number(d.id))?.trips ?? 0,
+      rating: done.get(Number(d.id))?.rating ?? null,
+      activeTrips: busy.get(Number(d.id)) ?? 0,
     }));
 
     return res.json({ total, page: p, pageSize: ps, items });
@@ -1419,6 +1462,7 @@ router.get("/trips/:id(\\d+)", async (req, res) => {
               ],
             },
           },
+          include: { actor: { select: { name: true } } },
           orderBy: { createdAt: "desc" },
           take: 50,
         });
@@ -1429,13 +1473,15 @@ router.get("/trips/:id(\\d+)", async (req, res) => {
 
     const assignmentAudits = (audits || []).map((a: any) => {
       const afterJson = a?.afterJson;
-      const reason = typeof afterJson === "object" && afterJson ? (afterJson.reason ?? null) : null;
+      const aj = typeof afterJson === "object" && afterJson ? afterJson : null;
       return {
         id: Number(a.id),
         action: a.action,
         actorId: a.actorId != null ? Number(a.actorId) : null,
+        actorName: a.actor?.name ?? null,
+        kind: aj?.kind ?? null,
         createdAt: a.createdAt ? new Date(a.createdAt).toISOString() : null,
-        reason,
+        reason: aj?.reason ?? null,
       };
     });
 
@@ -4290,33 +4336,51 @@ router.get("/:id(\\d+)", async (req, res) => {
     if (!Number.isFinite(id)) {
       return res.status(400).json({ error: "Invalid driver id" });
     }
-    const driver = await prisma.user.findFirst({
-      where: { id, role: "DRIVER" },
-      select: {
-        id: true, name: true, email: true, phone: true,
-        suspendedAt: true, isDisabled: true, createdAt: true,
-        // vetting fields
-        kycStatus: true,
-        kycNote: true,
-        kycFieldApprovals: true,
-        licenseNumber: true,
-        plateNumber: true,
-        vehicleType: true,
-        operationArea: true,
-        isVipDriver: true,
-        gender: true,
-        nationality: true,
-        dateOfBirth: true,
-        nin: true,
-        region: true,
-        district: true,
-        paymentPhone: true,
-        paymentVerified: true,
-        payout: true, // contains drivingLicenseUrl, nationalIdUrl etc stored by profile page
-        _count: true,
-      } as any,
-    });
+    // Vetting needs every field. If the database is missing a column the client
+    // knows about (P2022), drop just that column and retry, instead of failing the
+    // whole record: a null driver made the vetting page show real data as "Missing".
+    const select: Record<string, boolean> = {
+      id: true, name: true, email: true, phone: true,
+      suspendedAt: true, isDisabled: true, createdAt: true,
+      // vetting fields
+      kycStatus: true,
+      kycNote: true,
+      kycFieldApprovals: true,
+      licenseNumber: true,
+      plateNumber: true,
+      vehicleType: true,
+      operationArea: true,
+      isVipDriver: true,
+      gender: true,
+      nationality: true,
+      dateOfBirth: true,
+      nin: true,
+      region: true,
+      district: true,
+      paymentPhone: true,
+      paymentVerified: true,
+      available: true,
+      isAvailable: true,
+      payout: true, // contains drivingLicenseUrl, nationalIdUrl etc stored by profile page
+    };
+    const unavailableFields: string[] = [];
+    let driver: any = null;
+    for (let attempt = 0; attempt < 8; attempt++) {
+      try {
+        driver = await prisma.user.findFirst({ where: { id, role: "DRIVER" }, select: select as any });
+        break;
+      } catch (err: any) {
+        if (!(err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2022")) throw err;
+        const column = String((err.meta as any)?.column ?? "").split(".").pop()?.replace(/[`"]/g, "") ?? "";
+        const key = Object.keys(select).find((k) => k.toLowerCase() === column.toLowerCase());
+        if (!key || key === "id") throw err;
+        console.warn(`[GET /admin/drivers/:id] column missing in database, skipping: ${key}`);
+        delete select[key];
+        unavailableFields.push(key);
+      }
+    }
     if (!driver) return res.status(404).json({ error: "Driver not found" });
+    if (unavailableFields.length) driver.unavailableFields = unavailableFields;
 
     // Fetch kycFieldApprovals separately — column may not exist on an older DB schema
     try {
@@ -4377,22 +4441,59 @@ router.get("/:id(\\d+)", async (req, res) => {
       if ((prisma as any).transportBooking) {
         const transportBookings = await (prisma as any).transportBooking.findMany({
           where: { driverId: id },
-          select: { id: true, status: true, createdAt: true, amount: true },
-          orderBy: { id: "desc" },
-          take: 10,
+          select: {
+            id: true, status: true, createdAt: true, scheduledDate: true, amount: true, currency: true,
+            tripCode: true, vehicleType: true, paymentStatus: true, userRating: true, rating: true,
+            fromRegion: true, fromDistrict: true, fromAddress: true, pickupLocation: true,
+            toRegion: true, toDistrict: true, toAddress: true,
+          },
+          orderBy: { scheduledDate: "desc" },
+          take: 12,
         });
         recent.push(...transportBookings.map((tb: any) => ({
           id: tb.id,
           status: tb.status,
           createdAt: tb.createdAt,
+          scheduledDate: tb.scheduledDate ?? null,
           totalAmount: Number(tb.amount ?? 0),
+          currency: tb.currency || "TZS",
+          tripCode: tb.tripCode ?? null,
+          vehicleType: tb.vehicleType ?? null,
+          paymentStatus: tb.paymentStatus ?? null,
+          rating: tb.userRating != null ? Number(tb.userRating) : tb.rating != null ? Number(tb.rating) : null,
+          from: { place: tb.pickupLocation || tb.fromAddress || null, area: [tb.fromDistrict, tb.fromRegion].filter(Boolean).join(", ") || null },
+          to: { place: tb.toAddress || null, area: [tb.toDistrict, tb.toRegion].filter(Boolean).join(", ") || null },
         })));
       }
     } catch (e) {
       // TransportBooking model may not exist
     }
 
-    return res.json({ driver, snapshot: { recentBookings: recent } });
+    // Lifetime trip figures for the driver file (same rules as the list).
+    let performance = { totalTrips: 0, completedTrips: 0, canceledTrips: 0, avgRating: null as number | null, lastTripAt: null as string | null };
+    try {
+      if ((prisma as any).transportBooking) {
+        const tb = (prisma as any).transportBooking;
+        const [overall, completedTrips, canceledTrips] = await Promise.all([
+          tb.aggregate({ where: { driverId: id }, _count: { _all: true }, _avg: { userRating: true, rating: true }, _max: { scheduledDate: true } }),
+          tb.count({ where: { driverId: id, status: "COMPLETED" } }),
+          tb.count({ where: { driverId: id, status: "CANCELED" } }),
+        ]);
+        const avgRaw = overall?._avg?.userRating ?? overall?._avg?.rating ?? null;
+        const avg = avgRaw == null ? null : Number(avgRaw);
+        performance = {
+          totalTrips: Number(overall?._count?._all ?? 0),
+          completedTrips: Number(completedTrips ?? 0),
+          canceledTrips: Number(canceledTrips ?? 0),
+          avgRating: avg != null && Number.isFinite(avg) ? avg : null,
+          lastTripAt: overall?._max?.scheduledDate ? new Date(overall._max.scheduledDate).toISOString() : null,
+        };
+      }
+    } catch {
+      // Figures are optional on the file.
+    }
+
+    return res.json({ driver, performance, snapshot: { recentBookings: recent } });
   } catch (err: any) {
     if (err instanceof Prisma.PrismaClientKnownRequestError && (err.code === 'P2021' || err.code === 'P2022')) {
       console.warn('Prisma schema mismatch when querying driver by id:', err.message);
@@ -6882,6 +6983,22 @@ router.patch('/:id(\\d+)/kyc', limitAdminTripsWrite, async (req, res) => {
     const driver = await prisma.user.findUnique({ where: { id: driverId, role: 'DRIVER' } as any });
     if (!driver) return res.status(404).json({ error: 'Driver not found' });
 
+    // One open change request at a time: kycNote stays set until the driver
+    // resubmits. Without this, every click texted and emailed the driver again.
+    // An admin can still send a new message on purpose with resend: true.
+    if (
+      action === 'request_info' &&
+      (driver as any).kycStatus === 'PENDING_KYC' &&
+      String((driver as any).kycNote ?? '').trim() &&
+      req.body?.resend !== true
+    ) {
+      return res.status(409).json({
+        error: 'request_already_sent',
+        message: 'A change request is already waiting for this driver. It clears when they resubmit.',
+        kycNote: (driver as any).kycNote,
+      });
+    }
+
     if (action === 'approve') {
       const missingFields: string[] = [];
       if (!String((driver as any).name ?? '').trim()) missingFields.push('full name');
@@ -6897,8 +7014,8 @@ router.patch('/:id(\\d+)/kyc', limitAdminTripsWrite, async (req, res) => {
       if (!String((driver as any).vehicleType ?? '').trim()) missingFields.push('vehicle type');
       if (!String((driver as any).plateNumber ?? '').trim()) missingFields.push('plate number');
       if (!String((driver as any).licenseNumber ?? '').trim()) missingFields.push('licence number');
-      if (!String((driver as any).paymentPhone ?? '').trim()) missingFields.push('payment phone');
-      if (!Boolean((driver as any).paymentVerified)) missingFields.push('verified payment phone');
+      // Payout account is set up after approval from the driver dashboard, so it
+      // is not a condition for granting driver access.
 
       const currentApprovals = {
         ...(((driver as any).kycFieldApprovals && typeof (driver as any).kycFieldApprovals === 'object')
@@ -6911,7 +7028,7 @@ router.patch('/:id(\\d+)/kyc', limitAdminTripsWrite, async (req, res) => {
       const requiredApprovalKeys = [
         'name', 'email', 'phone', 'gender', 'nationality', 'dateOfBirth', 'nin',
         'region', 'district', 'operationArea', 'vehicleType', 'plateNumber',
-        'licenseNumber', 'paymentPhone', 'drivingLicense', 'nationalId', 'latra', 'insurance',
+        'licenseNumber', 'drivingLicense', 'nationalId', 'latra', 'insurance',
       ];
       const unapprovedKeys = requiredApprovalKeys.filter((key) => String(currentApprovals[key] ?? '').toLowerCase() !== 'approved');
       if (unapprovedKeys.length > 0) {

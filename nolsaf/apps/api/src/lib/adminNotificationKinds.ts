@@ -109,6 +109,14 @@ export const ADMIN_NOTIFICATION_KINDS: Record<string, AdminKind> = {
   transport_auto_dispatch_warning: act("critical", "transport"),
   transport_auto_dispatch_takeover: act("critical", "transport"),
   driver_account_deleted: act("attention", "transport"),
+  driver_application_submitted: act("attention", "transport"),
+  driver_document_updated: act("attention", "transport"),
+  driver_licence_expiry: act("attention", "transport"),
+  driver_level_message: act("attention", "transport"),
+  driver_cancellations_repeated: act("attention", "transport"),
+  // A paying customer lost their ride: money and a re-booking to handle.
+  driver_trip_cancelled_paid: act("critical", "money"),
+  driver_referral_withdrawal_requested: act("attention", "money"),
 
   // Sales partners
   sales_partner_contract_signed: act("attention", "sales"),

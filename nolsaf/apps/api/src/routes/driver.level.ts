@@ -2,6 +2,7 @@ import { Router } from "express";
 import type { RequestHandler } from "express";
 import { prisma } from "@nolsaf/prisma";
 import { requireAuth, AuthedRequest } from "../middleware/auth.js";
+import { notifyAdmins } from "../lib/notifications.js";
 import { Server as SocketIOServer } from "socket.io";
 
 const router = Router();
@@ -219,6 +220,8 @@ router.get('/', getDriverLevel as unknown as RequestHandler);
  * POST /driver/level/message
  * Send a message to admin about driver level
  */
+const levelMessageAlertAt = new Map<number, number>();
+
 const sendLevelMessage: RequestHandler = async (req, res) => {
   try {
     const user = (req as AuthedRequest).user!;
@@ -262,6 +265,18 @@ const sendLevelMessage: RequestHandler = async (req, res) => {
         timestamp: new Date().toISOString(),
       });
     }
+
+    // A lasting inbox entry, so the message is seen even when no admin is online.
+    // One entry per driver per 10 minutes, so a burst of messages is one alert.
+    const trimmed = message.trim();
+    const lastAlert = levelMessageAlertAt.get(driverId) ?? 0;
+    if (Date.now() - lastAlert > 10 * 60 * 1000) levelMessageAlertAt.set(driverId, Date.now());
+    else return res.json({ success: true, message: 'Message sent successfully' });
+    void notifyAdmins('driver_level_message', {
+      driverName: user.name || user.email || `Driver ${driverId}`,
+      excerpt: trimmed.length > 140 ? `${trimmed.slice(0, 137)}...` : trimmed,
+      href: '/admin/drivers/levels',
+    }).catch(() => undefined);
 
     return res.json({ success: true, message: 'Message sent successfully' });
   } catch (err: any) {

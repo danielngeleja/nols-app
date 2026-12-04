@@ -9,8 +9,9 @@ import DriverFooter from "@/components/DriverFooter";
 import DriverSidebar from "@/components/DriverSidebar";
 import LayoutFrame from "@/components/LayoutFrame";
 import MobileDriverNav from "@/components/MobileDriverNav";
+import DriverGetAppScreen from "@/components/driver/DriverGetAppScreen";
 import Link from "next/link";
-import { Clock, ShieldX, CheckCircle2, AlertTriangle, RefreshCw, MessageSquare, Edit3 } from "lucide-react";
+import { Clock, ShieldX, CheckCircle2, AlertTriangle, RefreshCw, MessageSquare, Edit3, ArrowRight } from "lucide-react";
 
 type KycStatus = 'PENDING_KYC' | 'APPROVED_KYC' | 'REJECTED_KYC' | null;
 
@@ -54,10 +55,9 @@ function isDriverOnboardingComplete(account: DriverAccountSnapshot | null | unde
     account.vehicleType,
     account.plateNumber,
     account.licenseNumber,
-    account.paymentPhone,
   ];
   if (requiredTextFields.some((value) => !String(value ?? '').trim())) return false;
-  if (!Boolean(account.paymentVerified)) return false;
+  // The payout account is set up after approval, so it is not part of onboarding.
 
   const docs = Array.isArray(account.documents) ? account.documents : [];
   const docTypes = new Set(
@@ -78,217 +78,268 @@ function cleanDecisionReason(note: string | null | undefined): string {
     .trim();
 }
 
-function PendingApprovalScreen({ kycNote }: { kycNote: string | null }) {
-  const hasNote = !!kycNote;
+// Shared motion for the driver status screens; matches the onboarding flow.
+const STATUS_MOTION = `
+  @keyframes dsRise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+  @keyframes dsRing { 0% { box-shadow: 0 0 0 0 rgba(2,102,94,.35); } 100% { box-shadow: 0 0 0 12px rgba(2,102,94,0); } }
+  @keyframes dsHand { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+  @keyframes dsFill { from { transform: scaleY(0); } to { transform: scaleY(1); } }
+  .ds-card { animation: dsRise .45s cubic-bezier(.2,.8,.2,1) both; }
+  .ds-stagger > * { animation: dsRise .45s cubic-bezier(.2,.8,.2,1) both; }
+  .ds-stagger > :nth-child(1) { animation-delay: .12s; } .ds-stagger > :nth-child(2) { animation-delay: .2s; }
+  .ds-stagger > :nth-child(3) { animation-delay: .28s; } .ds-stagger > :nth-child(4) { animation-delay: .36s; }
+  .ds-ring { animation: dsRing 1.8s ease-out infinite; }
+  .ds-hand { transform-origin: 12px 12px; animation: dsHand 6s linear infinite; }
+  .ds-fill { transform-origin: top; animation: dsFill .6s .3s ease-out both; }
+  @media (prefers-reduced-motion: reduce) {
+    .ds-card, .ds-stagger > *, .ds-ring, .ds-hand, .ds-fill { animation: none !important; }
+  }
+`;
 
+function PendingApprovalScreen({ kycNote, driverName }: { kycNote: string | null; driverName: string | null }) {
+  const [checking, setChecking] = useState(false);
+  const firstName = (String(driverName ?? '').trim().split(/\s+/)[0] || '').toLowerCase().replace(/^\w/, (c) => c.toUpperCase());
+  const hasNote = Boolean(String(kycNote ?? '').trim());
+
+  const checkStatus = () => {
+    setChecking(true);
+    window.location.reload();
+  };
+
+  // Admin asked for changes: one clear message and one way forward.
   if (hasNote) {
-    // Admin has requested additional information / corrections
     return (
-      <div className="min-h-screen flex items-center justify-center p-4"
-        style={{ background: "linear-gradient(135deg, #0e2a7a 0%, #0a5c82 45%, #02665e 100%)" }}>
-        <div className="max-w-md w-full">
-          {/* Card */}
-          <div className="bg-white rounded-2xl shadow-2xl overflow-hidden">
-            {/* Header */}
-            <div className="bg-gradient-to-r from-orange-500 to-amber-500 px-6 py-5">
-              <div className="flex items-center gap-3">
-                <div className="w-11 h-11 rounded-xl bg-white/20 flex items-center justify-center flex-shrink-0">
-                  <MessageSquare className="w-5 h-5 text-white" />
-                </div>
-                <div>
-                  <p className="text-[10px] font-black text-white/60 uppercase tracking-[0.12em]">Action Required</p>
-                  <h1 className="text-lg font-extrabold text-white leading-tight">Update Your Application</h1>
-                </div>
-              </div>
+      <main className="flex min-h-screen items-center justify-center bg-slate-50 px-4 py-8">
+        <style>{STATUS_MOTION}</style>
+        <div className="ds-card w-full max-w-md overflow-hidden rounded-xl border border-solid border-slate-200 bg-white shadow-[0_24px_60px_-30px_rgba(1,42,38,0.35)]">
+          <div className="px-6 pb-5 pt-6 sm:px-7">
+            <span className="ds-ring inline-flex h-11 w-11 items-center justify-center rounded-xl bg-amber-100 text-amber-700" aria-hidden>
+              <Edit3 className="h-5 w-5" />
+            </span>
+            <p className="m-0 mt-4 text-[12px] font-semibold text-amber-700">Action needed</p>
+            <h1 className="m-0 mt-1 text-[22px] font-bold leading-tight tracking-tight text-slate-950">
+              {firstName ? `${firstName}, a few changes are needed` : 'A few changes are needed'}
+            </h1>
+            <p className="m-0 mt-1.5 text-[13.5px] text-slate-500">Update your application, then submit it again.</p>
+          </div>
+
+          <div className="ds-stagger space-y-4 px-6 pb-6 sm:px-7">
+            <div className="rounded-lg border border-solid border-amber-200 bg-amber-50 px-4 py-3">
+              <p className="m-0 flex items-center gap-1.5 text-[12px] font-semibold text-amber-800">
+                <MessageSquare className="h-3.5 w-3.5" aria-hidden />
+                From the NoLSAF team
+              </p>
+              <p className="m-0 mt-1.5 whitespace-pre-line text-[13.5px] leading-relaxed text-amber-950">{kycNote}</p>
             </div>
 
-            <div className="p-6 space-y-4">
-              {/* Admin note box */}
-              <div className="rounded-xl border border-orange-200 bg-orange-50 px-4 py-3.5">
-                <div className="flex items-center gap-2 mb-2">
-                  <AlertTriangle className="w-4 h-4 text-orange-500 flex-shrink-0" />
-                  <span className="text-xs font-black text-orange-700">Message from NoLSAF Team</span>
-                </div>
-                <p className="text-sm text-orange-900 leading-relaxed">{kycNote}</p>
-              </div>
+            <Link
+              href="/account/onboard/driver"
+              className="group flex h-11 w-full items-center justify-center gap-2 rounded-md bg-[#02665e] text-[14px] font-semibold text-white no-underline transition-all duration-200 hover:bg-[#014e47] active:scale-[0.98]"
+            >
+              Update application
+              <ArrowRight className="h-4 w-4 transition-transform duration-200 group-hover:translate-x-0.5" aria-hidden />
+            </Link>
 
-              {/* What to do */}
-              <div className="rounded-xl border border-slate-100 bg-slate-50 px-4 py-3">
-                <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide mb-2">What to do</p>
-                <ul className="space-y-1.5 text-xs text-slate-600">
-                  <li className="flex items-start gap-2"><span className="mt-1 w-1.5 h-1.5 rounded-full bg-[#02665e] flex-shrink-0" />Read the message above carefully</li>
-                  <li className="flex items-start gap-2"><span className="mt-1 w-1.5 h-1.5 rounded-full bg-[#02665e] flex-shrink-0" />Click the button below to update your profile</li>
-                  <li className="flex items-start gap-2"><span className="mt-1 w-1.5 h-1.5 rounded-full bg-[#02665e] flex-shrink-0" />Re-submit for review once corrections are made</li>
-                </ul>
-              </div>
-
-              {/* CTA */}
-              <Link
-                href="/account/onboard/driver"
-                className="w-full flex items-center justify-center gap-2 py-3 rounded-xl font-bold text-sm text-white no-underline transition-all shadow-md hover:shadow-lg animate-pulse hover:animate-none"
-                style={{ background: "linear-gradient(135deg, #0e2a7a, #02665e)" }}
-              >
-                <Edit3 className="w-4 h-4" />
-                Update My Application
-              </Link>
-
-              <div className="text-center">
-                <p className="text-xs text-slate-400">
-                  Questions? <a href="mailto:support@nolsaf.com" className="text-[#02665e] hover:underline font-medium">support@nolsaf.com</a>
-                </p>
-              </div>
-            </div>
+            <p className="m-0 text-center text-[12px] text-slate-500">
+              Questions? <a href="mailto:support@nolsaf.com" className="font-semibold text-[#02665e] no-underline hover:underline">support@nolsaf.com</a>
+            </p>
           </div>
         </div>
-      </div>
+      </main>
     );
   }
 
-  // Normal pending — waiting for admin review
+  const steps = [
+    { label: 'Application submitted', detail: 'Details and documents received', state: 'done' as const },
+    { label: 'Under review', detail: 'Usually 1 to 2 business days', state: 'active' as const },
+    { label: 'Start driving', detail: 'Trips open once you are approved', state: 'next' as const },
+  ];
+
   return (
-    <div className="min-h-screen bg-gradient-to-br from-slate-50 to-amber-50/30 flex items-center justify-center p-4">
-      <div className="max-w-md w-full bg-white rounded-2xl shadow-lg border border-amber-200/60 overflow-hidden">
-        <div className="bg-gradient-to-r from-amber-500 to-amber-400 p-6 text-center">
-          <div className="w-16 h-16 bg-white/20 rounded-full flex items-center justify-center mx-auto mb-3">
-            <Clock className="w-9 h-9 text-white" />
-          </div>
-          <h1 className="text-xl font-bold text-white">Application Under Review</h1>
-          <p className="text-amber-100 text-sm mt-1">Your driver application is being processed</p>
+    <main className="flex min-h-screen items-center justify-center bg-slate-50 px-4 py-8">
+      <style>{STATUS_MOTION}</style>
+      <div className="ds-card w-full max-w-md overflow-hidden rounded-xl border border-solid border-slate-200 bg-white shadow-[0_24px_60px_-30px_rgba(1,42,38,0.35)]">
+        <div className="px-6 pb-5 pt-6 sm:px-7">
+          {/* A clock whose hand keeps turning: review is in motion. */}
+          <span className="ds-ring inline-flex h-11 w-11 items-center justify-center rounded-xl bg-[#02665e]/[0.08] text-[#02665e]" aria-hidden>
+            <svg viewBox="0 0 24 24" className="h-6 w-6" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round">
+              <circle cx="12" cy="12" r="9" />
+              <path className="ds-hand" d="M12 12V7.5" />
+              <path d="M12 12l3 2" />
+            </svg>
+          </span>
+          <p className="m-0 mt-4 text-[12px] font-semibold text-[#02665e]">Driver application</p>
+          <h1 className="m-0 mt-1 text-[22px] font-bold leading-tight tracking-tight text-slate-950">
+            {firstName ? `Thanks, ${firstName}. We're reviewing it.` : "We're reviewing your application"}
+          </h1>
+          <p className="m-0 mt-1.5 text-[13.5px] text-slate-500">We'll text you as soon as you're approved.</p>
         </div>
-        <div className="p-6 space-y-4">
-          <div className="space-y-3">
-            {[
-              { icon: CheckCircle2, text: "Registration details submitted", done: true },
-              { icon: Clock, text: "Admin review in progress", done: false },
-              { icon: CheckCircle2, text: "Account activation", done: false },
-            ].map(({ icon: Icon, text, done }, i) => (
-              <div key={i} className="flex items-center gap-3">
-                <div className={`w-7 h-7 rounded-full flex items-center justify-center flex-shrink-0 ${done ? 'bg-emerald-100' : 'bg-amber-100'}`}>
-                  <Icon className={`w-4 h-4 ${done ? 'text-emerald-600' : 'text-amber-500'}`} />
-                </div>
-                <span className={`text-sm ${done ? 'text-slate-700 font-medium' : 'text-slate-400'}`}>{text}</span>
-              </div>
-            ))}
-          </div>
-          <div className="bg-amber-50 border border-amber-200 rounded-xl p-4">
-            <p className="text-sm text-amber-800 font-medium mb-1">What happens next?</p>
-            <p className="text-xs text-amber-700 leading-relaxed">
-              Our team will verify your documents and details within <strong>1–2 business days</strong>.
-              You'll be notified by SMS once your account is approved and you can start receiving trip requests.
-            </p>
-          </div>
-          <div className="text-center">
-            <p className="text-xs text-slate-400">Need help? Contact us at <a href="mailto:support@nolsaf.com" className="text-amber-600 hover:underline">support@nolsaf.com</a></p>
-          </div>
+
+        <ol className="ds-stagger m-0 list-none px-6 pb-2 sm:px-7" aria-label="Application progress">
+          {steps.map((s, i) => (
+            <li key={s.label} className="relative flex gap-3 pb-4 last:pb-0">
+              {i < steps.length - 1 && (
+                <span aria-hidden className="absolute left-[13px] top-8 h-[calc(100%-2rem)] w-0.5 overflow-hidden rounded-full bg-slate-200">
+                  {s.state === 'done' && <span className="ds-fill block h-full w-full bg-[#02665e]" />}
+                </span>
+              )}
+              <span
+                aria-hidden
+                className={`relative inline-flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-full ${
+                  s.state === 'done'
+                    ? 'bg-[#02665e] text-white'
+                    : s.state === 'active'
+                      ? 'ds-ring border-2 border-solid border-[#02665e] bg-white'
+                      : 'border-2 border-solid border-slate-200 bg-white'
+                }`}
+              >
+                {s.state === 'done' ? <CheckCircle2 className="h-4 w-4" /> : s.state === 'active' ? <span className="h-2 w-2 rounded-full bg-[#02665e]" /> : null}
+              </span>
+              <span className="min-w-0 pt-0.5">
+                <span className={`block text-[13.5px] font-semibold ${s.state === 'next' ? 'text-slate-400' : 'text-slate-900'}`}>{s.label}</span>
+                <span className={`block text-[12px] ${s.state === 'next' ? 'text-slate-400' : 'text-slate-500'}`}>{s.detail}</span>
+              </span>
+            </li>
+          ))}
+        </ol>
+
+        <div className="mt-4 flex items-center gap-2 border-0 border-t border-solid border-slate-100 bg-slate-50/70 px-6 py-3.5 sm:px-7">
+          <a href="mailto:support@nolsaf.com" className="flex-1 text-[12.5px] font-semibold text-slate-500 no-underline transition-colors hover:text-[#02665e]">
+            Contact support
+          </a>
           <button
-            onClick={() => window.location.reload()}
-            className="w-full flex items-center justify-center gap-2 py-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-700 text-sm font-medium hover:bg-amber-100 transition-colors"
+            type="button"
+            onClick={checkStatus}
+            disabled={checking}
+            className="group inline-flex h-10 cursor-pointer items-center gap-2 rounded-md border-0 bg-[#02665e] px-4 text-[13.5px] font-semibold text-white transition-all duration-200 hover:bg-[#014e47] active:scale-[0.98] disabled:cursor-default disabled:opacity-80"
           >
-            <RefreshCw className="w-4 h-4" />
-            Check status
+            <RefreshCw className={`h-4 w-4 transition-transform duration-500 ${checking ? 'animate-spin' : 'group-hover:rotate-180'}`} aria-hidden />
+            {checking ? 'Checking' : 'Check status'}
           </button>
         </div>
       </div>
-    </div>
+    </main>
   );
 }
 
-function RejectedScreen({ driverName, kycNote }: { driverName: string | null; kycNote: string | null }) {
-  const displayName = String(driverName ?? 'Driver').trim() || 'Driver';
+// Not approved and suspended share one screen: the reason, what it means, one way to act.
+function DriverDecisionScreen({ kind, driverName, kycNote }: { kind: 'rejected' | 'suspended'; driverName: string | null; kycNote: string | null }) {
+  const firstName = (String(driverName ?? '').trim().split(/\s+/)[0] || '').toLowerCase().replace(/^\w/, (c) => c.toUpperCase());
   const reason = cleanDecisionReason(kycNote);
+  const rejected = kind === 'rejected';
+  const notes = rejected
+    ? [
+        'Think this is a mistake? Contact support and we will look at it again.',
+        'Unpaid payouts recorded before this decision are still processed under NoLSAF payout policy.',
+      ]
+    : [
+        'To appeal, contact support with the reference from your email or sign-in notice.',
+        'Unpaid payouts recorded before the suspension are still processed under NoLSAF payout policy.',
+      ];
+
   return (
-    <div className="min-h-screen bg-gradient-to-br from-slate-50 to-red-50/30 flex items-center justify-center p-4">
-      <div className="max-w-md w-full bg-white rounded-2xl shadow-lg border border-red-200/60 overflow-hidden">
-        <div className="bg-gradient-to-r from-red-600 to-red-500 p-6 text-center">
-          <div className="w-16 h-16 bg-white/20 rounded-full flex items-center justify-center mx-auto mb-3">
-            <ShieldX className="w-9 h-9 text-white" />
-          </div>
-          <h1 className="text-xl font-bold text-white">Application Not Approved</h1>
-          <p className="text-red-100 text-sm mt-1">Your driver application was not accepted</p>
+    <main className="flex min-h-screen items-center justify-center bg-slate-50 px-4 py-8">
+      <style>{STATUS_MOTION}</style>
+      <div className="ds-card w-full max-w-md overflow-hidden rounded-xl border border-solid border-slate-200 bg-white shadow-[0_24px_60px_-30px_rgba(1,42,38,0.35)]">
+        <div className="px-6 pb-5 pt-6 sm:px-7">
+          <span className="inline-flex h-11 w-11 items-center justify-center rounded-xl bg-rose-50 text-rose-600" aria-hidden>
+            <ShieldX className="h-5 w-5" />
+          </span>
+          <p className="m-0 mt-4 text-[12px] font-semibold text-rose-600">{rejected ? 'Application not approved' : 'Account suspended'}</p>
+          <h1 className="m-0 mt-1 text-[22px] font-bold leading-tight tracking-tight text-slate-950">
+            {rejected
+              ? (firstName ? `${firstName}, we couldn't approve your application` : "We couldn't approve your application")
+              : (firstName ? `${firstName}, your driver account is paused` : 'Your driver account is paused')}
+          </h1>
+          <p className="m-0 mt-1.5 text-[13.5px] text-slate-500">
+            {rejected ? 'Driver tools stay closed on this account.' : 'You cannot take trips until this is resolved.'}
+          </p>
         </div>
-        <div className="p-6 space-y-4">
-          <div className="bg-white border border-red-100 rounded-xl p-4">
-            <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-red-500">Account holder</p>
-            <p className="mt-1 text-base font-bold text-slate-900">{displayName}</p>
-          </div>
-          <div className="bg-red-50 border border-red-200 rounded-xl p-4 flex items-start gap-3">
-            <AlertTriangle className="w-5 h-5 text-red-500 flex-shrink-0 mt-0.5" />
-            <div>
-              <p className="text-sm font-medium text-red-800 mb-1">Why you cannot access this account</p>
-              <p className="text-xs text-red-700 leading-relaxed">
-                {reason}
-              </p>
-            </div>
-          </div>
-          <div className="bg-slate-50 border border-slate-200 rounded-xl p-4">
-            <p className="text-sm font-medium text-slate-800 mb-2">Next steps</p>
-            <ul className="text-xs text-slate-600 space-y-1.5 list-disc pl-4">
-              <li>Contact NoLSAF support if you believe this decision should be reviewed</li>
-              <li>Prepare any corrected documents or clarification requested by the team</li>
-              <li>Wait for the support review before attempting to use this account again</li>
-            </ul>
-          </div>
-          <div className="bg-amber-50 border border-amber-200 rounded-xl p-4">
-            <p className="text-sm font-medium text-amber-900 mb-1">Payout handling</p>
-            <p className="text-xs text-amber-800 leading-relaxed">
-              Any active and unpaid payout already recorded before the revocation date will still be reviewed and processed under NoLSAF payout policy.
+
+        <div className="ds-stagger space-y-4 px-6 pb-5 sm:px-7">
+          <div className="rounded-lg border border-solid border-rose-200 bg-rose-50 px-4 py-3">
+            <p className="m-0 flex items-center gap-1.5 text-[12px] font-semibold text-rose-700">
+              <AlertTriangle className="h-3.5 w-3.5" aria-hidden />
+              Reason
             </p>
+            <p className="m-0 mt-1.5 whitespace-pre-line text-[13.5px] leading-relaxed text-rose-950">{reason}</p>
           </div>
+
+          <ul className="m-0 list-none space-y-2.5 p-0">
+            {notes.map((n) => (
+              <li key={n} className="flex items-start gap-2.5 text-[12.5px] leading-snug text-slate-600">
+                <span className="mt-[7px] h-1.5 w-1.5 flex-shrink-0 rounded-full bg-[#02665e]" aria-hidden />
+                {n}
+              </li>
+            ))}
+          </ul>
+        </div>
+
+        <div className="flex items-center gap-2 border-0 border-t border-solid border-slate-100 bg-slate-50/70 px-6 py-3.5 sm:px-7">
+          <Link href="/" className="flex-1 text-[12.5px] font-semibold text-slate-500 no-underline transition-colors hover:text-[#02665e]">
+            Go to homepage
+          </Link>
           <a
             href="mailto:support@nolsaf.com"
-            className="w-full flex items-center justify-center gap-2 py-2.5 rounded-xl bg-red-600 text-white text-sm font-medium no-underline hover:bg-red-700 transition-colors animate-pulse hover:animate-none"
+            className="group inline-flex h-10 items-center gap-2 rounded-md bg-[#02665e] px-4 text-[13.5px] font-semibold text-white no-underline transition-all duration-200 hover:bg-[#014e47] active:scale-[0.98]"
           >
-            Contact Support
+            <MessageSquare className="h-4 w-4" aria-hidden />
+            Contact support
           </a>
         </div>
       </div>
-    </div>
+    </main>
   );
 }
 
 function CompleteOnboardingScreen() {
+  const items = [
+    { label: 'Personal details', detail: 'Name, contacts and identity' },
+    { label: 'Driving details', detail: 'Vehicle, plate and operating area' },
+    { label: 'Documents', detail: 'Licence, ID, LATRA and insurance' },
+    { label: 'Review and submit', detail: 'One review for the whole application' },
+  ];
   return (
-    <div className="min-h-screen flex items-center justify-center p-4"
-      style={{ background: 'linear-gradient(135deg, #09111f 0%, #0e2a7a 48%, #02665e 100%)' }}>
-      <div className="max-w-lg w-full bg-white rounded-3xl shadow-2xl overflow-hidden border border-white/10">
-        <div className="bg-gradient-to-r from-[#0e2a7a] via-[#0a5c82] to-[#02665e] px-6 py-6">
-          <div className="flex items-center gap-4">
-            <div className="w-14 h-14 rounded-2xl bg-white/10 border border-white/20 flex items-center justify-center">
-              <Edit3 className="w-6 h-6 text-white" />
-            </div>
-            <div>
-              <p className="text-[10px] font-black tracking-[0.16em] uppercase text-white/60">Driver Onboarding</p>
-              <h1 className="text-xl font-extrabold text-white leading-tight">Finish Your Professional Profile</h1>
-            </div>
-          </div>
+    <main className="flex min-h-screen items-center justify-center bg-slate-50 px-4 py-8">
+      <style>{STATUS_MOTION}</style>
+      <div className="ds-card w-full max-w-md overflow-hidden rounded-xl border border-solid border-slate-200 bg-white shadow-[0_24px_60px_-30px_rgba(1,42,38,0.35)]">
+        <div className="px-6 pb-5 pt-6 sm:px-7">
+          <span className="ds-ring inline-flex h-11 w-11 items-center justify-center rounded-xl bg-[#02665e]/[0.08] text-[#02665e]" aria-hidden>
+            <Edit3 className="h-5 w-5" />
+          </span>
+          <p className="m-0 mt-4 text-[12px] font-semibold text-[#02665e]">Driver application</p>
+          <h1 className="m-0 mt-1 text-[22px] font-bold leading-tight tracking-tight text-slate-950">Finish your application</h1>
+          <p className="m-0 mt-1.5 text-[13.5px] text-slate-500">Driver tools open once you submit and we approve it.</p>
         </div>
-        <div className="p-6 space-y-4">
-          <div className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3.5">
-            <p className="text-sm font-semibold text-amber-900">Driver activities stay locked until onboarding is complete.</p>
-            <p className="mt-1 text-xs leading-relaxed text-amber-800">
-              Complete your operation area, verify the payout phone, and upload the full driver document pack so the admin team can review the complete application in one pass.
-            </p>
-          </div>
-          <div className="rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3.5">
-            <p className="text-xs font-semibold uppercase tracking-[0.12em] text-slate-500 mb-2">Required before access</p>
-            <ul className="space-y-1.5 text-sm text-slate-700">
-              <li>Personal and vehicle details completed</li>
-              <li>Region, district, and operation area selected</li>
-              <li>Payment phone verified</li>
-              <li>Driving licence, National ID, vehicle registration, and insurance uploaded</li>
-            </ul>
-          </div>
+
+        <ol className="ds-stagger m-0 list-none divide-y divide-slate-100 border-0 border-t border-solid border-slate-100 p-0">
+          {items.map((it, i) => (
+            <li key={it.label} className="flex items-center gap-3 px-6 py-2.5 sm:px-7">
+              <span className="inline-flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-full border-2 border-solid border-slate-200 text-[11px] font-bold text-slate-500" aria-hidden>
+                {i + 1}
+              </span>
+              <span className="min-w-0">
+                <span className="block text-[13.5px] font-semibold text-slate-900">{it.label}</span>
+                <span className="block text-[12px] text-slate-500">{it.detail}</span>
+              </span>
+            </li>
+          ))}
+        </ol>
+
+        <div className="flex items-center gap-2 border-0 border-t border-solid border-slate-100 bg-slate-50/70 px-6 py-3.5 sm:px-7">
+          <a href="mailto:support@nolsaf.com" className="flex-1 text-[12.5px] font-semibold text-slate-500 no-underline transition-colors hover:text-[#02665e]">
+            Contact support
+          </a>
           <Link
             href="/account/onboard/driver"
-            className="w-full flex items-center justify-center gap-2 py-3 rounded-2xl font-bold text-sm text-white no-underline transition-all shadow-md hover:shadow-lg"
-            style={{ background: 'linear-gradient(135deg, #0e2a7a, #02665e)' }}
+            className="group inline-flex h-10 items-center gap-2 rounded-md bg-[#02665e] px-4 text-[13.5px] font-semibold text-white no-underline transition-all duration-200 hover:bg-[#014e47] active:scale-[0.98]"
           >
-            <Edit3 className="w-4 h-4" />
-            Continue Driver Onboarding
+            Continue application
+            <ArrowRight className="h-4 w-4 transition-transform duration-200 group-hover:translate-x-0.5" aria-hidden />
           </Link>
         </div>
       </div>
-    </div>
+    </main>
   );
 }
 
@@ -301,6 +352,8 @@ export default function DriverLayout({ children }: { children: ReactNode }) {
   const [driverName, setDriverName] = useState<string | null>(null);
   const [accountSuspended, setAccountSuspended] = useState(false);
   const [onboardingComplete, setOnboardingComplete] = useState(true);
+  const [driverAppOnly, setDriverAppOnly] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
 
   useEffect(() => {
     (async () => {
@@ -314,6 +367,7 @@ export default function DriverLayout({ children }: { children: ReactNode }) {
         setDriverName(me?.name ?? null);
         setAccountSuspended(Boolean(me?.suspendedAt) || Boolean(me?.isDisabled));
         setOnboardingComplete(isDriverOnboardingComplete(me as DriverAccountSnapshot));
+        setDriverAppOnly(Boolean(me?.driverAppOnly));
       } catch {
         setKycStatus(null);
       }
@@ -355,61 +409,34 @@ export default function DriverLayout({ children }: { children: ReactNode }) {
   }
 
   // Pending KYC — driver must wait for admin approval (or action required if note present)
-  if (kycStatus === 'PENDING_KYC') return <PendingApprovalScreen kycNote={kycNote} />;
+  if (kycStatus === 'PENDING_KYC') return <PendingApprovalScreen kycNote={kycNote} driverName={driverName} />;
 
   if (kycStatus === null && !onboardingComplete) return <CompleteOnboardingScreen />;
 
-  if (accountSuspended) {
-    return (
-      <div className="min-h-screen bg-gradient-to-br from-slate-50 to-red-50/30 flex items-center justify-center p-4">
-        <div className="max-w-md w-full bg-white rounded-2xl shadow-lg border border-red-200/60 overflow-hidden">
-          <div className="bg-gradient-to-r from-red-600 to-red-500 p-6 text-center">
-            <div className="w-16 h-16 bg-white/20 rounded-full flex items-center justify-center mx-auto mb-3">
-              <ShieldX className="w-9 h-9 text-white" />
-            </div>
-            <h1 className="text-xl font-bold text-white">Your Account Is Suspended</h1>
-            <p className="text-red-100 text-sm mt-1">This driver account cannot access the NoLSAF platform right now</p>
-          </div>
-          <div className="p-6 space-y-4">
-            <div className="bg-white border border-red-100 rounded-xl p-4">
-              <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-red-500">Account holder</p>
-              <p className="mt-1 text-base font-bold text-slate-900">{String(driverName ?? 'Driver').trim() || 'Driver'}</p>
-            </div>
-            <div className="bg-red-50 border border-red-200 rounded-xl p-4 flex items-start gap-3">
-              <AlertTriangle className="w-5 h-5 text-red-500 flex-shrink-0 mt-0.5" />
-              <div>
-                <p className="text-sm font-medium text-red-800 mb-1">Reason for suspension</p>
-                <p className="text-xs text-red-700 leading-relaxed">{cleanDecisionReason(kycNote)}</p>
-              </div>
-            </div>
-            <div className="bg-slate-50 border border-slate-200 rounded-xl p-4">
-              <p className="text-sm font-medium text-slate-800 mb-2">What to do next</p>
-              <ul className="text-xs text-slate-600 space-y-1.5 list-disc pl-4">
-                <li>Contact NoLSAF support if you want this suspension reviewed</li>
-                <li>Use your suspension reference number from the email or login notice when appealing</li>
-                <li>Wait for an official review before trying to use this account again</li>
-              </ul>
-            </div>
-            <div className="bg-amber-50 border border-amber-200 rounded-xl p-4">
-              <p className="text-sm font-medium text-amber-900 mb-1">Payout handling</p>
-              <p className="text-xs text-amber-800 leading-relaxed">
-                Any active and unpaid payout already recorded before the suspension date will still be reviewed and processed under NoLSAF payout policy.
-              </p>
-            </div>
-            <a
-              href="mailto:support@nolsaf.com"
-              className="w-full flex items-center justify-center gap-2 py-2.5 rounded-xl bg-red-600 text-white text-sm font-medium no-underline hover:bg-red-700 transition-colors animate-pulse hover:animate-none"
-            >
-              Contact Support
-            </a>
-          </div>
-        </div>
-      </div>
-    );
-  }
+  if (accountSuspended) return <DriverDecisionScreen kind="suspended" driverName={driverName} kycNote={kycNote} />;
 
   // Rejected — application was denied
-  if (kycStatus === 'REJECTED_KYC') return <RejectedScreen driverName={driverName} kycNote={kycNote} />;
+  if (kycStatus === 'REJECTED_KYC') return <DriverDecisionScreen kind="rejected" driverName={driverName} kycNote={kycNote} />;
+
+  // Approved drivers work in the Driver app once that switch is on.
+  if (driverAppOnly) {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-neutral-50 px-4 py-10">
+        <DriverGetAppScreen
+          firstName={driverName}
+          secondary={{
+            label: signingOut ? 'Signing out' : 'Sign out',
+            busy: signingOut,
+            onClick: async () => {
+              setSigningOut(true);
+              try { await fetch('/api/auth/logout', { method: 'POST', credentials: 'include' }); } catch {}
+              window.location.href = '/';
+            },
+          }}
+        />
+      </main>
+    );
+  }
 
   // null (legacy / pre-approval drivers) or APPROVED_KYC — allow access
   return (
