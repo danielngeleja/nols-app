@@ -2,6 +2,7 @@ import { prisma } from "@nolsaf/prisma";
 import { deliverGuestCheckinCode } from "./guestCodeRequests.js";
 import { getBookingConfirmedEmail } from "./bookingEmailTemplates.js";
 import { generateBookingTicketPdf } from "./pdfDocuments.js";
+import { stayBookingStyle } from "./stayBookingStyle.js";
 import { sendMail, type MailAttachment } from "./mailer.js";
 
 function digits(value: string | null | undefined): string {
@@ -19,7 +20,7 @@ export async function deliverBookingCaseConfirmation(bookingId: number): Promise
     where: { id: bookingId },
     include: {
       code: true,
-      property: { select: { title: true, owner: { select: { phone: true } } } },
+      property: { select: { title: true, roomsSpec: true, owner: { select: { phone: true } } } },
       user: { select: { email: true, emailVerifiedAt: true } },
     },
   });
@@ -49,6 +50,7 @@ export async function deliverBookingCaseConfirmation(bookingId: number): Promise
         checkOut: booking.checkOut,
         totalAmount: booking.totalAmount as any,
         roomsQty: booking.roomsQty,
+        bookingStyle: stayBookingStyle(booking.property.roomsSpec),
         checkinCode: booking.code.code,
       });
       let attachments: MailAttachment[] | undefined;
@@ -61,6 +63,7 @@ export async function deliverBookingCaseConfirmation(bookingId: number): Promise
           checkIn: booking.checkIn,
           checkOut: booking.checkOut,
           rooms: booking.roomsQty,
+          bookingStyle: stayBookingStyle(booking.property.roomsSpec),
           totalAmount: Number(booking.totalAmount),
           confirmedAt: new Date(),
         });

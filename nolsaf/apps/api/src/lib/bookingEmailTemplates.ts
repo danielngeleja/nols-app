@@ -15,6 +15,7 @@ import {
   proNoteCard,
   proDetailRows,
 } from "./emailBase.js";
+import { stayCountRow, staySpaceWord, type StayBookingStyle } from "./stayBookingStyle.js";
 
 // ─── Shared helpers ───────────────────────────────────────────────────────────
 
@@ -52,6 +53,8 @@ export interface BookingEmailData {
   checkOut: Date | string;
   totalAmount: number | string;
   roomsQty?: number;
+  /** How the stay is sold, so the count reads "Rooms", "Units" or "Entire place". Defaults to rooms. */
+  bookingStyle?: StayBookingStyle;
   /** Customer-facing booking detail URL (optional) */
   bookingUrl?: string;
 }
@@ -82,7 +85,8 @@ export function getBookingReceivedEmail(data: BookingEmailData): { subject: stri
         ["Check in",       fmtDate(data.checkIn)],
         ["Check out",      fmtDate(data.checkOut)],
         ["Nights",         String(nights)],
-        ["Rooms",          String(data.roomsQty ?? 1)],      ],
+        stayCountRow(data.bookingStyle, data.roomsQty),
+      ],
       ["Total paid", fmtMoney(data.totalAmount)]
     )}
     ${proDivider()}
@@ -133,7 +137,8 @@ export function getBookingConfirmedEmail(data: BookingConfirmedEmailData): { sub
         ["Check in",       fmtDate(data.checkIn)],
         ["Check out",      fmtDate(data.checkOut)],
         ["Nights",         String(nights)],
-        ["Rooms",          String(data.roomsQty ?? 1)],      ],
+        stayCountRow(data.bookingStyle, data.roomsQty),
+      ],
       ["Total", fmtMoney(data.totalAmount)]
     )}
     ${proDivider()}
@@ -381,6 +386,8 @@ export interface OwnerNewBookingEmailData {
   checkIn: Date | string;
   checkOut: Date | string;
   roomsQty?: number;
+  /** How the stay is sold, so the count reads "Rooms", "Units" or "Entire place". Defaults to rooms. */
+  bookingStyle?: StayBookingStyle;
   /** The owner's expected net payout for this booking */
   netPayout?: number | string | null;
   bookingId: number;
@@ -397,7 +404,8 @@ export function getOwnerNewBookingEmail(data: OwnerNewBookingEmailData): { subje
     ["Check in",       fmtDate(data.checkIn)],
     ["Check out",      fmtDate(data.checkOut)],
     ["Nights",         String(nights)],
-    ["Rooms",          String(data.roomsQty ?? 1)],  );
+    stayCountRow(data.bookingStyle, data.roomsQty),
+  );
 
   const payoutBlock =
     data.netPayout != null && Number(data.netPayout) > 0
@@ -409,7 +417,7 @@ export function getOwnerNewBookingEmail(data: OwnerNewBookingEmailData): { subje
     ${proDivider()}
     ${payoutBlock}${proDetailRows("Booking details", rows)}
     ${proDivider()}
-    ${proNoteCard(BRAND_TEAL, "What to do next", "Prepare the room for the dates above. The guest will present their booking reference on arrival.")}
+    ${proNoteCard(BRAND_TEAL, "What to do next", `Prepare the ${data.bookingStyle === "UNITS" && Number(data.roomsQty) > 1 ? "units" : staySpaceWord(data.bookingStyle)} for the dates above. The guest will present their booking reference on arrival.`)}
     ${proDivider()}
     <p style="margin:0;color:#4b5563;font-size:14px;">Questions? Contact us at <a href="mailto:support@nolsaf.com" style="color:${BRAND_TEAL};text-decoration:none;font-weight:bold;">support@nolsaf.com</a>.</p>
     <p style="margin:18px 0 0;color:#1a1a1a;">Warmly,<br><strong>The NoLSAF Team</strong></p>

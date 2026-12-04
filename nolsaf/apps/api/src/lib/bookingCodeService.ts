@@ -8,6 +8,7 @@ import { sendMail } from "./mailer.js";
 import { getBookingValidationWindowStatus } from "./bookingValidationWindow.js";
 import { updateNoLsafBookingStatus } from "./nolsafMarketplaceNrms.js";
 import { onBookingCheckedIn } from "../services/payouts/release.js";
+import { stayBookingStyle } from "./stayBookingStyle.js";
 
 function getModelFieldSet(modelName: string): Set<string> | null {
   try {
@@ -131,11 +132,20 @@ function formatBookingDetails(booking: any, property: any, user: any): {
   const guestName = booking.guestName || user?.name || "Guest";
   const propertyTitle = property?.title || "Property";
   const roomType = booking.roomType || "Room";
+  // Say what was booked the way it is sold: a room, whole units, or the entire place.
+  const style = stayBookingStyle(property?.roomsSpec);
+  const qty = Math.max(1, Number(booking.roomsQty ?? booking.rooms ?? 1) || 1);
+  const [spaceLabel, spaceValue] =
+    style === "ENTIRE"
+      ? ["Stay", "Entire place"]
+      : style === "UNITS"
+        ? [qty > 1 ? "Units" : "Unit", `${booking.roomType || "Whole unit"}${qty > 1 ? ` x ${qty}` : ""}`]
+        : ["Room", roomType];
   const amount = Number(booking.totalAmount || 0).toLocaleString("en-US");
   const nationality = booking.nationality || "Not specified";
 
   // SMS message (concise)
-  const smsMessage = `NoLSAF Booking Confirmed!\n\nBooking Code: ${booking.code?.code || "N/A"}\nGuest: ${guestName}\nProperty: ${propertyTitle}\nRoom: ${roomType}\nCheck-in: ${checkIn}\nCheck-out: ${checkOut}\nNights: ${nights}\nAmount: ${amount} TZS\n\nPresent this code at check-in. Thank you!`;
+  const smsMessage = `NoLSAF Booking Confirmed!\n\nBooking Code: ${booking.code?.code || "N/A"}\nGuest: ${guestName}\nProperty: ${propertyTitle}\n${spaceLabel}: ${spaceValue}\nCheck-in: ${checkIn}\nCheck-out: ${checkOut}\nNights: ${nights}\nAmount: ${amount} TZS\n\nPresent this code at check-in. Thank you!`;
 
   // Email: pro shell. The code leads; details below; no button (nothing to click).
   const code = booking.code?.code || "";
@@ -148,7 +158,7 @@ function formatBookingDetails(booking: any, property: any, user: any): {
     ${gap()}
     ${proDetailRows("Your stay", [
       ["Property", esc(propertyTitle)],
-      ["Room", esc(roomType)],
+      [spaceLabel, esc(spaceValue)],
       ["Check-in", esc(checkIn)],
       ["Check-out", esc(checkOut)],
       ["Nights", String(nights)],

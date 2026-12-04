@@ -8,6 +8,7 @@
  * Uses PDFKit (already a project dependency).
  */
 import PDFDocument from "pdfkit";
+import { stayCountRow, type StayBookingStyle } from "./stayBookingStyle.js";
 const QRCode = require("qrcode") as { toBuffer(data: string, opts: object): Promise<Buffer> };
 
 // ─── Brand colours (matches owner receipt UI exactly) ──────────────────────
@@ -34,6 +35,8 @@ export interface BookingPdfData {
   checkOut:     Date | string;
   totalAmount:  number | string;
   roomsQty?:    number;
+  /** How the stay is sold, so the count reads "Rooms", "Units" or "Entire place". Defaults to rooms. */
+  bookingStyle?: StayBookingStyle;
   currency?:    string;
   paidAt?:      Date | string | null;
 }
@@ -332,7 +335,7 @@ export async function generateBookingReservationPdf(data: BookingPdfData): Promi
     : "CONFIRMED";
   miniCard(PAD + colW + colGap, curY, colW, row1H, "Payment", [
     ["Amount",   `${currency} ${Number(data.totalAmount).toLocaleString("en-US")}`],
-    ["Rooms",    String(data.roomsQty ?? 1)],
+    stayCountRow(data.bookingStyle, data.roomsQty),
     ["Paid",     paidAtStr],
   ]);
   curY += row1H + 4;
@@ -506,7 +509,7 @@ export async function generatePaymentReceiptPdf(data: BookingPdfData): Promise<B
     ["Check-in",  ciStr],
     ["Check-out", coStr],
     ["Duration",  `${nights} night${nights !== 1 ? "s" : ""}`],
-    ["Rooms",     String(data.roomsQty ?? 1)],
+    stayCountRow(data.bookingStyle, data.roomsQty),
   ]);
   curY += row1H + 6;
 

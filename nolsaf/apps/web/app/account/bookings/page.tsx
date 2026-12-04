@@ -85,6 +85,8 @@ type Booking = {
   totalAmount: number;
   roomType?: string;
   rooms?: number;
+  /** How the stay is sold: by the room, the entire place, or separate units. */
+  bookingStyle?: "ROOM" | "ENTIRE" | "UNITS";
   services?: any;
   isValid: boolean;
   isPaid: boolean;
@@ -812,7 +814,13 @@ export default function MyBookingsPage() {
               `${formatDate(booking.checkIn)} to ${formatDate(booking.checkOut)}`,
               nightCount > 0 ? `${nightCount} ${nightCount === 1 ? "night" : "nights"}` : "",
               booking.roomType || "",
-              booking.rooms ? `${booking.rooms} ${booking.rooms === 1 ? "room" : "rooms"}` : "",
+              booking.bookingStyle === "ENTIRE"
+                ? "Entire place"
+                : booking.rooms
+                  ? booking.bookingStyle === "UNITS"
+                    ? `${booking.rooms} ${booking.rooms === 1 ? "whole unit" : "whole units"}`
+                    : `${booking.rooms} ${booking.rooms === 1 ? "room" : "rooms"}`
+                  : "",
             ].filter(Boolean);
 
             // ── Awaiting payment ──
