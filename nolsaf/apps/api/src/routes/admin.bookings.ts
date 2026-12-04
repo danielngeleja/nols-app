@@ -9,6 +9,7 @@ import { invalidateOwnerReports } from "../lib/cache";
 import { sendMail, type MailAttachment } from "../lib/mailer.js";
 import { getBookingConfirmedEmail, getBookingCancelledEmail } from "../lib/bookingEmailTemplates.js";
 import { generateBookingTicketPdf } from "../lib/pdfDocuments.js";
+import { stayBookingStyle } from "../lib/stayBookingStyle.js";
 import { mapPropertyLifecycle } from "../lib/serviceLifecycle.js";
 import {
   confirmNoLsafBooking,
@@ -601,7 +602,7 @@ router.post("/:id/confirm", async (req, res) => {
     const bFull = await prisma.booking.findUnique({
       where: { id: result.bookingId },
       include: {
-        property: { select: { title: true } },
+        property: { select: { title: true, roomsSpec: true } },
         user: { select: { name: true, email: true } },
       },
     });
@@ -614,6 +615,7 @@ router.post("/:id/confirm", async (req, res) => {
         checkOut: bFull.checkOut,
         totalAmount: bFull.totalAmount as any,
         roomsQty: bFull.roomsQty,
+        bookingStyle: stayBookingStyle((bFull.property as any)?.roomsSpec),
         checkinCode: result.codeVisible,
       });
       let attachments: MailAttachment[] | undefined;
@@ -626,6 +628,7 @@ router.post("/:id/confirm", async (req, res) => {
           checkIn: bFull.checkIn,
           checkOut: bFull.checkOut,
           rooms: bFull.roomsQty ?? 1,
+          bookingStyle: stayBookingStyle((bFull.property as any)?.roomsSpec),
           totalAmount: Number(bFull.totalAmount ?? 0),
           confirmedAt: new Date(),
         });

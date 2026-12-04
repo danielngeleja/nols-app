@@ -22,6 +22,7 @@ import { sendSms } from "../lib/sms.js";
 import { sendMail } from "../lib/mailer.js";
 import { getBookingReceivedEmail, getTourBookingConfirmedEmail, getGroupStayConfirmedEmail, getOwnerNewBookingEmail, getOperatorTourBookedEmail } from "../lib/bookingEmailTemplates.js";
 import { generateBookingReservationPdf } from "../lib/bookingPdfGen.js";
+import { stayBookingStyle } from "../lib/stayBookingStyle.js";
 import { notifyAdmins, notifyUser } from "../lib/notifications.js";
 import { notifyAgencyPartnerAboutGroup } from "../lib/salesAgencyGroups.js";
 import { allocateReceiptNumber } from "../lib/documentSequence.js";
@@ -124,7 +125,7 @@ async function notifyOwnerInvoicePaid(params: {
     try {
       const [owner, booking] = await Promise.all([
         prisma.user.findUnique({ where: { id: ownerId }, select: { email: true, phone: true, name: true, fullName: true } }),
-        prisma.booking.findUnique({ where: { id: bookingId }, select: { guestName: true, roomsQty: true } }),
+        prisma.booking.findUnique({ where: { id: bookingId }, select: { guestName: true, roomsQty: true, property: { select: { roomsSpec: true } } } }),
       ]);
       const ownerName = owner?.fullName || owner?.name || "there";
       if (owner?.email) {
@@ -135,6 +136,7 @@ async function notifyOwnerInvoicePaid(params: {
           checkIn: checkIn || new Date(),
           checkOut: checkOut || new Date(),
           roomsQty: Number(booking?.roomsQty ?? 1),
+          bookingStyle: stayBookingStyle(booking?.property?.roomsSpec),
           netPayout: amount ?? null,
           bookingId,
         });
@@ -311,6 +313,7 @@ async function notifyTravellerInvoicePaid(updatedInvoice: any, sourceInvoice: an
       checkOut: booking.checkOut,
       totalAmount: totalPaid,
       roomsQty,
+      bookingStyle: stayBookingStyle(booking.property?.roomsSpec),
       currency,
       paidAt: updatedInvoice.paidAt ?? new Date(),
     };
@@ -325,6 +328,7 @@ async function notifyTravellerInvoicePaid(updatedInvoice: any, sourceInvoice: an
         checkOut: pdfData.checkOut,
         totalAmount: pdfData.totalAmount,
         roomsQty: pdfData.roomsQty,
+        bookingStyle: pdfData.bookingStyle,
       })),
       generateBookingReservationPdf(pdfData),
     ]);

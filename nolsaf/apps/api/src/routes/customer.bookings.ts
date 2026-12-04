@@ -18,6 +18,7 @@ import {
 } from "../lib/customerBookingReference.js";
 import { z } from "zod";
 import { StayReviewError, createStayReview, guestReviewSelect, guestReviewView, isFinishedStay } from "../lib/stayReviews.js";
+import { stayBookingStyle } from "../lib/stayBookingStyle.js";
 
 export const router = Router();
 
@@ -372,7 +373,10 @@ router.get("/", (async (req: AuthedRequest, res) => {
         status: booking.status,
         totalAmount: booking.totalAmount,
         roomType: (booking as any).roomType || booking.roomCode || null,
-        rooms: (booking as any).rooms || 1,
+        // The stored count is roomsQty; `rooms` was never a Booking column, so this read 1 for every stay.
+        rooms: Number((booking as any).roomsQty ?? (booking as any).rooms ?? 1) || 1,
+        // Rooms, whole units, or the entire place: lets apps word the count the way it was sold.
+        bookingStyle: stayBookingStyle((booking.property as any)?.roomsSpec),
         services: (booking as any).services || null,
         isValid,
         isPaid,
@@ -532,6 +536,9 @@ router.get("/:id", (async (req: AuthedRequest, res) => {
     return res.json({
       ...booking,
       bookingReference: customerBookingReference(booking.id),
+      // Same shape as the list: the stored count plus how the stay is sold.
+      rooms: Number((booking as any).roomsQty ?? 1) || 1,
+      bookingStyle: stayBookingStyle((booking.property as any)?.roomsSpec),
       isValid,
       isPaid,
       review: {
@@ -660,7 +667,13 @@ router.get("/:id/pdf", (async (req: AuthedRequest, res) => {
         .filter(Boolean).join(", ") || null,
       roomDescription: [
         (booking as any).roomType || (booking.property as any)?.type,
-        booking.roomsQty ? `${booking.roomsQty} room${booking.roomsQty === 1 ? "" : "s"}` : null,
+        (() => {
+          const style = stayBookingStyle((booking.property as any)?.roomsSpec);
+          if (style === "ENTIRE") return "Entire place";
+          if (!booking.roomsQty) return null;
+          const word = style === "UNITS" ? "whole unit" : "room";
+          return `${booking.roomsQty} ${word}${booking.roomsQty === 1 ? "" : "s"}`;
+        })(),
       ].filter(Boolean).join(" | ") || null,
       checkIn: booking.checkIn,
       checkOut: booking.checkOut,
@@ -742,6 +755,7 @@ router.get("/:id/receipt.html", (async (req: AuthedRequest, res) => {
       checkOut: booking.checkOut,
       roomType: (booking as any).roomType || (booking as any).roomCode || undefined,
       rooms: (booking as any).roomsQty || undefined,
+      bookingStyle: stayBookingStyle((booking.property as any)?.roomsSpec),
       nights,
       totalAmount: Number(booking.totalAmount || 0),
       invoice: inv ? {

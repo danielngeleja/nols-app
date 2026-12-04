@@ -5,6 +5,7 @@
 
 import { makeQR } from "./qr.js";
 import { code128Svg } from "./code128.js";
+import type { StayBookingStyle } from "./stayBookingStyle.js";
 
 export interface BookingDetails {
   bookingId: number;
@@ -24,6 +25,8 @@ export interface BookingDetails {
   checkOut: Date | string;
   roomType?: string;
   rooms?: number;
+  /** How the stay is sold, so the line reads rooms, whole units or the entire place. Defaults to rooms. */
+  bookingStyle?: StayBookingStyle;
   nights?: number;
   totalAmount: number;
   qrPng?: Buffer;
@@ -210,7 +213,13 @@ export async function generateBookingReservationHTML(details: BookingDetails): P
     .join(", ");
   const roomDescription = [
     details.roomType,
-    details.rooms ? `${details.rooms} room${details.rooms === 1 ? "" : "s"}` : "",
+    details.bookingStyle === "ENTIRE"
+      ? "Entire place"
+      : details.rooms
+        ? details.bookingStyle === "UNITS"
+          ? `${details.rooms} whole unit${details.rooms === 1 ? "" : "s"}`
+          : `${details.rooms} room${details.rooms === 1 ? "" : "s"}`
+        : "",
   ]
     .filter(Boolean)
     .join(" / ");

@@ -8,6 +8,7 @@
  */
 import { CODE128_PATTERNS, code128BValues } from "./code128.js";
 import PDFDocument from "pdfkit";
+import { stayCountRow, type StayBookingStyle } from "./stayBookingStyle.js";
 import { randomInt } from "node:crypto";
 import { existsSync } from "node:fs";
 
@@ -321,6 +322,8 @@ export interface BookingTicketData {
   checkIn: Date | string;
   checkOut: Date | string;
   rooms: number;
+  /** How the stay is sold, so the count reads "Rooms", "Units" or "Entire place". Defaults to rooms. */
+  bookingStyle?: StayBookingStyle;
   totalAmount: number | string;
   currency?: string;
   includeTransport?: boolean;
@@ -362,7 +365,7 @@ export async function generateBookingTicketPdf(data: BookingTicketData): Promise
       (new Date(data.checkOut).getTime() - new Date(data.checkIn).getTime()) / 86400000
     ));
     drawRow(doc, "Duration", `${nights} night${nights !== 1 ? "s" : ""}`);
-    drawRow(doc, "Rooms", String(data.rooms));
+    drawRow(doc, ...stayCountRow(data.bookingStyle, data.rooms));
     drawRow(doc, "Total Amount", fmtMoney(data.totalAmount, data.currency), true);
     drawDivider(doc);
 

@@ -43,6 +43,8 @@ type BookingDetail = {
   currency?: string;
   roomType?: string;
   rooms?: number;
+  /** How the stay is sold: by the room, the entire place, or separate units. */
+  bookingStyle?: "ROOM" | "ENTIRE" | "UNITS";
   services?: any;
   notes?: string;
   isValid: boolean;
@@ -280,8 +282,12 @@ export default function BookingDetailPage() {
   };
 
   const specs = [
-    { label: "Room type", value: booking.roomType },
-    { label: "Rooms", value: booking.rooms != null ? `${booking.rooms} ${booking.rooms === 1 ? "room" : "rooms"}` : null },
+    { label: booking.bookingStyle === "UNITS" ? "Unit type" : booking.bookingStyle === "ENTIRE" ? "Place" : "Room type", value: booking.roomType },
+    booking.bookingStyle === "ENTIRE"
+      ? { label: "Stay", value: "Entire place" }
+      : booking.bookingStyle === "UNITS"
+        ? { label: "Units", value: booking.rooms != null ? `${booking.rooms} ${booking.rooms === 1 ? "whole unit" : "whole units"}` : null }
+        : { label: "Rooms", value: booking.rooms != null ? `${booking.rooms} ${booking.rooms === 1 ? "room" : "rooms"}` : null },
     { label: "Booked on", value: fmt(booking.createdAt) },
     { label: "Status", value: human(booking.status) },
   ].filter((x) => x.value);
