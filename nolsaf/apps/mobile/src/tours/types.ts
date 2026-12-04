@@ -157,6 +157,8 @@ export type DiscoveryOperator = {
   location: string;
   image: string | null;
   images: string[];
+  /** Every public photo grouped for the photo tour, including permits and certificates. */
+  photoSections: TourPhotoSection[];
   logoUrl: string | null;
   services: string[];
   tourismTypes: string[];
@@ -184,6 +186,13 @@ export type DiscoveryOperator = {
   toolCount: number;
   /** Lowercased haystack for substring search, mirrors the web search bag. */
   searchBag: string;
+};
+
+/** One photo tour section built from the operator's uploaded photo categories. */
+export type TourPhotoSection = {
+  key: "attractions" | "team" | "vehicles" | "office" | "proof" | "gallery";
+  title: string;
+  images: string[];
 };
 
 export type DiscoveryVehicle = {

@@ -1,11 +1,12 @@
 import { NativeStackScreenProps } from "@react-navigation/native-stack";
 import {
-  ArrowRight,
+  ArrowLeft,
+  BadgeCheck,
   BedDouble,
   Building2,
-  CalendarDays,
   Car,
   Check,
+  ChevronRight,
   Clock3,
   Compass,
   Gauge,
@@ -14,21 +15,28 @@ import {
   Landmark,
   MapPin,
   Mountain,
-  Plane,
-  ShieldCheck,
-  Sparkles,
   Users,
   Utensils,
   Waves,
   X
 } from "lucide-react-native";
 import { useCallback, useEffect, useState } from "react";
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
 
 import { useAuth } from "../auth";
-import { AppText, SafeScreen, ScreenHeader, StateView } from "../components";
+import { AppText, BottomActionBar, PhotoScrim, RouteLine, SafeScreen, ScreenHeader, StateView, TourItinerary } from "../components";
 import { RootStackParamList } from "../navigation/types";
-import { DiscoveryEvent, DiscoveryOperator, DiscoveryPackage, fetchTourOperator } from "../tours";
+import {
+  DiscoveryOperator,
+  DiscoveryPackage,
+  fetchTourOperator,
+  formatTourPrice,
+  routeStops,
+  tidyDuration,
+  tidyPlace,
+  tidyTourTitle
+} from "../tours";
 import { colors, radius, shadows, spacing } from "../theme";
 
 type Props = NativeStackScreenProps<RootStackParamList, "TourPackageDetail">;
@@ -46,10 +54,12 @@ function categoryIcon(category: string): typeof Globe {
 function difficultyTone(difficulty: string): { bg: string; color: string } {
   const n = difficulty.toLowerCase();
   if (n === "easy") return { bg: "#e9f7ef", color: colors.success };
-  if (n === "moderate") return { bg: "#fff8e6", color: colors.warning };
+  if (n === "moderate") return { bg: colors.warningSurface, color: colors.warning };
   if (n === "challenging") return { bg: "#fdecec", color: colors.danger };
   return { bg: colors.brand[50], color: colors.primary };
 }
+
+const HERO_HEIGHT = 300;
 
 export function TourPackageDetailScreen({ route, navigation }: Props) {
   const { agentId, operatorKey, packageId, operatorName } = route.params;
@@ -58,6 +68,7 @@ export function TourPackageDetailScreen({ route, navigation }: Props) {
   const [pkg, setPkg] = useState<DiscoveryPackage | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [aboutOpen, setAboutOpen] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -65,7 +76,10 @@ export function TourPackageDetailScreen({ route, navigation }: Props) {
     try {
       const op = await fetchTourOperator(operatorKey || agentId);
       if (!op) throw new Error("This package is no longer available.");
-      const found = op.packages.find((p) => String(p.id ?? "") === String(packageId ?? "")) ?? op.packages[0] ?? null;
+      // Only fall back to the first package when none was asked for; a missing package
+      // must not silently show a different trip.
+      const wanted = packageId != null && String(packageId) !== "";
+      const found = wanted ? op.packages.find((p) => String(p.id ?? "") === String(packageId)) ?? null : op.packages[0] ?? null;
       if (!found) throw new Error("This package is no longer available.");
       setOperator(op);
       setPkg(found);
@@ -96,9 +110,7 @@ export function TourPackageDetailScreen({ route, navigation }: Props) {
   if (error || !operator || !pkg) {
     return (
       <SafeScreen>
-        <View style={styles.headerWrap}>
-          <ScreenHeader onBack={() => navigation.goBack()} title="Package" />
-        </View>
+        <ScreenHeader onBack={() => navigation.goBack()} title="Package" />
         <View style={styles.stateWrap}>
           <StateView title="Could not load package" message={error || "Package not found."} actionLabel="Try again" onAction={() => load()} />
         </View>
@@ -107,7 +119,15 @@ export function TourPackageDetailScreen({ route, navigation }: Props) {
   }
 
   const Cat = categoryIcon(pkg.category);
-  const priced = pkg.pricePerPerson && pkg.pricePerPerson > 0;
+  const price = formatTourPrice(pkg.pricePerPerson, pkg.currency);
+  // Only a real destination photo; otherwise the category artwork.
+  const photo = pkg.image;
+  const title = tidyTourTitle(pkg.title);
+  const duration = tidyDuration(pkg.duration);
+  const stops = routeStops(pkg.destination, pkg.meetingPoint);
+  const openOperator = () =>
+    navigation.navigate("TourOperator", { agentId: operator.agentId, operatorKey: operator.operatorKey, operatorName: operator.operatorName });
+
   const openBooking = () => {
     if (!token) {
       navigation.navigate("Login");
@@ -122,104 +142,101 @@ export function TourPackageDetailScreen({ route, navigation }: Props) {
     });
   };
 
-  const meta: Array<{ Icon: typeof Globe; label: string; value: string }> = [];
-  if (pkg.duration) meta.push({ Icon: Clock3, label: "Duration", value: pkg.duration });
-  if (pkg.groupSize) meta.push({ Icon: Users, label: "Group size", value: pkg.groupSize });
-  if (pkg.accommodation) meta.push({ Icon: BedDouble, label: "Accommodation", value: pkg.accommodation });
-  if (pkg.mealPlan) meta.push({ Icon: Utensils, label: "Meal plan", value: pkg.mealPlan });
-  if (pkg.mode) meta.push({ Icon: Car, label: "Travel mode", value: pkg.mode });
-  if (pkg.meetingPoint) meta.push({ Icon: MapPin, label: "Meeting point", value: pkg.meetingPoint });
+  const facts: Array<{ Icon: typeof Globe; label: string; value: string }> = [];
+  if (duration) facts.push({ Icon: Clock3, label: "Duration", value: duration });
+  if (pkg.groupSize) facts.push({ Icon: Users, label: "Group size", value: pkg.groupSize });
+  if (pkg.accommodation) facts.push({ Icon: BedDouble, label: "Stay", value: pkg.accommodation });
+  if (pkg.mealPlan) facts.push({ Icon: Utensils, label: "Meals", value: pkg.mealPlan });
+  if (pkg.mode) facts.push({ Icon: Car, label: "Travel", value: pkg.mode });
+  if (pkg.meetingPoint) facts.push({ Icon: MapPin, label: "Starts in", value: tidyPlace(pkg.meetingPoint) });
+
+  const longAbout = (pkg.description || "").length > 260;
 
   return (
-    <View style={styles.root}>
-      <SafeScreen scroll padded={false}>
-        <View style={styles.headerWrap}>
-          <ScreenHeader onBack={() => navigation.goBack()} title="Package" />
-        </View>
-
-        <View style={styles.body}>
-          {/* Icon header */}
-          <View style={styles.hero}>
-            <Cat color="rgba(255,255,255,0.1)" size={130} style={styles.heroWatermark} />
-            <View style={styles.heroIcon}>
-              <Cat color={colors.white} size={30} />
+    <SafeAreaView style={styles.root} edges={["top", "left", "right"]}>
+      <ScrollView style={styles.flex} contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
+        {/* Hero photo */}
+        <View style={styles.hero}>
+          {photo ? (
+            <Image source={{ uri: photo }} style={StyleSheet.absoluteFill} resizeMode="cover" />
+          ) : (
+            <View style={styles.heroFallback}>
+              <Cat color="rgba(255,255,255,0.14)" size={140} />
             </View>
-            <View style={styles.heroBadges}>
-              <View style={styles.heroBadge}>
-                <AppText variant="caption" weight="bold" tone="inverse" numberOfLines={1}>
-                  {pkg.category}
+          )}
+          <PhotoScrim />
+          <View style={styles.heroTop}>
+            <Pressable accessibilityRole="button" accessibilityLabel="Back" onPress={() => navigation.goBack()} style={styles.roundBtn} hitSlop={6}>
+              <ArrowLeft color={colors.ink} size={20} />
+            </Pressable>
+            {pkg.difficulty ? (
+              <View style={[styles.diffBadge, { backgroundColor: difficultyTone(pkg.difficulty).bg }]}>
+                <Gauge color={difficultyTone(pkg.difficulty).color} size={12} />
+                <AppText variant="caption" weight="bold" style={{ color: difficultyTone(pkg.difficulty).color }}>
+                  {pkg.difficulty}
                 </AppText>
               </View>
-              {pkg.difficulty ? (
-                <View style={[styles.diffBadge, { backgroundColor: difficultyTone(pkg.difficulty).bg }]}>
-                  <Gauge color={difficultyTone(pkg.difficulty).color} size={12} />
-                  <AppText variant="caption" weight="bold" style={{ color: difficultyTone(pkg.difficulty).color }}>
-                    {pkg.difficulty}
-                  </AppText>
-                </View>
-              ) : null}
-            </View>
+            ) : null}
           </View>
+          <View style={styles.heroBottom}>
+            <View style={styles.heroTag}>
+              <Cat color={colors.white} size={12} />
+              <AppText variant="caption" weight="bold" tone="inverse" numberOfLines={1}>
+                {pkg.category}
+              </AppText>
+            </View>
+            {duration ? (
+              <View style={styles.heroTag}>
+                <Clock3 color={colors.white} size={12} />
+                <AppText variant="caption" weight="bold" tone="inverse" numberOfLines={1}>
+                  {duration}
+                </AppText>
+              </View>
+            ) : null}
+          </View>
+        </View>
 
-          {/* Title */}
+        <View style={styles.sheet}>
+          {/* Title and who runs it */}
           <View style={styles.titleBlock}>
-            <AppText variant="caption" weight="bold" tone="primary">
-              Your next adventure is waiting
+            <AppText variant="title" weight="extraBold">
+              {title}
             </AppText>
-            <AppText variant="title" weight="extraBold" numberOfLines={3}>
-              {pkg.title}
-            </AppText>
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => navigation.navigate("TourOperator", { agentId: operator.agentId, operatorKey: operator.operatorKey, operatorName: operator.operatorName })}
-              style={styles.metaInline}
-            >
-              <Building2 color={colors.primary} size={14} />
-              <AppText variant="bodySmall" weight="semiBold" tone="primary" numberOfLines={1} style={styles.flex}>
+            <Pressable accessibilityRole="button" onPress={openOperator} style={styles.byRow} hitSlop={4}>
+              <AppText variant="bodySmall" tone="muted">
+                by
+              </AppText>
+              <AppText variant="bodySmall" weight="bold" tone="primary" numberOfLines={1} style={styles.shrink}>
                 {operator.operatorName || operatorName}
               </AppText>
+              <BadgeCheck color={colors.primary} size={15} />
             </Pressable>
-            <View style={styles.metaInline}>
-              <MapPin color={colors.softText} size={13} />
-              <AppText variant="bodySmall" tone="muted" numberOfLines={1} style={styles.flex}>
-                {pkg.destination}
-              </AppText>
-            </View>
+            {stops.length > 1 ? (
+              <View style={styles.routeBox}>
+                <RouteLine stops={stops} />
+              </View>
+            ) : pkg.destination ? (
+              <View style={styles.byRow}>
+                <MapPin color={colors.softText} size={14} />
+                <AppText variant="bodySmall" tone="muted" style={styles.shrink}>
+                  {tidyPlace(pkg.destination)}
+                </AppText>
+              </View>
+            ) : null}
           </View>
 
-          {/* Price */}
-          <View style={styles.priceCard}>
-            <AppText variant="caption" tone="muted">
-              Starting from
-            </AppText>
-            {priced ? (
-              <AppText variant="headline" weight="extraBold" tone="primary">
-                {pkg.pricePerPerson!.toLocaleString()} {pkg.currency}
-              </AppText>
-            ) : (
-              <AppText variant="titleSm" weight="bold">
-                Price on request
-              </AppText>
-            )}
-            <AppText variant="caption" tone="soft">
-              per person, commission included
-            </AppText>
-          </View>
-
-          {/* Meta tiles */}
-          {meta.length ? (
-            <View style={styles.metaGrid}>
-              {meta.map((m) => (
-                <View key={m.label} style={styles.metaTile}>
-                  <View style={styles.metaIcon}>
-                    <m.Icon color={colors.primary} size={15} />
-                  </View>
+          {/* Key facts, one card with hairline rows */}
+          {facts.length ? (
+            <View style={styles.facts}>
+              {facts.map((f, i) => (
+                <View key={f.label} style={[styles.fact, i % 2 === 1 && styles.factRight, i >= 2 && styles.factLower]}>
+                  <f.Icon color={colors.primary} size={16} />
                   <View style={styles.flex}>
-                    <AppText variant="caption" weight="bold" tone="muted" style={styles.metaLabel}>
-                      {m.label.toUpperCase()}
+                    <AppText variant="caption" tone="soft">
+                      {f.label}
                     </AppText>
-                    <AppText variant="bodySmall" weight="semiBold" numberOfLines={2}>
-                      {m.value}
+                    <AppText variant="bodySmall" weight="semiBold">
+                      {f.value}
                     </AppText>
                   </View>
                 </View>
@@ -229,446 +246,261 @@ export function TourPackageDetailScreen({ route, navigation }: Props) {
 
           {/* About */}
           {pkg.description ? (
-            <View style={styles.card}>
-              <SectionHead Icon={Info} title="About this package" />
-              <AppText variant="bodySmall" tone="muted" style={styles.bodyText}>
+            <View style={styles.section}>
+              <AppText variant="titleSm" weight="extraBold">
+                About this trip
+              </AppText>
+              <AppText variant="bodySmall" tone="muted" style={styles.bodyText} numberOfLines={aboutOpen || !longAbout ? undefined : 5}>
                 {pkg.description}
               </AppText>
-              {pkg.notes ? (
-                <View style={styles.noteBox}>
-                  <AppText variant="caption" weight="bold" tone="primary" style={styles.metaLabel}>
-                    OPERATOR NOTE
+              {longAbout ? (
+                <Pressable accessibilityRole="button" onPress={() => setAboutOpen((v) => !v)} hitSlop={8}>
+                  <AppText variant="caption" weight="bold" tone="primary">
+                    {aboutOpen ? "Show less" : "Read more"}
                   </AppText>
-                  <AppText variant="caption" tone="muted">
-                    {pkg.notes}
-                  </AppText>
-                </View>
+                </Pressable>
               ) : null}
             </View>
           ) : null}
 
-          {/* How your trip comes together */}
-          <View style={styles.journey}>
-            <AppText variant="caption" weight="bold" tone="muted" style={styles.journeyLabel}>
-              HOW YOUR TRIP COMES TOGETHER
-            </AppText>
-            <View style={styles.journeyRow}>
-              <JourneyStep Icon={Plane} label="Pickup" />
-              <View style={styles.journeyLine} />
-              <JourneyStep Icon={BedDouble} label="Stay" />
-              <View style={styles.journeyLine} />
-              <JourneyStep Icon={Compass} label="Experience" />
-            </View>
-          </View>
+          {/* Time based day by day plan */}
+          {pkg.itinerary.length ? <TourItinerary days={pkg.itinerary} /> : null}
 
-          {/* Included / Not included */}
-          {pkg.included.length ? (
-            <View style={styles.card}>
-              <SectionHead Icon={Check} title="Included" />
-              {pkg.included.map((item) => (
-                <View key={item} style={styles.listRow}>
-                  <Check color={colors.success} size={15} />
-                  <AppText variant="bodySmall" style={styles.flex}>
-                    {item}
-                  </AppText>
-                </View>
-              ))}
-            </View>
-          ) : null}
-
-          {pkg.excluded.length ? (
-            <View style={styles.card}>
-              <SectionHead Icon={X} title="Not included" />
-              {pkg.excluded.map((item) => (
-                <View key={item} style={styles.listRow}>
-                  <X color={colors.danger} size={15} />
-                  <AppText variant="bodySmall" tone="muted" style={styles.flex}>
-                    {item}
-                  </AppText>
-                </View>
-              ))}
-            </View>
-          ) : null}
-
-          {/* Day by day itinerary */}
-          {pkg.itinerary.length ? (
-            <View style={styles.card}>
-              <View style={styles.itinHead}>
-                <SectionHead Icon={MapPin} title="Day by day itinerary" />
-                <View style={styles.daysPill}>
-                  <AppText variant="caption" weight="bold" tone="primary">
-                    {pkg.itinerary.length} {pkg.itinerary.length === 1 ? "day" : "days"}
-                  </AppText>
-                </View>
-              </View>
-              <View style={styles.timeline}>
-                {pkg.itinerary.map((d, i) => (
-                  <View key={`${d.day}-${i}`} style={styles.dayRow}>
-                    <View style={styles.dayTrack}>
-                      <View style={styles.dayDot}>
-                        <AppText variant="caption" weight="extraBold" tone="inverse">
-                          {d.day}
-                        </AppText>
-                      </View>
-                      {i < pkg.itinerary.length - 1 ? <View style={styles.dayLine} /> : null}
+          {/* What the price covers */}
+          {pkg.included.length || pkg.excluded.length ? (
+            <View style={styles.section}>
+              <AppText variant="titleSm" weight="extraBold">
+                What the price covers
+              </AppText>
+              <View style={styles.coverCard}>
+                {pkg.included.map((item) => (
+                  <View key={`in-${item}`} style={styles.listRow}>
+                    <View style={[styles.listMark, styles.listMarkIn]}>
+                      <Check color={colors.success} size={12} />
                     </View>
-                    <View style={styles.dayBody}>
-                      {d.title ? (
-                        <AppText variant="bodySmall" weight="bold">
-                          {d.title}
-                        </AppText>
-                      ) : null}
-                      {d.description ? (
-                        <AppText variant="caption" tone="muted" style={styles.bodyText}>
-                          {d.description}
-                        </AppText>
-                      ) : null}
-
-                      {d.events.length ? (
-                        <View style={styles.eventRailWrap}>
-                          <ScrollView
-                            horizontal
-                            nestedScrollEnabled
-                            showsHorizontalScrollIndicator={false}
-                            contentContainerStyle={styles.eventRail}
-                          >
-                            {d.events.map((evt, ei) => (
-                              <TimelineEventCard key={`${d.day}-evt-${ei}`} event={evt} index={ei} />
-                            ))}
-                          </ScrollView>
-                        </View>
-                      ) : (
-                        <View style={styles.timetableEmpty}>
-                          <Clock3 color={colors.softText} size={12} />
-                          <AppText variant="caption" tone="soft" style={styles.flex}>
-                            Detailed timetable appears once the operator adds event times.
-                          </AppText>
-                        </View>
-                      )}
+                    <AppText variant="bodySmall" style={styles.flex}>
+                      {item}
+                    </AppText>
+                  </View>
+                ))}
+                {pkg.included.length && pkg.excluded.length ? <View style={styles.hairline} /> : null}
+                {pkg.excluded.map((item) => (
+                  <View key={`out-${item}`} style={styles.listRow}>
+                    <View style={[styles.listMark, styles.listMarkOut]}>
+                      <X color={colors.danger} size={12} />
                     </View>
+                    <AppText variant="bodySmall" tone="muted" style={styles.flex}>
+                      {item}
+                    </AppText>
                   </View>
                 ))}
               </View>
             </View>
           ) : null}
 
-          {/* Booking */}
-          <Pressable accessibilityRole="button" onPress={openBooking} style={styles.bookingCta}>
-            <View style={styles.bookingCtaText}>
-              <AppText variant="titleSm" weight="extraBold" tone="inverse">
-                Book this Package
+          {pkg.notes ? (
+            <View style={styles.note}>
+              <Info color={colors.primary} size={16} />
+              <View style={styles.flex}>
+                <AppText variant="caption" weight="bold" tone="primary">
+                  Note from the operator
+                </AppText>
+                <AppText variant="bodySmall" tone="muted" style={styles.bodyText}>
+                  {pkg.notes}
+                </AppText>
+              </View>
+            </View>
+          ) : null}
+
+          {/* Operator */}
+          <Pressable accessibilityRole="button" onPress={openOperator} style={({ pressed }) => [styles.opCard, pressed && styles.pressed]}>
+            <View style={styles.opLogo}>
+              {operator.logoUrl ? (
+                <Image source={{ uri: operator.logoUrl }} style={styles.opLogoImg} resizeMode="contain" />
+              ) : (
+                <Building2 color={colors.primary} size={22} />
+              )}
+            </View>
+            <View style={styles.flex}>
+              <AppText variant="caption" tone="soft">
+                Run by a verified operator
+              </AppText>
+              <AppText variant="bodySmall" weight="bold" numberOfLines={1}>
+                {operator.operatorName || operatorName}
+              </AppText>
+              <AppText variant="caption" tone="primary" weight="semiBold">
+                {operator.packageCount} {operator.packageCount === 1 ? "package" : "packages"}, see the operator
               </AppText>
             </View>
+            <ChevronRight color={colors.softText} size={18} />
           </Pressable>
         </View>
-      </SafeScreen>
-    </View>
-  );
-}
+      </ScrollView>
 
-function TimelineEventCard({ event, index }: { event: DiscoveryEvent; index: number }) {
-  return (
-    <View style={styles.eventCard}>
-      <View style={styles.eventCardGlow} />
-      <View style={styles.eventTopRow}>
-        <View style={styles.timeChip}>
-          <AppText variant="bodySmall" weight="extraBold" tone="primary" numberOfLines={1}>
-            {event.start || "Flexible"}
-          </AppText>
-          {event.end ? (
-            <AppText variant="caption" tone="soft" numberOfLines={1}>
-              {event.end}
+      {/* Price stays in reach while reading */}
+      <BottomActionBar>
+        <View style={styles.bar}>
+          <View style={styles.flex}>
+            {price ? (
+              <>
+                <AppText variant="caption" tone="soft">
+                  From
+                </AppText>
+                <AppText variant="titleSm" weight="extraBold" tone="primary" numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>
+                  {price}
+                  <AppText variant="caption" tone="soft">
+                    {"  "}per person
+                  </AppText>
+                </AppText>
+              </>
+            ) : (
+              <AppText variant="bodySmall" weight="bold">
+                Price on request
+              </AppText>
+            )}
+          </View>
+          <Pressable accessibilityRole="button" onPress={openBooking} style={({ pressed }) => [styles.bookBtn, pressed && styles.pressed]}>
+            <AppText variant="bodySmall" weight="extraBold" tone="inverse">
+              Book this trip
             </AppText>
-          ) : null}
+          </Pressable>
         </View>
-        <View style={styles.eventIndexPill}>
-          <AppText variant="caption" weight="bold" tone="primary">
-            EVENT {index + 1}
-          </AppText>
-        </View>
-      </View>
-      <AppText variant="bodySmall" weight="bold" numberOfLines={6} style={styles.eventTitle}>
-        {event.activity || "Activity"}
-      </AppText>
-      <View style={styles.eventBottomRow}>
-        <View style={styles.vibePill}>
-          <Sparkles color={colors.primary} size={12} />
-          <AppText variant="caption" weight="bold" tone="primary" numberOfLines={3} style={styles.flex}>
-            {event.vibe || "Any"}
-          </AppText>
-        </View>
-      </View>
-    </View>
-  );
-}
-
-function SectionHead({ Icon, title }: { Icon: typeof Globe; title: string }) {
-  return (
-    <View style={styles.sectionHead}>
-      <View style={styles.sectionIcon}>
-        <Icon color={colors.primary} size={14} />
-      </View>
-      <AppText variant="bodySmall" weight="bold">
-        {title}
-      </AppText>
-    </View>
-  );
-}
-
-function JourneyStep({ Icon, label }: { Icon: typeof Plane; label: string }) {
-  return (
-    <View style={styles.journeyStep}>
-      <View style={styles.journeyIcon}>
-        <Icon color={colors.white} size={18} />
-      </View>
-      <AppText variant="caption" weight="semiBold" style={styles.journeyStepLabel}>
-        {label}
-      </AppText>
-    </View>
+      </BottomActionBar>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.surface },
   flex: { flex: 1, minWidth: 0 },
+  shrink: { flexShrink: 1, minWidth: 0 },
+  pressed: { opacity: 0.85 },
   loadingCenter: { flex: 1, alignItems: "center", justifyContent: "center", gap: spacing[3], padding: spacing[6] },
-  headerWrap: { paddingHorizontal: spacing[4], paddingTop: spacing[4] },
-  stateWrap: { paddingHorizontal: spacing[4], paddingTop: spacing[5] },
-  body: { paddingHorizontal: spacing[4], paddingTop: spacing[2], paddingBottom: spacing[10], gap: spacing[4] },
+  stateWrap: { paddingTop: spacing[5] },
+  scroll: { paddingBottom: spacing[8] },
 
-  // Hero icon header
-  hero: {
-    height: 120,
-    borderRadius: radius.xl,
-    overflow: "hidden",
-    backgroundColor: colors.primaryDeep,
-    alignItems: "center",
-    justifyContent: "center",
-    ...shadows.card
-  },
-  heroWatermark: { position: "absolute", right: -12, bottom: -16 },
-  heroIcon: {
-    width: 60,
-    height: 60,
-    borderRadius: radius.full,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: "rgba(255,255,255,0.16)",
-    borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.25)"
-  },
-  heroBadges: { position: "absolute", top: spacing[3], left: spacing[3], right: spacing[3], flexDirection: "row", justifyContent: "space-between", gap: spacing[2] },
-  heroBadge: {
-    maxWidth: "70%",
-    borderRadius: radius.full,
-    backgroundColor: "rgba(255,255,255,0.18)",
-    borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.25)",
-    paddingHorizontal: spacing[2],
-    paddingVertical: 3
-  },
-  diffBadge: { flexDirection: "row", alignItems: "center", gap: spacing[1], borderRadius: radius.full, paddingHorizontal: spacing[2], paddingVertical: 3 },
-
-  titleBlock: { gap: spacing[1], minWidth: 0 },
-  metaInline: { flexDirection: "row", alignItems: "center", gap: spacing[1], minWidth: 0 },
-
-  priceCard: {
-    gap: 2,
-    borderRadius: radius.lg,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.white,
-    padding: spacing[4],
-    ...shadows.card
-  },
-
-  metaGrid: { flexDirection: "row", flexWrap: "wrap", gap: spacing[2] },
-  metaTile: {
-    flexGrow: 1,
-    flexBasis: "46%",
-    minWidth: 0,
-    flexDirection: "row",
-    gap: spacing[2],
-    borderRadius: radius.md,
-    backgroundColor: colors.white,
-    borderWidth: 1,
-    borderColor: colors.border,
-    padding: spacing[3]
-  },
-  metaIcon: {
-    width: 30,
-    height: 30,
-    borderRadius: radius.full,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: colors.brand[50]
-  },
-  metaLabel: { letterSpacing: 1 },
-
-  card: {
-    gap: spacing[3],
-    borderRadius: radius.lg,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.white,
-    padding: spacing[4],
-    ...shadows.card
-  },
-  sectionHead: { flexDirection: "row", alignItems: "center", gap: spacing[2] },
-  sectionIcon: {
-    width: 26,
-    height: 26,
-    borderRadius: radius.full,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: colors.brand[50],
-    borderWidth: 1,
-    borderColor: colors.brand[100]
-  },
-  bodyText: { lineHeight: 22 },
-  noteBox: { gap: 2, borderRadius: radius.md, backgroundColor: colors.brand[50], borderWidth: 1, borderColor: colors.brand[100], padding: spacing[3] },
-
-  listRow: { flexDirection: "row", alignItems: "flex-start", gap: spacing[2], minWidth: 0 },
-
-  // Journey
-  journey: {
-    borderRadius: radius.xl,
-    backgroundColor: colors.brand[50],
-    borderWidth: 1,
-    borderColor: colors.brand[100],
-    padding: spacing[4],
-    alignItems: "center",
-    gap: spacing[3]
-  },
-  journeyLabel: { letterSpacing: 1.2, alignSelf: "center" },
-  journeyRow: { flexDirection: "row", alignItems: "flex-start", justifyContent: "center", gap: spacing[1] },
-  journeyLine: { width: 22, height: 2, borderRadius: radius.full, backgroundColor: colors.brand[200], marginTop: 21 },
-  journeyStep: { alignItems: "center", gap: spacing[1], width: 80 },
-  journeyIcon: {
-    width: 44,
-    height: 44,
-    borderRadius: radius.full,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: colors.primary,
-    ...shadows.card
-  },
-  journeyStepLabel: { textAlign: "center" },
-
-  // Itinerary
-  itinHead: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: spacing[2] },
-  daysPill: { borderRadius: radius.full, backgroundColor: colors.brand[50], borderWidth: 1, borderColor: colors.brand[100], paddingHorizontal: spacing[2], paddingVertical: 2 },
-  timeline: { gap: 0 },
-  dayRow: { flexDirection: "row", gap: spacing[3], minWidth: 0 },
-  dayTrack: { alignItems: "center", width: 28 },
-  dayDot: {
-    width: 28,
-    height: 28,
-    borderRadius: radius.full,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: colors.primary
-  },
-  dayLine: { flex: 1, width: 2, backgroundColor: colors.border, marginVertical: 2, minHeight: 8 },
-  dayBody: { flex: 1, minWidth: 0, gap: spacing[1], paddingBottom: spacing[4] },
-
-  // Per day event rail
-  eventRailWrap: { marginTop: spacing[2], marginRight: -spacing[4], marginLeft: -spacing[1] },
-  eventRail: { gap: spacing[3], paddingLeft: spacing[1], paddingRight: spacing[4], paddingVertical: 2 },
-  eventCard: {
-    width: 236,
-    minHeight: 172,
-    gap: spacing[3],
-    overflow: "hidden",
-    borderRadius: radius.lg,
-    backgroundColor: colors.white,
-    borderWidth: 1,
-    borderColor: colors.brand[100],
-    padding: spacing[3],
-    ...shadows.card
-  },
-  eventCardGlow: {
+  // Hero
+  hero: { height: HERO_HEIGHT, backgroundColor: colors.primaryDeep, overflow: "hidden" },
+  heroFallback: { flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: colors.primaryDeep },
+  heroTop: {
     position: "absolute",
-    top: -44,
-    right: -36,
-    width: 120,
-    height: 120,
-    borderRadius: radius.full,
-    backgroundColor: colors.brand[50]
+    top: spacing[3],
+    left: spacing[4],
+    right: spacing[4],
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between"
   },
-  eventTopRow: { flexDirection: "row", alignItems: "flex-start", justifyContent: "space-between", gap: spacing[2] },
-  eventIndexPill: {
-    flexShrink: 1,
-    minWidth: 0,
+  roundBtn: {
+    width: 40,
+    height: 40,
     borderRadius: radius.full,
-    backgroundColor: colors.brand[50],
-    borderWidth: 1,
-    borderColor: colors.brand[100],
-    paddingHorizontal: spacing[2],
-    paddingVertical: 4
-  },
-  eventTitle: { lineHeight: 22, minHeight: 66 },
-  eventBottomRow: { marginTop: "auto", minWidth: 0 },
-  timeChip: {
     alignItems: "center",
     justifyContent: "center",
-    minWidth: 78,
-    borderRadius: radius.md,
-    backgroundColor: colors.brand[50],
-    borderWidth: 1,
-    borderColor: colors.brand[100],
-    paddingHorizontal: spacing[2],
-    paddingVertical: spacing[2]
+    backgroundColor: "rgba(255,255,255,0.94)"
   },
-  vibePill: {
-    flexDirection: "row",
-    alignItems: "flex-start",
-    gap: spacing[1],
-    minWidth: 0,
-    borderRadius: radius.md,
-    backgroundColor: colors.brand[50],
-    borderWidth: 1,
-    borderColor: colors.brand[100],
-    paddingHorizontal: spacing[2],
-    paddingVertical: spacing[2]
-  },
-  timetableEmpty: {
+  diffBadge: { flexDirection: "row", alignItems: "center", gap: 4, borderRadius: radius.sm, paddingHorizontal: spacing[2], paddingVertical: 4 },
+  heroBottom: { position: "absolute", left: spacing[4], right: spacing[4], bottom: spacing[8], flexDirection: "row", flexWrap: "wrap", gap: spacing[2] },
+  heroTag: {
     flexDirection: "row",
     alignItems: "center",
-    gap: spacing[2],
-    marginTop: spacing[2],
-    borderRadius: radius.md,
+    gap: 5,
+    maxWidth: "100%",
+    borderRadius: radius.sm,
+    backgroundColor: "rgba(1,42,38,0.55)",
+    paddingHorizontal: spacing[2],
+    paddingVertical: 5
+  },
+
+  // Content sheet overlapping the photo
+  sheet: {
+    marginTop: -spacing[5],
+    borderTopLeftRadius: radius.xl,
+    borderTopRightRadius: radius.xl,
     backgroundColor: colors.surface,
+    paddingHorizontal: spacing[4],
+    paddingTop: spacing[5],
+    gap: spacing[6]
+  },
+  titleBlock: { gap: spacing[2] },
+  byRow: { flexDirection: "row", alignItems: "center", gap: 5, minWidth: 0 },
+  routeBox: {
+    borderRadius: radius.sm,
+    backgroundColor: colors.white,
     borderWidth: 1,
     borderColor: colors.border,
     paddingHorizontal: spacing[3],
     paddingVertical: spacing[2],
-    minWidth: 0
+    marginTop: spacing[1]
   },
-  bookingCta: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: spacing[2],
-    borderRadius: radius.lg,
-    backgroundColor: colors.primary,
-    borderWidth: 2,
-    borderColor: colors.brand[200],
-    padding: spacing[4],
-    minWidth: 0,
-    ...shadows.card
-  },
-  bookingCtaText: { alignItems: "center" },
 
-  soonCard: {
+  facts: {
     flexDirection: "row",
-    alignItems: "center",
+    flexWrap: "wrap",
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.white,
+    overflow: "hidden"
+  },
+  fact: { width: "50%", flexDirection: "row", alignItems: "flex-start", gap: spacing[2], padding: spacing[3] },
+  factRight: { borderLeftWidth: 1, borderLeftColor: colors.border },
+  factLower: { borderTopWidth: 1, borderTopColor: colors.border },
+
+  section: { gap: spacing[2] },
+  bodyText: { lineHeight: 21 },
+
+  coverCard: {
     gap: spacing[2],
     borderRadius: radius.md,
-    backgroundColor: "#fff8e6",
     borderWidth: 1,
-    borderColor: "#fde68a",
-    padding: spacing[3],
-    minWidth: 0
+    borderColor: colors.border,
+    backgroundColor: colors.white,
+    padding: spacing[4]
+  },
+  listRow: { flexDirection: "row", alignItems: "flex-start", gap: spacing[2], minWidth: 0 },
+  listMark: { width: 20, height: 20, borderRadius: radius.full, alignItems: "center", justifyContent: "center", marginTop: 1 },
+  listMarkIn: { backgroundColor: "#e9f7ef" },
+  listMarkOut: { backgroundColor: "#fdecec" },
+  hairline: { height: 1, backgroundColor: colors.border, marginVertical: spacing[1] },
+
+  note: {
+    flexDirection: "row",
+    gap: spacing[3],
+    borderRadius: radius.md,
+    backgroundColor: colors.brand[50],
+    padding: spacing[4]
+  },
+
+  opCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing[3],
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.white,
+    padding: spacing[3]
+  },
+  opLogo: {
+    width: 48,
+    height: 48,
+    borderRadius: radius.sm,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: colors.brand[50],
+    overflow: "hidden"
+  },
+  opLogoImg: { width: "88%", height: "88%" },
+
+  bar: { flexDirection: "row", alignItems: "center", gap: spacing[3] },
+  bookBtn: {
+    minHeight: 48,
+    borderRadius: radius.md,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: colors.primary,
+    paddingHorizontal: spacing[5],
+    ...shadows.card
   }
 });

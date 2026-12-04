@@ -18,7 +18,7 @@ import { useCallback, useMemo, useState } from "react";
 import { ActivityIndicator, Pressable, StyleSheet, View } from "react-native";
 
 import { useAuth } from "../auth";
-import { BookingListItem, fetchMyBookings } from "../bookings";
+import { BookingListItem, fetchMyBookings, paymentCaseClosedNotPaid, paymentCaseOpen } from "../bookings";
 import { AppCard, AppStack, AppText, CodeText, CustomerBottomNav, GetThereSection, SafeScreen, ShareTripButton, StateView, StatusBadge, StayReceiptSheet } from "../components";
 import { fetchMyGroupBookings } from "../groupStays";
 import { RootStackParamList } from "../navigation/types";
@@ -127,6 +127,15 @@ function matchesFilter(booking: BookingListItem, filter: FilterKey) {
   return true;
 }
 
+/** What was booked, worded the way it was sold: "2 rooms", "1 whole unit", "Entire place".
+ *  Hidden for a single room, where it adds nothing. */
+function bookedSpaceLabel(booking: Pick<BookingListItem, "rooms" | "bookingStyle">): string | null {
+  const n = Math.max(1, Number(booking.rooms) || 1);
+  if (booking.bookingStyle === "ENTIRE") return "Entire place";
+  if (booking.bookingStyle === "UNITS") return `${n} whole ${n === 1 ? "unit" : "units"}`;
+  return n > 1 ? `${n} rooms` : null;
+}
+
 function formatDates(checkIn: string | null, checkOut: string | null) {
   if (!checkIn || !checkOut) return "Dates pending";
   const fmt = (iso: string) => {
@@ -165,7 +174,7 @@ function draftPayability(booking: BookingListItem) {
  * payment or a re-book. Returns the held state to show, or null.
  */
 function paymentHold(booking: BookingListItem) {
-  if (booking.paymentCase) {
+  if (paymentCaseOpen(booking)) {
     return { label: "Checking", detail: "We are checking your payment report. Do not pay again while it is open." };
   }
   if (booking.paymentNeedsReview) {
@@ -208,11 +217,19 @@ function stayStage(booking: BookingListItem) {
     // How the last attempt ended, so a failed payment never just looks "due".
     const lastFailed = booking.paymentOutcome === "FAILED";
     const lastNoResult = booking.paymentOutcome === "NO_RESULT";
-    const lastNote = lastFailed || lastNoResult ? "Your last payment attempt did not go through. " : "";
+    // NoLSAF checked a payment report and found no money arrived: say so, and let them pay again.
+    const notPaid = paymentCaseClosedNotPaid(booking);
+    const lastNote = notPaid
+      ? "We checked with the payment provider: no payment reached NoLSAF for this booking. "
+      : lastFailed || lastNoResult
+        ? "Your last payment attempt did not go through. "
+        : "";
     return {
       title: "Draft stay",
       detail: payability.canPay
-        ? lastFailed
+        ? notPaid
+          ? `${lastNote}You can pay again.`
+          : lastFailed
           ? "Your last payment attempt did not go through. You can try again."
           : lastNoResult
             ? "Your last payment attempt was not completed. If money left your account, contact NoLSAF support. Otherwise you can pay again."
@@ -223,8 +240,8 @@ function stayStage(booking: BookingListItem) {
             ? "Your previous selection is unavailable. Choose new dates or another room."
             : "Start a fresh booking with the latest availability and price.",
       status: expired || unavailable ? ("cancelled" as BadgeStatus) : ("pending" as BadgeStatus),
-      label: expired ? "Expired" : unavailable ? "Update needed" : payability.canPay ? (lastFailed ? "Payment failed" : lastNoResult ? "Not completed" : "Payment due") : "Restart",
-      actionLabel: payability.canPay ? (lastFailed || lastNoResult ? "Try again" : "Pay now") : "Re-book",
+      label: expired ? "Expired" : unavailable ? "Update needed" : payability.canPay ? (notPaid ? "No payment received" : lastFailed ? "Payment failed" : lastNoResult ? "Not completed" : "Payment due") : "Restart",
+      actionLabel: payability.canPay ? (notPaid || lastFailed || lastNoResult ? "Try again" : "Pay now") : "Re-book",
       iconColor: expired || unavailable ? colors.danger : "#b45309",
       bg: expired || unavailable ? "#fee2e2" : "#fffbeb",
       border: expired || unavailable ? "#fecaca" : "#fde68a",
@@ -569,6 +586,7 @@ export function MyBookingsScreen({ navigation }: Props) {
                               <Calendar color={colors.primary} size={14} />
                               <AppText variant="caption" weight="bold" tone="primary" style={styles.flex}>
                                 {formatDates(booking.checkIn, booking.checkOut)}
+                                {bookedSpaceLabel(booking) ? `  ·  ${bookedSpaceLabel(booking)}` : ""}
                               </AppText>
                             </View>
                             <View style={styles.classificationRow}>
@@ -681,6 +699,7 @@ export function MyBookingsScreen({ navigation }: Props) {
           propertyTitle={receiptFor.property?.title || "NoLSAF stay"}
           datesLabel={receiptFor.checkIn && receiptFor.checkOut ? formatDates(receiptFor.checkIn, receiptFor.checkOut) : null}
           amountLabel={formatAmount(receiptFor.totalAmount)}
+          bookedLabel={bookedSpaceLabel(receiptFor)}
           onClose={() => setReceiptFor(null)}
         />
       ) : null}

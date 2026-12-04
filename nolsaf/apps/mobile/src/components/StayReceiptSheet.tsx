@@ -25,6 +25,8 @@ type Props = {
   propertyTitle: string;
   /** e.g. "12 Oct 2026 to 14 Oct 2026" */
   datesLabel?: string | null;
+  /** What was booked: "2 rooms", "1 whole unit", "Entire place". */
+  bookedLabel?: string | null;
   /** e.g. "480,000 TZS" */
   amountLabel?: string | null;
 };
@@ -36,7 +38,7 @@ type Stage = "loading" | "ready" | "failed";
  * receipt page. It downloads as soon as the sheet opens, then offers open,
  * share and print.
  */
-export function StayReceiptSheet({ visible, onClose, token, bookingKey, bookingCode, propertyTitle, datesLabel, amountLabel }: Props) {
+export function StayReceiptSheet({ visible, onClose, token, bookingKey, bookingCode, propertyTitle, datesLabel, bookedLabel, amountLabel }: Props) {
   const bottomInset = useSheetBottomInset(spacing[5]);
   const [stage, setStage] = useState<Stage>("loading");
   const [receipt, setReceipt] = useState<StayReceiptFile | null>(null);
@@ -82,6 +84,7 @@ export function StayReceiptSheet({ visible, onClose, token, bookingKey, bookingC
   const facts = [
     bookingCode ? { label: "Booking code", value: bookingCode, mono: true } : null,
     datesLabel ? { label: "Stay", value: datesLabel, mono: false } : null,
+    bookedLabel ? { label: "Booked", value: bookedLabel, mono: false } : null,
     amountLabel ? { label: "Amount paid", value: amountLabel, mono: false } : null
   ].filter(Boolean) as { label: string; value: string; mono: boolean }[];
 

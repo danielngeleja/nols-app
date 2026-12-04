@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { getStayBookingMode, occupancyPrice } from "./stayPresentation";
+import { countSeparateUnits, getStayBookingMode, getStayBookingStyle, occupancyPrice } from "./stayPresentation";
 import { normalizeRoom } from "./roomSpec";
 
 describe("traveller stay presentation", () => {
@@ -8,6 +8,22 @@ describe("traveller stay presentation", () => {
     expect(getStayBookingMode({ type: "VILLA", roomsSpec: [{ bookingMode: "ENTIRE_UNIT" }] })).toBe("ENTIRE_UNIT");
     expect(getStayBookingMode({ type: "HOTEL", roomsSpec: [{ bookingMode: "ROOM" }] })).toBe("ROOM");
     expect(getStayBookingMode({ type: "VILLA", roomsSpec: [{ roomType: "Suite" }, { roomType: "Deluxe" }] })).toBe("ROOM");
+  });
+
+  it("tells separate units apart from the entire place, matching web", () => {
+    const units = {
+      type: "APARTMENT",
+      roomsSpec: [
+        { roomType: "1 Bedroom Apartment", bookingMode: "ENTIRE_UNIT" as const, unitStyle: "UNIT" as const, roomsCount: 3 },
+        { roomType: "2 Bedroom Apartment", bookingMode: "ENTIRE_UNIT" as const, unitStyle: "UNIT" as const, roomsCount: 2 }
+      ]
+    };
+    expect(getStayBookingStyle(units)).toBe("UNITS");
+    expect(countSeparateUnits(units)).toBe(5);
+    expect(getStayBookingStyle({ type: "VILLA", roomsSpec: [{ bookingMode: "ENTIRE_UNIT" }] })).toBe("ENTIRE");
+    expect(getStayBookingStyle({ type: "HOTEL", roomsSpec: [{ bookingMode: "ROOM" }] })).toBe("ROOM");
+    expect(normalizeRoom(units.roomsSpec[0], 0, "TZS", null).unitStyle).toBe("UNIT");
+    expect(normalizeRoom({ roomType: "Villa", bookingMode: "ENTIRE_UNIT" }, 0, "TZS", null).unitStyle).toBeNull();
   });
 
   it("prices additional guests against declared capacity and included guests", () => {

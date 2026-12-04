@@ -27,6 +27,9 @@ export type PublicPropertyCard = {
 
 export type RoomSpec = {
   bookingMode?: "ROOM" | "ENTIRE_UNIT";
+  /** "UNIT": one of several separate, identical units sold whole (web lib/propertyBookingMode.ts).
+   *  roomsCount is then how many of these units exist. */
+  unitStyle?: "UNIT" | null;
   roomType?: string;
   name?: string;
   code?: string;
@@ -96,17 +99,21 @@ export type PublicPropertyDetail = {
 /** Shape returned by GET /api/public/properties/verification?token=... */
 export type PropertyVerificationCertificate = {
   issuer: string;
+  /** Unguessable reference (NLS-XXXX-XXXX-X), never a row id. */
+  reference: string;
+  /** Hash of the printed fields, for comparing a printout with the live check. */
+  fingerprint: string;
   property: {
-    id: number;
     title: string;
     type: string;
     location: string;
+    operator?: string | null;
   };
   verification: {
     status: "VERIFIED";
     verifiedAt: string | null;
     verifiedBy: string;
-    verifiedByRole: string;
+    reviewerCode?: string | null;
     method: string;
     note: string;
     checklist: string[];

@@ -3,7 +3,7 @@ import { useMemo, useRef, useState } from "react";
 import { FlatList, Image, Modal, Pressable, StatusBar, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { buildPhotoTourSections } from "../properties/photoTour";
+import { buildPhotoTourSections, type PhotoTourSection } from "../properties/photoTour";
 import type { RoomSpec } from "../properties/types";
 import { ImmersivePhotoViewer } from "./ImmersivePhotoViewer";
 
@@ -30,16 +30,22 @@ function buildAlbumRows(sections: ReturnType<typeof buildPhotoTourSections>): Al
 
 export function PhotoTour({
   images,
-  roomsSpec,
+  roomsSpec = [],
+  sections: givenSections,
   initialIndex,
+  startInViewer = false,
   title,
   saved,
   onToggleSave,
   onClose
 }: {
   images: string[];
-  roomsSpec: RoomSpec[];
+  roomsSpec?: RoomSpec[];
+  /** Ready-made sections (tours group by uploaded photo category). Overrides roomsSpec. */
+  sections?: PhotoTourSection[];
   initialIndex: number;
+  /** Open straight into the full screen viewer at initialIndex instead of the album. */
+  startInViewer?: boolean;
   title: string;
   saved?: boolean;
   onToggleSave?: () => void;
@@ -47,12 +53,19 @@ export function PhotoTour({
 }) {
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
-  const sections = useMemo(() => buildPhotoTourSections(images, roomsSpec), [images, roomsSpec]);
+  const sections = useMemo(
+    () => givenSections ?? buildPhotoTourSections(images, roomsSpec),
+    [givenSections, images, roomsSpec]
+  );
   const rows = useMemo(() => buildAlbumRows(sections), [sections]);
   const orderedIndexes = useMemo(() => sections.flatMap((section) => section.imageIndexes), [sections]);
   const viewerImages = useMemo(() => orderedIndexes.map((index) => images[index]), [images, orderedIndexes]);
   const selectedSourceIndex = useRef(initialIndex);
-  const [viewerIndex, setViewerIndex] = useState<number | null>(null);
+  const [viewerIndex, setViewerIndex] = useState<number | null>(() => {
+    if (!startInViewer) return null;
+    const at = orderedIndexes.indexOf(initialIndex);
+    return at >= 0 ? at : null;
+  });
   const contentWidth = width - 32;
   const halfWidth = (contentWidth - PHOTO_GAP) / 2;
 

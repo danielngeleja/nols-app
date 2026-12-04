@@ -36,6 +36,7 @@ export * from "./ResponsiveRow";
 export * from "./ReviewSheet";
 export * from "./RouteSummaryCard";
 export * from "./SafeScreen";
+export * from "./TourPieces";
 export * from "./ScreenHeader";
 export * from "./ShareTripButton";
 export * from "./SheetModal";

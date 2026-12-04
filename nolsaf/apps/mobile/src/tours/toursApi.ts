@@ -15,7 +15,8 @@ import {
   TourGroupMembersResponse,
   TourismSite,
   TourDocumentKind,
-  TourDocumentLinkResponse
+  TourDocumentLinkResponse,
+  TourPhotoSection
 } from "./types";
 
 export const DEFAULT_TOUR_CATEGORIES = [
@@ -39,18 +40,49 @@ function isApprovedPackage(pkg: PublicTourPackageItem) {
   return ["APPROVED", "LIVE", "PUBLISHED", "ACTIVE"].includes(status);
 }
 
+function cleanPhotoList(list: unknown): string[] {
+  return (Array.isArray(list) ? list : [])
+    .map((item) => (typeof item === "string" ? item.trim() : ""))
+    .filter(Boolean);
+}
+
+/** Photo tour sections, in the order a guest wants to see them. Uploaded categories come from
+ *  the operator profile (web: Attractions, Team, Vehicles, Office, Proof); the uncategorised
+ *  gallery joins the trip moments. The logo is never a photo. Each photo appears once. */
+function profilePhotoSections(profile: PublicTourOperatorProfile): TourPhotoSection[] {
+  const classified = (profile.classifiedPhotos || {}) as Record<string, unknown>;
+  const logo = profile.companyLogoUrl || null;
+  const seen = new Set<string>(logo ? [logo] : []);
+  const take = (list: unknown) =>
+    cleanPhotoList(list).filter((url) => {
+      if (seen.has(url)) return false;
+      seen.add(url);
+      return true;
+    });
+  const sections: TourPhotoSection[] = [
+    { key: "attractions", title: "Destinations and trip moments", images: take(classified.attractions) },
+    { key: "gallery", title: "Destinations and trip moments", images: take(profile.gallery) },
+    { key: "team", title: "Our team", images: take(classified.team) },
+    { key: "vehicles", title: "Fleet", images: take(classified.vehicles) },
+    { key: "office", title: "Office", images: take(classified.office) },
+    { key: "proof", title: "Permits and certificates", images: take(classified.proof) }
+  ];
+  // Gallery photos read as trip moments, so fold them into that section.
+  const [attractions, gallery, ...rest] = sections;
+  const moments = { ...attractions, images: [...attractions.images, ...gallery.images] };
+  return [moments, ...rest].filter((s) => s.images.length > 0);
+}
+
+/** Hero and card photos: everything except permits and certificates, trip moments first. */
 function profilePhotos(profile: PublicTourOperatorProfile) {
-  const classified = profile.classifiedPhotos || {};
-  return [
-    ...(classified.attractions || []),
-    ...(profile.gallery || []),
-    ...(classified.vehicles || []),
-    ...(classified.office || []),
-    ...(classified.proof || []),
-    profile.companyLogoUrl
-  ]
-    .filter((item): item is string => Boolean(item))
-    .filter((item, index, arr) => arr.indexOf(item) === index);
+  return profilePhotoSections(profile)
+    .filter((s) => s.key !== "proof")
+    .flatMap((s) => s.images);
+}
+
+/** A package only shows a real destination photo; never an office, vehicle or permit. */
+function attractionPhotos(profile: PublicTourOperatorProfile) {
+  return cleanPhotoList((profile.classifiedPhotos as Record<string, unknown> | undefined)?.attractions);
 }
 
 function profileServices(profile: PublicTourOperatorProfile) {
@@ -120,6 +152,7 @@ function flattenFeaturedPackages(agent: PublicTourAgent, systemCommission: numbe
   if (approvedPackages.length === 0) return [];
 
   const photos = profilePhotos(profile);
+  const attractions = attractionPhotos(profile);
   const classified = profile.classifiedPhotos || {};
   const services = profileServices(profile);
   const operatorName = profile.companyName || "Approved Tour Operator";
@@ -139,7 +172,7 @@ function flattenFeaturedPackages(agent: PublicTourAgent, systemCommission: numbe
     category: String(pkg.category || "Tour package").trim(),
     currency: String(pkg.currency || "USD").toUpperCase(),
     pricePerPerson: packagePrice(pkg, profile, systemCommission),
-    image: photos[index % Math.max(photos.length, 1)] || null,
+    image: attractions[index % Math.max(attractions.length, 1)] || null,
     location,
     confidenceScore: confidenceScore && confidenceScore > 0 ? confidenceScore : null,
     averageRating: averageRating && averageRating > 0 ? averageRating : null,
@@ -315,6 +348,7 @@ function buildDiscoveryOperator(agent: PublicTourAgent, systemCommission: number
 
   const classified = profile.classifiedPhotos || {};
   const photos = profilePhotos(profile);
+  const attractions = attractionPhotos(profile);
   const services = profileServices(profile);
   const operatorName = profile.companyName || "Approved Tour Operator";
   const location = profile.physicalLocation || profile.businessAddress || profile.operatingRegions?.[0] || "Location not set";
@@ -355,7 +389,7 @@ function buildDiscoveryOperator(agent: PublicTourAgent, systemCommission: number
       category: String(pkg.category || "Tour package").trim(),
       currency: String(pkg.currency || "USD").toUpperCase(),
       pricePerPerson: packagePrice(pkg, profile, systemCommission),
-      image: photos[index % Math.max(photos.length, 1)] || null,
+      image: attractions[index % Math.max(attractions.length, 1)] || null,
       description: pkg.description?.trim() ? pkg.description.trim() : null,
       notes: pkg.notes?.trim() ? pkg.notes.trim() : null,
       difficulty: pkg.difficulty?.trim() ? pkg.difficulty.trim() : null,
@@ -402,6 +436,7 @@ function buildDiscoveryOperator(agent: PublicTourAgent, systemCommission: number
     location,
     image: photos[0] || null,
     images: photos,
+    photoSections: profilePhotoSections(profile),
     logoUrl: profile.companyLogoUrl || null,
     services,
     tourismTypes: (profile.tourismTypes || []).map((t) => String(t || "").trim()).filter(Boolean),

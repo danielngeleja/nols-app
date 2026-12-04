@@ -100,7 +100,9 @@ import {
   fetchAvailabilityRange,
   fetchPropertyDetail,
   fetchPropertyReviews,
+  countSeparateUnits,
   getStayBookingMode,
+  getStayBookingStyle,
   normalizeRoom,
   NormalizedRoom,
   parsePropertyServices,
@@ -845,7 +847,11 @@ export function PropertyDetailScreen({ navigation, route }: Props) {
   const reviewCount = reviews?.stats.totalReviews ?? 0;
   const catAvgs = reviews?.stats.categoryAverages ?? null;
   const rooms = detail.roomsSpec || [];
-  const entireUnit = getStayBookingMode(detail) === "ENTIRE_UNIT";
+  // Three booking styles, matching web: by the room, the entire place, or separate units.
+  const bookingStyle = getStayBookingStyle(detail);
+  const entireUnit = bookingStyle === "ENTIRE";
+  const unitsListing = bookingStyle === "UNITS";
+  const totalUnits = unitsListing ? countSeparateUnits(detail) : 0;
   const normalizedRooms = rooms.map((room, index) => normalizeRoom(room, index, detail.currency, detail.basePrice));
   const selectedWholeUnit = entireUnit ? normalizedRooms.find((room) => room.bookingMode === "ENTIRE_UNIT") || normalizedRooms[0] : null;
   const grossBasePrice = detail.basePrice != null ? priceWithCommission(Number(detail.basePrice), commission) : null;
@@ -882,18 +888,23 @@ export function PropertyDetailScreen({ navigation, route }: Props) {
             <AppCard>
               <AppStack gap={2}>
                 <AppText variant="bodySmall" weight="bold">
-                  {entireUnit ? "The entire place is yours" : "Choose a room for your stay"}
+                  {entireUnit ? "The entire place is yours" : unitsListing ? "Choose your unit" : "Choose a room for your stay"}
                 </AppText>
                 <AppText variant="caption" tone="muted">
                   {entireUnit
                     ? `One booking includes the whole ${labelize(detail.type || "place").toLowerCase()}${selectedWholeUnit?.bedrooms.length ? ` and all ${selectedWholeUnit.bedrooms.length} bedrooms` : ""}.`
-                    : "Each room type has its own capacity, price and availability."}
+                    : unitsListing
+                      ? "Each unit is a whole, self-contained place with every bedroom included. Booking one leaves the others available."
+                      : "Each room type has its own capacity, price and availability."}
                 </AppText>
                 <View style={styles.stayFacts}>
                   {(entireUnit ? [
                     selectedWholeUnit?.maxGuestsPerUnit || detail.maxGuests ? `Sleeps ${selectedWholeUnit?.maxGuestsPerUnit || detail.maxGuests}` : null,
                     selectedWholeUnit?.bedrooms.length || detail.totalBedrooms ? `${selectedWholeUnit?.bedrooms.length || detail.totalBedrooms} bedrooms` : null,
                     detail.totalBathrooms ? `${detail.totalBathrooms} bathrooms` : null
+                  ] : unitsListing ? [
+                    totalUnits ? `${totalUnits} ${totalUnits === 1 ? "unit" : "units"}` : null,
+                    rooms.length ? `${rooms.length} ${rooms.length === 1 ? "unit type" : "unit types"}` : null
                   ] : [
                     detail.totalBedrooms ? `${detail.totalBedrooms} rooms` : null,
                     rooms.length ? `${rooms.length} room types` : null
@@ -1010,14 +1021,18 @@ export function PropertyDetailScreen({ navigation, route }: Props) {
                 <AppText variant="caption" tone="soft">
                   per night
                 </AppText>
-                <AppButton title="Choose a room" onPress={() => goToBooking(null)} />
+                <AppButton title={unitsListing ? "Choose a unit" : "Choose a room"} onPress={() => goToBooking(unitsListing && rooms.length === 1 ? "0" : null)} />
               </AppStack>
             </AppCard> : null}
 
             {/* Availability live updates */}
             <Section title="Availability live updates" icon={<CalendarDays color={colors.primary} size={18} />}>
               <AppText variant="caption" tone="muted">
-                {entireUnit ? "Choose your dates to check the whole place." : "Choose your dates to see rooms that can be booked now."}
+                {entireUnit
+                  ? "Choose your dates to check the whole place."
+                  : unitsListing
+                    ? "Choose your dates to see units that can be booked now."
+                    : "Choose your dates to see rooms that can be booked now."}
               </AppText>
               <View style={[styles.dateFields, compactLandscape && styles.dateFieldsCompact]}>
                 <Pressable accessibilityRole="button" onPress={() => setCalendarVisible(true)} style={[styles.dateField, compactLandscape && styles.dateFieldCompact]}>
@@ -1056,8 +1071,10 @@ export function PropertyDetailScreen({ navigation, route }: Props) {
                   <View style={styles.flex}>
                     <AppText variant="bodySmall" weight="bold">
                       {availRooms && availRooms > 0
-                        ? entireUnit ? "Available for your dates" : `${availRooms} ${availRooms === 1 ? "room" : "rooms"} available`
-                        : entireUnit ? "Not available for your dates" : "No rooms available"}
+                        ? entireUnit
+                          ? "Available for your dates"
+                          : `${availRooms} ${unitsListing ? (availRooms === 1 ? "unit" : "units") : availRooms === 1 ? "room" : "rooms"} available`
+                        : entireUnit ? "Not available for your dates" : unitsListing ? "No units available" : "No rooms available"}
                     </AppText>
                     <AppText variant="caption" tone="muted">
                       {formatPretty(checkIn)} to {formatPretty(checkOut)} · {nightsBetween(checkIn, checkOut)}{" "}
@@ -1071,12 +1088,12 @@ export function PropertyDetailScreen({ navigation, route }: Props) {
             {/* Rooms */}
             {!entireUnit && rooms.length > 0 ? (
               <Section
-                title={entireUnit ? "The entire place" : "Rooms"}
+                title={unitsListing ? "Units" : "Rooms"}
                 icon={<Layers color={colors.primary} size={18} />}
                 trailing={
                   <View style={styles.chip}>
                     <AppText variant="caption" weight="bold" tone="muted">
-                      {entireUnit ? "One booking" : `${rooms.length} ${rooms.length === 1 ? "type" : "types"}`}
+                      {`${rooms.length} ${rooms.length === 1 ? "type" : "types"}`}
                     </AppText>
                   </View>
                 }
@@ -1105,7 +1122,7 @@ export function PropertyDetailScreen({ navigation, route }: Props) {
             ) : null}
 
             {/* Building information follows the bookable room choices. */}
-            {!entireUnit ? <BuildingLayout detail={detail} /> : null}
+            {!entireUnit && !unitsListing ? <BuildingLayout detail={detail} /> : null}
 
             {/* House rules */}
             {houseRules ? (
@@ -1380,11 +1397,15 @@ export function PropertyDetailScreen({ navigation, route }: Props) {
               </AppText>
             )}
             <AppText variant="caption" tone="soft">
-              {entireUnit ? "per night · entire place" : "from / night"}
+              {entireUnit ? "per night · entire place" : unitsListing ? "from / night · whole unit" : "from / night"}
             </AppText>
           </View>
           <View style={styles.reserveBtn}>
-            <AppButton compact={compactLandscape} title={entireUnit ? "Book place" : "Choose room"} onPress={() => goToBooking(entireUnit && rooms.length === 1 ? "0" : null)} />
+            <AppButton
+              compact={compactLandscape}
+              title={entireUnit ? "Book place" : unitsListing ? "Choose unit" : "Choose room"}
+              onPress={() => goToBooking((entireUnit || unitsListing) && rooms.length === 1 ? "0" : null)}
+            />
           </View>
         </View>
       </BottomActionBar>
@@ -1712,6 +1733,8 @@ function RoomCard({
   const bookingBlocked = hasDates && (roomAvailLoading || availabilityUnknown || soldOut);
   const floorChip = formatFloors(room.floors);
   const entireUnit = wholePlace;
+  // One type of several separate units: a whole place, sold by its count.
+  const separateUnit = room.unitStyle === "UNIT";
 
   return (
     <AppCard>
@@ -1724,7 +1747,7 @@ function RoomCard({
             <View style={styles.roomTitleRow}>
               <DoorClosed color={colors.softText} size={16} />
               <AppText variant="titleSm" weight="bold" numberOfLines={2} style={styles.flex}>
-                {entireUnit ? `Entire ${labelize(room.roomType)}` : labelize(room.roomType)}
+                {entireUnit && !separateUnit ? `Entire ${labelize(room.roomType)}` : labelize(room.roomType)}
               </AppText>
             </View>
             {room.floors.length > 0 ? (
@@ -1748,13 +1771,19 @@ function RoomCard({
           {!entireUnit && room.roomsCount ? (
             <View style={styles.chip}>
               <AppText variant="caption" weight="bold" tone="muted">
-                {room.roomsCount} {room.roomsCount === 1 ? "room" : "rooms"}
+                {room.roomsCount} {separateUnit ? (room.roomsCount === 1 ? "unit" : "units") : room.roomsCount === 1 ? "room" : "rooms"}
               </AppText>
             </View>
           ) : null}
         </View>
 
-        {entireUnit && room.bedrooms.length > 0 ? <View style={styles.offerGroup}>
+        {separateUnit ? (
+          <AppText variant="caption" tone="muted">
+            {room.roomsCount ? `${room.roomsCount} ${room.roomsCount === 1 ? "unit" : "units"} of this type, every bedroom included` : "Every bedroom included"}
+          </AppText>
+        ) : null}
+
+        {(entireUnit || separateUnit) && room.bedrooms.length > 0 ? <View style={styles.offerGroup}>
           <AppText variant="bodySmall" weight="bold">Sleeping layout</AppText>
           {room.bedrooms.map((bedroom, bedroomIndex) => <View key={`${bedroom.name}-${bedroomIndex}`} style={styles.bedroomRow}>
             <BedDouble color={colors.primary} size={17} />
@@ -1766,7 +1795,7 @@ function RoomCard({
           </View>)}
         </View> : null}
 
-        {(!entireUnit || room.bedrooms.length === 0) && room.bedsSummary ? (
+        {(!(entireUnit || separateUnit) || room.bedrooms.length === 0) && room.bedsSummary ? (
           <View style={styles.roomBeds}>
             <BedDouble color={colors.softText} size={16} />
             <View style={styles.flex}>
@@ -1789,7 +1818,9 @@ function RoomCard({
         ) : null}
 
         {room.maxGuestsPerUnit ? <AppText variant="caption" weight="semiBold" tone="muted">
-          {entireUnit ? `Sleeps up to ${room.maxGuestsPerUnit} guests` : `Sleeps up to ${room.maxGuestsPerUnit} guests per room`}
+          {entireUnit
+            ? `Sleeps up to ${room.maxGuestsPerUnit} guests`
+            : `Sleeps up to ${room.maxGuestsPerUnit} guests per ${separateUnit ? "unit" : "room"}`}
         </AppText> : null}
 
         {room.amenities.length > 0 ? (
@@ -1880,7 +1911,7 @@ function RoomCard({
               )}
               <View style={styles.roomPriceMeta}>
                 <AppText variant="caption" tone="soft">
-                  {entireUnit ? "per night · entire place" : "per night · per room"}
+                  {entireUnit ? "per night · entire place" : separateUnit ? "per night · whole unit" : "per night · per room"}
                 </AppText>
                 {room.discountLabel ? (
                   <View style={styles.discountChip}>
@@ -1894,7 +1925,7 @@ function RoomCard({
             </View>
             <View style={styles.payBtn}>
               <AppButton
-                title={roomAvailLoading ? "Checking" : soldOut ? "Sold out" : availabilityUnknown ? "Unavailable" : entireUnit ? "Book place" : "Choose room"}
+                title={roomAvailLoading ? "Checking" : soldOut ? "Sold out" : availabilityUnknown ? "Unavailable" : entireUnit ? "Book place" : separateUnit ? "Book this unit" : "Choose room"}
                 disabled={bookingBlocked}
                 onPress={onBook}
               />

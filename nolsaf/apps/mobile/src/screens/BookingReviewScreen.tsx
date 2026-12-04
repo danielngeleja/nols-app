@@ -46,7 +46,7 @@ import { RootStackParamList } from "../navigation/types";
 import {
   fetchAvailabilityRange,
   fetchPropertyDetail,
-  getStayBookingMode,
+  getStayBookingStyle,
   normalizeRoom,
   occupancyPrice,
   resolveBookingAvailability,
@@ -244,12 +244,18 @@ export function BookingReviewScreen({ navigation, route }: Props) {
     if (!detail) return [];
     return (detail.roomsSpec || []).map((r, i) => normalizeRoom(r, i, detail.currency, detail.basePrice));
   }, [detail]);
-  const entireUnit = detail ? getStayBookingMode(detail) === "ENTIRE_UNIT" : false;
+  // Three booking styles, matching web: by the room, the entire place, or separate units.
+  // Separate units book like rooms (pick a type, choose how many) but read as whole units.
+  const bookingStyle = detail ? getStayBookingStyle(detail) : "ROOM";
+  const entireUnit = bookingStyle === "ENTIRE";
+  const unitsListing = bookingStyle === "UNITS";
+  const roomWord = unitsListing ? "unit" : "room";
+  const roomsWord = unitsListing ? "units" : "rooms";
 
   const selectedRoomIndex = useMemo(() => {
     const selected = resolveRoomOptionIndex(roomOptions, roomCode);
-    return selected ?? (entireUnit && roomOptions.length === 1 ? 0 : null);
-  }, [roomOptions, roomCode, entireUnit]);
+    return selected ?? ((entireUnit || unitsListing) && roomOptions.length === 1 ? 0 : null);
+  }, [roomOptions, roomCode, entireUnit, unitsListing]);
   const selectedRoom = selectedRoomIndex == null ? null : roomOptions[selectedRoomIndex] ?? null;
   // One value for both availability and booking. The room's own code keeps a
   // Single with 1 Queen distinct from a Single with 1 King; the room type is
@@ -334,21 +340,21 @@ export function BookingReviewScreen({ navigation, route }: Props) {
   });
   const soldOut = availability.status === "sold_out";
   const showTotal = availability.showTotal && priceSelectionReady;
-  const selectedRoomLabel = selectedRoom ? labelize(selectedRoom.roomType) : "Selected room";
+  const selectedRoomLabel = selectedRoom ? labelize(selectedRoom.roomType) : `Selected ${roomWord}`;
   const availabilityMessage = (() => {
     switch (availability.status) {
       case "dates_required":
         return "Choose check-in and check-out dates before pricing.";
       case "room_required":
-        return entireUnit ? "Select the place before pricing." : "Select an available room before pricing.";
+        return entireUnit ? "Select the place before pricing." : `Select an available ${roomWord} before pricing.`;
       case "checking":
-        return entireUnit ? "Checking the place for your dates..." : "Checking live room availability...";
+        return entireUnit ? "Checking the place for your dates..." : `Checking live ${roomWord} availability...`;
       case "unknown":
         return "Availability could not be confirmed. Retry before payment.";
       case "sold_out":
-        return entireUnit ? "The place is unavailable for your dates. Try other dates." : `${selectedRoomLabel} is sold out for your dates. Choose another room.`;
+        return entireUnit ? "The place is unavailable for your dates. Try other dates." : `${selectedRoomLabel} is sold out for your dates. Choose another ${roomWord}.`;
       case "insufficient":
-        return entireUnit ? "The place is unavailable for your dates. Try other dates." : `Only ${avail} ${Number(avail) === 1 ? "room is" : "rooms are"} available. Reduce the number of rooms or choose another option.`;
+        return entireUnit ? "The place is unavailable for your dates. Try other dates." : `Only ${avail} ${Number(avail) === 1 ? `${roomWord} is` : `${roomsWord} are`} available. Reduce the number of ${roomsWord} or choose another option.`;
       default:
         return `${avail} available for your dates`;
     }
@@ -385,7 +391,7 @@ export function BookingReviewScreen({ navigation, route }: Props) {
       return;
     }
     if (capacityExceeded) {
-      setError(`This selection sleeps up to ${capacityLimit} guests. Reduce the guest count or choose another room.`);
+      setError(`This selection sleeps up to ${capacityLimit} guests. Reduce the guest count or choose another ${roomWord}.`);
       return;
     }
     if (guestName.trim().length < 2) {
@@ -464,15 +470,15 @@ export function BookingReviewScreen({ navigation, route }: Props) {
       case "dates_required":
         return "Choose dates";
       case "room_required":
-        return "Select a room";
+        return `Select a ${roomWord}`;
       case "checking":
         return "Checking availability";
       case "unknown":
         return "Retry availability";
       case "sold_out":
-        return entireUnit ? "Place unavailable" : "Room unavailable";
+        return entireUnit ? "Place unavailable" : unitsListing ? "Unit unavailable" : "Room unavailable";
       case "insufficient":
-        return "Not enough rooms";
+        return `Not enough ${roomsWord}`;
       default:
         return "Continue to payment";
     }
@@ -642,7 +648,7 @@ export function BookingReviewScreen({ navigation, route }: Props) {
           <AppCard>
             <AppStack gap={3}>
               <AppText variant="label" weight="bold" tone="muted">
-                ROOM
+                {unitsListing ? "UNIT" : "ROOM"}
                 <AppText variant="label" weight="bold" tone="danger">
                   {" *"}
                 </AppText>
@@ -668,7 +674,14 @@ export function BookingReviewScreen({ navigation, route }: Props) {
                       <AppText variant="bodySmall" weight="bold" numberOfLines={1}>
                         {labelize(room.roomType)}
                       </AppText>
-                      {room.bedsSummary ? (
+                      {room.unitStyle === "UNIT" ? (
+                        <AppText variant="caption" tone="soft" numberOfLines={1}>
+                          {room.bedrooms.length
+                            ? `${room.bedrooms.length} ${room.bedrooms.length === 1 ? "bedroom" : "bedrooms"}, all included`
+                            : "Whole unit"}
+                          {room.maxGuestsPerUnit ? `, sleeps ${room.maxGuestsPerUnit}` : ""}
+                        </AppText>
+                      ) : room.bedsSummary ? (
                         <AppText variant="caption" tone="soft" numberOfLines={1}>
                           {room.bedsSummary}
                         </AppText>
@@ -738,10 +751,10 @@ export function BookingReviewScreen({ navigation, route }: Props) {
             <View style={styles.counterRow}>
               <View style={styles.flex}>
                 <AppText variant="bodySmall" weight="semiBold">
-                  {entireUnit ? "Entire place" : "Rooms"}
+                  {entireUnit ? "Entire place" : unitsListing ? "Units" : "Rooms"}
                 </AppText>
                 <AppText variant="caption" tone="soft">
-                  {entireUnit ? "All bedrooms included" : "How many of this room"}
+                  {entireUnit ? "All bedrooms included" : unitsListing ? "How many of this unit, each one whole" : "How many of this room"}
                 </AppText>
               </View>
               {entireUnit ? <AppText variant="bodySmall" weight="bold">1</AppText> : <Stepper value={rooms} onChange={setRooms} min={1} max={20} />}
@@ -856,7 +869,7 @@ export function BookingReviewScreen({ navigation, route }: Props) {
                 <View style={styles.priceRow}>
                   <AppText variant="bodySmall" tone="muted" style={styles.flex}>
                     {formatStayAmount(grossPerNight)} × {Math.max(1, nights)} {nights === 1 ? "night" : "nights"}
-                    {units > 1 ? ` × ${units} rooms` : entireUnit ? " · entire place" : ""}
+                    {units > 1 ? ` × ${units} ${roomsWord}` : entireUnit ? " · entire place" : unitsListing ? " · whole unit" : ""}
                   </AppText>
                   <AppText variant="bodySmall" weight="semiBold">
                     {formatStayAmount(baseStaySubtotal)}

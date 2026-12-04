@@ -49,6 +49,8 @@ export function getBedDimensions(bedsSummary: string): string | null {
 
 export type NormalizedRoom = {
   bookingMode: "ROOM" | "ENTIRE_UNIT";
+  /** "UNIT" when this entry is one type of several separate units; null otherwise. */
+  unitStyle: "UNIT" | null;
   bedrooms: Array<{ name: string; bedsSummary: string; sleeps: number | null }>;
   maxGuestsPerUnit: number | null;
   includedGuests: number | null;
@@ -101,6 +103,7 @@ export function normalizeRoom(
   const raw = r as Record<string, unknown>;
   const sourceCode = String(r.code ?? raw.roomCode ?? "").trim() || null;
   const bookingMode = r.bookingMode === "ENTIRE_UNIT" ? "ENTIRE_UNIT" : "ROOM";
+  const unitStyle = bookingMode === "ENTIRE_UNIT" && r.unitStyle === "UNIT" ? ("UNIT" as const) : null;
   const bedrooms = Array.isArray(r.bedrooms)
     ? r.bedrooms.map((bedroom, bedroomIndex) => ({
         name: String(bedroom?.name || `Bedroom ${bedroomIndex + 1}`).trim(),
@@ -161,6 +164,7 @@ export function normalizeRoom(
 
   return {
     bookingMode,
+    unitStyle,
     bedrooms,
     maxGuestsPerUnit: positiveInteger(r.maxGuestsPerUnit ?? r.maxGuests ?? r.capacity),
     includedGuests: positiveInteger(r.includedGuests),

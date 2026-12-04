@@ -169,7 +169,7 @@ function ValidView({ certificate }: { certificate: PropertyVerificationCertifica
         <View style={styles.factGrid}>
           <Fact icon={<BadgeCheck color={colors.primary} size={16} />} label="Status" value="Verified" />
           <Fact icon={<CalendarCheck color={colors.primary} size={16} />} label="Checked on" value={formatDate(verification.verifiedAt)} />
-          <Fact icon={<UserCheck color={colors.primary} size={16} />} label="Checked by" value={verification.verifiedBy || "NoLSAF Admin"} />
+          <Fact icon={<UserCheck color={colors.primary} size={16} />} label="Checked by" value={verification.verifiedBy || "NoLSAF Verification Team"} />
         </View>
 
         <View style={styles.marksPanel}>
@@ -227,7 +227,7 @@ function ValidView({ certificate }: { certificate: PropertyVerificationCertifica
               CERTIFICATE ID
             </AppText>
             <AppText variant="bodySmall" weight="mono">
-              NLS-P-{property.id}
+              {certificate.reference || "Not available"}
             </AppText>
           </View>
         </View>

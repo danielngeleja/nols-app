@@ -7,6 +7,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useAuth } from "../auth";
 import { fetchMyBookings } from "../bookings/bookingsApi";
+import { paymentCaseOpen } from "../bookings/paymentCase";
 import type { BookingListItem } from "../bookings/types";
 import { fetchMyGroupBookings, GroupBookingListItem } from "../groupStays";
 import { useReducedMotion } from "../lib/useReducedMotion";
@@ -147,7 +148,7 @@ export function PendingBookingsCart() {
             // A payment already with the provider, under review or reported is not "payment required".
             !booking.paymentProcessing &&
             !booking.paymentNeedsReview &&
-            !booking.paymentCase &&
+            !paymentCaseOpen(booking) &&
             booking.paymentOutcome !== "PROCESSING" &&
             booking.paymentOutcome !== "SLOW" &&
             isFutureOrUnset(booking.draftExpiresAt, now) &&

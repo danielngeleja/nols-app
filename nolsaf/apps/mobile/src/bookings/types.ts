@@ -21,6 +21,8 @@ export type BookingListItem = {
   totalAmount: number | null;
   roomType?: string | null;
   rooms?: number | null;
+  /** How the stay is sold (API): by the room, the entire place, or separate units. */
+  bookingStyle?: "ROOM" | "ENTIRE" | "UNITS" | null;
   isValid: boolean;
   isPaid: boolean;
   bookingCode: string | null;
@@ -50,8 +52,11 @@ export type BookingListItem = {
    */
   paymentOutcome?: "PROCESSING" | "SLOW" | "FAILED" | "NO_RESULT" | null;
   paymentOutcomeSince?: string | null;
-  /** An open "paid but no code" report. While open, paying again is blocked. */
-  paymentCase?: { status?: string | null } | null;
+  /**
+   * A "paid but no code" report. While open, paying again is blocked.
+   * RESOLVED with resolution NOT_PAID means NoLSAF found no payment: paying again is allowed.
+   */
+  paymentCase?: { status?: string | null; resolution?: string | null } | null;
   createdAt?: string | null;
   updatedAt?: string | null;
 };
