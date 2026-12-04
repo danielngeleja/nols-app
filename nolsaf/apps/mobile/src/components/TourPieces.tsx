@@ -1,6 +1,6 @@
-import { ArrowRight, ChevronLeft, ChevronRight, Clock3, Coffee, MapPin, Moon, Sparkles, Sun, Sunrise } from "lucide-react-native";
-import { useEffect, useMemo, useState } from "react";
-import { Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { ArrowRight, Car, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Clock3, Coffee, Flag, Moon, Sparkles, Sun, Sunrise, Sunset } from "lucide-react-native";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Animated, Easing, Pressable, ScrollView, StyleSheet, View } from "react-native";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 
 import { colors, radius, spacing } from "../theme";
@@ -56,8 +56,22 @@ const PERIOD_ICON: Record<DayPeriod, typeof Sun> = {
   "Early morning": Sunrise,
   Morning: Coffee,
   Afternoon: Sun,
-  Evening: Moon,
+  Evening: Sunset,
+  Night: Moon,
   Anytime: Clock3
+};
+
+/**
+ * The colour of the sky at that hour, kept soft: ink for the time, icon and dots,
+ * line for the rail and the heading rule, soft for the icon and feel backgrounds.
+ */
+const PERIOD_TONE: Record<DayPeriod, { ink: string; line: string; soft: string }> = {
+  "Early morning": { ink: "#be185d", line: "#fbcfe8", soft: "#fdf2f8" },
+  Morning: { ink: "#b45309", line: "#fde68a", soft: "#fffbeb" },
+  Afternoon: { ink: colors.primary, line: colors.brand[100], soft: colors.brand[50] },
+  Evening: { ink: "#7c3aed", line: "#ddd6fe", soft: "#f5f3ff" },
+  Night: { ink: "#3730a3", line: "#c7d2fe", soft: "#eef2ff" },
+  Anytime: { ink: colors.softText, line: colors.border, soft: colors.surface }
 };
 
 type Step = {
@@ -93,25 +107,56 @@ function buildSteps(day: DiscoveryItineraryDay): Step[] {
   });
 }
 
+/** "Tarangire National Park" -> "Tarangire": the name a traveller says out loud. */
+function shortPlace(raw: string | null | undefined) {
+  return String(raw || "")
+    .replace(/\s+(national park|conservation area|game reserve|marine park|np)\b\.?/i, "")
+    .replace(/\s+city$/i, "")
+    .trim();
+}
+
 /**
- * Time based day by day plan: pick a day, then read it as a schedule grouped by part of the
- * day, each stop with its time window and length, and free time shown between stops.
+ * Time based day by day plan, drawn as one connected journey:
+ *
+ *   - a stepper of days joined by a line that fills up to the day you are reading
+ *   - the day's leg (from, to) on its own little road
+ *   - a single unbroken rail through the day: parts of the day are stations on it,
+ *     each activity a stop with its time, length and feel, free time as a dashed stretch
+ *   - the next day waiting at the bottom, so reading flows straight on
  */
 export function TourItinerary({ days }: { days: DiscoveryItineraryDay[] }) {
   const [active, setActive] = useState(0);
   const [expanded, setExpanded] = useState(false);
-  useEffect(() => setExpanded(false), [active]);
+  const enter = useRef(new Animated.Value(1)).current;
+  const dir = useRef(1);
 
   const day = days[Math.min(active, days.length - 1)];
   const steps = useMemo(() => (day ? buildSteps(day) : []), [day]);
-  const timedStops = useMemo(() => days.reduce((n, d) => n + d.events.length, 0), [days]);
+
+  useEffect(() => {
+    setExpanded(false);
+    enter.setValue(0);
+    Animated.timing(enter, { toValue: 1, duration: 260, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start();
+  }, [active, enter]);
+
   if (!day) return null;
+
+  const go = (i: number) => {
+    if (i === active || i < 0 || i >= days.length) return;
+    dir.current = i > active ? 1 : -1;
+    setActive(i);
+  };
 
   const head = splitDayTitle(day.title);
   const starts = steps.map((s) => s.start).filter((v): v is number => v != null);
   const ends = steps.map((s) => s.end ?? s.start).filter((v): v is number => v != null);
   const window = starts.length && ends.length ? `${formatClock(Math.min(...starts))} to ${formatClock(Math.max(...ends))}` : null;
   const longText = day.description.length > 220;
+  const next = active < days.length - 1 ? days[active + 1] : null;
+  const nextName = next ? shortPlace(splitDayTitle(next.title).to || splitDayTitle(next.title).title) : "";
+  const fit = days.length <= 5;
+
+  const slide = enter.interpolate({ inputRange: [0, 1], outputRange: [dir.current * 18, 0] });
 
   return (
     <View style={styles.itin}>
@@ -121,28 +166,37 @@ export function TourItinerary({ days }: { days: DiscoveryItineraryDay[] }) {
         </AppText>
         <AppText variant="caption" tone="soft">
           {days.length} {days.length === 1 ? "day" : "days"}
-          {timedStops ? `, ${timedStops} timed stops` : ""}
         </AppText>
       </View>
 
+      {/* Days as a connected stepper */}
       {days.length > 1 ? (
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.dayTabs}>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} scrollEnabled={!fit} contentContainerStyle={fit ? styles.stepperFit : undefined}>
           {days.map((d, i) => {
             const on = i === active;
+            const done = i < active;
             const t = splitDayTitle(d.title);
+            const name = shortPlace(t.to || t.title) || `${d.events.length} stops`;
             return (
               <Pressable
                 key={`tab-${d.day}-${i}`}
                 accessibilityRole="tab"
                 accessibilityState={{ selected: on }}
-                onPress={() => setActive(i)}
-                style={[styles.dayTab, on && styles.dayTabOn]}
+                accessibilityLabel={`Day ${d.day}, ${name}`}
+                onPress={() => go(i)}
+                style={[styles.stepNode, fit ? styles.stepNodeFit : styles.stepNodeFixed]}
               >
-                <AppText variant="caption" weight="extraBold" tone={on ? "inverse" : "primary"}>
-                  Day {d.day}
-                </AppText>
-                <AppText variant="caption" numberOfLines={1} style={on ? styles.dayTabSubOn : styles.dayTabSub}>
-                  {t.to || t.title || `${d.events.length} stops`}
+                <View style={styles.stepTrack}>
+                  <View style={[styles.stepLine, i === 0 && styles.stepLineHidden, (done || on) && styles.stepLineOn]} />
+                  <View style={[styles.stepDot, done && styles.stepDotDone, on && styles.stepDotOn]}>
+                    <AppText variant="caption" weight="extraBold" style={on ? styles.stepNumOn : done ? styles.stepNumDone : styles.stepNum}>
+                      {d.day}
+                    </AppText>
+                  </View>
+                  <View style={[styles.stepLine, i === days.length - 1 && styles.stepLineHidden, done && styles.stepLineOn]} />
+                </View>
+                <AppText variant="caption" weight={on ? "extraBold" : "semiBold"} tone={on ? "primary" : "soft"} numberOfLines={2} style={styles.stepName}>
+                  {name}
                 </AppText>
               </Pressable>
             );
@@ -150,50 +204,54 @@ export function TourItinerary({ days }: { days: DiscoveryItineraryDay[] }) {
         </ScrollView>
       ) : null}
 
-      <View style={styles.dayPanel}>
-        {head.from && head.to ? (
-          <View style={styles.dayRoute}>
-            <View style={styles.dayRouteEnd}>
-              <AppText variant="caption" tone="soft">
-                From
-              </AppText>
-              <AppText variant="bodySmall" weight="bold" numberOfLines={2}>
-                {head.from}
-              </AppText>
-            </View>
-            <View style={styles.dayRouteArrow}>
-              <ArrowRight color={colors.primary} size={16} />
-            </View>
-            <View style={styles.dayRouteEnd}>
-              <AppText variant="caption" tone="soft">
-                To
-              </AppText>
-              <AppText variant="bodySmall" weight="bold" numberOfLines={2}>
-                {head.to}
-              </AppText>
-            </View>
-          </View>
-        ) : head.title ? (
-          <AppText variant="body" weight="bold">
-            {head.title}
+      <Animated.View style={[styles.dayPanel, { opacity: enter, transform: [{ translateX: slide }] }]}>
+        {/* The day's leg */}
+        <View style={styles.dayHead}>
+          <AppText variant="caption" weight="extraBold" tone="primary" style={styles.kicker}>
+            Day {day.day}
           </AppText>
-        ) : null}
+          {head.from && head.to ? (
+            <View style={styles.leg}>
+              <View style={styles.legEnds}>
+                <AppText variant="bodySmall" weight="bold" numberOfLines={2} style={styles.legFrom}>
+                  {shortPlace(head.from) || head.from}
+                </AppText>
+                <AppText variant="bodySmall" weight="bold" numberOfLines={2} style={styles.legTo}>
+                  {shortPlace(head.to) || head.to}
+                </AppText>
+              </View>
+              <View style={styles.legRoad}>
+                <View style={styles.legDotStart} />
+                <View style={styles.legLine} />
+                <View style={styles.legCar}>
+                  <Car color={colors.primary} size={13} />
+                </View>
+                <View style={styles.legLine} />
+                <View style={styles.legDotEnd} />
+              </View>
+            </View>
+          ) : head.title ? (
+            <AppText variant="body" weight="bold">
+              {head.title}
+            </AppText>
+          ) : null}
+        </View>
 
         {window || steps.length ? (
           <View style={styles.dayFacts}>
             {window ? (
               <View style={styles.dayFact}>
                 <Clock3 color={colors.primary} size={13} />
-                <AppText variant="caption" weight="semiBold" tone="primary">
+                <AppText variant="caption" weight="bold" tone="primary">
                   {window}
                 </AppText>
               </View>
             ) : null}
             {steps.length ? (
               <View style={styles.dayFact}>
-                <MapPin color={colors.primary} size={13} />
-                <AppText variant="caption" weight="semiBold" tone="primary">
-                  {steps.length} {steps.length === 1 ? "stop" : "stops"}
+                <Sparkles color={colors.primary} size={13} />
+                <AppText variant="caption" weight="bold" tone="primary">
+                  {steps.length} {steps.length === 1 ? "activity" : "activities"}
                 </AppText>
               </View>
             ) : null}
@@ -201,43 +259,53 @@ export function TourItinerary({ days }: { days: DiscoveryItineraryDay[] }) {
         ) : null}
 
         {day.description ? (
-          <View>
-            <AppText variant="bodySmall" tone="muted" style={styles.dayText} numberOfLines={expanded || !longText ? undefined : 4}>
-              {day.description}
-            </AppText>
+          <View style={styles.dayStory}>
+            <Pressable disabled={!longText} onPress={() => setExpanded((v) => !v)}>
+              <AppText variant="bodySmall" tone="muted" style={styles.dayText} numberOfLines={expanded || !longText ? undefined : 4}>
+                {day.description.replace(/\s*\n\s*/g, " ").trim()}
+              </AppText>
+            </Pressable>
             {longText ? (
-              <Pressable accessibilityRole="button" onPress={() => setExpanded((v) => !v)} hitSlop={8}>
-                <AppText variant="caption" weight="bold" tone="primary" style={styles.readMore}>
-                  {expanded ? "Show less" : "Read more"}
-                </AppText>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={expanded ? "Show less" : "Show the whole day"}
+                onPress={() => setExpanded((v) => !v)}
+                hitSlop={8}
+                style={styles.chevronBtn}
+              >
+                {expanded ? <ChevronUp color={colors.primary} size={16} /> : <ChevronDown color={colors.primary} size={16} />}
               </Pressable>
             ) : null}
           </View>
         ) : null}
 
+        {/* The day as a schedule; each part of the day carries its own colour */}
         {steps.length ? (
           <View style={styles.schedule}>
             {steps.map((s, i) => {
               const newPeriod = i === 0 || steps[i - 1].period !== s.period;
               const PeriodIcon = PERIOD_ICON[s.period];
+              const tone = PERIOD_TONE[s.period];
               const span = s.start != null && s.end != null && s.end > s.start ? formatSpan(s.end - s.start) : "";
               const last = i === steps.length - 1;
               return (
                 <View key={s.key}>
                   {newPeriod ? (
                     <View style={styles.periodRow}>
-                      <PeriodIcon color={colors.softText} size={13} />
-                      <AppText variant="caption" weight="bold" tone="soft">
+                      <View style={[styles.periodIcon, { backgroundColor: tone.soft }]}>
+                        <PeriodIcon color={tone.ink} size={12} />
+                      </View>
+                      <AppText variant="caption" weight="extraBold" style={{ color: tone.ink }}>
                         {s.period}
                       </AppText>
-                      <View style={styles.periodRule} />
+                      <View style={[styles.periodRule, { backgroundColor: tone.line }]} />
                     </View>
                   ) : null}
                   {s.gapBefore >= 45 && !newPeriod ? (
                     <View style={styles.gapRow}>
                       <View style={styles.timeCol} />
                       <View style={styles.railCol}>
-                        <View style={styles.railDashed} />
+                        <View style={[styles.railDashed, { borderColor: tone.line }]} />
                       </View>
                       <AppText variant="caption" tone="soft" style={styles.gapText}>
                         Free time, {formatSpan(s.gapBefore)}
@@ -246,7 +314,7 @@ export function TourItinerary({ days }: { days: DiscoveryItineraryDay[] }) {
                   ) : null}
                   <View style={styles.stepRow}>
                     <View style={styles.timeCol}>
-                      <AppText variant="bodySmall" weight="extraBold" tone="primary" numberOfLines={1}>
+                      <AppText variant="bodySmall" weight="extraBold" numberOfLines={1} style={{ color: tone.ink }}>
                         {s.startLabel}
                       </AppText>
                       {s.endLabel ? (
@@ -256,8 +324,8 @@ export function TourItinerary({ days }: { days: DiscoveryItineraryDay[] }) {
                       ) : null}
                     </View>
                     <View style={styles.railCol}>
-                      <View style={[styles.railDot, i === 0 && styles.railDotFirst]} />
-                      {!last ? <View style={styles.railLine} /> : null}
+                      <View style={[styles.railDot, { borderColor: tone.ink }, newPeriod && { backgroundColor: tone.ink }]} />
+                      {!last ? <View style={[styles.railLine, { backgroundColor: tone.line }]} /> : null}
                     </View>
                     <View style={[styles.stepBody, last && styles.stepBodyLast]}>
                       <AppText variant="bodySmall" weight="semiBold" style={styles.stepText}>
@@ -271,9 +339,9 @@ export function TourItinerary({ days }: { days: DiscoveryItineraryDay[] }) {
                             </AppText>
                           ) : null}
                           {s.vibe ? (
-                            <View style={styles.vibe}>
-                              <Sparkles color={colors.primary} size={11} />
-                              <AppText variant="caption" weight="semiBold" tone="primary" numberOfLines={1}>
+                            <View style={[styles.vibe, { backgroundColor: tone.soft }]}>
+                              <Sparkles color={tone.ink} size={11} />
+                              <AppText variant="caption" weight="semiBold" numberOfLines={1} style={{ color: tone.ink }}>
                                 {s.vibe}
                               </AppText>
                             </View>
@@ -295,33 +363,39 @@ export function TourItinerary({ days }: { days: DiscoveryItineraryDay[] }) {
           </View>
         )}
 
+        {/* The next day waits at the bottom */}
         {days.length > 1 ? (
           <View style={styles.dayNav}>
-            <Pressable
-              accessibilityRole="button"
-              disabled={active === 0}
-              onPress={() => setActive((v) => Math.max(0, v - 1))}
-              style={[styles.dayNavBtn, active === 0 && styles.dayNavOff]}
-            >
-              <ChevronLeft color={colors.primary} size={16} />
-              <AppText variant="caption" weight="bold" tone="primary">
-                Day {days[Math.max(0, active - 1)].day}
-              </AppText>
-            </Pressable>
-            <Pressable
-              accessibilityRole="button"
-              disabled={active === days.length - 1}
-              onPress={() => setActive((v) => Math.min(days.length - 1, v + 1))}
-              style={[styles.dayNavBtn, active === days.length - 1 && styles.dayNavOff]}
-            >
-              <AppText variant="caption" weight="bold" tone="primary">
-                Day {days[Math.min(days.length - 1, active + 1)].day}
-              </AppText>
-              <ChevronRight color={colors.primary} size={16} />
-            </Pressable>
+            {active > 0 ? (
+              <Pressable accessibilityRole="button" accessibilityLabel={`Back to day ${days[active - 1].day}`} onPress={() => go(active - 1)} style={styles.prevBtn} hitSlop={6}>
+                <ChevronLeft color={colors.primary} size={18} />
+              </Pressable>
+            ) : null}
+            {next ? (
+              <Pressable accessibilityRole="button" onPress={() => go(active + 1)} style={({ pressed }) => [styles.nextBtn, pressed && styles.pressed]}>
+                <View style={styles.flex}>
+                  <AppText variant="caption" tone="soft">
+                    Next, day {next.day}
+                  </AppText>
+                  <AppText variant="bodySmall" weight="extraBold" numberOfLines={1}>
+                    {nextName || `${next.events.length} activities`}
+                  </AppText>
+                </View>
+                <View style={styles.nextArrow}>
+                  <ChevronRight color={colors.white} size={16} />
+                </View>
+              </Pressable>
+            ) : (
+              <View style={styles.endRow}>
+                <Flag color={colors.primary} size={14} />
+                <AppText variant="caption" weight="bold" tone="primary">
+                  Last day of the trip
+                </AppText>
+              </View>
+            )}
           </View>
         ) : null}
-      </View>
+      </Animated.View>
     </View>
   );
 }
@@ -331,6 +405,8 @@ const RAIL_COL = 20;
 
 const styles = StyleSheet.create({
   flex: { flex: 1, minWidth: 0 },
+  pressed: { opacity: 0.85 },
+  kicker: { textTransform: "uppercase", letterSpacing: 0.8 },
 
   routeWrap: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", rowGap: spacing[1], columnGap: spacing[1] },
   routeStop: { flexDirection: "row", alignItems: "center", gap: 5, maxWidth: "100%" },
@@ -340,47 +416,88 @@ const styles = StyleSheet.create({
 
   itin: { gap: spacing[3] },
   itinHead: { flexDirection: "row", alignItems: "baseline", justifyContent: "space-between", gap: spacing[2] },
-  dayTabs: { gap: spacing[2], paddingRight: spacing[4] },
-  dayTab: {
-    width: 104,
-    gap: 2,
-    borderRadius: radius.sm,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.white,
-    paddingHorizontal: spacing[3],
-    paddingVertical: spacing[2]
-  },
-  dayTabOn: { backgroundColor: colors.primary, borderColor: colors.primary },
-  dayTabSub: { color: colors.softText },
-  dayTabSubOn: { color: colors.brand[100] },
 
+  // Day stepper
+  stepperFit: { flexGrow: 1 },
+  stepNode: { alignItems: "center", gap: 6 },
+  stepNodeFit: { flex: 1, minWidth: 0 },
+  stepNodeFixed: { width: 84 },
+  stepTrack: { flexDirection: "row", alignItems: "center", alignSelf: "stretch" },
+  stepLine: { flex: 1, height: 2, backgroundColor: colors.border },
+  stepLineOn: { backgroundColor: colors.primary },
+  stepLineHidden: { backgroundColor: "transparent" },
+  stepDot: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: colors.white,
+    borderWidth: 2,
+    borderColor: colors.border
+  },
+  stepDotDone: { borderColor: colors.primary, backgroundColor: colors.brand[50] },
+  stepDotOn: { borderColor: colors.primary, backgroundColor: colors.primary, transform: [{ scale: 1.08 }] },
+  stepNum: { color: colors.softText },
+  stepNumDone: { color: colors.primary },
+  stepNumOn: { color: colors.white },
+  stepName: { textAlign: "center", paddingHorizontal: 2 },
+
+  // Day panel
   dayPanel: {
-    gap: spacing[3],
-    borderRadius: radius.md,
+    gap: spacing[4],
+    borderRadius: radius.lg,
     borderWidth: 1,
     borderColor: colors.border,
     backgroundColor: colors.white,
     padding: spacing[4]
   },
-  dayRoute: { flexDirection: "row", alignItems: "center", gap: spacing[2] },
-  dayRouteEnd: { flex: 1, minWidth: 0, gap: 1 },
-  dayRouteArrow: {
+  dayHead: { gap: spacing[2] },
+  leg: { gap: 6 },
+  legEnds: { flexDirection: "row", justifyContent: "space-between", gap: spacing[3] },
+  legFrom: { flex: 1, minWidth: 0 },
+  legTo: { flex: 1, minWidth: 0, textAlign: "right" },
+  legRoad: { flexDirection: "row", alignItems: "center" },
+  legDotStart: { width: 10, height: 10, borderRadius: 5, backgroundColor: colors.primary },
+  legDotEnd: { width: 12, height: 12, borderRadius: 6, backgroundColor: colors.white, borderWidth: 3, borderColor: colors.primary },
+  legLine: { flex: 1, height: 2, backgroundColor: colors.brand[200] },
+  legCar: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: colors.brand[50],
+    borderWidth: 1,
+    borderColor: colors.brand[100]
+  },
+  dayFacts: { flexDirection: "row", flexWrap: "wrap", gap: spacing[2] },
+  dayFact: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    borderRadius: radius.full,
+    backgroundColor: colors.brand[50],
+    paddingHorizontal: spacing[2] + 2,
+    paddingVertical: 5
+  },
+  dayStory: { gap: spacing[2] },
+  dayText: { lineHeight: 22, textAlign: "justify" },
+  chevronBtn: {
+    alignSelf: "center",
     width: 30,
     height: 30,
-    borderRadius: radius.full,
+    borderRadius: 15,
     alignItems: "center",
     justifyContent: "center",
     backgroundColor: colors.brand[50]
   },
-  dayFacts: { flexDirection: "row", flexWrap: "wrap", gap: spacing[3] },
-  dayFact: { flexDirection: "row", alignItems: "center", gap: 5 },
-  dayText: { lineHeight: 21 },
-  readMore: { marginTop: spacing[1] },
 
+  // Schedule
   schedule: { marginTop: spacing[1] },
   periodRow: { flexDirection: "row", alignItems: "center", gap: 6, marginTop: spacing[2], marginBottom: spacing[3] },
-  periodRule: { flex: 1, height: 1, backgroundColor: colors.border },
+  periodIcon: { width: 22, height: 22, borderRadius: 11, alignItems: "center", justifyContent: "center" },
+  periodRule: { flex: 1, height: 1 },
   stepRow: { flexDirection: "row", minWidth: 0 },
   timeCol: { width: TIME_COL, paddingTop: 1 },
   railCol: { width: RAIL_COL, alignItems: "center" },
@@ -393,9 +510,8 @@ const styles = StyleSheet.create({
     borderColor: colors.primary,
     backgroundColor: colors.white
   },
-  railDotFirst: { backgroundColor: colors.primary },
-  railLine: { flex: 1, width: 2, marginVertical: 3, backgroundColor: colors.brand[100] },
-  railDashed: { flex: 1, width: 2, backgroundColor: colors.border },
+  railLine: { flex: 1, width: 2, marginVertical: 3, borderRadius: 1, backgroundColor: colors.brand[100] },
+  railDashed: { flex: 1, width: 0, borderLeftWidth: 2, borderStyle: "dashed", borderColor: colors.border },
   stepBody: { flex: 1, minWidth: 0, gap: 4, paddingLeft: spacing[2], paddingBottom: spacing[4] },
   stepBodyLast: { paddingBottom: 0 },
   stepText: { lineHeight: 20 },
@@ -405,9 +521,9 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 4,
     maxWidth: "100%",
-    borderRadius: radius.xs,
+    borderRadius: radius.full,
     backgroundColor: colors.brand[50],
-    paddingHorizontal: 6,
+    paddingHorizontal: 7,
     paddingVertical: 2
   },
   gapRow: { flexDirection: "row", minHeight: 30, marginTop: -spacing[2], marginBottom: spacing[2] },
@@ -421,13 +537,21 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing[3],
     paddingVertical: spacing[2]
   },
-  dayNav: {
+
+  // Next day
+  dayNav: { flexDirection: "row", alignItems: "center", gap: spacing[2], borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border, paddingTop: spacing[3] },
+  prevBtn: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: colors.border },
+  nextBtn: {
+    flex: 1,
     flexDirection: "row",
-    justifyContent: "space-between",
-    borderTopWidth: 1,
-    borderTopColor: colors.border,
-    paddingTop: spacing[3]
+    alignItems: "center",
+    gap: spacing[3],
+    borderRadius: radius.md,
+    backgroundColor: colors.surface,
+    paddingLeft: spacing[3],
+    paddingRight: spacing[2],
+    paddingVertical: spacing[2]
   },
-  dayNavBtn: { flexDirection: "row", alignItems: "center", gap: 2, paddingVertical: spacing[1] },
-  dayNavOff: { opacity: 0 }
+  nextArrow: { width: 32, height: 32, borderRadius: 16, alignItems: "center", justifyContent: "center", backgroundColor: colors.primary },
+  endRow: { flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, paddingVertical: spacing[2] }
 });

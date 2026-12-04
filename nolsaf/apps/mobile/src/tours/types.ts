@@ -83,6 +83,15 @@ export type PublicTourAgent = {
   level?: string;
   totalCompletedTrips?: number;
   profile?: PublicTourOperatorProfile | null;
+  /** Where NoLSAF stands on each trip, keyed by package id. Built by the API. */
+  nolsafTrust?: Record<string, NolsafTrust>;
+};
+
+/** NoLSAF trust for one trip: a score out of 100 and one word, or "New" with no score yet. */
+export type NolsafTrust = {
+  score: number | null;
+  label: "Exceptional" | "Strong" | "Good" | "Building" | "New";
+  finishedTrips: number;
 };
 
 export type PublicTourAgentsResponse = {
@@ -124,6 +133,8 @@ export type DiscoveryItineraryDay = { day: number; title: string; description: s
 /** One approved package, enriched for the discovery and detail screens. */
 export type DiscoveryPackage = {
   id: string | number | null;
+  /** NoLSAF trust for this trip, from the API. Null when the API did not send one. */
+  trust: NolsafTrust | null;
   title: string;
   destination: string;
   category: string;

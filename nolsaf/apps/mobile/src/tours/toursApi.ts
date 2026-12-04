@@ -1,4 +1,4 @@
-import { apiRequest, apiUploadFile } from "../lib/apiClient";
+import { apiBaseUrl, apiRequest, apiUploadFile } from "../lib/apiClient";
 import {
   DiscoveryVehicle,
   CustomerTourBookingDetail,
@@ -40,10 +40,28 @@ function isApprovedPackage(pkg: PublicTourPackageItem) {
   return ["APPROVED", "LIVE", "PUBLISHED", "ACTIVE"].includes(status);
 }
 
+/**
+ * A photo URL the phone can actually load. Web browsers forgive what native image loaders do not:
+ * plain http is blocked by iOS and Android release builds, and a "/uploads/..." path has no host.
+ * Upgrade public http to https, give relative paths the API origin, and drop anything else.
+ */
+export function photoUrl(raw: unknown): string {
+  let u = typeof raw === "string" ? raw.trim() : "";
+  if (!u) return "";
+  if (u.startsWith("//")) u = `https:${u}`;
+  if (/^http:\/\//i.test(u) && !/^http:\/\/(localhost|127\.|10\.|192\.168\.)/i.test(u)) u = u.replace(/^http:/i, "https:");
+  if (u.startsWith("/")) {
+    try {
+      return `${apiBaseUrl().replace(/\/+$/, "")}${u}`;
+    } catch {
+      return "";
+    }
+  }
+  return /^(https?:|data:image\/|file:)/i.test(u) ? u : "";
+}
+
 function cleanPhotoList(list: unknown): string[] {
-  return (Array.isArray(list) ? list : [])
-    .map((item) => (typeof item === "string" ? item.trim() : ""))
-    .filter(Boolean);
+  return (Array.isArray(list) ? list : []).map(photoUrl).filter(Boolean);
 }
 
 /** Photo tour sections, in the order a guest wants to see them. Uploaded categories come from
@@ -51,7 +69,7 @@ function cleanPhotoList(list: unknown): string[] {
  *  gallery joins the trip moments. The logo is never a photo. Each photo appears once. */
 function profilePhotoSections(profile: PublicTourOperatorProfile): TourPhotoSection[] {
   const classified = (profile.classifiedPhotos || {}) as Record<string, unknown>;
-  const logo = profile.companyLogoUrl || null;
+  const logo = photoUrl(profile.companyLogoUrl) || null;
   const seen = new Set<string>(logo ? [logo] : []);
   const take = (list: unknown) =>
     cleanPhotoList(list).filter((url) => {
@@ -382,8 +400,11 @@ function buildDiscoveryOperator(agent: PublicTourAgent, systemCommission: number
       }))
       .filter((d) => d.title || d.description || d.events.length);
 
+    const trust = pkg.id != null ? agent.nolsafTrust?.[String(pkg.id)] : undefined;
     return {
       id: pkg.id ?? null,
+      // Built by the API; an older API sends nothing and the trip page simply hides the score.
+      trust: trust && (trust.label === "New" || typeof trust.score === "number") ? trust : null,
       title: packageTitle(pkg),
       destination: packageDestination(pkg, location),
       category: String(pkg.category || "Tour package").trim(),
@@ -437,7 +458,7 @@ function buildDiscoveryOperator(agent: PublicTourAgent, systemCommission: number
     image: photos[0] || null,
     images: photos,
     photoSections: profilePhotoSections(profile),
-    logoUrl: profile.companyLogoUrl || null,
+    logoUrl: photoUrl(profile.companyLogoUrl) || null,
     services,
     tourismTypes: (profile.tourismTypes || []).map((t) => String(t || "").trim()).filter(Boolean),
     confidenceScore: confidenceScore && confidenceScore > 0 ? confidenceScore : null,
@@ -613,9 +634,13 @@ export function applyFeaturedTourFilters(
   });
 }
 
+/**
+ * Mirrors the API's strict createTourBookingSchema (public.tourBookings.ts): unknown fields are
+ * refused, packageId must be text, and the cancellation policy must have been accepted.
+ */
 export type CreateTourBookingInput = {
   operatorAgentId: number;
-  packageId: string | number;
+  packageId: string;
   travelerCount: number;
   startDate: string;
   guestName: string;
@@ -623,6 +648,7 @@ export type CreateTourBookingInput = {
   guestEmail: string;
   nationality: string;
   notes?: string;
+  cancellationPolicyAccepted: true;
   metadata?: Record<string, unknown>;
 };
 

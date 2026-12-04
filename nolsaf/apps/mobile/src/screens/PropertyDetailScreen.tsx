@@ -27,9 +27,9 @@ import {
   Gamepad2,
   Images,
   Bus,
+  TrainFront,
   Landmark,
   Layers,
-  Lock,
   LucideIcon,
   MapPin,
   Navigation,
@@ -37,7 +37,6 @@ import {
   Plane,
   QrCode,
   Route,
-  Share2,
   ShoppingBag,
   ShieldCheck,
   Star,
@@ -75,7 +74,7 @@ import Svg, { Circle, Defs, LinearGradient, Rect, Stop } from "react-native-svg"
 
 import { useAuth } from "../auth";
 import {
-  AmenityGrid,
+  RoomAmenities,
   AppButton,
   AppCard,
   AppStack,
@@ -148,6 +147,7 @@ function facilityIcon(type: string): { Icon: LucideIcon; color: string; bg: stri
     return { Icon: Fuel, color: "#b45309", bg: "#fff8e6" };
   }
   if (t.includes("airport")) return { Icon: Plane, color: "#1d4ed8", bg: "#eaf2ff" };
+  if (t.includes("train") || t.includes("rail") || t.includes("sgr")) return { Icon: TrainFront, color: "#0f766e", bg: "#e6f6f4" };
   if (t.includes("bus") || t.includes("station")) return { Icon: Bus, color: "#b45309", bg: "#fff8e6" };
   if (t.includes("road")) return { Icon: Route, color: colors.mutedText, bg: "#f1f5f9" };
   if (t.includes("police")) return { Icon: ShieldCheck, color: "#4f46e5", bg: "#eef2ff" };
@@ -837,6 +837,12 @@ export function PropertyDetailScreen({ navigation, route }: Props) {
     detail.country
   ].filter(Boolean).join(", ");
   const parsed = parsePropertyServices(detail.services);
+  // Closest first; "near airport" style labels already shown as a named place are not repeated.
+  const nearbyFacilities = [...parsed.nearbyFacilities].sort((a, b) => (a.distanceKm ?? Infinity) - (b.distanceKm ?? Infinity));
+  const nearKey = (s: string) => s.toLowerCase().replace(/[^a-z]/g, "");
+  const nearbyExtras = Array.from(new Set(parsed.nearby.map(labelize))).filter(
+    (label) => !nearbyFacilities.some((f) => [f.type, f.name].some((v) => v && nearKey(v).includes(nearKey(label))))
+  );
   const verificationRecord = normalizeVerificationRecord(detail);
   const houseRules = parsed.houseRules;
   const amenities = parsed.amenities;
@@ -1317,62 +1323,68 @@ export function PropertyDetailScreen({ navigation, route }: Props) {
             </Section>
 
             {/* Nearby services */}
-            {parsed.nearby.length > 0 || parsed.nearbyFacilities.length > 0 ? (
+            {nearbyFacilities.length > 0 || nearbyExtras.length > 0 ? (
               <Section
                 title="Nearby services"
                 icon={<Navigation color={colors.primary} size={18} />}
                 trailing={
                   <View style={styles.chip}>
                     <AppText variant="caption" weight="bold" tone="muted">
-                      {parsed.nearby.length + parsed.nearbyFacilities.length}
+                      {nearbyFacilities.length + nearbyExtras.length}
                     </AppText>
                   </View>
                 }
               >
-                <AppStack gap={3}>
-                  {parsed.nearbyFacilities.map((f, i) => {
-                    const fi = facilityIcon(f.type || "");
+                <View style={styles.nearCard}>
+                  {nearbyFacilities.map((f, i) => {
+                    const fi = facilityIcon(`${f.type || ""} ${f.name || ""}`);
                     const Icon = fi.Icon;
+                    const meta = [f.type ? labelize(f.type) : null, f.ownership ? labelize(f.ownership) : null].filter(Boolean).join(" · ");
                     return (
-                      <View key={i} style={styles.facilityCard}>
-                        <View style={[styles.facilityIcon, { backgroundColor: fi.bg }]}>
-                          <Icon color={fi.color} size={20} />
+                      <View key={i} style={[styles.nearRow, i > 0 && styles.nearLine]}>
+                        <View style={[styles.nearIcon, { backgroundColor: fi.bg }]}>
+                          <Icon color={fi.color} size={17} />
                         </View>
                         <View style={styles.flex}>
-                          {f.name ? (
-                            <AppText variant="bodySmall" weight="bold" numberOfLines={2}>
-                              {f.name}
-                            </AppText>
-                          ) : null}
-                          {f.type || f.ownership ? (
-                            <View style={styles.facilityTags}>
-                              {f.type ? (
-                                <View style={styles.facilityTag}>
-                                  <AppText variant="caption" weight="semiBold" tone="primary">
-                                    {labelize(f.type)}
-                                  </AppText>
-                                </View>
-                              ) : null}
-                              {f.ownership ? (
-                                <View style={styles.facilityTagMuted}>
-                                  <AppText variant="caption" weight="semiBold" tone="muted">
-                                    {labelize(f.ownership)}
-                                  </AppText>
-                                </View>
-                              ) : null}
-                            </View>
-                          ) : null}
-                          {f.distanceKm != null ? (
-                            <AppText variant="caption" tone="soft">
-                              {f.distanceKm} km away
+                          <AppText variant="bodySmall" weight="bold" numberOfLines={2}>
+                            {f.name || labelize(f.type || "")}
+                          </AppText>
+                          {meta && f.name ? (
+                            <AppText variant="caption" tone="soft" numberOfLines={1}>
+                              {meta}
                             </AppText>
                           ) : null}
                         </View>
+                        {f.distanceKm != null ? (
+                          <View style={styles.nearKm}>
+                            <AppText variant="bodySmall" weight="extraBold" tone="primary">
+                              {f.distanceKm}
+                            </AppText>
+                            <AppText variant="caption" tone="soft">
+                              km
+                            </AppText>
+                          </View>
+                        ) : null}
                       </View>
                     );
                   })}
-                  {parsed.nearby.length > 0 ? <AmenityGrid items={parsed.nearby.map(labelize)} rows={2} /> : null}
-                </AppStack>
+                  {nearbyExtras.length > 0 ? (
+                    <View style={[styles.nearExtras, nearbyFacilities.length > 0 && styles.nearLine]}>
+                      <AppText variant="caption" weight="semiBold" tone="soft">
+                        Also close by
+                      </AppText>
+                      <View style={styles.nearChips}>
+                        {nearbyExtras.map((label) => (
+                          <View key={label} style={styles.nearChip}>
+                            <AppText variant="caption" weight="semiBold">
+                              {label}
+                            </AppText>
+                          </View>
+                        ))}
+                      </View>
+                    </View>
+                  ) : null}
+                </View>
               </Section>
             ) : null}
           </AppStack>
@@ -1823,36 +1835,7 @@ function RoomCard({
             : `Sleeps up to ${room.maxGuestsPerUnit} guests per ${separateUnit ? "unit" : "room"}`}
         </AppText> : null}
 
-        {room.amenities.length > 0 ? (
-          <AmenityGrid items={room.amenities.slice(0, 10).map(labelize)} />
-        ) : null}
-
-        {room.bathItems.length > 0 || room.bathPrivate ? (
-          <View style={styles.roomBath}>
-            <View style={styles.roomBathHead}>
-              <Bath color={colors.softText} size={15} />
-              <AppText variant="bodySmall" weight="semiBold">
-                Bathroom
-              </AppText>
-              {room.bathPrivate === "yes" ? (
-                <View style={styles.bathBadgePrivate}>
-                  <Lock color={colors.success} size={12} />
-                  <AppText variant="caption" weight="bold" tone="success">
-                    Private
-                  </AppText>
-                </View>
-              ) : room.bathPrivate === "no" ? (
-                <View style={styles.bathBadgeShared}>
-                  <Share2 color={colors.info} size={12} />
-                  <AppText variant="caption" weight="bold" style={styles.sharedText}>
-                    Shared
-                  </AppText>
-                </View>
-              ) : null}
-            </View>
-            {room.bathItems.length > 0 ? <AmenityGrid items={room.bathItems.map(labelize)} rows={2} /> : null}
-          </View>
-        ) : null}
+        <RoomAmenities items={room.amenities} bathItems={room.bathItems} bathPrivate={room.bathPrivate} />
 
         {room.smoking ? (
           <View style={styles.rowStart}>
@@ -3065,39 +3048,6 @@ const styles = StyleSheet.create({
     borderColor: colors.border,
     padding: spacing[3]
   },
-  roomBath: {
-    gap: spacing[2],
-    borderTopWidth: 1,
-    borderTopColor: colors.border,
-    paddingTop: spacing[3]
-  },
-  roomBathHead: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing[2],
-    flexWrap: "wrap"
-  },
-  bathBadgePrivate: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing[1],
-    borderRadius: radius.sm,
-    backgroundColor: "#dcfce7",
-    paddingHorizontal: spacing[2],
-    paddingVertical: 2
-  },
-  bathBadgeShared: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing[1],
-    borderRadius: radius.sm,
-    backgroundColor: "#eaf2ff",
-    paddingHorizontal: spacing[2],
-    paddingVertical: 2
-  },
-  sharedText: {
-    color: colors.info
-  },
   rowStart: {
     flexDirection: "row",
     alignItems: "center",
@@ -3217,43 +3167,43 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: spacing[2]
   },
-  facilityCard: {
-    minWidth: 0,
-    flexDirection: "row",
-    alignItems: "flex-start",
-    gap: spacing[3],
+  nearCard: {
     borderRadius: radius.lg,
     borderWidth: 1,
     borderColor: colors.border,
     backgroundColor: colors.white,
-    padding: spacing[3]
+    paddingHorizontal: spacing[3],
+    overflow: "hidden"
   },
-  facilityIcon: {
-    width: 44,
-    height: 44,
-    borderRadius: radius.md,
+  nearRow: { flexDirection: "row", alignItems: "center", gap: spacing[3], paddingVertical: spacing[3] },
+  nearLine: { borderTopWidth: 1, borderTopColor: colors.border },
+  nearIcon: {
+    width: 36,
+    height: 36,
+    borderRadius: radius.full,
     alignItems: "center",
     justifyContent: "center"
   },
-  facilityTags: {
+  nearKm: {
+    minWidth: 52,
     flexDirection: "row",
-    flexWrap: "wrap",
-    gap: spacing[2],
-    marginTop: spacing[1]
-  },
-  facilityTag: {
+    alignItems: "baseline",
+    justifyContent: "center",
+    gap: 2,
     borderRadius: radius.full,
     backgroundColor: colors.brand[50],
     paddingHorizontal: spacing[2],
-    paddingVertical: 2
+    paddingVertical: 4
   },
-  facilityTagMuted: {
+  nearExtras: { gap: spacing[2], paddingVertical: spacing[3] },
+  nearChips: { flexDirection: "row", flexWrap: "wrap", gap: spacing[2] },
+  nearChip: {
     borderRadius: radius.full,
-    backgroundColor: colors.surface,
     borderWidth: 1,
     borderColor: colors.border,
-    paddingHorizontal: spacing[2],
-    paddingVertical: 2
+    backgroundColor: colors.surface,
+    paddingHorizontal: spacing[3],
+    paddingVertical: 4
   },
   back: {
     position: "absolute",

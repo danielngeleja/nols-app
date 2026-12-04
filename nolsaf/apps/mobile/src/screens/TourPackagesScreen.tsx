@@ -1,10 +1,9 @@
 import { NativeStackScreenProps } from "@react-navigation/native-stack";
-import { ArrowLeft, BadgeCheck, ChevronRight, MapPin, Search, ShieldCheck, SlidersHorizontal, TicketsPlane, TrendingUp, X } from "lucide-react-native";
+import { ArrowLeft, BadgeCheck, ChevronRight, Compass, MapPin, Search, ShieldCheck, SlidersHorizontal, Star, TicketsPlane, TrendingUp, X } from "lucide-react-native";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Animated,
-  Image,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -12,7 +11,7 @@ import {
   TextInput,
   View
 } from "react-native";
-import { AnimatedCounter, AppText, countTourFilters, PhotoScrim, SafeScreen, StateView, TourFiltersSheet } from "../components";
+import { AnimatedCounter, AppText, countTourFilters, PhotoScrim, RemoteImage, SafeScreen, StateView, TourFiltersSheet } from "../components";
 import { RootStackParamList } from "../navigation/types";
 import {
   applyFeaturedTourFilters,
@@ -21,6 +20,7 @@ import {
   fetchTourCategories,
   fetchTourismSites,
   formatTourPrice,
+  photoUrl,
   tidyDuration,
   tidyPlace,
   tidyTourTitle,
@@ -246,49 +246,66 @@ export function TourPackagesScreen({ navigation }: Props) {
 
 /** One operator in the vertical browse list: photo first, then what you can book and from how much. */
 function OperatorListCard({ item, onPress }: { item: FeaturedTourOperator; onPress: () => void }) {
-  const photo = item.images[0] || item.image;
+  const photo = photoUrl(item.images[0] || item.image);
   const price = formatTourPrice(item.lowestPricePerPerson, item.currency);
   const where = tidyPlace(item.where || item.location);
+  const titles = item.packageTitles.slice(0, 2);
+  const more = item.packageTitles.length - titles.length;
+  const rating = item.averageRating && item.totalRatings > 0 ? item.averageRating : null;
+  const facts = [
+    `${item.packageCount} ${item.packageCount === 1 ? "trip" : "trips"}`,
+    item.leadDuration ? `from ${tidyDuration(item.leadDuration)}` : null,
+    item.completedTrips > 0 ? `${item.completedTrips} done` : null
+  ].filter(Boolean) as string[];
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={`Open ${item.operatorName}`}
       onPress={onPress}
-      style={({ pressed }) => [styles.opCard, pressed && styles.pressed]}
+      style={({ pressed }) => [styles.opCard, pressed && styles.opPressed]}
     >
       <View style={styles.opPhoto}>
-        {photo ? (
-          <Image source={{ uri: photo }} style={StyleSheet.absoluteFill} resizeMode="cover" />
-        ) : (
-          <View style={styles.opPhotoFallback}>
-            <TicketsPlane color="rgba(255,255,255,0.3)" size={44} />
-          </View>
-        )}
-        <PhotoScrim from={0.3} strength={0.82} />
+        <RemoteImage
+          uri={photo}
+          style={styles.opFill}
+          placeholderColor={colors.primaryDeep}
+          fallback={<TicketsPlane color="rgba(255,255,255,0.3)" size={44} />}
+        />
+        <PhotoScrim from={0.35} strength={0.85} />
         <View style={styles.opPhotoTop}>
           <View style={styles.opTag}>
-            <BadgeCheck color={colors.white} size={12} />
-            <AppText variant="caption" weight="bold" tone="inverse">
+            <BadgeCheck color={colors.primary} size={12} />
+            <AppText variant="caption" weight="bold" style={styles.opTagInk}>
               Verified
             </AppText>
           </View>
-          {item.confidenceScore ? (
+          {rating ? (
             <View style={styles.opTag}>
-              <TrendingUp color={colors.white} size={12} />
-              <AppText variant="caption" weight="bold" tone="inverse">
+              <Star color="#d97706" fill="#f59e0b" size={11} />
+              <AppText variant="caption" weight="bold" style={styles.opTagInk}>
+                {rating.toFixed(1)}
+                <AppText variant="caption" tone="soft">
+                  {" "}({item.totalRatings})
+                </AppText>
+              </AppText>
+            </View>
+          ) : item.confidenceScore ? (
+            <View style={styles.opTag}>
+              <TrendingUp color={colors.primary} size={12} />
+              <AppText variant="caption" weight="bold" style={styles.opTagInk}>
                 {Math.round(item.confidenceScore)}% confidence
               </AppText>
             </View>
           ) : null}
         </View>
         <View style={styles.opPhotoBottom}>
-          <AppText variant="titleSm" weight="extraBold" tone="inverse" numberOfLines={1}>
+          <AppText variant="title" weight="extraBold" tone="inverse" numberOfLines={1}>
             {item.operatorName}
           </AppText>
           {where ? (
             <View style={styles.inlineRow}>
               <MapPin color={colors.brand[100]} size={12} />
-              <AppText variant="caption" style={styles.opWhere} numberOfLines={1}>
+              <AppText variant="caption" weight="semiBold" style={styles.opWhere} numberOfLines={1}>
                 {where}
               </AppText>
             </View>
@@ -297,39 +314,47 @@ function OperatorListCard({ item, onPress }: { item: FeaturedTourOperator; onPre
       </View>
 
       <View style={styles.opBody}>
-        {item.packageTitles.slice(0, 2).map((t) => (
-          <View key={t} style={styles.inlineRow}>
-            <View style={styles.pkgDot} />
-            <AppText variant="bodySmall" weight="semiBold" numberOfLines={1} style={styles.shrink}>
-              {tidyTourTitle(t)}
-            </AppText>
+        {titles.length ? (
+          <View style={styles.opTrips}>
+            {titles.map((t, i) => (
+              <View key={t} style={[styles.opTripRow, i > 0 && styles.opTripLine]}>
+                <View style={styles.opTripIcon}>
+                  <Compass color={colors.primary} size={13} />
+                </View>
+                <AppText variant="bodySmall" weight="semiBold" numberOfLines={1} style={styles.shrink}>
+                  {tidyTourTitle(t)}
+                </AppText>
+              </View>
+            ))}
+            {more > 0 ? (
+              <AppText variant="caption" weight="semiBold" tone="primary" style={styles.moreLine}>
+                +{more} more {more === 1 ? "trip" : "trips"}
+              </AppText>
+            ) : null}
           </View>
-        ))}
-        {item.packageTitles.length > 2 ? (
-          <AppText variant="caption" tone="soft" style={styles.moreLine}>
-            +{item.packageTitles.length - 2} more {item.packageTitles.length - 2 === 1 ? "trip" : "trips"}
-          </AppText>
         ) : null}
 
         <View style={styles.opFoot}>
           <View style={styles.flex}>
             {price ? (
-              <AppText variant="caption" tone="soft" numberOfLines={1}>
-                From{" "}
-                <AppText variant="body" weight="extraBold" tone="primary">
-                  {price}
+              <>
+                <AppText variant="caption" tone="soft">
+                  From
                 </AppText>
-                {" "}/ person
-              </AppText>
+                <AppText variant="caption" tone="soft" numberOfLines={1}>
+                  <AppText variant="titleSm" weight="extraBold" tone="primary">
+                    {price}
+                  </AppText>
+                  {" "}/ person
+                </AppText>
+              </>
             ) : (
               <AppText variant="bodySmall" weight="bold" tone="primary">
                 Price on request
               </AppText>
             )}
             <AppText variant="caption" tone="soft" numberOfLines={1}>
-              {item.packageCount} {item.packageCount === 1 ? "package" : "packages"}
-              {item.leadDuration ? `, from ${tidyDuration(item.leadDuration)}` : ""}
-              {item.completedTrips > 0 ? `, ${item.completedTrips} trips done` : ""}
+              {facts.join(" · ")}
             </AppText>
           </View>
           <View style={styles.opBtn}>
@@ -479,41 +504,52 @@ const styles = StyleSheet.create({
     overflow: "hidden",
     ...shadows.card
   },
-  opPhoto: { height: 196, backgroundColor: colors.primaryDeep },
-  opPhotoFallback: { flex: 1, alignItems: "center", justifyContent: "center" },
+  opPressed: { opacity: 0.96, transform: [{ scale: 0.985 }] },
+  opPhoto: { height: 184, backgroundColor: colors.primaryDeep },
+  opFill: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0 },
   opPhotoTop: { position: "absolute", top: spacing[3], left: spacing[3], right: spacing[3], flexDirection: "row", justifyContent: "space-between", gap: spacing[2] },
   opTag: {
     flexDirection: "row",
     alignItems: "center",
     gap: 4,
-    borderRadius: radius.sm,
-    backgroundColor: "rgba(1,42,38,0.6)",
-    paddingHorizontal: spacing[2],
+    borderRadius: radius.full,
+    backgroundColor: "rgba(255,255,255,0.94)",
+    paddingHorizontal: spacing[2] + 2,
     paddingVertical: 4
   },
+  opTagInk: { color: colors.ink },
   opPhotoBottom: { position: "absolute", left: spacing[3], right: spacing[3], bottom: spacing[3], gap: 2 },
   opWhere: { color: colors.brand[100], flexShrink: 1 },
-  opBody: { padding: spacing[3], gap: spacing[2] },
-  pkgDot: { width: 6, height: 6, borderRadius: radius.full, backgroundColor: colors.primary },
-  moreLine: { marginLeft: 12 },
-  opFoot: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing[3],
-    borderTopWidth: 1,
-    borderTopColor: colors.border,
-    paddingTop: spacing[3],
-    marginTop: spacing[1]
+  opBody: { padding: spacing[3], gap: spacing[3] },
+  opTrips: {
+    borderRadius: radius.sm,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+    paddingHorizontal: spacing[3],
+    paddingVertical: spacing[1]
   },
+  opTripRow: { flexDirection: "row", alignItems: "center", gap: spacing[2], paddingVertical: spacing[2] },
+  opTripLine: { borderTopWidth: 1, borderTopColor: colors.border },
+  opTripIcon: {
+    width: 24,
+    height: 24,
+    borderRadius: radius.full,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: colors.brand[50]
+  },
+  moreLine: { paddingBottom: spacing[2], paddingLeft: 32 },
+  opFoot: { flexDirection: "row", alignItems: "center", gap: spacing[3] },
   opBtn: {
     flexDirection: "row",
     alignItems: "center",
     gap: 2,
-    borderRadius: radius.sm,
+    borderRadius: radius.full,
     backgroundColor: colors.primary,
-    paddingLeft: spacing[3],
-    paddingRight: spacing[2],
-    paddingVertical: spacing[2]
+    paddingLeft: spacing[4],
+    paddingRight: spacing[3],
+    paddingVertical: spacing[2] + 2
   },
   center: { alignItems: "center", justifyContent: "center", gap: spacing[3], padding: spacing[6] },
   stateWrap: { paddingHorizontal: spacing[4], paddingTop: spacing[5] }

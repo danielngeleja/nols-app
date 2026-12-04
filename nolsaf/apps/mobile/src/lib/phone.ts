@@ -119,6 +119,8 @@ export const PHONE_COUNTRY_CODES: Array<{ code: string; country: string; flag: s
   // Asia-Pacific
   { code: "+91", country: "IN", flag: "🇮🇳", label: "India" },
   { code: "+86", country: "CN", flag: "🇨🇳", label: "China" },
+  { code: "+886", country: "TW", flag: "🇹🇼", label: "Taiwan" },
+  { code: "+852", country: "HK", flag: "🇭🇰", label: "Hong Kong" },
   { code: "+81", country: "JP", flag: "🇯🇵", label: "Japan" },
   { code: "+82", country: "KR", flag: "🇰🇷", label: "South Korea" },
   { code: "+65", country: "SG", flag: "🇸🇬", label: "Singapore" },
@@ -197,6 +199,8 @@ const PHONE_RULES: Record<string, { min: number; max: number; example: string }>
   "+965": { min: 8, max: 8, example: "50012345" },
   "+91": { min: 10, max: 10, example: "9876543210" },
   "+86": { min: 11, max: 11, example: "13800138000" },
+  "+886": { min: 9, max: 9, example: "912345678" },
+  "+852": { min: 8, max: 8, example: "51234567" },
   "+81": { min: 10, max: 10, example: "9012345678" },
   "+82": { min: 9, max: 10, example: "1012345678" },
   "+65": { min: 8, max: 8, example: "81234567" },
@@ -246,6 +250,29 @@ export function isPhoneLengthValid(value: string, code: string): boolean {
   const digits = String(value ?? "").replace(/[^0-9]/g, "");
   const { min, max } = getPhoneRule(code);
   return digits.length >= min && digits.length <= max;
+}
+
+/**
+ * "+255765012370" -> { code: "+255", digits: "765012370" }, picking the longest calling code that
+ * matches. Anything that does not start with a known code falls back to Tanzania with its digits.
+ */
+export function splitPhone(value: string | null | undefined): { code: string; digits: string } {
+  const raw = String(value ?? "").replace(/[^\d+]/g, "");
+  if (!raw) return { code: DEFAULT_PHONE_COUNTRY_CODE, digits: "" };
+  const tz = normalizeTzPhone(raw);
+  if (tz) return { code: "+255", digits: tz.slice(4) };
+  if (raw.startsWith("+")) {
+    const match = [...PHONE_COUNTRY_CODES].sort((a, b) => b.code.length - a.code.length).find((c) => raw.startsWith(c.code));
+    if (match) return { code: match.code, digits: sanitizePhoneDigits(raw.slice(match.code.length), match.code) };
+  }
+  return { code: DEFAULT_PHONE_COUNTRY_CODE, digits: sanitizePhoneDigits(raw, DEFAULT_PHONE_COUNTRY_CODE) };
+}
+
+/** Calling code plus national digits as one international number, or null when the length is wrong. */
+export function joinPhone(code: string, digits: string): string | null {
+  const clean = String(digits ?? "").replace(/\D/g, "");
+  if (!isPhoneLengthValid(clean, code)) return null;
+  return `${code}${clean}`;
 }
 
 export function getPhoneLengthHint(code: string): string {

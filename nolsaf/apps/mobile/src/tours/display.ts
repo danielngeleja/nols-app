@@ -124,14 +124,16 @@ export function formatSpan(minutes: number): string {
   return m ? `${h} h ${m} min` : `${h} h`;
 }
 
-export type DayPeriod = "Early morning" | "Morning" | "Afternoon" | "Evening" | "Anytime";
+export type DayPeriod = "Early morning" | "Morning" | "Afternoon" | "Evening" | "Night" | "Anytime";
 
 export function periodOf(minutes: number | null): DayPeriod {
   if (minutes == null) return "Anytime";
+  if (minutes < 4 * 60) return "Night";
   if (minutes < 7 * 60) return "Early morning";
   if (minutes < 12 * 60) return "Morning";
   if (minutes < 17 * 60) return "Afternoon";
-  return "Evening";
+  if (minutes < 20 * 60) return "Evening";
+  return "Night";
 }
 
 /** Hide placeholder vibes like "Any". */
