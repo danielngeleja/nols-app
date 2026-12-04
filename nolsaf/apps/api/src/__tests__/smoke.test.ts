@@ -9,7 +9,9 @@ beforeAll(async () => {
   process.env.NODE_ENV = "test";
   const mod = await import("../index");
   app = (mod as any).app;
-}, 30000);
+  // Loading the whole API (every route module) now takes just over 30 s to transform
+  // on a cold run, so the old 30 s limit failed the hook before any test ran.
+}, 120000);
 
 describe("API smoke", () => {
   it("returns JSON 404 for unknown routes", async () => {
