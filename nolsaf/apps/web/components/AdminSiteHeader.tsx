@@ -27,7 +27,7 @@
 import Link from "next/link";
 import Image from "next/image";
 import { usePathname } from "next/navigation";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   BarChart3,
   Bell,
@@ -283,6 +283,28 @@ export default function AdminSiteHeader({ unreadMessages = 0 }: { unreadMessages
   }, [sessionRemainingSec]);
 
   const sessionCritical = typeof sessionRemainingSec === "number" && sessionRemainingSec <= 5 * 60;
+  const sessionLow = typeof sessionRemainingSec === "number" && sessionRemainingSec <= 15 * 60;
+  // The longest remaining time seen this session stands for its full length, so the ring empties as time runs out.
+  const [sessionTotal, setSessionTotal] = useState(0);
+  useEffect(() => {
+    if (typeof sessionRemainingSec === "number" && sessionRemainingSec > sessionTotal) setSessionTotal(sessionRemainingSec);
+  }, [sessionRemainingSec, sessionTotal]);
+  const sessionPct = sessionTotal > 0 && typeof sessionRemainingSec === "number" ? Math.max(0, Math.min(1, sessionRemainingSec / sessionTotal)) : 1;
+
+  // Sliding underline under the section tabs.
+  const navRef = useRef<HTMLDivElement>(null);
+  const tabRefs = useRef<Record<string, HTMLAnchorElement | null>>({});
+  const [tabBar, setTabBar] = useState<{ left: number; width: number } | null>(null);
+  const activeTabHref = PRIMARY_TABS.find((t) => isActive(pathname, t))?.href ?? null;
+  useLayoutEffect(() => {
+    const place = () => {
+      const el = activeTabHref ? tabRefs.current[activeTabHref] : null;
+      setTabBar(el ? { left: el.offsetLeft + 12, width: Math.max(0, el.offsetWidth - 24) } : null);
+    };
+    place();
+    window.addEventListener("resize", place);
+    return () => window.removeEventListener("resize", place);
+  }, [activeTabHref]);
   const badgeCount = unreadCount ?? unreadMessages;
   const bypassAvatarOptimizer = Boolean(avatarUrl && /^https?:\/\//i.test(avatarUrl));
 
@@ -292,7 +314,7 @@ export default function AdminSiteHeader({ unreadMessages = 0 }: { unreadMessages
   const iconButton =
     "inline-flex h-8 w-8 shrink-0 cursor-pointer appearance-none items-center justify-center rounded-lg " +
     "border-0 bg-transparent text-emerald-50/75 no-underline " +
-    "transition duration-200 hover:bg-white/[0.1] hover:text-white " +
+    "transition duration-200 hover:-translate-y-px hover:bg-white/[0.1] hover:text-white " +
     "hover:no-underline active:scale-95 focus-visible:outline-none focus-visible:ring-2 " +
     "focus-visible:ring-emerald-300/40";
 
@@ -311,6 +333,11 @@ export default function AdminSiteHeader({ unreadMessages = 0 }: { unreadMessages
           to { opacity: 1; transform: translateY(0); }
         }
         .admin-fade-in-up { animation: admin-fade-in-up 0.3s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+        @keyframes admin-bell { 0%, 100% { transform: rotate(0); } 20% { transform: rotate(14deg); } 40% { transform: rotate(-12deg); } 60% { transform: rotate(8deg); } 80% { transform: rotate(-4deg); } }
+        .admin-bell-btn:hover .admin-bell { animation: admin-bell .7s ease-in-out; transform-origin: 50% 10%; }
+        @keyframes admin-ping { 0% { transform: scale(1); opacity: .6; } 80%, 100% { transform: scale(2); opacity: 0; } }
+        .admin-ping { animation: admin-ping 2.2s cubic-bezier(0,0,.2,1) infinite; }
+        @media (prefers-reduced-motion: reduce) { .admin-session-blink, .admin-ping, .admin-bell-btn:hover .admin-bell { animation: none !important; } #admin-site-header .admin-tab-bar { transition: none !important; } }
       `}</style>
 
       <div className="public-container pt-3">
@@ -340,7 +367,7 @@ export default function AdminSiteHeader({ unreadMessages = 0 }: { unreadMessages
               <Menu className="h-5 w-5 shrink-0" strokeWidth={2} aria-hidden />
             </button>
 
-            <span className="hidden h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-solid border-white/15 bg-white shadow-sm sm:flex">
+            <span className="hidden h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-solid border-white/15 bg-white shadow-sm ring-0 ring-emerald-300/30 transition duration-300 hover:ring-4 sm:flex">
               <Image src="/assets/NoLS2025-04.png" alt="NoLSAF" width={40} height={40} className="h-9 w-9 scale-[1.9] object-contain" priority />
             </span>
 
@@ -357,50 +384,52 @@ export default function AdminSiteHeader({ unreadMessages = 0 }: { unreadMessages
               ) : null}
             </div>
 
-            {/* Jump anywhere: pages and records in one box */}
-            <div className="hidden min-w-0 flex-1 justify-center px-2 lg:flex">
-              <AdminJumpSearch />
-            </div>
-            <div className="flex-1 lg:hidden" />
+            <div className="flex-1" />
 
             {sessionLabel && (
               <div
                 className={`hidden h-10 shrink-0 select-none items-center gap-1.5 rounded-md border border-solid px-3 transition duration-200 sm:inline-flex ${
                   sessionCritical
                     ? "admin-session-blink border-rose-300/30 bg-rose-400/15 text-rose-100"
-                    : "border-white/10 bg-white/[0.06] text-emerald-50/85"
+                    : sessionLow ? "border-amber-300/25 bg-amber-400/10 text-amber-50" : "border-white/10 bg-white/[0.06] text-emerald-50/85"
                 }`}
                 title={sessionExpiresAt ? `Session ends at ${new Date(sessionExpiresAt).toLocaleTimeString()}` : "Session time remaining"}
               >
-                <Clock className={`h-3.5 w-3.5 shrink-0 ${sessionCritical ? "text-rose-200" : "text-emerald-200/80"}`} strokeWidth={2} aria-hidden />
+                <span className="relative grid h-[18px] w-[18px] shrink-0 place-items-center" aria-hidden>
+                  <svg viewBox="0 0 20 20" className="absolute inset-0 h-full w-full -rotate-90">
+                    <circle cx="10" cy="10" r="8" fill="none" stroke="rgba(255,255,255,0.12)" strokeWidth="2.2" />
+                    <circle cx="10" cy="10" r="8" fill="none" stroke={sessionCritical ? "#fda4af" : sessionLow ? "#fcd34d" : "#6ee7b7"} strokeWidth="2.2" strokeLinecap="round" strokeDasharray={2 * Math.PI * 8} strokeDashoffset={2 * Math.PI * 8 * (1 - sessionPct)} style={{ transition: "stroke-dashoffset 1s linear, stroke .3s" }} />
+                  </svg>
+                  <Clock className={`h-2.5 w-2.5 ${sessionCritical ? "text-rose-200" : sessionLow ? "text-amber-200" : "text-emerald-200/80"}`} strokeWidth={2.4} />
+                </span>
                 <span className="text-[13px] font-semibold tabular-nums tracking-tight text-white">{sessionLabel}</span>
                 <span className="hidden text-[11px] font-medium text-emerald-100/50 xl:inline">left</span>
               </div>
             )}
 
             <div className="hidden shrink-0 items-center gap-0.5 rounded-md border border-solid border-white/10 bg-white/[0.05] p-1 md:flex">
-              <button type="button" onClick={handleRefresh} disabled={isRefreshing} className={iconButton} aria-label="Refresh" title="Refresh">
-                <RefreshCw className={`h-[18px] w-[18px] shrink-0 ${isRefreshing ? "animate-spin" : ""}`} strokeWidth={2} aria-hidden />
+              <button type="button" onClick={handleRefresh} disabled={isRefreshing} className={`group ${iconButton}`} aria-label="Refresh" title="Refresh">
+                <RefreshCw className={`h-[18px] w-[18px] shrink-0 ${isRefreshing ? "animate-spin" : "transition-transform duration-500 group-hover:rotate-180"}`} strokeWidth={2} aria-hidden />
               </button>
 
-              <button type="button" onClick={openNotifications} className={`relative ${iconButton}`} aria-label="Notifications" title="Notifications">
-                <Bell className="h-[18px] w-[18px] shrink-0" strokeWidth={2} aria-hidden />
+              <button type="button" onClick={openNotifications} className={`admin-bell-btn relative ${iconButton}`} aria-label="Notifications" title="Notifications">
+                <Bell className="admin-bell h-[18px] w-[18px] shrink-0" strokeWidth={2} aria-hidden />
                 {badgeCount > 0 && (
-                  <span
-                    className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-amber-400 px-1 text-[9px] font-bold leading-none text-amber-950 ring-2 ring-[#0c3530]"
-                    aria-label={`${badgeCount} unread notifications`}
-                  >
-                    {badgeCount > 9 ? "9+" : badgeCount}
+                  <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4" aria-label={`${badgeCount} unread notifications`}>
+                    <span className="admin-ping absolute inset-0 rounded-full bg-amber-400" aria-hidden />
+                    <span className="relative flex h-4 min-w-4 items-center justify-center rounded-full bg-amber-400 px-1 text-[9px] font-bold leading-none text-amber-950 ring-2 ring-[#0c3530]">
+                      {badgeCount > 9 ? "9+" : badgeCount}
+                    </span>
                   </span>
                 )}
               </button>
 
-              <Link href="/admin/support" className={iconButton} aria-label="Support" title="Support">
-                <LifeBuoy className="h-[18px] w-[18px] shrink-0" strokeWidth={2} aria-hidden />
+              <Link href="/admin/support" className={`group ${iconButton}`} aria-label="Support" title="Support">
+                <LifeBuoy className="h-[18px] w-[18px] shrink-0 transition-transform duration-500 group-hover:rotate-90" strokeWidth={2} aria-hidden />
               </Link>
 
-              <Link href="/admin/management/settings" className={iconButton} aria-label="Settings" title="Settings">
-                <Settings className="h-[18px] w-[18px] shrink-0" strokeWidth={2} aria-hidden />
+              <Link href="/admin/management/settings" className={`group ${iconButton}`} aria-label="Settings" title="Settings">
+                <Settings className="h-[18px] w-[18px] shrink-0 transition-transform duration-500 group-hover:rotate-90" strokeWidth={2} aria-hidden />
               </Link>
             </div>
 
@@ -414,15 +443,18 @@ export default function AdminSiteHeader({ unreadMessages = 0 }: { unreadMessages
                 aria-label="Profile menu"
                 aria-expanded={profileOpen}
               >
-                {avatarUrl ? (
-                  <span className="relative block h-9 w-9 overflow-hidden rounded-full border border-solid border-white/15">
-                    <Image src={avatarUrl} alt="Profile" fill sizes="36px" unoptimized={bypassAvatarOptimizer} className="object-cover" />
-                  </span>
-                ) : (
-                  <span className="flex h-9 w-9 items-center justify-center rounded-full border border-solid border-white/15 bg-white/[0.08]">
-                    <User className="h-5 w-5 text-emerald-50/80" strokeWidth={2} aria-hidden />
-                  </span>
-                )}
+                <span className="relative block h-9 w-9 shrink-0">
+                  {avatarUrl ? (
+                    <span className="relative block h-9 w-9 overflow-hidden rounded-full border border-solid border-white/15 ring-0 ring-emerald-300/40 transition duration-300 group-hover:ring-2">
+                      <Image src={avatarUrl} alt="Profile" fill sizes="36px" unoptimized={bypassAvatarOptimizer} className="object-cover" />
+                    </span>
+                  ) : (
+                    <span className="flex h-9 w-9 items-center justify-center rounded-full border border-solid border-white/15 bg-white/[0.08] ring-0 ring-emerald-300/40 transition duration-300 group-hover:ring-2">
+                      <User className="h-5 w-5 text-emerald-50/80" strokeWidth={2} aria-hidden />
+                    </span>
+                  )}
+                  <span className="absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full bg-emerald-400 ring-2 ring-[#082f2a]" title="Signed in" aria-hidden />
+                </span>
                 <span className="hidden min-w-0 max-w-[140px] flex-col items-start text-left xl:flex">
                   <span className="block w-full truncate text-[13px] font-semibold leading-tight text-white">{userName || "Administrator"}</span>
                   <span className="block text-[11px] leading-tight text-emerald-100/50">Administrator</span>
@@ -491,11 +523,12 @@ export default function AdminSiteHeader({ unreadMessages = 0 }: { unreadMessages
             </div>
           </div>
 
+          <div className="flex items-center gap-3 border-0 border-t border-solid border-white/10 pr-3 sm:pr-5">
           <nav
-            className="scrollbar-hide relative overflow-x-auto border-0 border-t border-solid border-white/10 px-3 sm:px-5"
+            className="scrollbar-hide relative min-w-0 flex-1 overflow-x-auto px-3 sm:px-5"
             aria-label="Primary admin sections"
           >
-            <div className="flex w-max min-w-full gap-1">
+            <div ref={navRef} className="relative flex w-max min-w-full gap-1">
               {PRIMARY_TABS.map((tab) => {
                 const active = isActive(pathname, tab);
                 const waiting = tab.count && navCounts ? navCounts[tab.count] : 0;
@@ -503,24 +536,37 @@ export default function AdminSiteHeader({ unreadMessages = 0 }: { unreadMessages
                   <Link
                     key={tab.href}
                     href={tab.href}
+                    ref={(el) => { tabRefs.current[tab.href] = el; }}
                     aria-current={active ? "page" : undefined}
-                    className={`relative inline-flex min-h-11 shrink-0 items-center gap-2 border-0 px-3 text-xs font-semibold no-underline transition duration-200 hover:no-underline ${
+                    className={`group relative inline-flex min-h-11 shrink-0 items-center gap-2 border-0 px-3 text-xs font-semibold no-underline transition duration-200 hover:no-underline ${
                       active ? "text-white" : "text-emerald-50/50 hover:text-white"
                     }`}
                   >
-                    <tab.icon className={`h-4 w-4 shrink-0 ${active ? "text-emerald-300" : ""}`} strokeWidth={2} aria-hidden />
-                    {tab.label}
+                    <span aria-hidden className="pointer-events-none absolute inset-x-1 inset-y-1.5 rounded-md bg-white/[0.06] opacity-0 transition-opacity duration-200 group-hover:opacity-100" />
+                    <tab.icon className={`relative h-4 w-4 shrink-0 transition-transform duration-200 group-hover:-translate-y-px ${active ? "text-emerald-300" : ""}`} strokeWidth={2} aria-hidden />
+                    <span className="relative">{tab.label}</span>
                     {waiting > 0 ? (
                       <span className="inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-amber-400/15 px-1.5 text-[10px] font-bold tabular-nums text-amber-200" aria-label={`${waiting} waiting`}>
                         {waiting > 99 ? "99+" : waiting}
                       </span>
                     ) : null}
-                    {active ? <span className="pointer-events-none absolute inset-x-3 bottom-0 h-[2px] rounded-full bg-emerald-300 shadow-[0_0_10px_1px_rgba(110,231,183,0.55)]" aria-hidden /> : null}
                   </Link>
                 );
               })}
+              {tabBar ? (
+                <span
+                  aria-hidden
+                  className="admin-tab-bar pointer-events-none absolute bottom-0 left-0 h-[2px] rounded-full bg-emerald-300 shadow-[0_0_10px_1px_rgba(110,231,183,0.55)]"
+                  style={{ width: tabBar.width, transform: `translateX(${tabBar.left}px)`, transition: "transform .35s cubic-bezier(.2,.8,.2,1), width .35s cubic-bezier(.2,.8,.2,1)" }}
+                />
+              ) : null}
             </div>
           </nav>
+          {/* Jump anywhere: pages and records in one box. Outside the scrolling tabs so its results are not clipped. */}
+          <div className="hidden w-[300px] shrink-0 py-1.5 lg:block xl:w-[360px]">
+            <AdminJumpSearch compact />
+          </div>
+          </div>
         </div>
       </div>
     </header>
