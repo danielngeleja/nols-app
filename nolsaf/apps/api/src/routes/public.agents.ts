@@ -16,6 +16,7 @@ import { publicCacheKey, withCache } from "../lib/performance.js";
 import { signOperatorVerificationToken, verifyOperatorVerificationToken } from "../lib/operatorVerificationToken.js";
 import { operatorCertificateChecks, operatorCertificateReference } from "../lib/propertyCertificate.js";
 import { publicOperatorProfile } from "../lib/operatorPackages.js";
+import { nolsafTrustByPackage } from "../lib/nolsafTrust.js";
 
 const router = Router();
 
@@ -346,17 +347,22 @@ router.get(
 
       const tripConfidenceByAgent = await buildTripConfidenceByAgent(agents.map((agent) => agent.id));
       const visibleAgents = agents
-        .map((a) => ({
-          id: a.id,
-          publicKey: a.publicKey,
-          level: a.level,
-          totalCompletedTrips: a.totalCompletedTrips,
-          verification: buildPublicOperatorVerification(a),
-          profile: (() => {
-            const profile = approvedProfile(a.operatorProfile);
-            return profile ? { ...profile, tripConfidence: tripConfidenceByAgent.get(a.id) || summarizeTripConfidence([]) } : null;
-          })(),
-        }))
+        .map((a) => {
+          const approved = approvedProfile(a.operatorProfile);
+          const tripConfidence = tripConfidenceByAgent.get(a.id) || summarizeTripConfidence([]);
+          const verification = buildPublicOperatorVerification(a);
+          return {
+            id: a.id,
+            publicKey: a.publicKey,
+            level: a.level,
+            totalCompletedTrips: a.totalCompletedTrips,
+            verification,
+            profile: approved ? { ...approved, tripConfidence } : null,
+            nolsafTrust: approved
+              ? nolsafTrustByPackage({ verified: Boolean(verification), level: a.level, totalCompletedTrips: a.totalCompletedTrips, profile: approved, tripConfidence })
+              : {},
+          };
+        })
         .filter((a) => Boolean(a.profile));
 
       return { items: visibleAgents, total: visibleAgents.length, page, pageSize };
@@ -442,13 +448,23 @@ router.get(
       if (!agent || !profile) return null;
 
       const tripConfidenceByAgent = await buildTripConfidenceByAgent([agent.id]);
+      const tripConfidence = tripConfidenceByAgent.get(agent.id) || summarizeTripConfidence([]);
+      const verification = buildPublicOperatorVerification(agent);
       return {
         id: agent.id,
         publicKey: agent.publicKey,
         level: agent.level,
         totalCompletedTrips: agent.totalCompletedTrips,
-        verification: buildPublicOperatorVerification(agent),
-        profile: { ...profile, tripConfidence: tripConfidenceByAgent.get(agent.id) || summarizeTripConfidence([]) },
+        verification,
+        profile: { ...profile, tripConfidence },
+        // Where NoLSAF stands on each trip, built server side (lib/nolsafTrust.ts).
+        nolsafTrust: nolsafTrustByPackage({
+          verified: Boolean(verification),
+          level: agent.level,
+          totalCompletedTrips: agent.totalCompletedTrips,
+          profile,
+          tripConfidence,
+        }),
       };
     }, { ttl: 30, tags: ["public:agents"] });
 
