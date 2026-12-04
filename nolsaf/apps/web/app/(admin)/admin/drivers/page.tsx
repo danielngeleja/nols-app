@@ -7,7 +7,6 @@ import {
   RefreshCw, Send, Star, Truck, UserPlus, XCircle,
 } from "lucide-react";
 import apiClient from "@/lib/apiClient";
-import DriverWorkspaceTabs from "@/components/admin/drivers/DriverWorkspaceTabs";
 
 type Pipeline = { notSubmitted: number; inReview: number; changesRequested: number; changesSent: number; approved: number; rejected: number; revoked: number };
 type Summary = {
@@ -129,7 +128,6 @@ export default function AdminDriversPage() {
 
   return (
     <div className="drv w-full min-w-0 space-y-4">
-      <DriverWorkspaceTabs group="overview" />
       <style>{`
         .drv, .drv * { box-sizing: border-box; }
         @keyframes drvRise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }

@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * The driver file's tools (trips, activities, stats, level, bonuses,
+ * The driver file's tools (trips, earnings, level, bonuses,
  * referrals, reminders, assignment audit) in one popup over the file.
  * Tabs switch tools without closing; each tool links to its full page.
  */
@@ -9,19 +9,18 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { ComponentType, ReactNode, SVGProps } from "react";
 import Link from "next/link";
 import {
-  Activity, AlertTriangle, Award, BarChart3, Bell, Check, Copy, ExternalLink, History, Route, Trophy, UserPlus, X,
+  AlertTriangle, Award, BarChart3, Bell, Check, Copy, ExternalLink, History, Route, Trophy, UserPlus, X,
 } from "lucide-react";
 import apiClient from "@/lib/apiClient";
 import { titleCase } from "./DriversHeader";
 import AssignmentHistory from "./AssignmentHistory";
 
-export type DriverToolKey = "trips" | "activities" | "stats" | "level" | "bonuses" | "referrals" | "reminders" | "audit";
+export type DriverToolKey = "trips" | "stats" | "level" | "bonuses" | "referrals" | "reminders" | "audit";
 type Icon = ComponentType<SVGProps<SVGSVGElement>>;
 
 export const DRIVER_TOOLS: Array<{ key: DriverToolKey; label: string; hint: string; Icon: Icon; page: (ref: string) => string }> = [
   { key: "trips", label: "Trips", hint: "Every trip and its route", Icon: Route, page: (r) => `/admin/drivers/trips?driverId=${r}` },
-  { key: "activities", label: "Activities", hint: "Counts across the account", Icon: Activity, page: (r) => `/admin/drivers/activities?driverId=${r}` },
-  { key: "stats", label: "Stats", hint: "Earnings and payouts", Icon: BarChart3, page: (r) => `/admin/drivers/stats?driverId=${r}` },
+  { key: "stats", label: "Earnings", hint: "Earnings and payouts", Icon: BarChart3, page: () => "/admin/drivers/revenues" },
   { key: "level", label: "Level", hint: "Progress to the next level", Icon: Trophy, page: (r) => `/admin/drivers/levels?driverId=${r}` },
   { key: "bonuses", label: "Bonuses", hint: "Bonuses granted", Icon: Award, page: (r) => `/admin/drivers/bonuses?driverId=${r}` },
   { key: "referrals", label: "Referrals", hint: "People they brought in", Icon: UserPlus, page: (r) => `/admin/drivers/referrals?driverId=${r}` },
@@ -40,7 +39,6 @@ const pretty = (s: unknown) => titleCase(String(s ?? "").replace(/_/g, " "));
 function urlFor(tool: DriverToolKey, id: number) {
   switch (tool) {
     case "trips": return `/api/admin/drivers/trips?driverId=${id}&page=1&pageSize=25`;
-    case "activities": return `/api/admin/drivers/${id}/activities`;
     case "stats": return `/api/admin/drivers/${id}/stats?date=${new Date().toLocaleDateString("en-CA", { timeZone: EAT })}`;
     case "level": return `/api/admin/drivers/${id}/level`;
     case "bonuses": return `/api/admin/drivers/${id}/bonuses?page=1&pageSize=25`;
@@ -266,23 +264,6 @@ function ToolBody({ tool, data }: { tool: DriverToolKey; data: any }) {
               </li>
             ))}
           </List>
-        </>
-      );
-    }
-
-    case "activities": {
-      const a = data?.activities ?? {};
-      return (
-        <>
-          <Tiles items={[
-            { label: "Trips, all time", value: a.totalTrips ?? 0 },
-            { label: "Trips today", value: a.todayTrips ?? 0 },
-            { label: "Invoices", value: a.totalInvoices ?? 0 },
-            { label: "Referrals", value: a.referrals ?? 0 },
-            { label: "Bonuses", value: a.bonuses ?? 0 },
-            { label: "Unread reminders", value: a.unreadReminders ?? 0, tone: a.unreadReminders ? "warn" : undefined },
-          ]} />
-          <p className="m-0 mt-3 text-[12px] text-neutral-500">Driver since {date(data?.driver?.createdAt)}. Counted {dateTime(data?.lastUpdated)} EAT.</p>
         </>
       );
     }

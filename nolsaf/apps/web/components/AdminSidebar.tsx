@@ -268,7 +268,7 @@ const longStayDetails: Item[] = [
 ];
 
 const driverDetails: Item[] = [
-  { href: "/admin/drivers", label: "Overview", Icon: LayoutDashboard, also: ["/admin/drivers/dashboard", "/admin/drivers/stats", "/admin/drivers/activities"] },
+  { href: "/admin/drivers", label: "Overview", Icon: LayoutDashboard, also: ["/admin/drivers/dashboard"] },
   { href: "/admin/drivers/vetting", label: "Vetting", Icon: ShieldCheck },
   { href: "/admin/drivers/all", label: "Drivers", Icon: Truck, also: ["/admin/drivers/file", "/admin/drivers/audit"] },
   { href: "/admin/drivers/trips", label: "Trips", Icon: Calendar },

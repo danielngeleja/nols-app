@@ -150,24 +150,25 @@ function DriverFile({ id }: { id: number }) {
         title={loading && !driver ? "Loading" : name}
         subtitle={driver ? (
           <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1">
-            <span className="inline-flex items-center gap-1.5 font-medium text-white/80"><span className={`h-1.5 w-1.5 rounded-full ${stage.dot}`} aria-hidden />{stage.label}</span>
-            {driver.isVipDriver ? <span className="rounded bg-amber-300/15 px-1.5 text-[11px] font-semibold text-amber-200">VIP</span> : null}
+            <span className="inline-flex items-center gap-1.5 font-medium text-neutral-700"><span className={`h-1.5 w-1.5 rounded-full ${stage.dot}`} aria-hidden />{stage.label}</span>
+            {driver.isVipDriver ? <span className="rounded bg-amber-50 px-1.5 text-[11px] font-semibold text-amber-800 ring-1 ring-inset ring-amber-200">VIP</span> : null}
             {offline ? <span className="inline-flex items-center gap-1"><WifiOff className="h-3 w-3" aria-hidden /> Offline</span> : null}
             <span>Joined {eatDate(driver.createdAt)}</span>
           </span>
         ) : undefined}
-        lead={<span className="inline-flex h-12 w-12 flex-shrink-0 items-center justify-center rounded-md bg-white text-[15px] font-bold text-[#0b2420]" aria-hidden>{initials(name)}</span>}
+        lead={<span className="inline-flex h-12 w-12 flex-shrink-0 items-center justify-center rounded-full bg-[#02665e] text-[15px] font-bold text-white" aria-hidden>{initials(name)}</span>}
         figures={figures}
         loading={loading && !perf}
         onRefresh={() => void load()}
         activeHref="/admin/drivers/all"
         showTabs={false}
+        tone="light"
         actions={
           <button
             type="button"
             onClick={() => void print()}
             disabled={printing || !driver}
-            className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-md border-0 bg-white px-3.5 text-[13px] font-semibold text-[#0b2420] [font-family:inherit] transition-colors hover:bg-emerald-50 disabled:cursor-not-allowed disabled:opacity-60"
+            className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-md border-0 bg-[#02665e] px-3.5 text-[13px] font-semibold text-white [font-family:inherit] transition-colors hover:bg-[#015049] disabled:cursor-not-allowed disabled:opacity-60"
           >
             {printing ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <Printer className="h-4 w-4" aria-hidden />}
             Print statement

@@ -103,7 +103,10 @@ export default function DriversHeader({
   actions,
   showTabs = true,
   tabs = DRIVER_TABS,
+  tone = "dark",
 }: {
+  /** light: a white card, used on one record (the driver file) instead of the dark section band. */
+  tone?: "dark" | "light";
   /** Buttons beside refresh, e.g. Print statement. */
   actions?: ReactNode;
   /** The driver file hides the section tabs; it is one record, not a section. */
@@ -121,37 +124,38 @@ export default function DriversHeader({
   /** Shown left of the title, e.g. an avatar on the driver file. */
   lead?: ReactNode;
 }) {
+  const light = tone === "light";
   return (
-    <header className="rounded-lg border border-solid border-[#12342f] bg-[#0b2420] text-white">
-      <div className="flex flex-col gap-4 px-5 pb-3 pt-5 lg:flex-row lg:items-end">
+    <header className={light ? "rounded-lg border border-solid border-neutral-200 bg-white text-neutral-900" : "rounded-lg border border-solid border-[#12342f] bg-[#0b2420] text-white"}>
+      <div className={`flex flex-col gap-4 px-5 lg:flex-row ${light ? "py-4 lg:items-center" : "pb-3 pt-5 lg:items-end"}`}>
         <div className="flex min-w-0 flex-1 items-center gap-3.5">
           {lead}
           <div className="min-w-0">
-            <p className="m-0 text-[12px] font-semibold text-emerald-300/90">{kicker}</p>
+            <p className={`m-0 text-[12px] font-semibold ${light ? "text-[#02665e]" : "text-emerald-300/90"}`}>{kicker}</p>
             <h1 className="m-0 mt-1 truncate text-[22px] font-bold tracking-tight">{title}</h1>
-            {subtitle ? <p className="m-0 mt-1 text-[12.5px] text-white/55">{subtitle}</p> : null}
+            {subtitle ? <p className={`m-0 mt-1 text-[12.5px] ${light ? "text-neutral-500" : "text-white/55"}`}>{subtitle}</p> : null}
           </div>
         </div>
-        <dl className="m-0 grid grid-cols-2 gap-x-6 gap-y-3 sm:grid-cols-4">
+        <dl className={`m-0 grid grid-cols-2 gap-y-3 sm:grid-cols-4 ${light ? "gap-x-0 sm:divide-x sm:divide-neutral-200" : "gap-x-6"}`}>
           {figures.map((f) => (
-            <div key={f.label} className={f.visual ? "min-w-[7.5rem]" : "min-w-[5.5rem]"}>
-              <dt className="flex items-center gap-1.5 text-[11.5px] text-white/50">{f.icon}{f.label}</dt>
-              <dd className={`m-0 mt-0.5 text-[22px] font-semibold tabular-nums leading-none ${f.warn ? "text-amber-300" : "text-white"}`}>
-                {loading ? <span className="inline-block h-5 w-8 animate-pulse rounded bg-white/10 align-middle" /> : typeof f.value === "number" ? f.value.toLocaleString() : f.value}
+            <div key={f.label} className={`${f.visual ? "min-w-[7.5rem]" : "min-w-[5.5rem]"} ${light ? "px-5" : ""}`}>
+              <dt className={`flex items-center gap-1.5 text-[11.5px] ${light ? "text-neutral-500" : "text-white/50"}`}>{f.icon}{f.label}</dt>
+              <dd className={`m-0 mt-0.5 text-[22px] font-semibold tabular-nums leading-none ${f.warn ? (light ? "text-amber-700" : "text-amber-300") : light ? "text-neutral-900" : "text-white"}`}>
+                {loading ? <span className={`inline-block h-5 w-8 animate-pulse rounded align-middle ${light ? "bg-neutral-100" : "bg-white/10"}`} /> : typeof f.value === "number" ? f.value.toLocaleString() : f.value}
               </dd>
               {f.visual && !loading ? <dd className="m-0 mt-1.5">{f.visual}</dd> : null}
-              {f.hint ? <dd className="m-0 mt-1 text-[11px] text-white/40">{f.hint}</dd> : null}
+              {f.hint ? <dd className={`m-0 mt-1 text-[11px] ${light ? "text-neutral-400" : "text-white/40"}`}>{f.hint}</dd> : null}
             </div>
           ))}
         </dl>
-        {actions ? <div className="flex flex-shrink-0 items-center gap-2 self-start lg:self-end">{actions}</div> : null}
+        {actions ? <div className={`flex flex-shrink-0 items-center gap-2 self-start ${light ? "lg:self-center" : "lg:self-end"}`}>{actions}</div> : null}
         {onRefresh ? (
           <button
             type="button"
             onClick={onRefresh}
             disabled={loading}
             aria-label="Refresh"
-            className="inline-flex h-9 w-9 flex-shrink-0 cursor-pointer items-center justify-center self-start rounded-md border border-solid border-white/15 bg-transparent text-white/70 transition-colors hover:bg-white/10 hover:text-white disabled:opacity-50 lg:self-end"
+            className={`inline-flex h-9 w-9 flex-shrink-0 cursor-pointer items-center justify-center self-start rounded-md border border-solid bg-transparent transition-colors disabled:opacity-50 ${light ? "border-neutral-200 text-neutral-500 hover:bg-neutral-50 hover:text-neutral-900 lg:self-center" : "border-white/15 text-white/70 hover:bg-white/10 hover:text-white lg:self-end"}`}
           >
             <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
           </button>
@@ -174,7 +178,7 @@ export default function DriversHeader({
             </Link>
           );
         })}
-      </nav> : <div className="h-2" aria-hidden />}
+      </nav> : light ? null : <div className="h-2" aria-hidden />}
     </header>
   );
 }
