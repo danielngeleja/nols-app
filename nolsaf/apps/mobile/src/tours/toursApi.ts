@@ -242,7 +242,7 @@ function buildFeaturedOperator(agent: PublicTourAgent, systemCommission: number)
   const lowestPackage = pricedPackages[0]?.pkg || approvedPackages[0];
   const unpriced = approvedPackages.filter((pkg) => !pricedPackages.some((e) => e.pkg === pkg));
   const daysOf = (pkg: PublicTourPackageItem) => {
-    const m = `${pkg.duration ?? ""} ${packageTitle(pkg)}`.match(/(d+)s*-?s*days?/i);
+    const m = `${pkg.duration ?? ""} ${packageTitle(pkg)}`.match(/(\d+)\s*-?\s*days?/i);
     const asNumber = Number(pkg.duration);
     return m ? Number(m[1]) : Number.isFinite(asNumber) && asNumber > 0 ? asNumber : null;
   };
