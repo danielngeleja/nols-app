@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { NightlyPriceDialog } from "./NightlyPriceDialog";
 import { InfoTip } from "./InfoTip";
-import { BedDouble, BedSingle, Banknote, Check, KeyRound, Layers, Minus, Plus, Pencil, Trash2, Users } from "lucide-react";
+import { BedDouble, BedSingle, Banknote, Check, Copy, KeyRound, Layers, Minus, Plus, Pencil, Trash2, Users } from "lucide-react";
 import { RoomPhotoSlots } from "./RoomPhotoSlots";
 import { declaredGuestCapacity, firstIncompleteBedroomIndex, hasCompleteBedrooms, type BedKey, type BedroomLayout } from "@/lib/listingInventory";
 
@@ -151,6 +151,33 @@ export function EntireUnitEditor({
   const toggle = (list: string[], setList: (value: string[]) => void, item: string) =>
     setList(list.includes(item) ? list.filter((value) => value !== item) : [...list, item]);
 
+  // Same as previous: copy the amenities of the last saved unit type.
+  const previousUnit = unitsMode ? definedRooms.filter((_, index) => index !== editingRoomIndex).at(-1) : undefined;
+  // What the lists held before copying, so Undo copy puts them back exactly.
+  const [copySnapshot, setCopySnapshot] = useState<{ other: string[]; bath: string[]; text: string } | null>(null);
+  useEffect(() => { setCopySnapshot(null); }, [definedRooms.length, editingRoomIndex]);
+  const undoCopy = () => {
+    if (!copySnapshot) return;
+    setOtherAmenities(copySnapshot.other);
+    setBathItems(copySnapshot.bath);
+    setOtherAmenitiesText(copySnapshot.text);
+    setCopySnapshot(null);
+  };
+  const copyFrom = (unit: any) => {
+    setCopySnapshot({ other: otherAmenities, bath: bathItems, text: otherAmenitiesText });
+    const known = new Set([...UNIT_AMENITY_ITEMS, ...sharedOptions]);
+    const saved: string[] = Array.isArray(unit?.otherAmenities) ? unit.otherAmenities : [];
+    setOtherAmenities(Array.from(new Set(saved.filter((item) => known.has(item)))));
+    setOtherAmenitiesText(saved.filter((item) => !known.has(item)).join(", "));
+    setBathItems(Array.isArray(unit?.bathItems) ? unit.bathItems.filter((item: string) => bathOptions.includes(item)) : []);
+  };
+  const renderGroup = (key: string, title: ReactNode, items: string[], list: string[], setList: (value: string[]) => void) => {
+    return <div key={key}>
+      <span className="ap-label">{title}</span>
+      <div className="ap-checks">{items.map((item) => <label key={item} className={`ap-check${list.includes(item) ? " is-on" : ""}`}><input type="checkbox" className="sr-only" checked={list.includes(item)} onChange={() => toggle(list, setList, item)} /><span>{item}</span></label>)}</div>
+    </div>;
+  };
+
   return <div className="ap-step-ground space-y-4">
     {!hasSavedUnit && <>
     {unitsMode && <section className="ap-card">
@@ -261,6 +288,15 @@ export function EntireUnitEditor({
     <section className="ap-card">
       <header className="ap-card-head"><span className="ap-card-head-no">{n(2)}</span><div className="ap-card-head-copy"><h3 className="ap-card-title">{monthly ? "What comes with the home?" : unitsMode ? `What is inside each ${unitName}?` : "What is inside this unit?"}</h3><p className="ap-card-sub">{monthly ? "Everything the tenant gets for the whole lease. Tick only what is really there: NoLSAF checks it on the inspection." : "Select only amenities guests can actually use."}</p></div></header>
       <div className="ap-card-body space-y-4">
+        {previousUnit ? <div className={`ap-amenity-same${copySnapshot ? " is-copied" : ""}`}>
+          {copySnapshot ? <Check aria-hidden /> : <Copy aria-hidden />}
+          {copySnapshot
+            ? <span>Copied from <strong>{String(previousUnit.roomType || "the previous unit")}</strong>. Untick anything that is different.</span>
+            : <span>Same amenities as <strong>{String(previousUnit.roomType || "the previous unit")}</strong>?</span>}
+          {copySnapshot
+            ? <button type="button" className="ap-amenity-pack" onClick={undoCopy}>Undo copy</button>
+            : <button type="button" className="ap-amenity-pack" onClick={() => copyFrom(previousUnit)}>Copy from previous</button>}
+        </div> : null}
         <div className="ap-kitchen-section"><span className="ap-label" id="unit-kitchen-label">{monthly ? "Kitchen" : "Kitchen access"}</span>
           <div className="ap-kitchen-choices" role="radiogroup" aria-labelledby="unit-kitchen-label">{kitchenChoices.map(({ value, label, detail }) => <label key={label} className={`ap-kitchen-choice${kitchenType === value ? " is-on" : ""}`}>
             <input type="radio" className="sr-only" name="unit-kitchen-type" value={value} checked={kitchenType === value} onChange={() => {
@@ -272,24 +308,24 @@ export function EntireUnitEditor({
           </label>)}</div>
           {kitchenType && <div className="ap-kitchen-details">
             <p className="m-0 ap-note"><Check className="h-3.5 w-3.5 shrink-0" aria-hidden />{monthly ? "The tenant can cook here." : "Guests can cook in this kitchen."}</p>
-            <div><span className="ap-label">{monthly ? "In the kitchen" : "Available kitchen equipment"}</span><div className="ap-checks">{kitchenEquipment.map((item) => <label key={item} className={`ap-check${otherAmenities.includes(item) ? " is-on" : ""}`}><input type="checkbox" className="sr-only" checked={otherAmenities.includes(item)} onChange={() => toggle(otherAmenities, setOtherAmenities, item)} /><span>{item}</span></label>)}</div></div>
+            {renderGroup("kitchen", monthly ? "In the kitchen" : "Available kitchen equipment", kitchenEquipment, otherAmenities, setOtherAmenities)}
           </div>}
         </div>
-        {monthly ? HOME_GROUPS.map((group) => (
-          <div key={group.title}><span className="ap-label">{group.title}{group.hint ? <span className="ml-1.5 font-normal text-white/40">{group.hint}</span> : null}</span><div className="ap-checks">{group.items.map((item) => <label key={item} className={`ap-check${otherAmenities.includes(item) ? " is-on" : ""}`}><input type="checkbox" className="sr-only" checked={otherAmenities.includes(item)} onChange={() => toggle(otherAmenities, setOtherAmenities, item)} /><span>{item}</span></label>)}</div></div>
-        )) : <>
-        <div><span className="ap-label">Living spaces</span><div className="ap-checks">{LIVING_AMENITIES.map((item) => <label key={item} className={`ap-check${otherAmenities.includes(item) ? " is-on" : ""}`}><input type="checkbox" className="sr-only" checked={otherAmenities.includes(item)} onChange={() => toggle(otherAmenities, setOtherAmenities, item)} /><span>{item}</span></label>)}</div></div>
-        <div><span className="ap-label">Other amenities in the unit</span><div className="ap-checks">{sharedOptions.map((item) => <label key={item} className={`ap-check${otherAmenities.includes(item) ? " is-on" : ""}`}><input type="checkbox" className="sr-only" checked={otherAmenities.includes(item)} onChange={() => toggle(otherAmenities, setOtherAmenities, item)} /><span>{item}</span></label>)}</div></div>
+        {monthly ? HOME_GROUPS.map((group) => renderGroup(group.title, <>{group.title}{group.hint ? <span className="ml-1.5 font-normal text-white/40">{group.hint}</span> : null}</>, group.items, otherAmenities, setOtherAmenities)) : <>
+        {renderGroup("living", "Living spaces", LIVING_AMENITIES, otherAmenities, setOtherAmenities)}
+        {renderGroup("other", "Other amenities in the unit", sharedOptions, otherAmenities, setOtherAmenities)}
         </>}
-        <div><span className="ap-label">{monthly ? "Bathrooms and toilets" : "Bathrooms"}</span><div className="ap-checks">{bathOptions.map((item) => <label key={item} className={`ap-check${bathItems.includes(item) ? " is-on" : ""}`}><input type="checkbox" className="sr-only" checked={bathItems.includes(item)} onChange={() => toggle(bathItems, setBathItems, item)} /><span>{item}</span></label>)}</div></div>
+        {renderGroup("bath", monthly ? "Bathrooms and toilets" : "Bathrooms", bathOptions, bathItems, setBathItems)}
         <div><label className="ap-label" htmlFor="unit-other-amenities">Something missing? Separate with commas</label><input id="unit-other-amenities" className="ap-input" value={otherAmenitiesText} onChange={(event) => setOtherAmenitiesText(event.target.value)} placeholder={monthly ? "e.g. guard house, rooftop terrace, play area" : "e.g. barbecue, mosquito net"} /></div>
       </div>
     </section>
 
     <section className="ap-card">
       <header className="ap-card-head"><span className="ap-card-head-no">{n(3)}</span><div className="ap-card-head-copy"><h3 className="ap-card-title">{monthly ? "Photos of the whole home" : unitsMode ? `Photos and price for one ${unitName}` : "Photos and price for the whole unit"}</h3><p className="ap-card-sub">{monthly ? "Add at least three photos. The monthly rent is set below." : unitsMode ? "Photos of this unit type, and the nightly rate for one unit." : "Add at least three photos, then set your nightly rate."}</p></div></header>
-      <div className="ap-card-body ap-unit-finish">
-        <RoomPhotoSlots images={roomImages} onUpload={(files) => { if (files) onPickRoomImages(files); }} onRemove={(index) => { setRoomImages((prev) => prev.filter((_, i) => i !== index)); setRoomImageSaved((prev) => prev.filter((_, i) => i !== index)); setRoomImageUploading((prev) => prev.filter((_, i) => i !== index)); }} saved={roomImageSaved} uploading={roomImageUploading} />
+      <div className="ap-split">
+        <div className="ap-split-main">
+          <RoomPhotoSlots images={roomImages} onUpload={(files) => { if (files) onPickRoomImages(files); }} onRemove={(index) => { setRoomImages((prev) => prev.filter((_, i) => i !== index)); setRoomImageSaved((prev) => prev.filter((_, i) => i !== index)); setRoomImageUploading((prev) => prev.filter((_, i) => i !== index)); }} saved={roomImageSaved} uploading={roomImageUploading} />
+        </div>
         {(() => {
           const priceSet = Number(pricePerNight) >= 5000;
           const priceReady = priceSet && pricingComplete;
@@ -300,22 +336,53 @@ export function EntireUnitEditor({
                 ? `Covers ${includedGuests} guest${Number(includedGuests) === 1 ? "" : "s"}, then TZS ${Number(extraGuestFee).toLocaleString("en-US")} per extra guest`
                 : "Extra guest fee not finished")
               : guestCapacity > 0 ? `Same price for up to ${guestCapacity} guests` : "Same price for every booking";
-          return <div className="ap-unit-pricing">
-            {!monthly && <div className={`ap-np-summary${priceReady ? " is-set" : ""}`}>
-              <span className="ap-np-summary-ico" aria-hidden><Banknote className="h-4 w-4" /></span>
-              <div className="min-w-0 flex-1">
-                <span className="ap-np-summary-label">{unitsMode ? "Nightly price per unit" : "Nightly price"}</span>
-                <strong className="ap-np-summary-value">{priceSet ? `TZS ${Number(pricePerNight).toLocaleString("en-US")}` : "Not set"}{priceSet ? <small> per night</small> : null}</strong>
-                <span className={`ap-np-summary-rule${priceSet && !pricingComplete ? " is-warn" : ""}`}>{ruleText}</span>
+          const finishChecks = [
+            ...(unitsMode ? [{ label: "Unit type and count", done: roomType.trim().length > 0 && unitCount >= 1 }] : []),
+            { label: "Bedrooms and beds", done: hasCompleteBedrooms(bedrooms) },
+            { label: "3 photos", done: roomImages.length >= 3 },
+            ...(!monthly ? [
+              { label: "Nightly price", done: priceSet },
+              { label: "Guest pricing", done: pricingComplete },
+            ] : []),
+          ];
+          const doneCount = finishChecks.filter((item) => item.done).length;
+          return <aside className="ap-split-side ap-unit-side">
+            <div className="ap-unit-side-inner">
+            {!monthly && <div className={`ap-us-price${priceReady ? " is-set" : ""}${priceSet && !pricingComplete ? " is-warn" : ""}`}>
+              <div className="ap-us-price-head">
+                <span className="ap-us-price-ico" aria-hidden><Banknote /></span>
+                <span className="ap-us-price-label">{unitsMode ? `Nightly rate, one ${unitName}` : "Nightly rate, whole place"} <span className="text-red-300">*</span></span>
+                {priceSet ? <button type="button" className="ap-us-edit" onClick={() => setPriceOpen(true)}><Pencil aria-hidden />Edit</button> : null}
               </div>
-              <button type="button" className={`ap-btn${priceSet ? "" : " is-primary"}`} onClick={() => setPriceOpen(true)}>
-                {priceSet ? <><Pencil className="h-4 w-4" />Edit price</> : <><Banknote className="h-4 w-4" />Set price</>}
-              </button>
+              {priceSet ? <>
+                <strong className="ap-us-price-value">TZS {Number(pricePerNight).toLocaleString("en-US")}<small>per night</small></strong>
+                <span className="ap-us-price-rule">{ruleText}</span>
+              </> : <>
+                <span className="ap-us-price-rule">{ruleText}</span>
+                <button type="button" className="ap-btn is-primary is-block ap-us-set" onClick={() => setPriceOpen(true)}><Banknote className="h-4 w-4" />Set price</button>
+              </>}
             </div>}
 
-            <div className="ap-np-actions">
-              {editingRoomIndex !== null && <button type="button" className="ap-btn" onClick={onCancelRoomEdit}>Cancel editing</button>}
-              <button type="button" className="ap-btn is-primary" disabled={!canSave || (!unitsMode && definedRooms.length > 0 && editingRoomIndex === null)} onClick={addRoomType}><Check className="h-4 w-4" /> {unitsMode ? (editingRoomIndex !== null ? "Update unit type" : "Save unit type") : (editingRoomIndex !== null ? "Update entire unit" : "Save entire unit")}</button>
+            <div className="ap-us-progress">
+              <div className="ap-us-progress-head">
+                <span>{doneCount === finishChecks.length ? "Ready to save" : "Before you save"}</span>
+                <b>{doneCount} of {finishChecks.length}</b>
+              </div>
+              <div className="ap-us-bar" aria-hidden><i style={{ width: `${Math.round((doneCount / Math.max(1, finishChecks.length)) * 100)}%` }} /></div>
+              <ul className="ap-us-checks">
+                {finishChecks.map((item) => (
+                  <li key={item.label} className={item.done ? "is-done" : ""}>
+                    <span className="ap-checklist-dot">{item.done ? <Check className="h-3 w-3" /> : null}</span>
+                    {item.label}
+                  </li>
+                ))}
+              </ul>
+            </div>
+
+            <div className="ap-unit-side-actions">
+              <button type="button" className="ap-btn is-primary is-block" disabled={!canSave || (!unitsMode && definedRooms.length > 0 && editingRoomIndex === null)} onClick={addRoomType}><Check className="h-4 w-4" /> {unitsMode ? (editingRoomIndex !== null ? "Update unit type" : "Save unit type") : (editingRoomIndex !== null ? "Update entire unit" : "Save entire unit")}</button>
+              {editingRoomIndex !== null && <button type="button" className="ap-btn is-block" onClick={onCancelRoomEdit}>Cancel editing</button>}
+            </div>
             </div>
 
             <NightlyPriceDialog
@@ -334,7 +401,7 @@ export function EntireUnitEditor({
                 setExtraGuestFee(next.extraGuestFee);
               }}
             />
-          </div>;
+          </aside>;
         })()}
       </div>
     </section>
