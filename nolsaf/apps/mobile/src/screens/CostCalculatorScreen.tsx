@@ -7,6 +7,7 @@ import {
   Calculator,
   Calendar,
   ChevronDown,
+  Check,
   CheckCircle2,
   CircleDollarSign,
   Car,
@@ -27,7 +28,7 @@ import {
   Umbrella,
   Users
 } from "lucide-react-native";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, Alert, Linking, Pressable, ScrollView, Share, StyleSheet, View } from "react-native";
 
 import {
@@ -117,6 +118,8 @@ const QUICK_NATIONALITIES = ["TZ", "KE", "UG", "RW", "US", "GB"];
 const fmtUSD = (value: number | null | undefined) =>
   `$${Number(value ?? 0).toLocaleString("en-US", { maximumFractionDigits: 0 })}`;
 
+const SPLIT_SHADES = ["#02665e", "#2f8f86", "#5fb3aa", "#9ccfc8", "#cfe6e3"];
+
 const todayIso = () => new Date().toISOString().slice(0, 10);
 
 /** The five steps, matching the web estimator's step bar. */
@@ -153,6 +156,8 @@ export function CostCalculatorScreen({ navigation }: Props) {
   const [loadingActivities, setLoadingActivities] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
+  const [showSmallCosts, setShowSmallCosts] = useState(false);
+  const [showReport, setShowReport] = useState(false);
 
   useEffect(() => {
     let mounted = true;
@@ -273,6 +278,20 @@ export function CostCalculatorScreen({ navigation }: Props) {
       current.map((item) => (item.code === code ? { ...item, days: Math.max(1, Math.min(30, next)) } : item))
     );
   };
+
+  // Picked activities, each counted once even when listed at two places.
+  const pickedActivities = useMemo(() => activities.filter((activity) => selectedActivities.includes(activity.code)), [activities, selectedActivities]);
+  const pickedTotal = pickedActivities.reduce((sum, activity) => sum + activityGroupPrice(activity, adultCount), 0);
+  // "Day 1 to 2" for each place, in the order the traveller set the trip.
+  const dayRanges = useMemo(() => {
+    let day = 1;
+    return selectedDestinations.map((item) => {
+      const from = day;
+      const to = day + Math.max(1, item.days) - 1;
+      day = to + 1;
+      return from === to ? `Day ${from}` : `Day ${from} to ${to}`;
+    });
+  }, [selectedDestinations]);
 
   const toggleActivity = (code: string) => {
     setSelectedActivities((current) => (current.includes(code) ? current.filter((item) => item !== code) : [...current, code]));
@@ -553,57 +572,76 @@ export function CostCalculatorScreen({ navigation }: Props) {
 
           {step === 2 ? (
             <AppCard>
-              <AppStack gap={4}>
-                <SectionTitle icon={<Sparkles color={colors.primary} size={20} />} title="Activities" />
-                <AppText variant="bodySmall" tone="muted">
-                  Optional. Select activities to include in the verified cost.
-                </AppText>
+              <AppStack gap={3}>
+                <View style={styles.actHead}>
+                  <AppText variant="bodySmall" weight="bold" style={styles.flex}>
+                    What will you do there?
+                  </AppText>
+                  <AppText variant="caption" tone="soft">
+                    Optional
+                  </AppText>
+                </View>
+
+                {/* What the picks add, worked out the way the estimate does: per person for each adult */}
+                <View style={styles.actTotal}>
+                  <View style={styles.flex}>
+                    <AppText variant="caption" tone="soft">
+                      {pickedActivities.length
+                        ? `${pickedActivities.length} ${pickedActivities.length === 1 ? "activity" : "activities"} · ${adultCount} ${adultCount === 1 ? "adult" : "adults"}`
+                        : "Tick what you plan to do"}
+                    </AppText>
+                    <AppText variant="caption" tone="muted">
+                      Season can move the final price a little.
+                    </AppText>
+                  </View>
+                  <AppText variant="bodySmall" weight="bold" tone={pickedActivities.length ? "primary" : "soft"}>
+                    {pickedActivities.length ? `+ about ${fmtUSD(pickedTotal)}` : "$0"}
+                  </AppText>
+                </View>
+
                 {loadingActivities ? (
                   <LoadingRow label="Loading destination activities..." />
                 ) : activities.length ? (
-                  <View style={styles.activityGroups}>
-                    {activitiesByDestination.map((group) => (
-                      <View key={group.code} style={styles.activityGroup}>
-                        <View style={styles.activityGroupHeader}>
-                          <View style={styles.activityGroupIcon}>
-                            <MapPin color={colors.white} size={16} />
-                          </View>
-                          <View style={styles.flex}>
-                            <AppText variant="bodySmall" weight="bold" tone="inverse" numberOfLines={1}>
+                  <View style={styles.route}>
+                    <View style={styles.routeLine} />
+                    {activitiesByDestination.map((group, index) => {
+                      const range = dayRanges[index];
+                      const picked = group.activities.filter((activity) => selectedActivities.includes(activity.code)).length;
+                      return (
+                        <View key={group.code} style={styles.stop}>
+                          <View style={[styles.stopPin, picked > 0 && styles.stopPinOn]} />
+                          <View style={styles.stopHead}>
+                            <AppText variant="caption" weight="bold" numberOfLines={1} style={styles.flex}>
                               {group.destination?.name ?? group.code}
                             </AppText>
-                            <AppText variant="caption" tone="inverse" style={styles.activityGroupMeta} numberOfLines={1}>
-                              {group.activities.length} activit{group.activities.length === 1 ? "y" : "ies"} available
-                            </AppText>
-                            <AppText variant="caption" tone="inverse" style={styles.activityGroupHelp} numberOfLines={2}>
-                              Select what you plan to do here so NoLScope includes those activity costs.
-                            </AppText>
+                            {range ? (
+                              <AppText variant="caption" tone="soft">
+                                {range}
+                              </AppText>
+                            ) : null}
                           </View>
-                        </View>
-                        {group.activities.length ? (
-                          <View style={styles.activityList}>
-                            {group.activities.map((activity) => (
+                          {group.activities.length ? (
+                            group.activities.map((activity) => (
                               <ActivityOption
                                 key={`${group.code}-${activity.code}`}
                                 activity={activity}
+                                adults={adultCount}
                                 active={selectedActivities.includes(activity.code)}
                                 onPress={() => toggleActivity(activity.code)}
                               />
-                            ))}
-                          </View>
-                        ) : (
-                          <View style={styles.noActivities}>
+                            ))
+                          ) : (
                             <AppText variant="caption" tone="soft">
-                              No optional activities are listed for this destination yet.
+                              No activities listed here yet
                             </AppText>
-                          </View>
-                        )}
-                      </View>
-                    ))}
+                          )}
+                        </View>
+                      );
+                    })}
                   </View>
                 ) : (
-                  <AppText variant="bodySmall" tone="soft">
-                    Select at least one destination to load activity options.
+                  <AppText variant="caption" tone="soft">
+                    No activities are listed for these places yet. You can go on without them.
                   </AppText>
                 )}
               </AppStack>
@@ -612,56 +650,84 @@ export function CostCalculatorScreen({ navigation }: Props) {
 
           {step === 3 ? (
             <AppCard>
-              <AppStack gap={4}>
-                <SectionTitle icon={<ShieldCheck color={colors.primary} size={20} />} title="Style and transport" />
-                <AppText variant="bodySmall" tone="muted">
-                  This profile changes accommodation assumptions, transfer comfort and the verified cost calculation.
+              <AppStack gap={3}>
+                <AppText variant="bodySmall" weight="bold">
+                  How do you like to travel?
                 </AppText>
 
-                <View style={styles.profileSection}>
-                  <View style={styles.profileSectionHeader}>
-                    <AppText variant="caption" weight="extraBold" tone="primary">
-                      TRAVEL STYLE
-                    </AppText>
-                    <AppText variant="caption" tone="soft">
-                      Choose the comfort level for stays and services.
-                    </AppText>
-                  </View>
-                  <View style={styles.styleGrid}>
-                    {TIERS.map((item) => (
-                      <TravelStyleCard
+                <AppText variant="caption" tone="soft">
+                  Comfort level
+                </AppText>
+                <View style={styles.tierSeg}>
+                  {TIERS.map((item) => {
+                    const on = tier === item.key;
+                    return (
+                      <Pressable
                         key={item.key}
-                        active={tier === item.key}
-                        title={item.label}
-                        subtitle={item.hint}
+                        accessibilityRole="radio"
+                        accessibilityState={{ selected: on }}
                         onPress={() => setTier(item.key)}
-                      />
-                    ))}
-                  </View>
+                        style={[styles.tierSegItem, on && styles.tierSegOn]}
+                      >
+                        <AppText variant="caption" weight={on ? "bold" : "medium"} tone={on ? "primary" : "soft"}>
+                          {item.label}
+                        </AppText>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+                <View style={styles.tierNote}>
+                  <BedDouble color={colors.primary} size={14} />
+                  <AppText variant="caption" tone="muted" style={styles.flex}>
+                    {TIERS.find((item) => item.key === tier)?.hint}
+                  </AppText>
                 </View>
 
-                <View style={styles.profileSection}>
-                  <View style={styles.profileSectionHeader}>
-                    <AppText variant="caption" weight="extraBold" tone="primary">
-                      MOVEMENT BETWEEN DESTINATIONS
-                    </AppText>
-                    <AppText variant="caption" tone="soft">
-                      Select how transport should be priced between route stops.
-                    </AppText>
-                  </View>
-                  <View style={styles.transportList}>
-                    {TRANSPORT_OPTIONS.map((item) => (
-                      <TransportPreferenceCard
+                <AppText variant="caption" tone="soft" style={styles.moveLabel}>
+                  Getting between places
+                </AppText>
+                <View style={styles.moveList}>
+                  {TRANSPORT_OPTIONS.map((item, index) => {
+                    const on = transportPreference === item.key;
+                    const Icon = item.Icon;
+                    return (
+                      <Pressable
                         key={item.key}
-                        active={transportPreference === item.key}
-                        title={item.label}
-                        subtitle={item.hint}
-                        Icon={item.Icon}
+                        accessibilityRole="radio"
+                        accessibilityState={{ selected: on }}
                         onPress={() => setTransportPreference(item.key)}
-                      />
-                    ))}
-                  </View>
+                        style={({ pressed }) => [styles.moveRow, index > 0 && styles.moveDivider, on && styles.moveRowOn, pressed && styles.pressed]}
+                      >
+                        <View style={[styles.radio, on && styles.radioOn]} />
+                        <View style={styles.moveIcon}>
+                          <Icon color={colors.primary} size={14} />
+                        </View>
+                        <View style={styles.flex}>
+                          <AppText variant="caption" weight="bold" numberOfLines={1}>
+                            {item.label}
+                          </AppText>
+                          <AppText variant="caption" tone="soft" numberOfLines={1}>
+                            {item.hint}
+                          </AppText>
+                        </View>
+                      </Pressable>
+                    );
+                  })}
                 </View>
+
+                {/* A last look at the trip before the estimate runs */}
+                <AppText variant="caption" tone="muted" style={styles.recap}>
+                  {[
+                    `${adultCount} ${adultCount === 1 ? "adult" : "adults"}`,
+                    childCount ? `${childCount} ${childCount === 1 ? "child" : "children"}` : null,
+                    `${selectedDestinations.length} ${selectedDestinations.length === 1 ? "place" : "places"}`,
+                    `${totalDays} ${totalDays === 1 ? "day" : "days"}`,
+                    selectedActivities.length ? `${selectedActivities.length} ${selectedActivities.length === 1 ? "activity" : "activities"}` : null,
+                    TIERS.find((item) => item.key === tier)?.label
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </AppText>
               </AppStack>
             </AppCard>
           ) : null}
@@ -671,113 +737,153 @@ export function CostCalculatorScreen({ navigation }: Props) {
           ) : null}
 
           {step === 4 && result ? (
-            <AppStack gap={4}>
-              <View style={styles.resultHero}>
-                <View style={styles.resultHeroIcon}>
-                  <ReceiptText color={colors.white} size={24} />
-                </View>
-                <AppText variant="caption" weight="extraBold" tone="inverse" style={styles.resultEyebrow}>
-                  Verified NoLScope cost
-                </AppText>
-                <AppText variant="display" weight="extraBold" tone="inverse" style={styles.resultTotal}>
-                  {fmtUSD(result.totalAvg)}
-                </AppText>
-                <AppText variant="bodySmall" tone="inverse" style={styles.resultRange}>
-                  Verified range {fmtUSD(result.totalMin)} - {fmtUSD(result.totalMax)}
-                </AppText>
-                <View style={styles.resultStats}>
-                  <ResultStat label="Travelers" value={`${result.travelers.total}`} />
-                  <ResultStat label="Days" value={`${result.totalDays}`} />
-                  <ResultStat label="Per adult" value={fmtUSD(result.perAdultAvg)} />
-                </View>
-              </View>
+            <AppStack gap={3}>
+              {(() => {
+                const total = Math.max(1, Number(result.totalAvg) || 0);
+                const main = [
+                  { key: "accommodation", label: "Accommodation", amount: Number(result.breakdown.accommodation.total) || 0, Icon: BedDouble },
+                  { key: "parks", label: "Park fees", amount: Number(result.breakdown.parkFees.total) || 0, Icon: Landmark },
+                  { key: "activities", label: "Activities", amount: Number(result.breakdown.activities.total) || 0, Icon: Sparkles },
+                  { key: "transport", label: "Transport", amount: Number(result.breakdown.transport.total) || 0, Icon: Car }
+                ].sort((a, b) => b.amount - a.amount);
+                const small = [
+                  { key: "visa", label: "Visa fees", amount: Number(result.breakdown.visa.total) || 0 },
+                  { key: "insurance", label: "Insurance", amount: Number(result.breakdown.travelInsurance.total) || 0 },
+                  { key: "tips", label: "Tips", amount: Number(result.breakdown.tips.total) || 0 },
+                  { key: "service", label: "Service charge", amount: Number(result.breakdown.serviceCharge.total) || 0 }
+                ].filter((item) => item.amount > 0);
+                const smallTotal = small.reduce((sum, item) => sum + item.amount, 0);
+                const rows = [...main, ...(smallTotal > 0 ? [{ key: "other", label: small.map((item) => item.label.replace(" fees", "").replace(" charge", "")).join(", "), amount: smallTotal, Icon: CircleDollarSign }] : [])];
+                const pct = (amount: number) => `${Math.round((amount / total) * 100)}%`;
+                const confidence = Math.round((result.confidence ?? 0) * 100);
+                const trustLine = [
+                  confidence ? `${confidence}% confidence` : null,
+                  result.dataFreshness?.lastUpdatedAt ? `rates updated ${formatFreshDate(result.dataFreshness.lastUpdatedAt)}` : null,
+                  result.estimateId ? `EST-${result.estimateId}` : null
+                ].filter(Boolean).join(" · ");
+                return (
+                  <>
+                    {/* How much, and where it goes */}
+                    <View style={styles.estCard}>
+                      <View style={styles.estTop}>
+                        <AppText variant="caption" tone="soft" style={styles.flex}>
+                          Your trip cost
+                        </AppText>
+                        <View style={styles.estPill}>
+                          <ShieldCheck color={colors.success} size={11} />
+                          <AppText variant="caption" weight="bold" tone="success">
+                            Verified
+                          </AppText>
+                        </View>
+                      </View>
+                      <AppText variant="title" weight="extraBold" tone="primary">
+                        {fmtUSD(result.totalAvg)}
+                      </AppText>
+                      <AppText variant="caption" tone="muted">
+                        Likely between {fmtUSD(result.totalMin)} and {fmtUSD(result.totalMax)}
+                      </AppText>
+                      <View style={styles.estFacts}>
+                        <AppText variant="caption" tone="muted">
+                          <AppText variant="caption" weight="bold">{result.travelers.total}</AppText> {result.travelers.total === 1 ? "traveller" : "travellers"}
+                        </AppText>
+                        <AppText variant="caption" tone="muted">
+                          <AppText variant="caption" weight="bold">{result.totalDays}</AppText> {result.totalDays === 1 ? "day" : "days"}
+                        </AppText>
+                        <AppText variant="caption" tone="muted">
+                          <AppText variant="caption" weight="bold">{fmtUSD(result.perAdultAvg)}</AppText> per adult
+                        </AppText>
+                      </View>
+                      <View style={styles.splitBar}>
+                        {rows.map((row, index) =>
+                          row.amount > 0 ? <View key={row.key} style={{ flex: row.amount, backgroundColor: SPLIT_SHADES[index % SPLIT_SHADES.length] }} /> : null
+                        )}
+                      </View>
+                    </View>
 
-              <AppCard>
-                <AppStack gap={4}>
-                  <SectionTitle icon={<Sparkles color={colors.primary} size={20} />} title="Cost breakdown" />
-                  <AppText variant="bodySmall" tone="muted">
-                    Organized by what usually drives the trip cost first.
-                  </AppText>
-                  <View style={styles.breakdownGrid}>
-                    <BreakdownTile label="Accommodation" amount={result.breakdown.accommodation.total} Icon={BedDouble} featured />
-                    <BreakdownTile label="Transport" amount={result.breakdown.transport.total} Icon={Car} featured />
-                    <BreakdownTile label="Activities" amount={result.breakdown.activities.total} Icon={Sparkles} />
-                    <BreakdownTile label="Park fees" amount={result.breakdown.parkFees.total} Icon={Landmark} />
-                    <BreakdownTile label="Visa fees" amount={result.breakdown.visa.total} Icon={ReceiptText} />
-                    <BreakdownTile label="Insurance" amount={result.breakdown.travelInsurance.total} Icon={Umbrella} />
-                    <BreakdownTile label="Tips" amount={result.breakdown.tips.total} Icon={Users} />
-                    <BreakdownTile label="Service charge" amount={result.breakdown.serviceCharge.total} Icon={CircleDollarSign} />
-                  </View>
-                </AppStack>
-              </AppCard>
+                    <View style={styles.estList}>
+                      {rows.map((row, index) => {
+                        const other = row.key === "other";
+                        const Icon = row.Icon;
+                        return (
+                          <Fragment key={row.key}>
+                            <Pressable
+                              disabled={!other}
+                              accessibilityRole={other ? "button" : undefined}
+                              accessibilityState={other ? { expanded: showSmallCosts } : undefined}
+                              onPress={() => setShowSmallCosts((v) => !v)}
+                              style={[styles.estRow, index > 0 && styles.estDivider]}
+                            >
+                              <View style={[styles.estSwatch, { backgroundColor: SPLIT_SHADES[index % SPLIT_SHADES.length] }]} />
+                              <Icon color={colors.primary} size={14} />
+                              <AppText variant="caption" numberOfLines={1} style={styles.flex}>
+                                {row.label}
+                              </AppText>
+                              <AppText variant="caption" tone="soft" style={styles.estPct}>
+                                {pct(row.amount)}
+                              </AppText>
+                              <AppText variant="caption" weight="bold" style={styles.estAmt}>
+                                {fmtUSD(row.amount)}
+                              </AppText>
+                              {other ? <ChevronDown color={colors.softText} size={14} style={showSmallCosts ? styles.flipUp : undefined} /> : null}
+                            </Pressable>
+                            {other && showSmallCosts
+                              ? small.map((item) => (
+                                  <View key={item.key} style={styles.estSubRow}>
+                                    <AppText variant="caption" tone="muted" style={styles.flex}>
+                                      {item.label}
+                                    </AppText>
+                                    <AppText variant="caption" tone="muted">
+                                      {fmtUSD(item.amount)}
+                                    </AppText>
+                                  </View>
+                                ))
+                              : null}
+                          </Fragment>
+                        );
+                      })}
+                    </View>
 
-              <AppCard tone="warning">
-                <AppStack gap={3}>
-                  <View style={styles.rowStart}>
-                    <ShieldCheck color={colors.warning} size={18} />
-                    <AppText variant="bodySmall" weight="bold">
-                      Verified cost calculation
-                    </AppText>
-                  </View>
-                  <AppText variant="caption" tone="muted">
-                    Rates are sourced from official and operator-verified data maintained by the NoLSAF Research Team.
-                    You can move forward with price confidence because this is the cost basis used for booking, subject only
-                    to live availability and exchange-rate changes.
-                  </AppText>
-                  <View style={styles.trustFacts}>
-                    <TrustFact label="Confidence" value={`${Math.round((result.confidence ?? 0) * 100)}%`} />
-                    <TrustFact label="Last updated" value={formatFreshDate(result.dataFreshness?.lastUpdatedAt)} />
-                  </View>
-                  {result.estimateId ? (
-                    <AppText variant="caption" weight="semiBold" tone="primary">
-                      Ref: EST-{result.estimateId}
-                    </AppText>
-                  ) : null}
-                </AppStack>
-              </AppCard>
+                    <View style={styles.estTrust}>
+                      <ShieldCheck color={colors.primary} size={13} />
+                      <AppText variant="caption" tone="muted" style={styles.flex}>
+                        {trustLine || "From official and operator-verified rates"}
+                      </AppText>
+                      {result.reference ? (
+                        <Pressable accessibilityRole="button" onPress={() => setShowReport((v) => !v)} hitSlop={6}>
+                          <AppText variant="caption" weight="bold" tone="primary">
+                            {showReport ? "Hide report" : "Report ›"}
+                          </AppText>
+                        </Pressable>
+                      ) : null}
+                    </View>
 
-              {result.reference ? <EstimateReportCard reference={result.reference} /> : null}
+                    {result.reference && showReport ? <EstimateReportCard reference={result.reference} /> : null}
 
-              <AppCard>
-                <AppStack gap={3}>
-                  <SectionTitle icon={<ArrowRight color={colors.primary} size={20} />} title="Continue with NoLSAF" />
-                  <AppText variant="bodySmall" tone="muted">
-                    Your route can connect stays, tours, group stay requests and rides into the booking flow, then payment
-                    continues through the invoice.
-                  </AppText>
-                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.serviceRail}>
-                    <ServiceCard
-                      title="Verified stays"
-                      subtitle="Hotels, lodges and approved properties"
-                      Icon={BedDouble}
-                      onPress={() => navigation.navigate("VerifiedStays", undefined)}
-                    />
-                    <ServiceCard
-                      title="Tour packages"
-                      subtitle="Operators and guided experiences"
-                      Icon={Sparkles}
-                      onPress={() => navigation.navigate("TourPackages")}
-                    />
-                    <ServiceCard
-                      title="Group stays"
-                      subtitle="Create a request and let properties bid"
-                      Icon={Users}
-                      onPress={() => navigation.navigate("GroupStayRequest")}
-                    />
-                    <ServiceCard
-                      title="Ride"
-                      subtitle="Attach transport to the same route"
-                      Icon={Car}
-                      onPress={() => navigation.navigate("MyRides")}
-                    />
-                  </ScrollView>
-                </AppStack>
-              </AppCard>
-
-              <View style={styles.actions}>
-                <AppButton title="Browse stays near this route" icon={<ArrowRight color={colors.white} size={18} />} onPress={() => navigation.navigate("Search", { destination: selectedDestinationName, filter: "stays" })} />
-                <AppButton title="New calculation" variant="ghost" icon={<RefreshCw color={colors.primary} size={18} />} onPress={restart} />
-              </View>
+                    <View style={styles.estActions}>
+                      <AppButton
+                        title="Find stays on this route"
+                        compact
+                        style={styles.flex}
+                        onPress={() => navigation.navigate("Search", { destination: selectedDestinationName, filter: "stays" })}
+                      />
+                      <Pressable accessibilityRole="button" accessibilityLabel="New calculation" onPress={restart} style={({ pressed }) => [styles.estRestart, pressed && styles.pressed]}>
+                        <RefreshCw color={colors.primary} size={16} />
+                      </Pressable>
+                    </View>
+                    <View style={styles.estLinks}>
+                      <Pressable accessibilityRole="button" onPress={() => navigation.navigate("TourPackages")} hitSlop={6}>
+                        <AppText variant="caption" weight="semiBold" tone="primary">Tours</AppText>
+                      </Pressable>
+                      <Pressable accessibilityRole="button" onPress={() => navigation.navigate("GroupStayRequest")} hitSlop={6}>
+                        <AppText variant="caption" weight="semiBold" tone="primary">Group stay</AppText>
+                      </Pressable>
+                      <Pressable accessibilityRole="button" onPress={() => navigation.navigate("MyRides")} hitSlop={6}>
+                        <AppText variant="caption" weight="semiBold" tone="primary">Rides</AppText>
+                      </Pressable>
+                    </View>
+                  </>
+                );
+              })()}
             </AppStack>
           ) : null}
 
@@ -1132,47 +1238,55 @@ function DurationBadge({ label }: { label: string }) {
   );
 }
 
+/** Priced per person unless the activity says per vehicle or per group (same rule as the estimate). */
+function activityPerPerson(activity: NolScopeActivity) {
+  return activity.priceUnit !== "per-vehicle" && activity.priceUnit !== "per-group";
+}
+
+/** What one activity adds for the group: per person times adults, or the flat price. */
+function activityGroupPrice(activity: NolScopeActivity, adults: number) {
+  const price = Number(activity.basePrice) || 0;
+  return activityPerPerson(activity) ? price * Math.max(1, adults) : price;
+}
+
 function ActivityOption({
   activity,
+  adults,
   active,
   onPress
 }: {
   activity: NolScopeActivity;
+  adults: number;
   active: boolean;
   onPress: () => void;
 }) {
+  const price = Number(activity.basePrice) || 0;
+  const perPerson = activityPerPerson(activity);
+  const unit = price ? (perPerson ? `${fmtUSD(price)} each` : activity.priceUnit === "per-vehicle" ? "per vehicle" : "per group") : null;
+  const sub = [activity.category ? cleanType(activity.category) : null, perPerson && adults > 1 ? unit : !perPerson ? unit : null].filter(Boolean).join(" · ");
   return (
-    <Pressable onPress={onPress} style={[styles.activityOption, active && styles.activityOptionActive]}>
-      <View style={[styles.activityCheck, active && styles.activityCheckActive]}>
-        {active ? <CheckCircle2 color={colors.white} size={15} /> : <Sparkles color={colors.primary} size={15} />}
+    <Pressable
+      accessibilityRole="checkbox"
+      accessibilityState={{ checked: active }}
+      onPress={onPress}
+      style={({ pressed }) => [styles.actRow, active && styles.actRowOn, pressed && styles.pressed]}
+    >
+      <View style={[styles.actToggle, active && styles.actToggleOn]}>
+        {active ? <Check color={colors.white} size={13} strokeWidth={3} /> : <Plus color={colors.primary} size={13} strokeWidth={2.5} />}
       </View>
       <View style={styles.flex}>
-        {active ? (
-          <View style={styles.selectedMiniBadge}>
-            <AppText variant="caption" weight="extraBold" tone="primary">
-              SELECTED
-            </AppText>
-          </View>
-        ) : null}
-        <AppText variant="bodySmall" weight="bold" numberOfLines={2}>
+        <AppText variant="caption" weight="bold" numberOfLines={2}>
           {activity.name}
         </AppText>
-        {activity.category ? (
+        {sub ? (
           <AppText variant="caption" tone="soft" numberOfLines={1}>
-            {cleanType(activity.category)}
+            {sub}
           </AppText>
         ) : null}
       </View>
-      <View style={[styles.activityPrice, active && styles.activityPriceActive]}>
-        <AppText variant="caption" weight="extraBold" tone="primary">
-          {activity.basePrice ? fmtUSD(activity.basePrice) : "Included"}
-        </AppText>
-        {!active ? (
-          <AppText variant="caption" weight="bold" tone="soft">
-            Add
-          </AppText>
-        ) : null}
-      </View>
+      <AppText variant="caption" weight="bold" tone={active ? "primary" : "default"}>
+        {price ? fmtUSD(activityGroupPrice(activity, adults)) : "Included"}
+      </AppText>
     </Pressable>
   );
 }
@@ -1253,6 +1367,147 @@ function BreakdownTile({
 }
 
 const styles = StyleSheet.create({
+  actHead: { flexDirection: "row", alignItems: "center", gap: spacing[2] },
+  actTotal: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing[3],
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.white,
+    paddingHorizontal: spacing[3],
+    paddingVertical: spacing[2]
+  },
+  route: { position: "relative", paddingLeft: 22, gap: spacing[3] },
+  routeLine: { position: "absolute", left: 7, top: 8, bottom: 8, width: 2, borderRadius: 1, backgroundColor: colors.brand[100] },
+  stop: { position: "relative", gap: 6 },
+  stopPin: {
+    position: "absolute",
+    left: -22,
+    top: 1,
+    width: 16,
+    height: 16,
+    borderRadius: radius.full,
+    borderWidth: 2,
+    borderColor: colors.primary,
+    backgroundColor: colors.white
+  },
+  stopPinOn: { backgroundColor: colors.primary },
+  stopHead: { flexDirection: "row", alignItems: "center", gap: spacing[2], minHeight: 18 },
+  actRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing[2],
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.white,
+    paddingHorizontal: spacing[2],
+    paddingVertical: 7
+  },
+  actRowOn: { borderColor: colors.primary, backgroundColor: colors.brand[50] },
+  actToggle: {
+    width: 22,
+    height: 22,
+    borderRadius: radius.full,
+    borderWidth: 1.5,
+    borderColor: colors.primary,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: colors.white
+  },
+  actToggleOn: { backgroundColor: colors.primary },
+  pressed: { opacity: 0.8 },
+  estCard: {
+    backgroundColor: colors.white,
+    borderWidth: 1,
+    borderColor: colors.primary,
+    borderRadius: radius.lg,
+    padding: spacing[3],
+    gap: spacing[1]
+  },
+  estTop: { flexDirection: "row", alignItems: "center", gap: spacing[2] },
+  estPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    backgroundColor: "#e9f7ef",
+    borderRadius: 999,
+    paddingHorizontal: 8,
+    paddingVertical: 2
+  },
+  estFacts: { flexDirection: "row", flexWrap: "wrap", columnGap: spacing[3], rowGap: 2 },
+  splitBar: {
+    flexDirection: "row",
+    height: 8,
+    borderRadius: 999,
+    overflow: "hidden",
+    gap: 2,
+    marginTop: spacing[2]
+  },
+  estList: {
+    backgroundColor: colors.white,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.lg,
+    overflow: "hidden"
+  },
+  estRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing[2],
+    paddingHorizontal: spacing[3],
+    paddingVertical: spacing[2]
+  },
+  estDivider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
+  estSwatch: { width: 8, height: 8, borderRadius: 2 },
+  estPct: { width: 34, textAlign: "right" },
+  estAmt: { width: 60, textAlign: "right" },
+  flipUp: { transform: [{ rotate: "180deg" }] },
+  estSubRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingLeft: 40,
+    paddingRight: spacing[3],
+    paddingBottom: spacing[1]
+  },
+  estTrust: { flexDirection: "row", alignItems: "center", gap: spacing[2] },
+  estActions: { flexDirection: "row", alignItems: "center", gap: spacing[2] },
+  estRestart: {
+    width: 40,
+    height: 40,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.md,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: colors.white
+  },
+  estLinks: { flexDirection: "row", justifyContent: "center", gap: spacing[4] },
+  tierSeg: { flexDirection: "row", borderRadius: radius.md, backgroundColor: colors.brand[50], padding: 3, gap: 3, marginTop: -spacing[1] },
+  tierSegItem: { flex: 1, alignItems: "center", justifyContent: "center", borderRadius: radius.sm, paddingVertical: 7 },
+  tierSegOn: { backgroundColor: colors.white, ...shadows.card },
+  tierNote: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing[2],
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.white,
+    paddingHorizontal: spacing[3],
+    paddingVertical: spacing[2]
+  },
+  moveLabel: { marginTop: spacing[1], marginBottom: -spacing[1] },
+  moveList: { borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.white, overflow: "hidden" },
+  moveRow: { flexDirection: "row", alignItems: "center", gap: spacing[2], paddingHorizontal: spacing[3], paddingVertical: spacing[2] },
+  moveDivider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
+  moveRowOn: { backgroundColor: colors.brand[50] },
+  radio: { width: 16, height: 16, borderRadius: radius.full, borderWidth: 1.5, borderColor: colors.border, backgroundColor: colors.white },
+  radioOn: { borderWidth: 5, borderColor: colors.primary },
+  moveIcon: { width: 26, height: 26, borderRadius: radius.sm, alignItems: "center", justifyContent: "center", backgroundColor: colors.brand[50] },
+  recap: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border, paddingTop: spacing[2] },
   root: {
     flex: 1,
     backgroundColor: colors.surface

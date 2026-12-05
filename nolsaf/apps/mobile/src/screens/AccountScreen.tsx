@@ -97,7 +97,14 @@ export function AccountScreen({ navigation }: Props) {
   // Same checks as the web account security card: two-step, passkey, verified email and phone.
   const securityChecks = [twoFactorOn, (passkeyCount ?? 0) > 0, Boolean(user?.emailVerifiedAt), Boolean(user?.phoneVerifiedAt)];
   const securityDone = securityChecks.filter(Boolean).length;
-  const securityPercent = Math.round((securityDone / securityChecks.length) * 100);
+  // The mini line on the passport card; only counts that have loaded.
+  const travelFacts = [
+    { count: overview.stays, one: "stay", many: "stays" },
+    { count: overview.rides, one: "ride", many: "rides" },
+    { count: overview.tours, one: "tour", many: "tours" }
+  ]
+    .filter((fact): fact is { count: number; one: string; many: string } => typeof fact.count === "number")
+    .map((fact) => ({ count: fact.count, label: fact.count === 1 ? fact.one : fact.many }));
   const security =
     !twoFactorOn && securityDone < 3
       ? { label: "Needs attention", color: colors.warning, bg: "#fffbeb", border: "#fde68a", onDark: "#fcd34d" }
@@ -153,52 +160,53 @@ export function AccountScreen({ navigation }: Props) {
             onPress={() => navigation.navigate("ProfileCompletion")}
             style={({ pressed }) => [styles.profileCard, pressed && styles.pressed]}
           >
+            {/* Passport page: photo, who, and what they have done with NoLSAF */}
             <View style={styles.profileRow}>
               <View style={styles.avatar}>
                 {user?.avatarUrl ? (
                   <Image source={{ uri: user.avatarUrl }} style={styles.avatarImage} />
                 ) : (
-                  <AppText variant="title" weight="extraBold" tone="inverse">
+                  <AppText variant="titleSm" weight="extraBold" tone="primary">
                     {initial}
                   </AppText>
                 )}
               </View>
               <View style={styles.flex}>
-                <AppText variant="titleSm" weight="extraBold" tone="inverse" numberOfLines={1}>
-                  {displayName}
-                </AppText>
-                <AppText variant="caption" style={styles.profileMeta} numberOfLines={1}>
+                <AppText variant="caption" tone="soft" numberOfLines={1}>
                   {roleLabel(user?.role)}
                 </AppText>
+                <AppText variant="bodySmall" weight="bold" numberOfLines={1}>
+                  {displayName}
+                </AppText>
+                {travelFacts.length ? (
+                  <View style={styles.profileFacts}>
+                    {travelFacts.map((fact) => (
+                      <AppText key={fact.label} variant="caption" tone="muted">
+                        <AppText variant="caption" weight="bold">{fact.count}</AppText> {fact.label}
+                      </AppText>
+                    ))}
+                  </View>
+                ) : null}
               </View>
-              <ChevronRight color={colors.brand[200]} size={20} />
+              <ChevronRight color={colors.softText} size={18} />
             </View>
 
-            <View style={styles.securityMeter}>
-              <View style={styles.securityMeterTop}>
-                <AppText variant="caption" weight="semiBold" style={styles.profileMeta}>
-                  Account security
-                </AppText>
-                <AppText variant="caption" weight="extraBold" style={{ color: security.onDark }}>
-                  {security.label}
-                </AppText>
-              </View>
-              <View style={styles.meterTrack}>
-                <View style={[styles.meterFill, { width: `${securityPercent}%`, backgroundColor: security.onDark }]} />
-              </View>
+            <View style={styles.securityLine}>
+              <ShieldCheck color={security.color} size={14} />
+              <AppText variant="caption" weight="semiBold" style={[styles.flex, { color: security.color }]}>
+                Account security {security.label.toLowerCase()}
+              </AppText>
             </View>
           </Pressable>
 
           <Section title="Your travel">
-            <View style={styles.travelGrid}>
-              <TravelTile Icon={CalendarCheck} label="Stays" count={overview.stays} onPress={() => navigation.navigate("MyBookings")} />
-              <TravelTile Icon={CarFront} label="Rides" count={overview.rides} onPress={() => navigation.navigate("MyRides")} />
-              <TravelTile Icon={TicketsPlane} label="Tours" count={overview.tours} onPress={() => navigation.navigate("MyTours")} />
-              <TravelTile Icon={UsersRound} label="Group stays" count={overview.groupStays} onPress={() => navigation.navigate("MyGroupStays")} />
-              <TravelTile Icon={Bookmark} label="Saved" count={overview.saved} onPress={() => navigation.navigate("SavedProperties")} />
-              <TravelTile Icon={Ban} label="Cancellations" onPress={() => navigation.navigate("MyCancellations")} />
-            </View>
             <ListGroup>
+              <ListRow Icon={CalendarCheck} title="Stays" count={overview.stays} onPress={() => navigation.navigate("MyBookings")} />
+              <ListRow Icon={CarFront} title="Rides" count={overview.rides} onPress={() => navigation.navigate("MyRides")} />
+              <ListRow Icon={TicketsPlane} title="Tours" count={overview.tours} onPress={() => navigation.navigate("MyTours")} />
+              <ListRow Icon={UsersRound} title="Group stays" count={overview.groupStays} onPress={() => navigation.navigate("MyGroupStays")} />
+              <ListRow Icon={Bookmark} title="Saved" count={overview.saved} onPress={() => navigation.navigate("SavedProperties")} />
+              <ListRow Icon={Ban} title="Cancellations" onPress={() => navigation.navigate("MyCancellations")} />
               <ListRow Icon={BookHeart} title="My story" value="Karibu by NoLSAF" last onPress={() => navigation.navigate("KaribuStory")} />
             </ListGroup>
           </Section>
@@ -311,26 +319,6 @@ function Section({ title, aside, children }: { title: string; aside?: React.Reac
   );
 }
 
-function TravelTile({ Icon, label, count, onPress }: { Icon: IconType; label: string; count?: number | null; onPress: () => void }) {
-  return (
-    <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} style={({ pressed }) => [styles.travelTile, pressed && styles.pressed]}>
-      <View style={styles.travelIcon}>
-        <Icon color={colors.primary} size={17} />
-      </View>
-      <View style={styles.travelText}>
-        {count !== undefined ? (
-          <AppText variant="titleSm" weight="extraBold">
-            {count == null ? "-" : count}
-          </AppText>
-        ) : null}
-        <AppText variant="caption" weight="semiBold" tone="soft" numberOfLines={1}>
-          {label}
-        </AppText>
-      </View>
-    </Pressable>
-  );
-}
-
 function ListGroup({ children }: { children: React.ReactNode }) {
   return <View style={styles.listGroup}>{children}</View>;
 }
@@ -341,6 +329,7 @@ function ListRow({
   value,
   valueTone = "soft",
   tone,
+  count,
   last,
   onPress
 }: {
@@ -349,6 +338,8 @@ function ListRow({
   value?: string;
   valueTone?: "soft" | "success" | "warning";
   tone?: "danger";
+  /** A small count badge; null while it loads. */
+  count?: number | null;
   last?: boolean;
   onPress: () => void;
 }) {
@@ -366,6 +357,13 @@ function ListRow({
           <AppText variant="caption" weight="bold" tone={valueTone}>
             {value}
           </AppText>
+        ) : null}
+        {count !== undefined ? (
+          <View style={styles.countBadge}>
+            <AppText variant="caption" weight="bold" tone="primary">
+              {count == null ? "-" : count}
+            </AppText>
+          </View>
         ) : null}
         <ChevronRight color={colors.softText} size={17} />
       </View>
@@ -408,10 +406,12 @@ const styles = StyleSheet.create({
     borderColor: colors.border
   },
   profileCard: {
-    gap: spacing[4],
-    borderRadius: radius.xl,
-    backgroundColor: colors.primaryDeep,
-    padding: spacing[5]
+    gap: spacing[3],
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    borderColor: colors.primary,
+    backgroundColor: colors.white,
+    padding: spacing[3]
   },
   profileRow: {
     flexDirection: "row",
@@ -419,44 +419,39 @@ const styles = StyleSheet.create({
     gap: spacing[3]
   },
   avatar: {
-    width: 56,
+    width: 48,
     height: 56,
-    borderRadius: radius.full,
-    backgroundColor: colors.primary,
+    borderRadius: radius.md,
+    backgroundColor: colors.brand[50],
     alignItems: "center",
     justifyContent: "center",
-    overflow: "hidden",
-    borderWidth: 2,
-    borderColor: "rgba(255,255,255,0.18)"
+    overflow: "hidden"
   },
   avatarImage: {
     width: "100%",
     height: "100%"
   },
-  profileMeta: {
-    color: colors.brand[200],
+  profileFacts: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    columnGap: spacing[3],
     marginTop: 2
   },
-  securityMeter: {
-    gap: spacing[2],
-    borderRadius: radius.lg,
-    backgroundColor: "rgba(255,255,255,0.07)",
-    padding: spacing[3]
-  },
-  securityMeterTop: {
+  securityLine: {
     flexDirection: "row",
     alignItems: "center",
-    justifyContent: "space-between"
+    gap: spacing[2],
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: colors.brand[100],
+    paddingTop: spacing[2]
   },
-  meterTrack: {
-    height: 6,
+  countBadge: {
+    minWidth: 24,
+    alignItems: "center",
     borderRadius: radius.full,
-    backgroundColor: "rgba(255,255,255,0.14)",
-    overflow: "hidden"
-  },
-  meterFill: {
-    height: "100%",
-    borderRadius: radius.full
+    backgroundColor: colors.brand[50],
+    paddingHorizontal: spacing[2],
+    paddingVertical: 1
   },
   section: {
     gap: spacing[3]
@@ -467,35 +462,6 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     gap: spacing[2],
     paddingHorizontal: 2
-  },
-  travelGrid: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: spacing[2]
-  },
-  travelTile: {
-    flexGrow: 1,
-    flexBasis: "30%",
-    minWidth: 96,
-    gap: spacing[3],
-    borderRadius: radius.lg,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.white,
-    padding: spacing[3],
-    ...shadows.card
-  },
-  travelIcon: {
-    width: 34,
-    height: 34,
-    borderRadius: radius.md,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: colors.brand[50]
-  },
-  travelText: {
-    minHeight: 40,
-    justifyContent: "flex-end"
   },
   scoreChip: {
     flexDirection: "row",

@@ -15,6 +15,8 @@ export type NolScopeActivity = {
   name: string;
   category: string;
   basePrice: number;
+  /** "per-person" (default), "per-vehicle" or "per-group": how the estimate multiplies it. */
+  priceUnit?: string | null;
   description?: string | null;
   destinationCode?: string;
   destinationCodes?: string[];
@@ -106,6 +108,7 @@ type ActivityRow = {
   averageCost?: number;
   basePrice?: number;
   minCost?: number;
+  priceUnit?: string | null;
   description?: string | null;
 };
 
@@ -133,6 +136,7 @@ export async function fetchNolScopeActivities(destinationCode: string) {
       name: String(row.activityName ?? row.name ?? row.activityCode ?? ""),
       category: String(row.category ?? ""),
       basePrice: Number(row.averageCost ?? row.basePrice ?? row.minCost ?? 0),
+      priceUnit: row.priceUnit ?? null,
       description: row.description ?? null,
       destinationCode,
       destinationCodes: [destinationCode]

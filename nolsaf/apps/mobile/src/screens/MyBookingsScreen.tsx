@@ -2,107 +2,38 @@ import { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { useFocusEffect } from "@react-navigation/native";
 import type { LucideIcon } from "lucide-react-native";
 import {
+  AlertTriangle,
+  Archive,
   Ban,
-  BedDouble,
-  Calendar,
-  CalendarCheck,
-  CarFront,
+  Car,
+  Check,
+  ChevronDown,
   ChevronRight,
+  Clock3,
   CreditCard,
-  MapPin,
   ReceiptText,
+  Share2,
   TicketsPlane,
   UsersRound
 } from "lucide-react-native";
 import { useCallback, useMemo, useState } from "react";
-import { ActivityIndicator, Pressable, StyleSheet, View } from "react-native";
+import { ActivityIndicator, Alert, Pressable, Share, StyleSheet, View } from "react-native";
 
 import { useAuth } from "../auth";
 import { BookingListItem, fetchMyBookings, paymentCaseClosedNotPaid, paymentCaseOpen } from "../bookings";
-import { AppCard, AppStack, AppText, CodeText, CustomerBottomNav, GetThereSection, SafeScreen, ShareTripButton, StateView, StatusBadge, StayReceiptSheet } from "../components";
+import { AppText, CustomerBottomNav, SafeScreen, StateView, StayReceiptSheet } from "../components";
 import { fetchMyGroupBookings } from "../groupStays";
 import { RootStackParamList } from "../navigation/types";
 import { fetchCustomerTourBookings } from "../tours";
-import { fetchMyRides } from "../transport";
+import { fetchMyRides, type RideListItem } from "../transport";
+import { createTripShare } from "../tripSafety";
 import { colors, radius, shadows, spacing } from "../theme";
 
 type Props = NativeStackScreenProps<RootStackParamList, "MyBookings">;
 
 type BadgeStatus = "paid" | "pending" | "completed" | "cancelled" | "approved";
-type FilterKey = "all" | "active" | "past" | "draft";
+type TabKey = "upcoming" | "pay" | "past";
 type ServiceCounts = { tours: number | null; groups: number | null; rides: number | null };
-
-const FILTERS: { key: FilterKey; label: string }[] = [
-  { key: "all", label: "All" },
-  { key: "active", label: "Active" },
-  { key: "past", label: "Past" },
-  { key: "draft", label: "Draft" }
-];
-
-function activeCountLabel(count: number | null, loading: boolean) {
-  if (loading && count == null) return { text: "Checking", live: false };
-  if (count == null) return { text: "Open", live: false };
-  if (count === 0) return { text: "None active", live: false };
-  return { text: `${count} active`, live: true };
-}
-
-function ServiceShortcut({
-  title,
-  description,
-  cue,
-  icon: Icon,
-  accent,
-  tint,
-  onPress
-}: {
-  title: string;
-  description: string;
-  cue: { text: string; live: boolean };
-  icon: LucideIcon;
-  accent: string;
-  tint: string;
-  onPress: () => void;
-}) {
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={`${title}. ${description}. ${cue.text}`}
-      onPress={onPress}
-      style={({ pressed }) => [styles.serviceTile, pressed && styles.serviceTilePressed]}
-    >
-      <View style={styles.serviceTileTop}>
-        <View style={[styles.serviceIcon, { backgroundColor: tint }]}>
-          <Icon color={accent} size={19} strokeWidth={2.2} />
-        </View>
-        <ChevronRight color={colors.softText} size={16} strokeWidth={2.2} />
-      </View>
-      <AppText variant="bodySmall" weight="extraBold" numberOfLines={1}>
-        {title}
-      </AppText>
-      <View style={styles.serviceCue}>
-        {cue.live ? <View style={[styles.serviceCueDot, { backgroundColor: accent }]} /> : null}
-        <AppText
-          variant="caption"
-          weight={cue.live ? "bold" : "medium"}
-          tone={cue.live ? "default" : "soft"}
-          style={cue.live ? { color: accent } : undefined}
-          numberOfLines={1}
-        >
-          {cue.text}
-        </AppText>
-      </View>
-    </Pressable>
-  );
-}
-
-function toBadgeStatus(booking: BookingListItem): BadgeStatus {
-  const status = String(booking.status || "").toUpperCase();
-  if (status === "CANCELED" || status === "CANCELLED") return "cancelled";
-  if (status === "CHECKED_OUT") return "completed";
-  if (booking.isPaid) return "paid";
-  if (booking.dashboardBucket === "DRAFT") return "pending";
-  return "approved";
-}
 
 function isDraftBooking(booking: BookingListItem) {
   return booking.dashboardBucket === "DRAFT";
@@ -118,13 +49,81 @@ function isPastStay(booking: BookingListItem) {
   return checkOut.getTime() < today.getTime();
 }
 
-function matchesFilter(booking: BookingListItem, filter: FilterKey) {
-  if (filter === "all") return true;
-  if (filter === "draft") return isDraftBooking(booking);
-  if (isDraftBooking(booking)) return false;
-  if (filter === "past") return isPastStay(booking);
-  if (filter === "active") return !isPastStay(booking);
-  return true;
+/** A draft that can still be paid, or one whose payment is with the provider. */
+function isOpenDraft(booking: BookingListItem) {
+  return isDraftBooking(booking) && (draftPayability(booking).canPay || Boolean(paymentHold(booking)));
+}
+
+const DAY = 86400000;
+
+function dayStart(value: string | Date) {
+  const d = new Date(value);
+  d.setHours(0, 0, 0, 0);
+  return d.getTime();
+}
+
+function shortDay(iso: string | null) {
+  if (!iso) return null;
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? null : d.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" });
+}
+
+function nightsOf(booking: BookingListItem) {
+  if (!booking.checkIn || !booking.checkOut) return null;
+  const n = Math.round((dayStart(booking.checkOut) - dayStart(booking.checkIn)) / DAY);
+  return n > 0 ? n : null;
+}
+
+/** "in 9 days", "tomorrow", "today", or "staying now" for a paid stay. */
+function countdown(booking: BookingListItem) {
+  if (!booking.checkIn) return null;
+  const today = dayStart(new Date());
+  const start = dayStart(booking.checkIn);
+  const end = booking.checkOut ? dayStart(booking.checkOut) : start;
+  if (today >= start && today < end) return "staying now";
+  const days = Math.round((start - today) / DAY);
+  if (days <= 0) return "today";
+  if (days === 1) return "tomorrow";
+  return `in ${days} days`;
+}
+
+/** How long a payable draft is still held, from its expiry. */
+function heldFor(booking: BookingListItem) {
+  if (!booking.draftExpiresAt) return null;
+  const ms = new Date(booking.draftExpiresAt).getTime() - Date.now();
+  if (!Number.isFinite(ms) || ms <= 0) return null;
+  const mins = Math.round(ms / 60000);
+  if (mins < 60) return `held ${Math.max(1, mins)} min`;
+  const hours = Math.round(mins / 60);
+  if (hours < 48) return `held ${hours} h`;
+  return `held ${Math.round(hours / 24)} days`;
+}
+
+/**
+ * The ride that brings the traveller to this stay, if any: same property, not cancelled,
+ * scheduled from two days before check-in up to check-out. Covers a ride added while
+ * booking (saved with the stay) and one added later.
+ */
+function rideFor(booking: BookingListItem, rides: RideListItem[]) {
+  const propertyId = booking.property?.id;
+  if (!propertyId || !booking.checkIn) return null;
+  const from = dayStart(booking.checkIn) - 2 * DAY;
+  const to = booking.checkOut ? dayStart(booking.checkOut) : dayStart(booking.checkIn);
+  return (
+    rides.find((ride) => {
+      if (ride.property?.id !== propertyId || !ride.scheduledDate) return false;
+      if (/CANCEL/i.test(ride.status || "")) return false;
+      const at = dayStart(ride.scheduledDate);
+      return at >= from && at <= to;
+    }) || null
+  );
+}
+
+function rideWhen(ride: RideListItem) {
+  if (!ride.scheduledDate) return null;
+  const d = new Date(ride.scheduledDate);
+  if (Number.isNaN(d.getTime())) return null;
+  return `${d.toLocaleDateString("en-GB", { day: "numeric", month: "short" })}, ${d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}`;
 }
 
 /** What was booked, worded the way it was sold: "2 rooms", "1 whole unit", "Entire place".
@@ -282,11 +281,13 @@ export function MyBookingsScreen({ navigation }: Props) {
   const [items, setItems] = useState<BookingListItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [filter, setFilter] = useState<FilterKey>("all");
+  const [tab, setTab] = useState<TabKey | null>(null);
+  const [showClosed, setShowClosed] = useState(false);
   // Paid stay whose official receipt is open in the sheet.
   const [receiptFor, setReceiptFor] = useState<BookingListItem | null>(null);
   const [serviceCounts, setServiceCounts] = useState<ServiceCounts>({ tours: null, groups: null, rides: null });
-  const [serviceCountsLoading, setServiceCountsLoading] = useState(true);
+  const [rides, setRides] = useState<RideListItem[]>([]);
+  const [sharingId, setSharingId] = useState<number | null>(null);
 
   const load = useCallback(async () => {
     if (!token) {
@@ -324,17 +325,14 @@ export function MyBookingsScreen({ navigation }: Props) {
   const loadServiceCounts = useCallback(async () => {
     if (!token) {
       setServiceCounts({ tours: null, groups: null, rides: null });
-      setServiceCountsLoading(false);
       return;
     }
-
-    setServiceCountsLoading(true);
     const [tourResult, groupResult, rideResult] = await Promise.allSettled([
       fetchCustomerTourBookings(token, { page: 1, pageSize: 50 }),
       fetchMyGroupBookings(token, { page: 1, pageSize: 50 }),
       fetchMyRides(token, { page: 1, pageSize: 50 })
     ]);
-
+    if (rideResult.status === "fulfilled") setRides(rideResult.value.items || []);
     setServiceCounts((current) => ({
       tours:
         tourResult.status === "fulfilled"
@@ -353,7 +351,6 @@ export function MyBookingsScreen({ navigation }: Props) {
       rides:
         rideResult.status === "fulfilled" ? (rideResult.value.items || []).filter((ride) => ride.isValid).length : current.rides
     }));
-    setServiceCountsLoading(false);
   }, [token]);
 
   useFocusEffect(
@@ -363,124 +360,96 @@ export function MyBookingsScreen({ navigation }: Props) {
     }, [load, loadServiceCounts])
   );
 
-  const counts = useMemo(() => {
-    const draft = items.filter(isDraftBooking).length;
-    const paidStays = items.filter((item) => !isDraftBooking(item));
-    const past = paidStays.filter(isPastStay).length;
-    const active = paidStays.filter((item) => !isPastStay(item)).length;
-    return { all: items.length, total: items.length, active, past, draft };
+  const groups = useMemo(() => {
+    const byCheckIn = (a: BookingListItem, b: BookingListItem) => String(a.checkIn || "").localeCompare(String(b.checkIn || ""));
+    const upcoming = items.filter((item) => !isDraftBooking(item) && !isPastStay(item)).sort(byCheckIn);
+    const pay = items.filter(isOpenDraft).sort(byCheckIn);
+    const closed = items.filter((item) => isDraftBooking(item) && !isOpenDraft(item));
+    const past = items.filter((item) => !isDraftBooking(item) && isPastStay(item)).sort((a, b) => byCheckIn(b, a));
+    return { upcoming, pay, closed, past };
   }, [items]);
 
-  const visibleItems = useMemo(() => items.filter((item) => matchesFilter(item, filter)), [filter, items]);
+  // Open on the tab that has something, unless the traveller picked one.
+  const activeTab: TabKey = tab ?? (groups.upcoming.length ? "upcoming" : groups.pay.length ? "pay" : groups.past.length ? "past" : "upcoming");
+  const visible = activeTab === "upcoming" ? groups.upcoming : activeTab === "pay" ? groups.pay : groups.past;
 
   const openBookingAction = useCallback(
     (booking: BookingListItem) => {
       const title = booking.property?.title || "NoLSAF stay";
-      const area = [booking.property?.regionName, booking.property?.district, booking.property?.city].filter(Boolean).join(", ");
-      if (isDraftBooking(booking)) {
-        // Never start a second payment or a re-book while one is live or under review.
-        if (paymentHold(booking)) return;
-        const payability = draftPayability(booking);
-        if (payability.canPay && booking.invoiceId && booking.invoiceAccessToken) {
-          navigation.navigate("BookingPayment", { invoiceId: booking.invoiceId, accessToken: booking.invoiceAccessToken });
-        } else if (booking.property?.id) {
-          navigation.navigate("PropertyDetail", {
-            id: booking.property.id,
-            slug: booking.property.slug || undefined,
-            title,
-            startBooking: true
-          });
-        }
-        return;
-      }
-      if (booking.isPaid && !isPastStay(booking)) {
-        navigation.navigate("AddTransport", {
-          bookingId: booking.id,
-          bookingRef: booking.bookingReference,
-          mode: "scheduled",
-          propertyId: booking.property?.id ?? null,
-          propertyTitle: title,
-          propertyArea: area
-        });
+      if (paymentHold(booking)) return;
+      const payability = draftPayability(booking);
+      if (payability.canPay && booking.invoiceId && booking.invoiceAccessToken) {
+        navigation.navigate("BookingPayment", { invoiceId: booking.invoiceId, accessToken: booking.invoiceAccessToken });
+      } else if (booking.property?.id) {
+        navigation.navigate("PropertyDetail", { id: booking.property.id, slug: booking.property.slug || undefined, title, startBooking: true });
       }
     },
     [navigation]
   );
 
+  const addTransport = (booking: BookingListItem) => {
+    const title = booking.property?.title || "NoLSAF stay";
+    const area = [booking.property?.regionName, booking.property?.district, booking.property?.city].filter(Boolean).join(", ");
+    navigation.navigate("AddTransport", {
+      bookingId: booking.id,
+      bookingRef: booking.bookingReference,
+      mode: "scheduled",
+      propertyId: booking.property?.id ?? null,
+      propertyTitle: title,
+      propertyArea: area
+    });
+  };
+
+  const shareStay = async (booking: BookingListItem) => {
+    if (!token || sharingId) return;
+    setSharingId(booking.id);
+    try {
+      const result = await createTripShare(token, { serviceKind: "STAY", serviceId: booking.id });
+      await Share.share({
+        title: "My NoLSAF trip",
+        message: `I am sharing my active NoLSAF trip for safety. Open the secure live link: ${result.url}`,
+        url: result.url
+      });
+    } catch (cause) {
+      Alert.alert("Share my trip", cause instanceof Error ? cause.message : "Could not create a secure trip link.");
+    } finally {
+      setSharingId(null);
+    }
+  };
+
+  const tabs: { key: TabKey; label: string; count: number }[] = [
+    { key: "upcoming", label: "Upcoming", count: groups.upcoming.length },
+    { key: "pay", label: "To pay", count: groups.pay.length },
+    { key: "past", label: "Past", count: groups.past.length }
+  ];
+
   return (
     <View style={styles.root}>
       <SafeScreen contentStyle={styles.screen}>
-        <AppStack gap={6}>
-          <View style={styles.hero}>
-            <View style={styles.heroTop}>
-              <View style={styles.flex}>
-                <AppText variant="headline" weight="extraBold" tone="inverse">
-                  My Stay
-                </AppText>
-                <AppText variant="bodySmall" style={styles.heroSubtitle}>
-                  Your stays, payments and transport in one place.
-                </AppText>
-              </View>
-              <View style={styles.heroIconWrap}>
-                <CalendarCheck color={colors.white} size={22} />
-              </View>
-            </View>
+        <View style={styles.stack}>
+          <View style={styles.head}>
+            <AppText variant="titleSm" weight="bold" style={styles.flex}>
+              My stay
+            </AppText>
+            {items.length ? (
+              <AppText variant="caption" tone="soft">
+                {items.length} {items.length === 1 ? "booking" : "bookings"}
+              </AppText>
+            ) : null}
           </View>
 
-          <View style={styles.section}>
-            <View style={styles.sectionHeader}>
-              <AppText variant="titleSm" weight="extraBold">
-                My travel
-              </AppText>
-              <AppText variant="caption" tone="soft">
-                Tours, groups, rides and payments
-              </AppText>
-            </View>
-
-            <View style={styles.serviceGrid}>
-              <ServiceShortcut
-                title="Tour packages"
-                description="Bookings and trip timelines"
-                cue={activeCountLabel(serviceCounts.tours, serviceCountsLoading)}
-                icon={TicketsPlane}
-                accent="#0369a1"
-                tint="#e0f2fe"
-                onPress={() => navigation.navigate("MyTours")}
-              />
-              <ServiceShortcut
-                title="Group stays"
-                description="Requests, offers and deposits"
-                cue={activeCountLabel(serviceCounts.groups, serviceCountsLoading)}
-                icon={UsersRound}
-                accent="#b45309"
-                tint="#fef3c7"
-                onPress={() => navigation.navigate("MyGroupStays")}
-              />
-              <ServiceShortcut
-                title="My rides"
-                description="Pickups, drivers and routes"
-                cue={activeCountLabel(serviceCounts.rides, serviceCountsLoading)}
-                icon={CarFront}
-                accent={colors.primary}
-                tint={colors.brand[50]}
-                onPress={() => navigation.navigate("MyRides")}
-              />
-              <ServiceShortcut
-                title="Payments"
-                description="Methods and payment guidance"
-                cue={{ text: "Secure methods", live: false }}
-                icon={CreditCard}
-                accent="#6d28d9"
-                tint="#ede9fe"
-                onPress={() => navigation.navigate("Payments")}
-              />
-            </View>
+          {/* Other travel, one tap away */}
+          <View style={styles.pills}>
+            <Pill Icon={TicketsPlane} label="Tours" count={serviceCounts.tours} onPress={() => navigation.navigate("MyTours")} />
+            <Pill Icon={UsersRound} label="Groups" count={serviceCounts.groups} onPress={() => navigation.navigate("MyGroupStays")} />
+            <Pill Icon={Car} label="Rides" count={serviceCounts.rides} onPress={() => navigation.navigate("MyRides")} />
+            <Pill Icon={CreditCard} label="Payments" onPress={() => navigation.navigate("Payments")} />
           </View>
 
           {loading ? (
             <View style={styles.loading}>
               <ActivityIndicator color={colors.primary} />
-              <AppText variant="bodySmall" tone="muted">
+              <AppText variant="caption" tone="muted">
                 Loading your bookings...
               </AppText>
             </View>
@@ -494,198 +463,83 @@ export function MyBookingsScreen({ navigation }: Props) {
               onAction={() => navigation.navigate("VerifiedStays")}
             />
           ) : (
-            <AppStack gap={5}>
-              <View style={styles.section}>
-                <View style={styles.sectionHeader}>
-                  <AppText variant="titleSm" weight="extraBold">
-                    Your stays
-                  </AppText>
-                  <AppText variant="caption" tone="soft">
-                    {counts.total} {counts.total === 1 ? "booking" : "bookings"}
-                  </AppText>
-                </View>
-
-                <View style={styles.segment}>
-                  {FILTERS.map(({ key, label }) => {
-                    const active = filter === key;
-                    return (
-                      <Pressable
-                        key={key}
-                        accessibilityRole="tab"
-                        accessibilityState={{ selected: active }}
-                        onPress={() => setFilter(key)}
-                        style={[styles.segmentItem, active && styles.segmentItemActive]}
-                      >
-                        <AppText variant="caption" weight={active ? "extraBold" : "semiBold"} tone={active ? "primary" : "soft"} numberOfLines={1}>
-                          {label}
-                        </AppText>
-                        <AppText variant="caption" weight="bold" tone={active ? "primary" : "soft"} style={styles.segmentCount}>
-                          {counts[key]}
-                        </AppText>
-                      </Pressable>
-                    );
-                  })}
-                </View>
+            <>
+              <View style={styles.segment}>
+                {tabs.map(({ key, label, count }) => {
+                  const on = activeTab === key;
+                  return (
+                    <Pressable
+                      key={key}
+                      accessibilityRole="tab"
+                      accessibilityState={{ selected: on }}
+                      onPress={() => setTab(key)}
+                      style={[styles.segmentItem, on && styles.segmentOn]}
+                    >
+                      <AppText variant="caption" weight={on ? "bold" : "medium"} tone={on ? "primary" : "soft"} numberOfLines={1}>
+                        {label} {count}
+                      </AppText>
+                    </Pressable>
+                  );
+                })}
               </View>
 
-              {visibleItems.length === 0 ? (
-                <StateView title="No stays in this view" message="Try a different filter to see the rest of your bookings." />
+              {visible.length === 0 ? (
+                <View style={styles.emptyTab}>
+                  <AppText variant="caption" tone="muted" style={styles.centerText}>
+                    {activeTab === "upcoming" ? "No upcoming stays." : activeTab === "pay" ? "Nothing waiting for payment." : "No past stays yet."}
+                  </AppText>
+                </View>
               ) : null}
 
-              {visibleItems.map((booking) => {
-                const stage = stayStage(booking);
-                const badge = toBadgeStatus(booking);
-                const title = booking.property?.title || "NoLSAF stay";
-                const area = [booking.property?.regionName, booking.property?.district, booking.property?.city].filter(Boolean).join(", ");
-                const amount = formatAmount(booking.totalAmount);
-                const canOpen = stage.canPress;
-                const amountLabel =
-                  isDraftBooking(booking) && stage.action === "rebook"
-                    ? amount
-                      ? `Previous estimate · ${amount}`
-                      : "Check current price"
-                    : amount || "Amount pending";
-                return (
-                  <AppStack key={booking.id} gap={3}>
-                    <Pressable
-                      accessibilityRole={canOpen ? "button" : undefined}
-                      disabled={!canOpen}
-                      onPress={() => openBookingAction(booking)}
-                      style={({ pressed }) => [pressed && styles.cardPressed]}
-                    >
-                      <AppCard style={[styles.bookingCard, { borderColor: stage.border }]}>
-                        <AppStack gap={3}>
-                          <View style={styles.cardTopRow}>
-                            <View style={styles.titleCluster}>
-                              <View style={[styles.iconWrap, { backgroundColor: stage.bg }]}>
-                                <CalendarCheck color={stage.iconColor} size={21} />
-                              </View>
-                              <View style={styles.flex}>
-                                <AppText variant="caption" weight="extraBold" style={{ color: stage.iconColor }}>
-                                  {stage.title}
-                                </AppText>
-                                <AppText variant="titleSm" weight="bold" numberOfLines={2}>
-                                  {title}
-                                </AppText>
-                              </View>
-                            </View>
-                            <StatusBadge status={stage.status || badge} label={stage.label} />
-                          </View>
+              {visible.map((booking) => (
+                <StayPass
+                  key={booking.id}
+                  booking={booking}
+                  ride={rideFor(booking, rides)}
+                  sharing={sharingId === booking.id}
+                  onAction={() => openBookingAction(booking)}
+                  onAddTransport={() => addTransport(booking)}
+                  onOpenRide={(ride) => navigation.navigate("RideDetail", { id: ride.id, ref: ride.rideReference })}
+                  onReceipt={() => setReceiptFor(booking)}
+                  onShare={() => void shareStay(booking)}
+                  onCancel={() =>
+                    booking.bookingCode
+                      ? navigation.navigate("CancelBooking", { bookingCode: booking.bookingCode, propertyTitle: booking.property?.title || "NoLSAF stay" })
+                      : undefined
+                  }
+                />
+              ))}
 
-                          {area ? (
-                            <View style={styles.metaRow}>
-                              <MapPin color={colors.softText} size={14} />
-                              <AppText variant="bodySmall" tone="muted" numberOfLines={2} style={styles.flex}>
-                                {area}
-                              </AppText>
-                            </View>
-                          ) : null}
-
-                          <View style={styles.classificationBox}>
-                            <View style={styles.classificationRow}>
-                              <Calendar color={colors.primary} size={14} />
-                              <AppText variant="caption" weight="bold" tone="primary" style={styles.flex}>
-                                {formatDates(booking.checkIn, booking.checkOut)}
-                                {bookedSpaceLabel(booking) ? `  ·  ${bookedSpaceLabel(booking)}` : ""}
-                              </AppText>
-                            </View>
-                            <View style={styles.classificationRow}>
-                              <BedDouble color={colors.softText} size={14} />
-                              <AppText variant="caption" tone="muted" style={styles.flex}>
-                                {stage.detail}
-                              </AppText>
-                            </View>
-                          </View>
-
-                          {booking.bookingCode ? <CodeText value={booking.bookingCode} /> : null}
-
-                          <View style={styles.cardFooter}>
-                            <AppText
-                              variant="bodySmall"
-                              weight="extraBold"
-                              tone={stage.action === "rebook" ? "muted" : amount ? "primary" : "muted"}
-                              style={styles.flex}
-                              numberOfLines={2}
-                            >
-                              {amountLabel}
-                            </AppText>
-                            <View style={[styles.footerHint, stage.action === "rebook" && styles.rebookAction]}>
-                              <AppText
-                                variant="caption"
-                                weight="bold"
-                                tone={stage.action === "rebook" ? "primary" : isDraftBooking(booking) ? "warning" : isPastStay(booking) ? "muted" : "primary"}
-                              >
-                                {stage.actionLabel}
-                              </AppText>
-                              {stage.canPress ? <ChevronRight color={stage.action === "pay" ? "#b45309" : colors.primary} size={14} /> : null}
-                            </View>
-                          </View>
-                        </AppStack>
-                      </AppCard>
-                    </Pressable>
-
-                    {booking.isPaid && booking.bookingCode ? (
-                      <Pressable
-                        accessibilityRole="button"
-                        accessibilityLabel={`Receipt for ${title}`}
-                        onPress={() => setReceiptFor(booking)}
-                        style={({ pressed }) => [styles.receiptRow, pressed && styles.cardPressed]}
-                      >
-                        <View style={styles.receiptIcon}>
-                          <ReceiptText color={colors.primary} size={16} />
-                        </View>
-                        <View style={styles.flex}>
-                          <AppText variant="caption" weight="extraBold">
-                            Booking receipt
-                          </AppText>
-                          <AppText variant="caption" tone="soft">
-                            Official PDF to open, share or print
-                          </AppText>
-                        </View>
-                        <ChevronRight color={colors.softText} size={16} />
-                      </Pressable>
-                    ) : null}
-
-                    {booking.isPaid && !isPastStay(booking) ? <ShareTripButton serviceKind="STAY" serviceId={booking.id} /> : null}
-
-                    {booking.isPaid && !isPastStay(booking) ? (
-                      <View style={styles.transportWrap}>
-                        <GetThereSection
-                          booking={{
-                            bookingId: booking.id,
-                            bookingReference: booking.bookingReference,
-                            propertyId: booking.property?.id ?? null,
-                            propertyTitle: title,
-                            propertyArea: area
-                          }}
+              {activeTab === "pay" && groups.closed.length ? (
+                <>
+                  <Pressable accessibilityRole="button" accessibilityState={{ expanded: showClosed }} onPress={() => setShowClosed((v) => !v)} style={styles.foldRow}>
+                    <Archive color={colors.softText} size={15} />
+                    <AppText variant="caption" tone="soft" style={styles.flex}>
+                      {groups.closed.length} expired {groups.closed.length === 1 ? "draft" : "drafts"}
+                    </AppText>
+                    <ChevronDown color={colors.softText} size={15} style={showClosed ? styles.chevronUp : undefined} />
+                  </Pressable>
+                  {showClosed
+                    ? groups.closed.map((booking) => (
+                        <StayPass
+                          key={booking.id}
+                          booking={booking}
+                          ride={null}
+                          sharing={false}
+                          onAction={() => openBookingAction(booking)}
+                          onAddTransport={() => undefined}
+                          onOpenRide={() => undefined}
+                          onReceipt={() => undefined}
+                          onShare={() => undefined}
+                          onCancel={() => undefined}
                         />
-                      </View>
-                    ) : !booking.isPaid && !isPastStay(booking) && draftPayability(booking).canPay ? (
-                      <AppText variant="caption" tone="muted" style={styles.gateNote}>
-                        Complete payment for this stay to add NoLSAF transport.
-                      </AppText>
-                    ) : null}
-
-                    {booking.isPaid && !isPastStay(booking) && booking.bookingCode ? (
-                      <Pressable
-                        accessibilityRole="button"
-                        onPress={() =>
-                          navigation.navigate("CancelBooking", { bookingCode: booking.bookingCode as string, propertyTitle: title })
-                        }
-                        style={({ pressed }) => [styles.cancelRow, pressed && styles.cardPressed]}
-                      >
-                        <Ban color={colors.danger} size={14} />
-                        <AppText variant="caption" weight="bold" tone="danger">
-                          Cancel booking
-                        </AppText>
-                      </Pressable>
-                    ) : null}
-                  </AppStack>
-                );
-              })}
-            </AppStack>
+                      ))
+                    : null}
+                </>
+              ) : null}
+            </>
           )}
-        </AppStack>
+        </View>
       </SafeScreen>
 
       <CustomerBottomNav active="MyBookings" />
@@ -707,206 +561,322 @@ export function MyBookingsScreen({ navigation }: Props) {
   );
 }
 
+function Pill({ Icon, label, count, onPress }: { Icon: LucideIcon; label: string; count?: number | null; onPress: () => void }) {
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} style={({ pressed }) => [styles.pill, pressed && styles.pressed]}>
+      <Icon color={colors.primary} size={14} />
+      <AppText variant="caption" weight="medium" numberOfLines={1}>
+        {label}
+      </AppText>
+      {count ? (
+        <AppText variant="caption" weight="bold" tone="primary">
+          {count}
+        </AppText>
+      ) : null}
+    </Pressable>
+  );
+}
+
+type StepState = "done" | "now" | "todo" | "optional";
+
+/**
+ * One stay as a pass: what and when, then Booked, Paid, Ride, Check-in on one track,
+ * then the one thing to do. The ride is optional: without one the track runs past it
+ * to check-in, and a ride booked anywhere (while booking or later) shows as done.
+ */
+function StayPass({
+  booking,
+  ride,
+  sharing,
+  onAction,
+  onAddTransport,
+  onOpenRide,
+  onReceipt,
+  onShare,
+  onCancel
+}: {
+  booking: BookingListItem;
+  ride: RideListItem | null;
+  sharing: boolean;
+  onAction: () => void;
+  onAddTransport: () => void;
+  onOpenRide: (ride: RideListItem) => void;
+  onReceipt: () => void;
+  onShare: () => void;
+  onCancel: () => void;
+}) {
+  const stage = stayStage(booking);
+  const draft = isDraftBooking(booking);
+  const past = isPastStay(booking);
+  const hold = draft ? paymentHold(booking) : null;
+  const payable = draft && draftPayability(booking).canPay;
+  const closed = draft && !payable && !hold;
+  const paid = !draft && booking.isPaid;
+  const title = booking.property?.title || "NoLSAF stay";
+  const area = [booking.property?.district, booking.property?.regionName || booking.property?.city].filter(Boolean).join(", ");
+  const nights = nightsOf(booking);
+  const dates = [shortDay(booking.checkIn), shortDay(booking.checkOut)].filter(Boolean).join(" to ");
+  const space = bookedSpaceLabel(booking);
+  const when = closed ? null : draft ? (hold ? null : heldFor(booking)) : past ? null : countdown(booking);
+  const staying = when === "staying now";
+  const amount = formatAmount(booking.totalAmount);
+  const failed = payable && (booking.paymentOutcome === "FAILED" || booking.paymentOutcome === "NO_RESULT" || paymentCaseClosedNotPaid(booking));
+  const checkIn = booking.checkIn ? new Date(booking.checkIn) : null;
+  const tileOk = Boolean(checkIn && !Number.isNaN(checkIn.getTime()));
+
+  const steps: Array<{ label: string; state: StepState }> = [
+    { label: "Booked", state: "done" },
+    { label: draft ? "Pay" : "Paid", state: paid || past ? "done" : closed ? "todo" : "now" },
+    { label: "Ride", state: ride ? "done" : "optional" },
+    { label: past || staying ? "Checked in" : "Check-in", state: past || staying ? "done" : paid ? "now" : "todo" }
+  ];
+
+  return (
+    <View style={[styles.pass, closed && styles.passMuted]}>
+      <View style={styles.passTop}>
+        <View style={[styles.dateTile, draft && !closed && styles.dateTileWarn, (closed || past) && styles.dateTileMuted]}>
+          {tileOk && checkIn ? (
+            <>
+              <AppText variant="bodySmall" weight="bold" style={{ color: draft && !closed ? colors.warningText : closed || past ? colors.softText : colors.primary }}>
+                {checkIn.getDate()}
+              </AppText>
+              <AppText variant="caption" weight="bold" style={[styles.dateMonth, { color: draft && !closed ? colors.warningText : closed || past ? colors.softText : colors.primary }]}>
+                {checkIn.toLocaleDateString("en-GB", { month: "short" }).toUpperCase()}
+              </AppText>
+            </>
+          ) : (
+            <Clock3 color={colors.softText} size={16} />
+          )}
+        </View>
+        <View style={styles.flex}>
+          <AppText variant="bodySmall" weight="bold" numberOfLines={1}>
+            {title}
+          </AppText>
+          {area ? (
+            <AppText variant="caption" tone="muted" numberOfLines={1}>
+              {area}
+            </AppText>
+          ) : null}
+          <AppText variant="caption" tone="muted" numberOfLines={1}>
+            {[dates || "Dates pending", nights ? `${nights} ${nights === 1 ? "night" : "nights"}` : null, space].filter(Boolean).join(" · ")}
+          </AppText>
+        </View>
+        {when ? (
+          <AppText variant="caption" weight="semiBold" style={[styles.when, { color: draft ? colors.warningText : staying ? colors.success : colors.softText }]}>
+            {when}
+          </AppText>
+        ) : closed ? (
+          <AppText variant="caption" weight="semiBold" style={[styles.when, { color: colors.danger }]}>
+            {stage.label}
+          </AppText>
+        ) : null}
+      </View>
+
+      {!closed ? (
+        <View style={styles.track}>
+          {steps.map((step, index) => (
+            <View key={step.label} style={styles.step}>
+              {index > 0 ? <View style={[styles.link, // A skipped ride never breaks the line: the track runs past it to check-in.
+                (steps[index - 1].state === "done" || (steps[index - 1].state === "optional" && steps[index - 2]?.state === "done")) && step.state !== "todo" && styles.linkDone]} /> : null}
+              <View
+                style={[
+                  styles.dot,
+                  step.state === "done" && styles.dotDone,
+                  step.state === "now" && styles.dotNow,
+                  step.state === "optional" && styles.dotOptional
+                ]}
+              >
+                {step.state === "done" ? <Check color={colors.white} size={9} strokeWidth={3} /> : null}
+              </View>
+              <AppText
+                variant="caption"
+                weight={step.state === "now" ? "bold" : "medium"}
+                tone={step.state === "done" ? "default" : "soft"}
+                style={[styles.stepLabel, step.state === "now" && { color: colors.warningText }]}
+                numberOfLines={1}
+              >
+                {step.label}
+              </AppText>
+              {step.state === "optional" ? (
+                <AppText variant="caption" tone="soft" style={styles.stepHint}>
+                  optional
+                </AppText>
+              ) : null}
+            </View>
+          ))}
+        </View>
+      ) : null}
+
+      {failed || hold ? (
+        <View style={[styles.note, hold ? styles.noteInfo : styles.noteDanger]}>
+          {hold ? <Clock3 color={colors.info} size={13} /> : <AlertTriangle color={colors.danger} size={13} />}
+          <AppText variant="caption" style={[styles.flex, { color: hold ? colors.info : colors.danger }]}>
+            {hold ? hold.detail : stage.detail}
+          </AppText>
+        </View>
+      ) : null}
+
+      {/* The one next step */}
+      <View style={styles.foot}>
+        {draft ? (
+          <>
+            <AppText variant="caption" weight="bold" tone={closed ? "muted" : "default"} style={styles.flex} numberOfLines={1}>
+              {closed ? (amount ? `Previous estimate ${amount}` : "Check current price") : amount || "Amount pending"}
+            </AppText>
+            {hold ? (
+              <AppText variant="caption" weight="bold" style={{ color: colors.info }}>
+                {hold.label}
+              </AppText>
+            ) : (
+              <Pressable accessibilityRole="button" onPress={onAction} style={({ pressed }) => [closed ? styles.btnGhost : styles.btn, pressed && styles.pressed]}>
+                <AppText variant="caption" weight="bold" tone={closed ? "primary" : "inverse"}>
+                  {stage.actionLabel}
+                </AppText>
+              </Pressable>
+            )}
+          </>
+        ) : past ? (
+          <>
+            <AppText variant="caption" tone="muted" style={styles.flex} numberOfLines={1}>
+              {amount ? `Paid ${amount}` : "Stay completed"}
+            </AppText>
+            {booking.bookingCode ? (
+              <Pressable accessibilityRole="button" onPress={onReceipt} style={styles.linkBtn} hitSlop={6}>
+                <ReceiptText color={colors.primary} size={13} />
+                <AppText variant="caption" weight="bold" tone="primary">Receipt</AppText>
+              </Pressable>
+            ) : null}
+          </>
+        ) : ride ? (
+          <Pressable accessibilityRole="button" onPress={() => onOpenRide(ride)} style={styles.footRow}>
+            <Car color={colors.success} size={14} />
+            <AppText variant="caption" style={styles.flex} numberOfLines={1}>
+              Ride set{rideWhen(ride) ? ` · ${rideWhen(ride)}` : ""}
+            </AppText>
+            <ChevronRight color={colors.softText} size={14} />
+          </Pressable>
+        ) : (
+          <>
+            <Car color={colors.primary} size={14} />
+            <AppText variant="caption" tone="muted" style={styles.flex} numberOfLines={1}>
+              Need a ride to the stay?
+            </AppText>
+            <Pressable accessibilityRole="button" onPress={onAddTransport} style={({ pressed }) => [styles.btnGhost, pressed && styles.pressed]}>
+              <AppText variant="caption" weight="bold" tone="primary">Add transport</AppText>
+            </Pressable>
+          </>
+        )}
+      </View>
+
+      {/* Quiet extras on a paid stay */}
+      {paid && !past ? (
+        <View style={styles.extras}>
+          {booking.bookingCode ? (
+            <Pressable accessibilityRole="button" onPress={onReceipt} style={styles.linkBtn} hitSlop={6}>
+              <ReceiptText color={colors.softText} size={13} />
+              <AppText variant="caption" tone="soft">Receipt</AppText>
+            </Pressable>
+          ) : null}
+          <Pressable accessibilityRole="button" onPress={onShare} style={styles.linkBtn} hitSlop={6} disabled={sharing}>
+            {sharing ? <ActivityIndicator color={colors.softText} size="small" /> : <Share2 color={colors.softText} size={13} />}
+            <AppText variant="caption" tone="soft">Share trip</AppText>
+          </Pressable>
+          {booking.bookingCode ? (
+            <Pressable accessibilityRole="button" onPress={onCancel} style={[styles.linkBtn, styles.cancelLink]} hitSlop={6}>
+              <Ban color={colors.danger} size={13} />
+              <AppText variant="caption" tone="danger">Cancel</AppText>
+            </Pressable>
+          ) : null}
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
-  root: {
-    flex: 1,
-    backgroundColor: colors.surface
-  },
-  screen: {
-    paddingBottom: spacing[8]
-  },
-  flex: {
-    flex: 1,
-    minWidth: 0
-  },
-  hero: {
-    gap: spacing[5],
-    borderRadius: radius.xl,
-    backgroundColor: colors.primaryDeep,
-    padding: spacing[5],
-    overflow: "hidden"
-  },
-  heroTop: {
+  root: { flex: 1, backgroundColor: colors.surface },
+  screen: { paddingBottom: spacing[8] },
+  stack: { gap: spacing[3] },
+  flex: { flex: 1, minWidth: 0 },
+  centerText: { textAlign: "center" },
+  pressed: { opacity: 0.75 },
+  head: { flexDirection: "row", alignItems: "center", gap: spacing[2] },
+  pills: { flexDirection: "row", flexWrap: "wrap", gap: spacing[2] },
+  pill: {
     flexDirection: "row",
-    alignItems: "flex-start",
-    gap: spacing[3]
-  },
-  heroIconWrap: {
-    width: 44,
-    height: 44,
-    borderRadius: radius.md,
     alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: "rgba(255,255,255,0.1)",
-    borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.14)"
-  },
-  heroSubtitle: {
-    color: colors.brand[200],
-    marginTop: 2
-  },
-  section: {
-    gap: spacing[3]
-  },
-  sectionHeader: {
-    flexDirection: "row",
-    alignItems: "baseline",
-    justifyContent: "space-between",
-    gap: spacing[2],
-    paddingHorizontal: 2
-  },
-  serviceGrid: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: spacing[3]
-  },
-  serviceTile: {
-    flexGrow: 1,
-    flexBasis: "46%",
-    minWidth: 136,
-    gap: 2,
-    borderRadius: radius.lg,
+    gap: 5,
+    borderRadius: radius.full,
     borderWidth: 1,
     borderColor: colors.border,
     backgroundColor: colors.white,
-    padding: spacing[4],
-    ...shadows.card
+    paddingHorizontal: spacing[3],
+    paddingVertical: 6
   },
-  serviceTilePressed: {
-    opacity: 0.8,
-    transform: [{ scale: 0.985 }]
-  },
-  serviceTileTop: {
-    flexDirection: "row",
-    alignItems: "flex-start",
-    justifyContent: "space-between",
-    marginBottom: spacing[3]
-  },
-  serviceIcon: {
-    width: 40,
-    height: 40,
-    borderRadius: radius.md,
+  loading: { alignItems: "center", justifyContent: "center", gap: spacing[2], padding: spacing[6] },
+  segment: { flexDirection: "row", borderRadius: radius.md, backgroundColor: colors.brand[50], padding: 3, gap: 3 },
+  segmentItem: { flex: 1, alignItems: "center", justifyContent: "center", borderRadius: radius.sm, paddingVertical: 7 },
+  segmentOn: { backgroundColor: colors.white, ...shadows.card },
+  emptyTab: { borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.white, padding: spacing[4] },
+  pass: { borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.white, overflow: "hidden" },
+  passMuted: { opacity: 0.85 },
+  passTop: { flexDirection: "row", alignItems: "flex-start", gap: spacing[3], padding: spacing[3] },
+  dateTile: { width: 42, height: 44, borderRadius: radius.md, alignItems: "center", justifyContent: "center", backgroundColor: colors.brand[50] },
+  dateTileWarn: { backgroundColor: colors.warningSurface },
+  dateTileMuted: { backgroundColor: "#f3f4f6" },
+  dateMonth: { fontSize: 9, lineHeight: 11, marginTop: -2 },
+  when: { marginTop: 1 },
+  track: { flexDirection: "row", paddingHorizontal: spacing[2], paddingBottom: spacing[2] },
+  step: { flex: 1, alignItems: "center", gap: 3 },
+  link: { position: "absolute", top: 6, right: "50%", width: "100%", height: 2, backgroundColor: colors.brand[100] },
+  linkDone: { backgroundColor: colors.primary },
+  dot: {
+    width: 14,
+    height: 14,
+    borderRadius: radius.full,
+    borderWidth: 2,
+    borderColor: colors.brand[100],
+    backgroundColor: colors.white,
     alignItems: "center",
     justifyContent: "center"
   },
-  serviceCue: {
+  dotDone: { borderColor: colors.primary, backgroundColor: colors.primary },
+  dotNow: { borderColor: colors.warning, backgroundColor: colors.warningSurface },
+  dotOptional: { borderStyle: "dashed", borderColor: colors.softText },
+  stepLabel: { fontSize: 10.5, lineHeight: 13 },
+  stepHint: { fontSize: 9, lineHeight: 11, marginTop: -3 },
+  note: { flexDirection: "row", alignItems: "flex-start", gap: 6, marginHorizontal: spacing[3], marginBottom: spacing[2], borderRadius: radius.md, padding: spacing[2] },
+  noteDanger: { backgroundColor: "#fef2f2" },
+  noteInfo: { backgroundColor: "#eef2ff" },
+  foot: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 6
-  },
-  serviceCueDot: {
-    width: 6,
-    height: 6,
-    borderRadius: radius.full
-  },
-  loading: {
-    alignItems: "center",
-    justifyContent: "center",
-    gap: spacing[3],
-    padding: spacing[6]
-  },
-  segment: {
-    flexDirection: "row",
-    borderRadius: radius.lg,
-    backgroundColor: colors.brand[50],
-    padding: 4,
-    gap: 4
-  },
-  segmentItem: {
-    flex: 1,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 5,
-    borderRadius: radius.md,
-    paddingVertical: spacing[2]
-  },
-  segmentItemActive: {
-    backgroundColor: colors.white,
-    ...shadows.card
-  },
-  segmentCount: {
-    opacity: 0.8
-  },
-  bookingCard: {
-    borderLeftWidth: 3
-  },
-  cardPressed: {
-    opacity: 0.72
-  },
-  cardTopRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "flex-start",
-    gap: spacing[3]
-  },
-  titleCluster: {
-    flex: 1,
-    minWidth: 0,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing[3]
-  },
-  iconWrap: {
-    width: 44,
-    height: 44,
-    alignItems: "center",
-    justifyContent: "center",
-    borderRadius: radius.md
-  },
-  metaRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing[2]
-  },
-  classificationBox: {
     gap: spacing[2],
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-    paddingHorizontal: spacing[3],
-    paddingVertical: spacing[3]
-  },
-  classificationRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing[2]
-  },
-  cardFooter: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: spacing[2],
-    borderTopWidth: 1,
+    borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: colors.border,
-    paddingTop: spacing[3]
-  },
-  footerHint: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing[1]
-  },
-  rebookAction: {
-    borderRadius: radius.full,
-    borderWidth: 1,
-    borderColor: colors.brand[100],
-    backgroundColor: colors.brand[50],
     paddingHorizontal: spacing[3],
-    paddingVertical: spacing[2]
+    paddingVertical: spacing[2],
+    minHeight: 44
   },
-  transportWrap: {
-    borderLeftWidth: 2,
-    borderLeftColor: colors.brand[100],
-    paddingLeft: spacing[3]
-  },
-  gateNote: {
-    paddingLeft: spacing[1]
-  },
-  receiptRow: {
+  footRow: { flex: 1, flexDirection: "row", alignItems: "center", gap: spacing[2] },
+  btn: { borderRadius: radius.md, backgroundColor: colors.primary, paddingHorizontal: spacing[3], paddingVertical: 6 },
+  btnGhost: { borderRadius: radius.md, borderWidth: 1, borderColor: colors.primary, paddingHorizontal: spacing[3], paddingVertical: 5 },
+  extras: {
     flexDirection: "row",
     alignItems: "center",
-    gap: spacing[3],
+    gap: spacing[4],
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: colors.border,
+    backgroundColor: "#fafbfb",
+    paddingHorizontal: spacing[3],
+    paddingVertical: 7
+  },
+  linkBtn: { flexDirection: "row", alignItems: "center", gap: 4 },
+  cancelLink: { marginLeft: "auto" },
+  foldRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing[2],
     borderRadius: radius.md,
     borderWidth: 1,
     borderColor: colors.border,
@@ -914,24 +884,5 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing[3],
     paddingVertical: spacing[2]
   },
-  receiptIcon: {
-    width: 32,
-    height: 32,
-    borderRadius: radius.sm,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: colors.brand[50]
-  },
-  cancelRow: {
-    alignSelf: "flex-start",
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing[1],
-    borderRadius: radius.full,
-    borderWidth: 1,
-    borderColor: "#fecaca",
-    backgroundColor: "#fef2f2",
-    paddingHorizontal: spacing[3],
-    paddingVertical: spacing[1]
-  }
+  chevronUp: { transform: [{ rotate: "180deg" }] }
 });

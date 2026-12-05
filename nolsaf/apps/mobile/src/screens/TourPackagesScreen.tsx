@@ -1,5 +1,5 @@
 import { NativeStackScreenProps } from "@react-navigation/native-stack";
-import { ArrowLeft, ChevronRight, Compass, MapPin, Search, ShieldCheck, SlidersHorizontal, Star, TicketsPlane, X } from "lucide-react-native";
+import { ArrowLeft, Search, ShieldCheck, SlidersHorizontal, TicketsPlane, X } from "lucide-react-native";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
@@ -21,9 +21,7 @@ import {
   fetchTourismSites,
   formatTourPrice,
   photoUrl,
-  routeStops,
   tidyPlace,
-  tidyTourTitle,
   TourismSite,
   TourSortKey
 } from "../tours";
@@ -262,156 +260,92 @@ function initialsOf(name: string) {
   );
 }
 
-/** One operator in the vertical browse list: photo, who they are, then two trips with their route and price. */
+/**
+ * One operator in the browse list, as a photo card: the small NTS pill and how many trips on
+ * top, one white bar at the bottom with who they are and the lowest price. Everything else is
+ * on the operator page, one tap away.
+ */
 function OperatorListCard({ item, onPress }: { item: FeaturedTourOperator; onPress: () => void }) {
   const photo = photoUrl(item.images[0] || item.image);
   const price = formatTourPrice(item.lowestPricePerPerson, item.currency);
   const where = tidyPlace(item.where || item.location);
-  const rating = item.averageRating && item.totalRatings > 0 ? item.averageRating : null;
-  const more = Math.max(0, item.packageCount - item.trips.length);
   const nts = item.trustScore;
+  const range = item.dayRange ? (item.dayRange.min === item.dayRange.max ? `${item.dayRange.min} ${item.dayRange.min === 1 ? "day" : "days"}` : `${item.dayRange.min} to ${item.dayRange.max} days`) : null;
+  const facts = [`${item.packageCount} ${item.packageCount === 1 ? "trip" : "trips"}`, range].filter(Boolean).join(" · ");
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`Open ${item.operatorName}`}
+      accessibilityLabel={`Open ${item.operatorName}${price ? `, trips from ${price}` : ""}`}
       onPress={onPress}
       style={({ pressed }) => [styles.opCard, pressed && styles.opPressed]}
     >
-      <View style={styles.opPhoto}>
-        <RemoteImage
-          uri={photo}
-          style={styles.opFill}
-          placeholderColor={colors.primaryDeep}
-          fallback={<TicketsPlane color="rgba(255,255,255,0.3)" size={40} />}
-        />
-        <PhotoScrim from={0.55} strength={0.45} />
-        <View style={styles.opPhotoTop}>
-          {nts != null ? (
-            <View style={styles.ntsPill} accessible accessibilityLabel={`NoLSAF Trust Score ${nts}`}>
-              <View style={[styles.ntsDot, { backgroundColor: ntsTone(nts) }]}>
-                <AppText variant="caption" weight="bold" tone="inverse" style={styles.ntsNum}>
-                  {nts}
-                </AppText>
-              </View>
-              <AppText variant="caption" weight="bold" style={[styles.opTagInk, styles.ntsWord]}>
-                NTS
+      <RemoteImage
+        uri={photo}
+        style={styles.opFill}
+        placeholderColor={colors.primaryDeep}
+        fallback={<TicketsPlane color="rgba(255,255,255,0.3)" size={40} />}
+      />
+      <PhotoScrim from={0.5} strength={0.35} />
+
+      <View style={styles.opTop}>
+        {nts != null ? (
+          <View style={styles.ntsPill} accessible accessibilityLabel={`NoLSAF Trust Score ${nts}`}>
+            <View style={[styles.ntsDot, { backgroundColor: ntsTone(nts) }]}>
+              <AppText variant="caption" weight="bold" tone="inverse" style={styles.ntsNum}>
+                {nts}
               </AppText>
             </View>
-          ) : (
-            <View />
-          )}
-          {rating ? (
-            <View style={styles.opTag}>
-              <Star color="#d97706" fill="#f59e0b" size={11} />
-              <AppText variant="caption" weight="bold" style={styles.opTagInk}>
-                {rating.toFixed(1)}
-                <AppText variant="caption" tone="soft">
-                  {" "}({item.totalRatings})
-                </AppText>
-              </AppText>
-            </View>
-          ) : null}
+            <AppText variant="caption" weight="bold" style={[styles.opInk, styles.ntsWord]}>
+              NTS
+            </AppText>
+          </View>
+        ) : (
+          <View />
+        )}
+        <View style={styles.opFacts}>
+          <AppText variant="caption" weight="bold" tone="inverse" numberOfLines={1} style={styles.opFactsText}>
+            {facts}
+          </AppText>
         </View>
       </View>
 
-      <View style={styles.opBody}>
-        {/* Who they are: the logo sits over the photo's edge */}
-        <View style={styles.opId}>
-          <RemoteImage
-            uri={item.logoUrl}
-            style={styles.opLogo}
-            resizeMode="contain"
-            placeholderColor={colors.white}
-            fallback={
-              <AppText variant="caption" weight="extraBold" tone="primary">
-                {initialsOf(item.operatorName)}
-              </AppText>
-            }
-          />
-          <View style={styles.flex}>
-            <AppText variant="body" weight="bold" numberOfLines={1}>
-              {item.operatorName}
+      <View style={styles.opBar}>
+        <RemoteImage
+          uri={item.logoUrl}
+          style={styles.opLogo}
+          resizeMode="contain"
+          placeholderColor={colors.white}
+          fallback={
+            <AppText variant="caption" weight="extraBold" tone="primary">
+              {initialsOf(item.operatorName)}
             </AppText>
-            {where ? (
-              <View style={styles.inlineRow}>
-                <MapPin color={colors.softText} size={11} />
-                <AppText variant="caption" tone="soft" numberOfLines={1} style={styles.shrink}>
-                  {where}
-                </AppText>
-              </View>
-            ) : null}
-          </View>
-        </View>
-
-        {/* Two trips at most: how long, where it goes, from how much */}
-        {item.trips.length ? (
-          <View style={styles.opTrips}>
-            {item.trips.map((t) => {
-              const stops = routeStops(t.destination).slice(0, 3);
-              const tripPrice = formatTourPrice(t.price, item.currency);
-              return (
-                <View key={t.key} style={styles.opTripRow}>
-                  <View style={styles.opDays}>
-                    {t.days ? (
-                      <>
-                        <AppText variant="bodySmall" weight="extraBold" tone="primary" style={styles.opDaysNum}>
-                          {t.days}
-                        </AppText>
-                        <AppText variant="caption" weight="bold" tone="primary" style={styles.opDaysWord}>
-                          {t.days === 1 ? "DAY" : "DAYS"}
-                        </AppText>
-                      </>
-                    ) : (
-                      <Compass color={colors.primary} size={16} />
-                    )}
-                  </View>
-                  <View style={styles.flex}>
-                    <AppText variant="caption" weight="bold" numberOfLines={1}>
-                      {stops.length ? stops.join(" › ") : tidyTourTitle(t.title)}
-                    </AppText>
-                    <AppText variant="caption" tone="soft" numberOfLines={1}>
-                      {[t.category || null, t.nights ? `${t.nights} ${t.nights === 1 ? "night" : "nights"}` : null].filter(Boolean).join(" · ") || tidyTourTitle(t.title)}
-                    </AppText>
-                  </View>
-                  {tripPrice ? (
-                    <View style={styles.opTripPrice}>
-                      <AppText variant="caption" weight="bold" tone="primary" numberOfLines={1}>
-                        {tripPrice}
-                      </AppText>
-                      <AppText variant="caption" tone="soft" style={styles.opPer}>
-                        per person
-                      </AppText>
-                    </View>
-                  ) : null}
-                </View>
-              );
-            })}
-            {more > 0 ? (
-              <AppText variant="caption" weight="semiBold" tone="primary" style={styles.moreLine}>
-                +{more} more {more === 1 ? "trip" : "trips"}
-              </AppText>
-            ) : null}
-          </View>
-        ) : null}
-
-        <View style={styles.opFoot}>
-          <AppText variant="caption" tone="soft" numberOfLines={1} style={styles.flex}>
-            {item.packageCount} {item.packageCount === 1 ? "trip" : "trips"}
-            {price ? (
-              <>
-                {" · from "}
-                <AppText variant="caption" weight="bold" tone="primary">
-                  {price}
-                </AppText>
-              </>
-            ) : null}
+          }
+        />
+        <View style={styles.flex}>
+          <AppText variant="bodySmall" weight="bold" numberOfLines={1}>
+            {item.operatorName}
           </AppText>
-          <View style={styles.opBtn}>
-            <AppText variant="caption" weight="extraBold" tone="inverse">
-              View trips
+          {where ? (
+            <AppText variant="caption" tone="soft" numberOfLines={1}>
+              {where}
             </AppText>
-            <ChevronRight color={colors.white} size={14} />
-          </View>
+          ) : null}
+        </View>
+        <View style={styles.opPrice}>
+          {price ? (
+            <>
+              <AppText variant="caption" tone="soft" style={styles.opFrom}>
+                from
+              </AppText>
+              <AppText variant="bodySmall" weight="extraBold" tone="primary" numberOfLines={1}>
+                {price}
+              </AppText>
+            </>
+          ) : (
+            <AppText variant="caption" weight="bold" tone="primary">
+              On request
+            </AppText>
+          )}
         </View>
       </View>
     </Pressable>
@@ -546,27 +480,16 @@ const styles = StyleSheet.create({
   shrink: { flexShrink: 1, minWidth: 0 },
   inlineRow: { flexDirection: "row", alignItems: "center", gap: 6, minWidth: 0 },
   opCard: {
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.white,
+    height: 200,
+    borderRadius: radius.lg,
+    backgroundColor: colors.primaryDeep,
     overflow: "hidden",
     ...shadows.card
   },
   opPressed: { opacity: 0.96, transform: [{ scale: 0.985 }] },
-  opPhoto: { height: 140, backgroundColor: colors.primaryDeep },
   opFill: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0 },
-  opPhotoTop: { position: "absolute", top: spacing[3], left: spacing[3], right: spacing[3], flexDirection: "row", justifyContent: "space-between", gap: spacing[2] },
-  opTag: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-    borderRadius: radius.full,
-    backgroundColor: "rgba(255,255,255,0.94)",
-    paddingHorizontal: spacing[2] + 2,
-    paddingVertical: 4
-  },
-  opTagInk: { color: colors.ink },
+  opTop: { position: "absolute", top: spacing[2] + 2, left: spacing[2] + 2, right: spacing[2] + 2, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: spacing[2] },
+  opInk: { color: colors.ink },
   ntsPill: {
     flexDirection: "row",
     alignItems: "center",
@@ -580,45 +503,32 @@ const styles = StyleSheet.create({
   ntsDot: { minWidth: 18, height: 18, borderRadius: radius.full, alignItems: "center", justifyContent: "center", paddingHorizontal: 2 },
   ntsNum: { fontSize: 9.5, lineHeight: 12 },
   ntsWord: { fontSize: 9.5, lineHeight: 12, letterSpacing: 0.3 },
-  opBody: { paddingHorizontal: spacing[3], paddingBottom: spacing[3], gap: spacing[3] },
-  opId: { flexDirection: "row", alignItems: "flex-end", gap: spacing[3], marginTop: -18 },
-  opLogo: {
-    width: 44,
-    height: 44,
-    borderRadius: radius.md,
-    borderWidth: 2,
-    borderColor: colors.white,
-    alignItems: "center",
-    justifyContent: "center",
-    ...shadows.card
-  },
-  opTrips: { gap: spacing[2] },
-  opTripRow: {
+  opFacts: { flexShrink: 1, borderRadius: radius.full, backgroundColor: "rgba(1,42,38,0.55)", paddingHorizontal: spacing[2], paddingVertical: 3 },
+  opFactsText: { fontSize: 10.5, lineHeight: 14 },
+  opBar: {
+    position: "absolute",
+    left: spacing[2],
+    right: spacing[2],
+    bottom: spacing[2],
     flexDirection: "row",
     alignItems: "center",
-    gap: spacing[2],
+    gap: spacing[2] + 2,
     borderRadius: radius.md,
+    backgroundColor: "rgba(255,255,255,0.95)",
+    paddingHorizontal: spacing[2] + 2,
+    paddingVertical: spacing[2]
+  },
+  opLogo: {
+    width: 34,
+    height: 34,
+    borderRadius: radius.sm,
     borderWidth: 1,
     borderColor: colors.border,
-    padding: spacing[2]
-  },
-  opDays: { width: 38, height: 38, borderRadius: radius.sm, alignItems: "center", justifyContent: "center", backgroundColor: colors.brand[50] },
-  opDaysNum: { lineHeight: 17 },
-  opDaysWord: { fontSize: 8, lineHeight: 10 },
-  opTripPrice: { alignItems: "flex-end", maxWidth: 110 },
-  opPer: { fontSize: 10, lineHeight: 13 },
-  moreLine: { paddingLeft: 2 },
-  opFoot: { flexDirection: "row", alignItems: "center", gap: spacing[3] },
-  opBtn: {
-    flexDirection: "row",
     alignItems: "center",
-    gap: 2,
-    borderRadius: radius.full,
-    backgroundColor: colors.primary,
-    paddingLeft: spacing[4],
-    paddingRight: spacing[3],
-    paddingVertical: spacing[2] + 2
+    justifyContent: "center"
   },
+  opPrice: { alignItems: "flex-end", maxWidth: 120 },
+  opFrom: { fontSize: 10, lineHeight: 13 },
   center: { alignItems: "center", justifyContent: "center", gap: spacing[3], padding: spacing[6] },
   stateWrap: { paddingHorizontal: spacing[4], paddingTop: spacing[5] }
 });

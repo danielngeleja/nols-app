@@ -249,6 +249,8 @@ export type FeaturedTourOperator = {
   where: string;
   /** The cheapest package's length, e.g. "3 days". */
   leadDuration: string | null;
+  /** Shortest and longest trip in days, across every approved trip. */
+  dayRange: { min: number; max: number } | null;
   /** The two cheapest trips, for the list card. */
   trips: Array<{ key: string; title: string; days: number | null; nights: number | null; destination: string; category: string; price: number | null }>;
   /** The operator's best NoLSAF Trust Score across its trips, or null when none has one yet. */

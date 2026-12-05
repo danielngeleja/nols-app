@@ -1,7 +1,7 @@
 import { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { CheckCircle2, Clock3, CreditCard, Landmark, MapPin, ReceiptText, ShieldCheck, Smartphone } from "lucide-react-native";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ActivityIndicator, Image, ImageSourcePropType, Pressable, StyleSheet, View } from "react-native";
+import { ActivityIndicator, Alert, Image, ImageSourcePropType, Pressable, StyleSheet, View } from "react-native";
 import * as WebBrowser from "expo-web-browser";
 
 import {
@@ -23,6 +23,7 @@ import { ApiError } from "../lib/apiClient";
 import { getBankOtpInstruction } from "../lib/bankOtp";
 import { classifyCardCheckoutResult } from "../lib/cardCheckout";
 import { capTzPhoneInput, normalizeTzPhone } from "../lib/phone";
+import { fetchPaymentMethodAvailability, toAvailabilityMap } from "../lib/serviceAvailability";
 import { RootStackParamList } from "../navigation/types";
 import { capTanzaniaMnoNationalInput, inspectTanzaniaMnoInput, withTanzaniaMnoCountryCode } from "../payments";
 import {
@@ -53,6 +54,11 @@ type TourMnoProviderCode = "MPESA" | "Mixx" | "Airtel" | "Halopesa" | "Azampesa"
 const CARD_RETURN_URL = "nolsaf://tour-card-return";
 const PAYMENT_WAIT_SECONDS = 4 * 60;
 const POLL_MAX_ATTEMPTS = 45;
+const UNAVAILABLE_FALLBACK = "This payment method is temporarily unavailable. Please choose another method.";
+
+function explainUnavailableMethod(name: string, reason: string | null) {
+  Alert.alert(`${name} unavailable`, reason?.trim() || UNAVAILABLE_FALLBACK, [{ text: "Got it" }]);
+}
 
 const PROVIDERS: Array<{ id: MnoProvider; name: string; logo: ImageSourcePropType }> = [
   { id: "Mpesa", name: "M-Pesa", logo: mpesaLogo },
@@ -104,6 +110,32 @@ export function TourBookingPaymentScreen({ navigation, route }: Props) {
   const [paymentRef, setPaymentRef] = useState<string | null>(null);
   const [remaining, setRemaining] = useState(PAYMENT_WAIT_SECONDS);
   const mnoPhoneState = inspectTanzaniaMnoInput(withTanzaniaMnoCountryCode(phone), provider);
+
+  // Admin-controlled availability, the same switches the stay checkout listens to. Fails open
+  // (empty map = everything enabled) so a network hiccup never blocks paying; the server
+  // still refuses a method an admin has switched off.
+  const [payAvailability, setPayAvailability] = useState<Map<string, { isEnabled: boolean; reason: string | null }>>(new Map());
+  const methodGate = useCallback((key: string) => payAvailability.get(key) ?? { isEnabled: true, reason: null }, [payAvailability]);
+
+  useEffect(() => {
+    let alive = true;
+    fetchPaymentMethodAvailability()
+      .then((rows) => {
+        if (alive) setPayAvailability(toAvailabilityMap(rows));
+      })
+      .catch(() => {
+        // Fail open: leave every method enabled if we cannot reach the endpoint.
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  // A method switched off after it was picked is dropped, so the button never pays with it.
+  useEffect(() => {
+    if (provider && !methodGate(provider).isEnabled) setProvider(null);
+    if (bankCode && !methodGate(`BANK_${bankCode}`).isEnabled) setBankCode("");
+  }, [methodGate, provider, bankCode]);
 
   const pollRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const countdownRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -467,21 +499,34 @@ export function TourBookingPaymentScreen({ navigation, route }: Props) {
                   <>
                     <View style={styles.providerGrid}>
                       {PROVIDERS.map((item) => {
+                        const gate = methodGate(item.id);
+                        const disabled = !gate.isEnabled;
                         const active = provider === item.id;
                         return (
                           <Pressable
                             key={item.id}
                             accessibilityRole="button"
-                            accessibilityLabel={item.name}
-                            accessibilityState={{ selected: active }}
-                            onPress={() => setProvider(item.id)}
-                            style={[styles.providerTile, active && styles.providerTileOn]}
+                            accessibilityLabel={disabled ? `${item.name}, unavailable` : item.name}
+                            accessibilityHint={disabled ? "Shows why this payment method is unavailable" : undefined}
+                            accessibilityState={{ disabled, selected: active }}
+                            onPress={() => {
+                              if (disabled) {
+                                explainUnavailableMethod(item.name, gate.reason);
+                                return;
+                              }
+                              setProvider(item.id);
+                            }}
+                            style={[styles.providerTile, active && styles.providerTileOn, disabled && styles.methodTileOff]}
                           >
-                            <Image source={item.logo} style={styles.providerLogo} resizeMode="contain" />
-                            <AppText variant="caption" weight="semiBold" tone={active ? "primary" : "muted"} numberOfLines={1}>
+                            <Image source={item.logo} style={[styles.providerLogo, disabled && styles.methodLogoOff]} resizeMode="contain" />
+                            <AppText variant="caption" weight="semiBold" tone={disabled ? "soft" : active ? "primary" : "muted"} numberOfLines={1}>
                               {item.name}
                             </AppText>
-                            {active ? (
+                            {disabled ? (
+                              <AppText variant="caption" weight="semiBold" numberOfLines={1} style={styles.methodOffLabel}>
+                                Unavailable
+                              </AppText>
+                            ) : active ? (
                               <View style={styles.providerCheck}>
                                 <CheckCircle2 color={colors.primary} size={16} />
                               </View>
@@ -508,28 +553,47 @@ export function TourBookingPaymentScreen({ navigation, route }: Props) {
                     </AppText>
                     <View style={styles.bankList}>
                       {BANKS.map((item) => {
+                        const gate = methodGate(`BANK_${item.code}`);
+                        const disabled = !gate.isEnabled;
                         const active = bankCode === item.code;
                         return (
                           <Pressable
                             key={item.code}
                             accessibilityRole="button"
-                            accessibilityLabel={item.name}
-                            accessibilityState={{ selected: active }}
-                            onPress={() => setBankCode(item.code)}
-                            style={[styles.bankTile, active && styles.bankTileOn]}
+                            accessibilityLabel={disabled ? `${item.name}, unavailable` : item.name}
+                            accessibilityHint={disabled ? "Shows why this payment method is unavailable" : undefined}
+                            accessibilityState={{ disabled, selected: active }}
+                            onPress={() => {
+                              if (disabled) {
+                                explainUnavailableMethod(item.name, gate.reason);
+                                return;
+                              }
+                              setBankCode(item.code);
+                            }}
+                            style={[styles.bankTile, active && styles.bankTileOn, disabled && styles.methodTileOff]}
                           >
-                            <Image source={item.logo} style={styles.bankLogo} resizeMode="contain" />
+                            <Image source={item.logo} style={[styles.bankLogo, disabled && styles.methodLogoOff]} resizeMode="contain" />
                             <View style={styles.flex}>
                               <AppText variant="bodySmall" weight="bold" numberOfLines={1}>
                                 {item.name}
                               </AppText>
-                              <AppText variant="caption" tone="soft" numberOfLines={1}>
-                                Pay with an OTP from your bank menu
-                              </AppText>
+                              {!disabled ? (
+                                <AppText variant="caption" tone="soft" numberOfLines={1}>
+                                  Pay with an OTP from your bank menu
+                                </AppText>
+                              ) : null}
                             </View>
-                            <View style={[styles.bankRadio, active && styles.bankRadioOn]}>
-                              {active ? <CheckCircle2 color={colors.white} size={14} /> : null}
-                            </View>
+                            {disabled ? (
+                              <View style={styles.unavailablePill}>
+                                <AppText variant="caption" weight="semiBold" style={styles.unavailablePillText}>
+                                  Unavailable
+                                </AppText>
+                              </View>
+                            ) : (
+                              <View style={[styles.bankRadio, active && styles.bankRadioOn]}>
+                                {active ? <CheckCircle2 color={colors.white} size={14} /> : null}
+                              </View>
+                            )}
                           </Pressable>
                         );
                       })}
@@ -583,13 +647,28 @@ export function TourBookingPaymentScreen({ navigation, route }: Props) {
                       <Image source={visaLogo} style={styles.cardBrand} resizeMode="contain" />
                       <Image source={mastercardLogo} style={styles.cardBrand} resizeMode="contain" />
                     </View>
-                    <View style={styles.cardNote}>
-                      <ShieldCheck color={colors.primary} size={16} />
-                      <AppText variant="caption" tone="muted" style={styles.flex}>
-                        You will be taken to a secure hosted checkout page to enter your card details, then brought back here.
-                        We never see your card number.
-                      </AppText>
-                    </View>
+                    {methodGate("CARD").isEnabled ? (
+                      <View style={styles.cardNote}>
+                        <ShieldCheck color={colors.primary} size={16} />
+                        <AppText variant="caption" tone="muted" style={styles.flex}>
+                          You will be taken to a secure hosted checkout page to enter your card details, then brought back here.
+                          We never see your card number.
+                        </AppText>
+                      </View>
+                    ) : (
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel="Card payments, unavailable"
+                        accessibilityHint="Shows why card payments are unavailable"
+                        accessibilityState={{ disabled: true }}
+                        onPress={() => explainUnavailableMethod("Card payments", methodGate("CARD").reason)}
+                        style={styles.methodOffNote}
+                      >
+                        <AppText variant="caption" weight="semiBold" style={styles.methodOffNoteText}>
+                          Unavailable · Tap for details
+                        </AppText>
+                      </Pressable>
+                    )}
                   </>
                 )}
               </AppStack>
@@ -623,7 +702,13 @@ export function TourBookingPaymentScreen({ navigation, route }: Props) {
                 : `Pay ${total.toLocaleString()} ${currency}`
           }
           onPress={channel === "BANK" ? payBank : channel === "CARD" ? payCard : payMobileMoney}
-          disabled={channel === "BANK" ? !bankReady : channel === "CARD" ? false : !provider || !mnoPhoneState.canSubmit}
+          disabled={
+            channel === "BANK"
+              ? !bankReady || !methodGate(`BANK_${bankCode}`).isEnabled
+              : channel === "CARD"
+                ? !methodGate("CARD").isEnabled
+                : !provider || !mnoPhoneState.canSubmit || !methodGate(provider).isEnabled
+          }
           icon={channel === "BANK" ? <Landmark color={colors.white} size={18} /> : channel === "CARD" ? <CreditCard color={colors.white} size={18} /> : <Smartphone color={colors.white} size={18} />}
         />
       </BottomActionBar>
@@ -744,6 +829,21 @@ const styles = StyleSheet.create({
   providerTileOn: { borderColor: colors.primary, backgroundColor: colors.brand[50] },
   providerLogo: { width: 64, height: 28 },
   providerCheck: { position: "absolute", top: 6, right: 6 },
+  // Methods an admin switched off: kept visible but quiet; the reason shows on tap.
+  methodTileOff: { backgroundColor: colors.surface, borderColor: colors.border },
+  methodLogoOff: { opacity: 0.5 },
+  methodOffLabel: { marginTop: 2, color: colors.warningText },
+  methodOffNote: {
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.warningSurface,
+    backgroundColor: colors.warningSurface,
+    paddingHorizontal: spacing[3],
+    paddingVertical: spacing[3]
+  },
+  methodOffNoteText: { color: colors.warningText },
+  unavailablePill: { backgroundColor: colors.warningSurface, paddingHorizontal: spacing[2], paddingVertical: 4, borderRadius: 999 },
+  unavailablePillText: { color: colors.warningText },
   bankList: { gap: spacing[2] },
   bankTile: {
     flexDirection: "row",

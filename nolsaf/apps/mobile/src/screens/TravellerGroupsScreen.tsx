@@ -144,17 +144,12 @@ function TripPicker({ navigation }: { navigation: Props["navigation"] }) {
   );
 
   return (
-    <View style={styles.stack}>
-      <View style={styles.hero}>
-        <AppText variant="title" weight="extraBold" tone="inverse">Travel together</AppText>
-        <AppText variant="caption" style={styles.heroSub}>Add everyone on your tour so the operator can prepare permits, rooms and pickups.</AppText>
-        <View style={styles.howRow}>
-          <HowStep n={1} label="Pick a trip" />
-          <View style={styles.howLine} />
-          <HowStep n={2} label="Add travellers" />
-          <View style={styles.howLine} />
-          <HowStep n={3} label="Operator ready" />
-        </View>
+    <View style={styles.pkStack}>
+      <View style={styles.pkIntroRow}>
+        <AppText variant="caption" tone="muted" style={styles.flex}>
+          {items.length ? "Pick a trip to add or check its travellers." : "Add everyone on your tour so the operator can prepare permits, rooms and pickups."}
+        </AppText>
+        {items.length ? <AppText variant="caption" tone="soft">{plural(items.length, "trip")}</AppText> : null}
       </View>
 
       {loading ? (
@@ -162,62 +157,99 @@ function TripPicker({ navigation }: { navigation: Props["navigation"] }) {
       ) : error ? (
         <StateView title="Couldn't load your tours" message={error} actionLabel="Try again" onAction={() => { setLoading(true); void load(); }} />
       ) : items.length === 0 ? (
-        <View style={[styles.card, styles.empty]}>
-          <View style={styles.emptyIcon}><UsersRound color={colors.primary} size={24} /></View>
-          <AppText variant="bodySmall" weight="extraBold">No tour packages yet</AppText>
-          <AppText variant="caption" tone="soft" style={styles.centerText}>Once you've paid for a tour package, it shows up here so you can add your travel group.</AppText>
-          <AppButton title="Browse tour packages" onPress={() => navigation.navigate("TourPackages")} />
+        <View style={styles.pkCard}>
+          <View style={styles.pkEmptyTop}>
+            <View style={styles.pkEmptyIcon}><UsersRound color={colors.primary} size={18} /></View>
+            <View style={styles.flex}>
+              <AppText variant="bodySmall" weight="bold">No paid tours yet</AppText>
+              <AppText variant="caption" tone="muted">Your group starts with a booked tour</AppText>
+            </View>
+          </View>
+          <View style={styles.pkSteps}>
+            <HowLine n={1} label="Book and pay for a tour" />
+            <HowLine n={2} label="Add each traveller's name and ID" />
+            <HowLine n={3} label="Your operator gets the guest list" />
+          </View>
+          <AppButton title="Browse tours" compact onPress={() => navigation.navigate("TourPackages")} />
         </View>
       ) : (
-        <View style={styles.section}>
-          <AppText variant="titleSm" weight="extraBold" style={styles.sectionTitle}>Your trips</AppText>
-          {items.map((item) => {
-            const total = Number(item.travelerCount || 0);
-            const count = added[item.id];
-            const known = typeof count === "number";
-            const full = known && total > 0 && count >= total;
-            const percent = known && total > 0 ? Math.min(100, Math.round((count / total) * 100)) : 0;
-            const dates = [shortDate(item.startDate), shortDate(item.endDate)].filter(Boolean).join(" to ");
-            return (
-              <Pressable
-                key={item.id}
-                accessibilityRole="button"
-                onPress={() => navigation.navigate("TravellerGroups", { tourBookingId: item.id, tourBookingRef: item.tourReference, tourBookingTitle: item.title || undefined })}
-                style={({ pressed }) => [styles.card, styles.tripCard, pressed && styles.pressed]}
-              >
-                <View style={styles.tripTop}>
-                  <View style={styles.tileIcon}><UsersRound color={colors.primary} size={18} /></View>
-                  <View style={styles.flex}>
-                    <AppText variant="bodySmall" weight="extraBold" numberOfLines={1}>{item.title || "Tour package"}</AppText>
-                    <AppText variant="caption" tone="soft" numberOfLines={1}>{[item.destination, dates].filter(Boolean).join(" · ") || "Destination pending"}</AppText>
-                  </View>
-                  <ChevronRight color={colors.softText} size={18} />
+        items.map((item) => {
+          const total = Number(item.travelerCount || 0);
+          const count = added[item.id];
+          const known = typeof count === "number";
+          const full = known && total > 0 && count >= total;
+          const left = known && total > 0 ? Math.max(0, total - count) : 0;
+          const percent = known && total > 0 ? Math.min(100, Math.round((count / total) * 100)) : 0;
+          const start = item.startDate ? new Date(item.startDate) : null;
+          const startOk = Boolean(start && !Number.isNaN(start.getTime()));
+          const days = tripDays(item.startDate, item.endDate);
+          const sub = [item.destination, days ? plural(days, "day") : null].filter(Boolean).join(" · ") || "Destination pending";
+          return (
+            <Pressable
+              key={item.id}
+              accessibilityRole="button"
+              onPress={() => navigation.navigate("TravellerGroups", { tourBookingId: item.id, tourBookingRef: item.tourReference, tourBookingTitle: item.title || undefined })}
+              style={({ pressed }) => [styles.pkCard, pressed && styles.pressed]}
+            >
+              <View style={styles.pkTop}>
+                <View style={styles.pkDate}>
+                  {startOk && start ? (
+                    <>
+                      <AppText variant="bodySmall" weight="extraBold" tone="primary">{start.getDate()}</AppText>
+                      <AppText variant="caption" weight="bold" tone="primary" style={styles.pkDateMonth}>
+                        {start.toLocaleDateString("en-GB", { month: "short" }).toUpperCase()}
+                      </AppText>
+                    </>
+                  ) : (
+                    <UsersRound color={colors.primary} size={16} />
+                  )}
                 </View>
-                <View style={styles.tripProgress}>
-                  <View style={styles.progressHead}>
-                    <AppText variant="caption" weight="bold" tone={full ? "success" : "default"}>
-                      {known ? (total > 0 ? `${count} of ${total} travellers added` : plural(count, "traveller") + " added") : "Checking group"}
-                    </AppText>
-                    {full ? <CheckCircle2 color={colors.success} size={14} /> : null}
-                  </View>
-                  {total > 0 ? (
-                    <View style={styles.track}><View style={[styles.fill, { width: `${percent}%` }, full && styles.fillDone]} /></View>
-                  ) : null}
+                <View style={styles.flex}>
+                  <AppText variant="bodySmall" weight="bold" numberOfLines={1}>{item.title || "Tour package"}</AppText>
+                  <AppText variant="caption" tone="muted" numberOfLines={1}>{sub}</AppText>
                 </View>
-              </Pressable>
-            );
-          })}
-        </View>
+                <ChevronRight color={colors.softText} size={16} />
+              </View>
+              {total > 0 ? (
+                <View style={styles.pkTrack}><View style={[styles.pkFill, { width: `${percent}%` }]} /></View>
+              ) : null}
+              <View style={styles.pkFoot}>
+                <AppText variant="caption" style={styles.flex}>
+                  {known ? (total > 0 ? `${count} of ${total} added` : plural(count, "traveller") + " added") : "Checking group"}
+                </AppText>
+                {full ? (
+                  <View style={[styles.pkPill, styles.pkPillDone]}>
+                    <Check color={colors.success} size={11} />
+                    <AppText variant="caption" weight="bold" tone="success">Ready</AppText>
+                  </View>
+                ) : left > 0 ? (
+                  <View style={[styles.pkPill, styles.pkPillTodo]}>
+                    <AppText variant="caption" weight="bold" style={{ color: colors.warningText }}>{left} to add</AppText>
+                  </View>
+                ) : null}
+              </View>
+            </Pressable>
+          );
+        })
       )}
     </View>
   );
 }
 
-function HowStep({ n, label }: { n: number; label: string }) {
+/** Days in the trip, counting both ends; null without both dates. */
+function tripDays(start?: string | null, end?: string | null) {
+  if (!start || !end) return null;
+  const a = new Date(start).getTime();
+  const b = new Date(end).getTime();
+  if (Number.isNaN(a) || Number.isNaN(b) || b < a) return null;
+  return Math.round((b - a) / 86400000) + 1;
+}
+
+function HowLine({ n, label }: { n: number; label: string }) {
   return (
-    <View style={styles.howStep}>
-      <View style={styles.howDot}><AppText variant="caption" weight="extraBold" tone="primary">{n}</AppText></View>
-      <AppText variant="caption" weight="semiBold" style={styles.heroSub} numberOfLines={1}>{label}</AppText>
+    <View style={styles.pkStep}>
+      <View style={styles.pkStepDot}><AppText variant="caption" weight="bold" tone="primary" style={styles.pkStepNum}>{n}</AppText></View>
+      <AppText variant="caption" style={styles.flex}>{label}</AppText>
     </View>
   );
 }
@@ -889,5 +921,23 @@ const styles = StyleSheet.create({
   uploadDone: { borderStyle: "solid", borderColor: "#a7f3d0", backgroundColor: "#ecfdf5" },
   notes: { minHeight: 80, textAlignVertical: "top" },
   readyBox: { flexDirection: "row", alignItems: "flex-start", gap: spacing[3], borderRadius: radius.md, borderWidth: 1, borderColor: "#fde68a", backgroundColor: "#fffbeb", padding: spacing[3] },
-  readyBoxDone: { borderColor: "#a7f3d0", backgroundColor: "#ecfdf5" }
+  readyBoxDone: { borderColor: "#a7f3d0", backgroundColor: "#ecfdf5" },
+  pkStack: { gap: spacing[3] },
+  pkIntroRow: { flexDirection: "row", alignItems: "center", gap: spacing[2], marginTop: -spacing[1] },
+  pkCard: { gap: spacing[2], borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.white, padding: spacing[3] },
+  pkEmptyTop: { flexDirection: "row", alignItems: "center", gap: spacing[3] },
+  pkEmptyIcon: { width: 36, height: 36, borderRadius: radius.md, alignItems: "center", justifyContent: "center", backgroundColor: colors.brand[50] },
+  pkSteps: { gap: spacing[2], borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border, paddingTop: spacing[2], marginBottom: spacing[1] },
+  pkStep: { flexDirection: "row", alignItems: "center", gap: spacing[2] },
+  pkStepDot: { width: 18, height: 18, borderRadius: radius.full, alignItems: "center", justifyContent: "center", backgroundColor: colors.brand[50] },
+  pkStepNum: { fontSize: 10, lineHeight: 12 },
+  pkTop: { flexDirection: "row", alignItems: "center", gap: spacing[3] },
+  pkDate: { width: 40, height: 40, borderRadius: radius.md, alignItems: "center", justifyContent: "center", backgroundColor: colors.brand[50] },
+  pkDateMonth: { fontSize: 9, lineHeight: 11, marginTop: -2 },
+  pkTrack: { height: 4, borderRadius: radius.full, backgroundColor: colors.brand[100], overflow: "hidden" },
+  pkFill: { height: "100%", borderRadius: radius.full, backgroundColor: colors.primary },
+  pkFoot: { flexDirection: "row", alignItems: "center", gap: spacing[2] },
+  pkPill: { flexDirection: "row", alignItems: "center", gap: 3, borderRadius: radius.full, paddingHorizontal: spacing[2], paddingVertical: 1 },
+  pkPillDone: { backgroundColor: "#e9f7ef" },
+  pkPillTodo: { backgroundColor: colors.warningSurface }
 });

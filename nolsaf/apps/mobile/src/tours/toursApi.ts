@@ -241,6 +241,12 @@ function buildFeaturedOperator(agent: PublicTourAgent, systemCommission: number)
     .slice(0, 3);
   const lowestPackage = pricedPackages[0]?.pkg || approvedPackages[0];
   const unpriced = approvedPackages.filter((pkg) => !pricedPackages.some((e) => e.pkg === pkg));
+  const daysOf = (pkg: PublicTourPackageItem) => {
+    const m = `${pkg.duration ?? ""} ${packageTitle(pkg)}`.match(/(d+)s*-?s*days?/i);
+    const asNumber = Number(pkg.duration);
+    return m ? Number(m[1]) : Number.isFinite(asNumber) && asNumber > 0 ? asNumber : null;
+  };
+  const allDays = approvedPackages.map(daysOf).filter((v): v is number => v != null);
   const trips = [...pricedPackages, ...unpriced.map((pkg) => ({ pkg, price: null as number | null }))].slice(0, 2).map(({ pkg, price }, index) => {
     const text = `${pkg.duration ?? ""} ${packageTitle(pkg)}`;
     const d = text.match(/(\d+)\s*-?\s*days?/i);
@@ -283,6 +289,7 @@ function buildFeaturedOperator(agent: PublicTourAgent, systemCommission: number)
       Array.from(new Set((profile.operatingRegions || []).filter(Boolean).map(tidyPlace))).slice(0, 2).join(", ") ||
       tidyPlace(profile.physicalLocation || profile.businessAddress || "Tanzania"),
     leadDuration: durationLabel(lowestPackage),
+    dayRange: allDays.length ? { min: Math.min(...allDays), max: Math.max(...allDays) } : null,
     trips,
     trustScore: scores.length ? Math.max(...scores) : null,
     logoUrl: photoUrl(profile.companyLogoUrl) || null,

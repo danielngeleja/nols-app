@@ -5,12 +5,16 @@ import {
   CalendarDays,
   CheckCircle2,
   ChevronRight,
+  Circle as CircleIcon,
+  ClipboardList,
   Clock3,
   Copy,
   CreditCard,
   FileText,
   Flag,
   Headset,
+  LifeBuoy,
+  Lock,
   MapPin,
   MessageSquareText,
   ReceiptText,
@@ -32,6 +36,7 @@ import Svg, { Circle, Defs, LinearGradient, Line, Path, Stop, Text as SvgText } 
 import { useAuth } from "../auth";
 import { AmountText, AppButton, AppInput, AppText, SafeScreen, ShareTripButton, SheetModal, StateView, useSheetBottomInset } from "../components";
 import { RootStackParamList } from "../navigation/types";
+import { createTripShare } from "../tripSafety";
 import {
   createTourTimelineInvite,
   CustomerTourBookingDetail,
@@ -104,6 +109,17 @@ function fmtDate(value?: string | null) {
   if (!value) return "Not set";
   const d = new Date(value);
   return Number.isNaN(d.getTime()) ? "Not set" : d.toLocaleDateString(undefined, { weekday: "short", day: "2-digit", month: "short", year: "numeric" });
+}
+
+/** Whole days from today to the date: 0 is today, negative is past, null when unknown. */
+function daysFromToday(value?: string | null): number | null {
+  if (!value) return null;
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return null;
+  const today = new Date();
+  const a = Date.UTC(today.getFullYear(), today.getMonth(), today.getDate());
+  const b = Date.UTC(d.getFullYear(), d.getMonth(), d.getDate());
+  return Math.round((b - a) / 86400000);
 }
 
 function fmtDateTime(value?: string | null) {
@@ -608,7 +624,8 @@ export function TourDetailScreen({ route, navigation }: Props) {
   const [meetupCode, setMeetupCode] = useState("");
   const [createdTimelineUrl, setCreatedTimelineUrl] = useState("");
   const [timelineCopied, setTimelineCopied] = useState(false);
-  const meetupPulse = useRef(new Animated.Value(0)).current;
+  const [openPanel, setOpenPanel] = useState<string | null>(null);
+  const [sharingTrip, setSharingTrip] = useState(false);
   const copyResetTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const load = useCallback(async () => {
@@ -631,27 +648,6 @@ export function TourDetailScreen({ route, navigation }: Props) {
   useEffect(() => {
     void load();
   }, [load]);
-
-  useEffect(() => {
-    const animation = Animated.loop(
-      Animated.sequence([
-        Animated.timing(meetupPulse, {
-          toValue: 1,
-          duration: 850,
-          easing: Easing.inOut(Easing.quad),
-          useNativeDriver: true
-        }),
-        Animated.timing(meetupPulse, {
-          toValue: 0,
-          duration: 850,
-          easing: Easing.inOut(Easing.quad),
-          useNativeDriver: true
-        })
-      ])
-    );
-    animation.start();
-    return () => animation.stop();
-  }, [meetupPulse]);
 
   useEffect(() => () => {
     if (copyResetTimer.current) clearTimeout(copyResetTimer.current);
@@ -814,6 +810,31 @@ export function TourDetailScreen({ route, navigation }: Props) {
     }
   };
 
+  // One tap on meetup day, behind a confirm so it is never pressed by accident.
+  const meetGuide = () => {
+    Alert.alert("Met your guide?", "Confirm only when you are with your guide. This tells NoLSAF your trip has started.", [
+      { text: "Not yet", style: "cancel" },
+      { text: "Yes, I met them", onPress: () => void confirmMeetup() }
+    ]);
+  };
+
+  const shareTrip = async () => {
+    if (!token || !item || sharingTrip) return;
+    setSharingTrip(true);
+    try {
+      const result = await createTripShare(token, { serviceKind: "TOUR", serviceId: item.id });
+      await Share.share({
+        title: "My NoLSAF trip",
+        message: `I am sharing my active NoLSAF trip for safety. Open the secure live link: ${result.url}`,
+        url: result.url
+      });
+    } catch (cause) {
+      Alert.alert("Share my trip", cause instanceof Error ? cause.message : "Could not create a secure trip link.");
+    } finally {
+      setSharingTrip(false);
+    }
+  };
+
   const openMeetupGuide = () => {
     setMeetupCode(String(item?.bookingCodeSuffix || ""));
     setMeetupSheetOpen(true);
@@ -934,8 +955,6 @@ export function TourDetailScreen({ route, navigation }: Props) {
     );
   }
 
-  const meta = statusMeta(item);
-  const itinerary = normalizedTimeline(item);
   const detailedTimeline = normalizeDetailedTimeline(item);
   const timelineDays = detailedTimeline.length ? detailedTimeline : smokeTimelineDays();
   const isTimelineSmoke = detailedTimeline.length === 0;
@@ -961,14 +980,23 @@ export function TourDetailScreen({ route, navigation }: Props) {
   const timelineShare = timelineShareStatus(item);
   const timelineLink = createdTimelineUrl || timelineShare.url;
   const amount = Number(item.grossAmount || 0);
-  const startMeetupPulseStyle = {
-    opacity: meetupPulse.interpolate({ inputRange: [0, 1], outputRange: [1, 0.72] }),
-    transform: [
-      {
-        scale: meetupPulse.interpolate({ inputRange: [0, 1], outputRange: [1, 1.025] })
-      }
-    ]
-  };
+  const daysToStart = daysFromToday(item.startDate);
+  const tripDays = Number(firstText((pkg as any).duration, (pkg as any).days, (md as any).duration, (md as any).days)) || detailedTimeline.length || 0;
+  const onTrip = timelineUnlocked && !isCompleted;
+  const meetupDay = paid && !isCompleted && !meetupConfirmed && !timelineUnlocked && daysToStart != null && daysToStart <= 0;
+  const todayIndex = onTrip && daysToStart != null ? Math.max(1, Math.min(Math.max(1, tripDays), 1 - daysToStart)) : 1;
+  const todayPlan = onTrip ? detailedTimeline.find((day) => day.day === todayIndex) || null : null;
+  const travellers = Number(item.travelerCount || 1);
+  const subLine = [operatorName(item), tripDays ? `${tripDays} day${tripDays === 1 ? "" : "s"}` : "", `${travellers} traveller${travellers === 1 ? "" : "s"}`].filter(Boolean).join(" · ");
+  const stepsDone = !paid ? 0 : isCompleted || timelineUnlocked ? 4 : meetupConfirmed ? 3 : 2;
+  const stepNow = !paid ? 0 : meetupDay ? 2 : -1;
+  const stepNames = [paid ? "Paid" : "Pay", "Ready", "Meetup", "Trip"];
+  const meetCode = String(meetupCode || item.bookingCodeSuffix || "").toUpperCase();
+  const hasSetup = Boolean(meetingPoint || packageDays.length || inclusions.length || exclusions.length);
+  const requestCount = changeRequests.length + issueReports.length;
+  const toggle = (key: string) => setOpenPanel((current) => (current === key ? null : key));
+  const tileDate = new Date(String((isCompleted ? item.endDate || item.completedAt : item.startDate) || ""));
+  const tileOk = !Number.isNaN(tileDate.getTime());
   const recommendTour = () => {
     const title = item.title || "this tour package";
     const destination = item.destination ? ` in ${item.destination}` : "";
@@ -979,282 +1007,203 @@ export function TourDetailScreen({ route, navigation }: Props) {
 
   return (
     <SafeScreen>
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.content}>
-        <View style={styles.header}>
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.tdContent}>
+        <View style={styles.tdTopBar}>
           <BackButton onPress={back} />
-          <View style={styles.flex}>
-            <AppText variant="title" weight="extraBold">
-              Tour package
-            </AppText>
-            <AppText variant="bodySmall" tone="muted">
-              Manage booking, documents, payment, and timeline.
-            </AppText>
-          </View>
+          <AppText variant="titleSm" weight="bold" style={styles.flex}>
+            My trip
+          </AppText>
+          {paid && !isCompleted ? (
+            <Pressable accessibilityRole="button" accessibilityLabel="Share my trip for safety" onPress={shareTrip} style={({ pressed }) => [styles.tdIconBtn, pressed && styles.pressed]} hitSlop={6}>
+              {sharingTrip ? <ActivityIndicator color={colors.primary} size="small" /> : <Share2 color={colors.ink} size={18} />}
+            </Pressable>
+          ) : null}
         </View>
 
-        {paid && !isCompleted ? <ShareTripButton serviceKind="TOUR" serviceId={item.id} /> : null}
-
-        <View style={styles.hero}>
-          <View style={styles.heroTop}>
-            <View style={styles.heroIcon}>
-              <MapPin color={colors.white} size={24} />
-            </View>
-            <View style={styles.flex}>
-              <AppText variant="title" weight="extraBold" tone="inverse" numberOfLines={2}>
-                {item.title || "Tour package"}
-              </AppText>
-              <AppText variant="bodySmall" style={styles.heroSub} numberOfLines={1}>
-                {operatorName(item)}
-              </AppText>
-            </View>
-          </View>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.heroStats}>
-            <HeroStat label="Code" value={item.bookingCode || "Pending"} />
-            <HeroStat label="Status" value={meta.label} />
-            <HeroStat label="Travel" value={fmtDate(item.startDate)} />
-          </ScrollView>
-        </View>
-
-        <View style={styles.statusStrip}>
-          <View style={[styles.statusIcon, { backgroundColor: meta.tint }]}>
-            {paid ? <CheckCircle2 color={meta.color} size={20} /> : <Clock3 color={meta.color} size={20} />}
+        {/* Who, when, how many */}
+        <View style={styles.tdHead}>
+          <View style={[styles.tdDateTile, meetupDay && styles.tdDateTileNow, onTrip && styles.tdDateTileOn, isCompleted && styles.tdDateTileDone]}>
+            {onTrip ? (
+              <>
+                <AppText variant="titleSm" weight="extraBold" tone="inverse">
+                  {todayIndex}
+                </AppText>
+                <AppText variant="caption" weight="bold" tone="inverse" style={styles.tdTileSmall}>
+                  {tripDays ? `OF ${tripDays}` : "DAY"}
+                </AppText>
+              </>
+            ) : tileOk ? (
+              <>
+                <AppText variant="titleSm" weight="extraBold" style={{ color: meetupDay ? colors.warningText : isCompleted ? colors.success : colors.primary }}>
+                  {tileDate.getDate()}
+                </AppText>
+                <AppText variant="caption" weight="bold" style={[styles.tdTileSmall, { color: meetupDay ? colors.warningText : isCompleted ? colors.success : colors.primary }]}>
+                  {meetupDay && daysToStart === 0 ? "TODAY" : tileDate.toLocaleDateString(undefined, { month: "short" }).toUpperCase()}
+                </AppText>
+              </>
+            ) : (
+              <CalendarDays color={colors.primary} size={20} />
+            )}
           </View>
           <View style={styles.flex}>
-            <AppText variant="bodySmall" weight="bold">
-              {meta.label}
+            <AppText variant="bodySmall" weight="bold" numberOfLines={2}>
+              {item.title || "Tour package"}
             </AppText>
-            <AppText variant="caption" tone="muted">
-              {statusDetailText(item, paid, isCompleted)}
+            <AppText variant="caption" tone="muted" numberOfLines={1}>
+              {subLine}
             </AppText>
           </View>
-          {amount > 0 ? <AmountText amount={amount} currency={item.currency || "USD"} variant="titleSm" weight="extraBold" tone="primary" /> : null}
         </View>
 
-        {!paid ? (
-          <AppButton title="Continue payment" onPress={continuePayment} icon={<CreditCard color={colors.white} size={18} />} />
-        ) : null}
-
-        <View style={styles.grid}>
-          <InfoTile Icon={MapPin} label="Destination" value={item.destination || "Not set"} />
-          <InfoTile Icon={Users} label="Travellers" value={String(item.travelerCount || 1)} />
-          <InfoTile Icon={CalendarDays} label="Start date" value={fmtDate(item.startDate)} />
-          <InfoTile Icon={Flag} label="Nationality" value={item.nationality || "Not set"} />
+        {/* Pay, Ready, Meetup, Trip */}
+        <View>
+          <View style={styles.tdSteps}>
+            {stepNames.map((name, index) => (
+              <View key={name} style={[styles.tdStepBar, index < stepsDone && styles.tdStepDone, index === stepNow && styles.tdStepNow]} />
+            ))}
+          </View>
+          <View style={styles.tdStepNames}>
+            {stepNames.map((name, index) => (
+              <AppText key={name} variant="caption" tone={index === stepNow ? "default" : "soft"} weight={index === stepNow ? "bold" : undefined} style={[styles.tdStepName, index === stepNow && { color: colors.warningText }]}>
+                {name}
+              </AppText>
+            ))}
+          </View>
         </View>
 
-        <Section title="Package Documents" Icon={TicketCheck}>
-          <View style={styles.actionGrid}>
-            <ToolButton Icon={TicketCheck} title="Voucher" subtitle="Trip proof" onPress={showVoucher} />
-            <ToolButton Icon={ReceiptText} title="Receipt" subtitle="After payment" onPress={showReceipt} />
-            <ToolButton
-              Icon={FileText}
-              title="Documents"
-              subtitle="Required files"
-              onPress={showDocuments}
-            />
-            <ToolButton
+        {/* The one thing to do now */}
+        <View style={styles.tdNext}>
+          {!paid ? (
+            <>
+              <AppText variant="caption" tone="soft">Next step</AppText>
+              <View style={styles.tdNextTitleRow}>
+                <AppText variant="bodySmall" weight="bold" style={styles.flex}>
+                  Finish payment
+                </AppText>
+                {amount > 0 ? <AmountText amount={amount} currency={item.currency || "USD"} variant="bodySmall" weight="bold" tone="primary" /> : null}
+              </View>
+              <AppText variant="caption" tone="muted">
+                Pay to confirm this trip with the operator.
+              </AppText>
+              <AppButton title="Continue payment" compact onPress={continuePayment} icon={<CreditCard color={colors.white} size={16} />} style={styles.tdNextBtn} />
+            </>
+          ) : isCompleted ? (
+            <>
+              <AppText variant="caption" tone="soft">Trip complete</AppText>
+              <AppText variant="bodySmall" weight="bold">
+                Finished {fmtDate(item.completedAt || item.endDate)}
+              </AppText>
+              <AppText variant="caption" tone="muted">
+                Enjoyed it? Tell a friend about {operatorName(item)}.
+              </AppText>
+              <AppButton title="Recommend this trip" compact variant="secondary" onPress={recommendTour} icon={<Share2 color={colors.primary} size={16} />} style={styles.tdNextBtn} />
+            </>
+          ) : onTrip ? (
+            <>
+              <AppText variant="caption" tone="soft">Today · Day {todayIndex}</AppText>
+              <AppText variant="bodySmall" weight="bold" numberOfLines={2}>
+                {todayPlan?.title || "Your trip is live"}
+              </AppText>
+              {todayPlan?.slots.length ? (
+                <View style={styles.tdSlots}>
+                  {todayPlan.slots.slice(0, 4).map((slot) => (
+                    <View key={slot.key} style={styles.tdSlot}>
+                      {slot.userRating ? <CheckCircle2 color={colors.primary} size={14} /> : <CircleIcon color={colors.softText} size={14} />}
+                      <AppText variant="caption" tone="soft" numberOfLines={1} style={styles.tdSlotTime}>
+                        {slot.time}
+                      </AppText>
+                      <AppText variant="caption" numberOfLines={1} style={styles.flex}>
+                        {slot.title}
+                      </AppText>
+                      {slot.userRating ? (
+                        <AppText variant="caption" weight="bold" tone="primary">
+                          {slot.userRating}/5
+                        </AppText>
+                      ) : null}
+                    </View>
+                  ))}
+                </View>
+              ) : (
+                <AppText variant="caption" tone="muted">
+                  Open all days below to follow the plan.
+                </AppText>
+              )}
+            </>
+          ) : meetupConfirmed ? (
+            <>
+              <AppText variant="caption" tone="soft">Meetup recorded</AppText>
+              <AppText variant="bodySmall" weight="bold">
+                Waiting for your guide to confirm
+              </AppText>
+              <AppText variant="caption" tone="muted">
+                Your day by day opens once they do.
+              </AppText>
+              <View style={styles.tdProof}>
+                <View style={styles.flex}>
+                  <AppText variant="caption" tone="soft">Proof</AppText>
+                  <AppText variant="bodySmall" weight="mono" numberOfLines={1}>
+                    {meetupProofCode}
+                  </AppText>
+                </View>
+                <MeetupSignatureBarcode seed={`${item.bookingCode || bookingId}|${meetupValidatedAt || ""}`} />
+              </View>
+            </>
+          ) : meetupDay ? (
+            <View style={styles.tdCenter}>
+              <AppText variant="caption" tone="soft">Show this to your guide</AppText>
+              <AppText variant="title" weight="mono" tone="primary" style={styles.tdCode}>
+                {meetCode || "----"}
+              </AppText>
+              <AppText variant="caption" tone="muted" style={styles.tdCenterText}>
+                Your guide confirms too. Once you both confirm, your trip has started and NoLSAF stands behind it.
+              </AppText>
+              <AppButton title="I met my guide" compact loading={actionLoading} onPress={meetGuide} icon={<ShieldCheck color={colors.white} size={16} />} style={styles.tdNextBtnFull} />
+            </View>
+          ) : (
+            <>
+              <AppText variant="caption" tone="soft">Next step</AppText>
+              <AppText variant="bodySmall" weight="bold">
+                {daysToStart == null ? "Your trip is ready" : daysToStart === 1 ? "Trip starts tomorrow" : `Trip starts in ${daysToStart} days`}
+              </AppText>
+              <AppText variant="caption" tone="muted">
+                Keep your voucher close. Add the documents your operator asked for.
+              </AppText>
+              <View style={styles.tdNextActions}>
+                <AppButton title="Open voucher" compact loading={actionLoading} onPress={showVoucher} style={styles.flex} />
+                <AppButton title="Documents" compact variant="secondary" onPress={showDocuments} style={styles.flex} />
+              </View>
+            </>
+          )}
+        </View>
+
+        {paid ? (
+          <View style={styles.tdDocs}>
+            <DocTile Icon={TicketCheck} label="Voucher" onPress={showVoucher} />
+            <DocTile Icon={ReceiptText} label="Receipt" onPress={showReceipt} />
+            <DocTile Icon={FileText} label="Docs" onPress={showDocuments} />
+            <DocTile
               Icon={Users}
-              title="Manage group"
-              subtitle="Add travellers"
+              label="Group"
               onPress={() => navigation.navigate("TravellerGroups", { tourBookingId: bookingId, tourBookingRef: route.params.ref || item.tourReference, tourBookingTitle: item.title || undefined })}
             />
           </View>
-        </Section>
+        ) : null}
 
-        <Section title="Meetup And Timeline" Icon={ShieldCheck}>
-          <View style={styles.timelineCard}>
-            <View style={styles.timelineHeader}>
-              <View style={styles.timelineIcon}>
-                <ShieldCheck color={colors.primary} size={18} />
-              </View>
-              <View style={styles.flex}>
-                <AppText variant="bodySmall" weight="bold">
-                  Meetup validation
-                </AppText>
-                <AppText variant="caption" tone="muted">
-                  {isCompleted ? "Validation confirmed before package completion." : "Validation unlocks the shared tour timeline."}
-                </AppText>
-              </View>
-            </View>
-            {isCompleted ? (
-              <>
-                <View style={styles.timelineSummaryCard}>
-                  <View style={styles.timelineSummaryTop}>
-                    <View style={styles.validationCheckIcon}>
-                      <CheckCircle2 color={colors.success} size={20} />
-                    </View>
-                    <View style={styles.flex}>
-                      <AppText variant="bodySmall" weight="extraBold" tone="success">
-                        Meetup validated
-                      </AppText>
-                      <AppText variant="caption" tone="muted">
-                        {meetupValidatedAt || "Validation time recorded before completion."}
-                      </AppText>
-                    </View>
-                    <View style={[styles.linkStatusPill, timelineShare.hasInvite && styles.linkStatusActive]}>
-                      <AppText variant="caption" weight="extraBold" tone={timelineShare.hasInvite ? "success" : "soft"}>
-                        {timelineShare.hasInvite ? "Link active" : "No link"}
-                      </AppText>
-                    </View>
-                  </View>
+        <View style={styles.tdRows}>
+          {paid && meetingPoint && !timelineUnlocked && !isCompleted ? (
+            <TripRow Icon={MapPin} title="Meetup point" sub={meetingPoint} onPress={meetupConfirmed ? undefined : openMeetupGuide} />
+          ) : null}
 
-                  <View style={styles.timelineProgressTrack}>
-                    <View style={[styles.timelineProgressFill, { width: `${Math.min(100, Math.max(0, (timelineShare.joined / Math.max(1, timelineShare.total)) * 100))}%` }]} />
-                  </View>
-
-                  <View style={styles.timelineSummaryStats}>
-                    <View style={styles.timelineSummaryStat}>
-                      <AppText variant="caption" weight="bold" tone="soft" style={styles.infoLabel}>
-                        Joined
-                      </AppText>
-                      <AppText variant="bodySmall" weight="extraBold">
-                        {timelineShare.joined}/{timelineShare.total}
-                      </AppText>
-                    </View>
-                    <View style={styles.timelineSummaryStat}>
-                      <AppText variant="caption" weight="bold" tone="soft" style={styles.infoLabel}>
-                        Waiting
-                      </AppText>
-                      <AppText variant="bodySmall" weight="extraBold">
-                        {timelineShare.remaining}
-                      </AppText>
-                    </View>
-                    <View style={styles.timelineSummaryStatWide}>
-                      <AppText variant="caption" weight="bold" tone="soft" style={styles.infoLabel}>
-                        Shared link
-                      </AppText>
-                      <AppText variant="bodySmall" weight="extraBold" tone={timelineShare.hasInvite ? "success" : "muted"} numberOfLines={1}>
-                        {timelineShare.hasInvite ? "Ready for travellers" : "Not created"}
-                      </AppText>
-                    </View>
-                  </View>
-                </View>
-                {timelineShare.expiresAt ? (
-                  <View style={styles.linkExpiryRow}>
-                    <Clock3 color={colors.softText} size={14} />
-                    <AppText variant="caption" tone="muted" style={styles.flex}>
-                      Link expires {timelineShare.expiresAt}
-                    </AppText>
-                  </View>
-                ) : null}
-                {timelineLink ? (
-                  <TimelineLinkCard
-                    url={timelineLink}
-                    active={timelineShare.hasInvite || Boolean(createdTimelineUrl)}
-                    joined={timelineShare.joined}
-                    total={timelineShare.total}
-                    waiting={timelineShare.remaining}
-                    loading={actionLoading}
-                    copied={timelineCopied}
-                    onCreate={shareTimeline}
-                    onCopy={copyTimelineLink}
-                    onShare={shareTimelineLink}
-                  />
-                ) : null}
-              </>
-            ) : (
-              <>
-                <View style={styles.timelineLandingCard}>
-                  <View style={styles.timelineLandingTop}>
-                    <View style={[styles.timelineSignalIcon, timelineUnlocked && styles.timelineSignalIconActive]}>
-                      <ShieldCheck color={timelineUnlocked ? colors.success : colors.primary} size={21} />
-                    </View>
-                    <View style={styles.flex}>
-                      <AppText variant="bodySmall" weight="extraBold">
-                        {timelineUnlocked ? "Tracking active" : meetupConfirmed ? "Meetup confirmation recorded" : "Tracking locked"}
-                      </AppText>
-                      <AppText variant="caption" tone="muted">
-                        {timelineUnlocked
-                          ? "Ratings, activity proof, and traveller updates are live."
-                          : meetupConfirmed
-                            ? "Waiting for operator validation to unlock the shared timeline."
-                            : "Validate meetup to open ratings, activity proof, and shared traveller updates."}
-                      </AppText>
-                    </View>
-                    <View style={[styles.timelineStatePill, (timelineUnlocked || meetupConfirmed) && styles.timelineStatePillActive]}>
-                      <AppText variant="caption" weight="extraBold" tone={timelineUnlocked || meetupConfirmed ? "success" : "primary"}>
-                        {timelineUnlocked ? "Active" : meetupConfirmed ? "Recorded" : "Validate"}
-                      </AppText>
-                    </View>
-                  </View>
-
-                  <View style={styles.timelineLandingNotice}>
-                    <Star color={colors.primary} size={16} />
-                    <AppText variant="caption" weight="bold" tone="primary" style={styles.flex}>
-                      This is the signal NoLSAF uses to start service quality tracking.
-                    </AppText>
-                  </View>
-
-                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.timelineLandingSteps}>
-                    <TimelineStep Icon={ShieldCheck} title="Validate" text="Confirm the first meetup." active={Boolean(meetupValidatedAt)} />
-                    <TimelineStep Icon={Share2} title="Share" text={timelineShare.hasInvite ? "Link is active." : "Invite travellers."} active={timelineShare.hasInvite} />
-                    <TimelineStep Icon={Star} title="Track" text="Rate each activity." active={timelineUnlocked} />
-                  </ScrollView>
-
-                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.timelineMetricsRail}>
-                    <View style={styles.timelineSummaryStat}>
-                      <AppText variant="caption" weight="bold" tone="soft" style={styles.infoLabel}>
-                        Team
-                      </AppText>
-                      <AppText variant="bodySmall" weight="extraBold">
-                        {timelineShare.joined}/{timelineShare.total}
-                      </AppText>
-                    </View>
-                    <View style={styles.timelineSummaryStat}>
-                      <AppText variant="caption" weight="bold" tone="soft" style={styles.infoLabel}>
-                        Link
-                      </AppText>
-                      <AppText variant="bodySmall" weight="extraBold" tone={timelineShare.hasInvite ? "success" : "muted"}>
-                        {timelineShare.hasInvite ? "Active" : "None"}
-                      </AppText>
-                    </View>
-                    <View style={styles.timelineSummaryStat}>
-                      <AppText variant="caption" weight="bold" tone="soft" style={styles.infoLabel}>
-                        Waiting
-                      </AppText>
-                      <AppText variant="bodySmall" weight="extraBold">
-                        {timelineShare.remaining}
-                      </AppText>
-                    </View>
-                  </ScrollView>
-                </View>
-
-                {meetupConfirmed ? (
-                  <View style={styles.meetupRecordedCard}>
-                    <View style={styles.meetupRecordedTop}>
-                      <View style={styles.meetupRecordedIcon}>
-                        <CheckCircle2 color={colors.success} size={18} />
-                      </View>
-                      <View style={styles.flex}>
-                        <AppText variant="bodySmall" weight="extraBold" tone="success">
-                          Traveller meetup confirmed
-                        </AppText>
-                        <AppText variant="caption" tone="muted">
-                          I confirmed I met {operatorName(item)} at {meetupValidatedAt}.
-                        </AppText>
-                      </View>
-                    </View>
-                    <View style={styles.meetupSignatureRow}>
-                      <View style={styles.meetupSignatureMeta}>
-                        <AppText variant="caption" weight="bold" tone="soft" style={styles.infoLabel}>
-                          Verified proof
-                        </AppText>
-                        <AppText variant="bodySmall" weight="mono" numberOfLines={1}>
-                          {meetupProofCode}
-                        </AppText>
-                        <AppText variant="caption" tone="muted" numberOfLines={1}>
-                          Digital signature stored
-                        </AppText>
-                      </View>
-                      <MeetupSignatureBarcode seed={`${item.bookingCode || bookingId}|${meetupValidatedAt || ""}`} />
-                    </View>
-                  </View>
-                ) : (
-                  <View style={styles.meetupActionRow}>
-                    <Animated.View style={[styles.meetupActionSlot, styles.meetupPulseSlot, startMeetupPulseStyle]}>
-                      <AppButton title="Start meetup" variant="secondary" loading={actionLoading} onPress={openMeetupGuide} style={styles.meetupActionButton} />
-                    </Animated.View>
-                  </View>
-                )}
+          {paid && !isCompleted && (meetupConfirmed || timelineUnlocked) ? (
+            <>
+              <TripRow
+                Icon={Users}
+                title={`${timelineShare.joined} of ${timelineShare.total} travellers following`}
+                sub={timelineShare.remaining > 0 ? "Send the trip link to the others" : "Everyone is following"}
+                open={openPanel === "team"}
+                onPress={() => toggle("team")}
+              />
+              {openPanel === "team" ? (
                 <TimelineLinkCard
                   url={timelineLink}
                   active={timelineShare.hasInvite || Boolean(createdTimelineUrl)}
@@ -1267,59 +1216,98 @@ export function TourDetailScreen({ route, navigation }: Props) {
                   onCopy={copyTimelineLink}
                   onShare={shareTimelineLink}
                 />
-              </>
-            )}
-          </View>
-        </Section>
+              ) : null}
+            </>
+          ) : null}
 
-        {timelineUnlocked && (itinerary.length || isTimelineSmoke) ? (
-          <Section title="Trip Timetable" Icon={Clock3}>
-            <FinishedTimetable days={timelineDays} smoke={isTimelineSmoke} />
-          </Section>
-        ) : null}
+          {timelineUnlocked ? (
+            <>
+              <TripRow Icon={CalendarDays} title={tripDays ? `All ${tripDays} days` : "Day by day"} open={openPanel === "days"} onPress={() => toggle("days")} />
+              {openPanel === "days" ? <FinishedTimetable days={timelineDays} smoke={isTimelineSmoke} /> : null}
+            </>
+          ) : paid ? (
+            <TripRow Icon={Lock} title="Day by day opens at meetup" muted />
+          ) : null}
 
-        {isCompleted ? (
-          <Section title="Completed Experience" Icon={CheckCircle2}>
-            <CompletedExperience item={item} onRecommend={recommendTour} />
-          </Section>
-        ) : null}
+          {timelineUnlocked && meetupConfirmed ? (
+            <>
+              <TripRow Icon={ShieldCheck} title="Meetup proof" sub={meetupValidatedAt || undefined} open={openPanel === "proof"} onPress={() => toggle("proof")} />
+              {openPanel === "proof" ? (
+                <View style={styles.tdPanel}>
+                  <View style={styles.tdProof}>
+                    <View style={styles.flex}>
+                      <AppText variant="caption" tone="soft">Proof</AppText>
+                      <AppText variant="bodySmall" weight="mono" numberOfLines={1}>
+                        {meetupProofCode}
+                      </AppText>
+                    </View>
+                    <MeetupSignatureBarcode seed={`${item.bookingCode || bookingId}|${meetupValidatedAt || ""}`} />
+                  </View>
+                </View>
+              ) : null}
+            </>
+          ) : null}
 
-        {(meetingPoint || packageDays.length || inclusions.length || exclusions.length) ? (
-          <Section title="Package Setup" Icon={Star}>
-            <PackageFacts meetingPoint={meetingPoint} days={packageDays} included={inclusions} excluded={exclusions} />
-          </Section>
-        ) : null}
+          {isCompleted ? (
+            <>
+              <TripRow Icon={Star} title="How the trip went" open={openPanel === "ratings"} onPress={() => toggle("ratings")} />
+              {openPanel === "ratings" ? <CompletedExperience item={item} onRecommend={recommendTour} /> : null}
+            </>
+          ) : null}
 
-        <Section title="Support Requests" Icon={Headset}>
-          <View style={styles.actionGrid}>
-            <ToolButton Icon={MessageSquareText} title="Request change" subtitle="Date, pickup, itinerary" onPress={() => setActionMode("change")} />
-            <ToolButton Icon={AlertTriangle} title="Report issue" subtitle="Service or payment" danger onPress={() => setActionMode("issue")} />
-          </View>
-          {actionMode ? (
-            <View style={styles.form}>
-              <AppInput label={actionMode === "change" ? "Change title" : "Issue title"} value={actionTitle} onChangeText={setActionTitle} placeholder="Short title" />
-              <AppInput
-                label="Details"
-                value={actionBody}
-                onChangeText={setActionBody}
-                placeholder="Max 30 words"
-                multiline
-                style={styles.textArea}
-              />
-              <View style={styles.formFooter}>
-                <AppText variant="caption" tone={wordCount(actionBody) > 30 ? "danger" : "muted"}>
-                  {wordCount(actionBody)}/30 words
-                </AppText>
-                <AppButton title="Send" loading={actionLoading} onPress={submitAction} icon={<Send color={colors.white} size={16} />} style={styles.sendButton} />
+          {hasSetup ? (
+            <>
+              <TripRow Icon={ClipboardList} title="What's included" open={openPanel === "setup"} onPress={() => toggle("setup")} />
+              {openPanel === "setup" ? <PackageFacts meetingPoint={meetingPoint} days={packageDays} included={inclusions} excluded={exclusions} /> : null}
+            </>
+          ) : null}
+
+          <TripRow
+            Icon={LifeBuoy}
+            title={meetupDay ? "Guide not here? Get help" : "Need help with this trip"}
+            sub={requestCount ? `${requestCount} request${requestCount === 1 ? "" : "s"} sent` : undefined}
+            open={openPanel === "help"}
+            onPress={() => toggle("help")}
+          />
+          {openPanel === "help" ? (
+            <View style={styles.tdPanel}>
+              <View style={styles.tdHelpChips}>
+                <Pressable accessibilityRole="button" onPress={() => setActionMode("change")} style={[styles.tdHelpChip, actionMode === "change" && styles.tdHelpChipOn]}>
+                  <MessageSquareText color={colors.primary} size={14} />
+                  <AppText variant="caption" weight="bold" tone="primary">Request change</AppText>
+                </Pressable>
+                <Pressable accessibilityRole="button" onPress={() => setActionMode("issue")} style={[styles.tdHelpChip, actionMode === "issue" && styles.tdHelpChipDanger]}>
+                  <AlertTriangle color={colors.danger} size={14} />
+                  <AppText variant="caption" weight="bold" tone="danger">Report issue</AppText>
+                </Pressable>
               </View>
+              {actionMode ? (
+                <View style={styles.form}>
+                  <AppInput label={actionMode === "change" ? "Change title" : "Issue title"} value={actionTitle} onChangeText={setActionTitle} placeholder="Short title" />
+                  <AppInput
+                    label="Details"
+                    value={actionBody}
+                    onChangeText={setActionBody}
+                    placeholder="Max 30 words"
+                    multiline
+                    style={styles.textArea}
+                  />
+                  <View style={styles.formFooter}>
+                    <AppText variant="caption" tone={wordCount(actionBody) > 30 ? "danger" : "muted"}>
+                      {wordCount(actionBody)}/30 words
+                    </AppText>
+                    <AppButton title="Send" compact loading={actionLoading} onPress={submitAction} icon={<Send color={colors.white} size={16} />} style={styles.sendButton} />
+                  </View>
+                </View>
+              ) : null}
+              <AuditFlow changes={changeRequests} issues={issueReports} />
             </View>
           ) : null}
-          <AuditFlow changes={changeRequests} issues={issueReports} />
-        </Section>
+        </View>
 
         {message ? (
           <View style={styles.messageBox}>
-            <AppText variant="bodySmall" weight="bold" tone="primary">
+            <AppText variant="caption" weight="bold" tone="primary">
               {message}
             </AppText>
           </View>
@@ -1352,113 +1340,55 @@ function BackButton({ onPress }: { onPress: () => void }) {
   );
 }
 
-function HeroStat({ label, value }: { label: string; value: string }) {
-  const wide = label === "Code" || label === "Travel";
+/** One small document shortcut in the four-up row. */
+function DocTile({ Icon, label, onPress }: { Icon: typeof CalendarDays; label: string; onPress: () => void }) {
   return (
-    <View style={[styles.heroStat, wide && styles.heroStatWide]}>
-      <AppText variant="caption" weight="bold" style={styles.heroStatLabel}>
+    <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} style={({ pressed }) => [styles.tdDoc, pressed && styles.pressed]}>
+      <Icon color={colors.primary} size={18} />
+      <AppText variant="caption" weight="semiBold" numberOfLines={1}>
         {label}
       </AppText>
-      <AppText variant="bodySmall" weight="extraBold" tone="inverse">
-        {value}
-      </AppText>
-    </View>
-  );
-}
-
-function Section({ title, Icon, children }: { title: string; Icon: typeof CalendarDays; children: ReactNode }) {
-  return (
-    <View style={styles.section}>
-      <View style={styles.sectionTitle}>
-        <View style={styles.sectionIcon}>
-          <Icon color={colors.primary} size={16} />
-        </View>
-        <AppText variant="bodySmall" weight="extraBold">
-          {title}
-        </AppText>
-      </View>
-      {children}
-    </View>
-  );
-}
-
-function InfoTile({ Icon, label, value }: { Icon: typeof CalendarDays; label: string; value: string }) {
-  return (
-    <View style={styles.infoTile}>
-      <View style={styles.infoIcon}>
-        <Icon color={colors.primary} size={15} />
-      </View>
-      <View style={styles.flex}>
-        <AppText variant="caption" weight="bold" tone="soft" style={styles.infoLabel}>
-          {label}
-        </AppText>
-        <AppText variant="bodySmall" weight="bold" numberOfLines={2}>
-          {value}
-        </AppText>
-      </View>
-    </View>
-  );
-}
-
-function ToolButton({
-  Icon,
-  title,
-  subtitle,
-  danger,
-  onPress
-}: {
-  Icon: typeof CalendarDays;
-  title: string;
-  subtitle: string;
-  danger?: boolean;
-  onPress: () => void;
-}) {
-  return (
-    <Pressable accessibilityRole="button" onPress={onPress} style={({ pressed }) => [styles.toolButton, danger && styles.toolDanger, pressed && styles.pressed]}>
-      <View style={[styles.toolIcon, danger && styles.toolIconDanger]}>
-        <Icon color={danger ? colors.danger : colors.primary} size={18} />
-      </View>
-      <AppText variant="bodySmall" weight="extraBold" numberOfLines={1}>
-        {title}
-      </AppText>
-      <AppText variant="caption" tone="muted" numberOfLines={2}>
-        {subtitle}
-      </AppText>
-      <View style={[styles.toolCue, danger && styles.toolCueDanger]}>
-        <AppText variant="caption" weight="extraBold" tone={danger ? "danger" : "primary"}>
-          Open
-        </AppText>
-        <ChevronRight color={danger ? colors.danger : colors.primary} size={13} />
-      </View>
     </Pressable>
   );
 }
 
-function TimelineStep({
+/** One line on the trip page; opens a panel below it when it has one. */
+function TripRow({
   Icon,
   title,
-  text,
-  active
+  sub,
+  open,
+  muted,
+  onPress
 }: {
-  Icon: typeof ShieldCheck;
+  Icon: typeof CalendarDays;
   title: string;
-  text: string;
-  active?: boolean;
+  sub?: string;
+  open?: boolean;
+  muted?: boolean;
+  onPress?: () => void;
 }) {
-  return (
-    <View style={[styles.timelineStep, active && styles.timelineStepActive]}>
-      <View style={[styles.timelineStepIcon, active && styles.timelineStepIconActive]}>
-        <Icon color={active ? colors.success : colors.primary} size={15} />
-      </View>
+  const body = (
+    <>
+      <Icon color={muted ? colors.softText : colors.primary} size={16} />
       <View style={styles.flex}>
-        <AppText variant="caption" weight="extraBold" numberOfLines={1}>
+        <AppText variant="caption" weight={muted ? undefined : "semiBold"} tone={muted ? "soft" : "default"} numberOfLines={1}>
           {title}
         </AppText>
-        <AppText variant="caption" tone="muted" numberOfLines={2}>
-          {text}
-        </AppText>
+        {sub ? (
+          <AppText variant="caption" tone="muted" numberOfLines={1}>
+            {sub}
+          </AppText>
+        ) : null}
       </View>
-    </View>
+      {onPress ? <ChevronRight color={colors.softText} size={16} style={open ? styles.tdChevronOpen : undefined} /> : null}
+    </>
+  );
+  if (!onPress) return <View style={styles.tdRow}>{body}</View>;
+  return (
+    <Pressable accessibilityRole="button" accessibilityState={{ expanded: Boolean(open) }} onPress={onPress} style={({ pressed }) => [styles.tdRow, pressed && styles.pressed]}>
+      {body}
+    </Pressable>
   );
 }
 
@@ -3152,5 +3082,42 @@ const styles = StyleSheet.create({
   auditList: { gap: spacing[2] },
   auditItem: { flexDirection: "row", gap: spacing[2], borderRadius: radius.md, backgroundColor: "#f8fafc", padding: spacing[3] },
   auditDot: { width: 8, height: 8, borderRadius: radius.full, backgroundColor: colors.primary, marginTop: 7 },
-  messageBox: { borderRadius: radius.md, borderWidth: 1, borderColor: colors.brand[100], backgroundColor: colors.brand[50], padding: spacing[3] }
+  messageBox: { borderRadius: radius.md, borderWidth: 1, borderColor: colors.brand[100], backgroundColor: colors.brand[50], padding: spacing[3] },
+  tdContent: { gap: spacing[3], paddingBottom: spacing[8] },
+  tdTopBar: { flexDirection: "row", alignItems: "center", gap: spacing[3] },
+  tdIconBtn: { width: 38, height: 38, borderRadius: radius.full, alignItems: "center", justifyContent: "center", backgroundColor: colors.white, borderWidth: 1, borderColor: colors.border },
+  tdHead: { flexDirection: "row", alignItems: "center", gap: spacing[3] },
+  tdDateTile: { width: 46, height: 46, borderRadius: radius.md, alignItems: "center", justifyContent: "center", backgroundColor: colors.brand[50] },
+  tdDateTileNow: { backgroundColor: colors.warningSurface },
+  tdDateTileOn: { backgroundColor: colors.primary },
+  tdDateTileDone: { backgroundColor: "#e9f7ef" },
+  tdTileSmall: { fontSize: 9, lineHeight: 11, marginTop: -2 },
+  tdSteps: { flexDirection: "row", gap: 4 },
+  tdStepBar: { flex: 1, height: 4, borderRadius: radius.full, backgroundColor: colors.brand[100] },
+  tdStepDone: { backgroundColor: colors.primary },
+  tdStepNow: { backgroundColor: colors.warning },
+  tdStepNames: { flexDirection: "row", marginTop: 4 },
+  tdStepName: { flex: 1, textAlign: "center" },
+  tdNext: { borderRadius: radius.lg, borderWidth: 1, borderColor: colors.primary, backgroundColor: colors.white, padding: spacing[3], gap: 3 },
+  tdNextTitleRow: { flexDirection: "row", alignItems: "center", gap: spacing[2] },
+  tdNextBtn: { marginTop: spacing[2], alignSelf: "flex-start" },
+  tdNextBtnFull: { marginTop: spacing[2], alignSelf: "stretch" },
+  tdNextActions: { flexDirection: "row", gap: spacing[2], marginTop: spacing[2] },
+  tdCenter: { alignItems: "center", gap: 3 },
+  tdCenterText: { textAlign: "center" },
+  tdCode: { letterSpacing: 4, marginVertical: 2 },
+  tdSlots: { gap: 6, marginTop: spacing[1] },
+  tdSlot: { flexDirection: "row", alignItems: "center", gap: spacing[2] },
+  tdSlotTime: { width: 72 },
+  tdProof: { flexDirection: "row", alignItems: "center", gap: spacing[3], marginTop: spacing[2], borderRadius: radius.md, backgroundColor: "#f8fafc", padding: spacing[2] },
+  tdDocs: { flexDirection: "row", gap: spacing[2] },
+  tdDoc: { flex: 1, alignItems: "center", gap: 3, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.white, paddingVertical: spacing[2] },
+  tdRows: { gap: spacing[2] },
+  tdRow: { flexDirection: "row", alignItems: "center", gap: spacing[2], borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.white, paddingHorizontal: spacing[3], paddingVertical: spacing[2], minHeight: 44 },
+  tdChevronOpen: { transform: [{ rotate: "90deg" }] },
+  tdPanel: { gap: spacing[2] },
+  tdHelpChips: { flexDirection: "row", gap: spacing[2] },
+  tdHelpChip: { flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, borderRadius: radius.full, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.white, paddingVertical: spacing[2] },
+  tdHelpChipOn: { borderColor: colors.primary, backgroundColor: colors.brand[50] },
+  tdHelpChipDanger: { borderColor: colors.danger, backgroundColor: "#fef2f2" }
 });
