@@ -1,26 +1,39 @@
 /**
  * NoLSAF trust: one number per trip that says where NoLSAF stands on it.
  *
- * Travellers only see the result (a score out of 100 and one word). The score is built here,
- * on the server, so web and app show the same thing and nobody can change it on a device.
+ * Travellers see the result (a score out of 100 and one word) and the parts it is built from.
+ * The score is built here, on the server, so web and app show the same thing and nobody can
+ * change it on a device.
  *
- *   Traveller confidence  30   ratings from trips that were picked up and finished (this trip
- *                              first, the operator's other trips when this one has none yet)
- *   Track record          20   operator level (Bronze to Platinum) or completed trips
- *   Verified              20   approved by NoLSAF review and still active
+ *   NoLSAF review         20   approved by NoLSAF review and still active
  *   Park licences         15   the operator is registered for the parks on this trip's route
- *   Plan clarity          15   how fully the trip is described (timed days, inclusions, price, photo)
+ *   Trip plan             15   how fully the trip is described (timed days, inclusions, price, photo)
+ *   Operator level        20   operator level (Bronze to Platinum) or completed trips
+ *   Traveller reviews     30   ratings from trips that were picked up and finished (this trip
+ *                              first, the operator's other trips when this one has none yet)
  *
- * Until an operator has finished MIN_FINISHED_TRIPS trips there is no number: the trip shows as
- * "New on NoLSAF". A made-up score would weaken every real one.
+ * A verified operator has a score from its first day: the vetting NoLSAF did is real. Until
+ * travellers have rated a trip, the reviews part is reported as null ("still to come") and adds
+ * nothing, so a new operator never scores above what it has earned. An operator NoLSAF has not
+ * verified gets no number at all.
  */
 
-export const MIN_FINISHED_TRIPS = 3;
+export const TRUST_PART_MAX = { review: 20, licences: 15, plan: 15, level: 20, travellers: 30 } as const;
+
+export type NolsafTrustParts = {
+  review: number;
+  licences: number;
+  plan: number;
+  level: number;
+  /** Null until travellers have rated a finished trip. */
+  travellers: number | null;
+};
 
 export type NolsafTrust = {
   score: number | null;
   label: "Exceptional" | "Strong" | "Good" | "Building" | "New";
   finishedTrips: number;
+  parts: NolsafTrustParts | null;
 };
 
 type Confidence = {
@@ -42,7 +55,7 @@ const LEVEL_POINTS: Record<string, number> = { BRONZE: 8, SILVER: 12, GOLD: 16, 
 function trackRecord(level: string | null | undefined, completedTrips: number) {
   const byLevel = LEVEL_POINTS[String(level || "").toUpperCase()] ?? 0;
   const byTrips = Math.min(1, Math.max(0, completedTrips) / 50) * 20;
-  return Math.max(byLevel, byTrips);
+  return Math.round(Math.max(byLevel, byTrips));
 }
 
 /** First word of a place, lower case: "Serengeti National Park" -> "serengeti". */
@@ -108,6 +121,8 @@ export function nolsafTrustByPackage(input: {
   const confidence = input.tripConfidence || {};
   const finishedTrips = Number(confidence.allTime?.completedTimelines || 0);
   const operatorConfidence = Number(confidence.score || 0);
+  const ratedAnywhere = Object.values(confidence.packageTripConfidence || {}).some((c) => Number(c?.totalRatings || 0) > 0);
+  const level = trackRecord(input.level, Number(input.totalCompletedTrips || 0));
   const out: Record<string, NolsafTrust> = {};
 
   for (const raw of arr(profile.packageItems)) {
@@ -115,22 +130,22 @@ export function nolsafTrustByPackage(input: {
     const key = packageKey(pkg);
     if (!key) continue;
 
-    if (!input.verified || finishedTrips < MIN_FINISHED_TRIPS) {
-      out[key] = { score: null, label: "New", finishedTrips };
+    if (!input.verified) {
+      out[key] = { score: null, label: "New", finishedTrips, parts: null };
       continue;
     }
 
     const own = confidence.packageTripConfidence?.[key];
-    const travellerScore = own && Number(own.totalRatings || 0) > 0 ? Number(own.score || 0) : operatorConfidence;
-    const score = Math.round(
-      (Math.min(100, Math.max(0, travellerScore)) / 100) * 30 +
-        trackRecord(input.level, Number(input.totalCompletedTrips || 0)) +
-        (input.verified ? 20 : 0) +
-        parkLicences(profile.registeredParks, pkg.destination || pkg.location) +
-        planClarity(pkg, profile)
-    );
-    const capped = Math.min(100, Math.max(0, score));
-    out[key] = { score: capped, label: labelFor(capped), finishedTrips };
+    const travellerScore = own && Number(own.totalRatings || 0) > 0 ? Number(own.score || 0) : ratedAnywhere ? operatorConfidence : null;
+    const parts: NolsafTrustParts = {
+      review: TRUST_PART_MAX.review,
+      licences: parkLicences(profile.registeredParks, pkg.destination || pkg.location),
+      plan: planClarity(pkg, profile),
+      level,
+      travellers: travellerScore == null ? null : Math.round((Math.min(100, Math.max(0, travellerScore)) / 100) * TRUST_PART_MAX.travellers)
+    };
+    const score = Math.min(100, Math.max(0, parts.review + parts.licences + parts.plan + parts.level + (parts.travellers ?? 0)));
+    out[key] = { score, label: labelFor(score), finishedTrips, parts };
   }
   return out;
 }
