@@ -747,7 +747,7 @@ export function RentalModeSwitch({ value, onChange, lockedReason, blocker, onCle
             <button key={key} type="button" role="radio" aria-checked={value === key} disabled={key === "LONG_STAY" && Boolean(lockedReason) && value !== "LONG_STAY"}
               className={`ap-setup-choice${value === key ? " is-selected" : ""}`} onClick={() => onChange(key)}>
               <span className="ap-setup-icon">{key === "LONG_STAY" ? <CalendarRange aria-hidden /> : <Moon aria-hidden />}</span>
-              <span className="ap-setup-choice-copy"><strong>{label}</strong><span>{key === "LONG_STAY" ? "3, 6 or 12 months" : "Priced per night"}</span></span>
+              <span className="ap-setup-choice-copy ap-setup-copy"><strong>{label}</strong><small>{key === "LONG_STAY" ? "3, 6 or 12 months" : "Priced per night"}</small></span>
               <span className="ap-setup-radio" aria-hidden>{value === key ? <Check /> : null}</span>
             </button>
           ))}

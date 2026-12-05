@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { useMemo, useRef, useState, useEffect, useCallback } from "react";
 import { twMerge } from "tailwind-merge";
 import { Check, Home, Building, Building2, TreePine, Hotel, HelpCircle, Car, Shield, Bus, Bed, BedDouble, BedSingle, CheckCircle2, AlertCircle, MapPin, PartyPopper,
-  Navigation, Crosshair, Users, X, ArrowRight, ImageIcon, Loader2, Hospital, Pill, Plane, Fuel, Route, Building as BuildingIcon, Lock, ExternalLink, Edit2, Clock, Bell } from "lucide-react";
+  Navigation, Crosshair, Users, X, ArrowRight, ImageIcon, Loader2, Hospital, Pill, Plane, Fuel, Route, Building as BuildingIcon, Lock, ExternalLink, Edit2, Clock, Bell, CalendarRange } from "lucide-react";
 import axios from "axios";import apiClient from "@/lib/apiClient";
 import { ownerPropertyPath, resolveOwnerPropertyRef } from "@/lib/ownerPropertyRefs";
 import { REGIONS, REGION_BY_ID } from "@/lib/tzRegions";
@@ -2409,13 +2409,14 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
           }}
           onPrev={goToPreviousStep}
           onNext={goToNextStep}
+          eventHire={adapter.mode === "owner" || adapter.eventHireApiBase ? includeEventStep : undefined}
           eventModeSlot={adapter.mode === "owner" || adapter.eventHireApiBase ? (
             <div className="ap-setup-row ap-setup-booking">
-              <div className="ap-setup-heading"><h2>Event hire <span className="ap-setup-optional">Optional</span></h2><p>Add now or after approval.</p></div>
+              <div className="ap-setup-heading"><h2>Event hire <span className="ap-setup-optional">Optional</span></h2><p>Only if the property has a hall, garden or space for events</p></div>
               <div className="ap-setup-control">
               <div className="ap-setup-booking-options" role="radiogroup" aria-label="Include event hire">
-                <button type="button" role="radio" aria-checked={!includeEventStep} className={`ap-setup-booking-choice${!includeEventStep ? " is-selected" : ""}`} onClick={() => setEventHireIncluded(false)}><span><strong>Not now</strong></span><span className="ap-setup-radio" aria-hidden>{!includeEventStep ? <Check /> : null}</span></button>
-                <button type="button" role="radio" aria-checked={includeEventStep} disabled={isLongStay} className={`ap-setup-booking-choice${includeEventStep ? " is-selected" : ""}`} onClick={() => setEventHireIncluded(true)}><PartyPopper className="ap-setup-booking-icon" aria-hidden /><span><strong>Include event hire</strong></span><span className="ap-setup-radio" aria-hidden>{includeEventStep ? <Check /> : null}</span></button>
+                <button type="button" role="radio" aria-checked={!includeEventStep} className={`ap-setup-booking-choice${!includeEventStep ? " is-selected" : ""}`} onClick={() => setEventHireIncluded(false)}><Clock className="ap-setup-booking-icon" aria-hidden /><span className="ap-setup-copy"><strong>Not now</strong><small>No venue, or add it after approval</small></span><span className="ap-setup-radio" aria-hidden>{!includeEventStep ? <Check /> : null}</span></button>
+                <button type="button" role="radio" aria-checked={includeEventStep} disabled={isLongStay} className={`ap-setup-booking-choice${includeEventStep ? " is-selected" : ""}`} onClick={() => setEventHireIncluded(true)}><PartyPopper className="ap-setup-booking-icon" aria-hidden /><span className="ap-setup-copy"><strong>Include event hire</strong><small>I have a venue for weddings, meetings or parties</small></span><span className="ap-setup-radio" aria-hidden>{includeEventStep ? <Check /> : null}</span></button>
               </div>
               {isLongStay ? <p className="ap-setup-note">Event hire is available for nightly accommodation properties, not monthly homes.</p> : null}
               </div>
@@ -2431,18 +2432,16 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
               lockedReason={!canOfferLongStay && isLongStay ? (longStayEligibility?.refusal || "Long stays are not available for this listing type.") : null}
             />
           ) : longStayAskHref ? (
-            <><NightlyOffering />
-            <a
-              href={longStayAskHref}
-              className="ap-setup-choice ap-setup-request"
-            >
-              <span className="min-w-0">
-                <strong>Monthly rental</strong>
-                <span className="ap-setup-description">Ask NoLSAF to switch on long stay for this owner.</span>
-              </span>
-              <span className="ap-setup-choice-meta">Request access <ArrowRight aria-hidden /></span>
-            </a>
-            </>
+            <div className="ap-setup-rental-row">
+              <div className="ap-setup-booking-options">
+                <NightlyOffering />
+                <a href={longStayAskHref} className="ap-setup-request-chip">
+                  <CalendarRange className="ap-setup-booking-icon" aria-hidden />
+                  <span className="ap-setup-copy"><strong>Monthly rental</strong><small>Opens once NoLSAF switches it on</small></span>
+                  <span className="ap-setup-chip-action">Request <ArrowRight aria-hidden /></span>
+                </a>
+              </div>
+            </div>
           ) : null}
         />
 

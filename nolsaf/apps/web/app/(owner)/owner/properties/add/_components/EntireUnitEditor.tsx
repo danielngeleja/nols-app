@@ -288,8 +288,10 @@ export function EntireUnitEditor({
 
     <section className="ap-card">
       <header className="ap-card-head"><span className="ap-card-head-no">{n(3)}</span><div className="ap-card-head-copy"><h3 className="ap-card-title">{monthly ? "Photos of the whole home" : unitsMode ? `Photos and price for one ${unitName}` : "Photos and price for the whole unit"}</h3><p className="ap-card-sub">{monthly ? "Add at least three photos. The monthly rent is set below." : unitsMode ? "Photos of this unit type, and the nightly rate for one unit." : "Add at least three photos, then set your nightly rate."}</p></div></header>
-      <div className="ap-card-body ap-unit-finish">
-        <RoomPhotoSlots images={roomImages} onUpload={(files) => { if (files) onPickRoomImages(files); }} onRemove={(index) => { setRoomImages((prev) => prev.filter((_, i) => i !== index)); setRoomImageSaved((prev) => prev.filter((_, i) => i !== index)); setRoomImageUploading((prev) => prev.filter((_, i) => i !== index)); }} saved={roomImageSaved} uploading={roomImageUploading} />
+      <div className="ap-split">
+        <div className="ap-split-main">
+          <RoomPhotoSlots images={roomImages} onUpload={(files) => { if (files) onPickRoomImages(files); }} onRemove={(index) => { setRoomImages((prev) => prev.filter((_, i) => i !== index)); setRoomImageSaved((prev) => prev.filter((_, i) => i !== index)); setRoomImageUploading((prev) => prev.filter((_, i) => i !== index)); }} saved={roomImageSaved} uploading={roomImageUploading} />
+        </div>
         {(() => {
           const priceSet = Number(pricePerNight) >= 5000;
           const priceReady = priceSet && pricingComplete;
@@ -300,22 +302,53 @@ export function EntireUnitEditor({
                 ? `Covers ${includedGuests} guest${Number(includedGuests) === 1 ? "" : "s"}, then TZS ${Number(extraGuestFee).toLocaleString("en-US")} per extra guest`
                 : "Extra guest fee not finished")
               : guestCapacity > 0 ? `Same price for up to ${guestCapacity} guests` : "Same price for every booking";
-          return <div className="ap-unit-pricing">
-            {!monthly && <div className={`ap-np-summary${priceReady ? " is-set" : ""}`}>
-              <span className="ap-np-summary-ico" aria-hidden><Banknote className="h-4 w-4" /></span>
-              <div className="min-w-0 flex-1">
-                <span className="ap-np-summary-label">{unitsMode ? "Nightly price per unit" : "Nightly price"}</span>
-                <strong className="ap-np-summary-value">{priceSet ? `TZS ${Number(pricePerNight).toLocaleString("en-US")}` : "Not set"}{priceSet ? <small> per night</small> : null}</strong>
-                <span className={`ap-np-summary-rule${priceSet && !pricingComplete ? " is-warn" : ""}`}>{ruleText}</span>
+          const finishChecks = [
+            ...(unitsMode ? [{ label: "Unit type and count", done: roomType.trim().length > 0 && unitCount >= 1 }] : []),
+            { label: "Bedrooms and beds", done: hasCompleteBedrooms(bedrooms) },
+            { label: "3 photos", done: roomImages.length >= 3 },
+            ...(!monthly ? [
+              { label: "Nightly price", done: priceSet },
+              { label: "Guest pricing", done: pricingComplete },
+            ] : []),
+          ];
+          const doneCount = finishChecks.filter((item) => item.done).length;
+          return <aside className="ap-split-side ap-unit-side">
+            <div className="ap-unit-side-inner">
+            {!monthly && <div className={`ap-us-price${priceReady ? " is-set" : ""}${priceSet && !pricingComplete ? " is-warn" : ""}`}>
+              <div className="ap-us-price-head">
+                <span className="ap-us-price-ico" aria-hidden><Banknote /></span>
+                <span className="ap-us-price-label">{unitsMode ? `Nightly rate, one ${unitName}` : "Nightly rate, whole place"} <span className="text-red-300">*</span></span>
+                {priceSet ? <button type="button" className="ap-us-edit" onClick={() => setPriceOpen(true)}><Pencil aria-hidden />Edit</button> : null}
               </div>
-              <button type="button" className={`ap-btn${priceSet ? "" : " is-primary"}`} onClick={() => setPriceOpen(true)}>
-                {priceSet ? <><Pencil className="h-4 w-4" />Edit price</> : <><Banknote className="h-4 w-4" />Set price</>}
-              </button>
+              {priceSet ? <>
+                <strong className="ap-us-price-value">TZS {Number(pricePerNight).toLocaleString("en-US")}<small>per night</small></strong>
+                <span className="ap-us-price-rule">{ruleText}</span>
+              </> : <>
+                <span className="ap-us-price-rule">{ruleText}</span>
+                <button type="button" className="ap-btn is-primary is-block ap-us-set" onClick={() => setPriceOpen(true)}><Banknote className="h-4 w-4" />Set price</button>
+              </>}
             </div>}
 
-            <div className="ap-np-actions">
-              {editingRoomIndex !== null && <button type="button" className="ap-btn" onClick={onCancelRoomEdit}>Cancel editing</button>}
-              <button type="button" className="ap-btn is-primary" disabled={!canSave || (!unitsMode && definedRooms.length > 0 && editingRoomIndex === null)} onClick={addRoomType}><Check className="h-4 w-4" /> {unitsMode ? (editingRoomIndex !== null ? "Update unit type" : "Save unit type") : (editingRoomIndex !== null ? "Update entire unit" : "Save entire unit")}</button>
+            <div className="ap-us-progress">
+              <div className="ap-us-progress-head">
+                <span>{doneCount === finishChecks.length ? "Ready to save" : "Before you save"}</span>
+                <b>{doneCount} of {finishChecks.length}</b>
+              </div>
+              <div className="ap-us-bar" aria-hidden><i style={{ width: `${Math.round((doneCount / Math.max(1, finishChecks.length)) * 100)}%` }} /></div>
+              <ul className="ap-us-checks">
+                {finishChecks.map((item) => (
+                  <li key={item.label} className={item.done ? "is-done" : ""}>
+                    <span className="ap-checklist-dot">{item.done ? <Check className="h-3 w-3" /> : null}</span>
+                    {item.label}
+                  </li>
+                ))}
+              </ul>
+            </div>
+
+            <div className="ap-unit-side-actions">
+              <button type="button" className="ap-btn is-primary is-block" disabled={!canSave || (!unitsMode && definedRooms.length > 0 && editingRoomIndex === null)} onClick={addRoomType}><Check className="h-4 w-4" /> {unitsMode ? (editingRoomIndex !== null ? "Update unit type" : "Save unit type") : (editingRoomIndex !== null ? "Update entire unit" : "Save entire unit")}</button>
+              {editingRoomIndex !== null && <button type="button" className="ap-btn is-block" onClick={onCancelRoomEdit}>Cancel editing</button>}
+            </div>
             </div>
 
             <NightlyPriceDialog
@@ -334,7 +367,7 @@ export function EntireUnitEditor({
                 setExtraGuestFee(next.extraGuestFee);
               }}
             />
-          </div>;
+          </aside>;
         })()}
       </div>
     </section>
