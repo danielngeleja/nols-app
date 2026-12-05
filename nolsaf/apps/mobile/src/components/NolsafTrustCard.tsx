@@ -10,37 +10,41 @@ import { NolsafLogoMark } from "./NolsafLogoMark";
 
 const AnimatedCircle = Animated.createAnimatedComponent(Circle);
 
-const RING = 88;
+const RING = 84;
 const STROKE = 8;
 const R = (RING - STROKE) / 2;
 const CIRC = 2 * Math.PI * R;
+const DASHES = 14;
 
-const TONE: Record<NolsafTrust["label"], string> = {
-  Exceptional: colors.primary,
-  Strong: colors.primary,
-  Good: "#0f766e",
-  Building: "#b45309",
-  New: colors.brand[300]
-};
+/** The parts the score is built from, in the order a traveller reads them, with their most points. */
+const PARTS: Array<{ key: "review" | "licences" | "plan" | "level" | "travellers"; label: string; max: number }> = [
+  { key: "review", label: "NoLSAF review", max: 20 },
+  { key: "licences", label: "Park licences", max: 15 },
+  { key: "plan", label: "Trip plan", max: 15 },
+  { key: "level", label: "Operator level", max: 20 },
+  { key: "travellers", label: "Traveller reviews", max: 30 }
+];
 
-const LINE: Record<NolsafTrust["label"], string> = {
-  Exceptional: "NoLSAF stands fully behind this trip.",
-  Strong: "NoLSAF trusts this trip and its operator.",
-  Good: "NoLSAF has checked this trip and its operator.",
-  Building: "Checked by NoLSAF, still earning trust from travellers.",
-  New: "Verified by NoLSAF. The score appears after 3 finished trips."
-};
+/** Low reads red, middle amber, strong green: the same rule for the ring and every bar. */
+function toneFor(ratio: number) {
+  if (ratio < 0.4) return colors.danger;
+  if (ratio < 0.6) return colors.warning;
+  return colors.primary;
+}
 
 /**
- * Where NoLSAF stands on a trip, said in one look: a ring, a number, one word.
- * The score comes from the API (lib/nolsafTrust.ts); this card only draws it.
- * Sits right above "Book this trip" so the price and the reason to trust it are read together.
+ * Where NoLSAF stands on a trip: a ring with the NoLSAF Trust Score, one word, and the parts it
+ * is built from. A verified operator has a score from day one; traveller reviews show as the
+ * part still to come until a finished trip is rated. The score comes from the API
+ * (lib/nolsafTrust.ts); this card only draws it.
  */
 export function NolsafTrustCard({ trust, operator }: { trust: NolsafTrust; operator?: { name: string; logo?: ReactNode; onPress: () => void } }) {
   const fill = useRef(new Animated.Value(0)).current;
-  const isNew = trust.score == null;
-  const pct = isNew ? 0 : Math.max(0, Math.min(100, trust.score as number)) / 100;
-  const tone = TONE[trust.label];
+  const checking = trust.score == null;
+  const pct = checking ? 0 : Math.max(0, Math.min(100, trust.score as number)) / 100;
+  const tone = toneFor(pct);
+  const parts = trust.parts ?? null;
+  const reviewed = parts?.travellers != null;
 
   useEffect(() => {
     let cancelled = false;
@@ -55,15 +59,21 @@ export function NolsafTrustCard({ trust, operator }: { trust: NolsafTrust; opera
   }, [pct, fill]);
 
   const dashOffset = fill.interpolate({ inputRange: [0, 1], outputRange: [CIRC, 0] });
-  const word = isNew ? "New on NoLSAF" : trust.label;
+  // No number yet: NoLSAF has not finished its checks, or an older API has not sent one.
+  const word = checking ? "Score coming" : trust.label;
+  const line = checking
+    ? "NoLSAF is building this operator's score."
+    : reviewed
+      ? "Built from NoLSAF checks and traveller reviews."
+      : "Built from what NoLSAF checked on this operator and this trip.";
 
   return (
-    <View style={styles.card} accessible accessibilityLabel={isNew ? `NoLSAF trust: new on NoLSAF. ${LINE.New}` : `NoLSAF trust ${trust.score} out of 100, ${trust.label}`}>
-      <View style={styles.top}>
+    <View style={styles.card}>
+      <View style={styles.top} accessible accessibilityLabel={checking ? `NoLSAF Trust Score: ${line}` : `NoLSAF Trust Score ${trust.score} out of 100, ${trust.label}. ${line}`}>
         <View style={styles.ring}>
           <Svg width={RING} height={RING}>
-            <Circle cx={RING / 2} cy={RING / 2} r={R} stroke={colors.brand[50]} strokeWidth={STROKE} fill="none" strokeDasharray={isNew ? "4 6" : undefined} />
-            {!isNew ? (
+            <Circle cx={RING / 2} cy={RING / 2} r={R} stroke={colors.brand[50]} strokeWidth={STROKE} fill="none" strokeDasharray={checking ? "4 6" : undefined} />
+            {!checking ? (
               <AnimatedCircle
                 cx={RING / 2}
                 cy={RING / 2}
@@ -79,11 +89,11 @@ export function NolsafTrustCard({ trust, operator }: { trust: NolsafTrust; opera
             ) : null}
           </Svg>
           <View style={styles.ringCenter}>
-            {isNew ? (
-              <NolsafLogoMark color={colors.primary} width={30} height={30} />
+            {checking ? (
+              <NolsafLogoMark color={colors.primary} width={28} height={28} />
             ) : (
               <>
-                <AppText variant="headline" weight="extraBold" style={{ color: tone }}>
+                <AppText variant="title" weight="extraBold" style={{ color: tone }}>
                   {trust.score}
                 </AppText>
                 <AppText variant="caption" tone="soft" style={styles.outOf}>
@@ -95,20 +105,57 @@ export function NolsafTrustCard({ trust, operator }: { trust: NolsafTrust; opera
         </View>
 
         <View style={styles.words}>
-          <View style={styles.brandRow}>
-            {!isNew ? <NolsafLogoMark color={colors.primary} width={14} height={14} /> : null}
-            <AppText variant="caption" weight="extraBold" tone="primary">
-              NoLSAF trust
-            </AppText>
-          </View>
-          <AppText variant="title" weight="extraBold" style={{ color: isNew ? colors.ink : tone }}>
+          <AppText variant="caption" weight="bold" tone="primary">
+            NoLSAF Trust Score
+          </AppText>
+          <AppText variant="titleSm" weight="bold" style={{ color: checking ? colors.ink : tone }}>
             {word}
           </AppText>
           <AppText variant="caption" tone="muted">
-            {LINE[trust.label]}
+            {line}
           </AppText>
         </View>
       </View>
+
+      {parts ? (
+        <View style={styles.parts}>
+          {PARTS.map((p) => {
+            const got = parts[p.key];
+            if (got == null) {
+              return (
+                <View key={p.key} style={styles.part} accessible accessibilityLabel={`${p.label}: comes after the first finished trips`}>
+                  <AppText variant="caption" tone="soft" numberOfLines={1} style={styles.partLabel}>
+                    {p.label}
+                  </AppText>
+                  <View style={styles.dashes}>
+                    {Array.from({ length: DASHES }, (_, i) => (
+                      <View key={i} style={styles.dash} />
+                    ))}
+                  </View>
+                  <AppText variant="caption" weight="semiBold" tone="soft" style={styles.partValue}>
+                    Next
+                  </AppText>
+                </View>
+              );
+            }
+            const ratio = Math.max(0, Math.min(1, got / p.max));
+            const barTone = toneFor(ratio);
+            return (
+              <View key={p.key} style={styles.part} accessible accessibilityLabel={`${p.label}: ${got} of ${p.max}`}>
+                <AppText variant="caption" numberOfLines={1} style={styles.partLabel}>
+                  {p.label}
+                </AppText>
+                <View style={styles.bar}>
+                  <View style={[styles.barFill, { width: `${ratio * 100}%`, backgroundColor: barTone }]} />
+                </View>
+                <AppText variant="caption" weight="semiBold" tone="soft" style={styles.partValue}>
+                  {got}/{p.max}
+                </AppText>
+              </View>
+            );
+          })}
+        </View>
+      ) : null}
 
       <View style={styles.promise}>
         <Lock color={colors.primary} size={13} />
@@ -147,9 +194,16 @@ const styles = StyleSheet.create({
   top: { flexDirection: "row", alignItems: "center", gap: spacing[4] },
   ring: { width: RING, height: RING },
   ringCenter: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0, alignItems: "center", justifyContent: "center" },
-  outOf: { marginTop: -4 },
+  outOf: { marginTop: -2 },
   words: { flex: 1, minWidth: 0, gap: 2 },
-  brandRow: { flexDirection: "row", alignItems: "center", gap: 5 },
+  parts: { gap: spacing[2] },
+  part: { flexDirection: "row", alignItems: "center", gap: spacing[2] },
+  partLabel: { width: 108 },
+  bar: { flex: 1, height: 6, borderRadius: radius.full, backgroundColor: colors.brand[50], overflow: "hidden" },
+  barFill: { height: "100%", borderRadius: radius.full },
+  dashes: { flex: 1, height: 6, flexDirection: "row", gap: 3 },
+  dash: { flex: 1, borderRadius: 2, backgroundColor: colors.brand[100] },
+  partValue: { width: 38, textAlign: "right" },
   promise: {
     flexDirection: "row",
     alignItems: "center",

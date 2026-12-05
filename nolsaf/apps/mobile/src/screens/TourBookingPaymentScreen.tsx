@@ -1,5 +1,5 @@
 import { NativeStackScreenProps } from "@react-navigation/native-stack";
-import { CheckCircle2, Clock3, CreditCard, Landmark, MapPin, ReceiptText, ShieldCheck, Smartphone, Users } from "lucide-react-native";
+import { CheckCircle2, Clock3, CreditCard, Landmark, MapPin, ReceiptText, ShieldCheck, Smartphone } from "lucide-react-native";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Image, ImageSourcePropType, Pressable, StyleSheet, View } from "react-native";
 import * as WebBrowser from "expo-web-browser";
@@ -93,7 +93,6 @@ export function TourBookingPaymentScreen({ navigation, route }: Props) {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [booking, setBooking] = useState<TourPaymentBooking | null>(null);
   const [channel, setChannel] = useState<Channel>("MNO");
-  const [showChannelChoices, setShowChannelChoices] = useState(false);
   const [provider, setProvider] = useState<MnoProvider | null>(null);
   const [phone, setPhone] = useState("");
   const [bankCode, setBankCode] = useState<"CRDB" | "NMB" | "">("");
@@ -295,7 +294,7 @@ export function TourBookingPaymentScreen({ navigation, route }: Props) {
   if (loading) {
     return (
       <SafeScreen scroll={false}>
-        <ScreenHeader title="Tour payment" onBack={() => navigation.goBack()} />
+        <ScreenHeader title="Payment" onBack={() => navigation.goBack()} />
         <View style={styles.centerFill}>
           <ActivityIndicator color={colors.primary} />
         </View>
@@ -306,7 +305,7 @@ export function TourBookingPaymentScreen({ navigation, route }: Props) {
   if (loadError || !booking) {
     return (
       <SafeScreen scroll={false}>
-        <ScreenHeader title="Tour payment" onBack={() => navigation.goBack()} />
+        <ScreenHeader title="Payment" onBack={() => navigation.goBack()} />
         <View style={styles.centerFill}>
           <StateView title="Could not load payment" message={loadError || "Tour booking not found."} actionLabel="Try again" onAction={load} />
         </View>
@@ -398,36 +397,26 @@ export function TourBookingPaymentScreen({ navigation, route }: Props) {
   }
 
   return (
-    <View style={styles.flex}>
+    <View style={styles.root}>
       <SafeScreen contentStyle={styles.body}>
-        <ScreenHeader title="Tour payment" subtitle="Pay now to confirm your tour." onBack={() => navigation.goBack()} />
+        <ScreenHeader title="Payment" subtitle="Choose how to pay to confirm your trip." onBack={() => navigation.goBack()} />
 
         {status === "timeout" ? (
           <View style={styles.noticeWarn}>
             <AppText variant="caption" weight="semiBold" tone="warning">
-              Payment confirmation took too long. You can try again below.
+              We did not get a confirmation yet. Your booking is saved. You can send the request again below.
             </AppText>
           </View>
         ) : null}
 
+        {/* Summary */}
         <AppCard>
           <AppStack gap={3}>
-            <View style={styles.heroSummary}>
-              <View style={styles.summaryIcon}>
-                <MapPin color={colors.white} size={20} />
-              </View>
-              <View style={styles.flex}>
-                <AppText variant="titleSm" weight="extraBold" tone="inverse" numberOfLines={2}>
-                  {booking.title || "Tour package"}
-                </AppText>
-                <AppText variant="caption" tone="inverse" numberOfLines={1} style={styles.heroSubtitle}>
-                  {operatorName}
-                </AppText>
-              </View>
-            </View>
+            <SummaryHead booking={booking} operatorName={operatorName} />
+            <View style={styles.divider} />
             <SummaryRows booking={booking} currency={currency} />
             <View style={styles.divider} />
-            <View style={styles.totalRow}>
+            <View style={styles.priceRow}>
               <AppText variant="bodySmall" weight="bold" style={styles.flex}>
                 Total
               </AppText>
@@ -436,149 +425,175 @@ export function TourBookingPaymentScreen({ navigation, route }: Props) {
           </AppStack>
         </AppCard>
 
+        {/* Payment method */}
         <AppCard>
           <AppStack gap={3}>
             <AppText variant="label" weight="bold" tone="muted">
               PAY WITH
             </AppText>
+
             <View style={styles.channelRow}>
-              {[
-                { key: "MNO" as Channel, label: "Mobile", Icon: Smartphone, color: "#dc2626", bg: "#fff1f2", border: "#fecdd3" },
-                { key: "BANK" as Channel, label: "Bank", Icon: Landmark, color: "#15803d", bg: "#f0fdf4", border: "#bbf7d0" },
-                { key: "CARD" as Channel, label: "Card", Icon: CreditCard, color: "#6d28d9", bg: "#f5f3ff", border: "#ddd6fe" }
-              ]
-                .filter((item) => showChannelChoices || item.key === channel)
-                .map(({ key, label, Icon, color, bg, border }) => {
-                const active = channel === key;
+              {(
+                [
+                  { key: "MNO", label: "Mobile money", Icon: Smartphone, color: "#dc2626" },
+                  { key: "BANK", label: "Bank", Icon: Landmark, color: "#15803d" },
+                  { key: "CARD", label: "Card", Icon: CreditCard, color: "#6d28d9" }
+                ] as Array<{ key: Channel; label: string; Icon: typeof Smartphone; color: string }>
+              ).map(({ key, label, Icon, color }) => {
+                const on = channel === key;
                 return (
                   <Pressable
                     key={key}
                     accessibilityRole="button"
+                    accessibilityState={{ selected: on }}
                     onPress={() => {
                       setChannel(key);
-                      setShowChannelChoices(false);
                       setError(null);
                     }}
-                    style={[styles.channelTab, active && { backgroundColor: bg, borderColor: color }, !active && { borderColor: border }]}
+                    style={[styles.channelTab, on && styles.channelTabOn]}
                   >
                     <Icon color={color} size={18} />
-                    <AppText variant="caption" weight="bold" style={{ color: active ? color : colors.mutedText }} numberOfLines={1}>
+                    <AppText variant="caption" weight="bold" tone={on ? "primary" : "default"} numberOfLines={1}>
                       {label}
                     </AppText>
                   </Pressable>
                 );
               })}
-              {!showChannelChoices ? (
-                <Pressable accessibilityRole="button" onPress={() => setShowChannelChoices(true)} style={styles.changeChannelBtn}>
-                  <AppText variant="caption" weight="bold" tone="primary">
-                    Change
-                  </AppText>
-                </Pressable>
-              ) : null}
             </View>
 
-            {channel === "MNO" ? (
-              <>
-                <View style={styles.providerGrid}>
-                  {PROVIDERS.map((item) => {
-                    const active = provider === item.id;
-                    return (
-                      <Pressable key={item.id} accessibilityRole="button" onPress={() => setProvider(item.id)} style={[styles.providerTile, active && styles.providerTileOn]}>
-                        <Image source={item.logo} style={styles.providerLogo} resizeMode="contain" />
-                        <AppText variant="caption" weight="semiBold" tone={active ? "primary" : "muted"} numberOfLines={1}>
-                          {item.name}
-                        </AppText>
-                      </Pressable>
-                    );
-                  })}
-                </View>
-                <AppInput
-                  label="Mobile money number"
-                  prefix="+255"
-                  value={phone}
-                  onChangeText={(value) => setPhone(capTanzaniaMnoNationalInput(value))}
-                  placeholder="765 012 370"
-                  keyboardType="phone-pad"
-                  maxLength={13}
-                />
-                <MnoPhoneStatus state={mnoPhoneState} selectedProvider={provider} />
-              </>
-            ) : channel === "BANK" ? (
-              <>
-                <View style={styles.bankList}>
-                  {BANKS.map((item) => {
-                    const active = bankCode === item.code;
-                    return (
-                      <Pressable key={item.code} accessibilityRole="button" onPress={() => setBankCode(item.code)} style={[styles.bankTile, active && styles.bankTileOn]}>
-                        <Image source={item.logo} style={styles.bankLogo} resizeMode="contain" />
-                        <View style={styles.flex}>
-                          <AppText variant="bodySmall" weight="bold">
-                            {item.name}
-                          </AppText>
-                          <AppText variant="caption" tone="soft">
-                            OTP checkout
-                          </AppText>
-                        </View>
-                      </Pressable>
-                    );
-                  })}
-                </View>
-                {bankInstruction ? (
-                  <View style={styles.otpGuide}>
-                    <AppText variant="caption" weight="bold" tone="primary">
-                      {bankInstruction.title}
+            <View style={styles.methodPanel}>
+              <AppStack gap={3}>
+                {channel === "MNO" ? (
+                  <>
+                    <View style={styles.providerGrid}>
+                      {PROVIDERS.map((item) => {
+                        const active = provider === item.id;
+                        return (
+                          <Pressable
+                            key={item.id}
+                            accessibilityRole="button"
+                            accessibilityLabel={item.name}
+                            accessibilityState={{ selected: active }}
+                            onPress={() => setProvider(item.id)}
+                            style={[styles.providerTile, active && styles.providerTileOn]}
+                          >
+                            <Image source={item.logo} style={styles.providerLogo} resizeMode="contain" />
+                            <AppText variant="caption" weight="semiBold" tone={active ? "primary" : "muted"} numberOfLines={1}>
+                              {item.name}
+                            </AppText>
+                            {active ? (
+                              <View style={styles.providerCheck}>
+                                <CheckCircle2 color={colors.primary} size={16} />
+                              </View>
+                            ) : null}
+                          </Pressable>
+                        );
+                      })}
+                    </View>
+                    <AppInput
+                      label="Mobile money number"
+                      prefix="+255"
+                      value={phone}
+                      onChangeText={(value) => setPhone(capTanzaniaMnoNationalInput(value))}
+                      placeholder="765 012 370"
+                      keyboardType="phone-pad"
+                      maxLength={13}
+                    />
+                    <MnoPhoneStatus state={mnoPhoneState} selectedProvider={provider} />
+                  </>
+                ) : channel === "BANK" ? (
+                  <>
+                    <AppText variant="caption" weight="semiBold" tone="muted">
+                      Select your bank
                     </AppText>
-                    {bankInstruction.steps.map((step, index) => (
-                      <AppText key={step} variant="caption" tone="muted">
-                        {index + 1}. {step}
+                    <View style={styles.bankList}>
+                      {BANKS.map((item) => {
+                        const active = bankCode === item.code;
+                        return (
+                          <Pressable
+                            key={item.code}
+                            accessibilityRole="button"
+                            accessibilityLabel={item.name}
+                            accessibilityState={{ selected: active }}
+                            onPress={() => setBankCode(item.code)}
+                            style={[styles.bankTile, active && styles.bankTileOn]}
+                          >
+                            <Image source={item.logo} style={styles.bankLogo} resizeMode="contain" />
+                            <View style={styles.flex}>
+                              <AppText variant="bodySmall" weight="bold" numberOfLines={1}>
+                                {item.name}
+                              </AppText>
+                              <AppText variant="caption" tone="soft" numberOfLines={1}>
+                                Pay with an OTP from your bank menu
+                              </AppText>
+                            </View>
+                            <View style={[styles.bankRadio, active && styles.bankRadioOn]}>
+                              {active ? <CheckCircle2 color={colors.white} size={14} /> : null}
+                            </View>
+                          </Pressable>
+                        );
+                      })}
+                    </View>
+                    {bankInstruction ? (
+                      <View style={styles.otpGuide}>
+                        <AppText variant="caption" weight="bold" tone="primary">
+                          {bankInstruction.title}
+                        </AppText>
+                        {bankInstruction.steps.map((step, index) => (
+                          <AppText key={step} variant="caption" tone="muted">
+                            {index + 1}. {step}
+                          </AppText>
+                        ))}
+                      </View>
+                    ) : null}
+                    <AppInput
+                      label="Bank account number"
+                      required
+                      value={bankAccount}
+                      onChangeText={setBankAccount}
+                      placeholder="Account number selected for OTP"
+                      keyboardType="number-pad"
+                      maxLength={30}
+                    />
+                    <AppInput
+                      label="Bank registered mobile number"
+                      required
+                      value={bankMobile}
+                      onChangeText={(value) => setBankMobile(capTzPhoneInput(value))}
+                      placeholder="07XXXXXXXX or +255 7XXXXXXXX"
+                      keyboardType="phone-pad"
+                      maxLength={13}
+                    />
+                    <AppInput
+                      label="Bank OTP"
+                      required
+                      value={bankOtp}
+                      onChangeText={setBankOtp}
+                      placeholder="Enter OTP from bank menu"
+                      keyboardType="number-pad"
+                      maxLength={50}
+                    />
+                    <AppText variant="caption" tone="soft">
+                      Use the OTP generated from your bank SIM menu. The OTP is submitted securely to confirm this checkout.
+                    </AppText>
+                  </>
+                ) : (
+                  <>
+                    <View style={styles.cardHead}>
+                      <Image source={visaLogo} style={styles.cardBrand} resizeMode="contain" />
+                      <Image source={mastercardLogo} style={styles.cardBrand} resizeMode="contain" />
+                    </View>
+                    <View style={styles.cardNote}>
+                      <ShieldCheck color={colors.primary} size={16} />
+                      <AppText variant="caption" tone="muted" style={styles.flex}>
+                        You will be taken to a secure hosted checkout page to enter your card details, then brought back here.
+                        We never see your card number.
                       </AppText>
-                    ))}
-                  </View>
-                ) : null}
-                <AppInput
-                  label="Bank account number"
-                  required
-                  value={bankAccount}
-                  onChangeText={setBankAccount}
-                  placeholder="Account number selected for OTP"
-                  keyboardType="number-pad"
-                  maxLength={30}
-                />
-                <AppInput
-                  label="Bank registered mobile number"
-                  required
-                  value={bankMobile}
-                  onChangeText={(value) => setBankMobile(capTzPhoneInput(value))}
-                  placeholder="07XXXXXXXX or +255 7XXXXXXXX"
-                  keyboardType="phone-pad"
-                  maxLength={13}
-                />
-                <AppInput
-                  label="Bank OTP"
-                  required
-                  value={bankOtp}
-                  onChangeText={setBankOtp}
-                  placeholder="Enter OTP from bank menu"
-                  keyboardType="number-pad"
-                  maxLength={50}
-                />
-              </>
-            ) : (
-              <View style={styles.cardPanel}>
-                <View style={styles.cardLogos}>
-                  <Image source={visaLogo} style={styles.cardLogo} resizeMode="contain" />
-                  <Image source={mastercardLogo} style={styles.cardLogo} resizeMode="contain" />
-                </View>
-                <View style={styles.flex}>
-                  <AppText variant="bodySmall" weight="bold">
-                    Card checkout
-                  </AppText>
-                  <AppText variant="caption" tone="muted">
-                    Opens secure hosted checkout.
-                  </AppText>
-                </View>
-              </View>
-            )}
+                    </View>
+                  </>
+                )}
+              </AppStack>
+            </View>
           </AppStack>
         </AppCard>
 
@@ -593,14 +608,20 @@ export function TourBookingPaymentScreen({ navigation, route }: Props) {
         <View style={styles.secureRow}>
           <ShieldCheck color={colors.primary} size={15} />
           <AppText variant="caption" tone="soft" style={styles.flex}>
-            Payments are processed securely.
+            Payments are processed securely. NoLSAF holds your payment until the trip starts.
           </AppText>
         </View>
       </SafeScreen>
 
       <BottomActionBar>
         <AppButton
-          title={`Pay ${total.toLocaleString()} ${currency}`}
+          title={
+            status === "timeout" || status === "failed"
+              ? "Try again"
+              : channel === "CARD"
+                ? `Continue to card ${total.toLocaleString()} ${currency}`
+                : `Pay ${total.toLocaleString()} ${currency}`
+          }
           onPress={channel === "BANK" ? payBank : channel === "CARD" ? payCard : payMobileMoney}
           disabled={channel === "BANK" ? !bankReady : channel === "CARD" ? false : !provider || !mnoPhoneState.canSubmit}
           icon={channel === "BANK" ? <Landmark color={colors.white} size={18} /> : channel === "CARD" ? <CreditCard color={colors.white} size={18} /> : <Smartphone color={colors.white} size={18} />}
@@ -610,42 +631,44 @@ export function TourBookingPaymentScreen({ navigation, route }: Props) {
   );
 }
 
-function SummaryRows({ booking, currency }: { booking: TourPaymentBooking; currency: string }) {
+/** The trip in one line, like the stay payment summary head. */
+function SummaryHead({ booking, operatorName }: { booking: TourPaymentBooking; operatorName: string }) {
+  const pax = Number(booking.travelerCount || 1);
   return (
-    <AppStack gap={3}>
-      <View style={styles.summaryGrid}>
-        {booking.destination ? <SummaryTile label="Destination" value={booking.destination} /> : null}
-        <SummaryTile label="Travel date" value={prettyDate(booking.startDate)} />
-        <SummaryTile label="Travelers" value={String(booking.travelerCount || 1)} Icon={Users} />
-        {booking.unitPrice ? <SummaryTile label="Package price" value={`${Number(booking.unitPrice).toLocaleString()} ${currency}`} /> : null}
+    <View style={styles.summaryHead}>
+      <View style={styles.summaryIcon}>
+        <MapPin color={colors.primary} size={20} />
       </View>
-      <View style={styles.breakdownBox}>
-        <PriceLine label="VAT or Tax" value={`0 ${currency}`} />
-        <PriceLine label="Extra charges" value={`0 ${currency}`} />
-      </View>
-    </AppStack>
-  );
-}
-
-function SummaryTile({ label, value, Icon }: { label: string; value: string; Icon?: typeof Users }) {
-  return (
-    <View style={styles.summaryTile}>
-      <View style={styles.tileLabel}>
-        {Icon ? <Icon color={colors.softText} size={13} /> : null}
-        <AppText variant="caption" weight="bold" tone="muted" numberOfLines={1} style={styles.flex}>
-          {label}
+      <View style={styles.flex}>
+        <AppText variant="bodySmall" weight="bold" numberOfLines={2}>
+          {booking.title || "Tour package"}
+        </AppText>
+        <AppText variant="caption" tone="soft" numberOfLines={1}>
+          {operatorName}
+        </AppText>
+        <AppText variant="caption" tone="soft" numberOfLines={1}>
+          {prettyDate(booking.startDate)} · {pax} {pax === 1 ? "traveller" : "travellers"}
         </AppText>
       </View>
-      <AppText variant="bodySmall" weight="bold" numberOfLines={2}>
-        {value}
-      </AppText>
     </View>
   );
 }
 
-function PriceLine({ label, value }: { label: string; value: string }) {
+function SummaryRows({ booking, currency }: { booking: TourPaymentBooking; currency: string }) {
+  const pax = Number(booking.travelerCount || 1);
+  const unit = Number(booking.unitPrice || 0);
   return (
-    <View style={styles.priceLine}>
+    <AppStack gap={3}>
+      {unit ? <Row label={`${unit.toLocaleString()} ${currency} × ${pax} ${pax === 1 ? "traveller" : "travellers"}`} value={`${(unit * pax).toLocaleString()} ${currency}`} /> : null}
+      {/* Tax is always shown for transparency, even when it is 0. */}
+      <Row label="Tax" value={`0 ${currency}`} />
+    </AppStack>
+  );
+}
+
+function Row({ label, value }: { label: string; value: string }) {
+  return (
+    <View style={styles.priceRow}>
       <AppText variant="bodySmall" tone="muted" style={styles.flex}>
         {label}
       </AppText>
@@ -664,82 +687,29 @@ const styles = StyleSheet.create({
   centerText: { textAlign: "center" },
   successMark: {
     alignSelf: "center",
-    width: 76,
-    height: 76,
+    width: 72,
+    height: 72,
     borderRadius: radius.full,
     alignItems: "center",
     justifyContent: "center",
     backgroundColor: "#e9f7ef",
     marginTop: spacing[4]
   },
-  heroSummary: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing[3],
-    minWidth: 0,
-    borderRadius: radius.lg,
-    backgroundColor: colors.primaryDeep,
-    padding: spacing[4]
-  },
-  heroSubtitle: { opacity: 0.78 },
+  summaryHead: { flexDirection: "row", alignItems: "center", gap: spacing[3], minWidth: 0 },
   summaryIcon: {
-    width: 46,
-    height: 46,
-    borderRadius: radius.full,
+    width: 56,
+    height: 56,
+    borderRadius: radius.md,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: "rgba(255,255,255,0.18)",
-    borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.28)"
-  },
-  summaryGrid: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: spacing[2]
-  },
-  summaryTile: {
-    flexGrow: 1,
-    flexBasis: "47%",
-    minWidth: 0,
-    gap: spacing[1],
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.white,
-    padding: spacing[3]
-  },
-  tileLabel: { flexDirection: "row", alignItems: "center", gap: spacing[1], minWidth: 0 },
-  breakdownBox: {
-    gap: spacing[1],
-    borderRadius: radius.md,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-    padding: spacing[3]
-  },
-  priceLine: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: spacing[3],
-    minWidth: 0
-  },
-  totalRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: spacing[3],
-    minWidth: 0,
-    borderRadius: radius.md,
-    backgroundColor: colors.brand[50],
-    borderWidth: 1,
-    borderColor: colors.brand[100],
-    padding: spacing[3]
+    backgroundColor: colors.brand[50]
   },
   divider: { height: 1, backgroundColor: colors.border },
-  channelRow: { flexDirection: "row", gap: spacing[2], alignItems: "stretch" },
+  priceRow: { flexDirection: "row", alignItems: "center", gap: spacing[3], minWidth: 0 },
+  channelRow: { flexDirection: "row", gap: spacing[2] },
   channelTab: {
     flex: 1,
+    minWidth: 0,
     alignItems: "center",
     justifyContent: "center",
     gap: spacing[1],
@@ -747,22 +717,21 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.border,
     backgroundColor: colors.white,
-    paddingVertical: spacing[3]
+    paddingVertical: spacing[3],
+    paddingHorizontal: spacing[1]
   },
-  channelTabOn: { borderColor: colors.primary, backgroundColor: colors.brand[50] },
-  changeChannelBtn: {
-    minWidth: 82,
-    alignItems: "center",
-    justifyContent: "center",
+  channelTabOn: { backgroundColor: colors.brand[50], borderColor: colors.primary },
+  methodPanel: {
     borderRadius: radius.md,
     borderWidth: 1,
     borderColor: colors.brand[100],
-    backgroundColor: colors.white,
-    paddingHorizontal: spacing[3]
+    backgroundColor: "#f3faf9",
+    padding: spacing[3]
   },
   providerGrid: { flexDirection: "row", flexWrap: "wrap", gap: spacing[2] },
   providerTile: {
     width: "48%",
+    minWidth: 0,
     alignItems: "center",
     gap: spacing[2],
     borderRadius: radius.md,
@@ -774,19 +743,32 @@ const styles = StyleSheet.create({
   },
   providerTileOn: { borderColor: colors.primary, backgroundColor: colors.brand[50] },
   providerLogo: { width: 64, height: 28 },
+  providerCheck: { position: "absolute", top: 6, right: 6 },
   bankList: { gap: spacing[2] },
   bankTile: {
     flexDirection: "row",
     alignItems: "center",
     gap: spacing[3],
+    minWidth: 0,
     borderRadius: radius.md,
     borderWidth: 1,
     borderColor: colors.border,
     backgroundColor: colors.white,
-    padding: spacing[3]
+    paddingHorizontal: spacing[3],
+    paddingVertical: spacing[3]
   },
   bankTileOn: { borderColor: colors.primary, backgroundColor: colors.brand[50] },
-  bankLogo: { width: 52, height: 34 },
+  bankLogo: { width: 52, height: 38 },
+  bankRadio: {
+    width: 22,
+    height: 22,
+    borderRadius: radius.full,
+    borderWidth: 2,
+    borderColor: colors.border,
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  bankRadioOn: { backgroundColor: colors.primary, borderColor: colors.primary },
   otpGuide: {
     gap: spacing[1],
     borderRadius: radius.md,
@@ -795,23 +777,33 @@ const styles = StyleSheet.create({
     backgroundColor: colors.white,
     padding: spacing[3]
   },
-  cardPanel: {
+  cardHead: { flexDirection: "row", alignItems: "center", gap: spacing[3] },
+  cardBrand: { width: 56, height: 34 },
+  cardNote: {
     flexDirection: "row",
-    alignItems: "center",
-    gap: spacing[3],
+    alignItems: "flex-start",
+    gap: spacing[2],
+    minWidth: 0,
     borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.white,
-    padding: spacing[3],
-    minWidth: 0
+    backgroundColor: colors.brand[50],
+    padding: spacing[3]
   },
-  cardLogos: { flexDirection: "row", gap: spacing[2] },
-  cardLogo: { width: 46, height: 30 },
   pendingHead: { flexDirection: "row", alignItems: "flex-start", gap: spacing[3], minWidth: 0 },
   countdownBox: { alignItems: "center", gap: spacing[1], borderRadius: radius.md, backgroundColor: colors.brand[50], paddingVertical: spacing[4] },
   refBox: { gap: spacing[1], borderRadius: radius.md, backgroundColor: colors.surface, padding: spacing[3] },
-  noticeWarn: { borderRadius: radius.md, borderWidth: 1, borderColor: "#fde68a", backgroundColor: "#fff8e6", padding: spacing[3] },
-  errorBox: { borderRadius: radius.md, borderWidth: 1, borderColor: "#fecaca", backgroundColor: "#fef2f2", padding: spacing[3] },
-  secureRow: { flexDirection: "row", alignItems: "center", gap: spacing[2], minWidth: 0, paddingHorizontal: spacing[1] }
+  noticeWarn: {
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.warning,
+    backgroundColor: "#fff7ed",
+    padding: spacing[3]
+  },
+  errorBox: {
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.danger,
+    backgroundColor: "#fdecec",
+    padding: spacing[3]
+  },
+  secureRow: { flexDirection: "row", alignItems: "center", gap: spacing[2], minWidth: 0 }
 });

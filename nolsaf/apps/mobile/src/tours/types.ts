@@ -87,11 +87,22 @@ export type PublicTourAgent = {
   nolsafTrust?: Record<string, NolsafTrust>;
 };
 
-/** NoLSAF trust for one trip: a score out of 100 and one word, or "New" with no score yet. */
+/** What the trust score is built from; travellers is null until a finished trip is rated. */
+export type NolsafTrustParts = {
+  review: number;
+  licences: number;
+  plan: number;
+  level: number;
+  travellers: number | null;
+};
+
+/** NoLSAF trust for one trip: a score out of 100 and one word, or "New" while NoLSAF is still checking. */
 export type NolsafTrust = {
   score: number | null;
   label: "Exceptional" | "Strong" | "Good" | "Building" | "New";
   finishedTrips: number;
+  /** Sent by newer APIs; the card hides the breakdown without it. */
+  parts?: NolsafTrustParts | null;
 };
 
 export type PublicTourAgentsResponse = {
@@ -238,6 +249,11 @@ export type FeaturedTourOperator = {
   where: string;
   /** The cheapest package's length, e.g. "3 days". */
   leadDuration: string | null;
+  /** The two cheapest trips, for the list card. */
+  trips: Array<{ key: string; title: string; days: number | null; nights: number | null; destination: string; category: string; price: number | null }>;
+  /** The operator's best NoLSAF Trust Score across its trips, or null when none has one yet. */
+  trustScore: number | null;
+  logoUrl: string | null;
   /** Lowercased haystack for substring search, mirrors the web search bag. */
   searchBag: string;
 };

@@ -3,8 +3,8 @@
  *
  * The top of this page is where a traveller decides, so it answers in the order they ask:
  *
- *   1. Hero       the place, the trip name, who runs it
- *   2. Decide     three numbers: how long, how many of us, what a day costs
+ *   1. Top        the photo in its own card (type and difficulty inside), the name, who runs it
+ *   2. Decide     three facts with icons: how long, how many of us, what a day costs
  *   3. Journey    the route with nights at each stop, then how you sleep, eat and travel
  *   4. Included   the headline inclusions as icons; tap to jump to the full list
  *   5. Story      about the trip, justified, folds behind a chevron
@@ -23,7 +23,7 @@ import {
   ChevronDown,
   ChevronRight,
   ChevronUp,
-  Clock3,
+  CalendarClock,
   Compass,
   Gauge,
   Globe,
@@ -31,6 +31,7 @@ import {
   Landmark,
   MapPin,
   Mountain,
+  Users,
   UtensilsCrossed,
   Wallet,
   Waves
@@ -50,7 +51,7 @@ import {
   useWindowDimensions,
   View
 } from "react-native";
-import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
+import { SafeAreaView } from "react-native-safe-area-context";
 
 import { useAuth } from "../auth";
 import { AppText, BottomActionBar, NolsafTrustCard, PhotoScrim, RemoteImage, SafeScreen, ScreenHeader, StateView, TourItinerary } from "../components";
@@ -118,8 +119,8 @@ export function TourPackageDetailScreen({ route, navigation }: Props) {
   const { agentId, operatorKey, packageId, operatorName } = route.params;
   const { token } = useAuth();
   const { height } = useWindowDimensions();
-  const insets = useSafeAreaInsets();
-  const heroHeight = Math.round(Math.min(Math.max(height * 0.5, 340), 460));
+  // The photo sits in its own rounded card: present, never taking over the screen.
+  const photoHeight = Math.round(Math.min(Math.max(height * 0.26, 190), 240));
 
   const [operator, setOperator] = useState<DiscoveryOperator | null>(null);
   const [pkg, setPkg] = useState<DiscoveryPackage | null>(null);
@@ -127,7 +128,7 @@ export function TourPackageDetailScreen({ route, navigation }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [aboutOpen, setAboutOpen] = useState(false);
   const [reduceMotion, setReduceMotion] = useState(false);
-  const [overHero, setOverHero] = useState(true);
+  const [sheetY, setSheetY] = useState(0);
   const [coverY, setCoverY] = useState(0);
   const [coverOpen, setCoverOpen] = useState(false);
 
@@ -179,17 +180,7 @@ export function TourPackageDetailScreen({ route, navigation }: Props) {
     return () => loop.stop();
   }, [reduceMotion, pkg?.image, drift]);
 
-  const onPageScroll = useMemo(
-    () =>
-      Animated.event([{ nativeEvent: { contentOffset: { y: scrollY } } }], {
-        useNativeDriver: true,
-        listener: (e: NativeSyntheticEvent<NativeScrollEvent>) => {
-          const over = e.nativeEvent.contentOffset.y < heroHeight - insets.top - 64;
-          setOverHero((prev) => (prev === over ? prev : over));
-        }
-      }),
-    [scrollY, heroHeight, insets.top]
-  );
+  const onPageScroll = useMemo(() => Animated.event([{ nativeEvent: { contentOffset: { y: scrollY } } }], { useNativeDriver: true }), [scrollY]);
 
   if (loading) {
     return (
@@ -272,7 +263,7 @@ export function TourPackageDetailScreen({ route, navigation }: Props) {
     setAboutOpen((v) => !v);
   };
   const aboutRotate = aboutTurn.interpolate({ inputRange: [0, 1], outputRange: ["0deg", "180deg"] });
-  const jumpToCover = () => pageRef.current?.scrollTo({ y: Math.max(0, coverY + heroHeight - insets.top - spacing[10]), animated: true });
+  const jumpToCover = () => pageRef.current?.scrollTo({ y: Math.max(0, sheetY + coverY - spacing[3]), animated: true });
 
   // How the days are lived: sleep, eat, travel. Only what the operator filled in.
   const living: Array<{ Icon: typeof Globe; label: string; value: string }> = [];
@@ -281,25 +272,35 @@ export function TourPackageDetailScreen({ route, navigation }: Props) {
   if (pkg.mode) living.push({ Icon: Car, label: "Travel", value: pkg.mode });
 
   // The three numbers that decide.
-  const decide: Array<{ big: string; small: string }> = [];
-  if (days) decide.push({ big: `${days} ${days === 1 ? "day" : "days"}`, small: nights ? `${nights} ${nights === 1 ? "night" : "nights"}` : "day trip" });
-  else if (duration) decide.push({ big: duration, small: "length" });
-  if (group) decide.push(group);
-  if (perDay) decide.push({ big: perDay, small: "a day each" });
-  else if (price) decide.push({ big: price, small: "per person" });
+  const decide: Array<{ Icon: typeof Globe; label: string; big: string; small: string; money?: boolean }> = [];
+  if (days) decide.push({ Icon: CalendarClock, label: "Length", big: `${days} ${days === 1 ? "day" : "days"}`, small: nights ? `${nights} ${nights === 1 ? "night" : "nights"}` : "day trip" });
+  else if (duration) decide.push({ Icon: CalendarClock, label: "Length", big: duration, small: "in total" });
+  if (group) decide.push({ Icon: Users, label: "Group", big: group.big, small: group.small === "guests" ? "travellers" : group.small });
+  if (perDay) decide.push({ Icon: Wallet, label: "Per day", big: perDay, small: "each traveller", money: true });
+  else if (price) decide.push({ Icon: Wallet, label: "Price", big: price, small: "per person", money: true });
 
-  // Hero motion: drift on the photo, parallax and stretch on the frame.
+  // A slow drift inside the photo card; the title shows in the top bar once it scrolls away.
   const driftScale = drift.interpolate({ inputRange: [0, 1], outputRange: [1.04, 1.12] });
   const driftX = drift.interpolate({ inputRange: [0, 1], outputRange: [6, -10] });
-  const heroTranslate = scrollY.interpolate({ inputRange: [-heroHeight, 0, heroHeight], outputRange: [-heroHeight / 2, 0, heroHeight * 0.45], extrapolateRight: "clamp" });
-  const heroStretch = scrollY.interpolate({ inputRange: [-heroHeight, 0], outputRange: [2, 1], extrapolateRight: "clamp" });
-  const heroTextFade = scrollY.interpolate({ inputRange: [0, heroHeight * 0.4], outputRange: [1, 0], extrapolate: "clamp" });
-  const barFade = scrollY.interpolate({ inputRange: [heroHeight - insets.top - 120, heroHeight - insets.top - 64], outputRange: [0, 1], extrapolate: "clamp" });
+  const barFade = scrollY.interpolate({ inputRange: [photoHeight + 40, photoHeight + 90], outputRange: [0, 1], extrapolate: "clamp" });
   const tone = pkg.difficulty ? difficultyTone(pkg.difficulty) : null;
 
   return (
-    <SafeAreaView style={styles.root} edges={["left", "right"]}>
-      <StatusBar style={overHero ? "light" : "dark"} animated />
+    <SafeAreaView style={styles.root} edges={["top", "left", "right"]}>
+      <StatusBar style="dark" animated />
+
+      {/* Top bar: back, and the trip name once the title has scrolled away */}
+      <View style={styles.topBar}>
+        <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.topBarSolid, { opacity: barFade }]} />
+        <Pressable accessibilityRole="button" accessibilityLabel="Back" onPress={() => navigation.goBack()} style={styles.roundBtn} hitSlop={6}>
+          <ArrowLeft color={colors.ink} size={20} />
+        </Pressable>
+        <Animated.View style={[styles.topTitle, { opacity: barFade }]} pointerEvents="none">
+          <AppText variant="bodySmall" weight="bold" numberOfLines={1}>
+            {title}
+          </AppText>
+        </Animated.View>
+      </View>
 
       <Animated.ScrollView
         ref={pageRef as never}
@@ -309,75 +310,88 @@ export function TourPackageDetailScreen({ route, navigation }: Props) {
         scrollEventThrottle={16}
         onScroll={onPageScroll}
       >
-        {/* 1. Hero: the place, the name, who runs it */}
-        <Animated.View style={[styles.hero, { height: heroHeight, transform: [{ translateY: heroTranslate }, { scale: heroStretch }] }]}>
-          <RemoteImage
-            uri={pkg.image}
-            style={StyleSheet.absoluteFill}
-            placeholderColor={colors.primaryDeep}
-            imageStyle={{ transform: [{ scale: driftScale }, { translateX: driftX }] }}
-            fallback={<Cat color="rgba(255,255,255,0.14)" size={120} />}
-          />
-          <PhotoScrim from={0.3} strength={0.94} />
-        </Animated.View>
-
-        <Animated.View pointerEvents="box-none" style={[styles.heroText, { top: heroHeight - 196, opacity: heroTextFade }]}>
-          <View style={styles.heroTags}>
-            {pkg.category ? (
-              <View style={styles.heroTag}>
-                <Cat color={colors.white} size={12} />
-                <AppText variant="caption" weight="bold" tone="inverse" numberOfLines={1}>
-                  {pkg.category}
-                </AppText>
-              </View>
-            ) : null}
-            {duration ? (
-              <View style={styles.heroTag}>
-                <Clock3 color={colors.white} size={12} />
-                <AppText variant="caption" weight="bold" tone="inverse" numberOfLines={1}>
-                  {duration}
-                </AppText>
+        {/* 1. The photo in its own card, with what kind of trip and how hard */}
+        <View style={styles.head}>
+          <View style={[styles.photoCard, { height: photoHeight }]}>
+            <RemoteImage
+              uri={pkg.image}
+              style={StyleSheet.absoluteFill}
+              placeholderColor={colors.primaryDeep}
+              imageStyle={{ transform: [{ scale: driftScale }, { translateX: driftX }] }}
+              fallback={<Cat color="rgba(255,255,255,0.16)" size={72} />}
+            />
+            <PhotoScrim from={0.55} strength={0.55} />
+            {pkg.category || (pkg.difficulty && tone) ? (
+              <View style={styles.photoTags}>
+                {pkg.category ? (
+                  <View style={styles.photoTag}>
+                    <Cat color={colors.primary} size={12} />
+                    <AppText variant="caption" weight="bold" tone="primary" numberOfLines={1}>
+                      {pkg.category}
+                    </AppText>
+                  </View>
+                ) : null}
+                {pkg.difficulty && tone ? (
+                  <View style={styles.photoTag}>
+                    <Gauge color={tone.color} size={12} />
+                    <AppText variant="caption" weight="bold" style={{ color: tone.color }} numberOfLines={1}>
+                      {pkg.difficulty}
+                    </AppText>
+                  </View>
+                ) : null}
               </View>
             ) : null}
           </View>
-          <AppText variant="headline" weight="extraBold" tone="inverse" numberOfLines={3} style={styles.heroTitle}>
+
+          {/* The trip name and who runs it */}
+          <AppText variant="titleSm" weight="bold" numberOfLines={3} style={styles.title}>
             {title}
           </AppText>
-          <Pressable accessibilityRole="button" accessibilityLabel={`Run by ${opName}, see the operator`} onPress={openOperator} style={styles.byRow} hitSlop={6}>
+          <Pressable accessibilityRole="button" accessibilityLabel={`Run by ${opName}, see the operator`} onPress={openOperator} style={({ pressed }) => [styles.byRow, pressed && styles.pressed]} hitSlop={6}>
             <View style={styles.byLogo}>
               <RemoteImage
                 uri={operator.logoUrl}
                 style={StyleSheet.absoluteFill}
                 resizeMode="contain"
-                placeholderColor={colors.white}
+                placeholderColor={colors.brand[50]}
                 fallback={<Building2 color={colors.primary} size={12} />}
               />
             </View>
-            <AppText variant="bodySmall" weight="bold" numberOfLines={1} style={[styles.byText, styles.shrink]}>
+            <AppText variant="bodySmall" weight="semiBold" tone="muted" numberOfLines={1} style={styles.shrink}>
               {opName}
             </AppText>
-            <BadgeCheck color={colors.brand[200]} size={15} />
-            <ChevronRight color="rgba(255,255,255,0.6)" size={14} />
+            <BadgeCheck color={colors.primary} size={15} />
+            <View style={styles.flex} />
+            <ChevronRight color={colors.softText} size={16} />
           </Pressable>
-        </Animated.View>
 
-        <View style={styles.sheet}>
-          {/* 2. Decide: three numbers */}
+          {/* 2. Decide: how long, how many, what a day costs */}
           {decide.length ? (
             <View style={styles.decide}>
-              {decide.map((d, i) => (
-                <View key={`${d.small}-${i}`} style={[styles.decideCell, i > 0 && styles.decideCellSep]}>
-                  <AppText variant="body" weight="extraBold" numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75} style={i === decide.length - 1 && perDay ? styles.decideMoney : null}>
-                    {d.big}
-                  </AppText>
-                  <AppText variant="caption" tone="soft" numberOfLines={1}>
-                    {d.small}
-                  </AppText>
-                </View>
-              ))}
+              {decide.map((d, i) => {
+                const DIcon = d.Icon;
+                return (
+                  <View key={d.label} style={[styles.decideCell, i > 0 && styles.decideCellSep]}>
+                    <View style={styles.decideIcon}>
+                      <DIcon color={colors.primary} size={15} />
+                    </View>
+                    <AppText variant="caption" tone="soft" numberOfLines={1}>
+                      {d.label}
+                    </AppText>
+                    <AppText variant="bodySmall" weight="bold" numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={d.money ? styles.decideMoney : null}>
+                      {d.big}
+                    </AppText>
+                    <AppText variant="caption" tone="soft" numberOfLines={1} style={styles.decideSmall}>
+                      {d.small}
+                    </AppText>
+                  </View>
+                );
+              })}
             </View>
           ) : null}
+        </View>
 
+        <View style={styles.sheet} onLayout={(e) => setSheetY(e.nativeEvent.layout.y)}>
           {/* 3. Journey */}
           {stops.length > 1 || living.length ? (
             <View style={styles.card}>
@@ -679,27 +693,6 @@ export function TourPackageDetailScreen({ route, navigation }: Props) {
         </View>
       </Animated.ScrollView>
 
-      {/* Top bar: floats on the photo, turns solid once the photo has scrolled away */}
-      <View pointerEvents="box-none" style={[styles.topBar, { paddingTop: insets.top + spacing[2] }]}>
-        <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.topBarSolid, { opacity: barFade }]} />
-        <Pressable accessibilityRole="button" accessibilityLabel="Back" onPress={() => navigation.goBack()} style={styles.roundBtn} hitSlop={6}>
-          <ArrowLeft color={colors.ink} size={20} />
-        </Pressable>
-        <Animated.View style={[styles.topTitle, { opacity: barFade }]} pointerEvents="none">
-          <AppText variant="body" weight="extraBold" numberOfLines={1}>
-            {title}
-          </AppText>
-        </Animated.View>
-        {pkg.difficulty && tone ? (
-          <View style={[styles.diffBadge, { backgroundColor: tone.bg }]}>
-            <Gauge color={tone.color} size={12} />
-            <AppText variant="caption" weight="bold" style={{ color: tone.color }}>
-              {pkg.difficulty}
-            </AppText>
-          </View>
-        ) : null}
-      </View>
-
       {/* Price stays in reach while reading */}
       <BottomActionBar>
         <View style={styles.bar}>
@@ -709,7 +702,7 @@ export function TourPackageDetailScreen({ route, navigation }: Props) {
                 <AppText variant="caption" tone="soft">
                   From
                 </AppText>
-                <AppText variant="titleSm" weight="extraBold" tone="primary" numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>
+                <AppText variant="body" weight="extraBold" tone="primary" numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>
                   {price}
                   <AppText variant="caption" tone="soft">
                     {"  "}per person
@@ -744,58 +737,50 @@ const styles = StyleSheet.create({
   scroll: { paddingBottom: spacing[8] },
   inlineRow: { flexDirection: "row", alignItems: "center", gap: 4, minWidth: 0 },
 
-  // 1. Hero
-  hero: { backgroundColor: colors.primaryDeep, overflow: "hidden" },
-  heroText: { position: "absolute", left: spacing[4], right: spacing[4], gap: spacing[2] },
-  heroTags: { flexDirection: "row", flexWrap: "wrap", gap: spacing[2] },
-  heroTag: {
+  // 1. Top: photo card, title, operator
+  head: { paddingHorizontal: spacing[4], paddingTop: spacing[1], gap: spacing[3] },
+  photoCard: { borderRadius: radius.lg, overflow: "hidden", backgroundColor: colors.primaryDeep },
+  photoTags: { position: "absolute", left: spacing[3], right: spacing[3], bottom: spacing[3], flexDirection: "row", flexWrap: "wrap", gap: spacing[2] },
+  photoTag: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 5,
+    gap: 4,
     maxWidth: "100%",
     borderRadius: radius.full,
-    backgroundColor: "rgba(1,42,38,0.55)",
-    paddingHorizontal: spacing[2],
+    backgroundColor: "rgba(255,255,255,0.94)",
+    paddingHorizontal: spacing[2] + 2,
     paddingVertical: 4
   },
-  heroTitle: { letterSpacing: -0.4, textShadowColor: "rgba(0,0,0,0.25)", textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 8 },
-  byRow: { flexDirection: "row", alignItems: "center", gap: 6, minWidth: 0, alignSelf: "flex-start", maxWidth: "100%" },
-  byLogo: { width: 22, height: 22, borderRadius: 6, overflow: "hidden", backgroundColor: colors.white },
-  byText: { color: "rgba(255,255,255,0.92)" },
+  title: { letterSpacing: -0.2, marginTop: spacing[1] },
+  byRow: { flexDirection: "row", alignItems: "center", gap: 6, minWidth: 0, marginTop: -spacing[1] },
+  byLogo: { width: 24, height: 24, borderRadius: radius.full, overflow: "hidden", backgroundColor: colors.brand[50], borderWidth: 1, borderColor: colors.border },
 
-  // Top bar
+  // Top bar: stays put above the page; turns solid with the title once it scrolls away
   topBar: {
-    position: "absolute",
-    top: 0,
-    left: 0,
-    right: 0,
     flexDirection: "row",
     alignItems: "center",
     gap: spacing[3],
     paddingHorizontal: spacing[4],
+    paddingTop: spacing[2],
     paddingBottom: spacing[2]
   },
   topBarSolid: { backgroundColor: colors.white, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border },
   topTitle: { flex: 1, minWidth: 0 },
   roundBtn: {
-    width: 40,
-    height: 40,
+    width: 38,
+    height: 38,
     borderRadius: radius.full,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: "rgba(255,255,255,0.95)",
-    ...shadows.card
+    backgroundColor: colors.white,
+    borderWidth: 1,
+    borderColor: colors.border
   },
-  diffBadge: { flexDirection: "row", alignItems: "center", gap: 4, borderRadius: radius.full, paddingHorizontal: spacing[2], paddingVertical: 5, marginLeft: "auto" },
 
-  // Content sheet overlapping the photo
+  // The rest of the page
   sheet: {
-    marginTop: -spacing[4],
-    borderTopLeftRadius: radius.xl,
-    borderTopRightRadius: radius.xl,
-    backgroundColor: colors.surface,
     paddingHorizontal: spacing[4],
-    paddingTop: spacing[4],
+    paddingTop: spacing[5],
     gap: spacing[5]
   },
 
@@ -806,12 +791,21 @@ const styles = StyleSheet.create({
     backgroundColor: colors.white,
     borderWidth: 1,
     borderColor: colors.border,
-    paddingVertical: spacing[3],
-    ...shadows.card
+    paddingVertical: spacing[3]
   },
   decideCell: { flex: 1, minWidth: 0, alignItems: "center", paddingHorizontal: spacing[2], gap: 2 },
   decideCellSep: { borderLeftWidth: StyleSheet.hairlineWidth, borderLeftColor: colors.border },
+  decideIcon: {
+    width: 30,
+    height: 30,
+    borderRadius: radius.full,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: colors.brand[50],
+    marginBottom: 2
+  },
   decideMoney: { color: colors.primary },
+  decideSmall: { marginTop: -2 },
 
   // Cards
   card: { borderRadius: radius.lg, backgroundColor: colors.white, borderWidth: 1, borderColor: colors.border, padding: spacing[4], gap: spacing[4] },

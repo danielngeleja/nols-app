@@ -7,7 +7,6 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { useAuth } from "../auth";
 import { fetchSystemCommission } from "../bookings/checkoutApi";
 import {
-  AnimatedCounter,
   AppStack,
   AppText,
   countAdvancedFilters,
@@ -254,41 +253,15 @@ export function VerifiedStaysScreen({ navigation, route }: Props) {
 
   const header = (
     <AppStack gap={compact ? 3 : 5}>
-      <View style={[styles.hero, compact && styles.heroCompact]}>
-        <View style={styles.topRow}>
-          <Pressable accessibilityRole="button" accessibilityLabel="Back" onPress={() => navigation.goBack()} style={styles.backButton}>
-            <ArrowLeft color={colors.white} size={20} />
-          </Pressable>
-          <View style={styles.titleText}>
-            <AppText variant={compact ? "titleSm" : "title"} weight="extraBold" tone="inverse" numberOfLines={compact ? 2 : 1}>
-              Verified stays
-            </AppText>
-            {!compact ? (
-              <AppText variant="caption" style={styles.heroSub} numberOfLines={1}>
-                Approved NoLSAF stays, ready to book.
-              </AppText>
-            ) : null}
-          </View>
-        </View>
-
-        <View style={[styles.heroFooter, (landscape || width < 360 || fontScale >= 1.35) && styles.heroFooterLandscape]}>
-          <View style={styles.flex}>
-            {loading && total === 0 ? (
-              <AppText variant="bodySmall" weight="semiBold" style={styles.heroSub}>
-                Finding stays
-              </AppText>
-            ) : (
-              <View style={styles.countRow}>
-                <ShieldCheck color={colors.brand[200]} size={16} />
-                <AnimatedCounter value={total} variant="titleSm" weight="extraBold" tone="inverse" />
-                <AppText variant="bodySmall" weight="semiBold" style={styles.heroSub}>
-                  {total === 1 ? "verified stay" : "verified stays"}
-                </AppText>
-              </View>
-            )}
-          </View>
-          <CurrencySelector onDark compact={compact} />
-        </View>
+      {/* Top bar: back, the page name, and the currency prices show in */}
+      <View style={styles.topRow}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Back" onPress={() => navigation.goBack()} style={styles.backButton} hitSlop={6}>
+          <ArrowLeft color={colors.ink} size={20} />
+        </Pressable>
+        <AppText variant="titleSm" weight="bold" numberOfLines={1} style={styles.flex}>
+          Stays
+        </AppText>
+        <CurrencySelector compact />
       </View>
 
       <AppStack gap={3}>
@@ -296,7 +269,7 @@ export function VerifiedStaysScreen({ navigation, route }: Props) {
           <Search color={colors.softText} size={18} />
           <TextInput
             accessibilityLabel="Search stays"
-            placeholder={compact ? "Area or stay name" : "Where to? Area or stay name"}
+            placeholder={total > 0 ? `Search ${total} ${total === 1 ? "stay" : "stays"} by city or name` : "Where are you going?"}
             placeholderTextColor={colors.softText}
             value={query}
             onChangeText={setQuery}
@@ -309,6 +282,14 @@ export function VerifiedStaysScreen({ navigation, route }: Props) {
               <X color={colors.softText} size={13} strokeWidth={2.5} />
             </Pressable>
           ) : null}
+        </View>
+
+        {/* Said once: what "checked" means */}
+        <View style={styles.seal}>
+          <ShieldCheck color={colors.success} size={14} />
+          <AppText variant="caption" tone="muted" style={styles.flex}>
+            Every stay is checked by NoLSAF before it goes live
+          </AppText>
         </View>
 
         {/* On short screens the region picker opens on demand to keep stays visible. */}
@@ -606,57 +587,27 @@ const styles = StyleSheet.create({
   rowSeparator: {
     height: spacing[5]
   },
-  hero: {
-    gap: spacing[4],
-    borderRadius: radius.xl,
-    backgroundColor: colors.primaryDeep,
-    padding: spacing[4]
-  },
-  heroCompact: {
-    gap: spacing[2],
-    padding: spacing[3],
-    borderRadius: radius.lg
-  },
-  heroSub: {
-    color: colors.brand[200]
-  },
   topRow: {
     minWidth: 0,
     flexDirection: "row",
     gap: spacing[3],
     alignItems: "center"
   },
-  heroFooter: {
-    minWidth: 0,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: spacing[3]
-  },
-  heroFooterLandscape: {
-    alignItems: "flex-start",
-    flexDirection: "column",
-    gap: spacing[2]
-  },
-  countRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6
-  },
   backButton: {
-    width: 40,
-    height: 40,
+    width: 38,
+    height: 38,
     borderRadius: radius.full,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: "rgba(255,255,255,0.1)",
+    backgroundColor: colors.white,
     borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.14)"
+    borderColor: colors.border
   },
-  titleText: {
-    flex: 1,
-    minWidth: 0,
-    gap: 2
+  seal: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    marginTop: -spacing[1]
   },
   chipRow: {
     gap: spacing[2],

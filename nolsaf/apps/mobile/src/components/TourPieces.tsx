@@ -115,6 +115,33 @@ function shortPlace(raw: string | null | undefined) {
     .trim();
 }
 
+const DEPART_RE = /(depart|fly out|flight home|drop.?off|airport|return home|end of tour)/i;
+const STEP_MIN_W = 84;
+
+/**
+ * One short name per day for the stepper: the new place that day, never the one you woke up in.
+ * "Karatu – Ngorongoro Crater – Departure" after a night in Karatu reads "Ngorongoro Crater",
+ * with "then departure" as a small note.
+ */
+function stepLabels(days: DiscoveryItineraryDay[]) {
+  let prev = "";
+  return days.map((d) => {
+    const title = splitDayTitle(d.title).title;
+    const parts = title
+      .split(/\s+[-–—]\s+|\s*→\s*|\s+to\s+/i)
+      .map((p) => p.trim())
+      .filter(Boolean);
+    const depart = parts.find((p) => DEPART_RE.test(p));
+    const places = parts.filter((p) => !DEPART_RE.test(p));
+    const fresh = places.filter((p) => shortPlace(p).toLowerCase() !== prev.toLowerCase());
+    const pick = (fresh.length ? fresh : places).slice(-1)[0];
+    const name = pick ? shortPlace(pick) || pick : depart ? "Departure" : `${d.events.length} stops`;
+    prev = name;
+    const note = depart && pick ? `then ${depart.toLowerCase()}` : null;
+    return { name, note };
+  });
+}
+
 /**
  * Time based day by day plan, drawn as one connected journey:
  *
@@ -127,6 +154,8 @@ function shortPlace(raw: string | null | undefined) {
 export function TourItinerary({ days }: { days: DiscoveryItineraryDay[] }) {
   const [active, setActive] = useState(0);
   const [expanded, setExpanded] = useState(false);
+  const [railW, setRailW] = useState(0);
+  const labels = useMemo(() => stepLabels(days), [days]);
   const enter = useRef(new Animated.Value(1)).current;
   const dir = useRef(1);
 
@@ -154,7 +183,9 @@ export function TourItinerary({ days }: { days: DiscoveryItineraryDay[] }) {
   const longText = day.description.length > 220;
   const next = active < days.length - 1 ? days[active + 1] : null;
   const nextName = next ? shortPlace(splitDayTitle(next.title).to || splitDayTitle(next.title).title) : "";
-  const fit = days.length <= 5;
+  // Every day gets the same width: the row fills the screen when it fits, and slides when it does not.
+  const nodeW = railW ? Math.max(STEP_MIN_W, Math.floor(railW / days.length)) : STEP_MIN_W;
+  const slides = railW > 0 && days.length * STEP_MIN_W > railW;
 
   const slide = enter.interpolate({ inputRange: [0, 1], outputRange: [dir.current * 18, 0] });
 
@@ -166,17 +197,22 @@ export function TourItinerary({ days }: { days: DiscoveryItineraryDay[] }) {
         </AppText>
         <AppText variant="caption" tone="soft">
           {days.length} {days.length === 1 ? "day" : "days"}
+          {days.length > 1 ? ` · ${days.length - 1} ${days.length === 2 ? "night" : "nights"}` : ""}
         </AppText>
       </View>
 
-      {/* Days as a connected stepper */}
+      {/* Days as a connected stepper, evenly spaced */}
       {days.length > 1 ? (
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} scrollEnabled={!fit} contentContainerStyle={fit ? styles.stepperFit : undefined}>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          scrollEnabled={slides}
+          onLayout={(e) => setRailW(Math.round(e.nativeEvent.layout.width))}
+        >
           {days.map((d, i) => {
             const on = i === active;
             const done = i < active;
-            const t = splitDayTitle(d.title);
-            const name = shortPlace(t.to || t.title) || `${d.events.length} stops`;
+            const { name, note } = labels[i];
             return (
               <Pressable
                 key={`tab-${d.day}-${i}`}
@@ -184,7 +220,7 @@ export function TourItinerary({ days }: { days: DiscoveryItineraryDay[] }) {
                 accessibilityState={{ selected: on }}
                 accessibilityLabel={`Day ${d.day}, ${name}`}
                 onPress={() => go(i)}
-                style={[styles.stepNode, fit ? styles.stepNodeFit : styles.stepNodeFixed]}
+                style={[styles.stepNode, { width: nodeW }]}
               >
                 <View style={styles.stepTrack}>
                   <View style={[styles.stepLine, i === 0 && styles.stepLineHidden, (done || on) && styles.stepLineOn]} />
@@ -195,9 +231,19 @@ export function TourItinerary({ days }: { days: DiscoveryItineraryDay[] }) {
                   </View>
                   <View style={[styles.stepLine, i === days.length - 1 && styles.stepLineHidden, done && styles.stepLineOn]} />
                 </View>
-                <AppText variant="caption" weight={on ? "extraBold" : "semiBold"} tone={on ? "primary" : "soft"} numberOfLines={2} style={styles.stepName}>
-                  {name}
-                </AppText>
+                <View style={styles.stepLabel}>
+                  <AppText variant="caption" tone="soft" numberOfLines={1}>
+                    Day {d.day}
+                  </AppText>
+                  <AppText variant="caption" weight="bold" tone={on ? "primary" : "default"} numberOfLines={1} style={styles.stepName}>
+                    {name}
+                  </AppText>
+                  {note ? (
+                    <AppText variant="caption" tone="soft" numberOfLines={1} style={styles.stepNote}>
+                      {note}
+                    </AppText>
+                  ) : null}
+                </View>
               </Pressable>
             );
           })}
@@ -418,10 +464,9 @@ const styles = StyleSheet.create({
   itinHead: { flexDirection: "row", alignItems: "baseline", justifyContent: "space-between", gap: spacing[2] },
 
   // Day stepper
-  stepperFit: { flexGrow: 1 },
   stepNode: { alignItems: "center", gap: 6 },
-  stepNodeFit: { flex: 1, minWidth: 0 },
-  stepNodeFixed: { width: 84 },
+  stepLabel: { alignSelf: "stretch", alignItems: "center", paddingHorizontal: 4 },
+  stepNote: { fontSize: 10, textAlign: "center" },
   stepTrack: { flexDirection: "row", alignItems: "center", alignSelf: "stretch" },
   stepLine: { flex: 1, height: 2, backgroundColor: colors.border },
   stepLineOn: { backgroundColor: colors.primary },
