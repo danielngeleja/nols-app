@@ -1376,6 +1376,13 @@
 .ap-us-checks li.is-done { color: rgba(255, 255, 255, 0.9); }
 .ap-us-checks li .ap-checklist-dot { flex-shrink: 0; }
 
+/* Unit amenities: one row to copy the previous unit type. */
+.ap-amenity-same { display: flex; flex-wrap: wrap; align-items: center; gap: 0.625rem; padding: 0.625rem 0.875rem; border: 1px solid rgba(43, 179, 163, 0.35); border-radius: 0.5rem; background: rgba(2, 102, 94, 0.1); color: rgba(255, 255, 255, 0.75); font-size: 0.75rem; }
+.ap-amenity-same > svg { width: 0.9375rem; height: 0.9375rem; flex-shrink: 0; color: #7fe0cf; }
+.ap-amenity-same strong { color: #fff; font-weight: 600; }
+.add-property-view .ap-amenity-pack { margin-left: auto; padding: 0.3125rem 0.75rem; border: 1px solid #2bb3a3; border-radius: 0.375rem; background: transparent; color: #7fe0cf; font-family: inherit; font-size: 0.75rem; font-weight: 600; cursor: pointer; }
+.add-property-view .ap-amenity-pack:hover { background: #02665e; color: #fff; }
+
 .ap-toggles {
   @apply flex gap-2;
 }
