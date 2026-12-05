@@ -243,8 +243,8 @@ function buildFeaturedOperator(agent: PublicTourAgent, systemCommission: number)
   const unpriced = approvedPackages.filter((pkg) => !pricedPackages.some((e) => e.pkg === pkg));
   const trips = [...pricedPackages, ...unpriced.map((pkg) => ({ pkg, price: null as number | null }))].slice(0, 2).map(({ pkg, price }, index) => {
     const text = `${pkg.duration ?? ""} ${packageTitle(pkg)}`;
-    const d = text.match(/(d+)s*-?s*days?/i);
-    const n = text.match(/(d+)s*-?s*nights?/i);
+    const d = text.match(/(\d+)\s*-?\s*days?/i);
+    const n = text.match(/(\d+)\s*-?\s*nights?/i);
     const asNumber = Number(pkg.duration);
     const days = d ? Number(d[1]) : Number.isFinite(asNumber) && asNumber > 0 ? asNumber : null;
     return {
