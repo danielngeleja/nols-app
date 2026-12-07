@@ -26,12 +26,14 @@ export type PayoutPreferenceValue = {
   bankBranch?: string | null;
   mobileMoneyProvider?: string | null;
   mobileMoneyNumber?: string | null;
+  mobileMoneyAccountName?: string | null;
 };
 
 type Props = {
   value: PayoutPreferenceValue;
   onChange: (patch: Partial<PayoutPreferenceValue>) => void;
   onSave?: () => void;
+  verifiedAccountName?: string;
   disabled?: boolean;
   saving?: boolean;
   saveDisabled?: boolean;
@@ -84,7 +86,22 @@ function clean(value: unknown): string {
   return String(value ?? "").trim();
 }
 
-export function PayoutBankFields({ value, onChange, disabled }: Pick<Props, "value" | "onChange" | "disabled">) {
+export function canVerifyPayoutDestination(value: PayoutPreferenceValue): boolean {
+  const method = clean(value.payoutPreferred).toUpperCase();
+  if (method === "BANK") return Boolean(clean(value.bankName) && /^[A-Za-z0-9]{4,40}$/.test(clean(value.bankAccountNumber)));
+  return method === "MOBILE_MONEY" && Boolean(clean(value.mobileMoneyProvider) && tanzaniaWalletSubscriberDigits(value.mobileMoneyNumber).length === 9);
+}
+
+function RegisteredNameField({ name }: { name?: string }) {
+  return (
+    <Field icon={name ? <BadgeCheck /> : <User />} label="Account holder name">
+      <input className={`${inputClass} read-only:bg-slate-50`} value={name ?? ""} placeholder="Filled after verification" readOnly />
+      {name && <span role="status" className="mt-1 block text-xs text-emerald-700">Verified by AzamPay</span>}
+    </Field>
+  );
+}
+
+export function PayoutBankFields({ value, onChange, disabled, verifiedAccountName }: Pick<Props, "value" | "onChange" | "disabled" | "verifiedAccountName">) {
   const [payoutBanks, setBanks] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [attempt, setAttempt] = useState(0);
@@ -119,12 +136,10 @@ export function PayoutBankFields({ value, onChange, disabled }: Pick<Props, "val
         <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" aria-hidden />
       </div>
     </Field>
-    <Field icon={<User />} label="Account holder name">
-      <input className={inputClass} value={value.bankAccountName || ""} onChange={(event) => onChange({ bankAccountName: event.target.value })} maxLength={160} autoComplete="name" disabled={disabled} />
-    </Field>
     <Field icon={<CreditCard />} label="Account number">
       <input className={inputClass} value={value.bankAccountNumber || ""} onChange={(event) => onChange({ bankAccountNumber: event.target.value.replace(/[^A-Za-z0-9]/g, "").slice(0, 40) })} maxLength={40} autoComplete="off" spellCheck={false} disabled={disabled} />
     </Field>
+    <RegisteredNameField name={verifiedAccountName} />
     <Field icon={<Building2 />} label="Branch (optional)">
       <input className={inputClass} value={value.bankBranch || ""} onChange={(event) => onChange({ bankBranch: event.target.value })} maxLength={100} autoComplete="off" disabled={disabled} />
     </Field>
@@ -180,7 +195,7 @@ function walletPrefixCheck(providerValue: unknown, subscriber: string): WalletPr
 
   return {
     kind: "match",
-    message: `Prefix ${localPrefix} matches ${selectedLabel}. AzamPay will confirm the registered wallet before saving.`,
+      message: `Prefix ${localPrefix} matches ${selectedLabel}.`,
   };
 }
 
@@ -188,6 +203,7 @@ export default function SecurePayoutPreferenceCard({
   value,
   onChange,
   onSave,
+  verifiedAccountName,
   disabled = false,
   saving = false,
   saveDisabled = false,
@@ -224,7 +240,7 @@ export default function SecurePayoutPreferenceCard({
     if (disabled) return;
     setEditing(true);
     if (method === "BANK") {
-      onChange({ payoutPreferred: method, mobileMoneyProvider: "", mobileMoneyNumber: "" });
+      onChange({ payoutPreferred: method, mobileMoneyProvider: "", mobileMoneyNumber: "", mobileMoneyAccountName: "" });
     } else {
       onChange({
         payoutPreferred: method,
@@ -297,7 +313,7 @@ export default function SecurePayoutPreferenceCard({
                 <p className="m-0 mt-1 truncate text-[13px] text-slate-500">
                   {preferred === "BANK"
                     ? [value.bankAccountName, `Account ${maskDestination(value.bankAccountNumber)}`, value.bankBranch].filter(Boolean).join(" · ")
-                    : `Wallet ${maskDestination(value.mobileMoneyNumber)} · TZS`}
+                    : [value.mobileMoneyAccountName, `Wallet ${maskDestination(value.mobileMoneyNumber)}`, "TZS"].filter(Boolean).join(" · ")}
                 </p>
               </div>
             </div>
@@ -379,8 +395,8 @@ export default function SecurePayoutPreferenceCard({
 
             {preferred === "BANK" && bankPayoutsAvailable && (
               <div className="grid min-w-0 gap-3 rounded-md border border-solid border-slate-300 p-4 sm:grid-cols-2">
-                {!bankTransfersEnabled && <p className="text-xs">Bank details can be saved for verification.</p>}
-                <PayoutBankFields value={value} onChange={onChange} disabled={disabled} />
+                {!bankTransfersEnabled && <p className="text-xs sm:col-span-2">Bank details can be saved for verification.</p>}
+                <PayoutBankFields value={value} onChange={onChange} disabled={disabled} verifiedAccountName={verifiedAccountName} />
               </div>
             )}
 
@@ -444,6 +460,7 @@ export default function SecurePayoutPreferenceCard({
                     {walletNetworkCheck?.message ?? "Enter the wallet number to check it against the selected provider."}
                   </span>
                 </div>
+                <RegisteredNameField name={verifiedAccountName} />
               </div>
             )}
 
@@ -470,9 +487,7 @@ export default function SecurePayoutPreferenceCard({
                 <span className="inline-flex items-center gap-1.5 text-emerald-700"><CheckCircle2 className="h-3.5 w-3.5" />{saveSuccess}</span>
               ) : (
                 <span className="text-slate-500">
-                  {preferred === "BANK"
-                    ? "Confirm the registered bank account holder with AzamPay."
-                    : "Complete the destination, then verify its registered name."}
+                  {verifiedAccountName ? "Check the registered name before saving." : "Verify the destination to retrieve its registered name."}
                 </span>
               )}
             </div>
@@ -486,16 +501,18 @@ export default function SecurePayoutPreferenceCard({
                 Keep current account
               </button>
             )}
-            <button
-              type="button"
-              onClick={onSave}
-              disabled={disabled || saving || saveDisabled}
-              className="inline-flex h-9 shrink-0 cursor-pointer items-center justify-center gap-2 rounded-lg border-0 bg-[#02665e] px-4 text-xs font-semibold text-white transition-colors hover:bg-[#01564f] disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-400"
-            >
-              {saving
-                ? <><span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-white/30 border-t-white" aria-hidden />Verifying...</>
-                : <><ShieldCheck className="h-3.5 w-3.5" />{preferred === "BANK" ? "Verify bank name" : "Verify destination"}</>}
-            </button>
+            {(editing || !configured) && (
+              <button
+                type="button"
+                onClick={onSave}
+                disabled={disabled || saving || saveDisabled || !canVerifyPayoutDestination(value) || (preferred === "BANK" && !bankPayoutsAvailable)}
+                className="inline-flex h-9 shrink-0 cursor-pointer items-center justify-center gap-2 rounded-lg border-0 bg-[#02665e] px-4 text-xs font-semibold text-white transition-colors hover:bg-[#01564f] disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-400"
+              >
+                {saving
+                  ? <><span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-white/30 border-t-white" aria-hidden />{verifiedAccountName ? "Saving…" : "Verifying…"}</>
+                  : <><ShieldCheck className="h-3.5 w-3.5" />{verifiedAccountName ? "Confirm and save" : "Verify destination"}</>}
+              </button>
+            )}
           </div>
         )}
       </div>

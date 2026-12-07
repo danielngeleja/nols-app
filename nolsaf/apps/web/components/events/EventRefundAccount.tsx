@@ -15,11 +15,8 @@ export default function EventRefundAccount() {
     [success, setSuccess] = useState<string | null>(null);
   const [preview, setPreview] = useState<{
     challengeToken: string;
-    expiresAt: string;
     destination: {
       accountName: string;
-      accountNumber: string;
-      provider: string;
     };
   } | null>(null);
   useEffect(() => {
@@ -45,10 +42,9 @@ export default function EventRefundAccount() {
     setSuccess(null);
     setPreview(null);
     try {
-      const body = value.payoutPreferred === "BANK" ? {
+      const body = value.payoutPreferred?.trim().toUpperCase() === "BANK" ? {
         payoutPreferred: "BANK",
         bankName: value.bankName,
-        bankAccountName: value.bankAccountName,
         bankAccountNumber: value.bankAccountNumber,
         bankBranch: value.bankBranch || ""
       } : {
@@ -74,21 +70,43 @@ export default function EventRefundAccount() {
       await apiClient.put("/api/account/payouts", {
         challengeToken: preview.challengeToken
       });
+      setValue(current => ({
+        ...current,
+        ...(current.payoutPreferred?.trim().toUpperCase() === "BANK"
+          ? { bankAccountName: preview.destination.accountName }
+          : { mobileMoneyAccountName: preview.destination.accountName }),
+      }));
       setPreview(null);
       setSuccess("Refund destination verified and saved. Refunds are sent after review and security checks.");
     } catch (e: any) {
+      if (e?.response?.data?.code === "PAYOUT_VERIFICATION_EXPIRED") setPreview(null);
       setError(e?.response?.data?.error || "Could not save the verified destination. Verify it again if the confirmation expired.");
     } finally {
       setBusy(false);
     }
   };
-  return <details className={s.claimForm}><summary>Where refunds are sent</summary><p className={s.help}>NoLSAF uses your verified account for refundable deposit balances and approved cancellation refunds. Changes to this account are subject to a security waiting period.</p>{loading ? <p className={s.help}>Loading your account…</p> : <SecurePayoutPreferenceCard purpose="refund" value={value} onChange={patch => {
-      setValue(old => ({
-        ...old,
-        ...patch
-      }));
-      setPreview(null);
-      setError(null);
-      setSuccess(null);
-    }} onSave={() => void verify()} disabled={busy} saving={busy} saveError={error} saveSuccess={success} />}{preview && <section className={s.panel}><h3>Confirm the provider-verified account</h3><p><strong>{preview.destination.accountName}</strong><br />{preview.destination.provider} · ending {preview.destination.accountNumber.slice(-4)}</p><p className={s.help}>Check that this account belongs to you before saving.</p><div className={s.bookingActions}><button className={s.primary} disabled={busy} onClick={() => void confirm()}>Confirm and save destination</button><button className={s.secondary} disabled={busy} onClick={() => setPreview(null)}>Cancel</button></div></section>}</details>;
+  return (
+    <details className={s.claimForm}>
+      <summary>Where refunds are sent</summary>
+      <p className={s.help}>NoLSAF uses your verified account for refundable deposit balances and approved cancellation refunds. Changes to this account are subject to a security waiting period.</p>
+      {loading ? <p className={s.help}>Loading your account…</p> : (
+        <SecurePayoutPreferenceCard
+          purpose="refund"
+          value={value}
+          onChange={patch => {
+            setValue(current => ({ ...current, ...patch }));
+            setPreview(null);
+            setError(null);
+            setSuccess(null);
+          }}
+          verifiedAccountName={preview?.destination.accountName}
+          onSave={preview ? confirm : verify}
+          disabled={busy}
+          saving={busy}
+          saveError={error}
+          saveSuccess={success}
+        />
+      )}
+    </details>
+  );
 }

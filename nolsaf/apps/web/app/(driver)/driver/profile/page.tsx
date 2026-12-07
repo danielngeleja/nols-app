@@ -9,7 +9,7 @@ import {
   Truck, Upload, User, UserCircle, X, AlertCircle, Calendar,
 } from "lucide-react";
 import DatePickerField from "@/components/DatePickerField";
-import SecurePayoutPreferenceCard from "@/components/SecurePayoutPreferenceCard";
+import SecurePayoutPreferenceCard, { canVerifyPayoutDestination } from "@/components/SecurePayoutPreferenceCard";
 
 // --- Driver document types --------------------------------------------------
 const DRIVER_DOC_TYPES = [
@@ -120,6 +120,10 @@ export default function DriverProfile() {
   const [me, setMe] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [payoutBusy, setPayoutBusy] = useState(false);
+  const [payoutError, setPayoutError] = useState<string | null>(null);
+  const [payoutSuccess, setPayoutSuccess] = useState<string | null>(null);
+  const [payoutPreview, setPayoutPreview] = useState<{ challengeToken: string; destination: { accountName: string } } | null>(null);
   const [paymentMethods, setPaymentMethods] = useState<any[] | null>(null);
   const [loadingPaymentMethods, setLoadingPaymentMethods] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -205,7 +209,11 @@ export default function DriverProfile() {
         const r = await api.get("/api/account/me");
         if (!mounted) return;
         const d = r.data?.data ?? r.data;
-        const norm = { ...(d ?? {}), fullName: (d as any)?.fullName ?? (d as any)?.name ?? "" };
+        const norm = {
+          ...(d ?? {}),
+          fullName: d?.fullName ?? d?.name ?? "",
+          mobileMoneyAccountName: d?.payout?.mobileMoneyAccountName ?? null,
+        };
         setForm(norm); setMe(norm);
         try { (window as any).ME = norm; } catch { /* ignore */ }
         try {
@@ -271,47 +279,9 @@ export default function DriverProfile() {
       if (typeof form.gender !== "undefined") payload.gender = form.gender;
       await api.put("/api/driver/profile", payload);
       setForm((p: any) => ({ ...p, avatarUrl }));
-      const preferred = String(form.payoutPreferred || "").trim().toUpperCase();
-      const payoutKeys = ["payoutPreferred", "bankName", "bankAccountName", "bankAccountNumber", "bankBranch", "mobileMoneyProvider", "mobileMoneyNumber"];
-      const payoutChanged = payoutKeys.some((key) => String(form[key] || "").trim() !== String(me?.[key] || "").trim());
-      let payoutDraft: Record<string, string> | null = null;
-      if (payoutChanged && preferred === "BANK") {
-        payoutDraft = {
-          payoutPreferred: "BANK",
-          bankName: String(form.bankName || "").trim(),
-          bankAccountName: String(form.bankAccountName || "").trim(),
-          bankAccountNumber: String(form.bankAccountNumber || "").trim(),
-          bankBranch: String(form.bankBranch || "").trim(),
-        };
-      } else if (payoutChanged && preferred === "MOBILE_MONEY") {
-        payoutDraft = {
-          payoutPreferred: "MOBILE_MONEY",
-          mobileMoneyProvider: String(form.mobileMoneyProvider || "").trim(),
-          mobileMoneyNumber: String(form.mobileMoneyNumber || "").trim(),
-        };
-      }
-      if (payoutDraft) {
-        // Keep the driver flow compatible with the server's single-use,
-        // name-verified confirmation contract. The owner profile presents the
-        // resolved holder interactively before consuming this challenge.
-        const verification = await api.post("/api/account/payouts/verify", payoutDraft);
-        const challengeToken = (verification as any)?.data?.data?.challengeToken;
-        if (!challengeToken) throw new Error("Payout verification did not return a confirmation token.");
-        await api.put("/api/account/payouts", { challengeToken });
-      }
       setSaveSuccess("Profile saved."); setSaveError(null);
       setTimeout(() => setSaveSuccess(null), 3000);
-      const updated = {
-        ...(me ?? {}),
-        ...payload,
-        payoutPreferred: form.payoutPreferred,
-        bankName: form.bankName,
-        bankAccountName: form.bankAccountName,
-        bankAccountNumber: form.bankAccountNumber,
-        bankBranch: form.bankBranch,
-        mobileMoneyProvider: form.mobileMoneyProvider,
-        mobileMoneyNumber: form.mobileMoneyNumber,
-      };
+      const updated = { ...(me ?? {}), ...payload };
       setMe(updated);
       try { (window as any).ME = updated; } catch { /* ignore */ }
     } catch (err: any) {
@@ -319,6 +289,55 @@ export default function DriverProfile() {
       setSaveError("Could not save: " + String(msg ?? err?.message ?? err));
       setSaveSuccess(null);
     } finally { setSaving(false); }
+  };
+
+  const savePayout = async () => {
+    if (payoutBusy || !canVerifyPayoutDestination(form)) return;
+    const isBank = String(form.payoutPreferred || "").trim().toUpperCase() === "BANK";
+    setPayoutBusy(true);
+    setPayoutError(null);
+    setPayoutSuccess(null);
+    try {
+      if (payoutPreview) {
+        await api.put("/api/account/payouts", { challengeToken: payoutPreview.challengeToken });
+        const saved = {
+          payoutPreferred: form.payoutPreferred,
+          bankName: isBank ? form.bankName : null,
+          bankAccountName: isBank ? payoutPreview.destination.accountName : null,
+          bankAccountNumber: isBank ? form.bankAccountNumber : null,
+          bankBranch: isBank ? form.bankBranch : null,
+          mobileMoneyProvider: isBank ? null : form.mobileMoneyProvider,
+          mobileMoneyNumber: isBank ? null : form.mobileMoneyNumber,
+          mobileMoneyAccountName: isBank ? null : payoutPreview.destination.accountName,
+        };
+        const updated = { ...me, ...saved };
+        setMe(updated);
+        setForm((current: any) => ({ ...current, ...saved }));
+        (window as any).ME = updated;
+        setPayoutPreview(null);
+        setPayoutSuccess("Payout destination verified and saved.");
+      } else {
+        const { data } = await api.post("/api/account/payouts/verify", isBank ? {
+          payoutPreferred: "BANK",
+          bankName: form.bankName,
+          bankAccountNumber: form.bankAccountNumber,
+          bankBranch: form.bankBranch || "",
+        } : {
+          payoutPreferred: "MOBILE_MONEY",
+          mobileMoneyProvider: form.mobileMoneyProvider,
+          mobileMoneyNumber: form.mobileMoneyNumber,
+        });
+        const verification = data?.data;
+        if (!verification?.challengeToken || !verification?.destination?.accountName) {
+          throw new Error("The provider did not verify the account holder.");
+        }
+        setPayoutPreview(verification);
+      }
+    } catch (err: any) {
+      const data = err?.response?.data;
+      if (data?.code === "PAYOUT_VERIFICATION_EXPIRED") setPayoutPreview(null);
+      setPayoutError(String(data?.error || err?.message || "Could not update the payout destination."));
+    } finally { setPayoutBusy(false); }
   };
 
   const onUploadAvatar = async (file: File | null) => {
@@ -533,8 +552,18 @@ export default function DriverProfile() {
         <SecurePayoutPreferenceCard
           className="lg:col-span-12"
           value={form}
-          disabled={saving}
-          onChange={(patch) => setForm((current: any) => ({ ...current, ...patch }))}
+          disabled={saving || payoutBusy || loadingPaymentMethods}
+          saving={payoutBusy}
+          saveError={payoutError}
+          saveSuccess={payoutSuccess}
+          verifiedAccountName={payoutPreview?.destination.accountName}
+          onSave={savePayout}
+          onChange={(patch) => {
+            setPayoutPreview(null);
+            setPayoutError(null);
+            setPayoutSuccess(null);
+            setForm((current: any) => ({ ...current, ...patch }));
+          }}
         />
 
         {/* -- Required documents ------------------------------------------ */}
@@ -753,7 +782,7 @@ export default function DriverProfile() {
             <div className="text-sm text-slate-600 mt-1">Save changes, security, and account management.</div>
           </div>
           <div className="p-5 sm:p-6 grid grid-cols-2 gap-3">
-            <button onClick={save} disabled={saving}
+            <button onClick={save} disabled={saving || payoutBusy}
               className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-[#02665e] text-white text-sm font-semibold hover:bg-[#02665e]/90 shadow-card transition-colors disabled:opacity-60 disabled:cursor-wait">
               <Save className="h-4 w-4" />{saving ? "Saving..." : "Save changes"}
             </button>

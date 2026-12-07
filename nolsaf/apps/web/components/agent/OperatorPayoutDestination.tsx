@@ -22,7 +22,7 @@ import {
 } from "lucide-react";
 import apiClient from "@/lib/apiClient";
 import { TZ_MOBILE_PREFIXES } from "@/lib/tzMobileNetworks";
-import { PayoutBankFields, type PayoutPreferenceValue } from "@/components/SecurePayoutPreferenceCard";
+import { canVerifyPayoutDestination, PayoutBankFields, type PayoutPreferenceValue } from "@/components/SecurePayoutPreferenceCard";
 
 type Verification = {
   challengeToken: string;
@@ -286,7 +286,7 @@ export default function OperatorPayoutDestination({
   const manualPickPrefix = useRef<string | null>(null);
 
   const method = clean(form.payoutPreferred).toUpperCase() as "BANK" | "MOBILE_MONEY" | "";
-  const detailsOk = isPayoutDestinationComplete(form);
+  const detailsOk = canVerifyPayoutDestination(form);
   const changed = useMemo(() => PAYOUT_KEYS.some((key) => clean(form[key]) !== clean(saved[key])), [form, saved]);
   const subscriber = subscriberDigits(form.mobileMoneyNumber);
   const provider = canonicalProvider(form.mobileMoneyProvider);
@@ -356,7 +356,7 @@ export default function OperatorPayoutDestination({
 
   const buildDraft = (): PayoutPreferenceValue =>
     method === "BANK"
-      ? { payoutPreferred: "BANK", bankName: clean(form.bankName), bankAccountName: clean(form.bankAccountName), bankAccountNumber: clean(form.bankAccountNumber), bankBranch: clean(form.bankBranch) }
+      ? { payoutPreferred: "BANK", bankName: clean(form.bankName), bankAccountNumber: clean(form.bankAccountNumber), bankBranch: clean(form.bankBranch) }
       : { payoutPreferred: "MOBILE_MONEY", mobileMoneyProvider: clean(form.mobileMoneyProvider), mobileMoneyNumber: clean(form.mobileMoneyNumber) };
 
   const requestVerify = async () => {
@@ -395,8 +395,8 @@ export default function OperatorPayoutDestination({
       const verified = (response as any)?.data?.data?.payoutAccount;
       const isBank = preview.destination.type === "BANK";
       const next: PayoutPreferenceValue = isBank
-        ? { ...preview.draft, bankAccountName: clean(verified?.accountName || preview.destination.accountName), mobileMoneyProvider: "", mobileMoneyNumber: "" }
-        : { ...preview.draft, bankName: "", bankAccountName: "", bankAccountNumber: "", bankBranch: "" };
+        ? { ...preview.draft, bankAccountName: clean(verified?.accountName || preview.destination.accountName), mobileMoneyProvider: "", mobileMoneyNumber: "", mobileMoneyAccountName: "" }
+        : { ...preview.draft, mobileMoneyAccountName: clean(verified?.accountName || preview.destination.accountName), bankName: "", bankAccountName: "", bankAccountNumber: "", bankBranch: "" };
       setForm(next);
       setPreview(null);
       setEditing(false);
@@ -438,7 +438,7 @@ export default function OperatorPayoutDestination({
                   : `${PROVIDER_LABEL[canonicalProvider(form.mobileMoneyProvider)] || clean(form.mobileMoneyProvider)} · ${mask(form.mobileMoneyNumber)}`}
               </div>
               <div className="truncate text-[12px] text-slate-500">
-                {method === "BANK" ? `${clean(form.bankAccountName)}` : "Paid automatically to this wallet"}
+                {method === "BANK" ? clean(form.bankAccountName) : clean(form.mobileMoneyAccountName) || "Paid automatically to this wallet"}
               </div>
 
             </div>
@@ -497,7 +497,7 @@ export default function OperatorPayoutDestination({
               </select>
             </label>
             {method === "BANK" ? <div className="grid gap-3 sm:grid-cols-2">
-              <PayoutBankFields value={form} onChange={patch} disabled={saving} />
+              <PayoutBankFields value={form} onChange={patch} disabled={saving} verifiedAccountName={preview?.destination.accountName} />
             </div> : (
             <div className="grid min-w-0 gap-5 lg:grid-cols-[minmax(0,1fr)_18rem] lg:items-start">
               <div className="min-w-0">

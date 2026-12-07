@@ -54,7 +54,6 @@ export default function SalesPayoutDestination({ current, loading, onSaved }: { 
   const [banks, setBanks] = useState<string[] | null>(null);
   const [banksError, setBanksError] = useState("");
   const [bankName, setBankName] = useState("");
-  const [bankHolder, setBankHolder] = useState("");
   const [bankAccount, setBankAccount] = useState("");
 
   // The bank list is AzamPay's live payout directory: only banks NoLSAF can pay into.
@@ -85,24 +84,17 @@ export default function SalesPayoutDestination({ current, loading, onSaved }: { 
   const wallet = toWalletNumber(number);
   const bankNumber = bankAccount.replace(/[\s-]/g, "");
   const canLookUp = method === "MOBILE_MONEY"
-    ? Boolean(number.trim())
-    : Boolean(bankName && bankHolder.trim().length >= 2 && bankNumber.length >= 4);
+    ? Boolean(wallet)
+    : Boolean(bankName && /^[A-Za-z0-9]{4,40}$/.test(bankNumber));
 
   const lookup = async () => {
+    if (busy || !canLookUp) return;
     setError("");
     setSaved("");
-    if (method === "MOBILE_MONEY" && !wallet) {
-      setError("Enter a Tanzanian mobile number, for example 0754 123 456.");
-      return;
-    }
-    if (method === "BANK" && !/^[A-Za-z0-9]{4,40}$/.test(bankNumber)) {
-      setError("Enter the bank account number with letters and digits only.");
-      return;
-    }
     setBusy(true);
     try {
       const response = await apiClient.post("/api/account/payouts/verify", method === "BANK"
-        ? { payoutPreferred: "BANK", bankName, bankAccountName: bankHolder.trim(), bankAccountNumber: bankNumber }
+        ? { payoutPreferred: "BANK", bankName, bankAccountNumber: bankNumber }
         : { payoutPreferred: "MOBILE_MONEY", mobileMoneyProvider: provider, mobileMoneyNumber: wallet });
       const data = response.data?.data;
       if (!data?.challengeToken || !data?.destination?.accountName) throw new Error("The account holder could not be confirmed.");
@@ -128,7 +120,6 @@ export default function SalesPayoutDestination({ current, loading, onSaved }: { 
       setPreview(null);
       setNumber("");
       setBankAccount("");
-      setBankHolder("");
       onSaved();
     } catch (cause: any) {
       if (cause?.response?.status === 410) {
@@ -221,6 +212,7 @@ export default function SalesPayoutDestination({ current, loading, onSaved }: { 
                 type="button"
                 role="radio"
                 aria-checked={method === value}
+                disabled={busy}
                 onClick={() => { setMethod(value); setError(""); }}
                 className={`inline-flex min-h-9 items-center justify-center gap-2 rounded-md border-0 text-sm font-semibold transition ${method === value ? "bg-white text-[#02665e] shadow-sm" : "bg-transparent text-slate-500 hover:text-slate-800"}`}
               >
@@ -233,7 +225,7 @@ export default function SalesPayoutDestination({ current, loading, onSaved }: { 
             <div className="grid gap-3 sm:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
               <label className="block text-xs font-medium text-slate-600">
                 Provider
-                <select value={provider} onChange={(event) => setProvider(event.target.value)} className={`${input} mt-1.5`}>
+                <select value={provider} onChange={(event) => setProvider(event.target.value)} disabled={busy} className={`${input} mt-1.5`}>
                   {PROVIDERS.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
                 </select>
               </label>
@@ -241,6 +233,7 @@ export default function SalesPayoutDestination({ current, loading, onSaved }: { 
                 Wallet number
                 <input
                   value={number}
+                  disabled={busy}
                   onChange={(event) => setNumber(event.target.value)}
                   inputMode="tel"
                   autoComplete="tel"
@@ -256,38 +249,25 @@ export default function SalesPayoutDestination({ current, loading, onSaved }: { 
                 <select
                   value={bankName}
                   onChange={(event) => setBankName(event.target.value)}
-                  disabled={!banks}
+                  disabled={busy || !banks}
                   className={`${input} mt-1.5 disabled:bg-slate-50`}
                 >
                   <option value="">{banks ? "Choose your bank" : banksError ? "Bank list unavailable" : "Loading banks…"}</option>
                   {(banks ?? []).map((bank) => <option key={bank} value={bank}>{bank}</option>)}
                 </select>
               </label>
-              <div className="grid gap-3 sm:grid-cols-2">
-                <label className="block text-xs font-medium text-slate-600">
-                  Account holder name
-                  <input
-                    value={bankHolder}
-                    onChange={(event) => setBankHolder(event.target.value)}
-                    autoComplete="name"
-                    placeholder="As on the bank account"
-                    maxLength={160}
-                    className={`${input} mt-1.5`}
-                  />
-                </label>
-                <label className="block text-xs font-medium text-slate-600">
-                  Account number
-                  <input
-                    value={bankAccount}
-                    onChange={(event) => setBankAccount(event.target.value)}
-                    inputMode="numeric"
-                    autoComplete="off"
-                    placeholder="0150123456789"
-                    maxLength={44}
-                    className={`${input} mt-1.5 font-mono`}
-                  />
-                </label>
-              </div>
+              <label className="block text-xs font-medium text-slate-600">
+                Account number
+                <input
+                  value={bankAccount}
+                  disabled={busy}
+                  onChange={(event) => setBankAccount(event.target.value)}
+                  autoComplete="off"
+                  placeholder="0150123456789"
+                  maxLength={44}
+                  className={`${input} mt-1.5 font-mono`}
+                />
+              </label>
               {banksError ? <p className="m-0 text-xs text-amber-700">{banksError}</p> : null}
             </div>
           )}
@@ -309,6 +289,7 @@ export default function SalesPayoutDestination({ current, loading, onSaved }: { 
             <button
               type="button"
               onClick={() => { setMode("view"); setError(""); }}
+              disabled={busy}
               className="inline-flex min-h-10 items-center rounded-lg px-3 text-sm font-medium text-slate-600 hover:bg-slate-100"
             >
               Cancel
@@ -339,6 +320,7 @@ export default function SalesPayoutDestination({ current, loading, onSaved }: { 
             <button
               type="button"
               onClick={() => { setMode("edit"); setPreview(null); }}
+              disabled={busy}
               className="inline-flex min-h-10 items-center rounded-lg px-3 text-sm font-medium text-slate-600 hover:bg-white"
             >
               Not me, change it
