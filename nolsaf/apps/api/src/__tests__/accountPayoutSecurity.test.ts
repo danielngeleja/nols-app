@@ -384,7 +384,8 @@ describe("secure payout destination update", () => {
     mocks.lookup.mockResolvedValue({ name: "ASHA MTUMWA", status: true, statusCode: 200, accountNumber: "12345678901234", bankName: "CRDB" });
     mocks.txAccountCreate.mockResolvedValue({ id: 11, userId: 44, type: "BANK", provider: "CRDB", accountNumber: "12345678901234", accountName: "ASHA MTUMWA", isVerified: true, verifiedAt: now, lastVerifiedAt: now, destinationChangedAt: now });
 
-    const lookup = await request(app()).post("/account/payouts/verify").send({ payoutPreferred: "BANK", bankName: "CRDB", bankAccountName: "ASHA MTUMWA", bankAccountNumber: "12345678901234", bankBranch: "MLIMANI CITY" });
+    const lookup = await request(app()).post("/account/payouts/verify").send({ payoutPreferred: "BANK", bankName: "CRDB", bankAccountNumber: "12345678901234", bankBranch: "MLIMANI CITY" }).expect(200);
+    expect(lookup.body.data.destination.accountName).toBe("ASHA MTUMWA");
     const response = await request(app()).put("/account/payouts").send({ challengeToken: lookup.body.data.challengeToken });
 
     expect(response.status).toBe(200);

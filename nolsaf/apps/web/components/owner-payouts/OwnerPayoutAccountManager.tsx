@@ -1,11 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { createPortal } from "react-dom";
 import Link from "next/link";
-import { AlertTriangle, ArrowRight, CheckCircle2, Clock, KeyRound, Loader2, ShieldCheck, UserCheck, Wallet, X } from "lucide-react";
+import { AlertTriangle, ArrowRight, Clock, KeyRound, Loader2, ShieldCheck, UserCheck, Wallet } from "lucide-react";
 import apiClient from "@/lib/apiClient";
-import SecurePayoutPreferenceCard from "@/components/SecurePayoutPreferenceCard";
+import SecurePayoutPreferenceCard, { canVerifyPayoutDestination } from "@/components/SecurePayoutPreferenceCard";
 import { formatEat, useNow } from "./shared";
 
 /**
@@ -17,9 +16,7 @@ import { formatEat, useNow } from "./shared";
 
 type Verification = {
   challengeToken: string;
-  expiresAt: string;
-  destination: { type: "BANK" | "MOBILE_MONEY"; provider: string; accountName: string; accountNumber: string; currency: string };
-  draft: Record<string, string>;
+  destination: { accountName: string };
 };
 
 type PayoutAccountRow = {
@@ -78,6 +75,7 @@ export default function OwnerPayoutAccountManager() {
       const payout = user?.payout && typeof user.payout === "object" ? user.payout : {};
       const values: Record<string, any> = {};
       for (const key of PAYOUT_KEYS) values[key] = clean(user[key] || payout[key]) || null;
+      values.mobileMoneyAccountName = clean(payout.mobileMoneyAccountName) || null;
       setSaved(values);
       setForm(values);
       setAccounts((rows as any)?.data?.accounts ?? []);
@@ -97,9 +95,7 @@ export default function OwnerPayoutAccountManager() {
   }, [load]);
 
   const preferred = clean(form.payoutPreferred).toUpperCase();
-  const detailsOk = preferred === "BANK"
-    ? Boolean(clean(form.bankName) && clean(form.bankAccountNumber) && clean(form.bankAccountName))
-    : preferred === "MOBILE_MONEY" && Boolean(clean(form.mobileMoneyProvider) && clean(form.mobileMoneyNumber));
+  const detailsOk = canVerifyPayoutDestination(form);
   const changed = PAYOUT_KEYS.some((key) => clean(form[key]) !== clean(saved[key]));
 
   const active = useMemo(() => {
@@ -132,7 +128,7 @@ export default function OwnerPayoutAccountManager() {
     try {
       const draft: Record<string, string> = preferred === "BANK" ? {
         payoutPreferred: "BANK", bankName: clean(form.bankName), bankAccountNumber: clean(form.bankAccountNumber),
-        bankAccountName: clean(form.bankAccountName), bankBranch: clean(form.bankBranch),
+        bankBranch: clean(form.bankBranch),
       } : {
         payoutPreferred: "MOBILE_MONEY",
         mobileMoneyProvider: clean(form.mobileMoneyProvider),
@@ -143,7 +139,7 @@ export default function OwnerPayoutAccountManager() {
       if (!verification?.challengeToken || !verification?.destination?.accountName) {
         throw new Error("The provider did not confirm an account holder name.");
       }
-      setPreview({ ...verification, draft });
+      setPreview(verification);
     } catch (err: any) {
       const data = err?.response?.data;
       setError(
@@ -162,6 +158,14 @@ export default function OwnerPayoutAccountManager() {
     setError(null);
     try {
       await apiClient.put("/api/account/payouts", { challengeToken: preview.challengeToken });
+      const savedDestination = {
+        ...form,
+        ...(preferred === "BANK"
+          ? { bankAccountName: preview.destination.accountName }
+          : { mobileMoneyAccountName: preview.destination.accountName }),
+      };
+      setSaved(savedDestination);
+      setForm(savedDestination);
       setPreview(null);
       setSuccess("Payout account verified and saved. A security wait applies before it can be used for eligible payouts. Saving it did not approve or send a payout.");
       await load();
@@ -198,7 +202,8 @@ export default function OwnerPayoutAccountManager() {
           saveDisabled={!detailsOk || !changed}
           saveError={error}
           saveSuccess={success}
-          onSave={verify}
+          verifiedAccountName={preview?.destination.accountName}
+          onSave={preview ? confirm : verify}
           onChange={(patch) => {
             setError(null);
             setSuccess(null);
@@ -288,80 +293,6 @@ export default function OwnerPayoutAccountManager() {
         </section>
       </aside>
 
-      {preview &&
-        createPortal(
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="payout-account-confirm-title"
-            className="fixed inset-0 z-[9999] flex items-center justify-center p-4"
-            onClick={(event) => {
-              if (event.target === event.currentTarget && !busy) setPreview(null);
-            }}
-          >
-            <div className="absolute inset-0 bg-slate-950/55" aria-hidden />
-            <div className="relative w-full max-w-md overflow-hidden rounded-lg border border-solid border-slate-200 bg-white shadow-2xl">
-              <div className="flex items-start justify-between gap-4 border-0 border-b border-solid border-slate-200 px-5 py-4">
-                <div>
-                  <h2 id="payout-account-confirm-title" className="m-0 text-base font-bold text-slate-900">Confirm account holder</h2>
-                  <p className="m-0 mt-1 text-xs text-slate-500">The provider matched this account. Check it before saving.</p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setPreview(null)}
-                  disabled={busy}
-                  className="grid h-8 w-8 place-items-center rounded-lg border-0 bg-transparent text-slate-400 hover:bg-slate-100 hover:text-slate-700"
-                  aria-label="Close"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
-              <div className="space-y-3 p-5">
-                <div className="rounded-md border border-solid border-emerald-200 bg-emerald-50/60 px-4 py-3">
-                  <p className="m-0 flex items-center gap-1.5 text-xs font-medium text-emerald-700">
-                    <CheckCircle2 className="h-4 w-4" aria-hidden /> Verified account holder
-                  </p>
-                  <p className="m-0 mt-1.5 break-words text-lg font-bold text-slate-900">{preview.destination.accountName}</p>
-                </div>
-                <dl className="m-0 divide-y divide-slate-100 rounded-md border border-solid border-slate-200 text-sm">
-                  <div className="flex justify-between gap-3 px-4 py-2.5">
-                    <dt className="text-slate-500">Provider</dt>
-                    <dd className="m-0 font-medium text-slate-800">
-                      {PROVIDER_NAMES[preview.destination.provider.toLowerCase()] ?? preview.destination.provider}
-                    </dd>
-                  </div>
-                  <div className="flex justify-between gap-3 px-4 py-2.5">
-                    <dt className="text-slate-500">Account</dt>
-                    <dd className="m-0 font-mono font-medium text-slate-800">{preview.destination.accountNumber}</dd>
-                  </div>
-                </dl>
-                <p className="m-0 text-xs text-slate-500">
-                  A {securityWaitingHours}-hour security wait applies after saving. Each payout still needs to qualify and be approved. This confirmation expires at {formatEat(preview.expiresAt)}.
-                </p>
-              </div>
-              <div className="flex flex-col-reverse gap-2 border-0 border-t border-solid border-slate-200 bg-slate-50 px-5 py-4 sm:flex-row sm:justify-end">
-                <button
-                  type="button"
-                  onClick={() => setPreview(null)}
-                  disabled={busy}
-                  className="h-10 rounded-md border border-solid border-slate-300 bg-white px-4 text-sm font-medium text-slate-700 hover:bg-slate-100"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  onClick={confirm}
-                  disabled={busy}
-                  className="inline-flex h-10 items-center justify-center gap-2 rounded-md border-0 bg-[#02665e] px-4 text-sm font-semibold text-white hover:bg-[#014d47] disabled:opacity-60"
-                >
-                  {busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <ShieldCheck className="h-4 w-4" aria-hidden />}
-                  Confirm and save
-                </button>
-              </div>
-            </div>
-          </div>,
-          document.body
-        )}
     </div>
   );
 }

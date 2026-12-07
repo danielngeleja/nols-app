@@ -186,7 +186,7 @@ const updatePayoutsSchema = z.discriminatedUnion("payoutPreferred", [
   z
     .object({
       payoutPreferred: z.literal("BANK"),
-      bankAccountName: z.string().trim().min(2).max(160),
+      bankAccountName: z.string().trim().max(160).optional(), // Legacy clients may still send this. AzamPay supplies the saved name.
       bankName: z.string().trim().min(1).max(160),
       bankAccountNumber: z.string().trim().regex(/^[A-Za-z0-9]{4,40}$/, "Enter a valid bank account number"),
       bankBranch: z.string().trim().max(100).optional().default(""),

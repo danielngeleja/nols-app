@@ -93,6 +93,7 @@ type AgentPayoutProfile = {
   bankBranch?: string | null;
   mobileMoneyProvider?: string | null;
   mobileMoneyNumber?: string | null;
+  mobileMoneyAccountName?: string | null;
 };
 
 const STAT_TONES: Record<string, string> = {
@@ -242,6 +243,7 @@ export default function AgentRevenuesPage() {
             bankBranch: me.bankBranch ?? null,
             mobileMoneyProvider: me.mobileMoneyProvider ?? null,
             mobileMoneyNumber: me.mobileMoneyNumber ?? null,
+            mobileMoneyAccountName: me.payout?.mobileMoneyAccountName ?? null,
           });
         }
       } catch {
