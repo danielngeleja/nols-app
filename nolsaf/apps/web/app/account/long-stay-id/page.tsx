@@ -55,6 +55,10 @@ function day(value: string | null) {
   return value ? new Date(`${value}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }) : "";
 }
 
+function RequiredMark() {
+  return <span className="text-red-700" aria-hidden="true">{" *"}</span>;
+}
+
 export default function LongStayIdPage() {
   const [identity, setIdentity] = useState<Identity | null>(null);
   const [loadError, setLoadError] = useState("");
@@ -69,13 +73,33 @@ export default function LongStayIdPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [editing, setEditing] = useState(false);
+  const loadVersion = useRef(0);
+  const submitting = useRef(false);
   const countries = useIsoCountries();
   const today = new Date(Date.now() + 3 * 3_600_000);
 
   useEffect(() => {
-    apiClient.get<Identity>("/api/customer/long-stay/identity")
-      .then((response) => setIdentity(response.data))
-      .catch((requestError) => setLoadError(requestError?.response?.data?.error || "Could not load your ID check."));
+    const load = async () => {
+      if (submitting.current) return;
+      const version = ++loadVersion.current;
+      try {
+        const response = await apiClient.get<Identity>("/api/customer/long-stay/identity");
+        if (version !== loadVersion.current) return;
+        setIdentity(response.data);
+        setLoadError("");
+      } catch (requestError: any) {
+        if (version === loadVersion.current) setLoadError(requestError?.response?.data?.error || "Could not load your ID check.");
+      }
+    };
+    const onVisible = () => { if (document.visibilityState === "visible") void load(); };
+    void load();
+    window.addEventListener("focus", onVisible);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      loadVersion.current++;
+      window.removeEventListener("focus", onVisible);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
   }, []);
 
   const chooseType = (next: IdType) => {
@@ -93,6 +117,7 @@ export default function LongStayIdPage() {
   const needsNationality = idType !== "NATIONAL_ID";
 
   const submit = async () => {
+    if (!identity || submitting.current) return;
     setError("");
     const compact = idNumber.toUpperCase().replace(/[\s-]/g, "");
     if (idType === "PASSPORT" && !idCountry) return setError("Choose the country that issued the passport.");
@@ -108,6 +133,8 @@ export default function LongStayIdPage() {
     if (needsBack && !files.back) return setError("Add a photo of the back of the card.");
     if (!files.selfie) return setError("Add a selfie holding the document.");
 
+    submitting.current = true;
+    loadVersion.current++;
     setBusy(true);
     try {
       const upload = async (file: File) => {
@@ -133,12 +160,14 @@ export default function LongStayIdPage() {
         selfie,
       });
       setIdentity(response.data);
+      setLoadError("");
       setEditing(false);
       setIdNumber("");
       setFiles({});
     } catch (requestError: any) {
       setError(requestError?.response?.data?.error || "Could not send your ID. Try again.");
     } finally {
+      submitting.current = false;
       setBusy(false);
     }
   };
@@ -163,7 +192,7 @@ export default function LongStayIdPage() {
         <section className="mt-5 overflow-hidden rounded-lg border border-solid border-slate-200 bg-white">
           {!identity && !loadError ? (
             <div className="grid min-h-32 place-items-center text-slate-400"><Loader2 className="h-5 w-5 animate-spin" /></div>
-          ) : loadError ? (
+          ) : !identity && loadError ? (
             <p className="m-0 p-5 text-sm text-red-700">{loadError}</p>
           ) : identity ? (
             <>
@@ -185,7 +214,7 @@ export default function LongStayIdPage() {
               {showForm ? (
                 <div className="space-y-5 border-0 border-t border-solid border-slate-100 p-5">
                   <div>
-                    <span className={labelCls}>Which document?</span>
+                    <span className={labelCls}>Which document?<RequiredMark /></span>
                     <div className="mt-1.5 grid gap-2 sm:grid-cols-3">
                       {DOCS.map(({ key, title, text, Icon }) => (
                         <button key={key} type="button" onClick={() => chooseType(key)} aria-pressed={idType === key}
@@ -201,16 +230,16 @@ export default function LongStayIdPage() {
                   <div className="grid gap-3 sm:grid-cols-2">
                     {idType === "NATIONAL_ID" ? (
                       <div>
-                        <label htmlFor="id-country" className={labelCls}>Issued by</label>
-                        <select id="id-country" value={idCountry} onChange={(e) => { setIdCountry(e.target.value); setError(""); }} className={field}>
+                        <label htmlFor="id-country" className={labelCls}>Issued by<RequiredMark /></label>
+                        <select required id="id-country" value={idCountry} onChange={(e) => { setIdCountry(e.target.value); setError(""); }} className={field}>
                           {NATIONAL_ID_COUNTRIES.map((c) => <option key={c.code} value={c.code}>{countryName(c.code)} ({c.card})</option>)}
                         </select>
                         <p className="m-0 mt-1 text-xs text-slate-500">From another country? Use your passport.</p>
                       </div>
                     ) : idType === "PASSPORT" ? (
                       <div>
-                        <label htmlFor="id-country" className={labelCls}>Issuing country</label>
-                        <select id="id-country" value={idCountry} onChange={(e) => { setIdCountry(e.target.value); if (!nationality) setNationality(e.target.value); setError(""); }} className={field}>
+                        <label htmlFor="id-country" className={labelCls}>Issuing country<RequiredMark /></label>
+                        <select required id="id-country" value={idCountry} onChange={(e) => { setIdCountry(e.target.value); if (!nationality) setNationality(e.target.value); setError(""); }} className={field}>
                           <option value="">Choose a country</option>
                           {countries.map((c) => <option key={c.code} value={c.code}>{c.name}</option>)}
                         </select>
@@ -223,30 +252,30 @@ export default function LongStayIdPage() {
                     )}
                     {needsNationality ? (
                       <div>
-                        <label htmlFor="nationality" className={labelCls}>Nationality</label>
-                        <select id="nationality" value={nationality} onChange={(e) => { setNationality(e.target.value); setError(""); }} className={field}>
+                        <label htmlFor="nationality" className={labelCls}>Nationality<RequiredMark /></label>
+                        <select required id="nationality" value={nationality} onChange={(e) => { setNationality(e.target.value); setError(""); }} className={field}>
                           <option value="">Choose a country</option>
                           {countries.filter((c) => idType !== "RES_PERMIT" || c.code !== "TZ").map((c) => <option key={c.code} value={c.code}>{c.name}</option>)}
                         </select>
                       </div>
                     ) : null}
                     <div className={needsNationality ? "sm:col-span-2" : ""}>
-                      <label htmlFor="id-number" className={labelCls}>{idType === "PASSPORT" ? "Passport number" : idType === "RES_PERMIT" ? "Permit number" : `${card?.card ?? "ID"} number`}</label>
-                      <input id="id-number" value={idNumber} onChange={(e) => { setIdNumber(e.target.value); setError(""); }} autoComplete="off" spellCheck={false}
+                      <label htmlFor="id-number" className={labelCls}>{idType === "PASSPORT" ? "Passport number" : idType === "RES_PERMIT" ? "Permit number" : `${card?.card ?? "ID"} number`}<RequiredMark /></label>
+                      <input required id="id-number" value={idNumber} onChange={(e) => { setIdNumber(e.target.value); setError(""); }} autoComplete="off" spellCheck={false}
                         placeholder={idType === "PASSPORT" ? "AB1234567" : idType === "RES_PERMIT" ? "As printed" : card?.placeholder} className={`${field} font-mono`} />
                       <p className="m-0 mt-1 text-xs text-slate-500">{idType === "PASSPORT" ? "Up to 9 letters and digits, as in the line at the bottom of the photo page." : idType === "RES_PERMIT" ? "6 to 20 letters and digits." : card?.hint}</p>
                     </div>
                   </div>
 
                   <div>
-                    <label htmlFor="holder-name" className={labelCls}>Full name, as printed</label>
-                    <input id="holder-name" value={holderName} onChange={(e) => { setHolderName(e.target.value); setError(""); }} maxLength={120} autoComplete="name" className={field} />
+                    <label htmlFor="holder-name" className={labelCls}>Full name, as printed<RequiredMark /></label>
+                    <input required id="holder-name" value={holderName} onChange={(e) => { setHolderName(e.target.value); setError(""); }} maxLength={120} autoComplete="name" className={field} />
                     <p className="m-0 mt-1 text-xs text-slate-500">Type it the way it appears on the document, including middle names.</p>
                   </div>
 
                   <div className="grid gap-3 sm:grid-cols-2">
                     <div className="min-w-0">
-                      <label htmlFor="tenant-id-birth-date" className={labelCls}>Date of birth</label>
+                      <label htmlFor="tenant-id-birth-date" className={labelCls}>Date of birth<RequiredMark /></label>
                       <div className="mt-1.5">
                         <DatePickerField id="tenant-id-birth-date" label={dateOfBirth ? `Date of birth, ${day(dateOfBirth)}` : "Date of birth"}
                           placeholder="Select birth date" value={dateOfBirth} allowPast twoMonths={false} squared strongBorder disabled={busy}
@@ -255,7 +284,7 @@ export default function LongStayIdPage() {
                       </div>
                     </div>
                     <div className="min-w-0">
-                      <label htmlFor="tenant-id-expiry-date" className={labelCls}>Document expiry date</label>
+                      <label htmlFor="tenant-id-expiry-date" className={labelCls}>Document expiry date<RequiredMark /></label>
                       <div className="mt-1.5">
                         <DatePickerField id="tenant-id-expiry-date" label={expiresOn ? `Document expiry date, ${day(expiresOn)}` : "Document expiry date"}
                           placeholder="Select expiry date" value={expiresOn} allowPast={false} twoMonths={false} squared strongBorder disabled={busy}
@@ -313,10 +342,10 @@ function PhotoPick({ label, file, onPick, onError, selfie }: { label: string; fi
   return (
     <>
       <input ref={ref} type="file" accept="image/jpeg,image/png,image/webp" capture={selfie ? "user" : undefined} className="hidden" onChange={(e) => pick(e.target.files?.[0])} />
-      <button type="button" onClick={() => ref.current?.click()}
+      <button type="button" aria-label={`${label}, required`} onClick={() => ref.current?.click()}
         className={`flex min-h-20 cursor-pointer flex-col items-center justify-center gap-1 rounded-md border border-dashed px-2 py-3 text-center text-xs [font-family:inherit] ${file ? "border-[#02665e] bg-[#02665e]/5 text-[#02665e]" : "border-slate-300 bg-slate-50 text-slate-600 hover:border-[#02665e]"}`}>
         {file ? <FileImage className="h-5 w-5" /> : selfie ? <Camera className="h-5 w-5 text-slate-400" /> : <Upload className="h-5 w-5 text-slate-400" />}
-        <span className="font-semibold">{label}</span>
+        <span className="font-semibold">{label}<RequiredMark /></span>
         <span className="max-w-full truncate text-[11px] text-slate-500">{file ? file.name : "Choose a photo"}</span>
       </button>
     </>

@@ -7,6 +7,7 @@ const router = Router();
 const TOKEN = /^[A-Za-z0-9_-]{32}$/;
 
 router.get("/:token", (async (req, res) => {
+  res.setHeader("Cache-Control", "private, no-store");
   const token = String(req.params.token || "");
   if (!TOKEN.test(token)) return res.status(400).json({ ok: false, error: "Invalid trip link" });
   const share = await prisma.tripShare.findUnique({ where: { token } });
@@ -28,7 +29,16 @@ router.get("/:token", (async (req, res) => {
   const firstName = String(traveller?.name || "Traveller").trim().split(/\s+/)[0] || "Traveller";
   return res.json({
     ok: true,
-    trip: snapshot,
+    trip: {
+      serviceKind: snapshot.serviceKind,
+      title: snapshot.title,
+      destination: snapshot.destination,
+      pickupArea: snapshot.pickupArea,
+      startAt: snapshot.startAt,
+      endAt: snapshot.endAt,
+      status: snapshot.status,
+      provider: snapshot.provider,
+    },
     travellerName: firstName,
     support,
     emergencyContacts: LOCAL_EMERGENCY_CONTACTS,

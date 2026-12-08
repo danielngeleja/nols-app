@@ -8,10 +8,8 @@ import { headers } from "next/headers";
 import ToastContainer from "../components/ToastContainer";
 import SuspendedAccessOverlay from "../components/SuspendedAccessOverlay";
 import MobilePublicNav from "../components/MobilePublicNav";
-import CookieConsent from "../components/CookieConsent";
-import AcquisitionTracker from "../components/AcquisitionTracker";
 import GlobalAlertGuard from "../components/GlobalAlertGuard";
-import ClientErrorReporter from "../components/ClientErrorReporter";
+import SiteOptionalChrome from "../components/SiteOptionalChrome";
 import PerformanceMeasureGuard from "../components/PerformanceMeasureGuard";
 import RouteChromeShell from "../components/RouteChromeShell";
 import RouteProgress from "../components/RouteProgress";
@@ -98,7 +96,6 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
           dangerouslySetInnerHTML={{ __html: serializeJsonLd(jsonLd) }}
         />
         <GlobalAlertGuard />
-        <ClientErrorReporter />
         <PerformanceMeasureGuard />
         <Suspense fallback={null}>
           <RouteProgress />
@@ -113,8 +110,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
         <Suspense fallback={null}>
           <MobilePublicNav />
         </Suspense>
-        <CookieConsent />
-        <AcquisitionTracker />
+        <SiteOptionalChrome />
       </body>
     </html>
   );

@@ -13,9 +13,9 @@
  *    tenant has 48 hours to pay (milestone 6).
  */
 import { z } from "zod";
-import { computeLongStayQuote, LONG_STAY_MAX_TERM_MONTHS, LongStayQuoteError, longStayOpen } from "./fees.js";
+import { LONG_STAY_MAX_TERM_MONTHS, LongStayQuoteError, longStayOpen } from "./fees.js";
 import { buildLease, addMonths, leaseHash, leaseRulesFrom, LEASE_VERSION, type LeaseInput } from "./lease.js";
-import { currentLongStayRates, discountForTerm, landlordGate, landlordGateRefusal, rentForTerm, rowToTerms, todayInEat } from "./listing.js";
+import { currentLongStayRates, discountForTerm, landlordGate, landlordGateRefusal, quoteLongStayTerm, rowToTerms, todayInEat } from "./listing.js";
 import { tenantPaymentRefusal } from "./tenantIdentity.js";
 import { CONFIRM_WITHIN_HOURS, logEvent, MAX_OPEN_REQUESTS_PER_TENANT, moveTenancy, newTenancyRef, TenancyError } from "./tenancyService.js";
 import { isTenancyStatus, RESERVATION_HOLD_STATUSES, TENANCY_DATE_HOLD_STATUSES } from "./tenancyState.js";
@@ -85,7 +85,7 @@ export async function quoteForHome(db: any, propertyKey: string, termMonths: num
   const max = terms.maxTermMonths ?? LONG_STAY_MAX_TERM_MONTHS;
   if (termMonths < terms.minTermMonths || termMonths > max) throw new TenancyError(`Choose a term from ${terms.minTermMonths} to ${max} months.`);
   try {
-    const quote = computeLongStayQuote({ monthlyRent: rentForTerm(terms, termMonths), termMonths, upfrontMonths: Math.min(terms.upfrontMonths, termMonths), currency: terms.currency, rates: await currentLongStayRates(db) });
+    const quote = quoteLongStayTerm(terms, termMonths, await currentLongStayRates(db));
     return { ...quote, listedRent: terms.monthlyRent, discountPercent: discountForTerm(terms, termMonths) };
   } catch (error) {
     if (error instanceof LongStayQuoteError) throw new TenancyError(error.message);
@@ -212,11 +212,10 @@ export async function acceptOffer(db: any, tenancy: any, landlordId: number, tod
   await assertDatesFree(db, tenancy, moveIn, end);
 
   const rates = await currentLongStayRates(db);
-  const upfront = Math.min(terms.upfrontMonths, tenancy.termMonths);
   let quote;
   try {
     // A longer lease gets the listing's discount, frozen into the money and the lease here.
-    quote = computeLongStayQuote({ monthlyRent: rentForTerm(terms, tenancy.termMonths), termMonths: tenancy.termMonths, upfrontMonths: upfront, currency: terms.currency, rates });
+    quote = quoteLongStayTerm(terms, tenancy.termMonths, rates);
   } catch (error) {
     if (error instanceof LongStayQuoteError) throw new TenancyError(error.message);
     throw error;
@@ -235,7 +234,7 @@ export async function acceptOffer(db: any, tenancy: any, landlordId: number, tod
     moveInDate: moveIn,
     endDate: end,
     termMonths: tenancy.termMonths,
-    upfrontMonths: upfront,
+    upfrontMonths: quote.upfrontMonths,
     currency: quote.currency,
     monthlyRent: quote.monthlyRent,
     firstMonthViaNolsaf: quote.monthlyRent,
@@ -258,7 +257,7 @@ export async function acceptOffer(db: any, tenancy: any, landlordId: number, tod
     endDate: new Date(`${end}T00:00:00Z`),
     currency: quote.currency,
     monthlyRent: quote.monthlyRent,
-    upfrontMonths: upfront,
+    upfrontMonths: quote.upfrontMonths,
     landlordPercent: rates.landlordPercent,
     tenantPercent: rates.tenantPercent,
     landlordCapMonths: rates.landlordCapMonths,

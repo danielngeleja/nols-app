@@ -14,6 +14,7 @@ export type SafeTripSnapshot = {
   serviceId: number;
   title: string;
   destination: string | null;
+  pickupArea?: string | null;
   startAt: Date | null;
   endAt: Date | null;
   status: string;
@@ -137,6 +138,7 @@ export async function loadTripSnapshot(kind: TripServiceKind, serviceId: number,
     serviceId: row.id,
     title: row.property?.title ? `Ride to ${row.property.title}` : "NoLSAF ride",
     destination: location([row.toRegion, row.toDistrict, row.toAddress]),
+    pickupArea: location([row.fromDistrict, row.fromRegion]),
     startAt: row.pickupTime || row.scheduledDate,
     endAt: row.dropoffTime,
     status: row.status,

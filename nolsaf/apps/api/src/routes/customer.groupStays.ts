@@ -24,6 +24,7 @@ import { signGroupStayReceiptToken } from "../lib/groupStayReceiptToken.js";
 import { getEffectiveCommissionPercent, roundMoney } from "../lib/accommodationPayout.js";
 import { DEPOSIT_PAYMENT_WINDOW_MS, FULL_PAYMENT_WINDOW_MS, notifyAgencyPartnerAboutGroup } from "../lib/salesAgencyGroups.js";
 import { mapGroupStayLifecycle } from "../lib/serviceLifecycle.js";
+import { groupStayCustomerStatus, startOfEatDay } from "../lib/groupStayExpiry.js";
 import { getPaymentMethodAvailability } from "../lib/serviceAvailability.js";
 import { verifyMnoWalletForCheckout } from "../services/azampay/mnoPreflight.js";
 import {
@@ -116,13 +117,9 @@ router.get("/", async (req, res) => {
     const now = new Date();
     const groupStaysWithValidity = (groupBookings as any[]).map((gb: any) => {
       const checkOut = gb.checkOut ? new Date(gb.checkOut) : null;
-      // For PENDING bookings, they're still valid (waiting for admin review)
-      // For other bookings, check if checkout date hasn't passed and not canceled
-      const isValid = gb.status === "PENDING" 
-        ? true 
-        : checkOut 
-          ? checkOut >= now && gb.status !== "CANCELED" 
-          : gb.status !== "CANCELED" && gb.status !== "COMPLETED";
+      const status = groupStayCustomerStatus(gb, now);
+      const closed = ["CANCELED", "COMPLETED", "EXPIRED"].includes(status);
+      const isValid = !closed && (status === "PENDING" || !checkOut || checkOut >= now);
       
       // Format passengers to match frontend expectations
       const formattedPassengers = gb.passengers?.map((p: any) => ({
@@ -160,7 +157,7 @@ router.get("/", async (req, res) => {
         id: gb.id,
         groupStayReference: customerRecordReference("group-stay", gb.id),
         auction: {
-          isOpenForClaims: gb.isOpenForClaims,
+          isOpenForClaims: !closed && gb.isOpenForClaims,
           recommendedPropertyCount: coerceIdArray(gb.recommendedPropertyIds).length,
           confirmedPropertyId: gb.confirmedPropertyId ?? null,
         },
@@ -177,7 +174,7 @@ router.get("/", async (req, res) => {
         },
         checkIn: gb.checkIn,
         checkOut: gb.checkOut,
-        status: gb.status,
+        status,
         totalAmount: gb.totalAmount,
         depositAmount: gb.depositAmount != null ? Number(gb.depositAmount) : null,
         ownerAmount: gb.ownerAmount != null ? Number(gb.ownerAmount) : null,
@@ -225,11 +222,11 @@ router.get("/", async (req, res) => {
           arrangementNotes: gb.arrangementNotes ?? null,
         },
         lifecycle: mapGroupStayLifecycle({
-          bookingStatus: gb.status,
+          bookingStatus: status,
           depositPaid: Boolean(gb.depositPaid),
           depositPaidAt: gb.depositPaidAt,
           depositAmount: gb.depositAmount,
-          depositExpired: gb.status === "AWAITING_DEPOSIT" && !gb.depositPaid && Boolean(gb.depositDueAt) && new Date(gb.depositDueAt).getTime() < now.getTime(),
+          depositExpired: status === "EXPIRED" && !gb.depositPaid,
           confirmedPropertyId: gb.confirmedPropertyId,
           cancellationLoaded: false,
         }),
@@ -241,12 +238,7 @@ router.get("/", async (req, res) => {
           currency: gb.currency || "TZS",
           commissionPercent: gb.commissionPercent != null ? Number(gb.commissionPercent) : null,
           ownerAmount: gb.ownerAmount != null ? Number(gb.ownerAmount) : null,
-          // Deposit window lapsed without payment while awaiting it.
-          expired:
-            gb.status === "AWAITING_DEPOSIT" &&
-            !gb.depositPaid &&
-            !!gb.depositDueAt &&
-            new Date(gb.depositDueAt).getTime() < now.getTime(),
+          expired: status === "EXPIRED" && !gb.depositPaid,
         },
       };
     });
@@ -424,6 +416,8 @@ router.post("/:id/auction-confirm", async (req, res) => {
         status: true,
         recommendedPropertyIds: true,
         confirmedPropertyId: true,
+        depositPaid: true,
+        depositDueAt: true,
         checkIn: true,
         checkOut: true,
         roomsNeeded: true,
@@ -438,6 +432,9 @@ router.post("/:id/auction-confirm", async (req, res) => {
     }
     if (booking.confirmedPropertyId) {
       return res.status(409).json({ error: "A property has already been confirmed" });
+    }
+    if (groupStayCustomerStatus(booking) !== "PENDING" || booking.depositPaid) {
+      return res.status(409).json({ error: "This request is closed. Start a new group stay request to choose an offer." });
     }
 
     const recommendedIds = coerceIdArray((booking as any).recommendedPropertyIds);
@@ -475,8 +472,11 @@ router.post("/:id/auction-confirm", async (req, res) => {
     const depositAmount = isFull ? totalAmount : commissionAmount;
     const depositDueAt = new Date(now.getTime() + (isFull ? FULL_PAYMENT_WINDOW_MS : DEPOSIT_PAYMENT_WINDOW_MS));
 
-    await (prisma as any).groupBooking.update({
-      where: { id: bookingId },
+    const selected = await prisma.groupBooking.updateMany({
+      where: {
+        id: bookingId, status: "PENDING", depositPaid: false, confirmedPropertyId: null,
+        OR: [{ checkIn: null }, { checkIn: { gte: startOfEatDay(now) } }],
+      },
       data: {
         confirmedPropertyId: propertyId,
         propertyConfirmedAt: now,
@@ -495,6 +495,7 @@ router.post("/:id/auction-confirm", async (req, res) => {
         depositDueAt,
       },
     });
+    if (!selected.count) return res.status(409).json({ error: "This request can no longer accept an offer." });
 
     // Keep the chosen claim in REVIEWING (NOT accepted yet) and reject the other
     // shortlisted offers. The winning claim only becomes ACCEPTED once the customer
@@ -615,6 +616,7 @@ router.get("/:id/deposit-status", async (req, res) => {
         depositPaidAt: true,
         depositDueAt: true,
         paymentMode: true,
+        checkIn: true,
       },
     });
 
@@ -624,7 +626,7 @@ router.get("/:id/deposit-status", async (req, res) => {
 
     return res.json({
       ok: true,
-      status: booking.status,
+      status: groupStayCustomerStatus(booking),
       // FULL: everything is paid to NoLSAF now and nothing is paid at the property.
       paymentMode: (booking as any).paymentMode === "FULL" ? "FULL" : "DEPOSIT",
       totalAmount: booking.totalAmount != null ? Number(booking.totalAmount) : null,
@@ -793,17 +795,19 @@ async function loadAwaitingDepositBooking(bookingId: number, userId: number) {
       currency: true,
       paymentRef: true,
       depositDueAt: true,
+      checkIn: true,
     },
   });
 
   if (!booking) {
     return { ok: false, error: { status: 404, body: { ok: false, error: "not_found", message: "Group booking not found or access denied" } } } as const;
   }
-  if (booking.status.toUpperCase() !== "AWAITING_DEPOSIT" || booking.depositPaid) {
-    return { ok: false, error: { status: 400, body: { ok: false, error: "not_awaiting_deposit", message: "This booking is not awaiting a deposit payment." } } } as const;
-  }
-  if ((booking as any).depositDueAt && new Date((booking as any).depositDueAt).getTime() < Date.now()) {
+  const status = groupStayCustomerStatus(booking);
+  if (status === "EXPIRED" && !booking.depositPaid) {
     return { ok: false, error: { status: 400, body: { ok: false, error: "deposit_expired", message: "The deposit window for this offer has expired. Please request a new group stay offer." } } } as const;
+  }
+  if (status !== "AWAITING_DEPOSIT" || booking.depositPaid) {
+    return { ok: false, error: { status: 400, body: { ok: false, error: "not_awaiting_deposit", message: "This booking is not awaiting a deposit payment." } } } as const;
   }
   const depositAmount = Math.round(Number(booking.depositAmount || 0));
   if (!Number.isFinite(depositAmount) || depositAmount <= 0) {

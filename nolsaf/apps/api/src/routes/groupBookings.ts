@@ -13,6 +13,7 @@ import { prisma } from "@nolsaf/prisma";
 import { requireAuth, type AuthedRequest } from "../middleware/auth.js";
 import { sanitizeText } from "../lib/sanitize.js";
 import { notifyAdmins, notifyUser } from "../lib/notifications.js";
+import { groupStayCustomerStatus } from "../lib/groupStayExpiry.js";
 import {
   CreateGroupBookingInput,
   UpdateGroupBookingStatusInput,
@@ -380,9 +381,13 @@ const getGroupBookings: RequestHandler = async (req, res) => {
     // Calculate pagination metadata
     const totalPages = Math.ceil(totalCount / query.pageSize);
     
+    const now = new Date();
     return (res as Response).json({
       success: true,
-      data: bookings,
+      data: bookings.map((booking: any) => {
+        const status = groupStayCustomerStatus(booking, now);
+        return status === booking.status ? booking : { ...booking, status, isOpenForClaims: false };
+      }),
       pagination: {
         page: query.page,
         pageSize: query.pageSize,
@@ -464,9 +469,10 @@ const getGroupBookingById: RequestHandler = async (req, res) => {
       });
     }
     
+    const status = groupStayCustomerStatus(booking);
     return (res as Response).json({
       success: true,
-      data: booking,
+      data: status === booking.status ? booking : { ...booking, status, isOpenForClaims: false },
     });
   } catch (error) {
     console.error("[GroupBooking] Retrieval by ID error:", error);

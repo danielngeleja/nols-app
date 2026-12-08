@@ -13,7 +13,7 @@ import jwt from "jsonwebtoken";
 import { prisma } from "@nolsaf/prisma";
 import { blockImpersonated, requireAuth } from "../middleware/auth.js";
 import { checkTenancyPayable, isTenancyPaymentRef, newTenancyPaymentRef, settleTenancyPayment } from "../lib/longStay/payment.js";
-import { loadOwnTenancy, TenancyError } from "../lib/longStay/tenancyService.js";
+import { isTenancyRef, loadOwnTenancy, TenancyError } from "../lib/longStay/tenancyService.js";
 import { computeDraftBookingAvailability, unavailableDraftPaymentResponse } from "../lib/draftBookingAvailability.js";
 import { getPaymentMethodAvailability } from "../lib/serviceAvailability.js";
 import {
@@ -431,17 +431,75 @@ router.post("/initiate", requireAuth, coralUserLimiter, coralTargetLimiter, asyn
 });
 
 /**
- * POST /api/payments/coralcommerce/card/tenancy/initiate { ref }
+ * POST /api/payments/coralcommerce/card/tenancy/initiate { ref, client? }
  * Long-stay first month + tenant fee (lib/longStay/payment.ts). Only the
  * tenant of the tenancy, never during a support session, only while the
  * 48-hour window is open, and only for the frozen booking amount.
  */
-const tenancyInitiateSchema = z.object({ ref: z.string().min(10).max(40) }).strict();
+const tenancyInitiateSchema = z.object({ ref: z.string().min(10).max(40), client: z.literal("app").optional() }).strict();
+const TENANCY_CHECKOUT_START_MS = 2 * 60 * 1000;
+
+type TenancyCheckoutTarget = { id: number; publicRef: string; paymentRef: string | null; checkoutSessionId: string | null };
+type TenancyCharge = { amount: number; currency: "TZS" | "USD" };
+type CheckoutClient = "app" | "web";
+
+/** Keep a published session reusable. Only replace a declined or never-published attempt. */
+async function claimTenancyCheckout(tenancy: TenancyCheckoutTarget, charge: TenancyCharge, client: CheckoutClient) {
+  return prisma.$transaction(async (tx) => {
+    const current = tenancy.checkoutSessionId;
+    if (current) {
+      const event = await tx.paymentEvent.findUnique({ where: { eventId: `${current}-INIT` } });
+      if (event?.provider !== "CORALCOMMERCE" || (event.payload as any)?.nolsafTenancyRef !== tenancy.publicRef) {
+        throw new TenancyError("The current card payment could not be checked. Refresh the booking or contact NoLSAF.", 409);
+      }
+      if (event.status === "PENDING" && event.checkoutUrl) {
+        const active = await tx.tenancy.findFirst({
+          where: { id: tenancy.id, status: "AWAITING_PAYMENT", paidAt: null, checkoutSessionId: current },
+          select: { id: true },
+        });
+        if (!active) throw new TenancyError("This lease changed. Refresh the booking.", 409);
+        return { paymentRef: current, checkoutUrl: event.checkoutUrl, returnClient: (event.payload as any)?.client === "app" ? "app" as const : "web" as const };
+      }
+      if (event.status === "PENDING") {
+        if (Date.now() - event.updatedAt.getTime() < TENANCY_CHECKOUT_START_MS) {
+          throw new TenancyError("Card checkout is starting. Try again in a moment.", 409);
+        }
+        const recovered = await tx.paymentEvent.updateMany({
+          where: { eventId: event.eventId, status: "PENDING", checkoutUrl: null, updatedAt: event.updatedAt },
+          data: { status: "FAILED" },
+        });
+        if (recovered.count !== 1) throw new TenancyError("Card checkout changed. Try again.", 409);
+      } else if (event.status !== "FAILED") {
+        throw new TenancyError("Card payment is being confirmed. Refresh the booking.", 409);
+      }
+    }
+
+    const paymentRef = newTenancyPaymentRef();
+    const bound = await tx.tenancy.updateMany({
+      where: { id: tenancy.id, status: "AWAITING_PAYMENT", paidAt: null, checkoutSessionId: current, paymentRef: tenancy.paymentRef },
+      data: { paymentRef: tenancy.paymentRef ?? paymentRef, checkoutSessionId: paymentRef },
+    });
+    if (bound.count !== 1) throw new TenancyError("This lease changed. Refresh and try again.", 409);
+    await tx.paymentEvent.create({
+      data: {
+        provider: "CORALCOMMERCE",
+        eventId: `${paymentRef}-INIT`,
+        amount: charge.amount,
+        currency: charge.currency,
+        status: "PENDING",
+        paymentChannel: "CARD",
+        payload: { paymentRef, nolsafTenancyRef: tenancy.publicRef, client },
+      },
+    });
+    return { paymentRef, checkoutUrl: null, returnClient: client };
+  });
+}
 
 // Resolved per request so modules that mock the auth middleware without it still load.
 const noSupportSession = (req: any, res: any, next: any) => (blockImpersonated as any)(req, res, next);
 
 router.post("/tenancy/initiate", requireAuth, noSupportSession, coralUserLimiter, async (req, res) => {
+  let unpublishedRef: string | null = null;
   try {
     const parsed = tenancyInitiateSchema.safeParse(req.body ?? {});
     if (!parsed.success) return res.status(400).json({ error: "validation_error" });
@@ -452,26 +510,17 @@ router.post("/tenancy/initiate", requireAuth, noSupportSession, coralUserLimiter
     const config = requiredCoralConfig();
     if (!config) return res.status(503).json({ error: "payment_unavailable", message: "Card payments are not configured" });
 
-    let tenancy: any;
-    let charge: { amount: number; currency: "TZS" | "USD" };
-    try {
-      tenancy = await loadOwnTenancy(prisma, parsed.data.ref, "TENANT", userId);
-      charge = await checkTenancyPayable(prisma, tenancy, userId);
-    } catch (error) {
-      if (error instanceof TenancyError) return res.status(error.status).json({ error: "not_payable", message: error.message });
-      throw error;
-    }
-
-    // One reference per tenancy, reused on retries, so a late callback for an
-    // earlier attempt still finds its tenancy.
-    const paymentRef = tenancy.paymentRef ?? newTenancyPaymentRef();
-    const idemKey = `coral-tenancy-${tenancy.publicRef}`;
-    const cached = await idemGet(idemKey);
-    if (cached && tenancy.paymentRef) return res.json({ ok: true, cached: true, ...cached });
+    const tenancy = await loadOwnTenancy(prisma, parsed.data.ref, "TENANT", userId);
+    const charge = await checkTenancyPayable(prisma, tenancy, userId);
+    const client = parsed.data.client ?? "web";
+    const attempt = await claimTenancyCheckout(tenancy, charge, client);
+    if (attempt.checkoutUrl) return res.json({ ok: true, cached: true, ...attempt, status: "PENDING" });
+    const { paymentRef } = attempt;
+    unpublishedRef = paymentRef;
 
     const payer = await prisma.user.findUnique({ where: { id: userId }, select: { fullName: true, name: true, email: true, phone: true } });
     const property = await prisma.property.findUnique({ where: { id: tenancy.propertyId }, select: { title: true } });
-    const postbackParams = { kind: "long_stay" };
+    const postbackParams = { kind: "long_stay", client: client === "app" ? "app" : undefined };
     const coralBody = {
       Transaction: {
         Version: "3.16",
@@ -535,35 +584,32 @@ router.post("/tenancy/initiate", requireAuth, noSupportSession, coralUserLimiter
       return res.status(502).json({ error: "payment_failed", message: coralResult.message || "Card payment could not be started" });
     }
 
-    // Bind the reference to this tenancy only while it is still awaiting payment.
-    const bound = await prisma.tenancy.updateMany({
-      where: { id: tenancy.id, status: "AWAITING_PAYMENT", paidAt: null, OR: [{ paymentRef: null }, { paymentRef }] },
-      data: { paymentRef, checkoutSessionId: truncate(paymentRef, 120) },
+    const published = await prisma.$transaction(async (tx) => {
+      const active = await tx.tenancy.findFirst({
+        where: { id: tenancy.id, status: "AWAITING_PAYMENT", paidAt: null, checkoutSessionId: paymentRef },
+        select: { id: true },
+      });
+      if (!active) return false;
+      const event = await tx.paymentEvent.updateMany({
+        where: { eventId: `${paymentRef}-INIT`, status: "PENDING", checkoutUrl: null },
+        data: { checkoutUrl: coralResult.redirectUrl, rawStatus: coralResult.code },
+      });
+      return event.count === 1;
     });
-    if (bound.count !== 1) return res.status(409).json({ error: "not_payable", message: "This lease changed. Refresh and try again." });
-
-    await prisma.paymentEvent.upsert({
-      where: { eventId: `${paymentRef}-INIT` },
-      update: { status: "PENDING", checkoutUrl: coralResult.redirectUrl.slice(0, 2048), rawStatus: coralResult.code },
-      create: {
-        provider: "CORALCOMMERCE",
-        eventId: `${paymentRef}-INIT`,
-        amount: charge.amount,
-        currency: charge.currency,
-        status: "PENDING",
-        paymentChannel: "CARD",
-        checkoutUrl: coralResult.redirectUrl.slice(0, 2048),
-        rawStatus: coralResult.code,
-        payload: { paymentRef, nolsafTenancyRef: tenancy.publicRef, client: "web" },
-      },
-    }).catch((dbErr: any) => console.warn("[CoralCommerce/Card] long-stay PaymentEvent failed:", dbErr?.message ?? dbErr));
-
-    const result = { paymentRef, checkoutUrl: coralResult.redirectUrl, status: "PENDING" };
-    await idemSet(idemKey, result);
-    return res.json({ ok: true, ...result });
+    if (!published) throw new TenancyError("Card checkout changed. Refresh the booking.", 409);
+    unpublishedRef = null;
+    return res.json({ ok: true, paymentRef, checkoutUrl: coralResult.redirectUrl, returnClient: client, status: "PENDING" });
   } catch (err: any) {
+    if (err instanceof TenancyError) return res.status(err.status).json({ error: "not_payable", message: err.message });
     console.error("[CoralCommerce/Card] /tenancy/initiate unhandled error:", err?.message ?? "unknown");
     return res.status(500).json({ error: "internal_error", message: "An unexpected error occurred" });
+  } finally {
+    if (unpublishedRef) {
+      await prisma.paymentEvent.updateMany({
+        where: { eventId: `${unpublishedRef}-INIT`, status: "PENDING", checkoutUrl: null },
+        data: { status: "FAILED" },
+      }).catch(() => undefined);
+    }
   }
 });
 
@@ -683,9 +729,23 @@ async function handleCoralNotification(kind: "callback" | "postback", encryptedV
   }
   const isNrmsReference = /^NRMS-/i.test(paymentRef);
   // Long-stay first-month payments (lib/longStay/payment.ts) use their own LST- reference.
-  const tenancy = isTenancyPaymentRef(paymentRef)
-    ? await prisma.tenancy.findFirst({ where: { paymentRef }, select: { id: true, publicRef: true, status: true, paidAt: true, bookingAmount: true, currency: true } })
+  const tenancySelect = { id: true, publicRef: true, status: true, paidAt: true, paymentRef: true, bookingAmount: true, currency: true } as const;
+  const isLongStayReference = isTenancyPaymentRef(paymentRef);
+  let tenancy = isLongStayReference
+    ? await prisma.tenancy.findFirst({ where: { paymentRef }, select: tenancySelect })
     : null;
+  if (isLongStayReference && !tenancy) {
+    // The first reference stays on the tenancy. Each later attempt is linked
+    // before Coral is called so delayed notices can still find the same lease.
+    const attempt = await prisma.paymentEvent.findUnique({
+      where: { eventId: `${paymentRef}-INIT` },
+      select: { provider: true, payload: true },
+    });
+    const publicRef = (attempt?.payload as any)?.nolsafTenancyRef;
+    if (attempt?.provider === "CORALCOMMERCE" && isTenancyRef(publicRef)) {
+      tenancy = await prisma.tenancy.findUnique({ where: { publicRef }, select: tenancySelect });
+    }
+  }
 
   const invoice = (isNrmsReference || tenancy) ? null : await prisma.invoice.findFirst({
     where: { paymentRef },
@@ -909,7 +969,11 @@ async function handleCoralNotification(kind: "callback" | "postback", encryptedV
         provider: "CORALCOMMERCE",
         status: { in: statusBeforeSettlement === "SUCCESS" ? ["PENDING", "FAILED"] : ["PENDING"] },
       },
-      data: { status: statusBeforeSettlement, rawStatus: notice.status || notice.code || undefined, payload: notice.raw },
+      data: {
+        status: statusBeforeSettlement,
+        rawStatus: notice.status || notice.code || undefined,
+        payload: tenancy ? { ...(notice.raw as any), nolsafTenancyRef: tenancy.publicRef } : notice.raw,
+      },
     });
   }
 
@@ -985,15 +1049,23 @@ async function handleCoralNotification(kind: "callback" | "postback", encryptedV
     }
   }
 
+  let tenancyPaid = Boolean(tenancy?.paidAt);
+  if (isFailure && tenancy && !tenancy.paidAt) {
+    await prisma.paymentEvent.updateMany({
+      where: { eventId: `${paymentRef}-INIT`, provider: "CORALCOMMERCE", status: "PENDING" },
+      data: { status: "FAILED", rawStatus: notice.code || notice.status || undefined },
+    });
+  }
   if (isSuccess && tenancy && !tenancy.paidAt) {
     try {
       // Coral notices carry no amount: the price was set by us at checkout from
       // the frozen tenancy, so settlement checks that frozen amount again.
       const settled = await settleTenancyPayment(
         prisma,
-        { paymentRef, amount, currency: resolveCoralCurrency(tenancy.currency), providerRef: notice.transactionId || notice.gatewayId || paymentRef },
+        { paymentRef: tenancy.paymentRef ?? paymentRef, amount, currency: resolveCoralCurrency(tenancy.currency), providerRef: notice.transactionId || notice.gatewayId || paymentRef },
         (alertKind, data) => notifyAdmins(alertKind, { ...data, href: "/admin/payments" }),
       );
+      tenancyPaid = settled.ok;
       if (settled.ok && settled.outcome === "RESERVED") {
         const row = await prisma.tenancy.findUnique({ where: { id: tenancy.id }, select: { tenantId: true, landlordId: true, property: { select: { title: true } } } });
         if (row) {
@@ -1032,7 +1104,7 @@ async function handleCoralNotification(kind: "callback" | "postback", encryptedV
     groupBookingId: groupBooking?.id ?? null,
     nrmsToken: nrmsPaymentToken?.token ?? null,
     tenancyRef: tenancy?.publicRef ?? null,
-    status: eventStatus,
+    status: tenancyPaid ? "SUCCESS" as const : tenancy && isSuccess ? "PENDING" as const : eventStatus,
     paymentRef,
     message: notice.message || null,
   };
@@ -1091,6 +1163,10 @@ router.all("/postback", coralFormParser, async (req, res) => {
     if (fromApp) {
       const params = new URLSearchParams({ cardReturn, ref: result.paymentRef });
       if (result.message) params.set("message", truncate(result.message, 160));
+      if (result.tenancyRef) {
+        params.set("tenancyRef", result.tenancyRef);
+        return res.redirect(`nolsaf://long-stay-card-return?${params.toString()}`);
+      }
       if (result.groupBookingId) {
         params.set("groupBookingId", String(result.groupBookingId));
         return res.redirect(`nolsaf://group-stay-card-return?${params.toString()}`);

@@ -211,6 +211,7 @@ export default function OperatorPublicProfile({
   verification,
   bookingKey,
   displayPrice,
+  recommendedTour = null,
   previewOnly = false,
 }: {
   profile: PublicOperatorProfileData;
@@ -219,6 +220,7 @@ export default function OperatorPublicProfile({
   verification: { certificateId: string; approvedAt: string | null; verificationUrl: string | null } | null;
   bookingKey: string | null;
   displayPrice: (raw: unknown) => number;
+  recommendedTour?: string | null;
   previewOnly?: boolean;
 }) {
   const [lightbox, setLightbox] = useState<number | null>(null);
@@ -317,6 +319,7 @@ export default function OperatorPublicProfile({
   }, [allPhotosOpen, photoSections]);
 
   const tours = p.packageItems || [];
+  const recommendedIndex = recommendedTour == null ? -1 : tours.findIndex((tour, index) => String(tour.id ?? index) === recommendedTour);
   const priced = tours
     .map((pkg, index) => ({ pkg, index, price: displayPrice(pkg.pricePerPerson), currency: String(pkg.currency || "USD").toUpperCase() }))
     .filter((row) => Number.isFinite(row.price) && row.price > 0);
@@ -403,9 +406,9 @@ export default function OperatorPublicProfile({
 
   // Tour chooser: one selected tour, a traveller count inside its group limits,
   // and an estimated total. Starts on the lowest-priced tour.
-  const [pickedTour, setPickedTour] = useState<number | null>(null);
+  const [pickedTour, setPickedTour] = useState<number | null>(() => recommendedIndex >= 0 ? recommendedIndex : null);
   const [travellers, setTravellers] = useState(1);
-  const [detailsFor, setDetailsFor] = useState<number | null>(null);
+  const [detailsFor, setDetailsFor] = useState<number | null>(() => recommendedIndex >= 0 ? recommendedIndex : null);
   const selectedIdx = pickedTour ?? cheapest?.index ?? 0;
   const selected = tours[selectedIdx] || null;
   const selMin = Math.max(1, Number(selected?.minPax) || 1);
@@ -973,6 +976,9 @@ export default function OperatorPublicProfile({
               <div className="flex items-end justify-between gap-3 px-5 pt-5">
                 <div className="min-w-0">
                   <h2 className="m-0 text-[18px] font-bold leading-tight tracking-tight text-slate-900">{tours.length > 1 ? "Choose your tour" : "Your tour"}</h2>
+                  {recommendedTour && recommendedIndex < 0 ? (
+                    <p className="m-0 mt-1 text-[12.5px] text-slate-600">The recommended tour is no longer listed. See the operator&apos;s available tours below.</p>
+                  ) : null}
                   {tours.length > 1 && cheapest && new Set(priced.map((r) => r.currency)).size === 1 ? (
                     <p className="m-0 mt-1 text-[12.5px] text-slate-500">
                       From <span className="font-semibold text-slate-900">{money(cheapest.price, cheapest.currency)}</span> per person

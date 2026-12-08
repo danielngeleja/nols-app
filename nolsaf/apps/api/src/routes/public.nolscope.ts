@@ -260,8 +260,12 @@ const listActivities = async (req: any, res: any) => {
 
   const where: any = { isActive: true };
   if (dest) {
-    // Match against destination name (case-insensitive)
-    where.destination = { contains: dest };
+    const stop = await prisma.tripDestination.findFirst({
+      where: { destinationCode: dest.toUpperCase(), isActive: true },
+      select: { destinationName: true },
+    });
+    const names = [...new Set([dest, stop?.destinationName].filter((name): name is string => Boolean(name)))];
+    where.OR = names.map((name) => ({ destination: { contains: name } }));
   }
   if (cat) where.category = cat;
 
@@ -316,7 +320,7 @@ const createEstimate = async (req: any, res: any) => {
   const children = body.travelers.children || 0;
   const totalPax = adults + children;
   const totalDays = destInputs.reduce((s, d) => s + d.days, 0);
-  const travelMonth = startDate.getMonth() + 1; // JS months are 0-based
+  const travelMonth = startDate.getUTCMonth() + 1;
   const transportPref = body.transportPreference || 'any';
   const tier = body.tier || 'standard';
   const requestedActivityCodes = body.activities || [];
