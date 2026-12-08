@@ -1,3 +1,49 @@
+type RentalMode = "NIGHTLY" | "LONG_STAY";
+
+export type LongStayInspectionCheck = {
+  key: string;
+  label: string;
+  required: boolean;
+  result: "PASS" | "FAIL" | "NA" | null;
+};
+
+export type LongStayInspectionReport = {
+  status: "PENDING" | "IN_REVIEW" | "FOLLOW_UP" | "EXPIRED" | "PASSED";
+  visitedOn: string | null;
+  reviewedOn: string | null;
+  validUntil: string | null;
+  checks: LongStayInspectionCheck[];
+};
+
+type LongStayRate = { monthlyRent: number; currency: string };
+
+export type LongStayUtility = "water" | "electricity" | "internet" | "security" | "serviceCharge";
+
+export type LongStayDetails = LongStayRate & {
+  minTermMonths: number;
+  maxTermMonths: number | null;
+  upfrontMonths: number;
+  furnished: string | null;
+  depositAmount: number | null;
+  minimumLeasePrice?: {
+    monthlyRent: number;
+    upfrontMonths: number;
+    tenantFee: number;
+    bookingAmount: number;
+    balanceDue: number;
+  } | null;
+  discounts?: { m6?: number | null; m12?: number | null } | null;
+  utilities?: Partial<Record<LongStayUtility, "INCLUDED" | "TENANT">>;
+  billEstimates?: Partial<Record<LongStayUtility, number | null>> | null;
+  noticePeriodDays?: number;
+  residencyRules?: { petsAllowed: boolean; maxOccupants: number } | null;
+  availableFrom: string | null;
+  availableNow: boolean;
+  reserved: boolean;
+  open?: boolean;
+  inspectionReport: LongStayInspectionReport;
+};
+
 export type PublicPropertyCard = {
   id: number;
   slug: string;
@@ -23,6 +69,8 @@ export type PublicPropertyCard = {
   maxGuests: number | null;
   totalBedrooms: number | null;
   totalBathrooms: number | null;
+  rentalMode?: RentalMode;
+  longStay?: (LongStayRate & { inspected: boolean }) | null;
 };
 
 export type RoomSpec = {
@@ -70,6 +118,8 @@ export type PublicPropertyDetail = {
   locationPrecision?: "EXACT" | "APPROXIMATE";
   locationRadiusMeters?: number | null;
   images: string[];
+  /** Owner-assigned areas keyed by the public gallery image URL. */
+  photoAreas?: Record<string, string> | null;
   basePrice: number | null;
   currency: string | null;
   maxGuests: number | null;
@@ -77,6 +127,8 @@ export type PublicPropertyDetail = {
   totalBathrooms: number | null;
   services: unknown;
   roomsSpec: RoomSpec[];
+  rentalMode?: RentalMode;
+  longStay?: LongStayDetails | null;
   /**
    * Link to the property's public read-only NRMS menu preview. Present only
    * when NRMS is active on the property and the owner turned the public menu
@@ -136,6 +188,7 @@ export type PropertyListResponse = {
 };
 
 export type PropertySearchParams = {
+  rental?: "nightly" | "long-stay";
   q?: string;
   region?: string;
   district?: string;
@@ -144,6 +197,12 @@ export type PropertySearchParams = {
   guests?: number;
   minPrice?: number;
   maxPrice?: number;
+  rentCurrency?: "TZS" | "USD";
+  minBedrooms?: number;
+  leaseMonths?: number;
+  furnishing?: "FURNISHED" | "SEMI" | "UNFURNISHED";
+  inspectedOnly?: boolean;
+  noDeposit?: boolean;
   paymentModes?: string;
   page?: number;
   pageSize?: number;

@@ -43,7 +43,7 @@ import {
   updateTourGroupMember,
   uploadTourGroupMemberFile
 } from "../tours";
-import { colors, radius, shadows, spacing } from "../theme";
+import { colors, radius, spacing } from "../theme";
 
 type Props = NativeStackScreenProps<RootStackParamList, "TravellerGroups">;
 type IconType = typeof Heart;
@@ -371,52 +371,69 @@ function GroupRoster({ tourBookingId, tourBookingRef, tourBookingTitle }: { tour
   const editingMember = editing?.id ? members.find((m) => m.id === editing.id) || null : null;
 
   return (
-    <View style={styles.stack}>
-      <View style={styles.hero}>
-        <View>
-          <AppText variant="titleSm" weight="extraBold" tone="inverse" numberOfLines={2}>{bookingTitle || "Tour package"}</AppText>
-          {bookingCode ? <AppText variant="caption" style={styles.heroSub}>Booking {bookingCode}</AppText> : null}
+    <View style={styles.roster}>
+      <View style={styles.rosterSummary}>
+        <View style={styles.rosterBooking}>
+          <View style={styles.rosterIcon}><UsersRound color={colors.primary} size={21} /></View>
+          <View style={styles.flex}>
+            <AppText variant="titleSm" weight="bold">{bookingTitle || "Tour package"}</AppText>
+            {bookingCode ? <AppText variant="caption" tone="muted" selectable>{bookingCode}</AppText> : null}
+          </View>
         </View>
-        <View style={styles.heroStats}>
-          <HeroMeter label="Added" value={total > 0 ? `${members.length}/${total}` : String(members.length)} percent={total > 0 ? addedPercent : members.length ? 100 : 0} />
-          <HeroMeter label="Ready for operator" value={`${ready}/${total || members.length || 0}`} percent={readyPercent} />
+        <View style={styles.rosterStats}>
+          <View style={styles.rosterStat} accessible accessibilityLabel={`${members.length}${total ? ` of ${total}` : ""} travellers added`}>
+            <AppText variant="titleSm" weight="bold" tone="primary">{members.length}{total ? <AppText variant="bodySmall" tone="muted"> / {total}</AppText> : null}</AppText>
+            <AppText variant="caption" tone="muted">Travellers added</AppText>
+          </View>
+          <View style={[styles.rosterStat, styles.rosterStatSecond]} accessible accessibilityLabel={`${ready}${total ? ` of ${total}` : ""} ready for the operator`}>
+            <AppText variant="titleSm" weight="bold" tone="primary">{ready}{total ? <AppText variant="bodySmall" tone="muted"> / {total}</AppText> : null}</AppText>
+            <AppText variant="caption" tone="muted">Ready for operator</AppText>
+          </View>
         </View>
+        {total > 0 ? (
+          <View style={styles.rosterTrack} importantForAccessibility="no-hide-descendants">
+            <View style={[styles.rosterAdded, { width: `${addedPercent}%` }]} />
+            <View style={[styles.rosterReady, { width: `${readyPercent}%` }]} />
+          </View>
+        ) : null}
       </View>
 
       <View style={styles.section}>
         <View style={styles.sectionHead}>
-          <AppText variant="titleSm" weight="extraBold">Travellers</AppText>
-          <AppText variant="caption" tone="soft">Tap a traveller to edit</AppText>
+          <AppText variant="titleSm" weight="bold" accessibilityRole="header">Travellers</AppText>
+          {total ? <AppText variant="caption" tone="muted">{atCapacity ? "Group full" : `${plural(openSlots, "place")} left`}</AppText> : null}
         </View>
 
-        <View style={styles.card}>
-          {members.map((member, index) => {
-            const missing = missingFor(member);
-            const rel = relationMeta(member.relation);
-            return (
-              <Pressable
-                key={member.id}
-                accessibilityRole="button"
-                onPress={() => setEditing({ id: member.id })}
-                style={({ pressed }) => [styles.memberRow, index > 0 && styles.divider, pressed && styles.rowPressed]}
-              >
-                {member.photoUrl ? (
-                  <Image source={{ uri: member.photoUrl }} style={styles.avatar} />
+        {members.length > 0 ? (
+          <View style={styles.rosterList}>
+            {members.map((member, index) => {
+              const missing = missingFor(member);
+              const rel = relationMeta(member.relation);
+              return (
+                <Pressable
+                  key={member.id}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Edit ${member.fullName}, ${missing.length ? "details needed" : "ready for operator"}`}
+                  onPress={() => setEditing({ id: member.id })}
+                  style={({ pressed }) => [styles.memberRow, index > 0 && styles.divider, pressed && styles.rowPressed]}
+                >
+                  {member.photoUrl ? (
+                    <Image source={{ uri: member.photoUrl }} style={styles.avatar} />
                 ) : (
                   <View style={styles.avatar}><AppText variant="caption" weight="extraBold" tone="primary">{initialsOf(member.fullName)}</AppText></View>
                 )}
                 <View style={styles.flex}>
-                  <AppText variant="bodySmall" weight="extraBold" numberOfLines={1}>{member.fullName}</AppText>
+                  <AppText variant="bodySmall" weight="bold" numberOfLines={1}>{member.fullName}</AppText>
                   <AppText variant="caption" tone="soft" numberOfLines={1}>{[rel.label, member.nationality].filter(Boolean).join(" · ")}</AppText>
                   {missing.length === 0 ? (
                     <View style={styles.statusLine}>
                       <CheckCircle2 color={colors.success} size={12} />
-                      <AppText variant="caption" weight="bold" tone="success">Ready for the operator</AppText>
+                      <AppText variant="caption" weight="bold" tone="success">Ready for operator</AppText>
                     </View>
                   ) : (
                     <View style={styles.statusLine}>
                       <AlertTriangle color={colors.warning} size={12} />
-                      <AppText variant="caption" weight="bold" tone="warning" numberOfLines={1} style={styles.flex}>Missing {missing.join(", ")}</AppText>
+                      <AppText variant="caption" weight="semiBold" tone="warning" numberOfLines={2} style={styles.flex}>Missing {missing.join(", ")}</AppText>
                     </View>
                   )}
                 </View>
@@ -428,49 +445,29 @@ function GroupRoster({ tourBookingId, tourBookingRef, tourBookingTitle }: { tour
               </Pressable>
             );
           })}
-
-          {Array.from({ length: openSlots }, (_, i) => (
-            <Pressable
-              key={`slot-${i}`}
-              accessibilityRole="button"
-              onPress={() => setEditing({ id: null })}
-              style={({ pressed }) => [styles.memberRow, (members.length > 0 || i > 0) && styles.divider, pressed && styles.rowPressed]}
-            >
-              <View style={[styles.avatar, styles.slotAvatar]}><UserPlus color={colors.softText} size={16} /></View>
-              <View style={styles.flex}>
-                <AppText variant="bodySmall" weight="bold" tone="soft">Traveller {members.length + i + 1}</AppText>
-                <AppText variant="caption" tone="soft">Not added yet</AppText>
-              </View>
-              <AppText variant="caption" weight="extraBold" tone="primary">Add</AppText>
-            </Pressable>
-          ))}
-
-          {members.length === 0 && openSlots === 0 ? (
-            <View style={styles.empty}>
-              <View style={styles.emptyIcon}><UsersRound color={colors.primary} size={22} /></View>
-              <AppText variant="bodySmall" weight="extraBold">No travellers added yet</AppText>
-              <AppText variant="caption" tone="soft" style={styles.centerText}>Add each person travelling with you so the operator can prepare permits and meetup details.</AppText>
-            </View>
-          ) : null}
         </View>
-
-        {total === 0 ? (
-          <AppButton title="Add traveller" onPress={() => setEditing({ id: null })} icon={<UserPlus color={colors.white} size={16} />} />
-        ) : atCapacity ? (
-          <View style={styles.noteBox}>
-            <ClipboardCheck color={colors.primary} size={16} />
-            <AppText variant="caption" tone="muted" style={styles.flex}>
-              This trip is set up for {plural(total, "traveller")}. Update the traveller count on your booking to add more.
-            </AppText>
+        ) : (
+          <View style={styles.rosterEmpty}>
+            <View style={styles.rosterIcon}><UserPlus color={colors.primary} size={21} /></View>
+            <View style={styles.emptyText}>
+              <AppText variant="body" weight="bold">Add your first traveller</AppText>
+              <AppText variant="bodySmall" tone="muted">Your trip operator uses this list to prepare the guest manifest.</AppText>
+            </View>
+            <AppButton title="Add traveller" onPress={() => setEditing({ id: null })} icon={<UserPlus color={colors.white} size={17} />} style={styles.emptyAction} />
           </View>
+        )}
+
+        {members.length > 0 && !atCapacity ? (
+          <AppButton title="Add traveller" variant="secondary" onPress={() => setEditing({ id: null })} icon={<UserPlus color={colors.primary} size={17} />} />
         ) : null}
       </View>
 
-      <View style={styles.noteBox}>
-        <ClipboardCheck color={colors.primary} size={16} />
-        <AppText variant="caption" tone="muted" style={styles.flex}>
-          Your operator sees this list for their guest manifest. A traveller is ready once their nationality, date of birth, document number and ID scan are added.
-        </AppText>
+      <View style={styles.rosterHelp}>
+        <ClipboardCheck color={colors.primary} size={17} />
+        <View style={styles.flex}>
+          <AppText variant="bodySmall" weight="bold">What each traveller needs</AppText>
+          <AppText variant="caption" tone="muted">Nationality, date of birth, document number and an ID scan.</AppText>
+        </View>
       </View>
 
       {editing && token ? (
@@ -487,18 +484,6 @@ function GroupRoster({ tourBookingId, tourBookingRef, tourBookingTitle }: { tour
           onRemove={editingMember ? () => confirmRemove(editingMember) : undefined}
         />
       ) : null}
-    </View>
-  );
-}
-
-function HeroMeter({ label, value, percent }: { label: string; value: string; percent: number }) {
-  return (
-    <View style={styles.heroMeter}>
-      <View style={styles.progressHead}>
-        <AppText variant="caption" style={styles.heroSub}>{label}</AppText>
-        <AppText variant="caption" weight="extraBold" tone="inverse">{value}</AppText>
-      </View>
-      <View style={styles.heroTrack}><View style={[styles.heroFill, { width: `${percent}%` }]} /></View>
     </View>
   );
 }
@@ -859,42 +844,43 @@ export function TravellerGroupsScreen({ navigation, route }: Props) {
 const styles = StyleSheet.create({
   screen: { paddingBottom: spacing[10] },
   content: { gap: spacing[5] },
-  stack: { gap: spacing[5] },
+  roster: { gap: spacing[5] },
   flex: { flex: 1, minWidth: 0 },
-  centerText: { textAlign: "center" },
   pressed: { opacity: 0.85 },
   loading: { alignItems: "center", paddingVertical: spacing[8] },
-  hero: { gap: spacing[4], borderRadius: radius.xl, backgroundColor: colors.primaryDeep, padding: spacing[5] },
-  heroSub: { color: colors.brand[200], marginTop: 2 },
+  rosterSummary: { gap: spacing[3], borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.card, padding: spacing[4] },
+  rosterBooking: { flexDirection: "row", alignItems: "center", gap: spacing[3] },
+  rosterIcon: { width: 42, height: 42, borderRadius: radius.sm, alignItems: "center", justifyContent: "center", backgroundColor: colors.brand[50] },
+  rosterStats: { flexDirection: "row", borderTopWidth: 1, borderTopColor: colors.border, paddingTop: spacing[3] },
+  rosterStat: { flex: 1, minWidth: 0, gap: spacing[1], paddingRight: spacing[2] },
+  rosterStatSecond: { borderLeftWidth: 1, borderLeftColor: colors.border, paddingLeft: spacing[3], paddingRight: 0 },
+  rosterTrack: { height: 4, borderRadius: radius.sm, backgroundColor: colors.border, overflow: "hidden" },
+  rosterAdded: { position: "absolute", left: 0, top: 0, bottom: 0, backgroundColor: colors.brand[300] },
+  rosterReady: { position: "absolute", left: 0, top: 0, bottom: 0, backgroundColor: colors.primary },
   howRow: { flexDirection: "row", alignItems: "center", gap: spacing[1] },
   howStep: { alignItems: "center", gap: 4, flexShrink: 1 },
   howDot: { width: 26, height: 26, borderRadius: radius.full, alignItems: "center", justifyContent: "center", backgroundColor: colors.brand[50] },
   howLine: { flex: 1, height: 1, backgroundColor: "rgba(255,255,255,0.2)", marginBottom: 18 },
-  heroStats: { gap: spacing[2] },
-  heroMeter: { gap: spacing[2], borderRadius: radius.lg, backgroundColor: "rgba(255,255,255,0.07)", padding: spacing[3] },
-  heroTrack: { height: 6, borderRadius: radius.full, backgroundColor: "rgba(255,255,255,0.14)", overflow: "hidden" },
-  heroFill: { height: "100%", borderRadius: radius.full, backgroundColor: colors.brand[200] },
   section: { gap: spacing[3] },
   sectionTitle: { paddingHorizontal: 2 },
-  sectionHead: { flexDirection: "row", alignItems: "baseline", justifyContent: "space-between", paddingHorizontal: 2 },
-  card: { borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.white, overflow: "hidden", ...shadows.card },
-  empty: { alignItems: "center", gap: spacing[2], padding: spacing[6] },
-  emptyIcon: { width: 48, height: 48, borderRadius: radius.lg, alignItems: "center", justifyContent: "center", backgroundColor: colors.brand[50] },
+  sectionHead: { flexDirection: "row", flexWrap: "wrap", alignItems: "baseline", justifyContent: "space-between", gap: spacing[2] },
+  rosterList: { borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.card, overflow: "hidden" },
+  rosterEmpty: { gap: spacing[3], alignItems: "flex-start", borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, backgroundColor: colors.card, padding: spacing[4] },
+  emptyText: { gap: spacing[1], alignSelf: "stretch" },
+  emptyAction: { alignSelf: "stretch" },
   tripCard: { gap: spacing[3], padding: spacing[4] },
   tripTop: { flexDirection: "row", alignItems: "center", gap: spacing[3] },
   tileIcon: { width: 38, height: 38, borderRadius: radius.md, alignItems: "center", justifyContent: "center", backgroundColor: colors.brand[50] },
   tripProgress: { gap: spacing[2] },
-  progressHead: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: spacing[2] },
   track: { height: 6, borderRadius: radius.full, backgroundColor: colors.brand[50], overflow: "hidden" },
   fill: { height: "100%", borderRadius: radius.full, backgroundColor: colors.primary },
   fillDone: { backgroundColor: colors.success },
-  memberRow: { flexDirection: "row", alignItems: "center", gap: spacing[3], padding: spacing[4] },
+  memberRow: { flexDirection: "row", alignItems: "center", gap: spacing[3], minHeight: 64, paddingVertical: spacing[3], paddingHorizontal: spacing[4] },
   divider: { borderTopWidth: 1, borderTopColor: colors.border },
   rowPressed: { backgroundColor: colors.surface },
   avatar: { width: 44, height: 44, borderRadius: radius.full, alignItems: "center", justifyContent: "center", backgroundColor: colors.brand[50] },
-  slotAvatar: { backgroundColor: colors.white, borderWidth: 1, borderStyle: "dashed", borderColor: colors.border },
   statusLine: { flexDirection: "row", alignItems: "center", gap: 4, marginTop: 3 },
-  noteBox: { flexDirection: "row", alignItems: "flex-start", gap: spacing[2], borderRadius: radius.md, backgroundColor: colors.brand[50], padding: spacing[3] },
+  rosterHelp: { flexDirection: "row", alignItems: "flex-start", gap: spacing[2], borderTopWidth: 1, borderTopColor: colors.border, paddingTop: spacing[3] },
   sheetRoot: { flex: 1, backgroundColor: colors.surface },
   sheetHead: { flexDirection: "row", alignItems: "center", gap: spacing[3], paddingHorizontal: spacing[4], paddingTop: spacing[3], paddingBottom: spacing[2] },
   iconBtn: { width: 38, height: 38, borderRadius: radius.full, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: colors.border, backgroundColor: colors.white },

@@ -82,6 +82,10 @@ type Step = {
   endLabel: string;
   activity: string;
   vibe: string | null;
+  description?: string;
+  rating?: number;
+  teamAverage?: number;
+  teamCount?: number;
   period: DayPeriod;
   gapBefore: number;
 };
@@ -101,6 +105,10 @@ function buildSteps(day: DiscoveryItineraryDay): Step[] {
       endLabel: end != null ? formatClock(end) : e.end,
       activity: e.activity || "Activity",
       vibe: meaningfulVibe(e.vibe),
+      description: e.description,
+      rating: e.rating,
+      teamAverage: e.teamAverage,
+      teamCount: e.teamCount,
       period: periodOf(start),
       gapBefore
     };
@@ -151,16 +159,24 @@ function stepLabels(days: DiscoveryItineraryDay[]) {
  *     each activity a stop with its time, length and feel, free time as a dashed stretch
  *   - the next day waiting at the bottom, so reading flows straight on
  */
-export function TourItinerary({ days }: { days: DiscoveryItineraryDay[] }) {
-  const [active, setActive] = useState(0);
+export function TourItinerary({ days, currentDay }: { days: DiscoveryItineraryDay[]; currentDay?: number }) {
+  const [active, setActive] = useState(() => Math.max(0, days.findIndex((day) => day.day === currentDay)));
   const [expanded, setExpanded] = useState(false);
   const [railW, setRailW] = useState(0);
   const labels = useMemo(() => stepLabels(days), [days]);
   const enter = useRef(new Animated.Value(1)).current;
+  const stepper = useRef<ScrollView>(null);
   const dir = useRef(1);
 
   const day = days[Math.min(active, days.length - 1)];
   const steps = useMemo(() => (day ? buildSteps(day) : []), [day]);
+  // Equal widths fill the viewport when possible. Longer itineraries scroll.
+  const nodeW = railW ? Math.max(STEP_MIN_W, Math.floor(railW / Math.max(days.length, 1))) : STEP_MIN_W;
+  const slides = railW > 0 && days.length * STEP_MIN_W > railW;
+
+  useEffect(() => {
+    if (slides) stepper.current?.scrollTo({ x: Math.max(0, active * nodeW - (railW - nodeW) / 2), animated: true });
+  }, [active, nodeW, railW, slides]);
 
   useEffect(() => {
     setExpanded(false);
@@ -183,10 +199,6 @@ export function TourItinerary({ days }: { days: DiscoveryItineraryDay[] }) {
   const longText = day.description.length > 220;
   const next = active < days.length - 1 ? days[active + 1] : null;
   const nextName = next ? shortPlace(splitDayTitle(next.title).to || splitDayTitle(next.title).title) : "";
-  // Every day gets the same width: the row fills the screen when it fits, and slides when it does not.
-  const nodeW = railW ? Math.max(STEP_MIN_W, Math.floor(railW / days.length)) : STEP_MIN_W;
-  const slides = railW > 0 && days.length * STEP_MIN_W > railW;
-
   const slide = enter.interpolate({ inputRange: [0, 1], outputRange: [dir.current * 18, 0] });
 
   return (
@@ -204,6 +216,7 @@ export function TourItinerary({ days }: { days: DiscoveryItineraryDay[] }) {
       {/* Days as a connected stepper, evenly spaced */}
       {days.length > 1 ? (
         <ScrollView
+          ref={stepper}
           horizontal
           showsHorizontalScrollIndicator={false}
           scrollEnabled={slides}
@@ -377,6 +390,7 @@ export function TourItinerary({ days }: { days: DiscoveryItineraryDay[] }) {
                       <AppText variant="bodySmall" weight="semiBold" style={styles.stepText}>
                         {s.activity}
                       </AppText>
+                      {s.description && s.description !== s.activity ? <AppText variant="caption" tone="muted">{s.description}</AppText> : null}
                       {span || s.vibe ? (
                         <View style={styles.stepMeta}>
                           {span ? (
@@ -392,6 +406,12 @@ export function TourItinerary({ days }: { days: DiscoveryItineraryDay[] }) {
                               </AppText>
                             </View>
                           ) : null}
+                        </View>
+                      ) : null}
+                      {s.rating || s.teamCount ? (
+                        <View style={styles.stepMeta}>
+                          {s.rating ? <AppText variant="caption" tone="primary" weight="bold">Your rating {s.rating}/5</AppText> : null}
+                          {s.teamCount ? <AppText variant="caption" tone="muted">Group average {s.teamAverage}/5 · {s.teamCount}</AppText> : null}
                         </View>
                       ) : null}
                     </View>

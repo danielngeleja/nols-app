@@ -1,17 +1,17 @@
 import { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { ReactNode, useEffect, useRef, useState } from "react";
 import { Bell, Building2, ChevronRight, GalleryHorizontal, Home, Landmark, MapPin, Route, Search, TicketsPlane, UsersRound } from "lucide-react-native";
-import { Animated, Easing, ImageSourcePropType, Pressable, ScrollView, StyleSheet, TextInput, useWindowDimensions, View } from "react-native";
+import { ActivityIndicator, Animated, Easing, FlatList, ImageSourcePropType, Pressable, ScrollView, StyleSheet, TextInput, useWindowDimensions, View } from "react-native";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 
 import { useAuth } from "../auth";
-import { AppCard, AppStack, AppText, CustomerBottomNav, GetThereSection, GuestBottomNav, NolsafLogoMark, PlaceTile, PlaceTileSkeleton, SafeScreen, TourOperatorTile } from "../components";
+import { AppButton, AppCard, AppStack, AppText, CustomerBottomNav, GetThereSection, GuestBottomNav, NolsafLogoMark, PlaceTile, PlaceTileSkeleton, PropertyCard, SafeScreen, TourOperatorTile } from "../components";
 import { RootStackParamList } from "../navigation/types";
 import { fetchCustomerNotifications } from "../notifications";
-import { fetchCitySummary, fetchParkSummary, ParkSummaryItem } from "../properties/propertiesApi";
+import { fetchCitySummary } from "../properties/propertiesApi";
 import { fetchMyBookings } from "../bookings/bookingsApi";
 import type { BookingListItem } from "../bookings/types";
-import { fetchPublicPropertiesHomeSummary, PublicPropertyCard } from "../properties";
+import { fetchPublicProperties, fetchPublicPropertiesHomeSummary, PublicPropertyCard } from "../properties";
 import campsiteFallback from "../../assets/property-types/campsite.jpg";
 import guestHouseFallback from "../../assets/property-types/guest_house.jpg";
 import hotelFallback from "../../assets/property-types/hotel.jpg";
@@ -27,6 +27,7 @@ type PropertyTypeKey = "HOTEL" | "LODGE" | "APARTMENT" | "VILLA" | "GUEST_HOUSE"
 
 // How much of the third card shows at the right edge of a two-up rail.
 const RAIL_PEEK = 24;
+const LONG_STAY_RAIL_PAGE_SIZE = 8;
 
 const searchPrompts = [
   "Dar es Salaam",
@@ -155,7 +156,6 @@ export function OnboardingScreen({ navigation }: Props) {
   const [citiesLoaded, setCitiesLoaded] = useState(false);
   const [featuredOperators, setFeaturedOperators] = useState<FeaturedTourOperator[]>([]);
   const [operatorsLoading, setOperatorsLoading] = useState(true);
-  const [parks, setParks] = useState<ParkSummaryItem[]>([]);
   // Two cards and a slice of the third are visible, so the row clearly slides.
   // Card rails on phones show exactly two cards plus a thin slice of the next one, so the
   // row reads as swipeable. Tablets keep a fixed card width and simply fit more.
@@ -268,10 +268,6 @@ export function OnboardingScreen({ navigation }: Props) {
   useEffect(() => {
     let mounted = true;
 
-    fetchParkSummary(8).then((items) => {
-      if (mounted) setParks(items);
-    });
-
     fetchCitySummary(majorCities.map((city) => city.name)).then((items) => {
       if (!mounted) return;
       const byName = new Map(items.map((item) => [item.city.toLowerCase(), item]));
@@ -329,6 +325,15 @@ export function OnboardingScreen({ navigation }: Props) {
       accessibilityLabel: "Open verified properties and stays",
       icon: Building2,
       onPress: () => navigation.navigate("VerifiedStays")
+    },
+    {
+      key: "long-stays",
+      label: "Long stays",
+      description: "Monthly rentals",
+      accent: "#02665e",
+      accessibilityLabel: "Browse long stays and monthly rentals",
+      icon: Home,
+      onPress: () => navigation.navigate("LongStays")
     },
     {
       key: "tours",
@@ -538,25 +543,11 @@ export function OnboardingScreen({ navigation }: Props) {
           </FadeInUp>
         ) : null}
 
-        {/* Parks with real stays linked to them; hidden until there is something to book. */}
-        {parks.length > 0 ? (
         <FadeInUp delay={200}>
-          <AppStack gap={3}>
-            <SectionHeader title="Safari stays" subtitle="Launched in Tanzania. Growing across Africa." actionLabel="Search" onAction={() => runSearch("places")} />
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} decelerationRate="fast" snapToInterval={placeTileWidth + spacing[2]} snapToAlignment="start" contentContainerStyle={styles.parkRail}>
-              {parks.map((park) => (
-                <PlaceTile key={park.slug} kind="park" width={placeTileWidth} name={park.name} stays={park.stays} image={park.image} onPress={() => runSearch("places", park.name)} />
-              ))}
-              <Pressable accessibilityRole="button" accessibilityLabel="See all parks" onPress={() => runSearch("places")} style={({ pressed }) => [styles.seeAllEnd, pressed && styles.pressed]}>
-                <View style={styles.seeAllCircle}>
-                  <ChevronRight color={colors.primary} size={22} />
-                </View>
-                <AppText variant="caption" weight="bold" tone="primary">See all</AppText>
-              </Pressable>
-            </ScrollView>
-          </AppStack>
+          <LongStayHomeRail width={Math.max(174, propertyCardWidth)}
+            onSeeAll={() => navigation.navigate("LongStays")}
+            onSelect={(home) => navigation.navigate("PropertyDetail", { id: home.id, slug: home.slug, title: home.title })} />
         </FadeInUp>
-        ) : null}
 
         <FadeInUp delay={220}>
           <GetThereSection />
@@ -569,12 +560,103 @@ export function OnboardingScreen({ navigation }: Props) {
   );
 }
 
+function LongStayHomeRail({ width, onSeeAll, onSelect }: { width: number; onSeeAll: () => void; onSelect: (home: PublicPropertyCard) => void }) {
+  const [homes, setHomes] = useState<PublicPropertyCard[]>([]);
+  const [page, setPage] = useState(1);
+  const [attempt, setAttempt] = useState(0);
+  const [hasMore, setHasMore] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [pending, setPending] = useState(true);
+  const requesting = useRef(true);
+
+  useEffect(() => {
+    let current = true;
+    fetchPublicProperties({ rental: "long-stay", sort: "newest", page, pageSize: LONG_STAY_RAIL_PAGE_SIZE })
+      .then((response) => {
+        if (!current) return;
+        const listings = response.items.filter((home) => home.rentalMode === "LONG_STAY");
+        if (listings.length !== response.items.length || (response.warning && listings.length === 0)) {
+          setFailed(true);
+          return;
+        }
+        setHomes((previous) => {
+          const byId = new Map(previous.map((home) => [home.id, home]));
+          for (const listing of listings) byId.set(listing.id, listing);
+          return [...byId.values()];
+        });
+        setHasMore(listings.length > 0 && response.page * response.pageSize < response.total);
+      })
+      .catch(() => {
+        if (current) setFailed(true);
+      })
+      .finally(() => {
+        if (!current) return;
+        requesting.current = false;
+        setPending(false);
+      });
+    return () => { current = false; };
+  }, [page, attempt]);
+
+  function loadMore() {
+    if (!hasMore || failed || requesting.current) return;
+    requesting.current = true;
+    setPending(true);
+    setPage((previous) => previous + 1);
+  }
+
+  function retry() {
+    if (requesting.current) return;
+    requesting.current = true;
+    setFailed(false);
+    setPending(true);
+    setAttempt((previous) => previous + 1);
+  }
+
+  return (
+    <AppStack gap={3}>
+      <SectionHeader title="Long stays" subtitle="Homes with monthly rent" actionLabel="See all" onAction={onSeeAll} compact />
+      {homes.length ? (
+        <FlatList
+          horizontal
+          data={homes}
+          keyExtractor={(home) => String(home.id)}
+          renderItem={({ item }) => <View style={{ width }}><PropertyCard compact property={item} onPress={() => onSelect(item)} /></View>}
+          showsHorizontalScrollIndicator={false}
+          decelerationRate="fast"
+          snapToInterval={width + spacing[2]}
+          snapToAlignment="start"
+          onEndReached={loadMore}
+          onEndReachedThreshold={0.5}
+          contentContainerStyle={styles.parkRail}
+          ListFooterComponent={pending ? (
+            <View style={styles.longStayRailFooter}><ActivityIndicator color={colors.primary} accessibilityLabel="Loading more long stays" /></View>
+          ) : failed ? (
+            <View style={styles.longStayRailFooter}><AppButton title="Retry" variant="secondary" compact onPress={retry} /></View>
+          ) : null}
+        />
+      ) : pending ? (
+        <View style={styles.longStaySkeletons} accessibilityLabel="Loading long stays">
+          {[0, 1, 2].map((n) => <PlaceTileSkeleton key={n} width={width} />)}
+        </View>
+      ) : (
+        <View style={styles.longStayEmpty}>
+          <Home color={colors.primary} size={20} />
+          <AppText variant="bodySmall" tone="muted" style={styles.sectionHeaderText}>
+            {failed ? "Could not load long stays." : "New monthly rentals will appear here."}
+          </AppText>
+          {failed ? <AppButton title="Retry" variant="secondary" compact onPress={retry} /> : null}
+        </View>
+      )}
+    </AppStack>
+  );
+}
+
 /** One header style for every landing section: title, optional line, optional "see all". */
-function SectionHeader({ title, subtitle, actionLabel, onAction }: { title: string; subtitle?: string; actionLabel?: string; onAction?: () => void }) {
+function SectionHeader({ title, subtitle, actionLabel, onAction, compact }: { title: string; subtitle?: string; actionLabel?: string; onAction?: () => void; compact?: boolean }) {
   return (
     <View style={styles.sectionHeader}>
       <View style={styles.sectionHeaderText}>
-        <AppText variant="title" weight="extraBold" numberOfLines={1}>{title}</AppText>
+        <AppText variant={compact ? "titleSm" : "title"} weight={compact ? "bold" : "extraBold"} numberOfLines={1}>{title}</AppText>
         {subtitle ? <AppText variant="caption" tone="muted" numberOfLines={1}>{subtitle}</AppText> : null}
       </View>
       {actionLabel && onAction ? (
@@ -1797,6 +1879,9 @@ const styles = StyleSheet.create({
     paddingRight: spacing[4],
     paddingVertical: spacing[1]
   },
+  longStaySkeletons: { flexDirection: "row", gap: spacing[2], overflow: "hidden" },
+  longStayRailFooter: { paddingHorizontal: spacing[2], justifyContent: "center", flex: 1 },
+  longStayEmpty: { flexDirection: "row", alignItems: "center", gap: spacing[2], borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.card, padding: spacing[3] },
   skeletonLineWide: {
     height: 14,
     width: "82%",

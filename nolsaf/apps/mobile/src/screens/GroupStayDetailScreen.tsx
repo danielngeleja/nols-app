@@ -23,6 +23,7 @@ import {
   ROOM_SIZE_OPTIONS,
   sendGroupStayMessage
 } from "../groupStays";
+import { groupStayStatus } from "../groupStays/expiry";
 import { RootStackParamList } from "../navigation/types";
 import { colors, radius, spacing } from "../theme";
 
@@ -173,10 +174,11 @@ export function GroupStayDetailScreen({ navigation, route }: Props) {
     }
   }, [token, id]);
 
-  useEffect(() => {
+  useFocusEffect(useCallback(() => {
+    setNow(Date.now());
     void load();
     void loadMessages();
-  }, [load, loadMessages]);
+  }, [load, loadMessages]));
 
   const loadOffers = useCallback(async () => {
     if (!token) return;
@@ -256,9 +258,10 @@ export function GroupStayDetailScreen({ navigation, route }: Props) {
       labelFor([{ value: "tanzania", label: "Tanzania" }], booking.fromCountry || undefined)
     : undefined;
   const offerCount = booking?.recommendedPropertyIds?.length || 0;
-  const hasOffers = booking != null && Boolean(booking.isOpenForClaims) && offerCount > 0 && !booking.confirmedPropertyId;
+  const currentStatus = booking ? groupStayStatus(booking, now) : "";
+  const hasOffers = booking != null && currentStatus === "PENDING" && Boolean(booking.isOpenForClaims) && offerCount > 0 && !booking.confirmedPropertyId;
   const amount = booking ? formatAmount(booking.totalAmount, booking.currency) : undefined;
-  const isAwaitingDeposit = booking != null && booking.status.toUpperCase() === "AWAITING_DEPOSIT" && !booking.depositPaid;
+  const isAwaitingDeposit = booking != null && currentStatus === "AWAITING_DEPOSIT" && !booking.depositPaid;
   const depositLabel = booking ? formatAmount(booking.depositAmount, booking.currency) : undefined;
   const remainingLabel = booking
     ? formatAmount(Math.max(0, Number(booking.totalAmount || 0) - Number(booking.depositAmount || 0)), booking.currency)
@@ -295,14 +298,24 @@ export function GroupStayDetailScreen({ navigation, route }: Props) {
             <ScrollView contentContainerStyle={styles.body} showsVerticalScrollIndicator={false}>
               <AppStack gap={3}>
                 <View style={styles.statusRow}>
-                  <StatusBadge status={toBadgeStatus(booking.status)} label={badgeLabel(booking.status)} />
+                  <StatusBadge status={toBadgeStatus(currentStatus)} label={badgeLabel(currentStatus)} />
                   <AppText variant="caption" tone="muted">
                     Requested {formatDateTime(booking.createdAt)}
                   </AppText>
                 </View>
 
-                {!['CANCELED', 'CANCELLED', 'COMPLETED', 'EXPIRED'].includes(String(booking.status).toUpperCase()) ? (
+                {!["CANCELED", "CANCELLED", "COMPLETED", "EXPIRED"].includes(currentStatus) ? (
                   <ShareTripButton serviceKind="GROUP_STAY" serviceId={booking.id} />
+                ) : null}
+
+                {currentStatus === "EXPIRED" ? (
+                  <AppCard>
+                    <AppStack gap={2}>
+                      <AppText variant="bodySmall" weight="bold">Offer expired</AppText>
+                      <AppText variant="caption" tone="muted">The payment window ended. Send a new request to get fresh offers for your group.</AppText>
+                      <AppButton title="Request a group stay" variant="secondary" onPress={() => navigation.navigate("GroupStayRequest")} />
+                    </AppStack>
+                  </AppCard>
                 ) : null}
 
                 {isAwaitingDeposit ? (
@@ -352,7 +365,14 @@ export function GroupStayDetailScreen({ navigation, route }: Props) {
                           </AppText>
                         </View>
                       ) : null}
-                      <AppButton title="Pay deposit now" onPress={() => navigation.navigate("GroupStayDeposit", { id, ref })} />
+                      <AppButton title="Pay deposit now" onPress={() => {
+                        const time = Date.now();
+                        if (groupStayStatus(booking, time) !== "AWAITING_DEPOSIT") {
+                          setNow(time);
+                          return;
+                        }
+                        navigation.navigate("GroupStayDeposit", { id, ref });
+                      }} />
                     </AppStack>
                   </AppCard>
                 ) : null}
@@ -986,3 +1006,4 @@ const styles = StyleSheet.create({
   rosterColNationality: { width: 110 },
   rosterColPhone: { width: 120 }
 });
+import { useFocusEffect } from "@react-navigation/native";

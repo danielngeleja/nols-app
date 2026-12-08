@@ -34,6 +34,7 @@ import {
   initiateGroupBookingDepositCard,
   initiateGroupBookingDepositMno
 } from "../groupStays";
+import { groupStayStatus } from "../groupStays/expiry";
 import { RootStackParamList } from "../navigation/types";
 import { capTanzaniaMnoNationalInput, inspectTanzaniaMnoInput, withTanzaniaMnoCountryCode } from "../payments";
 import { colors, radius, spacing } from "../theme";
@@ -226,7 +227,7 @@ export function GroupStayDepositPaymentScreen({ navigation, route }: Props) {
   }
 
   async function payMobileMoney() {
-    if (!token) return;
+    if (!token || !canStartPayment()) return;
     if (!provider) {
       setError("Choose a mobile money provider.");
       return;
@@ -249,7 +250,7 @@ export function GroupStayDepositPaymentScreen({ navigation, route }: Props) {
   }
 
   async function payBank() {
-    if (!token) return;
+    if (!token || !canStartPayment()) return;
     if (!bankCode) {
       setError("Choose your bank.");
       return;
@@ -283,8 +284,15 @@ export function GroupStayDepositPaymentScreen({ navigation, route }: Props) {
     }
   }
 
+  function canStartPayment() {
+    const time = Date.now();
+    setNow(time);
+    return Boolean(deposit && booking && !deposit.depositPaid
+      && groupStayStatus({ ...deposit, checkIn: booking.checkIn }, time) === "AWAITING_DEPOSIT");
+  }
+
   async function payCard() {
-    if (!token) return;
+    if (!token || !canStartPayment()) return;
     setError(null);
     try {
       const res = await initiateGroupBookingDepositCard(token, stayKey);
@@ -360,15 +368,15 @@ export function GroupStayDepositPaymentScreen({ navigation, route }: Props) {
   const remainingAmount = Number(deposit.ownerAmount ?? Math.max(0, totalAmount - depositAmount));
   const commissionPercent = deposit.commissionPercent != null ? Number(deposit.commissionPercent) : null;
   const destination = [booking.toRegion, booking.toDistrict, booking.toWard].filter(Boolean).join(", ");
-  const statusUpper = deposit.status.toUpperCase();
+  const statusUpper = groupStayStatus({ ...deposit, checkIn: booking.checkIn }, now);
   const dueAt = deposit.depositDueAt ? new Date(deposit.depositDueAt).getTime() : null;
   const msUntilDue = dueAt ? dueAt - now : null;
-  const isExpired = !deposit.depositPaid && (statusUpper === "EXPIRED" || (statusUpper === "AWAITING_DEPOSIT" && msUntilDue != null && msUntilDue <= 0));
+  const isExpired = !deposit.depositPaid && statusUpper === "EXPIRED";
   const alreadyConfirmed = deposit.depositPaid || (statusUpper !== "AWAITING_DEPOSIT" && !isExpired);
   const bankInstruction = getBankOtpInstruction(bankCode);
   const bankReady = Boolean(bankCode && bankAccount.trim() && normalizeTzPhone(bankMobile) && bankOtp.trim());
 
-  if (status !== "success" && isExpired) {
+  if (status !== "success" && status !== "pending" && isExpired) {
     return (
       <SafeScreen contentStyle={styles.body}>
         <ScreenHeader title="Pay deposit" onBack={() => navigation.goBack()} />
@@ -379,14 +387,14 @@ export function GroupStayDepositPaymentScreen({ navigation, route }: Props) {
           This offer has expired
         </AppText>
         <AppText variant="bodySmall" tone="muted" style={styles.centerText}>
-          The 24-hour window to pay this deposit has passed and the offer is no longer available. Please request a new group stay offer.
+          The payment window for this offer has ended. Request a new group stay to get fresh offers.
         </AppText>
         <AppButton title="Back to my group stays" onPress={() => navigation.navigate("MyGroupStays")} />
       </SafeScreen>
     );
   }
 
-  if (status !== "success" && alreadyConfirmed) {
+  if (status !== "success" && status !== "pending" && alreadyConfirmed) {
     return (
       <SafeScreen contentStyle={styles.body}>
         <ScreenHeader title="Pay deposit" onBack={() => navigation.goBack()} />

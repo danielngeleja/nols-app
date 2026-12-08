@@ -138,7 +138,16 @@ export type TourismSite = {
 };
 
 /** One timetable entry within a day: a time window, the event, and its experience vibe. */
-export type DiscoveryEvent = { start: string; end: string; activity: string; vibe: string };
+export type DiscoveryEvent = {
+  start: string;
+  end: string;
+  activity: string;
+  vibe: string;
+  description?: string;
+  rating?: number;
+  teamAverage?: number;
+  teamCount?: number;
+};
 export type DiscoveryItineraryDay = { day: number; title: string; description: string; events: DiscoveryEvent[] };
 
 /** One approved package, enriched for the discovery and detail screens. */
@@ -265,6 +274,7 @@ export type TourDashboardBucket = "DRAFT" | "PAID_PACKAGES" | "ACTIVE_TIMELINE" 
 export type CustomerTourBookingSummary = {
   /** Opaque tr_ reference; used in API paths instead of the row id when present. */
   tourReference?: string | null;
+  recommendationPath?: string | null;
   id: number;
   bookingCode?: string | null;
   bookingCodeSuffix?: string | null;
@@ -387,8 +397,25 @@ export type TourGroupMembersResponse = {
 
 export type TourDocumentKind = "voucher" | "receipt";
 
-export type TourDocumentLinkResponse = {
-  ok: boolean;
-  url: string;
-  expiresInSeconds: number;
+type TourDocument = {
+  title: string | null;
+  bookingCode: string | null;
+  travelerCount: number | null;
+  guestName: string | null;
+};
+
+export type TourVoucher = TourDocument & {
+  voucherIdentity: { voucherNumber: string };
+  voucherStatus: "VALID" | "USED" | "EXPIRED" | "UNPAID" | "CANCELLED";
+  qrDataUrl?: string;
+  destination: string | null;
+  startDate: string | null;
+  endDate: string | null;
+};
+
+export type TourReceipt = TourDocument & {
+  amount: number;
+  currency: string;
+  paymentRef: string | null;
+  paidAt: string | null;
 };

@@ -10,6 +10,7 @@ import { fetchMyBookings } from "../bookings/bookingsApi";
 import { paymentCaseOpen } from "../bookings/paymentCase";
 import type { BookingListItem } from "../bookings/types";
 import { fetchMyGroupBookings, GroupBookingListItem } from "../groupStays";
+import { groupStayStatus } from "../groupStays/expiry";
 import { useReducedMotion } from "../lib/useReducedMotion";
 import { RootStackParamList } from "../navigation/types";
 import { CustomerTourBookingSummary, fetchCustomerTourBooking, fetchCustomerTourBookings } from "../tours";
@@ -31,7 +32,7 @@ function isFutureOrUnset(value: string | null | undefined, now: number) {
  * A navigation-level payment cart. It lives above the stack so it stays visible
  * while screens scroll and while the traveller moves between app sections.
  */
-export function PendingBookingsCart() {
+export function PendingBookingsCart({ inline = false }: { inline?: boolean }) {
   const { token } = useAuth();
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const insets = useSafeAreaInsets();
@@ -176,7 +177,7 @@ export function PendingBookingsCart() {
           booking
         })),
       ...groupDeposits
-        .filter((booking) => isFutureOrUnset(booking.depositDueAt, now))
+        .filter((booking) => groupStayStatus(booking, now) === "AWAITING_DEPOSIT")
         .map((booking): PendingCartItem => ({
           key: `group-${booking.id}`,
           kind: "group",
@@ -193,7 +194,7 @@ export function PendingBookingsCart() {
   }, [cartVisible, items.length]);
 
   useEffect(() => {
-    if (!items.length) return undefined;
+    if (inline || !items.length) return undefined;
     swing.stopAnimation();
     pop.stopAnimation();
     if (reduceMotion) {
@@ -220,7 +221,7 @@ export function PendingBookingsCart() {
     );
     breeze.start();
     return () => breeze.stop();
-  }, [items.length, pop, reduceMotion, swing]);
+  }, [inline, items.length, pop, reduceMotion, swing]);
 
   async function openItem(item: PendingCartItem) {
     setOpeningKey(item.key);
@@ -235,6 +236,11 @@ export function PendingBookingsCart() {
         return;
       }
       if (item.kind === "group") {
+        const time = Date.now();
+        if (groupStayStatus(item.booking, time) !== "AWAITING_DEPOSIT") {
+          setNow(time);
+          return;
+        }
         setCartVisible(false);
         navigation.navigate("GroupStayDeposit", { id: item.booking.id, ref: item.booking.groupStayReference });
         return;
@@ -261,10 +267,26 @@ export function PendingBookingsCart() {
   if (!items.length) return null;
 
   const rotation = swing.interpolate({ inputRange: [-1, 1], outputRange: ["-3deg", "3deg"] });
+  const button = (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`${items.length} ${items.length === 1 ? "booking" : "bookings"} waiting for payment`}
+      accessibilityHint="Opens your pending booking cart"
+      onPress={() => setCartVisible(true)}
+      style={({ pressed }) => [inline ? styles.inlineButton : styles.cartButton, pressed && styles.cartButtonPressed]}
+    >
+      <ShoppingCart color={inline ? colors.primary : colors.white} size={inline ? 17 : 20} strokeWidth={2.5} />
+      <View style={inline ? styles.inlineBadge : styles.badge}>
+        <AppText variant="caption" weight="extraBold" tone={inline ? "primary" : "inverse"} style={styles.badgeText}>
+          {items.length > 9 ? "9+" : String(items.length)}
+        </AppText>
+      </View>
+    </Pressable>
+  );
 
   return (
     <>
-      <Animated.View
+      {inline ? button : <Animated.View
         pointerEvents="box-none"
         {...panResponder.panHandlers}
         style={[styles.overlay, { top: insets.top + 58, transform: [{ translateY: dragY }] }]}
@@ -273,22 +295,9 @@ export function PendingBookingsCart() {
           <View style={styles.anchorPin} />
         </View>
         <Animated.View style={[styles.hangingAssembly, { opacity: pop, transform: [{ rotate: rotation }, { scale: pop }] }]}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={`${items.length} ${items.length === 1 ? "booking" : "bookings"} waiting for payment`}
-            accessibilityHint="Opens your pending booking cart"
-            onPress={() => setCartVisible(true)}
-            style={({ pressed }) => [styles.cartButton, pressed && styles.cartButtonPressed]}
-          >
-            <ShoppingCart color={colors.white} size={20} strokeWidth={2.5} />
-            <View style={styles.badge}>
-              <AppText variant="caption" weight="extraBold" tone="inverse" style={styles.badgeText}>
-                {items.length > 9 ? "9+" : String(items.length)}
-              </AppText>
-            </View>
-          </Pressable>
+          {button}
         </Animated.View>
-      </Animated.View>
+      </Animated.View>}
 
       <PendingCartSheet
         visible={cartVisible}
@@ -419,6 +428,26 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.24,
     shadowRadius: 8,
     elevation: 10
+  },
+  inlineButton: {
+    minHeight: 44,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    paddingHorizontal: 8,
+    borderRadius: radius.sm,
+    borderWidth: 1,
+    borderColor: colors.brand[100],
+    backgroundColor: colors.brand[50]
+  },
+  inlineBadge: {
+    minWidth: 16,
+    height: 16,
+    paddingHorizontal: 3,
+    borderRadius: radius.full,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: colors.brand[100]
   },
   cartButtonPressed: {
     opacity: 0.86,

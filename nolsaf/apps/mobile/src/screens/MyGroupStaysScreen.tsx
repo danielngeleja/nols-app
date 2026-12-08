@@ -1,21 +1,23 @@
+import { useFocusEffect } from "@react-navigation/native";
 import { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { Banknote, Calendar, ChevronRight, Clock3, MapPin, Plus, Sparkles, Users } from "lucide-react-native";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, Pressable, StyleSheet, View } from "react-native";
 
 import { useAuth } from "../auth";
-import { AppCard, AppStack, AppText, SafeScreen, ScreenHeader, StateView, StatusBadge } from "../components";
+import { AppButton, AppCard, AppStack, AppText, SafeScreen, ScreenHeader, StateView, StatusBadge } from "../components";
 import { ACCOMMODATION_TYPE_OPTIONS, fetchMyGroupBookings, GROUP_TYPE_OPTIONS, GroupBookingListItem } from "../groupStays";
+import { groupStayStatus } from "../groupStays/expiry";
 import { RootStackParamList } from "../navigation/types";
 import { colors, radius, shadows, spacing } from "../theme";
 
 type Props = NativeStackScreenProps<RootStackParamList, "MyGroupStays">;
 
 /** Four groups so the switch reads on one line: still open, confirmed, and finished either way. */
-type FilterKey = "all" | "open" | "confirmed" | "past";
+type FilterKey = "current" | "open" | "confirmed" | "past";
 
 const FILTERS: { key: FilterKey; label: string }[] = [
-  { key: "all", label: "All" },
+  { key: "current", label: "Current" },
   { key: "open", label: "Open" },
   { key: "confirmed", label: "Confirmed" },
   { key: "past", label: "Past" }
@@ -50,7 +52,7 @@ function matchesFilter(status: string, filter: FilterKey) {
   if (filter === "open") return OPEN.includes(s);
   if (filter === "confirmed") return CONFIRMED.includes(s);
   if (filter === "past") return PAST.includes(s);
-  return true;
+  return OPEN.includes(s) || CONFIRMED.includes(s);
 }
 
 function formatDates(checkIn?: string | null, checkOut?: string | null, useDates?: boolean) {
@@ -81,47 +83,63 @@ export function MyGroupStaysScreen({ navigation }: Props) {
   const [items, setItems] = useState<GroupBookingListItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [filter, setFilter] = useState<FilterKey>("all");
+  const [filter, setFilter] = useState<FilterKey>("current");
   const [now, setNow] = useState(() => Date.now());
+  const [nextPage, setNextPage] = useState<number | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [moreError, setMoreError] = useState(false);
 
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 30000);
     return () => clearInterval(t);
   }, []);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (page = 1) => {
     if (!token) {
       setError("Please sign in to view your group stay requests.");
       setLoading(false);
       return;
     }
-    setLoading(true);
-    setError(null);
+    if (page === 1) {
+      setLoading(true);
+      setError(null);
+      setNextPage(null);
+    } else {
+      setLoadingMore(true);
+    }
+    setMoreError(false);
     try {
-      const response = await fetchMyGroupBookings(token, { page: 1, pageSize: 20 });
-      setItems(response.data || []);
+      const response = await fetchMyGroupBookings(token, { page, pageSize: 20 });
+      const data = response.data || [];
+      setItems((previous) => page === 1 ? data : [...new Map([...previous, ...data].map((item) => [item.id, item])).values()]);
+      setNextPage(response.pagination?.hasNextPage ? page + 1 : null);
+      setNow(Date.now());
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Failed to load your group stay requests.");
+      if (page === 1) setError(e instanceof Error ? e.message : "Failed to load your group stay requests.");
+      else setMoreError(true);
     } finally {
       setLoading(false);
+      setLoadingMore(false);
     }
   }, [token]);
 
-  useEffect(() => {
+  useFocusEffect(useCallback(() => {
     void load();
-  }, [load]);
+  }, [load]));
+
+  const classified = useMemo(() => items.map((booking) => ({ booking, status: groupStayStatus(booking, now) })), [items, now]);
 
   const counts = useMemo(() => {
-    const of = (list: string[]) => items.filter((b) => list.includes(b.status.toUpperCase())).length;
+    const of = (list: string[]) => classified.filter(({ status }) => list.includes(status)).length;
     return {
-      all: items.length,
+      current: of([...OPEN, ...CONFIRMED]),
       open: of(OPEN),
       confirmed: of(CONFIRMED),
       past: of(PAST),
       depositDue: of(["AWAITING_DEPOSIT"]),
       waiting: of(["PENDING"])
     };
-  }, [items]);
+  }, [classified]);
 
   // The one line worth reading first: what needs the traveller, else where things stand.
   const headline =
@@ -133,7 +151,7 @@ export function MyGroupStaysScreen({ navigation }: Props) {
           ? { text: `${counts.confirmed === 1 ? "1 group stay is" : `${counts.confirmed} group stays are`} confirmed`, alert: false }
           : null;
 
-  const visibleItems = useMemo(() => items.filter((b) => matchesFilter(b.status, filter)), [items, filter]);
+  const visibleItems = classified.filter(({ status }) => matchesFilter(status, filter));
 
   return (
     <View style={styles.root}>
@@ -182,7 +200,7 @@ export function MyGroupStaysScreen({ navigation }: Props) {
                   Your requests
                 </AppText>
                 <AppText variant="caption" tone="soft">
-                  {counts.all} {counts.all === 1 ? "request" : "requests"}
+                  {counts[filter]} {counts[filter] === 1 ? "request" : "requests"}
                 </AppText>
               </View>
 
@@ -227,14 +245,20 @@ export function MyGroupStaysScreen({ navigation }: Props) {
               onAction={() => navigation.navigate("GroupStayRequest")}
             />
           ) : visibleItems.length === 0 ? (
-            <StateView title="No group stays in this filter" message="Try a different filter to see your other requests." />
+            <StateView
+              title={filter === "current" ? "No current group stays" : "No group stays in this view"}
+              message={filter === "current" ? "Expired and closed requests are in Past." : undefined}
+              actionLabel={filter === "current" && counts.past ? "View past requests" : undefined}
+              onAction={filter === "current" && counts.past ? () => setFilter("past") : undefined}
+            />
           ) : (
             <AppStack gap={3}>
-              {visibleItems.map((booking) => {
+              {visibleItems.map(({ booking, status }) => {
+                const archived = PAST.includes(status);
                 const offerCount = booking.recommendedPropertyIds?.length || 0;
-                const hasOffers = Boolean(booking.isOpenForClaims) && offerCount > 0 && !booking.confirmedPropertyId;
+                const hasOffers = status === "PENDING" && Boolean(booking.isOpenForClaims) && offerCount > 0 && !booking.confirmedPropertyId;
                 const amount = formatAmount(booking.totalAmount, booking.currency);
-                const isAwaitingDeposit = booking.status.toUpperCase() === "AWAITING_DEPOSIT" && !booking.depositPaid;
+                const isAwaitingDeposit = status === "AWAITING_DEPOSIT" && !booking.depositPaid;
                 const depositLabel = formatAmount(booking.depositAmount, booking.currency);
                 const depositDueAt = booking.depositDueAt ? new Date(booking.depositDueAt).getTime() : null;
                 const msUntilDepositDue = depositDueAt ? depositDueAt - now : null;
@@ -256,7 +280,7 @@ export function MyGroupStaysScreen({ navigation }: Props) {
                               {[booking.toRegion, booking.toDistrict].filter(Boolean).join(", ") || "Destination pending"}
                             </AppText>
                           </View>
-                          <StatusBadge status={toBadgeStatus(booking.status)} label={badgeLabel(booking.status)} />
+                          <StatusBadge status={toBadgeStatus(status)} label={badgeLabel(status)} />
                         </View>
 
                         <View style={styles.metaRow}>
@@ -292,7 +316,14 @@ export function MyGroupStaysScreen({ navigation }: Props) {
                         {isAwaitingDeposit ? (
                           <Pressable
                             accessibilityRole="button"
-                            onPress={() => navigation.navigate("GroupStayDeposit", { id: booking.id, ref: booking.groupStayReference })}
+                            onPress={() => {
+                              const time = Date.now();
+                              if (groupStayStatus(booking, time) !== "AWAITING_DEPOSIT") {
+                                setNow(time);
+                                return;
+                              }
+                              navigation.navigate("GroupStayDeposit", { id: booking.id, ref: booking.groupStayReference });
+                            }}
                             style={styles.depositBanner}
                           >
                             <View style={styles.depositBannerIconWrap}>
@@ -324,7 +355,11 @@ export function MyGroupStaysScreen({ navigation }: Props) {
                         ) : null}
 
                         <View style={styles.cardFooter}>
-                          {amount ? (
+                          {archived ? (
+                            <AppText variant="caption" tone="muted">
+                              {status === "EXPIRED" ? "Payment window ended" : status === "COMPLETED" ? "Trip completed" : "Request closed"}
+                            </AppText>
+                          ) : amount ? (
                             <AppText variant="bodySmall" weight="extraBold" tone="primary">
                               {amount}
                             </AppText>
@@ -351,6 +386,10 @@ export function MyGroupStaysScreen({ navigation }: Props) {
               })}
             </AppStack>
           )}
+          {!loading && !error && nextPage !== null ? (
+            <AppButton title={moreError ? "Retry loading more requests" : "Load more requests"} variant="secondary"
+              loading={loadingMore} onPress={() => void load(nextPage)} />
+          ) : null}
         </AppStack>
       </SafeScreen>
     </View>

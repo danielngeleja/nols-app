@@ -1,7 +1,7 @@
 import { LinkingOptions, NavigationContainer, DefaultTheme, getStateFromPath, useNavigationContainerRef } from "@react-navigation/native";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import * as Notifications from "expo-notifications";
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { StyleSheet, View } from "react-native";
 
 import { useAuth } from "../auth";
@@ -50,6 +50,11 @@ import { GroupStayDetailScreen } from "../screens/GroupStayDetailScreen";
 import { GroupStayRequestScreen } from "../screens/GroupStayRequestScreen";
 import { MyGroupStaysScreen } from "../screens/MyGroupStaysScreen";
 import { VerifiedStaysScreen } from "../screens/VerifiedStaysScreen";
+import { LongStaysScreen } from "../screens/LongStaysScreen";
+import { LongStayBookingScreen } from "../screens/LongStayBookingScreen";
+import { LongStayIdentityScreen } from "../screens/LongStayIdentityScreen";
+import { LongStayReservationScreen } from "../screens/LongStayReservationScreen";
+import { MyLongStaysScreen } from "../screens/MyLongStaysScreen";
 import { colors } from "../theme";
 import { RootStackParamList } from "./types";
 import { notificationIdFromResponse, registerPushDevice } from "../notifications/pushNotifications";
@@ -101,6 +106,11 @@ const navigationTheme = {
 export function AppNavigator() {
   const { status, user, token } = useAuth();
   const navigationRef = useNavigationContainerRef<RootStackParamList>();
+  const [hidePendingCart, setHidePendingCart] = useState(false);
+  const updateCartVisibility = () => {
+    const route = navigationRef.getCurrentRoute()?.name;
+    setHidePendingCart(route === "TravellerGroups" || route === "LongStays" || route === "VerifiedStays");
+  };
   const pendingPushId = useRef<number | null>(null);
   const handledPushResponse = useRef<string | null>(null);
   const registrationComplete = user?.registrationStatus === "COMPLETE" || Boolean(
@@ -145,7 +155,8 @@ export function AppNavigator() {
   useEffect(() => { openPendingPush(); }, [openPendingPush]);
 
   return (
-    <NavigationContainer ref={navigationRef} theme={navigationTheme} linking={linking} onReady={openPendingPush}>
+    <NavigationContainer ref={navigationRef} theme={navigationTheme} linking={linking}
+      onReady={() => { updateCartVisibility(); openPendingPush(); }} onStateChange={updateCartVisibility}>
       <View style={styles.root}>
         <Stack.Navigator
           initialRouteName={needsRegistrationCompletion ? "ProfileCompletion" : "Onboarding"}
@@ -168,6 +179,10 @@ export function AppNavigator() {
             <Stack.Screen name="MyRides" component={MyRidesScreen} />
             <Stack.Screen name="RideDetail" component={RideDetailScreen} />
             <Stack.Screen name="MyBookings" component={MyBookingsScreen} />
+            <Stack.Screen name="MyLongStays" component={MyLongStaysScreen} />
+            <Stack.Screen name="LongStayBooking" component={LongStayBookingScreen} />
+            <Stack.Screen name="LongStayReservation" component={LongStayReservationScreen} />
+            <Stack.Screen name="LongStayIdentity" component={LongStayIdentityScreen} />
             <Stack.Screen name="CancelBooking" component={CancelBookingScreen} />
             <Stack.Screen name="MyCancellations" component={MyCancellationsScreen} />
             <Stack.Screen name="CancellationDetail" component={CancellationDetailScreen} />
@@ -191,6 +206,7 @@ export function AppNavigator() {
             <Stack.Screen name="AccountSecurity" component={AccountSecurityScreen} />
             <Stack.Screen name="ProfileCompletion" component={ProfileCompletionScreen} />
             <Stack.Screen name="VerifiedStays" component={VerifiedStaysScreen} />
+            <Stack.Screen name="LongStays" component={LongStaysScreen} />
             <Stack.Screen name="TourPackages" component={TourPackagesScreen} />
             <Stack.Screen name="TourOperator" component={TourOperatorScreen} />
             <Stack.Screen name="TourPackageDetail" component={TourPackageDetailScreen} />
@@ -212,6 +228,7 @@ export function AppNavigator() {
             <Stack.Screen name="ForgotPassword" component={ForgotPasswordScreen} />
             <Stack.Screen name="Register" component={RegisterScreen} />
             <Stack.Screen name="VerifiedStays" component={VerifiedStaysScreen} />
+            <Stack.Screen name="LongStays" component={LongStaysScreen} />
             <Stack.Screen name="TourPackages" component={TourPackagesScreen} />
             <Stack.Screen name="TourOperator" component={TourOperatorScreen} />
             <Stack.Screen name="TourPackageDetail" component={TourPackageDetailScreen} />
@@ -223,7 +240,7 @@ export function AppNavigator() {
           </>
         )}
         </Stack.Navigator>
-        {status === "authenticated" && !needsRegistrationCompletion ? <PendingBookingsCart /> : null}
+        {status === "authenticated" && !needsRegistrationCompletion && !hidePendingCart ? <PendingBookingsCart /> : null}
       </View>
     </NavigationContainer>
   );

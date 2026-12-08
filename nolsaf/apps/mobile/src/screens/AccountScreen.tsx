@@ -17,6 +17,7 @@ import {
   Gift,
   HeartHandshake,
   History,
+  House,
   KeyRound,
   LockKeyhole,
   LogOut,
@@ -202,6 +203,7 @@ export function AccountScreen({ navigation }: Props) {
           <Section title="Your travel">
             <ListGroup>
               <ListRow Icon={CalendarCheck} title="Stays" count={overview.stays} onPress={() => navigation.navigate("MyBookings")} />
+              <ListRow Icon={House} title="Long stays" onPress={() => navigation.navigate("MyLongStays")} />
               <ListRow Icon={CarFront} title="Rides" count={overview.rides} onPress={() => navigation.navigate("MyRides")} />
               <ListRow Icon={TicketsPlane} title="Tours" count={overview.tours} onPress={() => navigation.navigate("MyTours")} />
               <ListRow Icon={UsersRound} title="Group stays" count={overview.groupStays} onPress={() => navigation.navigate("MyGroupStays")} />

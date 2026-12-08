@@ -65,6 +65,7 @@ export type RequestContactChangeResponse = {
   error?: string;
   /** Returned by the API in development builds only. */
   otp?: string;
+  data?: { stage: "AUTHORIZE_EXISTING" | "VERIFY_NEW"; sentTo?: string };
 };
 
 export type ConfirmContactChangeResponse = {

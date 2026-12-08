@@ -16,9 +16,10 @@ type CurrencySelectorProps = {
   compact?: boolean;
   /** A slim chip (flag, code, chevron) for dark header bands. */
   onDark?: boolean;
+  inline?: boolean;
 };
 
-export function CurrencySelector({ compact = false, onDark = false }: CurrencySelectorProps) {
+export function CurrencySelector({ compact = false, onDark = false, inline = false }: CurrencySelectorProps) {
   const { currency, setCurrency, isLoading } = useCurrency();
   const [open, setOpen] = useState(false);
   const options = useMemo(
@@ -34,19 +35,19 @@ export function CurrencySelector({ compact = false, onDark = false }: CurrencySe
 
   return (
     <>
-      {onDark ? (
+      {onDark || inline ? (
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={`Display currency ${currency}. Change`}
           disabled={isLoading}
           onPress={() => setOpen(true)}
-          style={({ pressed }) => [styles.darkChip, pressed && styles.darkChipPressed]}
+          style={({ pressed }) => [onDark ? styles.darkChip : styles.inlineChip, pressed && (onDark ? styles.darkChipPressed : styles.buttonPressed)]}
         >
           <AppText style={styles.darkFlag}>{CURRENCY_META[currency].flag}</AppText>
-          <AppText variant="caption" weight="extraBold" tone="inverse">
+          <AppText variant="caption" weight="bold" tone={onDark ? "inverse" : "primary"}>
             {currency}
           </AppText>
-          <ChevronDown color={colors.brand[200]} size={14} />
+          <ChevronDown color={onDark ? colors.brand[200] : colors.primary} size={13} />
         </Pressable>
       ) : (
         <Pressable
@@ -89,6 +90,17 @@ export function CurrencySelector({ compact = false, onDark = false }: CurrencySe
 }
 
 const styles = StyleSheet.create({
+  inlineChip: {
+    minHeight: 44,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    borderRadius: radius.sm,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.card,
+    paddingHorizontal: spacing[2]
+  },
   labelWrap: { flexGrow: 1, flexShrink: 1, minWidth: 0 },
   button: {
     minHeight: 56,

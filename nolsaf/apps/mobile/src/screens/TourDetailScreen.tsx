@@ -7,7 +7,6 @@ import {
   ChevronRight,
   Circle as CircleIcon,
   ClipboardList,
-  Clock3,
   Copy,
   CreditCard,
   FileText,
@@ -35,18 +34,24 @@ import Svg, { Circle, Defs, LinearGradient, Line, Path, Stop, Text as SvgText } 
 
 import { useAuth } from "../auth";
 import { AmountText, AppButton, AppInput, AppText, SafeScreen, ShareTripButton, SheetModal, StateView, useSheetBottomInset } from "../components";
+import { TourItinerary } from "../components/TourPieces";
+import { TourBookingDocumentSheet } from "../components/TourBookingDocumentSheet";
+import { getErrorMessage } from "../lib/apiClient";
+import { webOrigin } from "../lib/webOrigin";
 import { RootStackParamList } from "../navigation/types";
 import { createTripShare } from "../tripSafety";
+import { shareTourRecommendation } from "../tours/recommendation";
 import {
   createTourTimelineInvite,
   CustomerTourBookingDetail,
   fetchCustomerTourBooking,
-  fetchCustomerTourDocumentLink,
+  parseTimelineToEvents,
   saveTourBookingDocument,
   saveTravellerDocument,
   startTourPickupCheckIn,
   submitTourChangeRequest,
   submitTourIssueReport,
+  TourDocumentKind,
   uploadTravellerDocumentFile,
   validateTourPickup
 } from "../tours";
@@ -54,6 +59,7 @@ import { colors, radius, shadows, spacing } from "../theme";
 
 type Props = NativeStackScreenProps<RootStackParamList, "TourDetail">;
 type ActionMode = "change" | "issue" | null;
+type TimelineAction = "create" | "copy" | "share";
 type RatingJourneyPoint = {
   key: string;
   label: string;
@@ -65,11 +71,12 @@ type RatingJourneyPoint = {
 type TimelineSlot = {
   key: string;
   time: string;
+  start: string;
+  end: string;
   title: string;
   description: string;
   vibe: string;
   userRating: number;
-  userRatingLabel: string;
   teamAverage: number;
   teamCount: number;
 };
@@ -297,14 +304,26 @@ function timelineShareStatus(item: CustomerTourBookingDetail) {
   const total = Math.max(joined, Number(team.totalTravellers || item.travelerCount || 1));
   const invitedCapacity = Number(team.invitedCapacity || Math.max(0, total - 1));
   const remaining = Number.isFinite(Number(team.remainingTravellers)) ? Number(team.remainingTravellers) : Math.max(0, invitedCapacity - Math.max(0, joined - 1));
+  const expiresAt = share.expiresAt || null;
+  const expired = expiresAt != null && Date.parse(expiresAt) <= Date.now();
   return {
-    hasInvite: Boolean(share.hasInvite || share.inviteUrl || share.invitePath),
-    url: String(share.inviteUrl || share.invitePath || "").trim(),
+    url: expired ? "" : resolveTimelineUrl(share.inviteUrl || share.invitePath),
+    expired,
     joined,
     total,
-    remaining,
-    expiresAt: share.expiresAt ? fmtDateTime(share.expiresAt) : null
+    remaining: Math.max(0, remaining),
+    expiresAt
   };
+}
+
+function resolveTimelineUrl(value?: string | null) {
+  if (!value?.trim()) return "";
+  try {
+    const url = new URL(value.trim(), webOrigin());
+    return url.protocol === "https:" || url.protocol === "http:" ? url.toString() : "";
+  } catch {
+    return "";
+  }
 }
 
 function statusDetailText(item: CustomerTourBookingDetail, paid: boolean, isCompleted: boolean) {
@@ -352,80 +371,6 @@ function packageDayFacts(item: CustomerTourBookingDetail, days: TimelineDay[]): 
   return Array.from(new Set(facts));
 }
 
-function smokeTimelineDays(): TimelineDay[] {
-  return [
-    {
-      day: 1,
-      title: "Meetup, Briefing And First Drive",
-      description: "Smoke preview for timeline layout: validation, activity flow, ratings, and team averages.",
-      slots: [
-        {
-          key: "smoke-1-0",
-          time: "07:30-08:00",
-          title: "Meetup validation",
-          description: "Guide confirms travellers and unlocks the shared timeline.",
-          vibe: "Arrival ready",
-          userRating: 5,
-          userRatingLabel: "Beyond expectations",
-          teamAverage: 4.5,
-          teamCount: 2
-        },
-        {
-          key: "smoke-1-1",
-          time: "08:00-10:30",
-          title: "Route briefing",
-          description: "Safety notes, park rules, and day plan before departure.",
-          vibe: "Prepared",
-          userRating: 4,
-          userRatingLabel: "Excited",
-          teamAverage: 4,
-          teamCount: 2
-        },
-        {
-          key: "smoke-1-2",
-          time: "11:00-13:00",
-          title: "First activity stop",
-          description: "Timeline card preview with rating and experience details.",
-          vibe: "Active",
-          userRating: 0,
-          userRatingLabel: "",
-          teamAverage: 0,
-          teamCount: 0
-        }
-      ]
-    },
-    {
-      day: 2,
-      title: "Main Experience Day",
-      description: "Second smoke day to test horizontal sliding with multiple timeline cards.",
-      slots: [
-        {
-          key: "smoke-2-0",
-          time: "06:30-09:30",
-          title: "Morning activity",
-          description: "Early activity block with traveller rating state.",
-          vibe: "Fresh",
-          userRating: 3,
-          userRatingLabel: "Good",
-          teamAverage: 3.5,
-          teamCount: 2
-        },
-        {
-          key: "smoke-2-1",
-          time: "12:30-14:00",
-          title: "Lunch and rest",
-          description: "Midday break shown inside the timetable card.",
-          vibe: "Relaxed",
-          userRating: 0,
-          userRatingLabel: "",
-          teamAverage: 0,
-          teamCount: 0
-        }
-      ]
-    }
-  ];
-}
-
 function wordCount(value: string) {
   const text = value.trim();
   return text ? text.split(/\s+/).length : 0;
@@ -438,15 +383,6 @@ function statusMeta(item: CustomerTourBookingDetail) {
   if (bucket === "ACTIVE_TIMELINE") return { label: "Timeline live", color: "#2563eb", tint: "#eaf2ff" };
   if (bucket === "PAID_PACKAGES" || pay === "PAID") return { label: "Ready", color: colors.primary, tint: colors.brand[50] };
   return { label: "Payment pending", color: colors.warning, tint: "#fff7ed" };
-}
-
-function buildTimeLabel(value: any): string {
-  const direct = String(value?.timeRange || value?.time || "").trim();
-  if (direct) return direct;
-  const start = String(value?.startTime || value?.start || value?.from || "").trim();
-  const end = String(value?.endTime || value?.end || value?.to || "").trim();
-  if (start && end) return `${start}-${end}`;
-  return start || end || "Schedule";
 }
 
 function slotVibe(value: any): string {
@@ -465,13 +401,14 @@ function slotVibe(value: any): string {
 function rawTimelineRows(item: CustomerTourBookingDetail): any[] {
   const md = item.metadata || {};
   const pkg = item.packageSnapshot || {};
-  return (
-    Array.isArray((pkg as any).itinerary) ? (pkg as any).itinerary :
-    Array.isArray((md as any).itinerary) ? (md as any).itinerary :
-    Array.isArray((pkg as any).timelineDays) ? (pkg as any).timelineDays :
-    Array.isArray((md as any).timelineDays) ? (md as any).timelineDays :
-    []
-  );
+  return [pkg.itinerary, md.itinerary, pkg.timelineDays, md.timelineDays]
+    .find((value): value is any[] => Array.isArray(value) && value.length > 0) ?? [];
+}
+
+function dayEvents(row: any) {
+  const declared = Array.isArray(row?.events) && row.events.length ? row.events : row?.timeline;
+  if (Array.isArray(declared)) return declared.flatMap((entry) => typeof entry === "string" ? parseTimelineToEvents(entry) : entry ? [entry] : []);
+  return parseTimelineToEvents(declared);
 }
 
 function normalizedTimeline(item: CustomerTourBookingDetail) {
@@ -480,7 +417,7 @@ function normalizedTimeline(item: CustomerTourBookingDetail) {
       day: Number(row?.day || index + 1),
       title: String(row?.title || row?.name || `Day ${index + 1}`).trim(),
       description: String(row?.description || row?.notes || "").trim(),
-      events: [...(Array.isArray(row?.events) ? row.events : []), ...(Array.isArray(row?.timeline) ? row.timeline : [])]
+      events: dayEvents(row)
     }))
     .filter((row) => row.title || row.description || row.events.length)
     .slice(0, 5);
@@ -514,35 +451,37 @@ function ratingValues(entry: unknown): number[] {
   return values.filter((rating) => Number.isFinite(rating) && rating >= 1 && rating <= 5);
 }
 
-function userRatingValue(entry: unknown): number {
+function userRatingValue(entry: unknown, userId?: number): number {
+  if (userId == null) return 0;
   const obj = safeObject(entry);
-  const ratings = safeObject(obj.ratings);
-  const first = Object.values(ratings)[0];
-  return Number(safeObject(first).rating || obj.rating || first || 0);
+  const own = safeObject(obj.ratings)[String(userId)];
+  const rating = Number(safeObject(own).rating || own || (Number(obj.ratedByUserId) === userId ? obj.rating : 0));
+  return rating >= 1 && rating <= 5 ? rating : 0;
 }
 
-function normalizeDetailedTimeline(item: CustomerTourBookingDetail): TimelineDay[] {
+function normalizeDetailedTimeline(item: CustomerTourBookingDetail, userId?: number): TimelineDay[] {
   const ratings = safeObject(safeObject(item.metadata).timelineEventRatings);
   return rawTimelineRows(item)
     .map((row: any, index: number) => {
       const day = Number(row?.day || index + 1);
-      const rawSlots = [...(Array.isArray(row?.events) ? row.events : []), ...(Array.isArray(row?.timeline) ? row.timeline : [])];
-      const slotsSource = rawSlots.length ? rawSlots : [{ title: row?.title, description: row?.description }];
-      const slots = slotsSource
+      const slots = dayEvents(row)
         .map((slot: any, slotIdx: number) => {
           const key = `${day}-${slotIdx}`;
           const values = ratingValues(ratings[key]);
           const teamAverage = values.length ? values.reduce((sum, rating) => sum + rating, 0) / values.length : 0;
-          const userRating = userRatingValue(ratings[key]);
-          const rounded = Math.max(1, Math.min(5, Math.round(userRating || teamAverage || 0)));
+          const userRating = userRatingValue(ratings[key], userId);
+          const [rangeStart, rangeEnd] = String(slot?.timeRange || slot?.time || "").split(/\s*(?:[-–—]|\bto\b)\s*/i);
+          const start = String(slot?.startTime || slot?.start || slot?.from || rangeStart || "").trim();
+          const end = String(slot?.endTime || slot?.end || slot?.to || rangeEnd || "").trim();
           return {
             key,
-            time: buildTimeLabel(slot),
+            time: start && end ? `${start}–${end}` : start || end || "Flexible",
+            start,
+            end,
             title: eventTitle(slot),
             description: typeof slot === "string" ? "" : String(slot?.description || slot?.details || slot?.notes || "").trim(),
             vibe: slotVibe(slot),
             userRating,
-            userRatingLabel: userRating ? RATING_LABELS[rounded] || `${userRating}/5` : "",
             teamAverage: Number(teamAverage.toFixed(1)),
             teamCount: values.length
           };
@@ -605,7 +544,7 @@ function buildRatingJourney(item: CustomerTourBookingDetail): RatingJourneyPoint
 }
 
 export function TourDetailScreen({ route, navigation }: Props) {
-  const { token } = useAuth();
+  const { token, user } = useAuth();
   const bookingId = route.params.id;
   // API paths use the opaque tr_ reference; the numeric id stays for display codes and payment.
   const bookingKey = route.params.ref || bookingId;
@@ -618,15 +557,18 @@ export function TourDetailScreen({ route, navigation }: Props) {
   const [actionTitle, setActionTitle] = useState("");
   const [actionBody, setActionBody] = useState("");
   const [documentResult, setDocumentResult] = useState<DocumentResult | null>(null);
+  const [bookingDocument, setBookingDocument] = useState<TourDocumentKind | null>(null);
   const [documentUploads, setDocumentUploads] = useState<UploadedDocumentState>({});
   const [uploadingDocument, setUploadingDocument] = useState<string | null>(null);
   const [meetupSheetOpen, setMeetupSheetOpen] = useState(false);
   const [meetupCode, setMeetupCode] = useState("");
-  const [createdTimelineUrl, setCreatedTimelineUrl] = useState("");
+  const [timelineAction, setTimelineAction] = useState<TimelineAction | null>(null);
+  const [timelineError, setTimelineError] = useState("");
   const [timelineCopied, setTimelineCopied] = useState(false);
   const [openPanel, setOpenPanel] = useState<string | null>(null);
   const [sharingTrip, setSharingTrip] = useState(false);
   const copyResetTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const timelineActionLock = useRef(false);
 
   const load = useCallback(async () => {
     if (!token) {
@@ -655,33 +597,8 @@ export function TourDetailScreen({ route, navigation }: Props) {
 
   const back = () => (navigation.canGoBack() ? navigation.goBack() : navigation.navigate("MyTours"));
 
-  const showVoucher = async () => {
-    if (!token) return;
-    setActionLoading(true);
-    try {
-      const document = await fetchCustomerTourDocumentLink(token, bookingKey, "voucher");
-      if (!document.url) throw new Error("The official voucher link is unavailable.");
-      await Linking.openURL(document.url);
-    } catch (err) {
-      Alert.alert("Voucher", err instanceof Error ? err.message : "Voucher is not available yet.");
-    } finally {
-      setActionLoading(false);
-    }
-  };
-
-  const showReceipt = async () => {
-    if (!token) return;
-    setActionLoading(true);
-    try {
-      const document = await fetchCustomerTourDocumentLink(token, bookingKey, "receipt");
-      if (!document.url) throw new Error("The official receipt link is unavailable.");
-      await Linking.openURL(document.url);
-    } catch (err) {
-      Alert.alert("Receipt", err instanceof Error ? err.message : "Receipt is available after successful payment.");
-    } finally {
-      setActionLoading(false);
-    }
-  };
+  const showVoucher = () => setBookingDocument("voucher");
+  const showReceipt = () => setBookingDocument("receipt");
 
   const showDocuments = () => {
     if (!item) return;
@@ -840,62 +757,46 @@ export function TourDetailScreen({ route, navigation }: Props) {
     setMeetupSheetOpen(true);
   };
 
-  const shareTimeline = async () => {
-    if (!token) return;
-    setActionLoading(true);
-    setMessage(null);
+  const handleTimelineAction = async (action: TimelineAction) => {
+    if (!item || timelineActionLock.current) return;
+    timelineActionLock.current = true;
+    setTimelineAction(action);
+    setTimelineError("");
     try {
-      const res = await createTourTimelineInvite(token, bookingKey);
-      const url = String(res.inviteUrl || res.invitePath || "");
-      if (url) {
-        setCreatedTimelineUrl(url);
+      if (action === "create") {
+        if (!token) throw new Error("Sign in to create an invite.");
+        setTimelineCopied(false);
+        const response = await createTourTimelineInvite(token, bookingKey);
+        const inviteUrl = resolveTimelineUrl(response.inviteUrl || response.invitePath);
+        if (!inviteUrl) throw new Error("Could not prepare the invite link. Try again.");
         setItem((current) => current ? {
           ...current,
-          timelineShare: {
-            ...(current.timelineShare || {}),
-            hasInvite: true,
-            inviteUrl: url,
-            invitePath: res.invitePath || current.timelineShare?.invitePath || null,
-            expiresAt: String((res.invite as any)?.expiresAt || current.timelineShare?.expiresAt || "") || null
-          }
+          timelineTeam: response.invite?.team ?? current.timelineTeam,
+          timelineShare: { hasInvite: true, inviteUrl, invitePath: response.invitePath, expiresAt: response.invite?.expiresAt }
         } : current);
-        setMessage(res.reused ? "Timeline invite shared again." : "Timeline invite created.");
-      } else {
-        setMessage("Timeline invite is ready.");
+        return;
       }
-      await load();
-    } catch (err) {
-      setMessage(err instanceof Error ? err.message : "Timeline invite is available after meetup validation.");
-    } finally {
-      setActionLoading(false);
-    }
-  };
 
-  const copyTimelineLink = async (url: string) => {
-    if (!url) return;
-    await Clipboard.setStringAsync(url);
-    setTimelineCopied(true);
-    if (copyResetTimer.current) clearTimeout(copyResetTimer.current);
-    copyResetTimer.current = setTimeout(() => {
+      const { url, expired } = timelineShareStatus(item);
+      if (!url) throw new Error(expired ? "This invite expired. Create a new link to share." : "Create a timeline invite first.");
+      if (action === "share") {
+        await Share.share({ title: "NoLSAF trip timeline", message: `Follow our NoLSAF trip timeline:\n${url}` });
+        return;
+      }
+      await Clipboard.setStringAsync(url);
+      if (copyResetTimer.current) clearTimeout(copyResetTimer.current);
+      setTimelineCopied(true);
+      copyResetTimer.current = setTimeout(() => {
+        setTimelineCopied(false);
+        copyResetTimer.current = null;
+      }, 4000);
+    } catch (failure) {
       setTimelineCopied(false);
-      copyResetTimer.current = null;
-    }, 4000);
-    setMessage("Timeline link copied.");
-  };
-
-  const shareTimelineLink = async (url: string) => {
-    if (!url) {
-      await shareTimeline();
-      return;
+      setTimelineError(getErrorMessage(failure, "Could not update the timeline invite. Try again."));
+    } finally {
+      setTimelineAction(null);
+      timelineActionLock.current = false;
     }
-    const message = `Join our NoLSAF tour timeline: ${url}`;
-    const whatsappUrl = `whatsapp://send?text=${encodeURIComponent(message)}`;
-    const canOpenWhatsapp = await Linking.canOpenURL(whatsappUrl);
-    if (canOpenWhatsapp) {
-      await Linking.openURL(whatsappUrl);
-      return;
-    }
-    await Share.share({ message });
   };
 
   const submitAction = async () => {
@@ -955,9 +856,22 @@ export function TourDetailScreen({ route, navigation }: Props) {
     );
   }
 
-  const detailedTimeline = normalizeDetailedTimeline(item);
-  const timelineDays = detailedTimeline.length ? detailedTimeline : smokeTimelineDays();
-  const isTimelineSmoke = detailedTimeline.length === 0;
+  const detailedTimeline = normalizeDetailedTimeline(item, user?.id);
+  const itinerary = detailedTimeline.map((day) => ({
+    day: day.day,
+    title: day.title,
+    description: day.description,
+    events: day.slots.map((slot) => ({
+      start: slot.start,
+      end: slot.end,
+      activity: slot.title,
+      description: slot.description,
+      vibe: slot.vibe,
+      rating: slot.userRating,
+      teamAverage: slot.teamAverage,
+      teamCount: slot.teamCount
+    }))
+  }));
   const pkg = item.packageSnapshot || {};
   const md = item.metadata || {};
   const inclusions = packageList(pkg as Record<string, any>, ["inclusions", "included", "includes", "includedItems", "includedInPackage"]);
@@ -967,7 +881,7 @@ export function TourDetailScreen({ route, navigation }: Props) {
     ...packageList(md as Record<string, any>, ["selectedMeetingPoint", "meetingPoint", "pickupPoint", "selectedAirport"])
   ];
   const meetingPoint = selectedMeetingPoint(item, meetingPoints);
-  const packageDays = packageDayFacts(item, timelineDays);
+  const packageDays = packageDayFacts(item, detailedTimeline);
   const changeRequests = Array.isArray((md as any).changeRequests) ? (md as any).changeRequests : [];
   const issueReports = Array.isArray((md as any).issueReports) ? (md as any).issueReports : [];
   const bucket = String(item.dashboardBucket || "").toUpperCase();
@@ -978,7 +892,6 @@ export function TourDetailScreen({ route, navigation }: Props) {
   const meetupProofCode = String(item.bookingCodeSuffix || item.bookingCode || bookingId).toUpperCase();
   const timelineUnlocked = bucket === "ACTIVE_TIMELINE" || isCompleted;
   const timelineShare = timelineShareStatus(item);
-  const timelineLink = createdTimelineUrl || timelineShare.url;
   const amount = Number(item.grossAmount || 0);
   const daysToStart = daysFromToday(item.startDate);
   const tripDays = Number(firstText((pkg as any).duration, (pkg as any).days, (md as any).duration, (md as any).days)) || detailedTimeline.length || 0;
@@ -997,13 +910,8 @@ export function TourDetailScreen({ route, navigation }: Props) {
   const toggle = (key: string) => setOpenPanel((current) => (current === key ? null : key));
   const tileDate = new Date(String((isCompleted ? item.endDate || item.completedAt : item.startDate) || ""));
   const tileOk = !Number.isNaN(tileDate.getTime());
-  const recommendTour = () => {
-    const title = item.title || "this tour package";
-    const destination = item.destination ? ` in ${item.destination}` : "";
-    Share.share({
-      message: `I completed ${title}${destination} with ${operatorName(item)} on NoLSAF. I recommend checking their approved tour packages.`
-    }).catch(() => undefined);
-  };
+  const recommendTour = () => void shareTourRecommendation(item);
+  const completedDate = item.completedAt || item.endDate;
 
   return (
     <SafeScreen>
@@ -1090,11 +998,9 @@ export function TourDetailScreen({ route, navigation }: Props) {
           ) : isCompleted ? (
             <>
               <AppText variant="caption" tone="soft">Trip complete</AppText>
-              <AppText variant="bodySmall" weight="bold">
-                Finished {fmtDate(item.completedAt || item.endDate)}
-              </AppText>
+              {completedDate ? <AppText variant="bodySmall" weight="bold">Finished {fmtDate(completedDate)}</AppText> : null}
               <AppText variant="caption" tone="muted">
-                Enjoyed it? Tell a friend about {operatorName(item)}.
+                Send a friend a link to explore this tour on NoLSAF.
               </AppText>
               <AppButton title="Recommend this trip" compact variant="secondary" onPress={recommendTour} icon={<Share2 color={colors.primary} size={16} />} style={styles.tdNextBtn} />
             </>
@@ -1198,23 +1104,18 @@ export function TourDetailScreen({ route, navigation }: Props) {
             <>
               <TripRow
                 Icon={Users}
-                title={`${timelineShare.joined} of ${timelineShare.total} travellers following`}
-                sub={timelineShare.remaining > 0 ? "Send the trip link to the others" : "Everyone is following"}
+                title="Trip followers"
+                sub={openPanel === "team" ? undefined : `${timelineShare.joined} of ${timelineShare.total} joined`}
                 open={openPanel === "team"}
                 onPress={() => toggle("team")}
               />
               {openPanel === "team" ? (
                 <TimelineLinkCard
-                  url={timelineLink}
-                  active={timelineShare.hasInvite || Boolean(createdTimelineUrl)}
-                  joined={timelineShare.joined}
-                  total={timelineShare.total}
-                  waiting={timelineShare.remaining}
-                  loading={actionLoading}
+                  invite={timelineShare}
+                  busy={timelineAction}
                   copied={timelineCopied}
-                  onCreate={shareTimeline}
-                  onCopy={copyTimelineLink}
-                  onShare={shareTimelineLink}
+                  error={timelineError}
+                  onAction={(action) => void handleTimelineAction(action)}
                 />
               ) : null}
             </>
@@ -1222,8 +1123,14 @@ export function TourDetailScreen({ route, navigation }: Props) {
 
           {timelineUnlocked ? (
             <>
-              <TripRow Icon={CalendarDays} title={tripDays ? `All ${tripDays} days` : "Day by day"} open={openPanel === "days"} onPress={() => toggle("days")} />
-              {openPanel === "days" ? <FinishedTimetable days={timelineDays} smoke={isTimelineSmoke} /> : null}
+              <TripRow Icon={CalendarDays} title={itinerary.length > 1 ? `All ${itinerary.length} days` : "Day by day"} open={openPanel === "days"} onPress={() => toggle("days")} />
+              {openPanel === "days" ? (
+                itinerary.length ? <TourItinerary days={itinerary} currentDay={onTrip ? todayIndex : undefined} /> : (
+                  <View style={styles.auditEmpty}>
+                    <AppText variant="bodySmall" tone="muted">The operator hasn’t published the day-by-day plan for this booking yet.</AppText>
+                  </View>
+                )
+              ) : null}
             </>
           ) : paid ? (
             <TripRow Icon={Lock} title="Day by day opens at meetup" muted />
@@ -1320,6 +1227,7 @@ export function TourDetailScreen({ route, navigation }: Props) {
         onUploadDocument={uploadRequiredDocument}
         onClose={() => setDocumentResult(null)}
       />
+      <TourBookingDocumentSheet kind={bookingDocument} token={token} booking={bookingKey} onClose={() => setBookingDocument(null)} />
       <MeetupValidationSheet
         visible={meetupSheetOpen}
         code={meetupCode || item?.bookingCodeSuffix || ""}
@@ -1393,39 +1301,21 @@ function TripRow({
 }
 
 function TimelineLinkCard({
-  url,
-  active,
-  joined,
-  total,
-  waiting,
-  loading,
+  invite,
+  busy,
   copied,
-  onCreate,
-  onCopy,
-  onShare
+  error,
+  onAction
 }: {
-  url: string;
-  active: boolean;
-  joined: number;
-  total: number;
-  waiting: number;
-  loading: boolean;
+  invite: ReturnType<typeof timelineShareStatus>;
+  busy: TimelineAction | null;
   copied: boolean;
-  onCreate: () => void;
-  onCopy: (url: string) => void;
-  onShare: (url: string) => void;
+  error: string;
+  onAction: (action: TimelineAction) => void;
 }) {
-  if (!url) {
-    return (
-      <AppButton
-        title="Create timeline link"
-        variant="ghost"
-        loading={loading}
-        onPress={onCreate}
-        icon={<Share2 color={colors.primary} size={17} />}
-      />
-    );
-  }
+  const { url, expired, joined, total, remaining, expiresAt } = invite;
+  const progress = Math.min(100, Math.max(0, joined / Math.max(1, total) * 100));
+  const allJoined = remaining === 0;
   return (
     <View style={styles.timelineLinkCard}>
       <View style={styles.timelineLinkTop}>
@@ -1433,52 +1323,41 @@ function TimelineLinkCard({
           <Share2 color={colors.primary} size={18} />
         </View>
         <View style={styles.flex}>
-          <View style={styles.timelineLinkTitleRow}>
-            <AppText variant="bodySmall" weight="extraBold">
-              Timeline link
-            </AppText>
-            <View style={[styles.linkStatusPill, active && styles.linkStatusActive]}>
-              <AppText variant="caption" weight="extraBold" tone={active ? "success" : "soft"}>
-                {active ? "Active" : "Ready"}
-              </AppText>
-            </View>
-          </View>
-          <AppText variant="caption" tone="muted" numberOfLines={1}>
-            {url}
-          </AppText>
+          <AppText variant="bodySmall" weight="bold">Timeline invite</AppText>
           <AppText variant="caption" tone="muted">
-            Copy for any platform, or share through WhatsApp.
+            {allJoined ? "Everyone can follow the day-by-day plan."
+              : expired ? "The previous invite has expired."
+              : "Invite the other travellers to follow the day-by-day plan."}
           </AppText>
         </View>
       </View>
-      <View style={styles.timelineLinkStats}>
-        <View style={styles.timelineLinkStat}>
-          <AppText variant="caption" weight="bold" tone="soft" style={styles.infoLabel}>
-            Joined
-          </AppText>
-          <AppText variant="bodySmall" weight="extraBold">
-            {joined}/{total}
-          </AppText>
+      <View style={styles.timelineLinkProgress}>
+        <View style={styles.timelineLinkCount}>
+          <AppText variant="bodySmall" weight="bold" tone="primary">{joined} of {total} joined</AppText>
+          <AppText variant="caption" tone="muted">{allJoined ? "Group complete" : `${remaining} ${remaining === 1 ? "place" : "places"} left`}</AppText>
         </View>
-        <View style={styles.timelineLinkStat}>
-          <AppText variant="caption" weight="bold" tone="soft" style={styles.infoLabel}>
-            Waiting
-          </AppText>
-          <AppText variant="bodySmall" weight="extraBold">
-            {waiting}
-          </AppText>
+        <View style={styles.timelineLinkTrack} importantForAccessibility="no-hide-descendants">
+          <View style={[styles.timelineLinkFill, { width: `${progress}%` }]} />
         </View>
       </View>
-      <View style={styles.timelineLinkActions}>
-        <AppButton
-          title={copied ? "Copied" : "Copy"}
-          variant="secondary"
-          onPress={() => onCopy(url)}
-          icon={copied ? <CheckCircle2 color={colors.primary} size={16} /> : <Copy color={colors.primary} size={16} />}
-          style={styles.flex}
-        />
-        <AppButton title="WhatsApp" onPress={() => onShare(url)} icon={<Share2 color={colors.white} size={16} />} style={styles.flex} />
-      </View>
+      {url ? (
+        <>
+          {expiresAt && Number.isFinite(Date.parse(expiresAt)) ? <AppText variant="caption" tone="muted">Link expires {fmtDate(expiresAt)}</AppText> : null}
+          <View style={styles.timelineLinkActions}>
+            <AppButton title={copied ? "Copied" : "Copy link"} variant="secondary" compact
+              disabled={busy !== null} loading={busy === "copy"} onPress={() => onAction("copy")}
+              icon={copied ? <CheckCircle2 color={colors.primary} size={16} /> : <Copy color={colors.primary} size={16} />} style={styles.flex}
+              accessibilityLabel={copied ? "Invite link copied" : "Copy timeline invite link"} />
+            <AppButton title="Share link" compact disabled={busy !== null} loading={busy === "share"} onPress={() => onAction("share")}
+              icon={<Share2 color={colors.white} size={16} />} style={styles.flex} />
+          </View>
+        </>
+      ) : !allJoined ? (
+        <AppButton title={expired ? "Create new invite link" : "Create invite link"} compact loading={busy === "create"}
+          icon={<Share2 color={colors.white} size={16} />} onPress={() => onAction("create")} />
+      ) : null}
+      {copied ? <AppText variant="caption" tone="primary" accessibilityLiveRegion="polite">Link copied. Paste it into any chat.</AppText> : null}
+      {error ? <AppText variant="bodySmall" tone="danger" accessibilityLiveRegion="polite">{error}</AppText> : null}
     </View>
   );
 }
@@ -1874,109 +1753,6 @@ function RatingStat({ label, value }: { label: string; value: string }) {
   );
 }
 
-function FinishedTimetable({ days, smoke }: { days: TimelineDay[]; smoke?: boolean }) {
-  if (!days.length) {
-    return (
-      <View style={styles.auditEmpty}>
-        <AppText variant="caption" tone="muted">
-          No timetable has been uploaded for this package yet.
-        </AppText>
-      </View>
-    );
-  }
-
-  return (
-    <View style={styles.finishedWrap}>
-      {smoke ? (
-        <View style={styles.smokeBanner}>
-          <Clock3 color={colors.primary} size={16} />
-          <AppText variant="caption" weight="bold" tone="primary" style={styles.flex}>
-            Smoke preview for timeline layout. Real package timetable will replace this data.
-          </AppText>
-        </View>
-      ) : null}
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.finishedRail}>
-        {days.map((day) => (
-          <View key={`${day.day}-${day.title}`} style={styles.finishedDay}>
-            <View style={styles.finishedDayHead}>
-              <View style={styles.dayBadge}>
-                <AppText variant="caption" weight="extraBold" tone="primary">
-                  Day {day.day}
-                </AppText>
-              </View>
-              <View style={styles.stopPill}>
-                <AppText variant="caption" weight="extraBold" tone="muted">
-                  {day.slots.length} stop{day.slots.length === 1 ? "" : "s"}
-                </AppText>
-              </View>
-            </View>
-            <AppText variant="titleSm" weight="extraBold" numberOfLines={2}>
-              {day.title}
-            </AppText>
-            {day.description ? (
-              <AppText variant="bodySmall" tone="muted" numberOfLines={3}>
-                {day.description}
-              </AppText>
-            ) : null}
-
-            <View style={styles.eventList}>
-              {day.slots.map((slot) => (
-                <View key={slot.key} style={styles.eventCard}>
-                  <View style={styles.eventTopRow}>
-                    <View style={styles.timeBadge}>
-                      <Clock3 color={colors.primary} size={13} />
-                      <AppText variant="caption" weight="extraBold" tone="primary" numberOfLines={1}>
-                        {slot.time}
-                      </AppText>
-                    </View>
-                    {slot.userRating ? (
-                      <View style={styles.ratingChip}>
-                        <Star color={colors.primary} fill={colors.primary} size={12} />
-                        <AppText variant="caption" weight="extraBold" tone="primary" numberOfLines={1}>
-                          Your {slot.userRating}/5
-                        </AppText>
-                      </View>
-                    ) : (
-                      <View style={styles.ratingMuted}>
-                        <AppText variant="caption" weight="bold" tone="muted">
-                          Not rated
-                        </AppText>
-                      </View>
-                    )}
-                  </View>
-
-                  <View style={styles.eventBody}>
-                    <AppText variant="bodySmall" weight="extraBold" numberOfLines={2}>
-                      {slot.title}
-                    </AppText>
-                    {slot.description ? (
-                      <AppText variant="caption" tone="muted" numberOfLines={2}>
-                        {slot.description}
-                      </AppText>
-                    ) : null}
-                  </View>
-
-                  <View style={styles.eventMetaRow}>
-                    <View style={styles.vibePill}>
-                      <AppText variant="caption" weight="bold" tone={slot.vibe ? "warning" : "soft"} numberOfLines={1}>
-                        {slot.vibe || "Vibe not set"}
-                      </AppText>
-                    </View>
-                    {slot.teamCount ? (
-                      <AppText variant="caption" tone="muted" style={styles.teamRating} numberOfLines={1}>
-                        Team avg {slot.teamAverage}/5 - {slot.teamCount}
-                      </AppText>
-                    ) : null}
-                  </View>
-                </View>
-              ))}
-            </View>
-          </View>
-        ))}
-      </ScrollView>
-    </View>
-  );
-}
 function RatingJourneyChart({ points }: { points: RatingJourneyPoint[] }) {
   const chartWidth = Math.max(336, points.length * 68 + 76);
   const chartHeight = 190;
@@ -2764,12 +2540,11 @@ const styles = StyleSheet.create({
   },
   timelineLinkCard: {
     gap: spacing[3],
-    borderRadius: radius.lg,
+    borderRadius: radius.md,
     borderWidth: 1,
-    borderColor: colors.brand[100],
-    backgroundColor: colors.white,
-    padding: spacing[3],
-    ...shadows.card
+    borderColor: colors.border,
+    backgroundColor: colors.card,
+    padding: spacing[4]
   },
   timelineLinkTop: {
     flexDirection: "row",
@@ -2782,31 +2557,29 @@ const styles = StyleSheet.create({
     height: 38,
     alignItems: "center",
     justifyContent: "center",
-    borderRadius: radius.full,
-    backgroundColor: colors.brand[50],
-    borderWidth: 1,
-    borderColor: colors.brand[100]
+    borderRadius: radius.sm,
+    backgroundColor: colors.brand[50]
   },
-  timelineLinkTitleRow: {
+  timelineLinkProgress: {
+    gap: spacing[2],
+    paddingTop: spacing[3],
+    borderTopWidth: 1,
+    borderTopColor: colors.border
+  },
+  timelineLinkCount: {
     flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "center",
     justifyContent: "space-between",
-    gap: spacing[2],
-    minWidth: 0
+    gap: spacing[1]
   },
-  timelineLinkStats: {
-    flexDirection: "row",
-    gap: spacing[2]
+  timelineLinkTrack: {
+    height: 5,
+    borderRadius: radius.full,
+    overflow: "hidden",
+    backgroundColor: colors.brand[50]
   },
-  timelineLinkStat: {
-    flex: 1,
-    gap: spacing[1],
-    borderRadius: radius.md,
-    backgroundColor: "#f8fafc",
-    borderWidth: 1,
-    borderColor: colors.border,
-    padding: spacing[2]
-  },
+  timelineLinkFill: { height: "100%", borderRadius: radius.full, backgroundColor: colors.primary },
   timelineLinkActions: {
     flexDirection: "row",
     gap: spacing[2]
@@ -2833,19 +2606,6 @@ const styles = StyleSheet.create({
     borderRadius: radius.full,
     backgroundColor: colors.white,
     borderWidth: 1,
-    borderColor: colors.brand[100]
-  },
-  linkStatusPill: {
-    maxWidth: 104,
-    borderRadius: radius.full,
-    backgroundColor: "#f8fafc",
-    borderWidth: 1,
-    borderColor: colors.border,
-    paddingHorizontal: spacing[2],
-    paddingVertical: spacing[1]
-  },
-  linkStatusActive: {
-    backgroundColor: "#e9f7ef",
     borderColor: colors.brand[100]
   },
   timelineProgressTrack: {
@@ -2892,118 +2652,6 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: spacing[2],
     paddingHorizontal: spacing[1]
-  },
-  finishedWrap: {
-    gap: spacing[3]
-  },
-  smokeBanner: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing[2],
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.brand[100],
-    backgroundColor: colors.brand[50],
-    padding: spacing[3]
-  },
-  finishedRail: {
-    gap: spacing[3],
-    paddingVertical: spacing[1],
-    paddingRight: spacing[4]
-  },
-  finishedDay: {
-    width: 320,
-    gap: spacing[3],
-    borderRadius: radius.lg,
-    borderWidth: 1,
-    borderColor: colors.brand[100],
-    backgroundColor: colors.white,
-    padding: spacing[3]
-  },
-  finishedDayHead: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: spacing[3]
-  },
-  dayBadge: { alignSelf: "flex-start", borderRadius: radius.full, backgroundColor: colors.brand[50], paddingHorizontal: spacing[2], paddingVertical: 3 },
-  stopPill: {
-    borderRadius: radius.full,
-    backgroundColor: colors.white,
-    paddingHorizontal: spacing[3],
-    paddingVertical: spacing[1]
-  },
-  eventList: {
-    gap: spacing[2]
-  },
-  eventCard: {
-    gap: spacing[2],
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: "#edf2f7",
-    backgroundColor: "#f8fafc",
-    padding: spacing[3]
-  },
-  eventTopRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: spacing[2],
-    minWidth: 0
-  },
-  timeBadge: {
-    flex: 1,
-    minWidth: 0,
-    maxWidth: 150,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing[1],
-    borderRadius: radius.full,
-    backgroundColor: colors.white,
-    borderWidth: 1,
-    borderColor: colors.brand[100],
-    paddingHorizontal: spacing[2],
-    paddingVertical: spacing[1]
-  },
-  eventBody: {
-    gap: spacing[1],
-    minWidth: 0
-  },
-  eventMetaRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: spacing[2],
-    minWidth: 0
-  },
-  vibePill: {
-    alignSelf: "flex-start",
-    maxWidth: 132,
-    borderRadius: radius.full,
-    backgroundColor: "#fff7ed",
-    paddingHorizontal: spacing[2],
-    paddingVertical: 2
-  },
-  ratingChip: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 3,
-    borderRadius: radius.full,
-    backgroundColor: colors.brand[50],
-    paddingHorizontal: spacing[3],
-    paddingVertical: spacing[1]
-  },
-  ratingMuted: {
-    borderRadius: radius.full,
-    backgroundColor: "#f8fafc",
-    paddingHorizontal: spacing[2],
-    paddingVertical: spacing[1]
-  },
-  teamRating: {
-    flex: 1,
-    minWidth: 0,
-    textAlign: "right"
   },
   chipBlock: { gap: spacing[2] },
   chipWrap: { flexDirection: "row", flexWrap: "wrap", gap: spacing[2] },

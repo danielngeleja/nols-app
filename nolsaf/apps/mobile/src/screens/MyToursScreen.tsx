@@ -1,12 +1,13 @@
 import { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { ChevronRight, CreditCard, Route, Share2, Star } from "lucide-react-native";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ActivityIndicator, Alert, Pressable, RefreshControl, ScrollView, Share, StyleSheet, View } from "react-native";
+import { ActivityIndicator, Alert, Pressable, RefreshControl, ScrollView, StyleSheet, View } from "react-native";
 
 import { useAuth } from "../auth";
 import { AmountText, AppText, CustomerBottomNav, SafeScreen, StateView } from "../components";
 import { RootStackParamList } from "../navigation/types";
 import { CustomerTourBookingSummary, fetchCustomerTourBooking, fetchCustomerTourBookings, routeStops, tidyTourTitle } from "../tours";
+import { shareTourRecommendation } from "../tours/recommendation";
 import { colors, radius, spacing } from "../theme";
 
 type Props = NativeStackScreenProps<RootStackParamList, "MyTours">;
@@ -248,13 +249,7 @@ function TripCard({
   const ratingAverage = Number(item.timelineRatingSummary?.averageRating || 0);
   const facts = [days ? `${days} ${days === 1 ? "day" : "days"}` : null, `${pax} ${pax === 1 ? "traveller" : "travellers"}`].filter(Boolean).join(" · ");
 
-  const recommend = () => {
-    const title = shortTitle(item.title);
-    const where = item.destination ? ` in ${item.destination}` : "";
-    Share.share({
-      message: `I completed ${title}${where} with ${operatorName(item)} on NoLSAF. I recommend checking their approved tour packages.`
-    }).catch(() => undefined);
-  };
+  const recommend = () => void shareTourRecommendation(item);
 
   return (
     <Pressable

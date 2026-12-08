@@ -57,7 +57,7 @@ export type NolScopeEstimateResult = {
   breakdown: {
     visa: NolScopeBreakdownItem & { perAdult?: number; entries?: string; processingTime?: string };
     parkFees: NolScopeBreakdownItem;
-    transport: NolScopeBreakdownItem;
+    transport: NolScopeBreakdownItem & { detail?: Array<{ from: string; to: string; status?: string }> };
     activities: NolScopeBreakdownItem;
     accommodation: NolScopeBreakdownItem;
     tips: NolScopeBreakdownItem;
