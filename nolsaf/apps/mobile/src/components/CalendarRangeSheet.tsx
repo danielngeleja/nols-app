@@ -41,6 +41,8 @@ type CalendarRangeSheetProps = {
   onApply: (checkIn: string, checkOut: string) => void;
   mode?: "range" | "single";
   title?: string;
+  minimumDate?: string;
+  maximumDate?: string;
 };
 
 /**
@@ -48,7 +50,7 @@ type CalendarRangeSheetProps = {
  * it behaves identically on web and on device. Dates are YYYY-MM-DD strings,
  * which compare correctly with simple string comparison.
  */
-export function CalendarRangeSheet({ visible, checkIn, checkOut, onClose, onApply, mode = "range", title = "Select dates" }: CalendarRangeSheetProps) {
+export function CalendarRangeSheet({ visible, checkIn, checkOut, onClose, onApply, mode = "range", title = "Select dates", minimumDate, maximumDate }: CalendarRangeSheetProps) {
   const { width, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const compactLandscape = width > height && height < 600;
@@ -165,7 +167,7 @@ export function CalendarRangeSheet({ visible, checkIn, checkOut, onClose, onAppl
           <View style={styles.grid}>
             {cells.map((day, i) => {
               if (!day) return <View key={i} style={[styles.dayCell, compactLandscape && styles.dayCellCompact]} />;
-              const isPast = day < today;
+              const isPast = day < (minimumDate ?? today) || Boolean(maximumDate && day > maximumDate);
               const isIn = day === inDate;
               const isOut = mode === "range" && day === outDate;
               const inRange = Boolean(mode === "range" && inDate && outDate && day > inDate && day < outDate);

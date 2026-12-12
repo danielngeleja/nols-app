@@ -14,15 +14,15 @@ import {
   UserRound
 } from "lucide-react-native";
 import * as DocumentPicker from "expo-document-picker";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { ActivityIndicator, Alert, Image, Platform, Pressable, StyleSheet, View } from "react-native";
 
-import { confirmContactChange, requestContactChange } from "../auth/authApi";
+import { authorizeContactChange, confirmContactChange, requestContactChange } from "../auth/authApi";
 import { ContactField } from "../auth/types";
 import { useAuth } from "../auth";
 import { AppButton, AppInput, AppStack, AppText, PhoneNumberField, SafeScreen, ScreenHeader } from "../components";
 import { useSecureScreen } from "../lib/secureScreen";
-import { apiUploadFile, getErrorMessage } from "../lib/apiClient";
+import { apiUploadFile, getErrorMessage, type ApiError } from "../lib/apiClient";
 import { DEFAULT_PHONE_COUNTRY_CODE } from "../lib/phone";
 import { RootStackParamList } from "../navigation/types";
 import { colors, radius, shadows, spacing } from "../theme";
@@ -53,7 +53,7 @@ function roleLabel(role?: string | null) {
 
 const GENDER_OPTIONS = ["Male", "Female", "Other"] as const;
 
-export function ProfileCompletionScreen({ navigation }: Props) {
+export function ProfileCompletionScreen({ navigation, route }: Props) {
   useSecureScreen();
   const { token, user, updateProfile, refreshProfile } = useAuth();
   const [fullName, setFullName] = useState(user?.fullName || user?.name || "");
@@ -142,6 +142,32 @@ export function ProfileCompletionScreen({ navigation }: Props) {
     } finally {
       setLoading(false);
     }
+  }
+
+  if (route.params?.verifyPhone) {
+    return (
+      <SafeScreen contentStyle={styles.screen}>
+        <AppStack gap={4}>
+          <ScreenHeader title="Verify phone" onBack={() => navigation.goBack()} />
+          <AppText variant="bodySmall" tone="muted">Confirm the phone number on your account to continue with your Longstay ID.</AppText>
+          <View style={styles.group}>
+            <ContactChangeRow
+              Icon={Phone}
+              field="phone"
+              label="Phone"
+              currentValue={user?.phone}
+              verified={Boolean(user?.phoneVerifiedAt)}
+              placeholder="+255..."
+              keyboardType="phone-pad"
+              token={token}
+              showSuccessAlert={false}
+              onChanged={async () => { await refreshProfile(); navigation.goBack(); }}
+            />
+          </View>
+          {user?.phoneVerifiedAt ? <AppButton title="Back to Longstay ID" onPress={() => navigation.goBack()} /> : null}
+        </AppStack>
+      </SafeScreen>
+    );
   }
 
   return (
@@ -375,6 +401,7 @@ function ContactChangeRow({
   keyboardType,
   token,
   onChanged,
+  showSuccessAlert = true,
   divider
 }: {
   Icon: IconType;
@@ -386,15 +413,21 @@ function ContactChangeRow({
   keyboardType: "email-address" | "phone-pad";
   token: string | null;
   onChanged: () => Promise<void>;
+  showSuccessAlert?: boolean;
   divider?: boolean;
 }) {
   const [editing, setEditing] = useState(false);
-  const [step, setStep] = useState<"value" | "otp">("value");
+  const [step, setStep] = useState<"value" | "authorize" | "verify" | "stepUp">("value");
   const [value, setValue] = useState("");
   const [countryCode, setCountryCode] = useState(DEFAULT_PHONE_COUNTRY_CODE);
   const [otp, setOtp] = useState("");
+  const [destination, setDestination] = useState("");
+  const [sentTo, setSentTo] = useState("");
+  const [proofMethod, setProofMethod] = useState<"password" | "totp">("password");
+  const [proof, setProof] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const locked = useRef(false);
 
   function startEdit() {
     setEditing(true);
@@ -409,61 +442,77 @@ function ContactChangeRow({
     setStep("value");
     setValue("");
     setOtp("");
+    setProof("");
     setError(null);
   }
 
   async function sendCode() {
-    if (!token) return;
     const trimmed = value.trim();
     if (!trimmed) {
       setError(`Please enter your new ${label.toLowerCase()}.`);
       return;
     }
-    setLoading(true);
-    setError(null);
-    try {
-      await requestContactChange(token, field, field === "phone" ? `${countryCode}${trimmed}` : trimmed);
-      setStep("otp");
-    } catch (e) {
-      setError(getErrorMessage(e, `Could not send a verification code to your new ${label.toLowerCase()}.`));
-    } finally {
-      setLoading(false);
-    }
+    await sendVerification(field === "phone" ? `${countryCode}${trimmed}` : trimmed);
   }
 
   async function startVerify() {
-    if (!token || !currentValue) return;
-    setEditing(true);
-    setStep("otp");
-    setValue(currentValue);
-    setOtp("");
+    if (currentValue) await sendVerification(currentValue);
+  }
+
+  async function sendVerification(target: string, credentials?: { currentPassword?: string; totpCode?: string }) {
+    if (!token || locked.current) return;
+    locked.current = true;
+    setDestination(target);
     setError(null);
     setLoading(true);
     try {
-      await requestContactChange(token, field, currentValue);
+      const result = await requestContactChange(token, field, target, credentials);
+      setSentTo(result.data?.sentTo ?? target);
+      setOtp("");
+      setEditing(true);
+      setStep(result.data?.stage === "AUTHORIZE_EXISTING" ? "authorize" : "verify");
     } catch (e) {
-      setError(getErrorMessage(e, `Could not send a verification code to your ${label.toLowerCase()}.`));
+      const payload = (e as ApiError).payload as { code?: string; methods?: { password?: boolean; totp?: boolean } } | undefined;
+      if (payload?.code === "CONTACT_CHANGE_STEP_UP_REQUIRED" && (payload.methods?.password || payload.methods?.totp)) {
+        setProofMethod(payload.methods.totp ? "totp" : "password");
+        setEditing(true);
+        setStep("stepUp");
+        setError(credentials ? "That security check did not match. Please try again." : null);
+      } else {
+        setError(getErrorMessage(e, `Could not send a verification code to your ${label.toLowerCase()}.`));
+      }
     } finally {
+      locked.current = false;
+      setProof("");
       setLoading(false);
     }
   }
 
   async function confirmCode() {
-    if (!token) return;
+    if (!token || locked.current) return;
     if (!otp.trim()) {
       setError("Please enter the verification code.");
       return;
     }
+    locked.current = true;
     setLoading(true);
     setError(null);
     try {
+      if (step === "authorize") {
+        const result = await authorizeContactChange(token, field, otp.trim());
+        setSentTo(result.data?.sentTo ?? destination);
+        setOtp("");
+        setStep("verify");
+        return;
+      }
       await confirmContactChange(token, field, otp.trim());
       await onChanged();
       cancelEdit();
-      Alert.alert(`${label} updated`, `Your ${label.toLowerCase()} has been changed and verified.`);
+      if (showSuccessAlert) Alert.alert(`${label} verified`);
     } catch (e) {
       setError(getErrorMessage(e, "Invalid or expired code. Please try again."));
     } finally {
+      locked.current = false;
       setLoading(false);
     }
   }
@@ -493,13 +542,13 @@ function ContactChangeRow({
         {!editing ? (
           <View style={styles.rowActions}>
             {currentValue && !verified ? (
-              <Pressable accessibilityRole="button" onPress={startVerify} style={[styles.smallBtn, styles.smallBtnPrimary]} hitSlop={4}>
+              <Pressable accessibilityRole="button" disabled={loading} onPress={startVerify} style={[styles.smallBtn, styles.smallBtnPrimary]} hitSlop={4}>
                 <AppText variant="caption" weight="extraBold" tone="inverse">
                   Verify
                 </AppText>
               </Pressable>
             ) : null}
-            <Pressable accessibilityRole="button" onPress={startEdit} style={styles.smallBtn} hitSlop={4}>
+            <Pressable accessibilityRole="button" disabled={loading} onPress={startEdit} style={styles.smallBtn} hitSlop={4}>
               <AppText variant="caption" weight="extraBold" tone="primary">
                 {currentValue ? "Change" : "Add"}
               </AppText>
@@ -508,6 +557,7 @@ function ContactChangeRow({
         ) : null}
       </View>
 
+      {!editing && error ? <AppText variant="caption" tone="danger" accessibilityRole="alert" style={styles.contactEdit}>{error}</AppText> : null}
       {editing ? (
         <AppStack gap={2} style={styles.contactEdit}>
           {step === "value" ? (
@@ -537,14 +587,34 @@ function ContactChangeRow({
                 </AppText>
               ) : null}
               <View style={styles.contactActions}>
-                <AppButton title="Cancel" variant="ghost" onPress={cancelEdit} style={styles.flex} />
+                <AppButton title="Cancel" variant="ghost" disabled={loading} onPress={cancelEdit} style={styles.flex} />
                 <AppButton title="Send code" loading={loading} onPress={sendCode} style={styles.flex} />
+              </View>
+            </>
+          ) : step === "stepUp" ? (
+            <>
+              <AppInput
+                label={proofMethod === "totp" ? "Authenticator code" : "Current password"}
+                value={proof}
+                onChangeText={setProof}
+                keyboardType={proofMethod === "totp" ? "number-pad" : "default"}
+                secureTextEntry={proofMethod === "password"}
+                autoCapitalize="none"
+              />
+              {error ? <AppText variant="caption" tone="danger" accessibilityRole="alert">{error}</AppText> : null}
+              <View style={styles.contactActions}>
+                <AppButton title="Cancel" variant="ghost" disabled={loading} onPress={cancelEdit} style={styles.flex} />
+                <AppButton title="Continue" disabled={!proof.trim()} loading={loading}
+                  onPress={() => void sendVerification(destination, proofMethod === "totp" ? { totpCode: proof.trim() } : { currentPassword: proof })}
+                  style={styles.flex} />
               </View>
             </>
           ) : (
             <>
               <AppText variant="caption" tone="muted">
-                Enter the code we sent to {value.trim()}.
+                {step === "authorize"
+                  ? `Confirm the code sent to your existing contact (${sentTo}) to continue.`
+                  : `Enter the verification code sent to ${sentTo}.`}
               </AppText>
               <AppInput label="Verification code" value={otp} onChangeText={setOtp} placeholder="6-digit code" keyboardType="number-pad" />
               {error ? (
@@ -553,8 +623,8 @@ function ContactChangeRow({
                 </AppText>
               ) : null}
               <View style={styles.contactActions}>
-                <AppButton title="Cancel" variant="ghost" onPress={cancelEdit} style={styles.flex} />
-                <AppButton title="Confirm" loading={loading} onPress={confirmCode} style={styles.flex} />
+                <AppButton title="Cancel" variant="ghost" disabled={loading} onPress={cancelEdit} style={styles.flex} />
+                <AppButton title={step === "authorize" ? "Continue" : "Confirm"} disabled={!otp.trim()} loading={loading} onPress={confirmCode} style={styles.flex} />
               </View>
             </>
           )}

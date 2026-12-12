@@ -90,7 +90,11 @@ export function PropertyCard({ property, onPress, onInteractChange, autoSlidePho
   const currentPhoto = photos[photoIndex] ?? null;
 
   const commission = getPropertyCommission(property.services, systemCommission);
-  const grossBasePrice = property.basePrice != null ? priceWithCommission(Number(property.basePrice), commission) : null;
+  const monthly = property.rentalMode === "LONG_STAY";
+  const compactMonthly = monthly && compact;
+  const displayPrice = monthly ? property.longStay?.monthlyRent ?? null
+    : property.basePrice != null ? priceWithCommission(Number(property.basePrice), commission) : null;
+  const currency = monthly ? property.longStay?.currency : property.currency;
 
   return (
     <Animated.View style={[styles.wrap, { transform: [{ scale }] }]}>
@@ -115,7 +119,7 @@ export function PropertyCard({ property, onPress, onInteractChange, autoSlidePho
         }}
         style={({ pressed }) => [styles.card, compact && styles.cardCompact, pressed && styles.cardPressed]}
       >
-        <AppText variant="bodySmall" weight="bold" numberOfLines={1}>
+        <AppText variant={compactMonthly ? "label" : "bodySmall"} weight="bold" numberOfLines={1}>
           {property.title || "Verified stay"}
         </AppText>
 
@@ -128,9 +132,11 @@ export function PropertyCard({ property, onPress, onInteractChange, autoSlidePho
             </View>
           )}
 
-          <View style={styles.badge} accessibilityLabel="Verified">
-            <BadgeCheck color={colors.primary} size={18} />
-          </View>
+          {!monthly ? (
+            <View style={styles.badge} accessibilityLabel="Verified">
+              <BadgeCheck color={colors.primary} size={18} />
+            </View>
+          ) : null}
 
           {onToggleSave ? (
             <Pressable
@@ -155,16 +161,27 @@ export function PropertyCard({ property, onPress, onInteractChange, autoSlidePho
         </View>
 
         <View style={styles.locationRow}>
-          <MapPin color={colors.softText} size={14} />
-          <AppText variant="caption" tone="muted" numberOfLines={1} style={styles.flex}>
+          <MapPin color={colors.softText} size={compactMonthly ? 12 : 14} />
+          <AppText variant="caption" tone="muted" numberOfLines={1} style={[styles.flex, compactMonthly && styles.compactMetadata]}>
             {location}
           </AppText>
         </View>
 
-        {grossBasePrice != null ? (
+        {monthly && property.totalBedrooms ? (
+          <AppText variant="caption" tone="muted" style={compactMonthly && styles.compactMetadata}>
+            {property.totalBedrooms} {property.totalBedrooms === 1 ? "bedroom" : "bedrooms"}
+          </AppText>
+        ) : null}
+        {monthly && displayPrice != null ? (
+          <View style={styles.monthlyPrice}>
+            <StayPrice amount={displayPrice} currency={currency || "TZS"} showSettlementNote={false}
+              variant={compactMonthly ? "body" : "titleSm"} weight="bold" tone="primary" />
+            <AppText variant="caption" tone="soft" style={compactMonthly && styles.compactMetadata}>per month</AppText>
+          </View>
+        ) : displayPrice != null ? (
           <StayPrice
-            amount={grossBasePrice}
-            currency={property.currency || "TZS"}
+            amount={displayPrice}
+            currency={currency || "TZS"}
             showSettlementNote={false}
             variant="titleSm"
             weight="bold"
@@ -175,7 +192,7 @@ export function PropertyCard({ property, onPress, onInteractChange, autoSlidePho
             Price on details
           </AppText>
         )}
-        <View style={styles.priceFooter}>
+        {!monthly ? <View style={styles.priceFooter}>
           <AppText variant="caption" tone="soft">
             per night
           </AppText>
@@ -191,7 +208,7 @@ export function PropertyCard({ property, onPress, onInteractChange, autoSlidePho
               </AppText>
             </View>
           ) : null}
-        </View>
+        </View> : null}
       </Pressable>
     </Animated.View>
   );
@@ -221,6 +238,7 @@ const styles = StyleSheet.create({
     padding: spacing[2],
     gap: spacing[1]
   },
+  compactMetadata: { fontSize: 11, lineHeight: 15 },
   imageWrap: {
     width: "100%",
     aspectRatio: 1,
@@ -306,6 +324,13 @@ const styles = StyleSheet.create({
     minWidth: 0,
     flexDirection: "row",
     alignItems: "center",
+    justifyContent: "space-between",
+    gap: spacing[2]
+  },
+  monthlyPrice: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "baseline",
     justifyContent: "space-between",
     gap: spacing[2]
   },

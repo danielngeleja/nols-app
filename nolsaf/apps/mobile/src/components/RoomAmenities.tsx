@@ -1,23 +1,36 @@
 import {
   AirVent,
+  Armchair,
   Bath,
+  BedDouble,
+  Bell,
   Car,
+  Cctv,
   Check,
+  ChevronRight,
   Coffee,
   CookingPot,
+  DoorClosed,
   Droplets,
   Fan,
+  Fence,
+  Flame,
+  Gauge,
   Home,
   Laptop,
   Lock,
   LucideIcon,
   MapPinned,
+  Microwave,
+  PanelTop,
   Refrigerator,
   Share2,
   ShieldCheck,
   Sofa,
   Sparkles,
+  Sun,
   Tv,
+  Utensils,
   WashingMachine,
   Waves,
   Wifi,
@@ -25,7 +38,7 @@ import {
   Zap
 } from "lucide-react-native";
 import { useMemo, useState } from "react";
-import { Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from "react-native";
 
 import { colors, radius, shadows, spacing } from "../theme";
 import { AppText } from "./AppText";
@@ -72,6 +85,26 @@ const KEYS: Array<{ label: string; icon: LucideIcon; test: RegExp }> = [
 
 const TILE_MAX = 8;
 
+const HOME_FEATURE_ICONS: Array<[RegExp, LucideIcon]> = [
+  [/\b(stove|oven)\b/i, Flame],
+  [/microwave/i, Microwave],
+  [/freezer/i, Refrigerator],
+  [/sink|borehole|running water|water tank/i, Droplets],
+  [/\bmeter\b/i, Gauge],
+  [/dining table|dishes|cutlery/i, Utensils],
+  [/cupboard|wardrobe/i, DoorClosed],
+  [/curtain|blinds/i, PanelTop],
+  [/\b(bed|beds|mattress|mattresses)\b/i, BedDouble],
+  [/sofa|couch/i, Armchair],
+  [/\bfans?\b/i, Fan],
+  [/solar/i, Sun],
+  [/luku|generator|electricity|power/i, Zap],
+  [/cctv|camera/i, Cctv],
+  [/gated|fence|burglar bars/i, Fence],
+  [/alarm/i, Bell],
+  [/parking|garage/i, Car]
+];
+
 function tidy(label: string) {
   const s = String(label || "").replace(/[_]+/g, " ").replace(/\s+/g, " ").trim();
   return s ? s[0].toUpperCase() + s.slice(1) : s;
@@ -80,15 +113,20 @@ function tidy(label: string) {
 export function RoomAmenities({
   items,
   bathItems = [],
-  bathPrivate = ""
+  bathPrivate = "",
+  presentation = "room"
 }: {
   items: string[];
   bathItems?: string[];
   /** "yes" for a private bathroom, "no" for shared. */
   bathPrivate?: string;
+  presentation?: "room" | "home";
 }) {
   const [sheet, setSheet] = useState(false);
   const bottomInset = useSheetBottomInset(spacing[4]);
+  const home = presentation === "home";
+  const { width, fontScale } = useWindowDimensions();
+  const twoColumns = width >= 360 && fontScale <= 1.25;
 
   const groups = useMemo(() => {
     const seen = new Set<string>();
@@ -116,13 +154,14 @@ export function RoomAmenities({
     const all = [
       ...out,
       { key: "bath", title: "Bathroom", icon: Bath, items: bath, note: null },
-      { key: "other", title: "Also in the unit", icon: Sparkles, items: other, note: null }
+      { key: "other", title: home ? "Other features" : "Also in the unit", icon: Sparkles, items: other, note: null }
     ];
     return all.filter((g) => g.items.length || g.note || (g.key === "bath" && (bathPrivate === "yes" || bathPrivate === "no")));
-  }, [items, bathItems, bathPrivate]);
+  }, [items, bathItems, bathPrivate, home]);
 
   // The tiles: the bathroom (when its kind is known) after Wi-Fi and air con, then the rest in order.
   const tiles = useMemo(() => {
+    if (home) return [];
     const everything = [...items.map(tidy), ...bathItems.map(tidy)].filter(Boolean);
     const found = KEYS.filter((k) => everything.some((i) => k.test.test(i))).map((k) => ({ label: k.label, icon: k.icon, badge: null as string | null }));
     if (bathPrivate === "yes" || bathPrivate === "no") {
@@ -134,13 +173,13 @@ export function RoomAmenities({
       if (!KEYS.some((k) => k.test.test(label)) && !found.some((f) => f.label === label)) found.push({ label, icon: Check, badge: null });
     }
     return found.slice(0, TILE_MAX);
-  }, [items, bathItems, bathPrivate]);
+  }, [items, bathItems, bathPrivate, home]);
 
   const total = groups.reduce((n, g) => n + g.items.length, 0);
   if (!groups.length) return null;
 
   return (
-    <View style={styles.wrap}>
+    <View style={home ? undefined : styles.wrap}>
       {tiles.length ? (
         <View style={styles.tiles}>
           {tiles.map((t) => {
@@ -166,50 +205,61 @@ export function RoomAmenities({
         </View>
       ) : null}
 
-      {total > 0 ? (
+      {home || total > 0 ? (
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={`See all ${total} amenities`}
+          accessibilityLabel={home ? "Home features" : `See all ${total} amenities`}
           onPress={() => setSheet(true)}
-          style={({ pressed }) => [styles.more, pressed && styles.pressed]}
+          style={({ pressed }) => [styles.more, home && styles.homeLink, pressed && styles.pressed]}
         >
-          <AppText variant="caption" weight="bold" tone="primary">
-            See all {total} {total === 1 ? "amenity" : "amenities"}
-          </AppText>
+          {home ? (
+            <View style={styles.homeLinkLabel}>
+              <View style={styles.homeHeadIcon}><Home color={colors.primary} size={17} /></View>
+              <AppText variant="bodySmall" weight="bold" style={styles.flex}>Home features</AppText>
+            </View>
+          ) : (
+            <AppText variant="caption" weight="bold" tone="primary">
+              See all {total} {total === 1 ? "amenity" : "amenities"}
+            </AppText>
+          )}
+          {home ? <ChevronRight size={17} color={colors.primary} /> : null}
         </Pressable>
       ) : null}
 
       <SheetModal visible={sheet} onRequestClose={() => setSheet(false)}>
         <View style={styles.overlay}>
           <Pressable style={styles.backdrop} onPress={() => setSheet(false)} accessibilityLabel="Close" />
-          <View style={[styles.sheet, { paddingBottom: bottomInset }]}>
+          <View style={[styles.sheet, home && styles.homeSheet, { paddingBottom: bottomInset }]}>
             <View style={styles.handleWrap}>
               <View style={styles.handle} />
             </View>
             <View style={styles.sheetHead}>
+              {home ? <View style={styles.homeTitleIcon}><Home color={colors.primary} size={21} /></View> : null}
               <View style={styles.flex}>
-                <AppText variant="titleSm" weight="bold">
-                  Everything in this room
+                <AppText variant="titleSm" weight="bold" accessibilityRole={home ? "header" : undefined}>
+                  {home ? "Home features" : "Everything in this room"}
                 </AppText>
-                <AppText variant="caption" tone="soft">
-                  {total} {total === 1 ? "amenity" : "amenities"}
-                </AppText>
+                {home ? null : (
+                  <AppText variant="caption" tone="soft">
+                    {total} {total === 1 ? "amenity" : "amenities"}
+                  </AppText>
+                )}
               </View>
               <Pressable accessibilityRole="button" accessibilityLabel="Close" onPress={() => setSheet(false)} style={styles.close} hitSlop={8}>
                 <X color={colors.ink} size={18} />
               </Pressable>
             </View>
 
-            <ScrollView showsVerticalScrollIndicator={false}>
+            <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={home ? styles.homeGroups : undefined}>
               {groups.map((g, gi) => {
                 const Icon = g.icon;
                 return (
-                  <View key={g.key} style={[styles.group, gi > 0 && styles.groupLine]}>
-                    <View style={styles.head}>
-                      <View style={styles.headIcon}>
-                        <Icon color={colors.primary} size={14} />
+                  <View key={g.key} style={[styles.group, home ? styles.homeGroup : gi > 0 && styles.groupLine]}>
+                    <View style={[styles.head, home && styles.homeGroupHead]}>
+                      <View style={home ? styles.homeHeadIcon : styles.headIcon}>
+                        <Icon color={colors.primary} size={home ? 17 : 14} />
                       </View>
-                      <AppText variant="bodySmall" weight="bold">
+                      <AppText variant={home ? "body" : "bodySmall"} weight="bold" style={home ? styles.flex : undefined}>
                         {g.title}
                       </AppText>
                       {g.key === "bath" && bathPrivate === "yes" ? (
@@ -227,20 +277,20 @@ export function RoomAmenities({
                           </AppText>
                         </View>
                       ) : null}
-                      <View style={styles.flex} />
-                      {g.items.length ? (
+                      {home ? null : <View style={styles.flex} />}
+                      {!home && g.items.length ? (
                         <AppText variant="caption" tone="soft">
                           {g.items.length}
                         </AppText>
                       ) : null}
                     </View>
                     {g.note ? (
-                      <AppText variant="caption" weight="semiBold" tone="primary" style={styles.note}>
+                      <AppText variant="caption" weight="semiBold" tone="primary" style={home ? styles.homeNote : styles.note}>
                         {g.note}
                       </AppText>
                     ) : null}
                     {g.items.length ? (
-                      <View style={styles.grid}>
+                      home ? <HomeFeatureGrid items={g.items} GroupIcon={Icon} twoColumns={twoColumns} /> : <View style={styles.grid}>
                         {g.items.map((item) => (
                           <View key={item} style={styles.cell}>
                             <Check color={colors.primary} size={13} strokeWidth={2.6} />
@@ -262,7 +312,38 @@ export function RoomAmenities({
   );
 }
 
+function HomeFeatureGrid({ items, GroupIcon, twoColumns }: { items: string[]; GroupIcon: LucideIcon; twoColumns: boolean }) {
+  return (
+    <View style={styles.homeGrid}>
+      {items.map((item) => {
+        const Icon = HOME_FEATURE_ICONS.find(([pattern]) => pattern.test(item))?.[1]
+          ?? KEYS.find(({ test }) => test.test(item))?.icon
+          ?? GroupIcon;
+        return (
+          <View key={item} style={[styles.homeCell, twoColumns && styles.homeCellHalf]}>
+            <View style={styles.homeItemIcon}><Icon size={15} color={colors.primary} /></View>
+            <AppText variant="bodySmall" style={styles.cellText}>{item}</AppText>
+          </View>
+        );
+      })}
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
+  homeLink: { minHeight: 48, flexDirection: "row", justifyContent: "space-between", marginHorizontal: 0, paddingHorizontal: spacing[3] },
+  homeLinkLabel: { flex: 1, flexDirection: "row", alignItems: "center", gap: spacing[2] },
+  homeSheet: { maxHeight: "91%", backgroundColor: colors.surface, paddingHorizontal: spacing[4] },
+  homeTitleIcon: { width: 40, height: 40, borderRadius: radius.md, backgroundColor: colors.brand[100], alignItems: "center", justifyContent: "center" },
+  homeGroups: { gap: spacing[3], paddingTop: spacing[2], paddingBottom: spacing[3] },
+  homeGroup: { backgroundColor: colors.white, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border, padding: spacing[3] },
+  homeGroupHead: { paddingBottom: spacing[2], borderBottomWidth: 1, borderBottomColor: colors.border },
+  homeHeadIcon: { width: 32, height: 32, borderRadius: radius.sm, backgroundColor: colors.brand[100], alignItems: "center", justifyContent: "center" },
+  homeNote: { alignSelf: "flex-start", backgroundColor: colors.brand[50], borderRadius: radius.sm, paddingHorizontal: spacing[2], paddingVertical: spacing[1] },
+  homeGrid: { flexDirection: "row", flexWrap: "wrap", rowGap: spacing[2] },
+  homeCell: { width: "100%", flexDirection: "row", alignItems: "center", gap: spacing[2], minHeight: 32, paddingRight: spacing[2] },
+  homeCellHalf: { width: "50%" },
+  homeItemIcon: { width: 26, height: 26, borderRadius: radius.sm, alignItems: "center", justifyContent: "center", backgroundColor: colors.brand[50] },
   wrap: {
     borderRadius: radius.md,
     borderWidth: 1,

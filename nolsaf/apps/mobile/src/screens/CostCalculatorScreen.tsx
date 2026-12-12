@@ -2,6 +2,8 @@ import { NativeStackScreenProps } from "@react-navigation/native-stack";
 import {
   ArrowLeft,
   ArrowRight,
+  ArrowUp,
+  ArrowDown,
   BedDouble,
   Bus,
   Calculator,
@@ -23,12 +25,14 @@ import {
   RefreshCw,
   ReceiptText,
   Share2,
+  Ship,
   ShieldCheck,
   Sparkles,
   Umbrella,
-  Users
+  Users,
+  X
 } from "lucide-react-native";
-import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Alert, Linking, Pressable, ScrollView, Share, StyleSheet, View } from "react-native";
 
 import {
@@ -106,21 +110,24 @@ const TIERS: Array<{ key: Tier; label: string; hint: string }> = [
 ];
 
 const TRANSPORT_OPTIONS = [
-  { key: "any", label: "Best available", hint: "NoLScope chooses the sensible route mix.", Icon: Sparkles },
+  { key: "any", label: "Lowest available fares", hint: "Compares recorded fares for each leg.", Icon: Sparkles },
   { key: "shared-taxi", label: "Shared / public", hint: "Lower cost, less privacy, more fixed schedules.", Icon: Users },
   { key: "private-car", label: "Private vehicle", hint: "Flexible timing and direct transfers.", Icon: Car },
-  { key: "bus", label: "Bus / ferry", hint: "Budget intercity movement where practical.", Icon: Bus },
-  { key: "flight", label: "Charter / flight", hint: "Fastest option for long-distance legs.", Icon: Plane }
+  { key: "bus", label: "Bus", hint: "Intercity bus fares where available.", Icon: Bus },
+  { key: "ferry", label: "Ferry", hint: "Boat fares on routes with ferry service.", Icon: Ship },
+  { key: "flight", label: "Flight", hint: "Air fares where available.", Icon: Plane }
 ];
 
-const QUICK_NATIONALITIES = ["TZ", "KE", "UG", "RW", "US", "GB"];
+const MAX_DESTINATIONS = 10;
+const MAX_ACTIVITIES = 50;
+const NEXT_LABELS = ["Build route", "Choose activities", "Set travel style", "Calculate cost"];
 
 const fmtUSD = (value: number | null | undefined) =>
   `$${Number(value ?? 0).toLocaleString("en-US", { maximumFractionDigits: 0 })}`;
 
 const SPLIT_SHADES = ["#02665e", "#2f8f86", "#5fb3aa", "#9ccfc8", "#cfe6e3"];
 
-const todayIso = () => new Date().toISOString().slice(0, 10);
+const todayIso = () => new Date(Date.now() + 3 * 60 * 60 * 1000).toISOString().slice(0, 10);
 
 /** The five steps, matching the web estimator's step bar. */
 const STEPS = [
@@ -153,21 +160,32 @@ export function CostCalculatorScreen({ navigation }: Props) {
   const [transportPreference, setTransportPreference] = useState("any");
   const [result, setResult] = useState<NolScopeEstimateResult | null>(null);
   const [loadingDests, setLoadingDests] = useState(false);
+  const [destinationError, setDestinationError] = useState("");
+  const [destinationAttempt, setDestinationAttempt] = useState(0);
   const [loadingActivities, setLoadingActivities] = useState(false);
+  const [activityError, setActivityError] = useState(false);
+  const [activityAttempt, setActivityAttempt] = useState(0);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
   const [showSmallCosts, setShowSmallCosts] = useState(false);
   const [showReport, setShowReport] = useState(false);
+  const scrollRef = useRef<ScrollView>(null);
+  const activityDestinationKey = selectedDestinations.map((item) => item.code).sort().join(",");
+
+  useEffect(() => {
+    scrollRef.current?.scrollTo({ y: 0, animated: false });
+  }, [step]);
 
   useEffect(() => {
     let mounted = true;
     setLoadingDests(true);
+    setDestinationError("");
     fetchNolScopeDestinations()
       .then((items) => {
         if (mounted) setDestinations(items);
       })
       .catch((err) => {
-        if (mounted) setError(getErrorMessage(err, "Could not load NoLScope destinations."));
+        if (mounted) setDestinationError(getErrorMessage(err, "Could not load destinations."));
       })
       .finally(() => {
         if (mounted) setLoadingDests(false);
@@ -175,31 +193,35 @@ export function CostCalculatorScreen({ navigation }: Props) {
     return () => {
       mounted = false;
     };
-  }, []);
+  }, [destinationAttempt]);
 
   useEffect(() => {
     let mounted = true;
-    if (!selectedDestinations.length) {
+    setActivityError(false);
+    if (!activityDestinationKey) {
       setActivities([]);
       setSelectedActivities([]);
+      setLoadingActivities(false);
       return;
     }
-
     setLoadingActivities(true);
-    Promise.all(selectedDestinations.map((item) => fetchNolScopeActivities(item.code).catch((): NolScopeActivity[] => [])))
+    const codes = activityDestinationKey.split(",");
+    Promise.allSettled(codes.map((code) => fetchNolScopeActivities(code)))
       .then((groups) => {
         if (!mounted) return;
+        const incomplete = groups.some((group) => group.status === "rejected");
         const seen = new Map<string, NolScopeActivity>();
-        groups.flat().forEach((item) => {
-          const existing = seen.get(item.code);
-          if (existing) {
-            existing.destinationCodes = [...new Set([...(existing.destinationCodes ?? []), ...(item.destinationCodes ?? [])])];
-          } else {
-            seen.set(item.code, item);
+        for (const group of groups) {
+          if (group.status !== "fulfilled") continue;
+          for (const item of group.value) {
+            const existing = seen.get(item.code);
+            const destinationCodes = [...new Set([...(existing?.destinationCodes ?? []), ...(item.destinationCodes ?? [])])];
+            seen.set(item.code, { ...item, destinationCodes });
           }
-        });
+        }
         setActivities([...seen.values()]);
-        setSelectedActivities((current) => current.filter((code) => seen.has(code)));
+        setActivityError(incomplete);
+        if (!incomplete) setSelectedActivities((current) => current.filter((code) => seen.has(code)));
       })
       .finally(() => {
         if (mounted) setLoadingActivities(false);
@@ -207,7 +229,7 @@ export function CostCalculatorScreen({ navigation }: Props) {
     return () => {
       mounted = false;
     };
-  }, [selectedDestinations]);
+  }, [activityDestinationKey, activityAttempt]);
 
   const totalDays = selectedDestinations.reduce((sum, item) => sum + item.days, 0);
   const adultCount = adults;
@@ -237,10 +259,10 @@ export function CostCalculatorScreen({ navigation }: Props) {
   const filteredDestinations = useMemo(() => {
     const query = destinationQuery.trim().toLowerCase();
     const selectedCodes = new Set(selectedDestinations.map((item) => item.code));
-    const list = destinations.filter((item) => !selectedCodes.has(item.code)).slice(0, 18);
+    const list = destinations.filter((item) => !selectedCodes.has(item.code));
     if (!query) return list;
     return list.filter((item) =>
-      [item.name, item.country, item.destinationType, item.description ?? ""].some((value) =>
+      [item.name, item.code, item.country, cleanType(item.destinationType), item.description ?? ""].some((value) =>
         String(value).toLowerCase().includes(query)
       )
     );
@@ -248,10 +270,10 @@ export function CostCalculatorScreen({ navigation }: Props) {
 
   const canGoNext =
     step === 0
-      ? Boolean(nationality && startDate && adultCount >= 1)
+      ? Boolean(nationality && startDate >= todayIso() && adultCount >= 1)
       : step === 1
         ? selectedDestinations.length > 0 && selectedDestinations.every((item) => item.days >= 1)
-        : true;
+        : step === 2 ? !loadingActivities : true;
 
   const selectedDestinationName = destinationNames[0] ?? "";
   const selectedNationality = NATIONALITIES.find((item) => item.code === nationality) ?? NATIONALITIES[0];
@@ -260,16 +282,27 @@ export function CostCalculatorScreen({ navigation }: Props) {
       NATIONALITIES.map((item) => ({
         value: item.code,
         label: item.label,
-        description: item.code === "XX" ? "Default NoLScope visitor rate" : `Visa nationality code ${item.code}`
+        description: item.code === "XX" ? "Default visitor rate" : undefined
       })),
     []
   );
 
-  const toggleDestination = (destination: NolScopeDestination) => {
+  const addDestination = (destination: NolScopeDestination) => {
     setSelectedDestinations((current) => {
-      const exists = current.some((item) => item.code === destination.code);
-      if (exists) return current.filter((item) => item.code !== destination.code);
-      return [...current, { code: destination.code, days: Math.max(1, Number(destination.avgStayDays ?? 2) || 2) }];
+      if (current.length >= MAX_DESTINATIONS || current.some((item) => item.code === destination.code)) return current;
+      return [...current, { code: destination.code, days: Math.min(30, Math.max(1, Math.round(Number(destination.avgStayDays)) || 2)) }];
+    });
+    setDestinationQuery("");
+  };
+
+  const moveDestination = (code: string, direction: -1 | 1) => {
+    setSelectedDestinations((current) => {
+      const index = current.findIndex((item) => item.code === code);
+      const nextIndex = index + direction;
+      if (index < 0 || nextIndex < 0 || nextIndex >= current.length) return current;
+      const next = [...current];
+      [next[index], next[nextIndex]] = [next[nextIndex], next[index]];
+      return next;
     });
   };
 
@@ -294,13 +327,23 @@ export function CostCalculatorScreen({ navigation }: Props) {
   }, [selectedDestinations]);
 
   const toggleActivity = (code: string) => {
-    setSelectedActivities((current) => (current.includes(code) ? current.filter((item) => item !== code) : [...current, code]));
+    setSelectedActivities((current) => {
+      if (current.includes(code)) return current.filter((item) => item !== code);
+      return current.length < MAX_ACTIVITIES ? [...current, code] : current;
+    });
   };
 
   const runEstimate = useCallback(async () => {
+    if (startDate < todayIso()) {
+      setError("Choose a new start date to continue.");
+      setStep(0);
+      return;
+    }
     setError("");
     setSubmitting(true);
     setResult(null);
+    setShowSmallCosts(false);
+    setShowReport(false);
     setStep(4);
     try {
       const estimate = await createNolScopeEstimate({
@@ -309,7 +352,7 @@ export function CostCalculatorScreen({ navigation }: Props) {
         startDate,
         travelers: { adults: adultCount, children: childCount },
         transportPreference,
-        activities: selectedActivities,
+        activities: pickedActivities.map((activity) => activity.code),
         tier
       });
       setResult(estimate);
@@ -319,9 +362,10 @@ export function CostCalculatorScreen({ navigation }: Props) {
     } finally {
       setSubmitting(false);
     }
-  }, [adultCount, childCount, nationality, selectedActivities, selectedDestinations, startDate, tier, transportPreference]);
+  }, [adultCount, childCount, nationality, pickedActivities, selectedDestinations, startDate, tier, transportPreference]);
 
   const next = () => {
+    setError("");
     if (step === 3) {
       runEstimate();
       return;
@@ -336,16 +380,19 @@ export function CostCalculatorScreen({ navigation }: Props) {
     setSelectedDestinations([]);
     setTier("standard");
     setTransportPreference("any");
+    setDestinationQuery("");
+    setShowSmallCosts(false);
+    setShowReport(false);
     setError("");
   };
 
   return (
     <View style={styles.root}>
-      <SafeScreen contentStyle={styles.screen}>
-        <AppStack gap={5}>
-          <ScreenHeader centered title="Cost calculator" subtitle="Clear trip cost before you commit, from verified NoLScope travel data." />
+      <SafeScreen contentStyle={styles.screen} scrollRef={scrollRef}>
+        <AppStack gap={3}>
+          <ScreenHeader title="Cost calculator" subtitle="NoLScope" onBack={submitting ? undefined : () => step > 0 ? setStep(step - 1) : navigation.goBack()} />
 
-          <StepIndicator step={step} onJump={(index) => setStep(index)} />
+          <StepIndicator step={step} locked={submitting} onJump={(index) => { setError(""); setStep(index); }} />
 
           {error ? (
             <View style={styles.errorBox}>
@@ -356,227 +403,127 @@ export function CostCalculatorScreen({ navigation }: Props) {
           ) : null}
 
           {step === 0 ? (
-            <AppCard>
-              <AppStack gap={4}>
-                <SectionTitle icon={<Calendar color={colors.primary} size={20} />} title="Trip basics" />
-                <View style={styles.labelBlock}>
-                  <AppText variant="label" weight="semiBold" tone="muted">
-                    Start date <AppText variant="label" weight="bold" tone="danger">*</AppText>
-                  </AppText>
+            <View style={styles.formPanel}>
+              <SectionTitle icon={<Calendar color={colors.primary} size={18} />} title="Trip basics" />
+              <View style={styles.formRows}>
+                <TripPickerRow label="Start date" value={formatPrettyDate(startDate)} Icon={Calendar} onPress={() => setDatePickerOpen(true)} />
+                <TripPickerRow label="Nationality" value={selectedNationality.label} Icon={Globe} onPress={() => setNationalityOpen(true)} />
+              </View>
+              {startDate < todayIso() ? <AppText variant="caption" tone="danger">Choose today or a later date.</AppText> : null}
+              <AppText variant="caption" tone="muted">Nationality helps calculate visa and park fees.</AppText>
+              <View style={styles.partyGroup}>
+                <View style={styles.partyHeading}>
+                  <Users color={colors.primary} size={16} />
+                  <AppText variant="bodySmall" weight="bold" style={styles.flex}>Travellers</AppText>
+                  <AppText variant="caption" tone="primary" weight="bold">{adultCount + childCount} total</AppText>
                 </View>
-                <Pressable accessibilityRole="button" onPress={() => setDatePickerOpen(true)} style={styles.dateSelect}>
-                  <View style={styles.nationalityIcon}>
-                    <Calendar color={colors.primary} size={20} />
-                  </View>
-                  <View style={styles.flex}>
-                    <AppText variant="bodySmall" weight="bold">
-                      {formatPrettyDate(startDate)}
-                    </AppText>
-                    <AppText variant="caption" tone="soft">
-                      Travel start date
-                    </AppText>
-                  </View>
-                  <View style={styles.selectCue}>
-                    <AppText variant="caption" weight="bold" tone="primary">
-                      Pick
-                    </AppText>
-                    <ChevronDown color={colors.primary} size={17} />
-                  </View>
-                </Pressable>
-                <View style={styles.twoColumns}>
-                  <CounterField label="Adults" sub="16 and over" required value={adults} min={1} max={20} onChange={setAdults} />
-                  <CounterField label="Children" sub="Under 16" value={children} min={0} max={10} onChange={setChildren} />
-                </View>
-                <View style={styles.labelBlock}>
-                  <AppText variant="label" weight="semiBold" tone="muted">
-                    Nationality <AppText variant="label" weight="bold" tone="danger">*</AppText>
-                  </AppText>
-                  <AppText variant="caption" tone="soft">
-                    Used for visa and visitor-rate calculations.
-                  </AppText>
-                </View>
-                <Pressable accessibilityRole="button" onPress={() => setNationalityOpen(true)} style={styles.nationalitySelect}>
-                  <View style={styles.nationalityIcon}>
-                    <Globe color={colors.primary} size={20} />
-                  </View>
-                  <View style={styles.flex}>
-                    <AppText variant="caption" weight="bold" tone="primary">
-                      Select nationality
-                    </AppText>
-                    <AppText variant="bodySmall" weight="bold">
-                      {selectedNationality.label}
-                    </AppText>
-                    <AppText variant="caption" tone="soft">
-                      {selectedNationality.code === "XX" ? "Default visitor rate" : `Nationality code ${selectedNationality.code}`}
-                    </AppText>
-                  </View>
-                  <View style={styles.selectCue}>
-                    <AppText variant="caption" weight="bold" tone="primary">
-                      Change
-                    </AppText>
-                    <ChevronDown color={colors.primary} size={17} />
-                  </View>
-                </Pressable>
-                <ScrollView
-                  horizontal
-                  showsHorizontalScrollIndicator={false}
-                  contentContainerStyle={styles.quickStrip}
-                  style={styles.quickStripScroll}
-                >
-                  {QUICK_NATIONALITIES.map((code) => {
-                    const item = NATIONALITIES.find((candidate) => candidate.code === code);
-                    if (!item) return null;
-                    return (
-                      <ChoicePill
-                        key={item.code}
-                        active={nationality === item.code}
-                        label={item.label}
-                        onPress={() => setNationality(item.code)}
-                      />
-                    );
-                  })}
-                </ScrollView>
-              </AppStack>
-            </AppCard>
+                <CounterField label="Adults" sub="16 and over" required value={adults} min={1} max={20} onChange={setAdults} />
+                <CounterField label="Children" sub="Under 16" value={children} min={0} max={10} onChange={setChildren} />
+              </View>
+            </View>
           ) : null}
 
           {step === 1 ? (
-            <AppCard>
-              <AppStack gap={4}>
-                <SectionTitle icon={<MapPin color={colors.primary} size={20} />} title="Destinations" />
-                <AppText variant="bodySmall" tone="muted">
-                  Build your route, then adjust how many days you want in each place.
-                </AppText>
+            <AppStack gap={3}>
+              <View style={styles.formPanel}>
+                <SectionTitle icon={<MapPin color={colors.primary} size={18} />} title="Build your route" />
                 {selectedDestinationDetails.length ? (
-                  <View style={styles.routePanel}>
-                    <View style={styles.routeHeader}>
-                      <View style={styles.flex}>
-                        <AppText variant="caption" weight="bold" tone="primary">
-                          SELECTED ROUTE
-                        </AppText>
-                        <AppText variant="caption" tone="soft">
-                          Places move here after you add them.
-                        </AppText>
-                      </View>
-                      <View style={styles.routeSummaryPill}>
-                        <MapPin color={colors.primary} size={13} />
-                        <AppText variant="caption" weight="bold" tone="primary">
-                          {selectedDestinationDetails.length} place{selectedDestinationDetails.length === 1 ? "" : "s"}
-                        </AppText>
-                        <View style={styles.summaryDivider} />
-                        <Calendar color={colors.primary} size={13} />
-                        <AppText variant="caption" weight="bold" tone="primary">
-                          {totalDays} day{totalDays === 1 ? "" : "s"}
-                        </AppText>
-                      </View>
+                  <>
+                    <View style={styles.routeSummary}>
+                      <AppText variant="label" weight="bold" style={styles.flex}>Your stops</AppText>
+                      <AppText variant="caption" tone="primary" weight="bold">
+                        {selectedDestinationDetails.length} {selectedDestinationDetails.length === 1 ? "stop" : "stops"} · {totalDays} {totalDays === 1 ? "day" : "days"}
+                      </AppText>
                     </View>
                     <View style={styles.routeList}>
-                      {selectedDestinationDetails.map((item, index) => (
-                        <View key={item.code} style={styles.routeItem}>
-                          <View style={styles.routePlaceRow}>
-                            <View style={styles.routeIndex}>
-                              <AppText variant="caption" weight="bold" tone="inverse">
-                                {index + 1}
-                              </AppText>
-                            </View>
-                            <View style={styles.flex}>
-                              <AppText variant="bodySmall" weight="bold" numberOfLines={1}>
-                                {item.destination?.name ?? item.code}
-                              </AppText>
-                              <AppText variant="caption" tone="soft" numberOfLines={1}>
-                                {[item.destination?.country, item.destination?.destinationType ? cleanType(item.destination.destinationType) : ""]
-                                  .filter(Boolean)
-                                  .join(" - ")}
-                              </AppText>
-                            </View>
-                          </View>
-                          <View style={styles.durationPanel}>
-                            <View style={styles.durationText}>
-                              <AppText variant="caption" weight="bold" tone="primary">
-                                Stay duration
-                              </AppText>
-                              <AppText variant="caption" tone="soft" numberOfLines={1}>
-                                {item.destination?.avgStayDays
-                                  ? `Recommended ${item.destination.avgStayDays} day${item.destination.avgStayDays === 1 ? "" : "s"}`
-                                  : "Adjust days for this place"}
-                              </AppText>
-                            </View>
-                            <View style={styles.durationStepper}>
-                              <SmallButton label="-" onPress={() => updateDestinationDays(item.code, item.days - 1)} />
-                              <View style={styles.durationValue}>
-                                <AppText variant="bodySmall" weight="extraBold" tone="primary">
-                                  {item.days}
-                                </AppText>
-                                <AppText variant="caption" weight="bold" tone="primary">
-                                  days
-                                </AppText>
+                      {selectedDestinationDetails.map((item, index) => {
+                        const name = item.destination?.name ?? item.code;
+                        return (
+                          <View key={item.code} style={styles.routeItem}>
+                            <View style={styles.routePlaceRow}>
+                              <View style={styles.routeIndex}><AppText variant="caption" weight="bold" tone="primary">{index + 1}</AppText></View>
+                              <View style={styles.flex}>
+                                <AppText variant="bodySmall" weight="bold">{name}</AppText>
+                                <AppText variant="caption" tone="muted">{dayRanges[index]}</AppText>
                               </View>
-                              <SmallButton label="+" onPress={() => updateDestinationDays(item.code, item.days + 1)} />
+                              <Pressable accessibilityRole="button" accessibilityLabel={`Remove ${name}`} style={styles.routeAction}
+                                onPress={() => setSelectedDestinations((current) => current.filter((stop) => stop.code !== item.code))}>
+                                <X color={colors.mutedText} size={17} />
+                              </Pressable>
+                            </View>
+                            <View style={styles.routeControls}>
+                              {selectedDestinationDetails.length > 1 ? (
+                                <View style={styles.reorderControls}>
+                                  <Pressable accessibilityRole="button" accessibilityLabel={`Move ${name} earlier`} disabled={index === 0}
+                                    style={[styles.routeAction, index === 0 && styles.routeActionDisabled]} onPress={() => moveDestination(item.code, -1)}>
+                                    <ArrowUp size={16} color={colors.primary} />
+                                  </Pressable>
+                                  <Pressable accessibilityRole="button" accessibilityLabel={`Move ${name} later`} disabled={index === selectedDestinationDetails.length - 1}
+                                    style={[styles.routeAction, index === selectedDestinationDetails.length - 1 && styles.routeActionDisabled]}
+                                    onPress={() => moveDestination(item.code, 1)}>
+                                    <ArrowDown size={16} color={colors.primary} />
+                                  </Pressable>
+                                </View>
+                              ) : <View style={styles.flex} />}
+                              <Stepper label={`days at ${name}`} value={item.days} min={1} max={30}
+                                onChange={(days) => updateDestinationDays(item.code, days)} days />
                             </View>
                           </View>
-                        </View>
-                      ))}
+                        );
+                      })}
                     </View>
-                  </View>
+                  </>
                 ) : (
-                  <View style={styles.emptyRoute}>
-                    <MapPin color={colors.primary} size={18} />
-                    <AppText variant="caption" tone="muted" style={styles.flex}>
-                      Add at least one destination to continue.
-                    </AppText>
-                  </View>
+                  <AppText variant="bodySmall" tone="muted">Add your first destination. NoLScope prices transport in the order you visit.</AppText>
                 )}
+              </View>
+
+              <View style={styles.formPanel}>
                 <AppInput
-                  label="Find a place"
+                  label="Add a destination"
                   value={destinationQuery}
                   onChangeText={setDestinationQuery}
-                  placeholder="Search destination, region or type"
+                  placeholder="Search by place, region or type"
                 />
-                {loadingDests ? (
-                  <LoadingRow label="Loading NoLScope destinations..." />
+                {selectedDestinations.length >= MAX_DESTINATIONS ? (
+                  <AppText variant="caption" tone="muted">Your route has reached the {MAX_DESTINATIONS}-stop limit.</AppText>
+                ) : loadingDests ? (
+                  <LoadingRow label="Loading destinations…" />
+                ) : destinationError ? (
+                  <AppStack gap={2}>
+                    <AppText variant="caption" tone="danger">{destinationError}</AppText>
+                    <AppButton title="Retry" variant="secondary" compact onPress={() => setDestinationAttempt((attempt) => attempt + 1)} />
+                  </AppStack>
                 ) : filteredDestinations.length === 0 ? (
-                  <AppText variant="bodySmall" tone="soft">
-                    {destinationQuery.trim() ? "No destinations match that search." : "All visible destinations are already in your selected route."}
+                  <AppText variant="caption" tone="muted">
+                    {destinationQuery.trim() ? "No destinations match that search." : "All listed destinations are in your route."}
                   </AppText>
                 ) : (
-                  filteredDestinations.map((item) => {
-                    const selected = selectedDestinations.find((dest) => dest.code === item.code);
-                    return (
-                      <Pressable key={item.code} onPress={() => toggleDestination(item)} style={[styles.destinationOption, selected && styles.destinationOptionActive]}>
-                        <View style={[styles.placeMark, selected && styles.placeMarkActive]}>
-                          {selected ? <CheckCircle2 color={colors.white} size={16} /> : <MapPin color={colors.primary} size={16} />}
-                        </View>
+                  <View style={styles.formRows}>
+                    {filteredDestinations.map((item) => (
+                      <Pressable key={item.code} accessibilityRole="button" accessibilityLabel={`Add ${item.name}`}
+                        onPress={() => addDestination(item)} style={({ pressed }) => [styles.destinationResult, pressed && styles.pressed]}>
+                        <MapPin color={colors.primary} size={16} />
                         <View style={styles.flex}>
-                          <AppText variant="bodySmall" weight="bold" numberOfLines={1}>
-                            {item.name}
-                          </AppText>
-                          <AppText variant="caption" tone="soft" numberOfLines={1}>
-                            {[item.country, cleanType(item.destinationType)].filter(Boolean).join(" - ")}
-                          </AppText>
-                          {item.avgStayDays ? (
-                            <DurationBadge label={`Typical ${item.avgStayDays} day${item.avgStayDays === 1 ? "" : "s"}`} />
-                          ) : null}
-                        </View>
-                        <View style={[styles.addPill, selected && styles.addPillActive]}>
-                          <AppText variant="caption" weight="bold" tone={selected ? "primary" : "soft"}>
-                            {selected ? "Added" : "Add"}
+                          <AppText variant="bodySmall" weight="semiBold">{item.name}</AppText>
+                          <AppText variant="caption" tone="muted">
+                            {[item.country, item.avgStayDays ? `Typical stay · ${item.avgStayDays} ${item.avgStayDays === 1 ? "day" : "days"}` : cleanType(item.destinationType)].filter(Boolean).join(" · ")}
                           </AppText>
                         </View>
+                        <Plus color={colors.primary} size={18} />
                       </Pressable>
-                    );
-                  })
+                    ))}
+                  </View>
                 )}
-              </AppStack>
-            </AppCard>
+              </View>
+            </AppStack>
           ) : null}
 
           {step === 2 ? (
-            <AppCard>
+            <View style={styles.formPanel}>
               <AppStack gap={3}>
                 <View style={styles.actHead}>
-                  <AppText variant="bodySmall" weight="bold" style={styles.flex}>
-                    What will you do there?
-                  </AppText>
+                  <View style={styles.flex}><SectionTitle icon={<Sparkles color={colors.primary} size={18} />} title="Activities" /></View>
                   <AppText variant="caption" tone="soft">
                     Optional
                   </AppText>
@@ -588,17 +535,28 @@ export function CostCalculatorScreen({ navigation }: Props) {
                     <AppText variant="caption" tone="soft">
                       {pickedActivities.length
                         ? `${pickedActivities.length} ${pickedActivities.length === 1 ? "activity" : "activities"} · ${adultCount} ${adultCount === 1 ? "adult" : "adults"}`
-                        : "Tick what you plan to do"}
+                        : "Choose activities by stop"}
                     </AppText>
                     <AppText variant="caption" tone="muted">
-                      Season can move the final price a little.
+                      Base prices before seasonal adjustments
                     </AppText>
                   </View>
                   <AppText variant="bodySmall" weight="bold" tone={pickedActivities.length ? "primary" : "soft"}>
-                    {pickedActivities.length ? `+ about ${fmtUSD(pickedTotal)}` : "$0"}
+                    {pickedActivities.length ? fmtUSD(pickedTotal) : "USD 0"}
                   </AppText>
                 </View>
 
+                {activityError ? (
+                  <View style={styles.notice}>
+                    <AppText variant="caption" tone="muted" style={styles.flex}>
+                      Some activities couldn’t load. Retry or continue with the choices shown.
+                    </AppText>
+                    <AppButton title="Retry" variant="secondary" compact onPress={() => setActivityAttempt((attempt) => attempt + 1)} />
+                  </View>
+                ) : null}
+                {selectedActivities.length >= MAX_ACTIVITIES ? (
+                  <AppText variant="caption" tone="muted">You can select up to {MAX_ACTIVITIES} activities.</AppText>
+                ) : null}
                 {loadingActivities ? (
                   <LoadingRow label="Loading destination activities..." />
                 ) : activities.length ? (
@@ -627,6 +585,7 @@ export function CostCalculatorScreen({ navigation }: Props) {
                                 activity={activity}
                                 adults={adultCount}
                                 active={selectedActivities.includes(activity.code)}
+                                disabled={selectedActivities.length >= MAX_ACTIVITIES && !selectedActivities.includes(activity.code)}
                                 onPress={() => toggleActivity(activity.code)}
                               />
                             ))
@@ -641,21 +600,19 @@ export function CostCalculatorScreen({ navigation }: Props) {
                   </View>
                 ) : (
                   <AppText variant="caption" tone="soft">
-                    No activities are listed for these places yet. You can go on without them.
+                      {activityError ? "No activity options loaded." : "No activities are listed for this route yet."}
                   </AppText>
                 )}
               </AppStack>
-            </AppCard>
+            </View>
           ) : null}
 
           {step === 3 ? (
-            <AppCard>
+            <View style={styles.formPanel}>
               <AppStack gap={3}>
-                <AppText variant="bodySmall" weight="bold">
-                  How do you like to travel?
-                </AppText>
+                <SectionTitle icon={<Mountain color={colors.primary} size={18} />} title="Travel style" />
 
-                <AppText variant="caption" tone="soft">
+                <AppText variant="label" weight="bold">
                   Comfort level
                 </AppText>
                 <View style={styles.tierSeg}>
@@ -683,7 +640,7 @@ export function CostCalculatorScreen({ navigation }: Props) {
                   </AppText>
                 </View>
 
-                <AppText variant="caption" tone="soft" style={styles.moveLabel}>
+                <AppText variant="label" weight="bold" style={styles.moveLabel}>
                   Getting between places
                 </AppText>
                 <View style={styles.moveList}>
@@ -706,7 +663,7 @@ export function CostCalculatorScreen({ navigation }: Props) {
                           <AppText variant="caption" weight="bold" numberOfLines={1}>
                             {item.label}
                           </AppText>
-                          <AppText variant="caption" tone="soft" numberOfLines={1}>
+                          <AppText variant="caption" tone="muted">
                             {item.hint}
                           </AppText>
                         </View>
@@ -714,22 +671,19 @@ export function CostCalculatorScreen({ navigation }: Props) {
                     );
                   })}
                 </View>
+                {transportPreference !== "any" ? (
+                  <AppText variant="caption" tone="muted">If that mode has no fare for a leg, NoLScope uses the lowest recorded fare available.</AppText>
+                ) : null}
 
-                {/* A last look at the trip before the estimate runs */}
-                <AppText variant="caption" tone="muted" style={styles.recap}>
-                  {[
-                    `${adultCount} ${adultCount === 1 ? "adult" : "adults"}`,
-                    childCount ? `${childCount} ${childCount === 1 ? "child" : "children"}` : null,
-                    `${selectedDestinations.length} ${selectedDestinations.length === 1 ? "place" : "places"}`,
-                    `${totalDays} ${totalDays === 1 ? "day" : "days"}`,
-                    selectedActivities.length ? `${selectedActivities.length} ${selectedActivities.length === 1 ? "activity" : "activities"}` : null,
-                    TIERS.find((item) => item.key === tier)?.label
-                  ]
-                    .filter(Boolean)
-                    .join(" · ")}
-                </AppText>
+                <View style={styles.recap}>
+                  <AppText variant="label" weight="bold">Trip summary</AppText>
+                  <AppText variant="caption" tone="muted">{destinationNames.join(" → ")}</AppText>
+                  <AppText variant="caption" tone="muted">
+                    {formatPrettyDate(startDate)} · {totalDays} {totalDays === 1 ? "day" : "days"} · {adultCount + childCount} {adultCount + childCount === 1 ? "traveller" : "travellers"} · {pickedActivities.length} {pickedActivities.length === 1 ? "activity" : "activities"}
+                  </AppText>
+                </View>
               </AppStack>
-            </AppCard>
+            </View>
           ) : null}
 
           {step === 4 && submitting && !result ? (
@@ -753,7 +707,9 @@ export function CostCalculatorScreen({ navigation }: Props) {
                   { key: "service", label: "Service charge", amount: Number(result.breakdown.serviceCharge.total) || 0 }
                 ].filter((item) => item.amount > 0);
                 const smallTotal = small.reduce((sum, item) => sum + item.amount, 0);
-                const rows = [...main, ...(smallTotal > 0 ? [{ key: "other", label: small.map((item) => item.label.replace(" fees", "").replace(" charge", "")).join(", "), amount: smallTotal, Icon: CircleDollarSign }] : [])];
+                const rows = [...main, ...(smallTotal > 0 ? [{ key: "other", label: "Other costs", amount: smallTotal, Icon: CircleDollarSign }] : [])];
+                const missingLegs = (result.breakdown.transport.detail ?? []).filter((leg) => leg.status === "no-data");
+                const stopName = (code: string) => selectedDestinationDetails.find((item) => item.code === code)?.destination?.name ?? code;
                 const pct = (amount: number) => `${Math.round((amount / total) * 100)}%`;
                 const confidence = Math.round((result.confidence ?? 0) * 100);
                 const trustLine = [
@@ -767,16 +723,16 @@ export function CostCalculatorScreen({ navigation }: Props) {
                     <View style={styles.estCard}>
                       <View style={styles.estTop}>
                         <AppText variant="caption" tone="soft" style={styles.flex}>
-                          Your trip cost
+                          Trip estimate · USD
                         </AppText>
                         <View style={styles.estPill}>
                           <ShieldCheck color={colors.success} size={11} />
                           <AppText variant="caption" weight="bold" tone="success">
-                            Verified
+                            NoLScope
                           </AppText>
                         </View>
                       </View>
-                      <AppText variant="title" weight="extraBold" tone="primary">
+                      <AppText variant="headline" weight="extraBold" tone="primary">
                         {fmtUSD(result.totalAvg)}
                       </AppText>
                       <AppText variant="caption" tone="muted">
@@ -800,7 +756,17 @@ export function CostCalculatorScreen({ navigation }: Props) {
                       </View>
                     </View>
 
+                    {missingLegs.length ? (
+                      <View style={styles.notice}>
+                        <Car size={17} color={colors.warning} />
+                        <View style={styles.flex}>
+                          <AppText variant="caption" weight="bold" tone="warning">Some transport fares are unavailable</AppText>
+                          <AppText variant="caption" tone="muted">The estimate excludes {missingLegs.map((leg) => `${stopName(leg.from)} to ${stopName(leg.to)}`).join(", ")}.</AppText>
+                        </View>
+                      </View>
+                    ) : null}
                     <View style={styles.estList}>
+                      <View style={styles.breakdownHeader}><AppText variant="label" weight="bold">Cost breakdown</AppText></View>
                       {rows.map((row, index) => {
                         const other = row.key === "other";
                         const Icon = row.Icon;
@@ -811,7 +777,7 @@ export function CostCalculatorScreen({ navigation }: Props) {
                               accessibilityRole={other ? "button" : undefined}
                               accessibilityState={other ? { expanded: showSmallCosts } : undefined}
                               onPress={() => setShowSmallCosts((v) => !v)}
-                              style={[styles.estRow, index > 0 && styles.estDivider]}
+                              style={[styles.estRow, styles.estDivider]}
                             >
                               <View style={[styles.estSwatch, { backgroundColor: SPLIT_SHADES[index % SPLIT_SHADES.length] }]} />
                               <Icon color={colors.primary} size={14} />
@@ -824,7 +790,7 @@ export function CostCalculatorScreen({ navigation }: Props) {
                               <AppText variant="caption" weight="bold" style={styles.estAmt}>
                                 {fmtUSD(row.amount)}
                               </AppText>
-                              {other ? <ChevronDown color={colors.softText} size={14} style={showSmallCosts ? styles.flipUp : undefined} /> : null}
+                              {other ? <ChevronDown color={colors.softText} size={14} style={showSmallCosts ? styles.flipUp : undefined} /> : <View style={styles.disclosureSpace} />}
                             </Pressable>
                             {other && showSmallCosts
                               ? small.map((item) => (
@@ -846,7 +812,7 @@ export function CostCalculatorScreen({ navigation }: Props) {
                     <View style={styles.estTrust}>
                       <ShieldCheck color={colors.primary} size={13} />
                       <AppText variant="caption" tone="muted" style={styles.flex}>
-                        {trustLine || "From official and operator-verified rates"}
+                        {trustLine || "Based on available NoLScope rates"}
                       </AppText>
                       {result.reference ? (
                         <Pressable accessibilityRole="button" onPress={() => setShowReport((v) => !v)} hitSlop={6}>
@@ -861,7 +827,7 @@ export function CostCalculatorScreen({ navigation }: Props) {
 
                     <View style={styles.estActions}>
                       <AppButton
-                        title="Find stays on this route"
+                        title={selectedDestinationName ? `Find stays in ${selectedDestinationName}` : "Find stays"}
                         compact
                         style={styles.flex}
                         onPress={() => navigation.navigate("Search", { destination: selectedDestinationName, filter: "stays" })}
@@ -887,31 +853,26 @@ export function CostCalculatorScreen({ navigation }: Props) {
             </AppStack>
           ) : null}
 
-          {step < 4 ? (
-            <View style={styles.actions}>
-              {step > 0 ? (
-                <AppButton title="Back" variant="ghost" icon={<ArrowLeft color={colors.primary} size={18} />} onPress={() => setStep((current) => Math.max(0, current - 1))} />
-              ) : null}
-              <AppButton
-                title={step === 3 ? "Calculate cost" : "Continue"}
-                loading={submitting}
-                disabled={!canGoNext || loadingDests}
-                icon={<ArrowRight color={colors.white} size={18} />}
-                onPress={next}
-              />
-            </View>
-          ) : null}
-
-          <AppText variant="caption" tone="soft" style={styles.footerNote}>
-            NoLScope provides verified travel cost calculations from official and operator-confirmed sources. Booking and payment continue through NoLSAF booking flows.
-          </AppText>
         </AppStack>
       </SafeScreen>
+
+      {step < 4 ? (
+        <View style={styles.wizardFooter}>
+          {step > 0 ? <AppButton title="Back" compact variant="secondary" onPress={() => { setError(""); setStep(step - 1); }} /> : null}
+          <AppButton
+            title={NEXT_LABELS[step]}
+            style={styles.flex}
+            compact
+            disabled={!canGoNext}
+            icon={<ArrowRight color={colors.white} size={16} />}
+            onPress={next}
+          />
+        </View>
+      ) : null}
 
       <OptionPickerSheet
         visible={nationalityOpen}
         title="Select nationality"
-        subtitle="Matches the NoLScope web estimator nationality list."
         options={nationalityOptions}
         value={nationality}
         onSelect={setNationality}
@@ -923,6 +884,7 @@ export function CostCalculatorScreen({ navigation }: Props) {
         checkOut={startDate}
         mode="single"
         title="Select start date"
+        minimumDate={todayIso()}
         onClose={() => setDatePickerOpen(false)}
         onApply={(date) => {
           setStartDate(date);
@@ -1020,7 +982,7 @@ function LoadingRow({ label }: { label: string }) {
 }
 
 /** One connected strip like the web estimator: finished steps tick and can be reopened. */
-function StepIndicator({ step, onJump }: { step: number; onJump: (index: number) => void }) {
+function StepIndicator({ step, locked, onJump }: { step: number; locked: boolean; onJump: (index: number) => void }) {
   const current = STEPS[Math.min(step, STEPS.length - 1)];
   return (
     <View style={styles.stepBlock}>
@@ -1033,8 +995,8 @@ function StepIndicator({ step, onJump }: { step: number; onJump: (index: number)
               key={label}
               accessibilityRole="button"
               accessibilityLabel={done ? `Back to ${label}` : `Step ${index + 1}, ${label}`}
-              accessibilityState={{ selected: active, disabled: !done }}
-              disabled={!done}
+              accessibilityState={{ selected: active, disabled: !done || locked }}
+              disabled={!done || locked}
               onPress={() => onJump(index)}
               style={[styles.stepSegment, done && styles.stepSegmentDone, active && styles.stepSegmentActive]}
             >
@@ -1046,62 +1008,68 @@ function StepIndicator({ step, onJump }: { step: number; onJump: (index: number)
         })}
       </View>
       <AppText variant="caption" weight="bold" tone="primary">
-        Step {Math.min(step, STEPS.length - 1) + 1} of {STEPS.length} · {current.label}
+        {current.label} · {Math.min(step, STEPS.length - 1) + 1} of {STEPS.length}
       </AppText>
     </View>
   );
 }
 
-function CounterField({
-  label,
-  sub,
-  required,
-  value,
-  min,
-  max,
-  onChange
-}: {
+function TripPickerRow({ label, value, Icon, onPress }: {
   label: string;
-  sub: string;
-  required?: boolean;
+  value: string;
+  Icon: typeof Calendar;
+  onPress: () => void;
+}) {
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={`${label}, ${value}, required`}
+      onPress={onPress} style={({ pressed }) => [styles.pickerRow, pressed && styles.pressed]}>
+      <View style={styles.formIcon}><Icon size={17} color={colors.primary} /></View>
+      <View style={styles.flex}>
+        <AppText variant="caption" weight="semiBold" tone="muted">
+          {label} <AppText variant="caption" weight="bold" tone="danger">*</AppText>
+        </AppText>
+        <AppText variant="bodySmall" weight="bold">{value}</AppText>
+      </View>
+      <ChevronDown size={16} color={colors.primary} />
+    </Pressable>
+  );
+}
+
+type StepperProps = {
+  label: string;
   value: number;
   min: number;
   max: number;
   onChange: (next: number) => void;
-}) {
+  days?: boolean;
+};
+
+function Stepper({ label, value, min, max, onChange, days }: StepperProps) {
+  return (
+    <View style={styles.counterControls}>
+      <Pressable accessibilityRole="button" accessibilityLabel={`Decrease ${label}`} disabled={value <= min}
+        onPress={() => onChange(value - 1)} style={[styles.counterButton, value <= min && styles.routeActionDisabled]}>
+        <Minus color={colors.primary} size={16} />
+      </Pressable>
+      <AppText variant="label" weight="bold" style={styles.counterValue}>{value}{days ? (value === 1 ? " day" : " days") : ""}</AppText>
+      <Pressable accessibilityRole="button" accessibilityLabel={`Increase ${label}`} disabled={value >= max}
+        onPress={() => onChange(value + 1)} style={[styles.counterButton, value >= max && styles.routeActionDisabled]}>
+        <Plus color={colors.primary} size={16} />
+      </Pressable>
+    </View>
+  );
+}
+
+function CounterField({ sub, required, ...counter }: StepperProps & { sub: string; required?: boolean }) {
   return (
     <View style={styles.counterField}>
-      <View style={styles.counterText}>
-        <AppText variant="label" weight="semiBold" tone="muted">
-          {label} {required ? <AppText variant="label" weight="bold" tone="danger">*</AppText> : null}
+      <View style={styles.flex}>
+        <AppText variant="label" weight="bold">
+          {counter.label} {required ? <AppText variant="caption" weight="bold" tone="danger">*</AppText> : null}
         </AppText>
-        <AppText variant="caption" tone="soft">
-          {sub}
-        </AppText>
+        <AppText variant="caption" tone="muted">{sub}</AppText>
       </View>
-      <View style={styles.counterControls}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`Fewer ${label.toLowerCase()}`}
-          disabled={value <= min}
-          onPress={() => onChange(Math.max(min, value - 1))}
-          style={({ pressed }) => [styles.counterButton, value <= min && styles.counterButtonDisabled, pressed && styles.counterButtonPressed]}
-        >
-          <Minus color={value <= min ? colors.softText : colors.primary} size={18} />
-        </Pressable>
-        <AppText variant="titleSm" weight="extraBold" style={styles.counterValue}>
-          {value}
-        </AppText>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`More ${label.toLowerCase()}`}
-          disabled={value >= max}
-          onPress={() => onChange(Math.min(max, value + 1))}
-          style={({ pressed }) => [styles.counterButton, value >= max && styles.counterButtonDisabled, pressed && styles.counterButtonPressed]}
-        >
-          <Plus color={value >= max ? colors.softText : colors.primary} size={18} />
-        </Pressable>
-      </View>
+      <Stepper {...counter} />
     </View>
   );
 }
@@ -1133,16 +1101,6 @@ function EstimateReportCard({ reference }: { reference: string }) {
         </View>
       </AppStack>
     </AppCard>
-  );
-}
-
-function ChoicePill({ label, active, onPress }: { label: string; active: boolean; onPress: () => void }) {
-  return (
-    <Pressable onPress={onPress} style={[styles.choicePill, active && styles.choicePillActive]}>
-      <AppText variant="caption" weight="semiBold" tone={active ? "primary" : "muted"} numberOfLines={2}>
-        {label}
-      </AppText>
-    </Pressable>
   );
 }
 
@@ -1217,27 +1175,6 @@ function TransportPreferenceCard({
   );
 }
 
-function SmallButton({ label, onPress }: { label: string; onPress: () => void }) {
-  return (
-    <Pressable onPress={onPress} style={styles.smallButton}>
-      <AppText variant="bodySmall" weight="bold" tone="primary">
-        {label}
-      </AppText>
-    </Pressable>
-  );
-}
-
-function DurationBadge({ label }: { label: string }) {
-  return (
-    <View style={styles.durationBadge}>
-      <Calendar color={colors.primary} size={12} />
-      <AppText variant="caption" weight="bold" tone="primary" numberOfLines={1}>
-        {label}
-      </AppText>
-    </View>
-  );
-}
-
 /** Priced per person unless the activity says per vehicle or per group (same rule as the estimate). */
 function activityPerPerson(activity: NolScopeActivity) {
   return activity.priceUnit !== "per-vehicle" && activity.priceUnit !== "per-group";
@@ -1253,11 +1190,13 @@ function ActivityOption({
   activity,
   adults,
   active,
+  disabled,
   onPress
 }: {
   activity: NolScopeActivity;
   adults: number;
   active: boolean;
+  disabled: boolean;
   onPress: () => void;
 }) {
   const price = Number(activity.basePrice) || 0;
@@ -1267,7 +1206,8 @@ function ActivityOption({
   return (
     <Pressable
       accessibilityRole="checkbox"
-      accessibilityState={{ checked: active }}
+      accessibilityState={{ checked: active, disabled }}
+      disabled={disabled}
       onPress={onPress}
       style={({ pressed }) => [styles.actRow, active && styles.actRowOn, pressed && styles.pressed]}
     >
@@ -1285,7 +1225,7 @@ function ActivityOption({
         ) : null}
       </View>
       <AppText variant="caption" weight="bold" tone={active ? "primary" : "default"}>
-        {price ? fmtUSD(activityGroupPrice(activity, adults)) : "Included"}
+        {price ? fmtUSD(activityGroupPrice(activity, adults)) : "No listed charge"}
       </AppText>
     </Pressable>
   );
@@ -1420,10 +1360,10 @@ const styles = StyleSheet.create({
   actToggleOn: { backgroundColor: colors.primary },
   pressed: { opacity: 0.8 },
   estCard: {
-    backgroundColor: colors.white,
+    backgroundColor: colors.brand[50],
     borderWidth: 1,
-    borderColor: colors.primary,
-    borderRadius: radius.lg,
+    borderColor: colors.brand[100],
+    borderRadius: radius.md,
     padding: spacing[3],
     gap: spacing[1]
   },
@@ -1460,10 +1400,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing[3],
     paddingVertical: spacing[2]
   },
+  breakdownHeader: { paddingHorizontal: spacing[3], paddingVertical: spacing[2] },
+  disclosureSpace: { width: 14 },
   estDivider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
   estSwatch: { width: 8, height: 8, borderRadius: 2 },
   estPct: { width: 34, textAlign: "right" },
-  estAmt: { width: 60, textAlign: "right" },
+  estAmt: { minWidth: 66, textAlign: "right", fontVariant: ["tabular-nums"] },
   flipUp: { transform: [{ rotate: "180deg" }] },
   estSubRow: {
     flexDirection: "row",
@@ -1486,7 +1428,7 @@ const styles = StyleSheet.create({
   },
   estLinks: { flexDirection: "row", justifyContent: "center", gap: spacing[4] },
   tierSeg: { flexDirection: "row", borderRadius: radius.md, backgroundColor: colors.brand[50], padding: 3, gap: 3, marginTop: -spacing[1] },
-  tierSegItem: { flex: 1, alignItems: "center", justifyContent: "center", borderRadius: radius.sm, paddingVertical: 7 },
+  tierSegItem: { flex: 1, alignItems: "center", justifyContent: "center", borderRadius: radius.sm, minHeight: 44, paddingVertical: 4 },
   tierSegOn: { backgroundColor: colors.white, ...shadows.card },
   tierNote: {
     flexDirection: "row",
@@ -1507,7 +1449,7 @@ const styles = StyleSheet.create({
   radio: { width: 16, height: 16, borderRadius: radius.full, borderWidth: 1.5, borderColor: colors.border, backgroundColor: colors.white },
   radioOn: { borderWidth: 5, borderColor: colors.primary },
   moveIcon: { width: 26, height: 26, borderRadius: radius.sm, alignItems: "center", justifyContent: "center", backgroundColor: colors.brand[50] },
-  recap: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border, paddingTop: spacing[2] },
+  recap: { borderWidth: 1, borderColor: colors.brand[100], borderRadius: radius.sm, backgroundColor: colors.brand[50], padding: spacing[2], gap: spacing[1] },
   root: {
     flex: 1,
     backgroundColor: colors.surface
@@ -1528,85 +1470,19 @@ const styles = StyleSheet.create({
     flex: 1,
     minWidth: 0
   },
-  twoColumns: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: spacing[3],
-    minWidth: 0
-  },
   wrapRow: {
     flexDirection: "row",
     flexWrap: "wrap",
     gap: spacing[2]
   },
-  labelBlock: {
-    gap: spacing[1]
-  },
-  nationalitySelect: {
-    minWidth: 0,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing[3],
-    borderRadius: radius.lg,
-    borderWidth: 1,
-    borderColor: colors.brand[100],
-    backgroundColor: colors.brand[50],
-    padding: spacing[3]
-  },
-  dateSelect: {
-    minWidth: 0,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing[3],
-    borderRadius: radius.lg,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.white,
-    padding: spacing[3]
-  },
-  nationalityIcon: {
-    width: 42,
-    height: 42,
-    borderRadius: radius.full,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: colors.white,
-    borderWidth: 1,
-    borderColor: colors.brand[100]
-  },
-  selectCue: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing[1],
-    borderRadius: radius.full,
-    backgroundColor: colors.white,
-    borderWidth: 1,
-    borderColor: colors.brand[100],
-    paddingHorizontal: spacing[2],
-    paddingVertical: spacing[1]
-  },
-  quickStripScroll: {
-    marginHorizontal: -spacing[1]
-  },
-  quickStrip: {
-    flexDirection: "row",
-    gap: spacing[2],
-    paddingHorizontal: spacing[1],
-    paddingRight: spacing[5]
-  },
-  choicePill: {
-    maxWidth: "100%",
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: radius.full,
-    backgroundColor: colors.white,
-    paddingHorizontal: spacing[3],
-    paddingVertical: spacing[2]
-  },
-  choicePillActive: {
-    borderColor: colors.primary,
-    backgroundColor: colors.brand[50]
-  },
+  formPanel: { padding: spacing[3], gap: spacing[3], borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, backgroundColor: colors.card },
+  formRows: { overflow: "hidden", borderRadius: radius.sm, borderWidth: 1, borderColor: colors.border },
+  pickerRow: { flexDirection: "row", alignItems: "center", gap: spacing[2], padding: spacing[2], minHeight: 60, borderTopWidth: StyleSheet.hairlineWidth, borderColor: colors.border },
+  formIcon: { width: 34, height: 34, borderRadius: radius.sm, backgroundColor: colors.brand[50], alignItems: "center", justifyContent: "center" },
+  partyGroup: { borderRadius: radius.sm, borderWidth: 1, borderColor: colors.brand[100], overflow: "hidden" },
+  partyHeading: { flexDirection: "row", alignItems: "center", gap: spacing[2], padding: spacing[2], backgroundColor: colors.brand[50] },
+  wizardFooter: { flexDirection: "row", alignItems: "center", gap: spacing[2], paddingHorizontal: spacing[4], paddingVertical: spacing[2], borderTopWidth: 1, borderColor: colors.border, backgroundColor: colors.card },
+  notice: { flexDirection: "row", alignItems: "center", gap: spacing[2], borderWidth: 1, borderColor: colors.border, borderRadius: radius.sm, backgroundColor: colors.surface, padding: spacing[2] },
   stepBlock: {
     gap: spacing[2]
   },
@@ -1646,167 +1522,25 @@ const styles = StyleSheet.create({
   stepIconActive: {
     backgroundColor: "rgba(255,255,255,0.2)"
   },
-  counterField: {
-    flexGrow: 1,
-    flexShrink: 1,
-    flexBasis: 150,
-    minWidth: 0,
-    gap: spacing[2],
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: radius.lg,
-    backgroundColor: colors.white,
-    padding: spacing[3]
-  },
-  counterText: {
-    gap: 2
-  },
-  counterControls: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between"
-  },
-  counterButton: {
-    width: 38,
-    height: 38,
-    borderRadius: radius.md,
-    alignItems: "center",
-    justifyContent: "center",
-    borderWidth: 1,
-    borderColor: colors.brand[100],
-    backgroundColor: colors.brand[50]
-  },
-  counterButtonDisabled: {
-    borderColor: colors.border,
-    backgroundColor: colors.white
-  },
-  counterButtonPressed: {
-    backgroundColor: colors.brand[100]
-  },
-  counterValue: {
-    minWidth: 32,
-    textAlign: "center"
-  },
+  counterField: { flexDirection: "row", alignItems: "center", gap: spacing[2], paddingHorizontal: spacing[2], minHeight: 58, borderTopWidth: StyleSheet.hairlineWidth, borderColor: colors.border },
+  counterControls: { flexDirection: "row", alignItems: "center", gap: 4 },
+  counterButton: { width: 44, height: 44, borderRadius: radius.sm, alignItems: "center", justifyContent: "center", backgroundColor: colors.brand[50] },
+  counterValue: { minWidth: 32, textAlign: "center", fontVariant: ["tabular-nums"] },
   reportActions: {
     flexDirection: "row",
     flexWrap: "wrap",
     gap: spacing[2]
   },
-  routePanel: {
-    borderWidth: 1,
-    borderColor: colors.brand[100],
-    backgroundColor: colors.brand[50],
-    borderRadius: radius.lg,
-    padding: spacing[3],
-    gap: spacing[3]
-  },
-  routeHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: spacing[3]
-  },
-  routeSummaryPill: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing[1],
-    borderRadius: radius.full,
-    backgroundColor: colors.white,
-    borderWidth: 1,
-    borderColor: colors.brand[100],
-    paddingHorizontal: spacing[3],
-    paddingVertical: spacing[2],
-    flexShrink: 0
-  },
-  summaryDivider: {
-    width: 1,
-    height: 14,
-    backgroundColor: colors.brand[100],
-    marginHorizontal: spacing[1]
-  },
-  routeList: {
-    gap: spacing[2]
-  },
-  routeItem: {
-    minWidth: 0,
-    gap: spacing[3],
-    borderRadius: radius.md,
-    backgroundColor: colors.white,
-    borderWidth: 1,
-    borderColor: colors.brand[100],
-    padding: spacing[3]
-  },
-  routePlaceRow: {
-    minWidth: 0,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing[3]
-  },
-  routeIndex: {
-    width: 28,
-    height: 28,
-    borderRadius: radius.full,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: colors.primary
-  },
-  durationPanel: {
-    minWidth: 0,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: spacing[3],
-    borderRadius: radius.md,
-    backgroundColor: colors.brand[50],
-    borderWidth: 1,
-    borderColor: colors.brand[100],
-    padding: spacing[2]
-  },
-  durationText: {
-    flex: 1,
-    minWidth: 0,
-    gap: 1
-  },
-  durationStepper: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing[2],
-    borderRadius: radius.md,
-    backgroundColor: colors.white,
-    padding: spacing[1],
-    flexShrink: 0
-  },
-  durationValue: {
-    minWidth: 42,
-    alignItems: "center",
-    justifyContent: "center"
-  },
-  emptyRoute: {
-    minWidth: 0,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing[2],
-    borderRadius: radius.md,
-    backgroundColor: colors.brand[50],
-    borderWidth: 1,
-    borderColor: colors.brand[100],
-    padding: spacing[3]
-  },
-  destinationOption: {
-    minWidth: 0,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing[3],
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.white,
-    borderRadius: radius.lg,
-    padding: spacing[3]
-  },
-  destinationOptionActive: {
-    borderColor: colors.brand[200],
-    backgroundColor: colors.brand[50]
-  },
+  routeSummary: { flexDirection: "row", alignItems: "center", gap: spacing[2], backgroundColor: colors.brand[50], borderRadius: radius.sm, padding: spacing[2] },
+  routeList: { gap: spacing[2] },
+  routeItem: { borderWidth: 1, borderColor: colors.border, borderRadius: radius.sm, paddingHorizontal: spacing[2], paddingVertical: 4 },
+  routePlaceRow: { flexDirection: "row", alignItems: "center", gap: spacing[2], minHeight: 44 },
+  routeIndex: { width: 25, height: 25, borderRadius: radius.sm, alignItems: "center", justifyContent: "center", backgroundColor: colors.brand[50] },
+  routeControls: { flexDirection: "row", alignItems: "center", gap: spacing[1], justifyContent: "space-between", flexWrap: "wrap" },
+  reorderControls: { flexDirection: "row", alignItems: "center" },
+  routeAction: { minWidth: 44, minHeight: 44, justifyContent: "center", alignItems: "center" },
+  routeActionDisabled: { opacity: 0.36 },
+  destinationResult: { flexDirection: "row", alignItems: "center", gap: spacing[2], minHeight: 54, padding: spacing[2], borderTopWidth: StyleSheet.hairlineWidth, borderColor: colors.border },
   activeCard: {
     borderColor: colors.primary,
     backgroundColor: colors.brand[50]

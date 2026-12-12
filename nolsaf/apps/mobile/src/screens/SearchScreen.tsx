@@ -1,6 +1,6 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { NativeStackScreenProps } from "@react-navigation/native-stack";
-import { ArrowRight, Building2, Car, ChevronRight, Clock, Compass, Search, TicketsPlane, UsersRound, Wallet, X } from "lucide-react-native";
+import { ArrowRight, Building2, Car, ChevronRight, Clock, House, Search, TicketsPlane, UsersRound, Wallet, X } from "lucide-react-native";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Pressable, StyleSheet, TextInput, View } from "react-native";
 
@@ -47,107 +47,67 @@ export function SearchScreen({ navigation, route }: Props) {
     <View style={styles.root}>
       <SafeScreen contentStyle={styles.screen}>
         <AppStack gap={5}>
-          <ScreenHeader title="NoLSAF" subtitle="Why we exist, and where to start." onBack={() => navigation.goBack()} />
-
-          <View style={styles.mission}>
-            <AppText variant="caption" weight="bold" style={styles.missionEyebrow}>
-              Our mission
-            </AppText>
-            <AppText variant="title" weight="extraBold" tone="inverse">
-              Trusted travel across Africa, in one place.
-            </AppText>
-            <AppText variant="bodySmall" style={styles.missionBody}>
-              Verified stays, curated tours, group trips, rides and payments, together in one account with no fragmentation.
-            </AppText>
-            <View style={styles.missionPills}>
-              {["Verified", "Curated", "One account"].map((label) => (
-                <View key={label} style={styles.missionPill}>
-                  <View style={styles.missionDot} />
-                  <AppText variant="caption" weight="bold" tone="inverse">
-                    {label}
-                  </AppText>
-                </View>
-              ))}
+          <ScreenHeader title="Explore" onBack={() => navigation.goBack()} />
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Search destinations"
+            onPress={() => navigation.push("Search", { filter: "places" })}
+            style={({ pressed }) => [styles.destinationSearch, pressed && styles.pressed]}
+          >
+            <Search color={colors.primary} size={21} />
+            <View style={styles.flex}>
+              <AppText variant="bodySmall" weight="bold">Search destinations</AppText>
+              <AppText variant="caption" tone="muted">City, town or national park</AppText>
             </View>
-          </View>
+            <ChevronRight color={colors.primary} size={17} />
+          </Pressable>
 
-          <AppStack gap={3}>
-            <View style={styles.sectionHeading}>
-              <AppText variant="titleSm" weight="extraBold">
-                Our services
-              </AppText>
-              <AppText variant="caption" tone="soft">
-                Trusted essentials for every part of your journey.
-              </AppText>
-            </View>
-            <View style={styles.serviceGrid}>
-              <ServiceCard
-                Icon={Building2}
-                title="Verified Stays"
-                text="Hotels, lodges and stays"
-                {...SERVICE_TONES.stays}
-                onPress={() => navigation.navigate("VerifiedStays")}
-              />
-              <ServiceCard
-                Icon={TicketsPlane}
-                title="Tour Packages"
-                text="From trusted operators"
-                {...SERVICE_TONES.tours}
-                onPress={() => navigation.navigate("TourPackages")}
-              />
-              <ServiceCard
-                Icon={UsersRound}
-                title="Group Stays"
-                text="Book trips together"
-                {...SERVICE_TONES.groups}
-                onPress={() => navigation.navigate(isAuthed ? "GroupStayRequest" : "Login")}
-              />
-              <ServiceCard
-                Icon={Car}
-                title="Rides"
-                text="Airport and local rides"
-                {...SERVICE_TONES.rides}
-                onPress={() => navigation.navigate(isAuthed ? "MyRides" : "Login")}
-              />
+          <AppStack gap={1}>
+            <AppText variant="titleSm" weight="bold" accessibilityRole="header">Stays</AppText>
+            <View>
+              <ExploreRow Icon={Building2} title="Verified stays" text="Hotels, lodges and apartments"
+                {...SERVICE_TONES.stays} onPress={() => navigation.navigate("VerifiedStays")} />
+              <ExploreRow Icon={House} title="Long stays" text="Homes with monthly rent"
+                divider onPress={() => navigation.navigate("LongStays")} />
+              <ExploreRow Icon={UsersRound} title="Group stays" text="Accommodation for group trips"
+                {...SERVICE_TONES.groups} divider
+                onPress={() => navigation.navigate(isAuthed ? "GroupStayRequest" : "Login")} />
             </View>
           </AppStack>
 
-          <AppStack gap={3}>
-            <AppText variant="titleSm" weight="extraBold" style={styles.sectionHeading}>
-              More
-            </AppText>
-            <View style={styles.moreGroup}>
-              <MoreRow Icon={Wallet} title="Payments" text="Methods and payment guidance" onPress={() => navigation.navigate("Payments")} />
-              <MoreRow
-                Icon={Compass}
-                title="Browse destinations"
-                text="Regions, parks and countries across Africa"
-                divider
-                onPress={() => navigation.navigate("Search", { filter: "places" })}
-              />
+          <AppStack gap={1}>
+            <AppText variant="titleSm" weight="bold" accessibilityRole="header">Travel services</AppText>
+            <View>
+              <ExploreRow Icon={TicketsPlane} title="Tour packages" text="Trips from local operators"
+                {...SERVICE_TONES.tours} onPress={() => navigation.navigate("TourPackages")} />
+              <ExploreRow Icon={Car} title="Rides" text="Airport transfers and local rides"
+                {...SERVICE_TONES.rides} divider onPress={() => navigation.navigate(isAuthed ? "MyRides" : "Login")} />
+              <ExploreRow Icon={Wallet} title="Payments" text="Payment methods and guidance"
+                divider onPress={() => navigation.navigate("Payments")} />
             </View>
           </AppStack>
         </AppStack>
       </SafeScreen>
-
       {isAuthed ? null : <GuestBottomNav active="Search" />}
     </View>
   );
 }
 
-function ServiceCard({
+function ExploreRow({
   Icon,
   title,
   text,
-  accent,
-  tint,
+  accent = colors.primary,
+  tint = colors.brand[50],
+  divider,
   onPress
 }: {
   Icon: IconType;
   title: string;
   text: string;
-  accent: string;
-  tint: string;
+  accent?: string;
+  tint?: string;
+  divider?: boolean;
   onPress: () => void;
 }) {
   return (
@@ -155,41 +115,16 @@ function ServiceCard({
       accessibilityRole="button"
       accessibilityLabel={`${title}. ${text}`}
       onPress={onPress}
-      style={({ pressed }) => [styles.serviceTile, pressed && styles.serviceTilePressed]}
+      style={({ pressed }) => [styles.exploreRow, divider && styles.exploreDivider, pressed && styles.exploreRowPressed]}
     >
-      <View style={styles.serviceTopRow}>
-        <View style={[styles.serviceIcon, { backgroundColor: tint }]}>
-          <Icon color={accent} size={19} strokeWidth={2.2} />
-        </View>
-        <ChevronRight color={colors.softText} size={16} strokeWidth={2.2} />
+      <View style={[styles.exploreIcon, { backgroundColor: tint }]}>
+        <Icon color={accent} size={19} />
       </View>
-      <AppText variant="bodySmall" weight="extraBold" numberOfLines={1}>
-        {title}
-      </AppText>
-      <AppText variant="caption" tone="soft" numberOfLines={1}>
-        {text}
-      </AppText>
-    </Pressable>
-  );
-}
-
-function MoreRow({ Icon, title, text, divider, onPress }: { Icon: IconType; title: string; text: string; divider?: boolean; onPress: () => void }) {
-  return (
-    <Pressable accessibilityRole="button" onPress={onPress} style={({ pressed }) => [styles.moreRow, pressed && styles.moreRowPressed]}>
-      <View style={styles.moreIcon}>
-        <Icon color={colors.primary} size={17} />
+      <View style={styles.flex}>
+        <AppText variant="body" weight="semiBold">{title}</AppText>
+        <AppText variant="caption" tone="muted">{text}</AppText>
       </View>
-      <View style={[styles.moreBody, divider && styles.moreDivider]}>
-        <View style={styles.flex}>
-          <AppText variant="bodySmall" weight="bold">
-            {title}
-          </AppText>
-          <AppText variant="caption" tone="soft" numberOfLines={1}>
-            {text}
-          </AppText>
-        </View>
-        <ChevronRight color={colors.softText} size={17} />
-      </View>
+      <ChevronRight color={colors.softText} size={17} />
     </Pressable>
   );
 }
@@ -455,75 +390,31 @@ const styles = StyleSheet.create({
   screen: {
     paddingBottom: spacing[4]
   },
-  sectionHeading: {
-    gap: 2,
-    paddingHorizontal: 2
-  },
-  mission: {
+  destinationSearch: {
+    minHeight: 58,
+    flexDirection: "row",
+    alignItems: "center",
     gap: spacing[3],
-    borderRadius: radius.xl,
-    backgroundColor: colors.primaryDeep,
-    padding: spacing[5]
-  },
-  missionEyebrow: {
-    color: colors.brand[200]
-  },
-  missionBody: {
-    color: colors.brand[200]
-  },
-  missionPills: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: spacing[2],
-    marginTop: spacing[1]
-  },
-  missionPill: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    borderRadius: radius.full,
-    backgroundColor: "rgba(255,255,255,0.08)",
-    borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.12)",
     paddingHorizontal: spacing[3],
-    paddingVertical: 5
+    paddingVertical: spacing[2],
+    backgroundColor: colors.brand[50],
+    borderRadius: radius.lg
   },
-  missionDot: {
-    width: 6,
-    height: 6,
-    borderRadius: radius.full,
-    backgroundColor: colors.brand[200]
-  },
-  serviceGrid: {
+  exploreRow: {
+    minHeight: 62,
     flexDirection: "row",
-    flexWrap: "wrap",
-    gap: spacing[3]
-  },
-  // Same tile as My Stay's "My travel" grid.
-  serviceTile: {
-    flexGrow: 1,
-    flexBasis: "46%",
-    minWidth: 136,
-    gap: 2,
-    borderRadius: radius.lg,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.white,
-    padding: spacing[4],
-    ...shadows.card
-  },
-  serviceTopRow: {
-    flexDirection: "row",
-    alignItems: "flex-start",
-    justifyContent: "space-between",
-    marginBottom: spacing[3]
-  },
-  serviceIcon: {
-    width: 40,
-    height: 40,
     alignItems: "center",
-    justifyContent: "center",
-    borderRadius: radius.md
+    gap: spacing[3],
+    paddingVertical: spacing[2]
+  },
+  exploreDivider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
+  exploreRowPressed: { opacity: 0.7 },
+  exploreIcon: {
+    width: 42,
+    height: 42,
+    borderRadius: radius.md,
+    alignItems: "center",
+    justifyContent: "center"
   },
   moreGroup: {
     borderRadius: radius.lg,
@@ -533,39 +424,12 @@ const styles = StyleSheet.create({
     overflow: "hidden",
     ...shadows.card
   },
-  moreRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing[3],
-    paddingLeft: spacing[4]
-  },
   moreRowPressed: {
     backgroundColor: colors.surface
-  },
-  moreIcon: {
-    width: 36,
-    height: 36,
-    borderRadius: radius.md,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: colors.brand[50]
-  },
-  moreBody: {
-    flex: 1,
-    minWidth: 0,
-    minHeight: 62,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing[2],
-    paddingRight: spacing[3]
   },
   moreDivider: {
     borderTopWidth: 1,
     borderTopColor: colors.border
-  },
-  serviceTilePressed: {
-    opacity: 0.86,
-    transform: [{ scale: 0.985 }]
   },
   recentHeader: {
     flexDirection: "row",

@@ -1,4 +1,8 @@
 import { normalizeTourItinerary } from "./itinerary";
+/** Legacy timeline consumers share the approved itinerary parser. */
+export function parseTimelineToEvents(input: unknown) {
+  return normalizeTourItinerary([{ timeline: input }])[0]?.events || [];
+}
 import { apiBaseUrl, apiRequest, apiUploadFile } from "../lib/apiClient";
 import {
   DiscoveryVehicle,
@@ -15,8 +19,8 @@ import {
   TourGroupMember,
   TourGroupMembersResponse,
   TourismSite,
-  TourDocumentKind,
-  TourDocumentLinkResponse,
+  TourReceipt,
+  TourVoucher,
   TourPhotoSection
 } from "./types";
 
@@ -739,11 +743,16 @@ export async function fetchCustomerTourBooking(token: string, id: number | strin
   return apiRequest<CustomerTourBookingDetail>(`/api/customer/tour-bookings/${id}`, { token });
 }
 
-export async function fetchCustomerTourDocumentLink(token: string, id: number | string, kind: TourDocumentKind) {
-  return apiRequest<TourDocumentLinkResponse>(
-    `/api/customer/tour-bookings/${encodeURIComponent(String(id))}/document-link/${kind}`,
-    { token }
-  );
+export function fetchCustomerTourVoucher(token: string, booking: number | string) {
+  return apiRequest<TourVoucher>(`/api/customer/tour-bookings/${encodeURIComponent(String(booking))}/voucher?includeQr=1`, { token });
+}
+
+export function fetchCustomerTourReceipt(token: string, booking: number | string) {
+  return apiRequest<TourReceipt>(`/api/customer/tour-bookings/${encodeURIComponent(String(booking))}/receipt`, { token });
+}
+
+export function fetchCustomerTourReceiptHtml(token: string, booking: number | string) {
+  return apiRequest<string>(`/api/customer/tour-bookings/${encodeURIComponent(String(booking))}/receipt.html`, { token });
 }
 
 export async function uploadTravellerDocumentFile(
@@ -809,7 +818,11 @@ export async function validateTourPickup(token: string, id: number | string, cod
 }
 
 export async function createTourTimelineInvite(token: string, id: number | string) {
-  return apiRequest<{ ok?: boolean; reused?: boolean; inviteUrl?: string | null; invitePath?: string | null; invite?: Record<string, unknown> }>(
+  return apiRequest<{
+    inviteUrl?: string | null;
+    invitePath?: string | null;
+    invite?: { expiresAt?: string | null; team?: CustomerTourBookingDetail["timelineTeam"] };
+  }>(
     `/api/customer/tour-bookings/${id}/timeline-invite`,
     { method: "POST", token, body: {} }
   );

@@ -84,11 +84,19 @@ export async function updateAccountProfile(token: string, input: UpdateProfileIn
 }
 
 /** Sends a verification code to a new phone/email before it can replace the current one. */
-export async function requestContactChange(token: string, field: ContactField, value: string) {
+export async function requestContactChange(token: string, field: ContactField, value: string, proof?: { currentPassword?: string; totpCode?: string }) {
   return apiRequest<RequestContactChangeResponse>("/api/account/contact/request-change", {
     method: "POST",
     token,
-    body: { field, value }
+    body: { field, value, ...proof }
+  });
+}
+
+export async function authorizeContactChange(token: string, field: ContactField, otp: string) {
+  return apiRequest<RequestContactChangeResponse>("/api/account/contact/authorize-change", {
+    method: "POST",
+    token,
+    body: { field, otp }
   });
 }
 

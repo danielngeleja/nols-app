@@ -11,13 +11,14 @@ import {
   ChevronRight,
   Clock3,
   CreditCard,
+  House,
   ReceiptText,
   Share2,
   TicketsPlane,
   UsersRound
 } from "lucide-react-native";
 import { useCallback, useMemo, useState } from "react";
-import { ActivityIndicator, Alert, Pressable, Share, StyleSheet, View } from "react-native";
+import { ActivityIndicator, Alert, Pressable, ScrollView, Share, StyleSheet, View } from "react-native";
 
 import { useAuth } from "../auth";
 import { BookingListItem, fetchMyBookings, paymentCaseClosedNotPaid, paymentCaseOpen } from "../bookings";
@@ -439,12 +440,19 @@ export function MyBookingsScreen({ navigation }: Props) {
           </View>
 
           {/* Other travel, one tap away */}
-          <View style={styles.pills}>
+          <ScrollView
+            horizontal
+            directionalLockEnabled
+            showsHorizontalScrollIndicator={false}
+            style={styles.pillScroll}
+            contentContainerStyle={styles.pills}
+          >
+            <Pill Icon={House} label="Long stays" onPress={() => navigation.navigate("MyLongStays")} />
             <Pill Icon={TicketsPlane} label="Tours" count={serviceCounts.tours} onPress={() => navigation.navigate("MyTours")} />
             <Pill Icon={UsersRound} label="Groups" count={serviceCounts.groups} onPress={() => navigation.navigate("MyGroupStays")} />
             <Pill Icon={Car} label="Rides" count={serviceCounts.rides} onPress={() => navigation.navigate("MyRides")} />
             <Pill Icon={CreditCard} label="Payments" onPress={() => navigation.navigate("Payments")} />
-          </View>
+          </ScrollView>
 
           {loading ? (
             <View style={styles.loading}>
@@ -801,7 +809,8 @@ const styles = StyleSheet.create({
   centerText: { textAlign: "center" },
   pressed: { opacity: 0.75 },
   head: { flexDirection: "row", alignItems: "center", gap: spacing[2] },
-  pills: { flexDirection: "row", flexWrap: "wrap", gap: spacing[2] },
+  pillScroll: { flexGrow: 0 },
+  pills: { flexDirection: "row", alignItems: "center", gap: spacing[2] },
   pill: {
     flexDirection: "row",
     alignItems: "center",

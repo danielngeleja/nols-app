@@ -1,5 +1,5 @@
 import { NativeStackScreenProps } from "@react-navigation/native-stack";
-import { ArrowLeft, Search, ShieldCheck, SlidersHorizontal, TicketsPlane, X } from "lucide-react-native";
+import { ArrowLeft, MapPin, Search, ShieldCheck, SlidersHorizontal, TicketsPlane, X } from "lucide-react-native";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
@@ -11,7 +11,7 @@ import {
   TextInput,
   View
 } from "react-native";
-import { AnimatedCounter, AppText, countTourFilters, PhotoScrim, RemoteImage, SafeScreen, StateView, TourFiltersSheet } from "../components";
+import { AnimatedCounter, AppText, countTourFilters, RemoteImage, SafeScreen, StateView, TourFiltersSheet } from "../components";
 import { RootStackParamList } from "../navigation/types";
 import {
   applyFeaturedTourFilters,
@@ -249,105 +249,54 @@ function ntsTone(score: number) {
   return colors.primary;
 }
 
-function initialsOf(name: string) {
-  return (
-    name
-      .split(/\s+/)
-      .filter(Boolean)
-      .slice(0, 2)
-      .map((w) => w[0]?.toUpperCase())
-      .join("") || "N"
-  );
-}
-
-/**
- * One operator in the browse list, as a photo card: the small NTS pill and how many trips on
- * top, one white bar at the bottom with who they are and the lowest price. Everything else is
- * on the operator page, one tap away.
- */
 function OperatorListCard({ item, onPress }: { item: FeaturedTourOperator; onPress: () => void }) {
   const photo = photoUrl(item.images[0] || item.image);
   const price = formatTourPrice(item.lowestPricePerPerson, item.currency);
   const where = tidyPlace(item.where || item.location);
-  const nts = item.trustScore;
-  const range = item.dayRange ? (item.dayRange.min === item.dayRange.max ? `${item.dayRange.min} ${item.dayRange.min === 1 ? "day" : "days"}` : `${item.dayRange.min} to ${item.dayRange.max} days`) : null;
-  const facts = [`${item.packageCount} ${item.packageCount === 1 ? "trip" : "trips"}`, range].filter(Boolean).join(" · ");
+  const { dayRange, packageCount, trustScore } = item;
+  const days = dayRange
+    ? dayRange.min === dayRange.max
+      ? `${dayRange.min} ${dayRange.min === 1 ? "day" : "days"}`
+      : `${dayRange.min} to ${dayRange.max} days`
+    : null;
+  const facts = [`${packageCount} ${packageCount === 1 ? "trip" : "trips"}`, days].filter(Boolean).join(" · ");
+  const accessibilityLabel = [
+    `Open ${item.operatorName}`,
+    where,
+    facts,
+    price ? `From ${price} per person` : "Price on request",
+    trustScore != null ? `NoLSAF Trust Score ${trustScore}` : null,
+  ].filter(Boolean).join(", ");
+
   return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={`Open ${item.operatorName}${price ? `, trips from ${price}` : ""}`}
-      onPress={onPress}
-      style={({ pressed }) => [styles.opCard, pressed && styles.opPressed]}
-    >
-      <RemoteImage
-        uri={photo}
-        style={styles.opFill}
-        placeholderColor={colors.primaryDeep}
-        fallback={<TicketsPlane color="rgba(255,255,255,0.3)" size={40} />}
-      />
-      <PhotoScrim from={0.5} strength={0.35} />
-
-      <View style={styles.opTop}>
-        {nts != null ? (
-          <View style={styles.ntsPill} accessible accessibilityLabel={`NoLSAF Trust Score ${nts}`}>
-            <View style={[styles.ntsDot, { backgroundColor: ntsTone(nts) }]}>
-              <AppText variant="caption" weight="bold" tone="inverse" style={styles.ntsNum}>
-                {nts}
-              </AppText>
-            </View>
-            <AppText variant="caption" weight="bold" style={[styles.opInk, styles.ntsWord]}>
-              NTS
-            </AppText>
+    <Pressable accessibilityRole="button" accessibilityLabel={accessibilityLabel} onPress={onPress}
+      style={({ pressed }) => [styles.opCard, pressed && styles.opPressed]}>
+      <View style={styles.opRow}>
+        <AppText variant="bodySmall" weight="bold" numberOfLines={2} style={styles.flex}>{item.operatorName}</AppText>
+        {trustScore != null ? (
+          <View style={styles.opRow}>
+            <ShieldCheck color={ntsTone(trustScore)} size={14} />
+            <AppText variant="caption" weight="semiBold" style={{ color: ntsTone(trustScore) }}>{trustScore} NTS</AppText>
           </View>
-        ) : (
-          <View />
-        )}
-        <View style={styles.opFacts}>
-          <AppText variant="caption" weight="bold" tone="inverse" numberOfLines={1} style={styles.opFactsText}>
-            {facts}
-          </AppText>
-        </View>
+        ) : null}
       </View>
-
-      <View style={styles.opBar}>
-        <RemoteImage
-          uri={item.logoUrl}
-          style={styles.opLogo}
-          resizeMode="contain"
-          placeholderColor={colors.white}
-          fallback={
-            <AppText variant="caption" weight="extraBold" tone="primary">
-              {initialsOf(item.operatorName)}
-            </AppText>
-          }
-        />
-        <View style={styles.flex}>
-          <AppText variant="bodySmall" weight="bold" numberOfLines={1}>
-            {item.operatorName}
+      <RemoteImage uri={photo} style={styles.opPhoto} fallback={<TicketsPlane color={colors.primary} size={30} />} />
+      {where ? (
+        <View style={styles.opRow}>
+          <MapPin color={colors.softText} size={14} />
+          <AppText variant="caption" tone="muted" numberOfLines={1} style={styles.flex}>{where}</AppText>
+        </View>
+      ) : null}
+      <AppText variant="caption" tone="muted">{facts}</AppText>
+      {price ? (
+        <View style={styles.opPriceRow}>
+          <AppText variant="body" weight="bold" tone="primary">
+            <AppText variant="caption" tone="muted">From </AppText>
+            {price}
           </AppText>
-          {where ? (
-            <AppText variant="caption" tone="soft" numberOfLines={1}>
-              {where}
-            </AppText>
-          ) : null}
+          <AppText variant="caption" tone="soft">per person</AppText>
         </View>
-        <View style={styles.opPrice}>
-          {price ? (
-            <>
-              <AppText variant="caption" tone="soft" style={styles.opFrom}>
-                from
-              </AppText>
-              <AppText variant="bodySmall" weight="extraBold" tone="primary" numberOfLines={1}>
-                {price}
-              </AppText>
-            </>
-          ) : (
-            <AppText variant="caption" weight="bold" tone="primary">
-              On request
-            </AppText>
-          )}
-        </View>
-      </View>
+      ) : <AppText variant="caption" weight="semiBold" tone="muted">Price on request</AppText>}
     </Pressable>
   );
 }
@@ -476,59 +425,19 @@ const styles = StyleSheet.create({
   list: { flex: 1 },
   scrollContent: { paddingTop: spacing[4], paddingBottom: spacing[10], flexGrow: 1 },
   listWrap: { paddingHorizontal: spacing[4], gap: spacing[4] },
-  pressed: { opacity: 0.9 },
-  shrink: { flexShrink: 1, minWidth: 0 },
-  inlineRow: { flexDirection: "row", alignItems: "center", gap: 6, minWidth: 0 },
   opCard: {
-    height: 200,
     borderRadius: radius.lg,
-    backgroundColor: colors.primaryDeep,
-    overflow: "hidden",
-    ...shadows.card
-  },
-  opPressed: { opacity: 0.96, transform: [{ scale: 0.985 }] },
-  opFill: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0 },
-  opTop: { position: "absolute", top: spacing[2] + 2, left: spacing[2] + 2, right: spacing[2] + 2, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: spacing[2] },
-  opInk: { color: colors.ink },
-  ntsPill: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 3,
-    borderRadius: radius.full,
-    backgroundColor: "rgba(255,255,255,0.95)",
-    paddingLeft: 2,
-    paddingRight: 6,
-    paddingVertical: 2
-  },
-  ntsDot: { minWidth: 18, height: 18, borderRadius: radius.full, alignItems: "center", justifyContent: "center", paddingHorizontal: 2 },
-  ntsNum: { fontSize: 9.5, lineHeight: 12 },
-  ntsWord: { fontSize: 9.5, lineHeight: 12, letterSpacing: 0.3 },
-  opFacts: { flexShrink: 1, borderRadius: radius.full, backgroundColor: "rgba(1,42,38,0.55)", paddingHorizontal: spacing[2], paddingVertical: 3 },
-  opFactsText: { fontSize: 10.5, lineHeight: 14 },
-  opBar: {
-    position: "absolute",
-    left: spacing[2],
-    right: spacing[2],
-    bottom: spacing[2],
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing[2] + 2,
-    borderRadius: radius.md,
-    backgroundColor: "rgba(255,255,255,0.95)",
-    paddingHorizontal: spacing[2] + 2,
-    paddingVertical: spacing[2]
-  },
-  opLogo: {
-    width: 34,
-    height: 34,
-    borderRadius: radius.sm,
     borderWidth: 1,
     borderColor: colors.border,
-    alignItems: "center",
-    justifyContent: "center"
+    backgroundColor: colors.card,
+    padding: spacing[3],
+    gap: spacing[2],
+    ...shadows.card
   },
-  opPrice: { alignItems: "flex-end", maxWidth: 120 },
-  opFrom: { fontSize: 10, lineHeight: 13 },
+  opPressed: { backgroundColor: colors.brand[50], borderColor: colors.brand[200] },
+  opPhoto: { width: "100%", aspectRatio: 1, borderRadius: radius.md },
+  opRow: { flexDirection: "row", alignItems: "center", gap: spacing[1] },
+  opPriceRow: { flexDirection: "row", flexWrap: "wrap", alignItems: "baseline", justifyContent: "space-between", gap: spacing[2] },
   center: { alignItems: "center", justifyContent: "center", gap: spacing[3], padding: spacing[6] },
   stateWrap: { paddingHorizontal: spacing[4], paddingTop: spacing[5] }
 });

@@ -1,7 +1,8 @@
+import { useIsFocused } from "@react-navigation/native";
 import { NativeStackScreenProps } from "@react-navigation/native-stack";
-import { ArrowLeft, ArrowUpDown, CalendarDays, ChevronDown, Search, SearchX, ShieldCheck, SlidersHorizontal, X } from "lucide-react-native";
+import { ArrowLeft, ArrowUpDown, CalendarDays, ChevronDown, MapPin, Search, SearchX, ShieldCheck, SlidersHorizontal, X } from "lucide-react-native";
 import { useCallback, useEffect, useState } from "react";
-import { ActivityIndicator, Dimensions, FlatList, Pressable, ScrollView, StyleSheet, TextInput, useWindowDimensions, View } from "react-native";
+import { ActivityIndicator, Dimensions, FlatList, Keyboard, Pressable, ScrollView, StyleSheet, TextInput, useWindowDimensions, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { useAuth } from "../auth";
@@ -13,6 +14,7 @@ import {
   CurrencySelector,
   DEFAULT_PROPERTY_FILTERS,
   GuestBottomNav,
+  OptionPickerSheet,
   PROPERTY_TYPES,
   PropertyFilters,
   PropertyFiltersSheet,
@@ -20,10 +22,11 @@ import {
   SORT_OPTIONS,
   StateView
 } from "../components";
+import { PendingBookingsCart } from "../components/PendingBookingsCart";
 import { TANZANIA_REGIONS as REGIONS } from "../data/destinations";
 import { RootStackParamList } from "../navigation/types";
 import { fetchPropertiesAvailability, fetchPublicProperties, PublicPropertyCard, useSavedProperties } from "../properties";
-import { colors, radius, shadows, spacing } from "../theme";
+import { colors, fonts, radius, spacing } from "../theme";
 
 type Props = NativeStackScreenProps<RootStackParamList, "VerifiedStays">;
 
@@ -55,7 +58,8 @@ function buildDayOptions(count: number): Array<{ value: string; label: string }>
   });
 }
 
-const DAY_OPTIONS = buildDayOptions(7);
+const REGION_OPTIONS = [{ value: "", label: "Anywhere" }, ...REGIONS.map((region) => ({ value: region, label: region }))];
+type StayPicker = "region" | "date" | "sort";
 
 function abbreviateAmount(n: number): string {
   if (n >= 1_000_000) return `${Number((n / 1_000_000).toFixed(1))}M`;
@@ -64,6 +68,7 @@ function abbreviateAmount(n: number): string {
 }
 
 export function VerifiedStaysScreen({ navigation, route }: Props) {
+  const isFocused = useIsFocused();
   const { width, fontScale } = useWindowDimensions();
   const screen = Dimensions.get("screen");
   const landscape = screen.width > screen.height && width >= 560;
@@ -79,8 +84,7 @@ export function VerifiedStaysScreen({ navigation, route }: Props) {
   const [query, setQuery] = useState("");
   const [region, setRegion] = useState(route.params?.region ?? "");
   const [availabilityDate, setAvailabilityDate] = useState("");
-  const [daysOpen, setDaysOpen] = useState(false);
-  const [regionsOpen, setRegionsOpen] = useState(false);
+  const [picker, setPicker] = useState<StayPicker | null>(null);
   const [availabilityMap, setAvailabilityMap] = useState<Record<number, number | null>>({});
   const [filters, setFilters] = useState<PropertyFilters>(
     route.params?.propertyType ? { ...DEFAULT_PROPERTY_FILTERS, types: [route.params.propertyType] } : DEFAULT_PROPERTY_FILTERS
@@ -190,14 +194,9 @@ export function VerifiedStaysScreen({ navigation, route }: Props) {
     navigation.navigate("PropertyDetail", { id: property.id, slug: property.slug, title: property.title });
   }
 
-  function selectRegion(next: string) {
-    setRegion(next);
-    setRegionsOpen(false);
-  }
-
-  function pickDay(value: string) {
-    setAvailabilityDate(value);
-    setDaysOpen(false);
+  function openPicker(next: StayPicker) {
+    Keyboard.dismiss();
+    setPicker(next);
   }
 
   function clearAll() {
@@ -207,16 +206,13 @@ export function VerifiedStaysScreen({ navigation, route }: Props) {
     setFilters(DEFAULT_PROPERTY_FILTERS);
   }
 
-  const advancedCount = countAdvancedFilters(filters);
+  const advancedCount = countAdvancedFilters(filters) - Number(filters.sort !== "newest");
   const sortLabel = SORT_OPTIONS.find((s) => s.value === filters.sort)?.label ?? "Newest";
-  const hasFilters = Boolean(query.trim() || region || advancedCount > 0);
+  const dateOptions = [{ value: "", label: "Any date" }, ...buildDayOptions(7)];
+  const dateLabel = dateOptions.find((option) => option.value === availabilityDate)?.label ?? (availabilityDate || "Any date");
+  const hasFilters = Boolean(query.trim() || region || availabilityDate || advancedCount || filters.sort !== "newest");
 
   const activeChips: Array<{ key: string; label: string; onRemove: () => void }> = [];
-  if (region) activeChips.push({ key: "region", label: region, onRemove: () => setRegion("") });
-  if (availabilityDate) {
-    const dayLabel = DAY_OPTIONS.find((d) => d.value === availabilityDate)?.label ?? availabilityDate;
-    activeChips.push({ key: "date", label: dayLabel, onRemove: () => setAvailabilityDate("") });
-  }
   filters.types.forEach((t) => {
     const label = PROPERTY_TYPES.find((pt) => pt.value === t)?.label ?? t;
     activeChips.push({
@@ -252,24 +248,30 @@ export function VerifiedStaysScreen({ navigation, route }: Props) {
   const rows = chunk(decoratedItems, COLUMNS_PER_ROW);
 
   const header = (
-    <AppStack gap={compact ? 3 : 5}>
-      {/* Top bar: back, the page name, and the currency prices show in */}
+    <AppStack gap={3}>
       <View style={styles.topRow}>
-        <Pressable accessibilityRole="button" accessibilityLabel="Back" onPress={() => navigation.goBack()} style={styles.backButton} hitSlop={6}>
-          <ArrowLeft color={colors.ink} size={20} />
+        <Pressable accessibilityRole="button" accessibilityLabel="Back" onPress={() => navigation.goBack()} style={styles.backButton}>
+          <ArrowLeft color={colors.ink} size={19} />
         </Pressable>
-        <AppText variant="titleSm" weight="bold" numberOfLines={1} style={styles.flex}>
-          Stays
-        </AppText>
-        <CurrencySelector compact />
+        <View style={styles.headerTitle}>
+          <AppText accessibilityRole="header" variant="titleSm" weight="bold">Stays</AppText>
+          <View style={styles.verification}>
+            <ShieldCheck size={13} color={colors.primary} />
+            <AppText variant="caption" tone="muted" style={styles.verificationText}>Checked by NoLSAF</AppText>
+          </View>
+        </View>
+        <View style={styles.headerActions}>
+          <CurrencySelector inline />
+          {status === "authenticated" && isFocused ? <PendingBookingsCart inline /> : null}
+        </View>
       </View>
 
-      <AppStack gap={3}>
-        <View style={[styles.searchBar, compact && styles.searchBarCompact]}>
-          <Search color={colors.softText} size={18} />
+      <View style={styles.searchPanel}>
+        <View style={styles.searchBar}>
+          <Search color={colors.primary} size={18} />
           <TextInput
-            accessibilityLabel="Search stays"
-            placeholder={total > 0 ? `Search ${total} ${total === 1 ? "stay" : "stays"} by city or name` : "Where are you going?"}
+            accessibilityLabel="Search by city or stay name"
+            placeholder="Search by city or stay name"
             placeholderTextColor={colors.softText}
             value={query}
             onChangeText={setQuery}
@@ -278,154 +280,78 @@ export function VerifiedStaysScreen({ navigation, route }: Props) {
             style={styles.searchInput}
           />
           {query ? (
-            <Pressable accessibilityRole="button" accessibilityLabel="Clear search" onPress={() => setQuery("")} hitSlop={10} style={styles.searchClear}>
-              <X color={colors.softText} size={13} strokeWidth={2.5} />
+            <Pressable accessibilityRole="button" accessibilityLabel="Clear search" onPress={() => setQuery("")} hitSlop={8} style={styles.searchClear}>
+              <X color={colors.mutedText} size={15} />
             </Pressable>
           ) : null}
         </View>
-
-        {/* Said once: what "checked" means */}
-        <View style={styles.seal}>
-          <ShieldCheck color={colors.success} size={14} />
-          <AppText variant="caption" tone="muted" style={styles.flex}>
-            Every stay is checked by NoLSAF before it goes live
-          </AppText>
-        </View>
-
-        {/* On short screens the region picker opens on demand to keep stays visible. */}
-        {!compact || regionsOpen ? (
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            style={!landscape ? styles.bleed : undefined}
-            contentContainerStyle={[styles.chipRow, !landscape && styles.bleedContent]}
-            keyboardShouldPersistTaps="handled"
-          >
-            <FilterChip label="Anywhere" active={region === ""} onPress={() => selectRegion("")} />
-            {REGIONS.map((r) => (
-              <FilterChip key={r} label={r} active={region === r} onPress={() => selectRegion(r)} />
-            ))}
-          </ScrollView>
-        ) : null}
-
-        <View style={[styles.controlRow, compact && styles.controlRowCompact, landscape && styles.controlRowLandscape]}>
-          {compact ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={`Region: ${region || "Anywhere"}`}
-              accessibilityState={{ expanded: regionsOpen }}
-              onPress={() => {
-                setRegionsOpen((open) => !open);
-                setDaysOpen(false);
-              }}
-              style={[styles.controlButton, styles.controlButtonCompact, landscape && styles.controlButtonLandscape, (region || regionsOpen) && styles.controlButtonActive]}
-            >
-              <Search color={colors.primary} size={15} />
-              <AppText variant="caption" weight="bold" tone="primary" numberOfLines={1} style={styles.flexText}>
-                {region || "Anywhere"}
-              </AppText>
-              <ChevronDown color={colors.primary} size={14} style={regionsOpen ? styles.chevronOpen : undefined} />
-            </Pressable>
-          ) : null}
-          <Pressable
-            accessibilityRole="button"
-            accessibilityState={{ expanded: daysOpen }}
-            onPress={() => {
-              setDaysOpen((open) => !open);
-              setRegionsOpen(false);
-            }}
-            style={[styles.controlButton, compact && styles.controlButtonCompact, landscape && styles.controlButtonLandscape, (availabilityDate || daysOpen) && styles.controlButtonActive]}
-          >
-            <CalendarDays color={colors.primary} size={15} />
-            <AppText variant="caption" weight="bold" tone="primary" numberOfLines={1} style={styles.flexText}>
-              {availabilityDate ? DAY_OPTIONS.find((d) => d.value === availabilityDate)?.label ?? "Date" : "Any day"}
-            </AppText>
-            <ChevronDown color={colors.primary} size={14} style={daysOpen ? styles.chevronOpen : undefined} />
+        <View style={styles.searchFields}>
+          <Pressable accessibilityRole="button" accessibilityLabel={`Region, ${region || "Anywhere"}`}
+            onPress={() => openPicker("region")} style={styles.searchField}>
+            <MapPin color={colors.primary} size={16} />
+            <View style={styles.flex}>
+              <AppText variant="caption" tone="muted">Region</AppText>
+              <AppText variant="label" weight="semiBold" numberOfLines={1}>{region || "Anywhere"}</AppText>
+            </View>
+            <ChevronDown color={colors.primary} size={13} />
           </Pressable>
-          <Pressable accessibilityRole="button" onPress={() => setFiltersVisible(true)} style={[styles.controlButton, compact && styles.controlButtonCompact, landscape && styles.controlButtonLandscape, advancedCount > 0 && styles.controlButtonActive]}>
+          <Pressable accessibilityRole="button" accessibilityLabel={`Check rooms, ${dateLabel}`}
+            onPress={() => openPicker("date")} style={[styles.searchField, styles.dateField]}>
+            <CalendarDays color={colors.primary} size={16} />
+            <View style={styles.flex}>
+              <AppText variant="caption" tone="muted">Check rooms</AppText>
+              <AppText variant="label" weight="semiBold" numberOfLines={1}>{dateLabel}</AppText>
+            </View>
+            <ChevronDown color={colors.primary} size={13} />
+          </Pressable>
+        </View>
+      </View>
+
+      <View style={styles.resultsBar}>
+        <AppText accessibilityRole="header" variant="bodySmall" weight="bold" style={styles.resultsLabel}>
+          {loading || error ? "Results" : `${total} ${total === 1 ? "stay" : "stays"}`}
+        </AppText>
+        <View style={styles.resultActions}>
+          {hasFilters && activeChips.length === 0 ? (
+            <Pressable accessibilityRole="button" accessibilityLabel="Reset search and filters" onPress={clearAll} style={styles.clearAllBtn}>
+              <AppText variant="caption" weight="bold" tone="primary">Reset</AppText>
+            </Pressable>
+          ) : null}
+          <Pressable accessibilityRole="button" onPress={() => { Keyboard.dismiss(); setFiltersVisible(true); }}
+            style={[styles.resultControl, advancedCount > 0 && styles.resultControlActive]}>
             <SlidersHorizontal color={colors.primary} size={15} />
-            <AppText variant="caption" weight="bold" tone="primary" numberOfLines={1} style={styles.flexText}>
-              Filters
-            </AppText>
-            {advancedCount > 0 ? (
-              <View style={styles.badge}>
-                <AppText variant="caption" weight="bold" tone="inverse">
-                  {advancedCount}
-                </AppText>
-              </View>
-            ) : null}
+            <AppText variant="caption" weight="bold" tone="primary">Filters{advancedCount ? ` (${advancedCount})` : ""}</AppText>
           </Pressable>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={`Sort: ${sortLabel}`}
-            onPress={() => setFiltersVisible(true)}
-            style={[styles.controlButton, compact && styles.controlButtonCompact, landscape && styles.controlButtonLandscape, filters.sort !== "newest" && styles.controlButtonActive]}
-          >
+          <Pressable accessibilityRole="button" accessibilityLabel={`Sort, ${sortLabel}`}
+            onPress={() => openPicker("sort")} style={styles.resultControl}>
             <ArrowUpDown color={colors.primary} size={15} />
-            <AppText variant="caption" weight="bold" tone="primary" numberOfLines={1} style={styles.flexText}>
-              {sortLabel}
-            </AppText>
+            <AppText variant="caption" weight="semiBold" tone="primary">Sort</AppText>
           </Pressable>
         </View>
-
-        {daysOpen ? (
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            style={!landscape ? styles.bleed : undefined}
-            contentContainerStyle={[styles.chipRow, !landscape && styles.bleedContent]}
-            keyboardShouldPersistTaps="handled"
-          >
-            <FilterChip label="Any day" active={availabilityDate === ""} onPress={() => pickDay("")} />
-            {DAY_OPTIONS.map((day) => (
-              <FilterChip key={day.value} label={day.label} active={availabilityDate === day.value} onPress={() => pickDay(day.value)} />
-            ))}
-          </ScrollView>
-        ) : null}
-      </AppStack>
+      </View>
 
       {activeChips.length > 0 ? (
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.chipRow}
-          keyboardShouldPersistTaps="handled"
-        >
-          {activeChips.map((chip) => (
-            <Pressable key={chip.key} accessibilityRole="button" onPress={chip.onRemove} style={styles.activeChip}>
-              <AppText variant="caption" weight="semiBold" tone="primary">
-                {chip.label}
-              </AppText>
-              <X color={colors.primary} size={13} />
-            </Pressable>
-          ))}
-          <Pressable accessibilityRole="button" onPress={clearAll} hitSlop={6} style={styles.clearAllBtn}>
-            <AppText variant="caption" weight="bold" tone="muted">
-              Clear all
-            </AppText>
+        <View style={styles.activeRow}>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow} keyboardShouldPersistTaps="handled">
+            {activeChips.map((chip) => (
+              <Pressable key={chip.key} accessibilityRole="button" accessibilityLabel={`Remove ${chip.label}`} onPress={chip.onRemove} style={styles.activeChip}>
+                <AppText variant="caption" weight="semiBold" tone="primary">{chip.label}</AppText>
+                <X color={colors.primary} size={13} />
+              </Pressable>
+            ))}
+          </ScrollView>
+          <Pressable accessibilityRole="button" accessibilityLabel="Reset search and filters" onPress={clearAll} style={styles.clearAllBtn}>
+            <AppText variant="caption" weight="bold" tone="primary">Reset</AppText>
           </Pressable>
-        </ScrollView>
+        </View>
       ) : null}
 
       {featured.length > 0 ? (
-        <AppStack gap={3}>
-          <AppText variant="titleSm" weight="bold">
-            Featured
-          </AppText>
-          <PropertyRail
-            items={featured}
-            onCardPress={openProperty}
-            systemCommission={systemCommission}
-            savedIds={savedIds}
-            onToggleSave={status === "authenticated" ? (property) => toggleSave(property.id) : undefined}
-          />
+        <AppStack gap={2}>
+          <AppText accessibilityRole="header" variant="bodySmall" weight="bold">Featured stays</AppText>
+          <PropertyRail items={featured} onCardPress={openProperty} systemCommission={systemCommission}
+            savedIds={savedIds} onToggleSave={status === "authenticated" ? (property) => toggleSave(property.id) : undefined} />
         </AppStack>
-      ) : null}
-
-      {!compact && !hasFilters && items.length > 0 ? (
-        <AppText variant="titleSm" weight="bold">
-          All approved stays
-        </AppText>
       ) : null}
     </AppStack>
   );
@@ -502,6 +428,25 @@ export function VerifiedStaysScreen({ navigation, route }: Props) {
 
       {status === "authenticated" ? null : <GuestBottomNav active="Search" compact={compact} />}
 
+      {picker ? (
+        <OptionPickerSheet
+          visible
+          title={picker === "region" ? "Choose a region" : picker === "date" ? "Check rooms by date" : "Sort stays"}
+          subtitle={picker === "date" ? "See room counts on the stay cards for the selected date." : undefined}
+          options={picker === "region" ? REGION_OPTIONS : picker === "date" ? dateOptions : SORT_OPTIONS}
+          value={picker === "region" ? region : picker === "date" ? availabilityDate : filters.sort}
+          onSelect={(value) => {
+            if (picker === "region") setRegion(value);
+            else if (picker === "date") setAvailabilityDate(value);
+            else {
+              const sort = SORT_OPTIONS.find((option) => option.value === value);
+              if (sort) setFilters((current) => ({ ...current, sort: sort.value }));
+            }
+          }}
+          onClose={() => setPicker(null)}
+        />
+      ) : null}
+
       <PropertyFiltersSheet
         visible={filtersVisible}
         value={filters}
@@ -519,20 +464,6 @@ export function VerifiedStaysScreen({ navigation, route }: Props) {
         onClose={() => setFiltersVisible(false)}
       />
     </View>
-  );
-}
-
-function FilterChip({ label, active, onPress }: { label: string; active: boolean; onPress: () => void }) {
-  return (
-    <Pressable
-      accessibilityRole="button"
-      onPress={onPress}
-      style={({ pressed }) => [styles.chip, active && styles.chipActive, pressed && !active && styles.chipPressed]}
-    >
-      <AppText variant="bodySmall" weight="semiBold" tone={active ? "inverse" : "muted"}>
-        {label}
-      </AppText>
-    </Pressable>
   );
 }
 
@@ -590,143 +521,38 @@ const styles = StyleSheet.create({
   topRow: {
     minWidth: 0,
     flexDirection: "row",
-    gap: spacing[3],
+    flexWrap: "wrap",
+    gap: spacing[2],
     alignItems: "center"
   },
+  headerTitle: { flex: 1, minWidth: 88 },
+  headerActions: { flexDirection: "row", alignItems: "center", gap: 6, marginLeft: "auto" },
   backButton: {
-    width: 38,
-    height: 38,
-    borderRadius: radius.full,
+    width: 44,
+    height: 44,
+    borderRadius: radius.sm,
     alignItems: "center",
     justifyContent: "center",
     backgroundColor: colors.white,
     borderWidth: 1,
     borderColor: colors.border
   },
-  seal: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    marginTop: -spacing[1]
-  },
-  chipRow: {
-    gap: spacing[2],
-    paddingRight: spacing[2]
-  },
-  bleed: {
-    marginHorizontal: -spacing[4]
-  },
-  bleedContent: {
-    paddingHorizontal: spacing[4]
-  },
-  flexText: {
-    flexShrink: 1
-  },
-  chip: {
-    borderRadius: radius.sm,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.white,
-    paddingHorizontal: spacing[3],
-    paddingVertical: spacing[2]
-  },
-  chipActive: {
-    backgroundColor: colors.primary,
-    borderColor: colors.primary
-  },
-  chipPressed: {
-    backgroundColor: colors.brand[50],
-    borderColor: colors.brand[100]
-  },
-  controlRow: {
-    minWidth: 0,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing[2]
-  },
-  controlRowCompact: {
-    flexWrap: "wrap"
-  },
-  controlRowLandscape: {
-    flexDirection: "column",
-    alignItems: "stretch",
-    flexWrap: "nowrap"
-  },
-  controlButtonCompact: {
-    flex: 0,
-    flexGrow: 1,
-    flexBasis: "46%",
-    minHeight: 42
-  },
-  controlButtonLandscape: {
-    flexBasis: "auto",
-    flexGrow: 0,
-    width: "100%",
-    justifyContent: "flex-start",
-    paddingHorizontal: spacing[3]
-  },
-  searchBar: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing[2],
-    height: 52,
-    borderRadius: radius.xl,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.white,
-    paddingHorizontal: spacing[4],
-    ...shadows.card
-  },
-  searchBarCompact: {
-    height: 44,
-    borderRadius: radius.lg,
-    paddingHorizontal: spacing[3]
-  },
-  searchInput: {
-    flex: 1,
-    minWidth: 0,
-    height: "100%",
-    fontSize: 15,
-    color: colors.ink
-  },
-  searchClear: {
-    width: 24,
-    height: 24,
-    borderRadius: radius.full,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: colors.surface
-  },
-  controlButton: {
-    flex: 1,
-    minWidth: 0,
-    minHeight: 40,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 6,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.white,
-    paddingHorizontal: spacing[2]
-  },
-  controlButtonActive: {
-    borderColor: colors.brand[100],
-    backgroundColor: colors.brand[50]
-  },
-  chevronOpen: {
-    transform: [{ rotate: "180deg" }]
-  },
-  badge: {
-    minWidth: 18,
-    height: 18,
-    borderRadius: radius.full,
-    paddingHorizontal: 5,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: colors.primary
-  },
+  verification: { flexDirection: "row", alignItems: "center", gap: 4 },
+  verificationText: { flexShrink: 1, fontSize: 11, lineHeight: 15 },
+  searchPanel: { borderWidth: 1, borderColor: colors.brand[100], borderRadius: radius.md, backgroundColor: colors.card, overflow: "hidden" },
+  searchBar: { flexDirection: "row", alignItems: "center", gap: spacing[2], paddingHorizontal: spacing[3], minHeight: 48 },
+  searchInput: { flex: 1, minWidth: 0, minHeight: 48, fontSize: 14, fontFamily: fonts.regular, color: colors.ink },
+  searchClear: { width: 28, height: 28, alignItems: "center", justifyContent: "center" },
+  searchFields: { flexDirection: "row", borderTopWidth: 1, borderColor: colors.brand[100], backgroundColor: colors.brand[50] },
+  searchField: { flex: 1, minWidth: 0, minHeight: 54, flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: spacing[2], paddingVertical: spacing[1] },
+  dateField: { borderLeftWidth: 1, borderColor: colors.brand[100] },
+  resultsBar: { flexDirection: "row", alignItems: "center", gap: spacing[2], flexWrap: "wrap" },
+  resultsLabel: { flex: 1, minWidth: 62 },
+  resultActions: { flexDirection: "row", alignItems: "center", gap: 6 },
+  resultControl: { minHeight: 44, flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 10, borderColor: colors.border, backgroundColor: colors.card, borderWidth: 1, borderRadius: radius.sm },
+  resultControlActive: { borderColor: colors.brand[200], backgroundColor: colors.brand[50] },
+  activeRow: { flexDirection: "row", alignItems: "center", marginTop: -4 },
+  chipRow: { gap: 6, alignItems: "center" },
   activeChip: {
     flexDirection: "row",
     alignItems: "center",
@@ -739,6 +565,7 @@ const styles = StyleSheet.create({
     paddingVertical: spacing[1]
   },
   clearAllBtn: {
+    minHeight: 44,
     alignItems: "center",
     justifyContent: "center",
     paddingHorizontal: spacing[2]

@@ -44,7 +44,7 @@ export type RootStackParamList = {
   MyGroupStays: undefined;
   GroupStayDetail: { id: number; ref?: string | null };
   GroupStayDeposit: { id: number; ref?: string | null };
-  ProfileCompletion: undefined;
+  ProfileCompletion: { verifyPhone?: boolean } | undefined;
   Payments: undefined;
   VerifiedStays:
     | {
@@ -52,6 +52,17 @@ export type RootStackParamList = {
         propertyType?: "HOTEL" | "LODGE" | "APARTMENT" | "VILLA" | "GUEST_HOUSE" | "BUNGALOW" | "CABIN" | "HOMESTAY" | "CONDO" | "HOUSE";
       }
     | undefined;
+  LongStays: undefined;
+  LongStayReservation: {
+    property: string;
+    title: string;
+    availableFrom: string;
+    minTermMonths: number;
+    maxTermMonths: number | null;
+  };
+  MyLongStays: undefined;
+  LongStayBooking: { ref: string };
+  LongStayIdentity: undefined;
   TourPackages: undefined;
   /** `operatorKey` (the opaque public key) is how the operator is loaded; `agentId` is still sent in the booking body. */
   TourOperator: { agentId: number; operatorKey?: string | null; operatorName?: string };

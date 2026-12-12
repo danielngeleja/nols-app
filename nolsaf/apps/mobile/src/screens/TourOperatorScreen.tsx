@@ -33,6 +33,7 @@ import {
   Compass,
   CreditCard,
   Globe,
+  Heart,
   Images,
   Landmark,
   Languages,
@@ -1033,44 +1034,47 @@ function FleetPanel({ fleet, tools, fleetCount }: { fleet: DiscoveryOperator["fl
   );
 }
 
-/** Known for: the operator's first three specialties as tiles, the rest on one "Also" line. */
 function KnownFor({ items }: { items: string[] }) {
-  const tidy = items.map((s) => s.replace(/\s*&\s*/g, " and "));
-  const tops = tidy.slice(0, 3);
-  const rest = tidy.slice(3);
+  const [expanded, setExpanded] = useState(false);
+  const { width, fontScale } = useWindowDimensions();
+  const specialties = [...new Set(items.map((label) => label.replace(/\s*&\s*/g, " and ").trim()).filter(Boolean))];
+  const hasMore = specialties.length > 4;
+  const visible = expanded ? specialties : specialties.slice(0, 4);
+  const columns = width < 340 || fontScale >= 1.3 ? 1 : 2;
+  const countLabel = `${specialties.length} ${specialties.length === 1 ? "specialty" : "specialties"}`;
+  if (!specialties.length) return null;
+
   return (
-    <View style={styles.panel}>
-      <View style={styles.panelHead}>
+    <View style={[styles.panel, styles.knownPanel]}>
+      <Pressable
+        disabled={!hasMore}
+        accessibilityRole={hasMore ? "button" : undefined}
+        accessibilityLabel={hasMore ? `Known for, ${countLabel}` : undefined}
+        accessibilityState={hasMore ? { expanded } : undefined}
+        accessibilityHint={hasMore ? (expanded ? "Shows fewer specialties" : "Shows all specialties") : undefined}
+        onPress={() => setExpanded((open) => !open)}
+        style={({ pressed }) => [styles.knownHead, pressed && styles.knownHeadPressed]}
+      >
         <Star color={colors.primary} size={16} strokeWidth={2.2} />
-        <AppText variant="body" weight="bold" numberOfLines={1} style={styles.flex}>
-          Known for
-        </AppText>
-        <AppText variant="caption" tone="soft" numberOfLines={1} style={styles.panelSummary}>
-          {items.length} {items.length === 1 ? "specialty" : "specialties"}
-        </AppText>
-      </View>
-      <View style={styles.knownTops}>
-        {tops.map((t, i) => {
-          const TIcon = categoryIcon(t);
-          const first = i === 0;
+        <AppText variant="bodySmall" weight="bold" style={styles.flex}>Known for</AppText>
+        <AppText variant="caption" tone="muted" style={styles.panelSummary}>{countLabel}</AppText>
+        {hasMore ? <ChevronDown color={colors.primary} size={16} style={expanded ? styles.knownChevronOpen : undefined} /> : null}
+      </Pressable>
+      <View style={styles.knownGrid}>
+        {visible.map((label) => {
+          const lower = label.toLowerCase();
+          const SpecialtyIcon = /honeymoon|romance|couples/.test(lower) ? Heart
+            : /group|family/.test(lower) ? Users
+            : /budget/.test(lower) ? Tag
+            : categoryIcon(label);
           return (
-            <View key={t} style={[styles.knownTile, first && styles.knownTileOn]}>
-              <TIcon color={first ? colors.white : colors.primary} size={18} strokeWidth={2.2} />
-              <AppText variant="caption" weight="bold" numberOfLines={2} style={first ? styles.knownTextOn : null}>
-                {t}
-              </AppText>
+            <View key={label} style={[styles.knownEntry, { width: columns === 1 || visible.length === 1 ? "100%" : "50%" }]}>
+              <View style={styles.knownIcon}><SpecialtyIcon color={colors.primary} size={15} /></View>
+              <AppText variant="caption" weight="semiBold" style={styles.flex}>{label}</AppText>
             </View>
           );
         })}
       </View>
-      {rest.length ? (
-        <AppText variant="caption" tone="soft" style={styles.knownAlso}>
-          <AppText variant="caption" weight="bold">
-            Also{"  "}
-          </AppText>
-          {rest.join(" · ")}
-        </AppText>
-      ) : null}
     </View>
   );
 }
@@ -1560,12 +1564,13 @@ const styles = StyleSheet.create({
   board: { flexDirection: "row", flexWrap: "wrap", rowGap: spacing[2], borderRadius: radius.md, backgroundColor: colors.surface, padding: spacing[3] },
   boardItem: { width: "50%", flexDirection: "row", alignItems: "center", gap: 6, paddingRight: spacing[2] },
 
-  // Known for: three tiles and an "Also" line
-  knownTops: { flexDirection: "row", gap: spacing[2] },
-  knownTile: { flex: 1, minWidth: 0, gap: spacing[2], borderRadius: radius.md, backgroundColor: colors.surface, padding: spacing[3] },
-  knownTileOn: { backgroundColor: colors.primary },
-  knownTextOn: { color: colors.white },
-  knownAlso: { lineHeight: 19 },
+  knownPanel: { padding: spacing[3], gap: spacing[1] },
+  knownHead: { flexDirection: "row", alignItems: "center", minHeight: 44, gap: spacing[2], paddingHorizontal: spacing[1] },
+  knownHeadPressed: { backgroundColor: colors.brand[50], borderRadius: radius.sm },
+  knownChevronOpen: { transform: [{ rotate: "180deg" }] },
+  knownGrid: { flexDirection: "row", flexWrap: "wrap", backgroundColor: colors.surface, borderRadius: radius.sm, padding: spacing[1] },
+  knownEntry: { flexDirection: "row", alignItems: "center", minHeight: 39, padding: spacing[1], gap: 6 },
+  knownIcon: { width: 25, height: 25, alignItems: "center", justifyContent: "center", borderRadius: radius.xs, backgroundColor: colors.brand[50] },
 
   // Sticky price bar
   cta: {
