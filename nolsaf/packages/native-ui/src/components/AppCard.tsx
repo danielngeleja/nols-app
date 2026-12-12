@@ -32,7 +32,7 @@ const toneStyles = StyleSheet.create({
   },
   success: {
     backgroundColor: colors.brand[50],
-    borderColor: colors.brand[100]
+    borderColor: colors.borderBrand
   },
   warning: {
     backgroundColor: "#fff8e6",

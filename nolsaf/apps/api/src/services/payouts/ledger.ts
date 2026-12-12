@@ -898,6 +898,7 @@ async function writeBackSourcePaid(
           tourBookingId: booking.id,
           bookingCode: booking.bookingCode,
           paymentRef: externalReferenceId,
+          advanceId: row.id,
           tranche: "ADVANCE",
           amount: Number(amount),
           currency,

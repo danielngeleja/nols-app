@@ -1,0 +1,10 @@
+import { beforeEach,expect,it,vi } from "vitest";
+const fetchReport=vi.hoisted(()=>vi.fn());
+vi.mock("./ownerReports",()=>({fetchOwnerReport:fetchReport}));
+import { readReportTab,reportCacheKey } from "./reportWorkspace";
+const filters={from:"2026-12-01",to:"2026-12-11",propertyId:7,groupBy:"day" as const};
+beforeEach(()=>{fetchReport.mockReset();});
+it("loads only the requested report with the applied filters",async()=>{fetchReport.mockResolvedValue({series:[],byProperty:[],table:[]});await readReportTab("session","revenue",filters);expect(fetchReport).toHaveBeenCalledExactlyOnceWith({token:"session",tab:"revenue",filters});});
+it("does not mistake API errors or malformed data for an empty report",async()=>{fetchReport.mockResolvedValueOnce({error:"Report unavailable"});await expect(readReportTab("session","revenue",filters)).rejects.toThrow("unavailable");fetchReport.mockResolvedValueOnce({});await expect(readReportTab("session","bookings",filters)).rejects.toThrow("incomplete");});
+it("keeps a valid zero-valued overview",async()=>{const data={kpis:{gross:0,net:0,bookings:0,nights:0,adr:0},series:[],status:[],topProperties:[]};fetchReport.mockResolvedValue(data);expect(await readReportTab("session","overview",filters)).toEqual(data);});
+it("separates cached periods, properties, grouping and accounts",()=>{const key=reportCacheKey("session",filters);expect(reportCacheKey("other",filters)).not.toBe(key);expect(reportCacheKey("session",{...filters,groupBy:"week"})).not.toBe(key);expect(reportCacheKey("session",{...filters,propertyId:8})).not.toBe(key);});

@@ -637,7 +637,10 @@ export function TourDetailScreen({ route, navigation }: Props) {
     setLoading(true);
     setError(null);
     try {
-      setItem(await fetchCustomerTourBooking(token, bookingKey));
+      const booking = await fetchCustomerTourBooking(token, bookingKey);
+      setItem(booking);
+      const savedDocuments = Array.isArray(booking.metadata?.travellerDocuments) ? booking.metadata.travellerDocuments : [];
+      setDocumentUploads(Object.fromEntries(savedDocuments.filter((doc: any) => doc?.type && doc?.url).map((doc: any) => [doc.type, { name: doc.fileName || doc.label || doc.type, url: doc.url, status: "Uploaded" as const }])));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load this tour package.");
     } finally {

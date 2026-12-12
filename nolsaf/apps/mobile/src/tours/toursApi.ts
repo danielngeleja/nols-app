@@ -1,3 +1,4 @@
+import { normalizeTourItinerary } from "./itinerary";
 import { apiBaseUrl, apiRequest, apiUploadFile } from "../lib/apiClient";
 import {
   DiscoveryVehicle,
@@ -344,46 +345,6 @@ function packageDestination(pkg: PublicTourPackageItem, fallback: string) {
   return String(pkg.destination || fallback || "East Africa").trim();
 }
 
-type RawEvent = { start: string; end: string; activity: string; vibe: string };
-
-/** Parse a day's fallback `timeline` (a string of lines, or an array of entries)
- *  into timetable events, mirroring the web normalizer. */
-function parseTimelineToEvents(input: unknown): RawEvent[] {
-  const parseLine = (line: string): RawEvent | null => {
-    const t = String(line || "").trim();
-    if (!t) return null;
-    const range = t.match(/^(\d{1,2}:\d{2})\s*-\s*(\d{1,2}:\d{2})\s*-\s*(.+)$/);
-    if (range) return { start: range[1], end: range[2], activity: range[3].trim(), vibe: "" };
-    const start = t.match(/^(\d{1,2}:\d{2})\s*-\s*(.+)$/);
-    if (start) return { start: start[1], end: "", activity: start[2].trim(), vibe: "" };
-    return { start: "", end: "", activity: t, vibe: "" };
-  };
-
-  if (Array.isArray(input)) {
-    return input
-      .map((entry) => {
-        if (entry && typeof entry === "object") {
-          const e = entry as Record<string, unknown>;
-          const rawTime = String(e.time || "").trim();
-          const parts = rawTime.split(/\s*-\s*/).map((x) => x.trim()).filter(Boolean);
-          const start = String(e.startTime || parts[0] || "").trim();
-          const end = String(e.endTime || parts[1] || "").trim();
-          const activity = String(e.label || "").trim() || String(e.activity || "").trim() || String(e.description || "").trim();
-          const vibe = String(e.difficulty || e.vibe || "").trim();
-          if (!start && !end && !activity) return null;
-          return { start, end, activity, vibe };
-        }
-        return parseLine(String(entry || ""));
-      })
-      .filter((x): x is RawEvent => !!x && (!!x.activity || !!x.start || !!x.end));
-  }
-
-  return String(input || "")
-    .split(/\n+/)
-    .map(parseLine)
-    .filter((x): x is RawEvent => !!x && (!!x.activity || !!x.start || !!x.end));
-}
-
 /** Build the full discovery view of one operator, with its approved packages and the
  *  lowercased search bag the discovery filters match against. */
 function buildDiscoveryOperator(agent: PublicTourAgent, systemCommission: number): DiscoveryOperator | null {
@@ -411,24 +372,7 @@ function buildDiscoveryOperator(agent: PublicTourAgent, systemCommission: number
     const maxPax = pkg.maxPax != null ? String(pkg.maxPax).trim() : "";
     const groupSize =
       minPax && maxPax ? `${minPax} to ${maxPax} guests` : minPax ? `Min ${minPax} guests` : maxPax ? `Max ${maxPax} guests` : null;
-    const itinerary = (pkg.itinerary || [])
-      .map((d, i) => ({
-        day: Number(d.day ?? i + 1) || i + 1,
-        title: String(d.title || "").trim(),
-        description: String(d.description || "").trim(),
-        events: (() => {
-          const mapped = (d.events || [])
-            .map((e) => ({
-              start: String(e.startTime || "").trim(),
-              end: String(e.endTime || "").trim(),
-              activity: String(e.activity || "").trim(),
-              vibe: String(e.difficulty || "").trim()
-            }))
-            .filter((e) => e.activity || e.start || e.end);
-          return mapped.length ? mapped : parseTimelineToEvents(d.timeline);
-        })()
-      }))
-      .filter((d) => d.title || d.description || d.events.length);
+    const itinerary = normalizeTourItinerary(pkg.itinerary);
 
     const trust = pkg.id != null ? agent.nolsafTrust?.[String(pkg.id)] : undefined;
     return {

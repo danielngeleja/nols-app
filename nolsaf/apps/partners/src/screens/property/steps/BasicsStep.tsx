@@ -25,7 +25,7 @@ import {
 } from "react-native";
 
 import { useAuth } from "../../../auth";
-import { BUILDING_TYPES, HOTEL_STARS, PROPERTY_TYPES, REGION_NAMES, TZ_REGIONS, getWards, getStreets } from "../data";
+import { BUILDING_TYPES, HOTEL_STARS, PROPERTY_TYPES, REGION_NAMES, TZ_REGIONS, getDistricts, getWards, getStreets } from "../data";
 import { MapPicker } from "../MapPicker";
 import type { PropertyDraft, TourismSite } from "../types";
 
@@ -89,7 +89,7 @@ export function BasicsStep({ draft, setDraft, onNext, saving }: Props) {
     if (site) setDraft(d => ({ ...d, tourismSiteName: site.name }));
   }, [tourismSites, draft.tourismSiteId, draft.tourismSiteName, setDraft]);
 
-  const districts = draft.regionName ? (TZ_REGIONS[draft.regionName] ?? []) : [];
+  const districts = draft.regionName ? getDistricts(draft.regionName) : [];
   const wards     = draft.district   ? getWards(draft.regionName, draft.district)           : [];
   const streets   = draft.ward       ? getStreets(draft.regionName, draft.district, draft.ward) : [];
 
@@ -240,7 +240,7 @@ export function BasicsStep({ draft, setDraft, onNext, saving }: Props) {
         disabled={!draft.district}
         required
       />
-      <PickerRow
+      {streets.length ? <PickerRow
         label="Street"
         value={draft.street}
         options={streets}
@@ -248,7 +248,8 @@ export function BasicsStep({ draft, setDraft, onNext, saving }: Props) {
         placeholder={draft.ward ? "Select street" : "Select ward first"}
         disabled={!draft.ward}
         required
-      />
+      /> : <AppInput label="Street" value={draft.street} onChangeText={v => set("street", v)} placeholder="Enter street / local address" required />}
+      <AppInput label="Apartment / unit / building number (optional)" value={draft.apartment} onChangeText={v => set("apartment", v)} />
       <View style={styles.row}>
         <View style={{ flex: 1 }}>
           <AppInput
@@ -357,7 +358,7 @@ export function BasicsStep({ draft, setDraft, onNext, saving }: Props) {
           <AppText variant="caption" style={styles.formError}>{formError}</AppText>
         ) : null}
         <AppButton
-          title={saving ? "Saving..." : "Continue to Rooms"}
+          title={saving ? "Saving..." : "Continue to listing setup"}
           onPress={handleNext}
           disabled={saving}
           variant="primary"
@@ -371,7 +372,7 @@ export function BasicsStep({ draft, setDraft, onNext, saving }: Props) {
 // ── StarRatingPicker ───────────────────────────────────────────────────────
 
 const STAR_TIER_COLORS = [
-  { border: "#cbd5e1", bg: "#f8fafc", star: "#94a3b8", text: "#475569" }, // 1 — slate
+  { border: "#e5eaf0", bg: "#f8fafc", star: "#94a3b8", text: "#475569" }, // 1 — slate
   { border: "#93c5fd", bg: "#eff6ff", star: "#3b82f6", text: "#1e40af" }, // 2 — blue
   { border: "#6ee7b7", bg: "#f0fdf4", star: "#059669", text: "#065f46" }, // 3 — green
   { border: "#fdba74", bg: "#fff7ed", star: "#ea580c", text: "#7c2d12" }, // 4 — orange

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertCircle, ArrowLeft, ArrowRight, KeyRound, LifeBuoy, Loader2, RotateCcw, ShieldCheck } from "lucide-react";
 
-export type AccountMfaStart = { mfaRequired: true; challengeId: string; method: "TOTP" };
+export type AccountMfaStart = { mfaRequired: true; challengeId: string; method: "TOTP" | "SMS"; phoneMasked?: string };
 
 /*
  * Second step of an account sign-in: authenticator code or backup code.
@@ -38,6 +38,7 @@ export default function AccountMfaLoginGate({ initial, onVerified, onCancel }: {
   onVerified: (data: { token: string; user: { id: number; role: string } }) => Promise<void>;
   onCancel: () => void;
 }) {
+  const sms = initial.method === "SMS";
   const [code, setCode] = useState("");
   const [backup, setBackup] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -47,7 +48,7 @@ export default function AccountMfaLoginGate({ initial, onVerified, onCancel }: {
   const [shake, setShake] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const submittedRef = useRef("");
-  const secondsLeft = useTotpCountdown(!backup);
+  const secondsLeft = useTotpCountdown(!backup && !sms);
 
   const submit = useCallback(async (value: string) => {
     if (busy || expired) return;
@@ -153,10 +154,10 @@ export default function AccountMfaLoginGate({ initial, onVerified, onCancel }: {
               {backup ? "Backup code" : "Verify it is you"}
             </h2>
             <p className="mt-0.5 truncate text-[12.5px] leading-tight text-slate-500">
-              {backup ? "Each code works once" : "Code from your authenticator app"}
+              {sms ? `SMS code${initial.phoneMasked ? ` sent to ${initial.phoneMasked}` : " sent to your phone"}` : backup ? "Each code works once" : "Code from your authenticator app"}
             </p>
           </div>
-          {!backup && !expired && (
+          {!sms && !backup && !expired && (
             <span
               title={`The app shows a new code in ${secondsLeft} seconds`}
               className={`relative flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full bg-white text-[11px] font-bold tabular-nums shadow-[0_4px_12px_-6px_rgba(2,102,94,0.5)] ${
@@ -222,7 +223,7 @@ export default function AccountMfaLoginGate({ initial, onVerified, onCancel }: {
                 ref={inputRef}
                 id="account-mfa-code"
                 name="code"
-                aria-label="6-digit authenticator code"
+                aria-label={sms ? "6-digit SMS code" : "6-digit authenticator code"}
                 autoFocus
                 autoComplete="one-time-code"
                 inputMode="numeric"
@@ -288,7 +289,7 @@ export default function AccountMfaLoginGate({ initial, onVerified, onCancel }: {
               <AlertCircle className="h-3.5 w-3.5 flex-shrink-0" />
               {error}
             </p>
-          ) : !backup && ringUrgent ? (
+          ) : !sms && !backup && ringUrgent ? (
             <p className="text-[12.5px] font-medium text-rose-600">Code about to change, use the next one</p>
           ) : !backup ? (
             <p className="text-[12.5px] text-slate-500">Signs you in as soon as all 6 digits are in</p>
@@ -321,6 +322,8 @@ export default function AccountMfaLoginGate({ initial, onVerified, onCancel }: {
             <button
               type="button"
               disabled={busy || expired}
+              hidden={sms}
+              style={sms ? { display: "none" } : undefined}
               onClick={switchMode}
               className="border-0 bg-transparent p-0 text-[12.5px] font-semibold text-[#02665e] transition hover:underline disabled:opacity-50"
             >
@@ -341,7 +344,7 @@ export default function AccountMfaLoginGate({ initial, onVerified, onCancel }: {
         {showRecovery && (
           <p className="-mx-5 -mb-5 mt-0 flex items-start gap-2 border-0 border-t border-solid border-[#02665e]/10 bg-[#02665e]/[0.05] px-5 py-2.5 text-[12px] leading-snug text-slate-600">
             <LifeBuoy className="mt-px h-3.5 w-3.5 flex-shrink-0 text-[#02665e]" />
-            Lost your phone and backup codes? Contact NoLSAF support to recover your account.
+            {sms ? "Lost access to your phone? Contact NoLSAF support to recover your account." : "Lost your phone and backup codes? Contact NoLSAF support to recover your account."}
           </p>
         )}
       </form>

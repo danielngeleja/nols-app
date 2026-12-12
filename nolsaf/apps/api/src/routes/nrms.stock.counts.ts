@@ -49,7 +49,7 @@ async function userNames(ids: Array<number | null | undefined>): Promise<Map<num
 // ======================================================================= settings
 
 const countSettingsSchema = z.object({
-  varianceTolerances: z.record(z.enum(STOCK_CATEGORIES), z.number().min(0).max(100)).optional(),
+  varianceTolerances: z.partialRecord(z.enum(STOCK_CATEGORIES), z.number().min(0).max(100)).optional(),
   handoverCountItems: z.record(z.string().regex(/^\d+$/), z.array(z.number().int().positive()).max(40)).optional(),
 });
 

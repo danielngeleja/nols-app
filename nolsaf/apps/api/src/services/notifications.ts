@@ -63,7 +63,7 @@ export async function fetchNotifications(opts: { tab?: 'unread' | 'viewed', page
   } catch (err: any) {
     // Fallback gracefully if there's an error
     console.warn('notifications service: falling back to empty list due to error', err?.message ?? err);
-    return { items: [] as NotificationDto[], totalUnread: 0 };
+    return { items: [] as NotificationDto[], totalUnread: 0, error: "notifications_unavailable" };
   }
 }
 

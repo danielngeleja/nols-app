@@ -138,7 +138,7 @@ export type TourismSite = {
 };
 
 /** One timetable entry within a day: a time window, the event, and its experience vibe. */
-export type DiscoveryEvent = { start: string; end: string; activity: string; vibe: string };
+export type DiscoveryEvent = { start: string; end: string; activity: string; vibe: string; description?: string };
 export type DiscoveryItineraryDay = { day: number; title: string; description: string; events: DiscoveryEvent[] };
 
 /** One approved package, enriched for the discovery and detail screens. */
@@ -355,6 +355,11 @@ export type TourGroupMemberDocumentType = "PASSPORT" | "NATIONAL_ID" | "BIRTH_CE
 export type TourGroupMemberRelation = "SPOUSE" | "CHILD" | "PARENT" | "SIBLING" | "RELATIVE" | "FRIEND" | "COLLEAGUE" | "OTHER";
 
 export type TourGroupMember = {
+  permitStatus?: string | null;
+  permitNote?: string | null;
+  permitUpdatedAt?: string | null;
+  permitHistory?: { id: string; status: string; note?: string | null; at: string }[];
+  documentConcerns?: { id: string; concernType: string; message: string; createdAt: string; status?: string; resubmittedAt?: string; resolvedAt?: string }[];
   id: string;
   fullName: string;
   documentType?: TourGroupMemberDocumentType | null;
@@ -377,6 +382,7 @@ export type TourGroupMember = {
 };
 
 export type TourGroupMembersResponse = {
+  bookingDocuments?: { id: string; type: string; label: string; url: string; fileName?: string | null; reviewStatus?: string; reviewNote?: string | null; reviewedAt?: string | null; correctionStatus?: string | null; revision?: number }[];
   ok?: boolean;
   bookingId?: number;
   title?: string | null;

@@ -9,6 +9,7 @@ export type OwnerBookingStatus =
 
 export type OwnerBooking = {
   id: number;
+  bookingReference?: string | null;
   property?: { id?: number; title?: string | null } | string | null;
   propertyId?: number | null;
   code?: { codeVisible?: string | null; usedAt?: string | null; status?: string | null } | null;
@@ -79,6 +80,7 @@ export type BookingValidationEligibility =
     };
 
 export type BookingValidationResponse = {
+  nrms?: { roomAssignmentRequired: boolean; reservationReference: string | null } | null;
   ok?: boolean;
   details?: BookingValidationPreview | null;
   eligibility?: BookingValidationEligibility | null;

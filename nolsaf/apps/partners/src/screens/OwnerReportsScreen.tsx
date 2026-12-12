@@ -1,4 +1,5 @@
 import {
+  AppButton,
   AppText,
   MiniTrendChart,
   StateView,
@@ -17,17 +18,25 @@ import {
   ChevronLeft,
   ChevronRight,
   Coins,
+  Check,
+  Download,
+  X,
   Printer,
   RefreshCw,
   SlidersHorizontal,
   TrendingUp,
   Users
 } from "lucide-react-native";
-import { ReactNode, useEffect, useMemo, useState } from "react";
-import { ActivityIndicator, Linking, Modal, Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ActivityIndicator, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, TextInput, View } from "react-native";
 
 import { useAuth } from "../auth";
 import { env } from "../lib/env";
+import { propertyListingWebUrl } from "./property/propertyWeb";
+import { readReportTab, reportCacheKey, reportChartPeriod } from "../reportWorkspace";
+import { reportCsv } from "../reportCsv";
+import { saveReportCsv } from "../lib/saveReportCsv";
+import { externalSourceLabel } from "./ExternalStayReview";
 import {
   EMPTY_REPORT_DATA,
   OwnerReportData,
@@ -87,325 +96,89 @@ function createInitialFilters(): OwnerReportFilters {
   };
 }
 
-export function OwnerReportsScreen({ onBack }: Props) {
-  const { token } = useAuth();
-  const [tab, setTab] = useState<OwnerReportTab>("overview");
-  const [filters, setFilters] = useState<OwnerReportFilters>(() => createInitialFilters());
-  const [properties, setProperties] = useState<OwnerReportProperty[]>([]);
-  const [data, setData] = useState<OwnerReportData>(EMPTY_REPORT_DATA);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [datePicker, setDatePicker] = useState<{ field: DateFieldKey; month: string } | null>(null);
-
-  const selectedProperty = useMemo(
-    () => properties.find((property) => property.id === filters.propertyId) ?? null,
-    [filters.propertyId, properties]
-  );
-
-  const load = async (silent = false) => {
-    if (silent) setRefreshing(true);
-    else setLoading(true);
-    setError(null);
-    try {
-      const propertyPromise = properties.length === 0
-        ? fetchOwnerReportProperties({ token }).catch(() => [])
-        : Promise.resolve(properties);
-
-      const [nextProperties, overview, revenue, bookings, stays, occupancy, customers] = await Promise.all([
-        propertyPromise,
-        fetchOwnerReport<OwnerOverviewReport>({ token, tab: "overview", filters }),
-        fetchOwnerReport<OwnerRevenueReport>({ token, tab: "revenue", filters }),
-        fetchOwnerReport<OwnerBookingsReport>({ token, tab: "bookings", filters }),
-        fetchOwnerReport<OwnerStaysReport>({ token, tab: "stays", filters }),
-        fetchOwnerReport<OwnerOccupancyReport>({ token, tab: "occupancy", filters }),
-        fetchOwnerReport<OwnerCustomersReport>({ token, tab: "customers", filters })
-      ]);
-      setProperties(nextProperties);
-      setData({ overview, revenue, bookings, stays, occupancy, customers });
-    } catch (err) {
-      setData(EMPTY_REPORT_DATA);
-      setError(err instanceof Error ? err.message : "Could not load reports.");
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  };
-
-  useEffect(() => {
-    void load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filters.from, filters.to, filters.groupBy, filters.propertyId]);
-
-  const kpis = data.overview?.kpis ?? {};
-  const gross = numberValue(kpis.gross);
-  const net = numberValue(kpis.net);
-  const bookingsCount = numberValue(kpis.bookings);
-  const nights = numberValue(kpis.nights);
-  const adr = numberValue(kpis.adr);
-  const occupancyAverage = average((data.occupancy?.heat ?? []).map((item) => numberValue(item.occupancy)));
-
-  const revenueSeries = (data.overview?.series ?? []).map((point) => ({
-    key: String(point.key ?? ""),
-    gross: numberValue(point.gross),
-    net: numberValue(point.net),
-    bookings: numberValue(point.bookings)
-  }));
-  const revenueValues = revenueSeries.map((point) => point.gross);
-  const netValues = revenueSeries.map((point) => point.net);
-  const bookingValues = (data.bookings?.series ?? []).map((point) => numberValue(point.count));
-  const occupancyValues = (data.occupancy?.heat ?? []).map((point) => numberValue(point.occupancy));
-
-  const printReport = async () => {
-    try {
-      const handoff = await fetchOwnerReportPrintToken({ token });
-      if (!handoff.token) throw new Error("Missing print handoff token.");
-      const url = buildOwnerReportsPrintUrl(filters, handoff.token);
-      await Linking.openURL(url);
-    } catch {
-      setError("Could not open the print report. Please try again.");
-    }
-  };
-
-  const openDatePicker = (field: DateFieldKey) => {
-    const selected = parseIsoDateOnly(filters[field]);
-    const month = Number.isNaN(selected.getTime()) ? startOfTodayUtc() : monthStartUtc(selected);
-    setDatePicker({ field, month: fmtDateOnly(month) });
-  };
-
-  const applySelectedDate = (field: DateFieldKey, iso: string) => {
-    setFilters((current) => normalizeManualRange({ ...current, [field]: iso }, field));
-    setDatePicker(null);
-  };
-
-  return (
-    <View style={styles.root}>
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scroll}>
-        <View style={styles.hero}>
-          <View style={styles.heroTop}>
-            <View style={styles.heroTitleRow}>
-              {onBack ? (
-                <Pressable accessibilityRole="button" accessibilityLabel="Back to owner home" onPress={onBack} style={({ pressed }) => [styles.heroIconButton, pressed && styles.pressed]}>
-                  <ArrowLeft size={18} color={colors.onHeroSoft} />
-                </Pressable>
-              ) : null}
-              <View style={styles.heroMark}>
-                <BarChart3 size={22} color={colors.white} />
-              </View>
-            </View>
-            <View style={styles.heroActions}>
-              <Pressable accessibilityRole="button" accessibilityLabel="Refresh reports" onPress={() => load(true)} style={({ pressed }) => [styles.heroIconButton, pressed && styles.pressed]}>
-                {refreshing ? <ActivityIndicator size="small" color={colors.onHeroSoft} /> : <RefreshCw size={18} color={colors.onHeroSoft} />}
-              </Pressable>
-            </View>
-          </View>
-
-          <View style={styles.heroHeading}>
-            <AppText variant="caption" weight="bold" style={styles.heroEyebrow}>ANALYTICS</AppText>
-            <AppText variant="headline" weight="extraBold" tone="inverse" numberOfLines={1}>Reports</AppText>
-            <AppText variant="bodySmall" style={styles.heroSubtitle}>
-              Overview of reports and analytics
-            </AppText>
-          </View>
-
-          <View style={styles.heroDivider} />
-
-          <View style={styles.heroTabsWrap}>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tabScroll}>
-              {TABS.map((item) => {
-                const active = tab === item.key;
-                return (
-                  <Pressable
-                    key={item.key}
-                    accessibilityRole="button"
-                    onPress={() => setTab(item.key)}
-                    style={({ pressed }) => [styles.heroTab, active && styles.heroTabActive, pressed && styles.pressed]}
-                  >
-                    <View style={[styles.tabDot, { backgroundColor: active ? item.dot : "rgba(255,255,255,0.42)" }]} />
-                    <AppText variant="caption" weight="bold" style={active ? styles.heroTabTextActive : styles.heroTabText}>
-                      {item.label}
-                    </AppText>
-                  </Pressable>
-                );
-              })}
-            </ScrollView>
-          </View>
-        </View>
-
-        <View style={styles.filterCard}>
-          <View style={styles.filterHead}>
-            <View style={styles.filterHeadLeft}>
-              <View style={styles.filterIcon}>
-                <SlidersHorizontal size={15} color={colors.primary} />
-              </View>
-              <AppText variant="caption" weight="bold" style={styles.upperMuted}>FILTERS</AppText>
-            </View>
-            {loading || refreshing ? <ActivityIndicator size="small" color={colors.primary} /> : null}
-          </View>
-
-          <View style={styles.dateGrid}>
-            <DateTile
-              label="From"
-              value={formatReadableDate(filters.from)}
-              active={datePicker?.field === "from"}
-              onPress={() => openDatePicker("from")}
-            />
-            <DateTile
-              label="To"
-              value={formatReadableDate(filters.to)}
-              active={datePicker?.field === "to"}
-              onPress={() => openDatePicker("to")}
-            />
-          </View>
-
-          <View style={styles.filterOptionsGrid}>
-            <View style={[styles.filterOptionCard, styles.filterOptionWide]}>
-              <View style={styles.filterOptionHead}>
-                <AppText variant="caption" weight="bold" style={styles.upperMuted}>QUICK RANGE</AppText>
-                <AppText variant="caption" tone="muted">Choose a shortcut</AppText>
-              </View>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipScroll}>
-                {([
-                  { key: "today" as const, label: "Today", dot: "#10b981" },
-                  { key: "7d" as const, label: "7D", dot: "#0ea5e9" },
-                { key: "30d" as const, label: "30D", dot: "#8b5cf6" },
-                { key: "6m" as const, label: "6M", dot: colors.accent.amber },
-                { key: "1y" as const, label: "1Y", dot: "#64748b" }
-                ]).map((item) => {
-                  const range = getRange(item.key);
-                  const active = filters.from === range.from && filters.to === range.to;
-                  return (
-                    <Chip
-                      key={item.key}
-                      label={item.label}
-                      dot={item.dot}
-                      active={active}
-                      variant="range"
-                      onPress={() => setFilters((current) => ({ ...current, ...range }))}
-                    />
-                  );
-                })}
-              </ScrollView>
-            </View>
-
-            <View style={[styles.filterOptionCard, styles.filterOptionWide]}>
-              <View style={styles.filterOptionHead}>
-                <AppText variant="caption" weight="bold" style={styles.upperMuted}>PROPERTY</AppText>
-                <AppText variant="caption" tone="muted" numberOfLines={1}>{selectedProperty?.title || "All properties"}</AppText>
-              </View>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.propertyChipScroll}>
-                <Chip label="All properties" active={!filters.propertyId} variant="property" icon={<Building2 size={14} color={colors.primary} />} onPress={() => setFilters((current) => ({ ...current, propertyId: null }))} />
-                {properties.map((property) => (
-                  <Chip
-                    key={property.id}
-                    label={property.title || `Property #${property.id}`}
-                    active={filters.propertyId === property.id}
-                    variant="property"
-                    onPress={() => setFilters((current) => ({ ...current, propertyId: property.id }))}
-                  />
-                ))}
-              </ScrollView>
-            </View>
-
-            <View style={[styles.filterOptionCard, styles.filterOptionWide]}>
-              <View style={styles.filterOptionHead}>
-                <AppText variant="caption" weight="bold" style={styles.upperMuted}>GROUP BY</AppText>
-                <AppText variant="caption" tone="muted">Chart detail</AppText>
-              </View>
-              <View style={styles.groupByRow}>
-                {GROUPS.map((group) => (
-                  <Chip
-                    key={group.key}
-                    label={group.label}
-                    active={filters.groupBy === group.key}
-                    variant="group"
-                    onPress={() => setFilters((current) => ({ ...current, groupBy: group.key }))}
-                  />
-                ))}
-              </View>
-            </View>
-          </View>
-        </View>
-
-        <DatePickerSheet
-          visible={Boolean(datePicker)}
-          field={datePicker?.field ?? "from"}
-          monthIso={datePicker?.month ?? filters.from}
-          valueIso={datePicker ? filters[datePicker.field] : filters.from}
-          minIso={datePicker?.field === "to" ? filters.from : undefined}
-          maxIso={datePicker?.field === "from" ? filters.to : fmtDateOnly(startOfTodayUtc())}
-          onChangeMonth={(month) => setDatePicker((current) => current ? { ...current, month } : current)}
-          onSelect={applySelectedDate}
-          onClose={() => setDatePicker(null)}
-        />
-
-        {error ? (
-          <View style={styles.errorBox}>
-            <AppText variant="bodySmall" tone="danger">{error}</AppText>
-          </View>
-        ) : null}
-
-        {loading ? (
-          <View style={styles.loadingBox}>
-            <ActivityIndicator color={colors.primary} />
-            <AppText variant="bodySmall" tone="muted">Loading owner reports</AppText>
-          </View>
-        ) : (
-          <>
-            <View style={styles.contextRow}>
-              <View style={styles.contextIcon}>
-                <CalendarDays size={16} color={colors.primary} />
-              </View>
-              <View style={styles.contextContent}>
-                <View style={styles.contextLine}>
-                  <AppText variant="caption" weight="bold" style={styles.contextLabel}>DATE RANGE</AppText>
-                  <AppText variant="bodySmall" weight="extraBold" style={styles.contextText} numberOfLines={1}>
-                    {formatReadableDate(filters.from)} - {formatReadableDate(filters.to)}
-                  </AppText>
-                </View>
-                <View style={styles.contextDivider} />
-                <View style={styles.contextLine}>
-                  <AppText variant="caption" weight="bold" style={styles.contextLabel}>PROPERTY</AppText>
-                  <View style={styles.contextPropertyValue}>
-                    <Building2 size={14} color={colors.primary} />
-                    <AppText variant="bodySmall" weight="extraBold" style={styles.contextText} numberOfLines={1}>
-                      {selectedProperty?.title || "All properties"}
-                    </AppText>
-                  </View>
-                </View>
-              </View>
-            </View>
-
-            <View style={styles.statGrid}>
-              <View style={styles.statRow}>
-                <StatCard label="Gross Revenue" value={compactTzs(gross)} icon={<Coins size={18} color={colors.accent.green} />} iconBg={colors.accent.greenSoft} caption="Customer-paid total" />
-                <StatCard label="Net Revenue" value={compactTzs(net)} icon={<TrendingUp size={18} color={colors.primary} />} iconBg={colors.brand[50]} caption="Owner payout view" />
-              </View>
-              <View style={styles.statRow}>
-                <StatCard label="Bookings" value={bookingsCount} icon={<BarChart3 size={18} color={colors.accent.blue} />} iconBg={colors.accent.blueSoft} caption={`${nights} nights`} />
-                <StatCard label="ADR" value={compactTzs(adr)} icon={<BedDouble size={18} color={colors.accent.amberDark} />} iconBg={colors.accent.amberSoft} caption={`${Math.round(occupancyAverage)}% occupancy est.`} />
-              </View>
-            </View>
-
-            {tab === "overview" ? (
-              <OverviewPanel
-                gross={revenueValues}
-                net={netValues}
-                status={data.overview?.status ?? []}
-                properties={data.overview?.topProperties ?? []}
-              />
-            ) : null}
-            {tab === "revenue" ? <RevenuePanel data={data.revenue} /> : null}
-            {tab === "bookings" ? <BookingsPanel data={data.bookings} bookingValues={bookingValues} /> : null}
-            {tab === "stays" ? <StaysPanel data={data.stays} onPrint={printReport} /> : null}
-            {tab === "occupancy" ? <OccupancyPanel data={data.occupancy} values={occupancyValues} /> : null}
-            {tab === "customers" ? <CustomersPanel data={data.customers} /> : null}
-          </>
-        )}
-      </ScrollView>
-    </View>
-  );
+export function OwnerReportsScreen({onBack}:Props){
+  const {token}=useAuth();
+  const [tab,setTab]=useState<OwnerReportTab>("overview");
+  const [filters,setFilters]=useState<OwnerReportFilters>(createInitialFilters);
+  const [draft,setDraft]=useState<OwnerReportFilters>(createInitialFilters);
+  const [filtersOpen,setFiltersOpen]=useState(false);
+  const [propertyQuery,setPropertyQuery]=useState("");
+  const [properties,setProperties]=useState<OwnerReportProperty[]>([]);
+  const [propertyError,setPropertyError]=useState("");
+  const [propertyLoading,setPropertyLoading]=useState(false);
+  const [data,setData]=useState<OwnerReportData>(EMPTY_REPORT_DATA);
+  const [loading,setLoading]=useState(true);
+  const [refreshing,setRefreshing]=useState(false);
+  const [exporting,setExporting]=useState(false);
+  const [exportNotice,setExportNotice]=useState("");
+  const exportBusy=useRef(false);
+  const [printing,setPrinting]=useState(false);
+  const [error,setError]=useState<string|null>(null);
+  const [exportError,setExportError]=useState("");
+  const [updatedAt,setUpdatedAt]=useState<Date|null>(null);
+  const [datePicker,setDatePicker]=useState<{field:DateFieldKey;month:string}|null>(null);
+  const cache=useRef<{key:string;data:OwnerReportData}>({key:"",data:EMPTY_REPORT_DATA});
+  const requestId=useRef(0);
+  const propertyId=useRef(0);
+  const printBusy=useRef(false);
+  const key=reportCacheKey(token,filters);
+  const loadProperties=useCallback(async()=>{const request=++propertyId.current;setPropertyLoading(true);setPropertyError("");try{const rows=await fetchOwnerReportProperties({token});if(request===propertyId.current)setProperties(rows);}catch(e){if(request===propertyId.current)setPropertyError(e instanceof Error?e.message:"Properties are unavailable.");}finally{if(request===propertyId.current)setPropertyLoading(false);}},[token]);
+  useEffect(()=>{setProperties([]);void loadProperties();return()=>{++propertyId.current;};},[loadProperties]);
+  const load=useCallback(async(silent=false)=>{
+    const request=++requestId.current;
+    if(cache.current.key!==key){cache.current={key,data:{...EMPTY_REPORT_DATA}};setData({...EMPTY_REPORT_DATA});setUpdatedAt(null);}
+    setError(null);setExportError("");setExportNotice("");
+    if(!silent&&cache.current.data[tab]){setData({...cache.current.data});setLoading(false);setRefreshing(false);return;}
+    silent?setRefreshing(true):setLoading(true);
+    try{const report=await readReportTab(token,tab,filters);if(request!==requestId.current)return;cache.current.data={...cache.current.data,[tab]:report};setData({...cache.current.data});setUpdatedAt(new Date());}
+    catch(e){if(request===requestId.current)setError(e instanceof Error?e.message:"This report could not be loaded.");}
+    finally{if(request===requestId.current){setLoading(false);setRefreshing(false);}}
+  },[key,tab,token,filters]);
+  useEffect(()=>{void load();return()=>{++requestId.current;};},[load]);
+  const exportReport=async()=>{if(exportBusy.current||loading||refreshing||!data[tab]||cache.current.key!==key)return;exportBusy.current=true;setExporting(true);setExportError("");setExportNotice("");try{const saved=await saveReportCsv(`nolsaf-${tab}-${filters.from}-to-${filters.to}.csv`,reportCsv(tab,data,filters));if(saved)setExportNotice("Report CSV saved or shared.");}catch(e){setExportError(e instanceof Error?e.message:"Could not export the report.");}finally{exportBusy.current=false;setExporting(false);}};
+  const printReport=async()=>{if(printBusy.current)return;printBusy.current=true;setPrinting(true);setExportError("");try{const handoff=await fetchOwnerReportPrintToken({token});if(!handoff.token)throw new Error("The report link was not issued.");await Linking.openURL(buildOwnerReportsPrintUrl(filters,handoff.token));}catch(e){setExportError(e instanceof Error?e.message:"Could not open the print report.");}finally{printBusy.current=false;setPrinting(false);}};
+  const selectedProperty=properties.find(property=>property.id===filters.propertyId);
+  const openFilters=()=>{setDraft({...filters});setPropertyQuery("");setFiltersOpen(true);};
+  const openDatePicker=(field:DateFieldKey)=>{setDatePicker({field,month:fmtDateOnly(monthStartUtc(parseIsoDateOnly(draft[field])))});};
+  const kpis=data.overview?.kpis;
+  const revenueSeries=data.overview?.series||[];
+  const current=data[tab];
+  return <View style={styles.root}>
+    <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={rp.content}>
+      <View style={rp.navigation}>{onBack?<Pressable accessibilityRole="button" accessibilityLabel="Back to owner home" onPress={onBack} style={rp.iconButton}><ArrowLeft size={21} color={colors.ink}/></Pressable>:null}<View style={rp.flex}><AppText variant="caption" tone="primary" style={rp.eyebrow}>BUSINESS INSIGHTS</AppText><AppText variant="title" weight="bold" style={rp.title}>Reports</AppText></View><Pressable accessibilityRole="button" accessibilityLabel="Export current report CSV" disabled={loading||refreshing||exporting||!!error||!data[tab]||cache.current.key!==key} onPress={()=>void exportReport()} style={rp.iconButton}>{exporting?<ActivityIndicator size="small" color={colors.primary}/>:<Download size={19} color={colors.primary}/>}</Pressable><Pressable accessibilityRole="button" accessibilityLabel="Refresh current report" disabled={loading||refreshing} onPress={()=>void load(true)} style={rp.iconButton}>{refreshing?<ActivityIndicator size="small" color={colors.primary}/>:<RefreshCw size={19} color={colors.primary}/>}</Pressable></View>
+      <Pressable accessibilityRole="button" accessibilityLabel="Change report filters" onPress={openFilters} style={rp.context}><View style={rp.flex}><AppText variant="caption" style={rp.contextLabel}>{selectedProperty?.title||(filters.propertyId?`Property #${filters.propertyId}`:"All properties")}</AppText><AppText variant="body" weight="bold" tone="inverse">{formatReadableDate(filters.from)} → {formatReadableDate(filters.to)}</AppText><AppText variant="caption" style={rp.contextLabel}>{GROUPS.find(group=>group.key===filters.groupBy)?.label} grouping · Tanzania time</AppText></View><View style={rp.filterIcon}><SlidersHorizontal size={20} color={colors.onHeroSoft}/></View></Pressable>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={rp.tabs}>{TABS.map(item=><Pressable key={item.key} accessibilityRole="button" accessibilityLabel={`${item.label} report`} accessibilityState={{selected:tab===item.key}} onPress={()=>setTab(item.key)} style={[rp.tab,tab===item.key&&rp.tabActive]}><AppText variant="bodySmall" weight={tab===item.key?"bold":"medium"} tone={tab===item.key?"primary":"muted"}>{item.label}</AppText></Pressable>)}</ScrollView>
+      {loading?<View style={rp.loading}><ActivityIndicator color={colors.primary}/><AppText variant="bodySmall" tone="muted">Preparing {TABS.find(item=>item.key===tab)?.label.toLowerCase()} report…</AppText></View>:error?<StateView title="This report is unavailable" message={error} actionLabel="Try again" onAction={()=>void load(true)}/>:current?<>
+        {tab==="overview"?<>
+          <View style={rp.summaryHeading}><AppText variant="body" weight="bold">Performance at a glance</AppText><AppText variant="caption" tone="muted">Selected period</AppText></View>
+          <View style={rp.kpis}><Metric label="Gross revenue" value={kpis?.gross==null?"—":compactTzs(kpis.gross)} detail="Customer-paid total"/><Metric label="Owner net" value={kpis?.net==null?"—":compactTzs(kpis.net)} detail="Owner payout"/><Metric label="Bookings" value={kpis?.bookings==null?"—":String(kpis.bookings)} detail={kpis?.nights==null?"Nights not recorded":`${kpis.nights} booked nights`}/><Metric label="Average daily rate" value={kpis?.adr==null?"—":compactTzs(kpis.adr)} detail="Reported ADR"/></View>
+          <OverviewPanel gross={revenueSeries.map(point=>numberValue(point.gross))} net={revenueSeries.map(point=>numberValue(point.net))} status={data.overview?.status||[]} properties={data.overview?.topProperties||[]}/>
+        </>:null}
+        {tab==="revenue"?<RevenuePanel key={key} data={data.revenue}/>:null}
+        {tab==="bookings"?<BookingsPanel key={key} data={data.bookings} bookingValues={(data.bookings?.series||[]).map(point=>numberValue(point.count))}/>:null}
+        {tab==="stays"?<StaysPanel key={key} data={data.stays} onPrint={printReport}/>:null}
+        {tab==="occupancy"?<OccupancyPanel data={data.occupancy} values={(data.occupancy?.heat||[]).map(point=>numberValue(point.occupancy))}/>:null}
+        {tab==="customers"?<CustomersPanel key={key} data={data.customers}/>:null}
+        {updatedAt?<AppText variant="caption" tone="muted" style={rp.refreshed}>Refreshed {updatedAt.toLocaleTimeString("en-GB",{timeZone:"Africa/Dar_es_Salaam",hour:"2-digit",minute:"2-digit"})} EAT</AppText>:null}
+      </>:null}
+      {printing?<View style={rp.printStatus}><ActivityIndicator size="small" color={colors.primary}/><AppText variant="caption" tone="muted">Preparing secure print view…</AppText></View>:null}
+      {exportNotice?<AppText variant="caption" tone="primary" accessibilityLiveRegion="polite">{exportNotice}</AppText>:null}
+      {exportError?<AppText variant="bodySmall" tone="danger" accessibilityRole="alert">{exportError}</AppText>:null}
+    </ScrollView>
+    <Modal visible={filtersOpen} transparent animationType="slide" onRequestClose={()=>setFiltersOpen(false)}><View style={rp.overlay}><Pressable style={rp.backdrop} onPress={()=>setFiltersOpen(false)}/><View style={rp.filterSheet}><View style={rp.filterHeader}><View style={rp.flex}><AppText variant="titleSm" weight="bold">Report filters</AppText><AppText variant="caption" tone="muted">Applies to all report sections</AppText></View><Pressable accessibilityRole="button" accessibilityLabel="Close report filters" onPress={()=>setFiltersOpen(false)} style={rp.iconButton}><X size={20} color={colors.ink}/></Pressable></View>
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={rp.filterContent}>
+        <AppText variant="bodySmall" weight="bold">Date range</AppText><View style={rp.dateRow}><DateTile label="From" value={formatReadableDate(draft.from)} onPress={()=>openDatePicker("from")}/><DateTile label="To" value={formatReadableDate(draft.to)} onPress={()=>openDatePicker("to")}/></View>
+        <View style={rp.choices}>{([{key:"today",label:"Today"},{key:"7d",label:"7 days"},{key:"30d",label:"30 days"},{key:"6m",label:"6 months"},{key:"1y",label:"1 year"}] as const).map(item=>{const range=getRange(item.key),active=draft.from===range.from&&draft.to===range.to;return <Pressable key={item.key} accessibilityRole="button" accessibilityState={{selected:active}} onPress={()=>setDraft(current=>({...current,...range}))} style={[rp.choice,active&&rp.choiceActive]}><AppText variant="caption" tone={active?"primary":"muted"}>{item.label}</AppText></Pressable>;})}</View>
+        <AppText variant="bodySmall" weight="bold">Chart grouping</AppText><View style={rp.choices}>{GROUPS.map(group=><Pressable key={group.key} accessibilityRole="button" accessibilityLabel={`Group report by ${group.label.toLowerCase()}`} accessibilityState={{selected:draft.groupBy===group.key}} onPress={()=>setDraft(current=>({...current,groupBy:group.key}))} style={[rp.choice,draft.groupBy===group.key&&rp.choiceActive]}><AppText variant="caption" tone={draft.groupBy===group.key?"primary":"muted"}>{group.label}</AppText></Pressable>)}</View>
+        <AppText variant="bodySmall" weight="bold">Property</AppText><TextInput accessibilityLabel="Search report properties" value={propertyQuery} onChangeText={setPropertyQuery} placeholder="Search properties" placeholderTextColor={colors.softText} style={rp.propertySearch}/>
+        <Pressable accessibilityRole="button" accessibilityState={{selected:!draft.propertyId}} onPress={()=>setDraft(current=>({...current,propertyId:null}))} style={rp.propertyRow}><AppText variant="bodySmall" weight="semiBold">All properties</AppText>{!draft.propertyId?<Check size={17} color={colors.primary}/>:null}</Pressable>
+        {propertyLoading?<ActivityIndicator color={colors.primary}/>:propertyError?<View><AppText variant="caption" tone="danger">{propertyError}</AppText><AppButton title="Reload properties" variant="ghost" onPress={()=>void loadProperties()}/></View>:properties.filter(property=>`${property.title||""} ${property.id}`.toLowerCase().includes(propertyQuery.toLowerCase().trim())).map(property=><Pressable key={property.id} accessibilityRole="button" accessibilityState={{selected:draft.propertyId===property.id}} onPress={()=>setDraft(current=>({...current,propertyId:property.id}))} style={rp.propertyRow}><AppText variant="bodySmall" style={rp.flex}>{property.title||`Property #${property.id}`}</AppText>{draft.propertyId===property.id?<Check size={17} color={colors.primary}/>:null}</Pressable>)}
+      </ScrollView><View style={rp.filterFooter}><AppButton title="Reset" variant="secondary" onPress={()=>setDraft(createInitialFilters())} style={{flex:1,borderRadius:6}}/><AppButton title="Apply filters" onPress={()=>{setFilters(normalizeManualRange({...draft},"to"));setFiltersOpen(false);}} style={{flex:2,borderRadius:6}}/></View>
+    </View></View></Modal>
+    <DatePickerSheet visible={!!datePicker} field={datePicker?.field||"from"} monthIso={datePicker?.month||draft.from} valueIso={datePicker?draft[datePicker.field]:draft.from} minIso={datePicker?.field==="to"?draft.from:undefined} maxIso={fmtDateOnly(startOfTodayUtc())} onChangeMonth={month=>setDatePicker(current=>current?{...current,month}:current)} onSelect={(field,iso)=>{setDraft(current=>normalizeManualRange({...current,[field]:iso},field));setDatePicker(null);}} onClose={()=>setDatePicker(null)}/>
+  </View>;
 }
+function Metric({label,value,detail}:{label:string;value:string;detail:string}){return <View style={rp.metric}><AppText variant="caption" tone="muted">{label}</AppText><AppText variant="titleSm" weight="bold" tone="primary" style={rp.metricValue}>{value}</AppText><AppText variant="caption" tone="muted" style={{fontSize:10}}>{detail}</AppText></View>;}
 
 function OverviewPanel({
   gross,
@@ -421,8 +194,10 @@ function OverviewPanel({
   return (
     <View style={styles.panelStack}>
       <MiniTrendChart
-        title="Revenue & Net Trend"
+        title="Gross & owner net"
+        message={!gross.some(value=>value!==0)&&!net.some(value=>value!==0)?"No revenue recorded for this period.":undefined}
         meta="Gross vs net"
+        height={110}
         series={[
           { values: gross, color: colors.chart.total },
           { values: net, color: colors.chart.active, dashed: true }
@@ -473,7 +248,9 @@ function RevenuePanel({ data }: { data: OwnerReportData["revenue"] }) {
   return (
     <View style={styles.panelStack}>
       <MiniTrendChart
-        title="Revenue Breakdown"
+        title="Revenue breakdown"
+        footer={reportChartPeriod(data?.series?.map(point=>point.key)||[])}
+        message={!series.some(point=>point.gross||point.net||point.commission)?"No revenue recorded for this period.":undefined}
         meta="Gross, net and commission"
         series={[
           { values: series.map((point) => point.gross), color: colors.chart.total },
@@ -521,7 +298,7 @@ function RevenuePanel({ data }: { data: OwnerReportData["revenue"] }) {
                 key={String(invoice.id)}
                 label={String(invoice.invoiceNumber || `Invoice #${invoice.id}`)}
                 value={formatTzsFull(invoice.net)}
-                meta={`${invoice.property || "Property"} - ${friendlyStatus(invoice.status)}`}
+                meta={`${invoice.property || "Property"} · ${friendlyStatus(invoice.status)}\n${invoice.issuedAt ? formatShortDate(invoice.issuedAt) : "Issue date not recorded"}${invoice.receiptNumber ? ` · Receipt ${invoice.receiptNumber}` : ""}`}
               />
             ))}
             <PaginationFooter
@@ -557,14 +334,16 @@ function BookingsPanel({ data, bookingValues }: { data: OwnerReportData["booking
   return (
     <View style={styles.panelStack}>
       <MiniTrendChart
-        title="Booking Volume"
+        title="Booking volume"
+        footer={reportChartPeriod(data?.series?.map(point=>point.key)||[])}
+        message={!bookingValues.some(value=>value>0)?"No bookings recorded for this period.":undefined}
         meta={`${table.length} bookings`}
         series={[{ values: bookingValues, color: colors.chart.active }]}
         legend={[{ label: "Bookings", color: colors.chart.active }]}
       />
       <View style={styles.statRow}>
-        <StatCard label="Bookings" value={table.length} icon={<BarChart3 size={18} color={colors.accent.blue} />} iconBg={colors.accent.blueSoft} caption="NoLSAF stays" />
-        <StatCard label="Owner Value" value={compactTzs(totalOwner)} icon={<Coins size={18} color={colors.accent.green} />} iconBg={colors.accent.greenSoft} caption="Accommodation payout" />
+        <StatCard compact label="Bookings" value={table.length} icon={<BarChart3 size={18} color={colors.accent.blue} />} iconBg={colors.accent.blueSoft} caption="NoLSAF stays" />
+        <StatCard compact label="Owner Value" value={compactTzs(totalOwner)} icon={<Coins size={18} color={colors.accent.green} />} iconBg={colors.accent.greenSoft} caption="Accommodation payout" />
       </View>
       <SectionCard title="Booking Detail" subtitle="Recent stays in the selected range">
         {table.length === 0 ? (
@@ -576,7 +355,7 @@ function BookingsPanel({ data, bookingValues }: { data: OwnerReportData["booking
                 key={String(booking.id)}
                 label={String(booking.property || "Property")}
                 value={formatTzsFull(booking.ownerBaseAmount)}
-                meta={`${formatShortDate(booking.checkIn)} - ${formatShortDate(booking.checkOut)} - ${friendlyStatus(booking.status)}`}
+                meta={`${booking.guestName || "Guest not recorded"}${booking.bookingReference ? ` · ${booking.bookingReference}` : ""}\n${formatShortDate(booking.checkIn)} → ${formatShortDate(booking.checkOut)} · ${friendlyStatus(booking.status)}`}
               />
             ))}
             <PaginationFooter
@@ -607,7 +386,7 @@ function StaysPanel({ data, onPrint }: { data: OwnerReportData["stays"]; onPrint
           </View>
           <View style={styles.staysPrintText}>
             <AppText variant="bodySmall" weight="bold">Official stays report</AppText>
-            <AppText variant="caption" tone="muted" numberOfLines={2}>Print a certified stays report with verification details.</AppText>
+            <AppText variant="caption" tone="muted" numberOfLines={2}>Open the web print view with verification details.</AppText>
           </View>
         </View>
         <Pressable accessibilityRole="button" accessibilityLabel="Print stays report" onPress={onPrint} style={({ pressed }) => [styles.staysPrintButton, pressed && styles.pressed]}>
@@ -616,16 +395,18 @@ function StaysPanel({ data, onPrint }: { data: OwnerReportData["stays"]; onPrint
         </Pressable>
       </View>
       <View style={styles.statRow}>
-        <StatCard label="NoLSAF Bookings" value={numberValue(stats.nolsafBookings)} icon={<BedDouble size={18} color={colors.primary} />} iconBg={colors.brand[50]} caption={`${numberValue(stats.nightsBooked)} booked nights`} />
-        <StatCard label="External Holds" value={numberValue(stats.externalReservations)} icon={<CalendarDays size={18} color={colors.accent.amberDark} />} iconBg={colors.accent.amberSoft} caption={`${numberValue(stats.nightsBlocked)} blocked nights`} />
+        <StatCard compact label="NoLSAF Bookings" value={numberValue(stats.nolsafBookings)} icon={<BedDouble size={18} color={colors.primary} />} iconBg={colors.brand[50]} caption={`${numberValue(stats.nightsBooked)} booked nights`} />
+        <StatCard compact label="External Holds" value={numberValue(stats.externalReservations)} icon={<CalendarDays size={18} color={colors.accent.amberDark} />} iconBg={colors.accent.amberSoft} caption={`${numberValue(stats.nightsBlocked)} blocked nights`} />
       </View>
       <View style={styles.statRow}>
-        <StatCard label="Group Stays" value={numberValue(stats.groupStaysReceived)} icon={<Users size={18} color={colors.accent.blue} />} iconBg={colors.accent.blueSoft} caption={`${numberValue(stats.groupStayNights)} group nights`} />
-        <StatCard label="Auction Claims" value={numberValue(stats.auctionClaimsSubmitted)} icon={<BarChart3 size={18} color={colors.accent.green} />} iconBg={colors.accent.greenSoft} caption={`${numberValue(stats.auctionClaimsAccepted)} accepted`} />
+        <StatCard compact label="Group Stays" value={numberValue(stats.groupStaysReceived)} icon={<Users size={18} color={colors.accent.blue} />} iconBg={colors.accent.blueSoft} caption={`${numberValue(stats.groupStayNights)} group nights`} />
+        <StatCard compact label="Auction Claims" value={numberValue(stats.auctionClaimsSubmitted)} icon={<BarChart3 size={18} color={colors.accent.green} />} iconBg={colors.accent.greenSoft} caption={`${numberValue(stats.auctionClaimsAccepted)} accepted`} />
       </View>
       <MiniTrendChart
         title="Stay Activity"
-        meta={formatTzsFull(stats.revenueTzs)}
+        meta="NoLSAF, external and group activity"
+        footer={reportChartPeriod(series.map(point=>point.key))}
+        message={!series.some(point=>point.nolsaf||point.external||point.groupStays)?"No stay activity recorded for this period.":undefined}
         series={[
           { values: series.map((point) => numberValue(point.nolsaf)), color: colors.chart.active },
           { values: series.map((point) => numberValue(point.external)), color: colors.accent.amber, dashed: true },
@@ -637,6 +418,7 @@ function StaysPanel({ data, onPrint }: { data: OwnerReportData["stays"]; onPrint
           { label: "Groups", color: colors.chart.done }
         ]}
       />
+      {data ? <StaysRecords data={data}/> : null}
       <SectionCard title="Operational Detail" subtitle="Bookings, holds, group stays and claims">
         <ValueRow label="NoLSAF bookings" value={String((data?.bookings ?? []).length)} meta="Direct property bookings" />
         <ValueRow label="External reservations" value={String((data?.external ?? []).length)} meta="Owner calendar blocks" />
@@ -647,17 +429,48 @@ function StaysPanel({ data, onPrint }: { data: OwnerReportData["stays"]; onPrint
   );
 }
 
+function StaysRecords({data}:{data:NonNullable<OwnerReportData["stays"]>}){
+  const [kind,setKind]=useState<"bookings"|"external"|"groupStays"|"auctionClaims">("bookings");
+  const [page,setPage]=useState(0);
+  const list=data[kind]||[];
+  const size=8,pageCount=Math.max(1,Math.ceil(list.length/size)),current=Math.min(page,pageCount-1),start=current*size;
+  const tabs=[{key:"bookings",label:"NoLSAF"},{key:"external",label:"External"},{key:"groupStays",label:"Groups"},{key:"auctionClaims",label:"Claims"}] as const;
+  const titleFor=(row:Record<string,any>)=>kind==="auctionClaims"?row.groupBooking?.groupType||"Group claim":kind==="groupStays"?row.groupType||"Group stay":row.guestName||row.user?.name||"Guest not recorded";
+  return <SectionCard title="Stay records" subtitle="Inspect the records behind these totals">
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={rp.recordTabs}>{tabs.map(item=><Pressable key={item.key} accessibilityRole="button" accessibilityState={{selected:kind===item.key}} onPress={()=>{setKind(item.key);setPage(0);}} style={[rp.recordTab,kind===item.key&&rp.recordTabActive]}><AppText variant="caption" weight="semiBold" tone={kind===item.key?"primary":"muted"}>{item.label} · {(data[item.key]||[]).length}</AppText></Pressable>)}</ScrollView>
+    {!list.length?<EmptyInline/>:list.slice(start,start+size).map((row,index)=>{
+      const property=typeof row.property==="string"?row.property:row.property?.title;
+      const from=row.checkIn||row.startDate||row.groupBooking?.checkIn,to=row.checkOut||row.endDate||row.groupBooking?.checkOut;
+      const amount=kind==="bookings"?row.ownerBaseAmount:kind==="external"?row.amountPaid:undefined;
+      const amountLabel=kind==="bookings"?"Owner amount":"Recorded payment";
+      const money=amount==null?null:kind==="bookings"?formatTzsFull(amount):row.currency?`${row.currency} ${Number(amount).toLocaleString("en-US")}`:"Currency not recorded";
+      return <View key={`${row.id||index}-${start}`} style={rp.record}><View style={rp.recordTop}><AppText variant="bodySmall" weight="bold" style={rp.flex}>{titleFor(row)}</AppText>{row.status?<AppText variant="caption" style={rp.recordStatus}>{friendlyStatus(row.status)}</AppText>:null}</View>
+        {property?<AppText variant="caption" tone="muted">{property}</AppText>:null}
+        {row.bookingReference||row.reference?<AppText variant="caption" tone="muted">{row.bookingReference||row.reference}</AppText>:null}
+        {from||to?<AppText variant="caption" tone="muted">{from?formatShortDate(from):"Date not recorded"} → {to?formatShortDate(to):"Date not recorded"}</AppText>:null}
+        {kind==="external"?<AppText variant="caption" tone="muted">{row.roomCode||"Room not assigned"}{row.bedsBlocked!=null?` · ${row.bedsBlocked} ${Number(row.bedsBlocked)===1?"room":"rooms"}`:""}{row.source?` · ${externalSourceLabel(row.source)}`:""}</AppText>:null}
+        {row.guestPhone||row.nationality?<AppText variant="caption" tone="muted">{[row.guestPhone,row.nationality].filter(Boolean).join(" · ")}</AppText>:null}
+        {money?<AppText variant="bodySmall" weight="semiBold" style={rp.recordAmount}>{amountLabel} · {money}</AppText>:null}
+        {row.notes?<AppText variant="caption" tone="muted">{row.notes}</AppText>:null}
+      </View>;
+    })}
+    {list.length>size?<PaginationFooter page={current} pageCount={pageCount} total={list.length} from={start+1} to={Math.min(start+size,list.length)} onPrevious={()=>setPage(value=>Math.max(0,value-1))} onNext={()=>setPage(value=>Math.min(pageCount-1,value+1))}/>:null}
+  </SectionCard>;
+}
+
 function OccupancyPanel({ data, values }: { data: OwnerReportData["occupancy"]; values: number[] }) {
   const averageOccupancy = Math.round(average(values));
   return (
     <View style={styles.panelStack}>
       <View style={styles.statRow}>
-        <StatCard label="Avg Occupancy" value={`${averageOccupancy}%`} icon={<BedDouble size={18} color={colors.danger} />} iconBg="#fee2e2" caption="Estimated from room capacity" />
-        <StatCard label="Tracked Days" value={values.length} icon={<CalendarDays size={18} color={colors.primary} />} iconBg={colors.brand[50]} caption="Selected range" />
+        <StatCard compact label="Avg Occupancy" value={values.length?`${averageOccupancy}%`:"—"} icon={<BedDouble size={18} color={colors.danger} />} iconBg="#fee2e2" caption="Estimated from room capacity" />
+        <StatCard compact label="Tracked Days" value={values.length} icon={<CalendarDays size={18} color={colors.primary} />} iconBg={colors.brand[50]} caption="Selected range" />
       </View>
       <MiniTrendChart
-        title="Occupancy Estimate"
-        meta={`${averageOccupancy}% avg`}
+        title="Occupancy estimate"
+        message={!values.length?"No occupancy observations in this period.":undefined}
+        footer={reportChartPeriod(data?.heat?.map(point=>point.date)||[])}
+        meta={values.length?`${averageOccupancy}% average`:undefined}
         series={[{ values, color: "#fb7185" }]}
         legend={[{ label: "Occupancy", color: "#fb7185" }]}
       />
@@ -852,11 +665,11 @@ function BarRow({
   color: string;
   max: number;
 }) {
-  const pct = Math.max(3, Math.min(100, (value / Math.max(1, max)) * 100));
+  const pct = Math.max(0, Math.min(100, (value / Math.max(1, max)) * 100));
   return (
     <View style={styles.barRow}>
       <View style={styles.barTop}>
-        <AppText variant="bodySmall" weight="semiBold" numberOfLines={1}>{label}</AppText>
+        <AppText variant="bodySmall" weight="semiBold" numberOfLines={2} style={{flex:1}}>{label}</AppText>
         <AppText variant="caption" weight="bold" tone="primary">{formattedValue ?? String(value)}</AppText>
       </View>
       <View style={styles.barTrack}>
@@ -870,10 +683,10 @@ function ValueRow({ label, value, meta }: { label: string; value: string; meta?:
   return (
     <View style={styles.valueRow}>
       <View style={styles.valueRowText}>
-        <AppText variant="bodySmall" weight="semiBold" numberOfLines={1}>{label}</AppText>
-        {meta ? <AppText variant="caption" tone="muted" numberOfLines={1}>{meta}</AppText> : null}
+        <AppText variant="bodySmall" weight="semiBold" numberOfLines={2} style={{flex:1}}>{label}</AppText>
+        {meta ? <AppText variant="caption" tone="muted" style={{lineHeight:19}}>{meta}</AppText> : null}
       </View>
-      <StatusBadge status="approved" label={value} />
+      <AppText variant="bodySmall" weight="semiBold" tone="primary" style={{flexShrink:1,textAlign:"right"}}>{value}</AppText>
     </View>
   );
 }
@@ -905,7 +718,7 @@ function PaginationFooter({
       <View style={styles.paginationActions}>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="Previous customers page"
+          accessibilityLabel="Previous report page"
           disabled={atStart}
           onPress={onPrevious}
           style={({ pressed }) => [styles.pageButton, atStart && styles.pageButtonDisabled, pressed && !atStart && styles.pressed]}
@@ -919,7 +732,7 @@ function PaginationFooter({
         </View>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="Next customers page"
+          accessibilityLabel="Next report page"
           disabled={atEnd}
           onPress={onNext}
           style={({ pressed }) => [styles.pageButton, atEnd && styles.pageButtonDisabled, pressed && !atEnd && styles.pressed]}
@@ -932,7 +745,7 @@ function PaginationFooter({
 }
 
 function EmptyInline() {
-  return <StateView title="No report data" message="Try a wider range or another property." />;
+  return <View style={rp.emptyInline}><AppText variant="bodySmall" weight="semiBold" style={rp.inlineHeading}>No records in this period</AppText><AppText variant="caption" style={rp.inlineEmpty}>Change the date range or property to explore more.</AppText></View>;
 }
 
 function DatePickerSheet({
@@ -1059,7 +872,7 @@ function getRange(key: RangeKey) {
   if (key === "7d") return { from: fmtDateOnly(addDaysUtc(end, -6)), to: fmtDateOnly(end) };
   if (key === "30d") return { from: fmtDateOnly(addDaysUtc(end, -29)), to: fmtDateOnly(end) };
   if (key === "6m") return { from: fmtDateOnly(addMonthsUtc(end, -6)), to: fmtDateOnly(end) };
-  return { from: fmtDateOnly(addMonthsUtc(end, -12)), to: fmtDateOnly(end) };
+  return { from: fmtDateOnly(addDaysUtc(end, -365)), to: fmtDateOnly(end) };
 }
 
 function buildOwnerReportsPrintUrl(filters: OwnerReportFilters, handoffToken: string) {
@@ -1080,11 +893,7 @@ function buildOwnerReportsPrintUrl(filters: OwnerReportFilters, handoffToken: st
 }
 
 function getOwnerWebBaseUrl() {
-  if (env.webUrl) return env.webUrl.replace(/\/+$/, "");
-  const apiUrl = env.apiUrl.replace(/\/+$/, "");
-  if (/^https:\/\/api\.nolsaf\.com$/i.test(apiUrl)) return "https://www.nolsaf.com";
-  if (/^https?:\/\/(localhost|127\.0\.0\.1):4000$/i.test(apiUrl)) return apiUrl.replace(":4000", ":3000");
-  return "https://www.nolsaf.com";
+  return new URL(propertyListingWebUrl({...env,platform:Platform.OS})).origin;
 }
 
 function normalizeManualRange(next: OwnerReportFilters, changed: DateFieldKey): OwnerReportFilters {
@@ -1158,7 +967,7 @@ function formatShortDate(value: unknown) {
   if (!value) return "-";
   const date = new Date(String(value));
   if (Number.isNaN(date.getTime())) return "-";
-  return date.toLocaleDateString(undefined, { day: "2-digit", month: "short" });
+  return date.toLocaleDateString("en-GB", { timeZone:"Africa/Dar_es_Salaam", day: "2-digit", month: "short", year:"2-digit" });
 }
 
 function friendlyStatus(status: unknown) {
@@ -1191,11 +1000,13 @@ function maxCount(values: number[]) {
   return Math.max(1, ...values.map((value) => numberValue(value)));
 }
 
+const rp=StyleSheet.create({content:{padding:16,paddingBottom:32,gap:18},flex:{flex:1,minWidth:0},navigation:{flexDirection:"row",alignItems:"center",gap:10},iconButton:{width:44,height:44,alignItems:"center",justifyContent:"center"},eyebrow:{fontSize:9,letterSpacing:1.6},title:{fontSize:29,lineHeight:36,letterSpacing:-0.7},context:{flexDirection:"row",alignItems:"center",gap:12,backgroundColor:"#031f1b",borderRadius:8,padding:16},contextLabel:{fontSize:11,color:colors.onHeroSoft,lineHeight:19},filterIcon:{width:38,height:38,borderRadius:6,backgroundColor:"rgba(255,255,255,0.09)",alignItems:"center",justifyContent:"center"},tabs:{gap:22,paddingRight:12,borderBottomWidth:StyleSheet.hairlineWidth,borderBottomColor:colors.border},tab:{minHeight:44,justifyContent:"center",borderBottomWidth:2,borderBottomColor:"transparent"},tabActive:{borderBottomColor:colors.primary},loading:{minHeight:220,alignItems:"center",justifyContent:"center",gap:14},summaryHeading:{flexDirection:"row",justifyContent:"space-between",alignItems:"center",flexWrap:"wrap",gap:8},kpis:{flexDirection:"row",flexWrap:"wrap",columnGap:"4%",rowGap:12},metric:{width:"48%",padding:14,backgroundColor:colors.white,borderRadius:7,gap:7},metricValue:{fontSize:22,lineHeight:29,letterSpacing:-0.5},refreshed:{fontSize:10,textAlign:"center"},printStatus:{flexDirection:"row",alignItems:"center",gap:9},overlay:{flex:1,justifyContent:"flex-end"},backdrop:{position:"absolute",top:0,left:0,right:0,bottom:0,backgroundColor:"rgba(2,20,17,0.5)"},filterSheet:{maxHeight:"92%",backgroundColor:colors.white,borderTopLeftRadius:12,borderTopRightRadius:12},filterHeader:{padding:18,flexDirection:"row",gap:10,alignItems:"center",borderBottomWidth:StyleSheet.hairlineWidth,borderBottomColor:colors.border},filterContent:{padding:18,gap:16},dateRow:{flexDirection:"row",gap:10},choices:{flexDirection:"row",flexWrap:"wrap",gap:8},choice:{minHeight:42,paddingHorizontal:13,borderRadius:5,borderWidth:1,borderColor:colors.border,justifyContent:"center"},choiceActive:{borderColor:colors.primary,backgroundColor:colors.brand[50]},propertySearch:{minHeight:46,borderWidth:1,borderColor:colors.inputBorder,borderRadius:6,paddingHorizontal:12,color:colors.ink,fontSize:14},propertyRow:{minHeight:48,flexDirection:"row",alignItems:"center",justifyContent:"space-between",gap:10,borderBottomWidth:StyleSheet.hairlineWidth,borderBottomColor:colors.border},filterFooter:{flexDirection:"row",gap:10,padding:18,paddingBottom:26,borderTopWidth:StyleSheet.hairlineWidth,borderTopColor:colors.border},recordTabs:{gap:14,paddingBottom:6},recordTab:{minHeight:42,justifyContent:"center",paddingHorizontal:4,borderBottomWidth:2,borderBottomColor:"transparent"},recordTabActive:{borderBottomColor:colors.primary},record:{paddingVertical:14,borderBottomWidth:StyleSheet.hairlineWidth,borderBottomColor:colors.border,gap:7},recordTop:{flexDirection:"row",justifyContent:"space-between",alignItems:"flex-start",gap:12},recordBody:{color:colors.mutedText,lineHeight:19},recordAmount:{color:colors.primary,fontSize:13},recordStatus:{fontSize:10,color:colors.softText},emptyInline:{paddingVertical:18,gap:6},inlineHeading:{fontSize:13},inlineEmpty:{color:colors.softText,fontSize:12,lineHeight:20}});
+
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.surface },
   scroll: { padding: spacing[3], paddingBottom: spacing[8], gap: spacing[3] },
   hero: {
-    borderRadius: radius.xl,
+    borderRadius: 8,
     backgroundColor: colors.primaryDeep,
     padding: spacing[3],
     overflow: "hidden",
@@ -1212,17 +1023,17 @@ const styles = StyleSheet.create({
     borderRadius: radius.md,
     backgroundColor: "rgba(255,255,255,0.13)",
     borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.20)",
+    borderColor: "rgba(255,255,255,0.06)",
     alignItems: "center",
     justifyContent: "center"
   },
   heroIconButton: {
     width: 42,
     height: 42,
-    borderRadius: radius.full,
+    borderRadius: 6,
     backgroundColor: "rgba(255,255,255,0.09)",
     borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.18)",
+    borderColor: "rgba(255,255,255,0.06)",
     alignItems: "center",
     justifyContent: "center"
   },
@@ -1230,10 +1041,10 @@ const styles = StyleSheet.create({
   heroSubtitle: { color: "rgba(255,255,255,0.60)" },
   heroDivider: { height: 1, backgroundColor: "rgba(255,255,255,0.13)", marginHorizontal: spacing[1] },
   heroTabsWrap: {
-    borderRadius: radius.lg,
+    borderRadius: 8,
     backgroundColor: "rgba(255,255,255,0.06)",
     borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.09)",
+    borderColor: "rgba(255,255,255,0.06)",
     padding: 3
   },
   tabScroll: { gap: spacing[2], paddingRight: spacing[1] },
@@ -1255,11 +1066,11 @@ const styles = StyleSheet.create({
     backgroundColor: colors.white,
     borderColor: colors.white
   },
-  tabDot: { width: 7, height: 7, borderRadius: radius.full },
+  tabDot: { width: 7, height: 7, borderRadius: 6 },
   heroTabText: { color: "rgba(255,255,255,0.70)" },
   heroTabTextActive: { color: colors.primaryDeep },
   filterCard: {
-    borderRadius: radius.xl,
+    borderRadius: 8,
     borderWidth: 1,
     borderColor: colors.border,
     backgroundColor: colors.white,
@@ -1281,8 +1092,8 @@ const styles = StyleSheet.create({
   dateTile: {
     flex: 1,
     minWidth: 0,
-    minHeight: 94,
-    borderRadius: radius.xl,
+    minHeight: 74,
+    borderRadius: 8,
     borderWidth: 1,
     borderColor: colors.border,
     backgroundColor: "#fbfefd",
@@ -1290,7 +1101,7 @@ const styles = StyleSheet.create({
     justifyContent: "space-between"
   },
   dateTileActive: {
-    borderColor: colors.brand[200],
+    borderColor: colors.borderBrand,
     backgroundColor: colors.brand[50]
   },
   dateTileTop: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: spacing[2] },
@@ -1305,7 +1116,7 @@ const styles = StyleSheet.create({
   dateTileIconActive: {
     backgroundColor: colors.primary
   },
-  dateTileValue: { color: colors.primaryDeep },
+  dateTileValue: { color: colors.primaryDeep, fontSize: 14, lineHeight: 21 },
   chipScroll: { gap: spacing[2], paddingRight: spacing[2] },
   chipScrollTight: { gap: spacing[2], paddingRight: spacing[2] },
   propertyChipScroll: { gap: spacing[2], paddingRight: spacing[3] },
@@ -1313,7 +1124,7 @@ const styles = StyleSheet.create({
     gap: spacing[3]
   },
   filterOptionCard: {
-    borderRadius: radius.lg,
+    borderRadius: 8,
     borderWidth: 1,
     borderColor: colors.border,
     backgroundColor: "#fbfefd",
@@ -1327,14 +1138,14 @@ const styles = StyleSheet.create({
     alignSelf: "flex-start",
     flexDirection: "row",
     gap: spacing[2],
-    borderRadius: radius.full,
+    borderRadius: 6,
     backgroundColor: "transparent"
   },
   chip: {
     flexDirection: "row",
     alignItems: "center",
     gap: spacing[2],
-    borderRadius: radius.full,
+    borderRadius: 6,
     borderWidth: 1,
     borderColor: colors.border,
     backgroundColor: colors.white,
@@ -1351,7 +1162,7 @@ const styles = StyleSheet.create({
   chipProperty: {
     minHeight: 40,
     paddingHorizontal: spacing[3],
-    borderColor: colors.brand[100],
+    borderColor: colors.borderBrand,
     backgroundColor: colors.white,
     shadowColor: "#0f172a",
     shadowOpacity: 0.025,
@@ -1373,16 +1184,16 @@ const styles = StyleSheet.create({
     shadowOpacity: 0,
     elevation: 0
   },
-  chipDot: { width: 6, height: 6, borderRadius: radius.full },
+  chipDot: { width: 6, height: 6, borderRadius: 6 },
   chipText: { color: colors.primaryDeep },
   chipTextActive: { color: colors.primary },
   contextRow: {
     flexDirection: "row",
     alignItems: "stretch",
     gap: spacing[3],
-    borderRadius: radius.lg,
+    borderRadius: 8,
     borderWidth: 1,
-    borderColor: colors.brand[100],
+    borderColor: colors.borderBrand,
     backgroundColor: colors.white,
     padding: spacing[3]
   },
@@ -1427,9 +1238,9 @@ const styles = StyleSheet.create({
   statRow: { flexDirection: "row", gap: spacing[2] },
   panelStack: { gap: spacing[3] },
   staysPrintCard: {
-    borderRadius: radius.lg,
+    borderRadius: 8,
     borderWidth: 1,
-    borderColor: colors.brand[100],
+    borderColor: colors.borderBrand,
     backgroundColor: colors.white,
     padding: spacing[3],
     flexDirection: "row",
@@ -1460,7 +1271,7 @@ const styles = StyleSheet.create({
   },
   staysPrintButton: {
     minHeight: 40,
-    borderRadius: radius.full,
+    borderRadius: 6,
     backgroundColor: colors.primary,
     paddingHorizontal: spacing[4],
     flexDirection: "row",
@@ -1470,7 +1281,7 @@ const styles = StyleSheet.create({
     flexShrink: 0
   },
   sectionCard: {
-    borderRadius: radius.lg,
+    borderRadius: 8,
     borderWidth: 1,
     borderColor: colors.border,
     backgroundColor: colors.white,
@@ -1487,11 +1298,11 @@ const styles = StyleSheet.create({
   barTop: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: spacing[3] },
   barTrack: {
     height: 8,
-    borderRadius: radius.full,
+    borderRadius: 6,
     backgroundColor: colors.surface,
     overflow: "hidden"
   },
-  barFill: { height: "100%", borderRadius: radius.full },
+  barFill: { height: "100%", borderRadius: 6 },
   valueRow: {
     flexDirection: "row",
     alignItems: "center",
@@ -1517,9 +1328,9 @@ const styles = StyleSheet.create({
   pageButton: {
     width: 36,
     height: 36,
-    borderRadius: radius.full,
+    borderRadius: 6,
     borderWidth: 1,
-    borderColor: colors.brand[100],
+    borderColor: colors.borderBrand,
     backgroundColor: colors.brand[50],
     alignItems: "center",
     justifyContent: "center"
@@ -1532,7 +1343,7 @@ const styles = StyleSheet.create({
   pageCountPill: {
     minWidth: 46,
     height: 32,
-    borderRadius: radius.full,
+    borderRadius: 6,
     backgroundColor: colors.brand[50],
     alignItems: "center",
     justifyContent: "center",
@@ -1541,12 +1352,12 @@ const styles = StyleSheet.create({
   errorBox: {
     borderRadius: radius.md,
     borderWidth: 1,
-    borderColor: "#fecaca",
+    borderColor: "#fee4e4",
     backgroundColor: "#fef2f2",
     padding: spacing[3]
   },
   loadingBox: {
-    borderRadius: radius.lg,
+    borderRadius: 8,
     borderWidth: 1,
     borderColor: colors.border,
     backgroundColor: colors.white,
@@ -1567,7 +1378,7 @@ const styles = StyleSheet.create({
     maxWidth: 460,
     alignSelf: "center",
     maxHeight: "94%",
-    borderRadius: radius.xl,
+    borderRadius: 8,
     borderWidth: 1,
     borderColor: colors.border,
     backgroundColor: colors.white,
@@ -1586,7 +1397,7 @@ const styles = StyleSheet.create({
   calendarNavButton: {
     width: 40,
     height: 40,
-    borderRadius: radius.full,
+    borderRadius: 6,
     borderWidth: 1,
     borderColor: colors.border,
     backgroundColor: colors.surface,
@@ -1645,7 +1456,7 @@ const styles = StyleSheet.create({
   },
   cancelButton: {
     minHeight: 44,
-    borderRadius: radius.lg,
+    borderRadius: 8,
     borderWidth: 1,
     borderColor: colors.border,
     backgroundColor: colors.white,
@@ -1655,7 +1466,7 @@ const styles = StyleSheet.create({
   },
   todayButton: {
     minHeight: 44,
-    borderRadius: radius.lg,
+    borderRadius: 8,
     backgroundColor: colors.primary,
     paddingHorizontal: spacing[4],
     alignItems: "center",

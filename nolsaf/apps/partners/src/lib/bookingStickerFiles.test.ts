@@ -1,0 +1,14 @@
+import { beforeEach,expect,it,vi } from "vitest";
+const h=vi.hoisted(()=>({optional:vi.fn(),print:vi.fn(),legacyLoad:vi.fn(),permission:vi.fn(),create:vi.fn(),write:vi.fn()}));
+vi.mock("expo",()=>({requireOptionalNativeModule:h.optional}));
+vi.mock("expo-print",()=>{h.legacyLoad();throw new Error("Cannot find native module 'ExpoPrint'");});
+vi.mock("@nolsaf/native-ui",()=>({apiRequest:vi.fn()}));
+vi.mock("react-native",()=>({Platform:{OS:"android"},Share:{share:vi.fn()}}));
+vi.mock("expo-file-system/legacy",()=>({StorageAccessFramework:{requestDirectoryPermissionsAsync:h.permission,createFileAsync:h.create},writeAsStringAsync:h.write,EncodingType:{UTF8:"utf8"}}));
+import { printBookingSticker,saveBookingSticker,stickerPrintAvailable } from "./bookingStickerFiles";
+const sticker={title:"Saved property",place:null,rentalMode:"NIGHTLY" as const,url:"https://www.nolsaf.com/public/properties/saved-key?src=qr&qr=sticker",qrSvg:'<svg viewBox="0 0 21 21"><path d="M0 0h21v21H0z"/></svg>'};
+beforeEach(()=>{Object.values(h).forEach(fn=>fn.mockReset());h.optional.mockReturnValue(null);h.permission.mockResolvedValue({granted:true,directoryUri:"content://stickers"});h.create.mockResolvedValue("content://stickers/sticker.svg");h.write.mockResolvedValue(undefined);h.print.mockResolvedValue(undefined);});
+it("checks missing printing support without evaluating the throwing expo-print module",()=>{expect(stickerPrintAvailable()).toBe(false);expect(h.optional).toHaveBeenCalledWith("ExpoPrint");expect(h.legacyLoad).not.toHaveBeenCalled();});
+it("guards direct print calls with a recoverable message when native printing is absent",async()=>{await expect(printBookingSticker(sticker)).rejects.toThrow("Save the printable sticker instead");expect(h.legacyLoad).not.toHaveBeenCalled();expect(h.print).not.toHaveBeenCalled();});
+it("keeps saving the SVG available in builds without ExpoPrint",async()=>{expect(await saveBookingSticker(sticker)).toBe(true);expect(h.create).toHaveBeenCalledWith("content://stickers","NoLSAF-booking-sticker-Saved-property.svg","image/svg+xml");expect(h.write).toHaveBeenCalledWith("content://stickers/sticker.svg",expect.stringContaining('<svg xmlns="http://www.w3.org/2000/svg"'),{encoding:"utf8"});expect(h.legacyLoad).not.toHaveBeenCalled();});
+it("prints through the native capability only when it actually exists",async()=>{h.optional.mockReturnValue({print:h.print});expect(stickerPrintAvailable()).toBe(true);await printBookingSticker(sticker);expect(h.print).toHaveBeenCalledWith({html:expect.stringContaining("105mm 148mm")});expect(h.legacyLoad).not.toHaveBeenCalled();});

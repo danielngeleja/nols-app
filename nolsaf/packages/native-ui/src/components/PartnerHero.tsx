@@ -1,13 +1,16 @@
 import { PropsWithChildren, ReactNode } from "react";
-import { StyleSheet, View } from "react-native";
-import Svg, { Defs, LinearGradient, Path, Rect, Stop, Text as SvgText } from "react-native-svg";
+import { StyleSheet, View, type StyleProp, type TextStyle } from "react-native";
+import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 
 import { radius, spacing } from "../theme";
 import { AppText } from "./AppText";
 
 export type PartnerHeroProps = PropsWithChildren<{
   eyebrow: string;
-  title: string;
+  title: ReactNode;
+  titleContent?: ReactNode;
+  eyebrowStyle?: StyleProp<TextStyle>;
+  titleStyle?: StyleProp<TextStyle>;
   subtitle?: string;
   live?: boolean;
   align?: "center" | "left";
@@ -15,15 +18,10 @@ export type PartnerHeroProps = PropsWithChildren<{
   headerRight?: ReactNode;
 }>;
 
-const BACKDROP_BARS = [235, 250, 265, 280, 295, 310, 325, 340];
 
-// The premium dark teal hero shared across the Partners app, reused from the web
-// portal look (gradient, eyebrow, optional Live pill, big title, subtitle, and a
-// faint trend backdrop). Children render below the title (for example the glass
-// HeroStat cards). The gradient and backdrop use react-native-svg so no extra
-// dependency is needed. align="center" matches the Owner home, "left" the
-// Operator home.
-export function PartnerHero({ eyebrow, title, subtitle, live, align = "center", headerRight, children }: PartnerHeroProps) {
+// Shared dark teal header. Keep its backdrop decorative; charts belong to real data.
+// Only enable the optional live indicator when the caller has a live data source.
+export function PartnerHero({ eyebrow, title, subtitle, live, align = "center", headerRight, children, eyebrowStyle, titleStyle, titleContent }: PartnerHeroProps) {
   const alignItems = align === "center" ? "center" : "flex-start";
   const textAlign = align === "center" ? "center" : "left";
 
@@ -32,42 +30,18 @@ export function PartnerHero({ eyebrow, title, subtitle, live, align = "center", 
       <Svg style={StyleSheet.absoluteFill} width="100%" height="100%" viewBox="0 0 360 260" preserveAspectRatio="none">
         <Defs>
           <LinearGradient id="partnerHeroGrad" x1="0" y1="0" x2="1" y2="1">
-            <Stop offset="0" stopColor="#04211d" />
-            <Stop offset="0.5" stopColor="#053a31" />
-            <Stop offset="1" stopColor="#0a6253" />
+            <Stop offset="0" stopColor="#031c19" />
+            <Stop offset="0.5" stopColor="#042e28" />
+            <Stop offset="1" stopColor="#06483e" />
           </LinearGradient>
         </Defs>
         <Rect x="0" y="0" width="360" height="260" fill="url(#partnerHeroGrad)" />
-        {/* Watermark — large diagonal "OWNER PORTAL" in the background */}
-        <SvgText
-          x="180"
-          y="145"
-          fontSize="46"
-          fontWeight="bold"
-          fill="#3ec9a6"
-          fillOpacity={0.06}
-          textAnchor="middle"
-          letterSpacing="8"
-          transform="rotate(-18, 180, 145)"
-        >
-          OWNER PORTAL
-        </SvgText>
-        <Path
-          d="M0 210 L70 160 L120 185 L180 80 L235 130 L285 105 L360 70"
-          stroke="#3ec9a6"
-          strokeWidth={2}
-          fill="none"
-          strokeOpacity={0.4}
-        />
-        {BACKDROP_BARS.map((x, i) => (
-          <Rect key={i} x={x} y={188 + (i % 3) * 8} width={9} height={72 - (i % 3) * 8} fill="#1d9e75" fillOpacity={0.25} />
-        ))}
       </Svg>
 
       {headerRight ? <View style={styles.headerRight}>{headerRight}</View> : null}
 
       <View style={[styles.content, { alignItems }]}>
-        <AppText variant="caption" style={styles.eyebrow}>
+        <AppText variant="caption" style={[styles.eyebrow, eyebrowStyle]}>
           {eyebrow}
         </AppText>
 
@@ -80,9 +54,9 @@ export function PartnerHero({ eyebrow, title, subtitle, live, align = "center", 
           </View>
         ) : null}
 
-        <AppText variant="headline" weight="extraBold" style={[styles.title, { textAlign }]}>
+        {titleContent ?? <AppText variant="headline" weight="extraBold" style={[styles.title, { textAlign }, titleStyle]}>
           {title}
-        </AppText>
+        </AppText>}
         {subtitle ? (
           <AppText variant="bodySmall" style={[styles.subtitle, { textAlign }]}>
             {subtitle}
@@ -99,8 +73,8 @@ const styles = StyleSheet.create({
   wrap: {
     position: "relative",
     overflow: "hidden",
-    borderRadius: radius.xl,
-    backgroundColor: "#053a31"
+    borderRadius: 12,
+    backgroundColor: "#042e28"
   },
   content: {
     paddingHorizontal: spacing[4],
@@ -114,7 +88,7 @@ const styles = StyleSheet.create({
     zIndex: 2
   },
   eyebrow: {
-    color: "rgba(127,217,191,0.35)",
+    color: "rgba(177,224,211,0.75)",
     letterSpacing: 4,
     fontSize: 10,
     fontWeight: "700",
@@ -128,7 +102,7 @@ const styles = StyleSheet.create({
     paddingVertical: 3,
     borderRadius: radius.full,
     borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.14)",
+    borderColor: "rgba(255,255,255,0.06)",
     backgroundColor: "rgba(255,255,255,0.07)"
   },
   liveDot: { width: 6, height: 6, borderRadius: radius.full, backgroundColor: "#2fd39e" },

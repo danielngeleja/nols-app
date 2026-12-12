@@ -169,7 +169,7 @@ export function NotificationsScreen({ navigation, route }: Props) {
     const action = item.meta?.action;
     const screen = String(action?.screen || "");
     const params = action?.params && typeof action.params === "object" ? action.params : undefined;
-    const allowed = new Set(["MyBookings", "TourDetail", "GroupStayDetail", "RideDetail", "CancelBooking", "SafetyCenter"]);
+    const allowed = new Set(["MyBookings", "TravellerGroups", "TourDetail", "GroupStayDetail", "RideDetail", "CancelBooking", "SafetyCenter"]);
     if (allowed.has(screen)) (navigation.navigate as any)(screen, params);
   }, [markRead, navigation, tab]);
 

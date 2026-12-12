@@ -7,8 +7,8 @@ type SnapshotTone = "amber" | "green" | "red" | "brand" | "neutral";
 
 const tones: Record<SnapshotTone, { bg: string; border: string; text: string }> = {
   amber: { bg: "#faeeda", border: "#fac775", text: "#854f0b" },
-  green: { bg: "#eaf3de", border: "#c0dd97", text: "#27500a" },
-  red: { bg: "#fcebeb", border: "#f7c1c1", text: "#791f1f" },
+  green: { bg: "#eaf3de", border: "#e0eecb", text: "#27500a" },
+  red: { bg: "#fcebeb", border: "#fbe0e0", text: "#791f1f" },
   brand: { bg: colors.brand[50], border: colors.brand[100], text: colors.primary },
   neutral: { bg: colors.surface, border: colors.border, text: colors.mutedText }
 };

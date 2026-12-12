@@ -91,10 +91,11 @@ export async function validateOwnerBookingCode({
 }
 
 export async function confirmOwnerCheckin({
+  code,
   token,
   bookingId,
   preview
-}: TokenParam & { bookingId: number; preview?: BookingValidationResponse["details"] | null }) {
+}: TokenParam & { bookingId: number; code: string; preview?: BookingValidationResponse["details"] | null }) {
   return apiRequest<{ ok: boolean; bookingId: number; status: string; alreadyConfirmed?: boolean }>(
     "/api/owner/bookings/confirm-checkin",
     {
@@ -102,6 +103,7 @@ export async function confirmOwnerCheckin({
       token,
       body: {
         bookingId,
+        code,
         consent: {
           accepted: true,
           method: "native-checkbox",

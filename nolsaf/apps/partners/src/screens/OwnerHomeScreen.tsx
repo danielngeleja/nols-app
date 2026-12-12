@@ -4,7 +4,6 @@ import {
   HeroStat,
   MiniTrendChart,
   PartnerHero,
-  SnapshotTile,
   StatCard,
   StatusBadge,
   AppBottomNav,
@@ -14,10 +13,13 @@ import {
 } from "@nolsaf/native-ui";
 import { Bed, Bell, Building2, Calendar, CalendarCheck, ClipboardList, Gavel, Home, KeyRound, LogIn, LogOut, Plus, QrCode, UserCircle, Users, Wallet } from "lucide-react-native";
 import { useEffect, useState } from "react";
-import { Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { AppState, Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { useAuth } from "../auth";
+import { PartnerGreetingTitle } from "./PartnerGreetingTitle";
+import { usePartnerGreeting } from "../usePartnerGreeting";
+import { PartnerNotificationCenter } from "./PartnerNotificationCenter";
 import { OwnerAccountSheet } from "./OwnerAccountSheet";
 import { OwnerHelpSheet } from "./OwnerHelpSheet";
 import { OwnerBookingsScreen } from "./OwnerBookingsScreen";
@@ -27,19 +29,23 @@ import { OwnerPropertiesScreen } from "./OwnerPropertiesScreen";
 import { OwnerAvailabilityScreen } from "./OwnerAvailabilityScreen";
 import { OwnerGroupStaysScreen } from "./OwnerGroupStaysScreen";
 import { OwnerReportsScreen } from "./OwnerReportsScreen";
+import { OwnerPayoutsScreen } from "./OwnerPayoutsScreen";
 import { OwnerRevenueScreen } from "./OwnerRevenueScreen";
 import { OwnerSecuritySheet } from "./OwnerSecuritySheet";
 import { PropertyWizardScreen } from "./property/PropertyWizardScreen";
 import { apiRequest } from "@nolsaf/native-ui";
 import { fetchOwnerGroupStayCounts, OwnerGroupStaySegment } from "../ownerGroupStays";
-import { fetchOwnerRevenueStats, formatTzs, OwnerRevenueSegment } from "../ownerRevenue";
+import { fetchOwnerRevenueStats, formatTzs, formatTzsCompact, OwnerRevenueSegment } from "../ownerRevenue";
+
+import { loadOwnerPayoutLedger, payoutTotals } from "../ownerPayouts";
+import { propertySummary } from "../ownerDashboardSummary";
+import { fetchRevenueTrend, revenueTrendDates, type RevenueTrend } from "../revenueTrend";
 
 type HomeStats = {
   requestedCount: number;
   paidCount: number;
   rejectedCount: number;
   paidRevenue: number;
-  pendingRevenue: number;
   totalRevenue: number;
   totalProperties: number;
   approvedProperties: number;
@@ -52,30 +58,77 @@ type HomeStats = {
 };
 
 export function OwnerHomeScreen() {
-  const { token } = useAuth();
-  const [activeTab, setActiveTab] = useState<"home" | "bookings" | "calendar" | "account" | "revenue" | "groupStays" | "reports">("home");
+  const { token, user } = useAuth();
+  const greeting = usePartnerGreeting(user);
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [notificationCount, setNotificationCount] = useState<number | null>(null);
+  const [activeTab, setActiveTab] = useState<"home" | "bookings" | "calendar" | "account" | "revenue" | "payouts" | "groupStays" | "reports">("home");
   const [homeStats, setHomeStats] = useState<HomeStats>({
     requestedCount: 0, paidCount: 0, rejectedCount: 0,
-    paidRevenue: 0, pendingRevenue: 0, totalRevenue: 0,
+    paidRevenue: 0, totalRevenue: 0,
     totalProperties: 0, approvedProperties: 0, pendingProperties: 0,
     checkedIn: 0, checkoutDue: 0,
     groupStaysAssigned: 0, groupStaysAvailable: 0, groupStayBids: 0
   });
-  const [checkedInBookings, setCheckedInBookings] = useState<any[]>([]);
-  const [checkoutBookings, setCheckoutBookings] = useState<any[]>([]);
+  const [summaryProperties, setSummaryProperties] = useState<ReturnType<typeof propertySummary> | null>(null);
+  const [summaryCheckout, setSummaryCheckout] = useState<number | null>(null);
+  const [summaryPayout, setSummaryPayout] = useState<number | null>(null);
+  const [summaryLoading, setSummaryLoading] = useState(true);
+  const [heroRevenue, setHeroRevenue] = useState<number | null>(null);
+  const [heroCheckedIn, setHeroCheckedIn] = useState<number | null>(null);
+  const [heroLoading, setHeroLoading] = useState(true);
+  const [revenueTrend, setRevenueTrend] = useState<RevenueTrend | null>(null);
+  const [trendLoading, setTrendLoading] = useState(true);
+  const [trendError, setTrendError] = useState(false);
+  const [trendRetry, setTrendRetry] = useState(0);
+  useEffect(() => {
+    if (!token || activeTab !== "home") return;
+    let revision = 0;
+    let disposed = false;
+    const load = async () => {
+      const request = ++revision;
+      setTrendLoading(true); setTrendError(false);
+      try {
+        const trend = await fetchRevenueTrend(token);
+        if (!disposed && request === revision) setRevenueTrend(trend);
+      } catch {
+        if (!disposed && request === revision) { setRevenueTrend(null); setTrendError(true); }
+      } finally {
+        if (!disposed && request === revision) setTrendLoading(false);
+      }
+    };
+    void load();
+    const subscription = AppState.addEventListener("change", state => { if (state === "active") void load(); });
+    return () => { disposed = true; ++revision; subscription.remove(); };
+  }, [token, activeTab, trendRetry]);
+  const [checkedInBookings, setCheckedInBookings] = useState<any[] | null>(null);
+  const [invoiceSnapshot, setInvoiceSnapshot] = useState<{requested: number; paid: number; rejected: number; paidRevenue: number} | null>(null);
+  const [checkoutBookings, setCheckoutBookings] = useState<any[] | null>(null);
 
   useEffect(() => {
-    if (!token) return;
-    Promise.all([
-      fetchOwnerRevenueStats({ token, segment: "all" }),
+    if (!token || activeTab !== "home") return;
+    let disposed = false;
+    let revision = 0;
+    const load = () => {
+    const current = ++revision;
+    const isCurrent = () => !disposed && current === revision;
+    setHeroLoading(true); setHeroRevenue(null); setHeroCheckedIn(null);
+    setInvoiceSnapshot(null); setCheckedInBookings(null); setCheckoutBookings(null);
+    setSummaryProperties(null); setSummaryCheckout(null); setSummaryPayout(null); setSummaryLoading(true);
+    const payoutRequest = loadOwnerPayoutLedger(token).then(ledger => {
+      if (isCurrent() && ledger.enabled && ledger.dailyRemaining != null) setSummaryPayout(payoutTotals(ledger).available);
+    }).catch(() => {});
+    const statsRequest = Promise.all([
+      fetchOwnerRevenueStats({ token, segment: "all" }).then(stats => { if (isCurrent()) setHeroRevenue(Number.isFinite(stats.totalRevenue) ? stats.totalRevenue : null); return stats; }),
       fetchOwnerRevenueStats({ token, segment: "requested" }),
       fetchOwnerRevenueStats({ token, segment: "rejected" }),
-      apiRequest<{ checkedIn: number; checkoutDue: number }>("/api/owner/bookings/sidebar-counts", { token }).catch(() => ({ checkedIn: 0, checkoutDue: 0 })),
-      apiRequest<{ total: number; items: any[] }>("/api/owner/properties/mine?pageSize=200", { token }).catch(() => ({ total: 0, items: [] })),
-      apiRequest<any[]>("/api/owner/bookings/checked-in", { token }).catch(() => []),
-      apiRequest<any[]>("/api/owner/bookings/for-checkout", { token }).catch(() => []),
+      apiRequest<{ checkedIn: number; checkoutDue: number }>("/api/owner/bookings/sidebar-counts", { token }).then(counts => { if (isCurrent()) { setHeroCheckedIn(counts.checkedIn != null && Number.isFinite(Number(counts.checkedIn)) ? Number(counts.checkedIn) : null); setSummaryCheckout(counts.checkoutDue != null && Number.isFinite(Number(counts.checkoutDue)) ? Number(counts.checkoutDue) : null); } return counts; }).catch(() => ({ checkedIn: 0, checkoutDue: 0 })),
+      apiRequest<{ total: number; items: any[] }>("/api/owner/properties/mine?pageSize=100", { token }).then(properties => { if (isCurrent()) setSummaryProperties(propertySummary(properties)); return properties; }).catch(() => ({ total: 0, items: [] })),
+      apiRequest<any[]>("/api/owner/bookings/checked-in", { token }).then(items => { if (isCurrent()) setCheckedInBookings(Array.isArray(items) ? items : null); return items; }).catch(() => []),
+      apiRequest<any[]>("/api/owner/bookings/for-checkout", { token }).then(items => { if (isCurrent()) setCheckoutBookings(Array.isArray(items) ? items : null); return items; }).catch(() => []),
       fetchOwnerGroupStayCounts({ token }).catch(() => ({ assigned: 0, available: 0, myBids: 0 }))
     ]).then(([all, requested, rejected, sidebar, props, checkedIn, forCheckout, groupStays]) => {
+      if (!isCurrent()) return;
       const propItems: any[] = Array.isArray(props?.items) ? props.items : [];
       const approvedProperties = propItems.filter((p) => String(p.status).toUpperCase() === "APPROVED").length;
       const pendingProperties = propItems.filter((p) => ["PENDING", "DRAFT", "UNDER_REVIEW"].includes(String(p.status).toUpperCase())).length;
@@ -84,7 +137,6 @@ export function OwnerHomeScreen() {
         paidCount: all.paidInvoices,
         rejectedCount: rejected.totalInvoices,
         paidRevenue: all.paidRevenue,
-        pendingRevenue: all.pendingRevenue,
         totalRevenue: all.totalRevenue,
         totalProperties: Number(props?.total ?? propItems.length),
         approvedProperties,
@@ -95,10 +147,14 @@ export function OwnerHomeScreen() {
         groupStaysAvailable: groupStays.available,
         groupStayBids: groupStays.myBids
       });
-      setCheckedInBookings(Array.isArray(checkedIn) ? checkedIn : []);
-      setCheckoutBookings(Array.isArray(forCheckout) ? forCheckout : []);
-    }).catch(() => {});
-  }, [token]);
+      setInvoiceSnapshot({ requested: requested.totalInvoices, paid: all.paidInvoices, rejected: rejected.totalInvoices, paidRevenue: all.paidRevenue });
+    }).catch(() => {}).finally(() => { if (isCurrent()) setHeroLoading(false); });
+    void Promise.allSettled([statsRequest, payoutRequest]).then(() => { if (isCurrent()) setSummaryLoading(false); });
+    };
+    load();
+    const subscription = AppState.addEventListener("change", state => { if (state === "active") load(); });
+    return () => { disposed = true; ++revision; subscription.remove(); };
+  }, [token, activeTab]);
   const [revenueSegment, setRevenueSegment] = useState<OwnerRevenueSegment>("all");
   const [groupStaySegment, setGroupStaySegment] = useState<OwnerGroupStaySegment>("assigned");
   const [validationOpen, setValidationOpen] = useState(false);
@@ -111,13 +167,15 @@ export function OwnerHomeScreen() {
   const [editingPropertyId, setEditingPropertyId] = useState<number | undefined>(undefined);
 
   const open = (destination: string) => {
+    if (destination === "notifications") { setNotificationsOpen(true); return; }
     if (destination === "security")   { setSecurityOpen(true);   return; }
     if (destination === "profile")    { setProfileOpen(true);    return; }
     if (destination === "help")       { setHelpOpen(true);       return; }
     if (destination === "properties") { setPropertiesOpen(true); return; }
     if (destination === "bookings")   { setActiveTab("bookings"); return; }
     if (destination === "calendar") { setActiveTab("calendar"); return; }
-    if (destination === "revenue" || destination === "payouts" || destination === "this-month") {
+    if (destination === "payouts") { setActiveTab("payouts"); return; }
+    if (destination === "revenue" || destination === "this-month") {
       setRevenueSegment("all");
       setActiveTab("revenue");
       return;
@@ -157,6 +215,7 @@ export function OwnerHomeScreen() {
 
   return (
     <SafeAreaView style={styles.root} edges={["top", "left", "right"]}>
+      <PartnerNotificationCenter visible={notificationsOpen} onClose={() => setNotificationsOpen(false)} onCount={setNotificationCount} />
       {validationOpen ? (
         <OwnerBookingValidationScreen
           onBack={() => setValidationOpen(false)}
@@ -169,6 +228,8 @@ export function OwnerHomeScreen() {
         <OwnerBookingsScreen onOpenValidate={() => setValidationOpen(true)} />
       ) : activeTab === "revenue" ? (
         <OwnerRevenueScreen initialSegment={revenueSegment} />
+      ) : activeTab === "payouts" ? (
+        <OwnerPayoutsScreen onBack={() => setActiveTab("home")} onSecurity={() => setSecurityOpen(true)} />
       ) : activeTab === "reports" ? (
         <OwnerReportsScreen onBack={() => setActiveTab("home")} />
       ) : activeTab === "groupStays" ? (
@@ -178,20 +239,23 @@ export function OwnerHomeScreen() {
       ) : (
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scroll}>
         <PartnerHero
-          eyebrow="OWNER PORTAL"
-          title="Your workspace"
-          subtitle="Bookings, revenue and live insights."
-          live
-          align="center"
+          eyebrow={greeting.date}
+          eyebrowStyle={{letterSpacing:0,fontSize:12,fontWeight:"500",maxWidth:"68%"}}
+          title={greeting.title}
+          titleContent={<PartnerGreetingTitle salutation={greeting.salutation} firstName={greeting.firstName}/>}
+          titleStyle={{fontSize:22,lineHeight:29,marginTop:18}}
+          subtitle="Bookings and revenue at a glance."
+          align="left"
           headerRight={
             <View style={styles.heroActions}>
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel="Notifications"
+                accessibilityLabel={notificationCount == null ? "Notifications, count unavailable" : `Notifications, ${notificationCount} unread`}
                 onPress={() => open("notifications")}
                 style={({ pressed }) => [styles.heroBtn, pressed && styles.heroBtnPressed]}
               >
                 <Bell size={19} color={colors.onHeroSoft} />
+                {notificationCount != null && notificationCount > 0 ? <View pointerEvents="none" style={{position:"absolute",top:-5,right:-5,minWidth:19,height:19,paddingHorizontal:4,borderRadius:10,backgroundColor:"#FF244F",alignItems:"center",justifyContent:"center"}}><AppText style={{fontSize:10,lineHeight:13,color:"#FFFFFF",fontWeight:"700"}}>{notificationCount > 99 ? "99+" : notificationCount}</AppText></View> : null}
               </Pressable>
               <Pressable
                 accessibilityRole="button"
@@ -205,86 +269,80 @@ export function OwnerHomeScreen() {
           }
         >
           <View style={styles.heroRow}>
-            <HeroStat label="CHECKED IN" value={String(homeStats.checkedIn)} accent={colors.accent.blueBright} footer="Active guests" />
-            <HeroStat label="REVENUE" value={homeStats.totalRevenue > 0 ? (homeStats.totalRevenue / 1_000_000).toFixed(1) + "M" : "0"} prefix="TZS" accent={colors.accent.teal} />
+            <HeroStat label="CHECKED IN" value={heroCheckedIn === null ? "—" : String(heroCheckedIn)} accent={colors.accent.blueBright} footer={heroCheckedIn !== null ? "Current bookings" : heroLoading ? "Loading…" : "Unavailable"} />
+            <HeroStat label="REVENUE" value={heroRevenue === null ? "—" : formatTzsCompact(heroRevenue).replace(/^TSh\s*/, "")} prefix="TZS" accent={colors.accent.teal} footer={heroRevenue !== null ? "Invoice revenue" : heroLoading ? "Loading…" : "Unavailable"} />
           </View>
         </PartnerHero>
 
         <View style={styles.body}>
           <View style={styles.statRow}>
-            <StatCard
+            <StatCard compact
               label="Properties"
-              value={String(homeStats.totalProperties)}
+              value={summaryProperties === null ? "—" : String(summaryProperties.total)}
               icon={<Building2 size={19} color={colors.primary} />}
               iconBg={colors.brand[50]}
-              caption={`${homeStats.approvedProperties} approved, ${homeStats.pendingProperties} pending`}
+              caption={summaryProperties?.caption ?? (summaryLoading ? "Loading…" : "Unavailable")}
               onPress={() => setPropertiesOpen(true)}
             />
-            <StatCard
+            <StatCard compact
               label="Checkout due"
-              value={String(homeStats.checkoutDue)}
+              value={summaryCheckout === null ? "—" : String(summaryCheckout)}
               icon={<CalendarCheck size={19} color={colors.accent.blue} />}
               iconBg={colors.accent.blueSoft}
-              caption="within 7 hours"
+              caption={summaryCheckout !== null ? "Due or overdue" : summaryLoading ? "Loading…" : "Unavailable"}
               onPress={() => open("bookings")}
             />
           </View>
           <View style={styles.statRow}>
-            <StatCard
-              label="Pending payout"
-              value={formatTzs(homeStats.pendingRevenue).replace(/^TZS\s?/i, "")}
+            <StatCard compact
+              label="Payout balance"
+              value={summaryPayout === null ? "—" : formatTzsCompact(summaryPayout)}
               icon={<Wallet size={19} color={colors.accent.amberDark} />}
               iconBg={colors.accent.amberSoft}
-              caption={`${homeStats.requestedCount} invoice${homeStats.requestedCount !== 1 ? "s" : ""} requested`}
+              caption={summaryPayout !== null ? "Available to withdraw" : summaryLoading ? "Loading…" : "Unavailable"}
               onPress={() => open("payouts")}
             />
-            <StatCard
+            <StatCard compact
               label="Checked in"
-              value={String(homeStats.checkedIn)}
+              value={heroCheckedIn === null ? "—" : String(heroCheckedIn)}
               icon={<CalendarCheck size={19} color={colors.primary} />}
               iconBg={colors.brand[50]}
-              caption="active guests"
+              caption={heroCheckedIn !== null ? "Current bookings" : summaryLoading ? "Loading…" : "Unavailable"}
               onPress={() => open("bookings")}
             />
           </View>
 
           <MiniTrendChart
-            title="Net revenue, 14 days"
-            meta="+18%"
-            series={[{ values: [3, 3.4, 4.1, 5, 4.6, 6.2, 6, 7.8], color: colors.chart.total }]}
-            legend={[{ label: "Net revenue", color: colors.chart.total }]}
+            title="Net revenue · 14 days"
+            height={64}
+            summary={!trendLoading && !trendError && revenueTrend ? formatTzs(revenueTrend.total) : undefined}
+            meta={trendLoading || trendError || !revenueTrend || (!revenueTrend.total && !revenueTrend.previousTotal) ? undefined : revenueTrend.change}
+            series={!trendLoading && revenueTrend ? [{ values: revenueTrend.values, color: colors.chart.total }] : []}
+            legend={!trendLoading && !trendError && revenueTrend?.total ? [{ label: "Net revenue", color: colors.chart.total }] : undefined}
+            message={trendLoading ? "Loading revenue..." : trendError ? "Revenue trend is unavailable." : !revenueTrend?.total ? "No revenue recorded in this period." : undefined}
+            onRetry={trendError ? () => setTrendRetry(value => value + 1) : undefined}
+            footer={!trendLoading && !trendError && revenueTrend ? `${revenueTrendDates(revenueTrend)} · EAT` : undefined}
           />
 
-          <ScrollView
-            horizontal
-            nestedScrollEnabled
-            directionalLockEnabled
-            decelerationRate="fast"
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.snapshotSlider}
-          >
-            <View style={styles.snapshotSlide}>
-              <SnapshotTile label="Requested" value={String(homeStats.requestedCount)} tone="amber" onPress={() => open("requested")} />
+          <View style={styles.invoiceSummary}>
+            <View style={styles.invoiceCounts}>
+              {([
+                { key: "requested", label: "Requested", color: colors.accent.amberDark },
+                { key: "paid", label: "Paid", color: colors.primary },
+                { key: "rejected", label: "Rejected", color: colors.danger }
+              ] as const).map((item, index) => <Pressable key={item.key} accessibilityRole="button" accessibilityLabel={`${item.label} invoices, ${invoiceSnapshot?.[item.key] ?? "unavailable"}`} onPress={() => open(item.key)} style={({ pressed }) => [styles.invoiceCount, index > 0 && styles.invoiceCountDivider, pressed && { opacity: 0.65 }]}>
+                <View style={styles.invoiceLabel}><View style={[styles.invoiceDot, { backgroundColor: item.color }]} /><AppText variant="caption" tone="muted">{item.label}</AppText></View>
+                <AppText variant="titleSm" weight="bold">{invoiceSnapshot ? invoiceSnapshot[item.key] : "—"}</AppText>
+              </Pressable>)}
             </View>
-            <View style={styles.snapshotSlide}>
-              <SnapshotTile label="Paid" value={String(homeStats.paidCount)} tone="green" onPress={() => open("paid")} />
+            <View style={styles.invoiceFooter}>
+              <AppText variant="caption" tone="muted">{invoiceSnapshot ? `Total paid ${formatTzs(invoiceSnapshot.paidRevenue)}` : summaryLoading ? "Loading invoices…" : "Invoice totals unavailable"}</AppText>
+              <Pressable accessibilityRole="button" onPress={() => open("reports")} style={styles.reportLink}><AppText variant="caption" weight="semiBold" tone="primary">Reports</AppText></Pressable>
             </View>
-            <View style={styles.snapshotSlide}>
-              <SnapshotTile label="Rejected" value={String(homeStats.rejectedCount)} tone="red" onPress={() => open("rejected")} />
-            </View>
-            <View style={styles.snapshotSlide}>
-              <SnapshotTile label="Total paid" value={formatTzs(homeStats.paidRevenue).replace(/^TZS\s?/i, "TSh ")} tone="neutral" onPress={() => open("paid")} />
-            </View>
-            <View style={styles.snapshotSlide}>
-              <SnapshotTile label="Reports" value="View" tone="brand" onPress={() => open("reports")} />
-            </View>
-          </ScrollView>
-
-          {/* ── Today's activity label ── */}
-          <View style={styles.groupLabel}>
-            <View style={styles.groupLabelLine} />
-            <AppText variant="caption" style={styles.groupLabelText}>TODAY'S ACTIVITY</AppText>
-            <View style={styles.groupLabelLine} />
+          </View>
+          <View style={styles.activityHeading}>
+            <AppText variant="titleSm" weight="bold">Booking activity</AppText>
+            <Pressable accessibilityRole="button" onPress={() => open("bookings")} style={styles.reportLink}><AppText variant="caption" weight="semiBold" tone="primary">View all</AppText></Pressable>
           </View>
 
           {/* Check-in card */}
@@ -294,11 +352,11 @@ export function OwnerHomeScreen() {
                 <View style={[styles.sectionIcon, { backgroundColor: colors.accent.blueSoft }]}>
                   <LogIn size={15} color={colors.accent.blue} />
                 </View>
-                <AppText variant="bodySmall" weight="semiBold">Ready to check in</AppText>
+                <AppText variant="bodySmall" weight="semiBold">Currently checked in</AppText>
               </View>
-              <StatusBadge status="approved" label={String(homeStats.checkedIn)} />
+              <AppText variant="bodySmall" weight="bold" tone="primary">{checkedInBookings ? checkedInBookings.length : "—"}</AppText>
             </View>
-            {checkedInBookings.length === 0 ? (
+            {checkedInBookings === null ? <AppText variant="caption" tone="muted">{summaryLoading ? "Loading bookings…" : "Bookings are unavailable. Reopen Home to retry."}</AppText> : checkedInBookings.length === 0 ? (
               <AppText variant="caption" tone="muted">No active check-ins right now.</AppText>
             ) : checkedInBookings.slice(0, 2).map((b) => (
               <View key={b.id} style={styles.listRow}>
@@ -325,12 +383,12 @@ export function OwnerHomeScreen() {
                 <View style={[styles.sectionIcon, { backgroundColor: colors.brand[50] }]}>
                   <LogOut size={15} color={colors.primary} />
                 </View>
-                <AppText variant="bodySmall" weight="semiBold">Ready for check out</AppText>
+                <AppText variant="bodySmall" weight="semiBold">Checkout due</AppText>
               </View>
-              <StatusBadge status="awaiting" label={String(homeStats.checkoutDue)} />
+              <AppText variant="bodySmall" weight="bold" style={{ color: colors.accent.amberDark }}>{checkoutBookings ? checkoutBookings.length : "—"}</AppText>
             </View>
-            {checkoutBookings.length === 0 ? (
-              <AppText variant="caption" tone="muted">No checkouts due in the next 7 hours.</AppText>
+            {checkoutBookings === null ? <AppText variant="caption" tone="muted">{summaryLoading ? "Loading departures…" : "Departures are unavailable. Reopen Home to retry."}</AppText> : checkoutBookings.length === 0 ? (
+              <AppText variant="caption" tone="muted">No upcoming or overdue departures.</AppText>
             ) : checkoutBookings.slice(0, 2).map((b) => (
               <View key={b.id} style={styles.listRow}>
                 <View style={[styles.thumb, { backgroundColor: colors.brand[50] }]}>
@@ -341,7 +399,7 @@ export function OwnerHomeScreen() {
                     {b.property?.title ?? "Property"}
                   </AppText>
                   <AppText variant="caption" tone="muted" numberOfLines={1}>
-                    {b.guestName ?? "Guest"}{b.codeVisible ? ` · ${b.codeVisible}` : ""} · departs {new Date(b.checkOut).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                    {b.guestName ?? "Guest"}{b.codeVisible ? ` · ${b.codeVisible}` : ""} · departs {new Date(b.checkOut).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: "Africa/Dar_es_Salaam" }) + " EAT"}
                   </AppText>
                 </View>
                 <StatusBadge status="awaiting" label="due" />
@@ -372,38 +430,38 @@ export function OwnerHomeScreen() {
 
             <View style={styles.groupRow}>
               <Pressable
-                style={({ pressed }) => [styles.groupCard, pressed && styles.groupCardPressed]}
+                style={({ pressed }) => [styles.groupItem, pressed && styles.groupItemPressed]}
                 onPress={() => open("group-stays-assigned")}
                 accessibilityRole="button"
               >
-                <View style={[styles.groupCardIcon, { backgroundColor: colors.brand[50] }]}>
+                <View style={[styles.groupItemIcon, { backgroundColor: colors.brand[50] }]}>
                   <Users size={16} color={colors.primary} />
                 </View>
-                <AppText variant="caption" tone="muted" numberOfLines={1}>Assigned to Me</AppText>
+                <AppText variant="caption" style={styles.groupItemLabel}>Assigned to Me</AppText>
                 <AppText variant="titleSm" weight="semiBold" numberOfLines={1}>{homeStats.groupStaysAssigned}</AppText>
               </Pressable>
 
               <Pressable
-                style={({ pressed }) => [styles.groupCard, pressed && styles.groupCardPressed]}
+                style={({ pressed }) => [styles.groupItem, pressed && styles.groupItemPressed]}
                 onPress={() => open("group-stays-bid")}
                 accessibilityRole="button"
               >
-                <View style={[styles.groupCardIcon, { backgroundColor: colors.accent.amberSoft }]}>
+                <View style={[styles.groupItemIcon, { backgroundColor: colors.accent.amberSoft }]}>
                   <Gavel size={16} color={colors.accent.amberDark} />
                 </View>
-                <AppText variant="caption" tone="muted" numberOfLines={1}>Available to Bid</AppText>
+                <AppText variant="caption" style={styles.groupItemLabel}>Available to Bid</AppText>
                 <AppText variant="titleSm" weight="semiBold" numberOfLines={1}>{homeStats.groupStaysAvailable}</AppText>
               </Pressable>
 
               <Pressable
-                style={({ pressed }) => [styles.groupCard, pressed && styles.groupCardPressed]}
+                style={({ pressed }) => [styles.groupItem, pressed && styles.groupItemPressed]}
                 onPress={() => open("group-stays-my-bids")}
                 accessibilityRole="button"
               >
-                <View style={[styles.groupCardIcon, { backgroundColor: colors.accent.blueSoft }]}>
+                <View style={[styles.groupItemIcon, { backgroundColor: colors.accent.blueSoft }]}>
                   <ClipboardList size={16} color={colors.accent.blue} />
                 </View>
-                <AppText variant="caption" tone="muted" numberOfLines={1}>My Bids</AppText>
+                <AppText variant="caption" style={styles.groupItemLabel}>My Bids</AppText>
                 <AppText variant="titleSm" weight="semiBold" numberOfLines={1}>{homeStats.groupStayBids}</AppText>
               </Pressable>
             </View>
@@ -438,6 +496,7 @@ export function OwnerHomeScreen() {
       <OwnerProfileSheet
         visible={profileOpen}
         onClose={() => setProfileOpen(false)}
+        onOpenPayouts={() => { setProfileOpen(false); setActiveTab("payouts"); }}
       />
       <OwnerHelpSheet
         visible={helpOpen}
@@ -472,7 +531,7 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     backgroundColor: "rgba(255,255,255,0.12)",
     borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.18)"
+    borderColor: "rgba(255,255,255,0.06)"
   },
   heroBtnAdd: {
     backgroundColor: colors.primary,
@@ -481,11 +540,18 @@ const styles = StyleSheet.create({
   heroBtnPressed: { opacity: 0.75 },
   body: { gap: spacing[3] },
   statRow: { flexDirection: "row", gap: spacing[2] },
-  snapshotSlider: { gap: spacing[2], paddingRight: spacing[3] },
-  snapshotSlide: { width: 130, flexGrow: 0, flexShrink: 0 },
+  invoiceSummary: { backgroundColor: colors.white, borderRadius: 10, paddingHorizontal: spacing[3], paddingTop: spacing[3] },
+  invoiceCounts: { flexDirection: "row" },
+  invoiceCount: { flex: 1, minWidth: 0, gap: 5, paddingHorizontal: spacing[2], minHeight: 56 },
+  invoiceCountDivider: { borderLeftWidth: StyleSheet.hairlineWidth, borderLeftColor: colors.border },
+  invoiceLabel: { flexDirection: "row", alignItems: "center", gap: 5, flexWrap: "wrap" },
+  invoiceDot: { width: 5, height: 5, borderRadius: 3 },
+  invoiceFooter: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border, marginTop: spacing[2] },
+  reportLink: { minHeight: 44, justifyContent: "center", paddingHorizontal: spacing[2] },
+  activityHeading: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   section: {
-    borderRadius: radius.lg,
-    borderWidth: 1,
+    borderRadius: 10,
+    borderWidth: StyleSheet.hairlineWidth,
     borderColor: colors.border,
     backgroundColor: colors.white,
     padding: spacing[3],
@@ -517,19 +583,19 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center"
   },
-  groupRow: { flexDirection: "row", gap: spacing[2] },
-  groupCard: {
-    flex: 1,
-    minWidth: 0,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-    padding: spacing[3],
-    gap: spacing[2]
+  groupRow: { borderTopWidth: 1, borderColor: colors.border },
+  groupItem: {
+    flexDirection: "row",
+    alignItems: "center",
+    minHeight: 56,
+    paddingVertical: spacing[3],
+    gap: spacing[3],
+    borderBottomWidth: 1,
+    borderColor: colors.border
   },
-  groupCardPressed: { opacity: 0.8, transform: [{ scale: 0.97 }] },
-  groupCardIcon: {
+  groupItemPressed: { backgroundColor: colors.brand[50], opacity: 0.8 },
+  groupItemLabel: { flex: 1 },
+  groupItemIcon: {
     width: 32,
     height: 32,
     borderRadius: radius.sm,

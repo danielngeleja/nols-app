@@ -1,0 +1,7 @@
+import { expect, it } from "vitest";
+import { companyContactUrl, companyWhatsAppUrl } from "./operatorCompanyLinks";
+it("opens valid company contact channels using their saved values",()=>{expect(companyContactUrl("email","office@example.test")).toBe("mailto:office%40example.test");expect(companyContactUrl("phone","+255 765 012 370")).toBe("tel:+255765012370");expect(companyContactUrl("website","nolsaf.com")).toBe("https://nolsaf.com/");expect(companyContactUrl("website","https://example.test:8443/company")).toBe("https://example.test:8443/company");});
+it("does not turn unsupported schemes or credentials into company website actions",()=>{for(const value of ["javascript:alert(1)","data:text/html,test","file:///secret","https://user:password@example.test","//example.test","https://example.test\nnext"])expect(companyContactUrl("website",value)).toBeNull();});
+it("does not expose broken phone or email actions",()=>{expect(companyContactUrl("phone","CALL-ME")).toBeNull();expect(companyContactUrl("email","a@example.test\r\nsubject=bad")).toBeNull();expect(companyContactUrl("website","")).toBeNull();});
+
+it("opens WhatsApp using the saved number in international format",()=>{expect(companyWhatsAppUrl("0745766726")).toBe("https://wa.me/255745766726");expect(companyWhatsAppUrl("+255 745 766 726")).toBe("https://wa.me/255745766726");expect(companyWhatsAppUrl("+44 7700 900123")).toBe("https://wa.me/447700900123");expect(companyWhatsAppUrl("javascript:alert(1)")).toBeNull();expect(companyWhatsAppUrl("0745")).toBeNull();});

@@ -1,6 +1,10 @@
+import { requestTransport } from "./requestTransport";
+import { reportSessionInvalidation } from "./authEvents";
+export { subscribeSessionInvalidation } from "./authEvents";
 import { Platform } from "react-native";
 
 type RequestOptions = {
+  signal?: AbortSignal;
   method?: "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
   body?: unknown;
   token?: string | null;
@@ -70,25 +74,26 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
   }
 
   const baseUrl = apiBaseUrl();
-  let response: Response;
+  let response: Response, text: string;
   try {
-    response = await fetch(`${baseUrl}${path}`, {
+    ({ response, text } = await requestTransport(`${baseUrl}${path}`, {
       method: options.method ?? "GET",
       headers,
       body: options.body != null ? JSON.stringify(options.body) : undefined
-    });
+    }, 25000, options.signal));
   } catch (error) {
+    if (error instanceof Error && error.name === "AbortError") throw error;
     const reason = error instanceof Error ? error.message : "Network request failed";
-    throw Object.assign(new Error("We could not connect to NoLSAF right now. Check your connection and try again."), {
+    throw Object.assign(new Error(reason), {
       status: 0,
       payload: { baseUrl, path, reason }
     }) as ApiError;
   }
 
-  const text = await response.text();
   const payload = text ? safeJson(text) : null;
 
   if (!response.ok) {
+    reportSessionInvalidation(path, options.token, response.status, payload);
     const message =
       typeof payload === "object" && payload && "message" in payload
         ? String((payload as { message?: unknown }).message)
@@ -130,24 +135,25 @@ export async function apiUploadFile<T>(
   if (params.token) headers.Authorization = `Bearer ${params.token}`;
 
   const baseUrl = apiBaseUrl();
-  let response: Response;
+  let response: Response, text: string;
   try {
-    response = await fetch(`${baseUrl}${path}`, {
+    ({ response, text } = await requestTransport(`${baseUrl}${path}`, {
       method: "POST",
       headers,
       body: form
-    });
+    }, 90000));
   } catch (error) {
+    if (error instanceof Error && error.name === "AbortError") throw error;
     const reason = error instanceof Error ? error.message : "Network request failed";
-    throw Object.assign(new Error("We could not connect to NoLSAF right now. Check your connection and try again."), {
+    throw Object.assign(new Error(reason), {
       status: 0,
       payload: { baseUrl, path, reason }
     }) as ApiError;
   }
 
-  const text = await response.text();
   const payload = text ? safeJson(text) : null;
   if (!response.ok) {
+    reportSessionInvalidation(path, params.token, response.status, payload);
     const message =
       typeof payload === "object" && payload && "message" in payload
         ? String((payload as { message?: unknown }).message)

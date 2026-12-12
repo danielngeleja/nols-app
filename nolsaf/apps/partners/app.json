@@ -4,7 +4,7 @@
     "slug": "nolsaf-partners",
     "scheme": "nolsafpartners",
     "version": "0.1.0",
-    "orientation": "portrait",
+    "orientation": "default",
     "userInterfaceStyle": "light",
     "newArchEnabled": true,
     "assetBundlePatterns": [
@@ -17,14 +17,17 @@
         "webcredentials:nolsaf.com"
       ],
       "infoPlist": {
-        "NSCameraUsageDescription": "NoLSAF Partners uses the camera to scan guest booking QR codes for check in validation."
+        "NSCameraUsageDescription": "NoLSAF Partners uses the camera to scan guest booking QR codes for check in validation.",
+        "NSFaceIDUsageDescription": "Allow NoLSAF Partners to use Face ID to unlock your workspace."
       }
     },
     "android": {
       "package": "com.nolsaf.partners",
       "permissions": [
-        "CAMERA"
-      ]
+        "CAMERA",
+        "POST_NOTIFICATIONS"
+      ],
+      "softwareKeyboardLayoutMode": "resize"
     },
     "web": {
       "bundler": "metro"
@@ -45,7 +48,14 @@
           "cameraPermission": "NoLSAF Partners uses the camera to scan guest booking QR codes for check in validation."
         }
       ],
-      "@rnmapbox/maps"
+      "@rnmapbox/maps",
+      [
+        "expo-local-authentication",
+        {
+          "faceIDPermission": "Allow NoLSAF Partners to use Face ID to unlock your workspace."
+        }
+      ],
+      "expo-notifications"
     ]
   }
 }

@@ -482,6 +482,7 @@ router.post("/advances/:advanceId/action", async (req: any, res) => {
         const operatorAgent = await prisma.agent.findUnique({ where: { id: row.booking.operatorAgentId }, select: { userId: true } });
         if (operatorAgent?.userId) {
           await notifyUser(operatorAgent.userId, next === "APPROVED" ? "agent_advance_approved" : "agent_advance_rejected", {
+            advanceId: row.id,
             tourBookingId: row.booking.id,
             bookingCode: row.booking.bookingCode,
             reason: next === "REJECTED" ? reason : null,

@@ -108,8 +108,16 @@ export function reportQuery(filters: OwnerReportFilters) {
 }
 
 export async function fetchOwnerReportProperties({ token }: { token: string | null }): Promise<OwnerReportProperty[]> {
-  const payload = await apiRequest<{ items?: OwnerReportProperty[] }>("/api/owner/properties/mine?status=APPROVED&pageSize=100", { token });
-  return Array.isArray(payload.items) ? payload.items : [];
+  const items:OwnerReportProperty[]=[];
+  for(let page=1;;page++){
+    const payload=await apiRequest<{items?:OwnerReportProperty[];total?:number}>(`/api/owner/properties/mine?pageSize=100&page=${page}`,{token});
+    if(!Array.isArray(payload.items))throw new Error("Report properties could not be loaded.");
+    items.push(...payload.items);
+    if(payload.total!=null&&Number.isFinite(Number(payload.total))&&items.length>=Number(payload.total))break;
+    if(!payload.items.length||payload.total==null&&payload.items.length<100)break;
+    if(payload.total==null)throw new Error("The property list is incomplete. Please try again.");
+  }
+  return items;
 }
 
 export async function fetchOwnerReport<T>({
@@ -136,9 +144,11 @@ export function addDaysUtc(date: Date, days: number) {
   return new Date(date.getTime() + days * 864e5);
 }
 
-export function startOfTodayUtc() {
-  const now = new Date();
-  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+/** UTC-midnight Date representing today's Tanzania calendar date. */
+export function startOfTodayUtc(now=new Date()) {
+  const day=new Intl.DateTimeFormat("en-GB",{timeZone:"Africa/Dar_es_Salaam",year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(now);
+  const get=(type:string)=>Number(day.find(part=>part.type===type)?.value);
+  return new Date(Date.UTC(get("year"),get("month")-1,get("day")));
 }
 
 export function monthStartUtc(date = startOfTodayUtc()) {
@@ -146,8 +156,9 @@ export function monthStartUtc(date = startOfTodayUtc()) {
 }
 
 export function compactTzs(value: number | string | null | undefined) {
-  const n = Number(value ?? 0);
-  if (!Number.isFinite(n)) return "TZS 0";
+  if(value==null||String(value).trim()==="")return "—";
+  const n = Number(value);
+  if (!Number.isFinite(n)) return "—";
   const abs = Math.abs(n);
   if (abs >= 1_000_000_000) return `TZS ${(n / 1_000_000_000).toFixed(1)}B`;
   if (abs >= 1_000_000) return `TZS ${(n / 1_000_000).toFixed(1)}M`;
@@ -156,8 +167,9 @@ export function compactTzs(value: number | string | null | undefined) {
 }
 
 export function formatTzsFull(value: number | string | null | undefined) {
-  const n = Number(value ?? 0);
-  if (!Number.isFinite(n)) return "TZS 0";
+  if(value==null||String(value).trim()==="")return "—";
+  const n = Number(value);
+  if (!Number.isFinite(n)) return "—";
   return `TZS ${Math.round(n).toLocaleString()}`;
 }
 

@@ -1,3 +1,10 @@
+import { EMPTY_LONG_STAY_TERMS, type LongStayTermsDraft } from "./longStayTerms";
+import type { PropertyBookingMode } from "./bookingMode";
+import type { BedroomLayout } from "./listingInventory";
+import type { FloorUses } from "./floorUses";
+import type { PhotoArea } from "./photoAreas";
+import type { ElectricityRule } from "./electricityRule";
+import type { EventTerms } from "./eventHireTypes";
 import type { REACH_MODES } from "./data";
 
 // ── Primitives ─────────────────────────────────────────────────────────────
@@ -12,6 +19,17 @@ export type RoomBeds = {
 };
 
 export type RoomSpec = {
+  [key: string]: unknown;
+  code?: string;
+  bookingMode?: "ROOM" | "ENTIRE_UNIT";
+  unitStyle?: "UNIT";
+  bedrooms?: BedroomLayout[];
+  maxGuestsPerUnit?: number;
+  includedGuests?: number;
+  extraGuestFee?: number;
+  floors?: number[];
+  floorDistribution?: Record<number, number>;
+  towelColor?: string;
   _localId: string;        // uuid for list key
   type: string;            // "Single" | "Double" | ...
   otherType: string;
@@ -39,6 +57,11 @@ export type Facility = {
 export type ServicesData = {
   parking: "no" | "free" | "paid" | "";
   parkingPrice: string;
+  parkingSpaces?: number;
+  parkingCovered?: boolean;
+  privateChef?: boolean;
+  playground?: boolean;
+  cleaningService?: boolean;
   breakfastIncluded: boolean;
   breakfastAvailable: boolean;
   restaurant: boolean;
@@ -60,7 +83,16 @@ export type ServicesData = {
 
 export type HouseRules = {
   checkInFrom: string;
+  checkInTo: string;
   checkOutFrom: string;
+  checkOutTo: string;
+  smokingPolicy?: "" | "outside" | "none" | "allowed";
+  overnightGuests?: "" | "allowed" | "limited" | "none";
+  overnightNights?: number;
+  quietFrom?: string;
+  quietTo?: string;
+  electricity?: ElectricityRule;
+  cancellationPolicy?: "" | "FREE" | "STANDARD";
   petsAllowed: boolean | null;
   petsNote: string;
   smokingNotAllowed: boolean | null;
@@ -70,6 +102,19 @@ export type HouseRules = {
 // ── Main draft shape ───────────────────────────────────────────────────────
 
 export type PropertyDraft = {
+  bookingMode: PropertyBookingMode;
+  rentalMode: "NIGHTLY" | "LONG_STAY";
+  longStay: LongStayTermsDraft;
+  floorUses: FloorUses;
+  photoAreas: Record<string, PhotoArea>;
+  savedServices: Record<string, unknown>;
+  eventHireIncluded: boolean;
+  eventTerms?: EventTerms;
+  eventPhotos: string[];
+  eventConsent: boolean;
+  eventVersion?: string;
+  eventLocked?: boolean;
+  eventStatus?: string;
   // Step 1 — Basics
   title: string;
   type: string;
@@ -81,6 +126,7 @@ export type PropertyDraft = {
   district: string;
   ward: string;
   street: string;
+  apartment: string;
   city: string;
   zip: string;
   country: string;
@@ -134,7 +180,9 @@ export const EMPTY_SERVICES: ServicesData = {
 
 export const EMPTY_HOUSE_RULES: HouseRules = {
   checkInFrom: "",
+  checkInTo: "",
   checkOutFrom: "",
+  checkOutTo: "",
   petsAllowed: null,
   petsNote: "",
   smokingNotAllowed: null,
@@ -142,6 +190,9 @@ export const EMPTY_HOUSE_RULES: HouseRules = {
 };
 
 export const EMPTY_DRAFT: PropertyDraft = {
+  bookingMode: "ROOM", rentalMode: "NIGHTLY", longStay: EMPTY_LONG_STAY_TERMS,
+  floorUses: {}, photoAreas: {}, savedServices: {},
+  eventHireIncluded: false, eventPhotos: [], eventConsent: false,
   title: "",
   type: "",
   otherType: "",
@@ -152,6 +203,7 @@ export const EMPTY_DRAFT: PropertyDraft = {
   district: "",
   ward: "",
   street: "",
+  apartment: "",
   city: "",
   zip: "",
   country: "Tanzania",
@@ -183,6 +235,11 @@ export type TourismSite = {
 };
 
 export type ListProperty = {
+  nrmsBookingKey?: string;
+  slug?: string;
+  rentalMode?: "NIGHTLY" | "LONG_STAY";
+  longStay?: { monthlyRent: number; currency: string; minTermMonths: number } | null;
+  roomsSpec?: unknown[];
   id: number;
   status: string;
   title: string;

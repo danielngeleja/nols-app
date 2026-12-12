@@ -1,0 +1,10 @@
+import { beforeEach, expect, it, vi } from "vitest";
+vi.mock("@nolsaf/native-ui", () => ({ apiRequest: vi.fn() }));
+import { apiRequest } from "@nolsaf/native-ui";
+import { fetchPackagePerformance, packageMoneyLabel } from "./operatorPackagePerformance";
+const request = vi.mocked(apiRequest);
+function response() { const days = Array.from({ length: 14 }, (_,i) => ({ date: new Date(Date.UTC(2026,11,i + 1)).toISOString().slice(0,10), bookings: i === 13 ? 2 : 0, revenue: i === 13 ? [{ currency: "USD", amount: 250 }] : [] })); return { ok: true, performance: { items: [{ key: "safari", bookingsReceived: 20, completed: 10, cancelled: 1, revenue: [{ currency: "USD", amount: 2500 }], recentBookings: 2, previousBookings: 1, changePercent: 100, recentRevenue: [{ currency: "USD", amount: 250 }], previousRevenue: [{ currency: "USD", amount: 125 }], days }], from: "2026-12-01", to: "2026-12-14", previousFrom: "2026-11-17", previousTo: "2026-11-30", timezone: "Africa/Dar_es_Salaam", generatedAt: "2026-12-14T08:00:00Z" } }; }
+beforeEach(() => request.mockReset());
+it("loads current package figures from the authenticated API without a client-side history cap", async () => { request.mockResolvedValueOnce(response()); const data = await fetchPackagePerformance("session"); expect(data.items[0].bookingsReceived).toBe(20); expect(request).toHaveBeenCalledWith("/api/agent/packages/performance", { token: "session" }); });
+it("does not replace missing statistics, invalid totals or invented growth with zeroes", async () => { for (const fixture of [null, { ok: false }, (() => { const r=response();r.performance.items[0].recentBookings=30;return r; })(), (() => { const r=response();r.performance.items[0].changePercent=999;return r; })()]) { request.mockResolvedValueOnce(fixture); await expect(fetchPackagePerformance("session")).rejects.toThrow(/could not be verified/); } });
+it("keeps actual currencies separate in displayed revenue", () => { expect(packageMoneyLabel([{ currency: "USD", amount: 125 }, { currency: "TZS", amount: 300000 }])).toBe("USD 125 · TZS 300,000"); expect(packageMoneyLabel([])).toBe("No revenue recorded"); });

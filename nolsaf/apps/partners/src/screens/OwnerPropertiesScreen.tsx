@@ -4,6 +4,8 @@ import {
   ArrowLeft,
   ArrowRight,
   Building2,
+  CalendarRange,
+  Moon,
   CheckCircle2,
   ChevronRight,
   Circle,
@@ -32,6 +34,7 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { useAuth } from "../auth";
+import { listedPropertyRate } from "../ownerPropertyDetails";
 import { OwnerManageSheet } from "./OwnerManageSheet";
 import { STATUS_META } from "./property/data";
 import type { ListProperty } from "./property/types";
@@ -333,7 +336,7 @@ export function OwnerPropertiesScreen({ visible, onClose, onAddProperty, onEditP
     <OwnerManageSheet
       property={manageProp}
       visible={manageProp !== null}
-      onClose={() => setManageProp(null)}
+      onClose={() => { setManageProp(null); void load(); }}
       onEdit={(id) => { setManageProp(null); onEditProperty(id); }}
     />
     </>
@@ -360,9 +363,8 @@ function PropertyCard({
   const meta     = STATUS_META[property.status] ?? STATUS_META["DRAFT"];
   const thumb    = Array.isArray(property.photos) && property.photos.length > 0 ? property.photos[0] : null;
   const location = [property.city, property.district, property.regionName].filter(Boolean).join(", ");
-  const price    = property.basePrice
-    ? `${property.currency ?? "TZS"} ${Number(property.basePrice).toLocaleString()}/night`
-    : null;
+  const rate = listedPropertyRate(property);
+  const price = rate.amount != null && rate.amount > 0 ? `${rate.currency} ${rate.amount.toLocaleString()}/${rate.period}` : null;
   const isDraft  = property.status === "DRAFT";
 
   const stepsDone: Record<string, boolean> = {
@@ -403,6 +405,7 @@ function PropertyCard({
           </View>
         )}
         {thumb && <View style={styles.photoGradientOverlay} pointerEvents="none" />}
+        <View style={styles.stayModeBadge}>{property.rentalMode === "LONG_STAY" ? <CalendarRange size={12} color={colors.white} /> : <Moon size={12} color={colors.white} />}<AppText style={styles.stayModeLabel}>{property.rentalMode === "LONG_STAY" ? "Long stay" : "Nightly stay"}</AppText></View>
         {isDraft ? (
           <View style={styles.statusBadge}>
             <PenLine size={9} color={colors.white} />
@@ -553,7 +556,7 @@ function formatDate(iso: string): string {
 
 // ── Styles ──────────────────────────────────────────────────────────────────
 
-const styles = StyleSheet.create({
+const styles = StyleSheet.create({ stayModeBadge: { position: "absolute", top: 8, left: 8, flexDirection: "row", alignItems: "center", gap: 4, backgroundColor: colors.primaryDeep, paddingHorizontal: 7, paddingVertical: 5, borderRadius: radius.sm }, stayModeLabel: { color: colors.white, fontSize: 10, fontWeight: "600" },
   root: { flex: 1, backgroundColor: colors.surface },
   header: {
     flexDirection: "row", alignItems: "center", justifyContent: "space-between",

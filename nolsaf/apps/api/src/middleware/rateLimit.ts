@@ -471,7 +471,15 @@ export const limitLoginAttempts = rateLimit({
   limit: 10, // 10 login attempts per IP per 15 minutes
   standardHeaders: true,
   legacyHeaders: false,
-  message: { error: "Too many login attempts. Please wait 15 minutes before trying again." },
+  message: (req: any) => {
+    const reset = req.rateLimit?.resetTime;
+    const until = reset instanceof Date ? reset.getTime() : NaN;
+    return {
+      error: "Too many login attempts. Please wait before trying again.",
+      code: "LOGIN_RATE_LIMITED",
+      ...(Number.isFinite(until) ? { cooldownUntil: until, retryAfterSeconds: Math.max(0, Math.ceil((until - Date.now()) / 1000)) } : {}),
+    };
+  },
   skipSuccessfulRequests: true, // Don't count successful logins
 });
 

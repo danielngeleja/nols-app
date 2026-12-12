@@ -13,6 +13,9 @@ import {
   View,
 } from "react-native";
 
+import { Choice } from "../propertyForm";
+import { LivingRulesSection } from "../LivingRulesSection";
+import { inventoryTotals } from "../propertyContract";
 import { PAYMENT_MODES } from "../data";
 import type { HouseRules, PropertyDraft } from "../types";
 
@@ -23,6 +26,7 @@ type Props = {
   setDraft: React.Dispatch<React.SetStateAction<PropertyDraft>>;
   onNext: (d: PropertyDraft) => Promise<void>;
   saving: boolean;
+  rulesOnly?: boolean;
 };
 
 // ── Payment meta ────────────────────────────────────────────────────────────
@@ -36,7 +40,7 @@ const PAYMENT_META: Record<string, PMeta> = {
 
 // ── Component ──────────────────────────────────────────────────────────────
 
-export function TotalsStep({ draft, setDraft, onNext, saving }: Props) {
+export function TotalsStep({ draft, setDraft, onNext, saving, rulesOnly = false }: Props) {
   const [formError, setFormError] = useState<string | null>(null);
 
   const set = <K extends keyof PropertyDraft>(key: K, val: PropertyDraft[K]) =>
@@ -46,20 +50,9 @@ export function TotalsStep({ draft, setDraft, onNext, saving }: Props) {
     setDraft(d => ({ ...d, houseRules: { ...d.houseRules, [key]: val } }));
 
   useEffect(() => {
-    if (!draft.totalBedrooms && draft.roomsSpec.length > 0) {
-      const totalRooms = draft.roomsSpec.reduce((s, r) => s + Number(r.count || 1), 0);
-      const totalBeds  = draft.roomsSpec.reduce((s, r) => {
-        const beds = Object.values(r.beds).reduce((a, b) => a + b, 0);
-        return s + beds * Number(r.count || 1);
-      }, 0);
-      setDraft(d => ({
-        ...d,
-        totalBedrooms: d.totalBedrooms || String(totalRooms),
-        maxGuests:     d.maxGuests     || String(totalBeds),
-      }));
-    }
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    const totals = inventoryTotals(draft.roomsSpec);
+    setDraft(d => d.totalBedrooms === String(totals.bedrooms) && d.maxGuests === String(totals.guests) ? d : ({ ...d, totalBedrooms: String(totals.bedrooms), maxGuests: String(totals.guests) }));
+  }, [draft.roomsSpec, setDraft]);
 
   const togglePaymentMode = (key: string) =>
     setDraft(d => ({
@@ -70,11 +63,11 @@ export function TotalsStep({ draft, setDraft, onNext, saving }: Props) {
     }));
 
   const handleNext = () => {
-    if (!draft.totalBathrooms || Number(draft.totalBathrooms) < 1) {
+    if (!rulesOnly && (!draft.totalBathrooms || Number(draft.totalBathrooms) < 1)) {
       setFormError("Total bathrooms is required.");
       return;
     }
-    if (!draft.maxGuests || Number(draft.maxGuests) < 1) {
+    if (!rulesOnly && (!draft.maxGuests || Number(draft.maxGuests) < 1)) {
       setFormError("Max guests must be at least 1.");
       return;
     }
@@ -87,6 +80,7 @@ export function TotalsStep({ draft, setDraft, onNext, saving }: Props) {
   return (
     <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
 
+      {!rulesOnly ? <>
       {/* ── Room counts ── */}
       <SectionCard icon={BedDouble} title="Room Counts" iconColor="#0284c7" iconBg="#e0f2fe">
         <View style={styles.countGrid}>
@@ -142,6 +136,7 @@ export function TotalsStep({ draft, setDraft, onNext, saving }: Props) {
         />
       </SectionCard>
 
+      </> : null}
       {/* ── House Rules ── */}
       <SectionCard icon={Clock} title="House Rules" iconColor="#374151" iconBg="#f3f4f6" optional>
         {/* Check-in / Check-out */}
@@ -171,15 +166,15 @@ export function TotalsStep({ draft, setDraft, onNext, saving }: Props) {
             <AppText variant="caption" style={styles.ruleGroupLabel}>Pets allowed?</AppText>
           </View>
           <View style={styles.tripleRow}>
-            {([{ v: true, l: "Yes" }, { v: false, l: "No" }, { v: null, l: "Ask us" }] as const).map(opt => (
+            {([{ v: true, l: "Yes" }, { v: false, l: "No" }, { v: null, l: "Ask us" }] as const).filter(opt => !(rulesOnly && draft.rentalMode === "LONG_STAY" && opt.v === null)).map(opt => (
               <Pressable
                 key={String(opt.v)}
-                onPress={() => setRule("petsAllowed", opt.v)}
-                style={[styles.tripPill, r.petsAllowed === opt.v && styles.tripPillActive]}
+                onPress={() => setDraft(d => ({ ...d, houseRules: { ...d.houseRules, petsAllowed: opt.v }, ...(d.rentalMode === "LONG_STAY" ? { longStay: { ...d.longStay, petsAllowed: opt.v === true } } : {}) }))}
+                style={[styles.tripPill, (rulesOnly ? r.petsAllowed : draft.rentalMode === "LONG_STAY" ? draft.longStay.petsAllowed : r.petsAllowed) === opt.v && styles.tripPillActive]}
                 accessibilityRole="radio"
               >
-                <AppText variant="caption" weight={r.petsAllowed === opt.v ? "semiBold" : "regular"}
-                  style={r.petsAllowed === opt.v ? styles.tripPillTextActive : undefined}>
+                <AppText variant="caption" weight={(rulesOnly ? r.petsAllowed : draft.rentalMode === "LONG_STAY" ? draft.longStay.petsAllowed : r.petsAllowed) === opt.v ? "semiBold" : "regular"}
+                  style={(rulesOnly ? r.petsAllowed : draft.rentalMode === "LONG_STAY" ? draft.longStay.petsAllowed : r.petsAllowed) === opt.v ? styles.tripPillTextActive : undefined}>
                   {opt.l}
                 </AppText>
               </Pressable>
@@ -195,29 +190,6 @@ export function TotalsStep({ draft, setDraft, onNext, saving }: Props) {
           )}
         </View>
 
-        {/* Smoking */}
-        <View style={styles.ruleGroup}>
-          <View style={styles.ruleGroupHeader}>
-            <Clock size={14} color={colors.softText} />
-            <AppText variant="caption" style={styles.ruleGroupLabel}>Smoking policy</AppText>
-          </View>
-          <View style={styles.tripleRow}>
-            {([{ v: true, l: "No smoking" }, { v: false, l: "Allowed" }, { v: null, l: "Designated" }] as const).map(opt => (
-              <Pressable
-                key={String(opt.v)}
-                onPress={() => setRule("smokingNotAllowed", opt.v)}
-                style={[styles.tripPill, r.smokingNotAllowed === opt.v && styles.tripPillActive]}
-                accessibilityRole="radio"
-              >
-                <AppText variant="caption" weight={r.smokingNotAllowed === opt.v ? "semiBold" : "regular"}
-                  style={r.smokingNotAllowed === opt.v ? styles.tripPillTextActive : undefined}>
-                  {opt.l}
-                </AppText>
-              </Pressable>
-            ))}
-          </View>
-        </View>
-
         <AppInput
           label="Other rules (optional)"
           value={r.other}
@@ -230,13 +202,13 @@ export function TotalsStep({ draft, setDraft, onNext, saving }: Props) {
 
       {/* ── Cancellation ── */}
       <SectionCard icon={RefreshCw} title="Cancellation Policy" iconColor="#0f766e" iconBg="#ccfbf1">
-        <IconToggle
+        {rulesOnly ? <Choice label="Cancellation policy" value={r.cancellationPolicy || ""} options={[{key:"",label:"Not specified"},{key:"FREE",label:"Free cancellation"},{key:"STANDARD",label:"Standard booking terms"}]} onChange={value => setDraft(d => ({...d, freeCancellation:value === "FREE", houseRules:{...d.houseRules,cancellationPolicy:value as typeof r.cancellationPolicy}}))}/> : <IconToggle
           icon={RefreshCw} iconColor="#0f766e" iconBg="#ccfbf1"
           label="Free cancellation"
           desc="Guests can cancel for free before check-in"
           value={draft.freeCancellation}
           onChange={v => set("freeCancellation", v)}
-        />
+        />}
       </SectionCard>
 
       {/* ── Payment modes ── */}
@@ -270,13 +242,14 @@ export function TotalsStep({ draft, setDraft, onNext, saving }: Props) {
         </View>
       </SectionCard>
 
+      <LivingRulesSection draft={draft} setDraft={setDraft} />
       {formError ? (
         <AppText variant="caption" style={styles.formError}>{formError}</AppText>
       ) : null}
 
       <View style={styles.footer}>
         <AppButton
-          title={saving ? "Saving..." : "Continue to Photos"}
+          title={saving ? "Saving..." : rulesOnly ? "Save house rules" : "Continue to Photos"}
           onPress={handleNext}
           disabled={saving}
           variant="primary"

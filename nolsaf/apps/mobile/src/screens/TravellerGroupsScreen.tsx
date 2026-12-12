@@ -27,7 +27,7 @@ import {
 } from "lucide-react-native";
 import * as DocumentPicker from "expo-document-picker";
 import { useCallback, useState } from "react";
-import { ActivityIndicator, Alert, Image, Modal, Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { ActivityIndicator, Alert, AppState, Image, Modal, Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { useAuth } from "../auth";
@@ -140,6 +140,9 @@ function TripPicker({ navigation }: { navigation: Props["navigation"] }) {
   useFocusEffect(
     useCallback(() => {
       void load();
+      const sub = AppState.addEventListener("change", state => { if (state === "active") void load(); });
+      const timer = setInterval(() => { if (AppState.currentState === "active") void load(); }, 60000);
+      return () => { sub.remove(); clearInterval(timer); };
     }, [load])
   );
 
@@ -295,11 +298,12 @@ function formFrom(member: TourGroupMember): FormState {
   };
 }
 
-function GroupRoster({ tourBookingId, tourBookingRef, tourBookingTitle }: { tourBookingId: number; tourBookingRef?: string | null; tourBookingTitle?: string }) {
+function GroupRoster({ tourBookingId, tourBookingRef, tourBookingTitle }: { tourBookingId?: number; tourBookingRef?: string | null; tourBookingTitle?: string }) {
   // API paths use the opaque tr_ reference when the list provided one.
-  const tourKey = tourBookingRef || tourBookingId;
+  const tourKey = tourBookingRef || tourBookingId!;
   const { token } = useAuth();
   const [members, setMembers] = useState<TourGroupMember[]>([]);
+  const [bookingDocuments, setBookingDocuments] = useState<NonNullable<import("../tours/types").TourGroupMembersResponse["bookingDocuments"]>>([]);
   const [bookingTitle, setBookingTitle] = useState(tourBookingTitle || "");
   const [bookingCode, setBookingCode] = useState<string | null>(null);
   const [travelerCount, setTravelerCount] = useState<number | null>(null);
@@ -318,6 +322,7 @@ function GroupRoster({ tourBookingId, tourBookingRef, tourBookingTitle }: { tour
     try {
       const res = await fetchTourGroupMembers(token, tourKey);
       setMembers(res.members || []);
+      setBookingDocuments(res.bookingDocuments || []);
       if (res.title) setBookingTitle(res.title);
       setBookingCode(res.bookingCode || null);
       setTravelerCount(res.travelerCount ?? null);
@@ -383,6 +388,8 @@ function GroupRoster({ tourBookingId, tourBookingRef, tourBookingTitle }: { tour
         </View>
       </View>
 
+      {bookingDocuments.length ? <View style={styles.section}><AppText variant="titleSm" weight="extraBold">Trip document feedback</AppText>{bookingDocuments.map(doc => <View key={doc.id} style={[styles.card, { padding: 14, gap: 7 }]}><AppText variant="bodySmall" weight="bold">{doc.label || doc.type}</AppText><AppText variant="caption" tone={doc.reviewStatus === "NEEDS_CORRECTION" ? "warning" : doc.reviewStatus === "ACCEPTED" ? "success" : "primary"}>{doc.correctionStatus === "RESUBMITTED" ? "Replacement received · awaiting review" : doc.reviewStatus === "ACCEPTED" ? "Accepted for processing" : doc.reviewStatus === "NEEDS_CORRECTION" ? "Needs correction" : "Awaiting operator review"}</AppText>{doc.reviewNote ? <AppText variant="caption" tone="muted">{doc.reviewNote}</AppText> : null}<AppText variant="caption" tone="soft">Update this file in your trip’s Required Documents. Document acceptance does not mean a permit has been issued.</AppText></View>)}</View> : null}
+
       <View style={styles.section}>
         <View style={styles.sectionHead}>
           <AppText variant="titleSm" weight="extraBold">Travellers</AppText>
@@ -419,6 +426,12 @@ function GroupRoster({ tourBookingId, tourBookingRef, tourBookingTitle }: { tour
                       <AppText variant="caption" weight="bold" tone="warning" numberOfLines={1} style={styles.flex}>Missing {missing.join(", ")}</AppText>
                     </View>
                   )}
+                  <View style={{ gap: 4, marginTop: 7, paddingTop: 7, borderTopWidth: 1, borderTopColor: colors.border }}>
+                    <AppText variant="caption" weight="bold" tone={member.permitStatus === "APPROVED" ? "success" : member.permitStatus === "REJECTED" ? "warning" : "primary"}>Permit processing · {member.permitStatus === "APPROVED" ? "Approved" : member.permitStatus === "PROCESSING" ? "Processing" : member.permitStatus === "REJECTED" ? "Needs correction" : member.permitStatus === "NOT_STARTED" ? "Not started" : "Awaiting operator review"}</AppText>
+                    {member.permitNote ? <AppText variant="caption" tone="muted">{member.permitNote}</AppText> : null}
+                    {member.permitUpdatedAt ? <AppText variant="caption" tone="soft">Updated {new Date(member.permitUpdatedAt).toLocaleString("en-GB", { timeZone: "Africa/Dar_es_Salaam" })} · EAT</AppText> : null}
+                    {member.documentConcerns?.map((concern, concernIndex) => <View key={`${concern.id}-${concernIndex}`} style={{ paddingVertical: 5, gap: 3 }}><AppText variant="caption" weight="bold" tone={concern.status === "RESOLVED" ? "success" : concern.status === "RESUBMITTED" ? "primary" : "warning"}>{concern.status === "RESOLVED" ? "Correction reviewed" : concern.status === "RESUBMITTED" ? "Updated details received · awaiting review" : "Correction requested"}</AppText><AppText variant="caption" tone="muted">{concern.message}</AppText>{concern.resolvedAt || concern.resubmittedAt ? <AppText variant="caption" tone="soft">{new Date(concern.resolvedAt || concern.resubmittedAt!).toLocaleString("en-GB", { timeZone: "Africa/Dar_es_Salaam" })} · EAT</AppText> : null}</View>)}
+                  </View>
                 </View>
                 {removingId === member.id ? (
                   <ActivityIndicator color={colors.danger} />
@@ -469,7 +482,7 @@ function GroupRoster({ tourBookingId, tourBookingRef, tourBookingTitle }: { tour
       <View style={styles.noteBox}>
         <ClipboardCheck color={colors.primary} size={16} />
         <AppText variant="caption" tone="muted" style={styles.flex}>
-          Your operator sees this list for their guest manifest. A traveller is ready once their nationality, date of birth, document number and ID scan are added.
+          These details belong to this booking. Complete each traveller’s nationality, birth date, document number and ID scan so your operator can review them. A complete record does not mean a permit has been approved. Operator feedback and processing updates appear under each traveller.
         </AppText>
       </View>
 
@@ -845,8 +858,8 @@ export function TravellerGroupsScreen({ navigation, route }: Props) {
   return (
     <SafeScreen contentStyle={styles.screen}>
       <View style={styles.content}>
-        <ScreenHeader title={tourBookingId ? "Travel group" : "Traveller groups"} onBack={() => navigation.goBack()} />
-        {tourBookingId ? (
+        <ScreenHeader title={tourBookingId || tourBookingRef ? "Travel group" : "Traveller groups"} onBack={() => navigation.goBack()} />
+        {tourBookingId || tourBookingRef ? (
           <GroupRoster tourBookingId={tourBookingId} tourBookingRef={tourBookingRef} tourBookingTitle={tourBookingTitle} />
         ) : (
           <TripPicker navigation={navigation} />

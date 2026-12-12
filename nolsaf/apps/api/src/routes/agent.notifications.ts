@@ -51,6 +51,7 @@ router.get(
     const pageSize = parsed.data.pageSize;
 
     const result = await fetchNotifications({ tab: tab as any, page, pageSize, userId, types: AGENT_INBOX_TYPES } as any);
+    if ('error' in result) return res.status(503).json({error:'notifications_unavailable'});
     return res.json(result);
   }) as any
 );

@@ -14,6 +14,7 @@ export type NativePasskeyItem = {
 };
 
 export type NativePasskeyLoginResponse<TUser = unknown> = {
+  mfaRequired?: boolean; challengeId?: string; method?: "TOTP" | "SMS"; phoneMasked?: string;
   ok?: boolean;
   token?: string;
   user?: TUser;
@@ -62,6 +63,11 @@ export function nativePasskeysSupported(): boolean {
   } catch {
     return false;
   }
+}
+
+/** Signs a server-issued action challenge without starting a login session. */
+export function signNativePasskeyChallenge(publicKey: unknown) {
+  return loadBridge().get(publicKey);
 }
 
 export function formatPasskeyError(error: unknown, fallback = "Passkey failed. Use password or OTP and try again later.") {

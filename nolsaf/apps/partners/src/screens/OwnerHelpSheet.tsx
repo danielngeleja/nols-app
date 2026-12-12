@@ -88,14 +88,13 @@ const FAQS: Faq[] = [
     ]
   },
   {
-    q: "How do I set my payout preferences?",
-    a: "Enter your bank or mobile money details in My Profile → Payout Preferences. The same details apply on web and app.",
+    q: "How do I verify my payout account?",
+    a: "Open Payouts to track your balance and transfers. Add or change a verified bank or mobile money account on the NoLSAF website.",
     steps: [
-      "Open Account → My Profile",
-      "Scroll to Payout Preferences",
-      "Select Bank Transfer or Mobile Money",
-      "Fill in your account details",
-      "Tap Save payout details"
+      "Open Account → Payouts",
+      "Under Payout destination, tap Manage account on web",
+      "Verify the account holder and confirm the change",
+      "Return to the app to see your updated destination"
     ]
   },
   {
@@ -317,7 +316,7 @@ const styles = StyleSheet.create({
   faqStep: { flexDirection: "row", alignItems: "flex-start", gap: spacing[2] },
   faqStepBadge: {
     width: 18, height: 18, borderRadius: radius.full,
-    backgroundColor: colors.brand[50], borderWidth: 1, borderColor: colors.brand[100],
+    backgroundColor: colors.brand[50], borderWidth: 1, borderColor: colors.borderBrand,
     alignItems: "center", justifyContent: "center", marginTop: 1, flexShrink: 0
   },
   faqStepNum: { color: colors.primary, fontSize: 9, fontWeight: "700" },

@@ -1,3 +1,4 @@
+import { unregisterOperatorPush } from "../operatorPush";
 import { apiRequest } from "@nolsaf/native-ui";
 
 import { AgentMe, AuthUser, LoginResponse } from "./types";
@@ -10,6 +11,13 @@ export async function loginWithPassword(email: string, password: string) {
   return apiRequest<LoginResponse>("/api/auth/login-password", {
     method: "POST",
     body: { email, password }
+  });
+}
+
+export function verifyAuthenticatorSignIn(challengeId: string, code: string, useBackupCode: boolean) {
+  return apiRequest<LoginResponse>("/api/auth/mfa/verify", {
+    method: "POST",
+    body: { challengeId, code, useBackupCode }
   });
 }
 
@@ -28,6 +36,7 @@ export async function getAgentMe(token: string) {
 }
 
 export async function logoutSession(token: string | null) {
+  if (token) await unregisterOperatorPush(token).catch(() => undefined);
   return apiRequest<{ ok: boolean }>("/api/auth/logout", {
     method: "POST",
     token

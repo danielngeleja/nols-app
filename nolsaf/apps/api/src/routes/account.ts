@@ -1,3 +1,4 @@
+import { reviewAccountDeletion, closeReviewedAccount } from "../lib/accountDeletion.js";
 import { Router } from "express";
 import type { Request, RequestHandler, Response } from "express";
 import { createHash, randomBytes } from "node:crypto";
@@ -35,8 +36,8 @@ import {
 import { isAllowedDocumentTypeForRole, isTrustedUserDocumentUrl, sanitizeUserDocument } from "../lib/userDocumentSecurity.js";
 import { getRedis } from "../lib/redis.js";
 import { invalidateAuthSessionCacheForUser } from "../lib/authSessionCache.js";
-import { accountMfaBinding, requiresAccountTotp } from "../lib/accountMfaPolicy.js";
-import { setAuthCookie, signUserJwt } from "../lib/sessionManager.js";
+import { accountMfaBinding, requiresAccountMfa } from "../lib/accountMfaPolicy.js";
+import { clearAuthCookie, setAuthCookie, signUserJwt } from "../lib/sessionManager.js";
 import { getWebAuthnRp } from "../lib/webauthnRp.js";
 import {
   generateRegistrationOptions,
@@ -1620,6 +1621,21 @@ function sendPayoutProviderError(req: Request, res: Response, error: unknown): b
 }
 
 /** Resolves the account holder through AzamPay without changing stored payout details. */
+// Shared masked destination read for native/operator clients. Same verified payee gate as claims.
+router.get("/payouts/destination", sensitive as unknown as RequestHandler, (async (req, res) => {
+  try {
+    const account = await prisma.payoutAccount.findFirst({
+      where: { userId: getUserId(req as AuthedRequest), isVerified: true, isActive: true, type: { in: ["BANK", "MOBILE_MONEY"] } },
+      orderBy: [{ isDefault: "desc" }, { id: "asc" }],
+      select: { id: true, type: true, provider: true, accountName: true, accountNumber: true, isVerified: true },
+    });
+    res.json({ ok: true, data: { destination: account ? { ...account, accountNumber: maskSensitiveDestination(account.accountNumber) } : null } });
+  } catch (error) {
+    console.error("account.payout.destination failed", error);
+    res.status(503).json({ ok: false, error: "Your payout destination could not be checked. Please refresh before claiming." });
+  }
+}) as RequestHandler);
+
 const verifyPayoutDestination: RequestHandler = async (req, res) => {
   try {
     const userId = getUserId(req as AuthedRequest);
@@ -2022,8 +2038,8 @@ const setupTotp: RequestHandler = async (req, res) => {
 
     // Writing a new secret over an enabled authenticator silently breaks every
     // code from the app the user already set up, and signs out their sessions.
-    if (user.twoFactorEnabled && user.twoFactorMethod === "TOTP" && user.totpSecretEnc) {
-      return sendError(res, 409, "Authenticator is already on. Turn it off first to set up a new one.");
+    if (user.twoFactorEnabled) {
+      return sendError(res, 409, "Verify and turn off the current two-factor method before setting up an authenticator.");
     }
 
     const issuer = process.env.TOTP_ISSUER || "NoLSAF";
@@ -2061,10 +2077,10 @@ router.post("/2fa/totp/setup", sensitive as unknown as RequestHandler, setupTotp
  */
 async function issueAccountMfaSession(res: Response, userId: number): Promise<string | null> {
   const fresh = await prisma.user.findUnique({ where: { id: userId } });
-  if (!fresh || !requiresAccountTotp(fresh) || !fresh.totpSecretEnc) return null;
+  if (!fresh || !requiresAccountMfa(fresh) || (fresh.twoFactorMethod === "SMS" ? !fresh.phone : !fresh.totpSecretEnc)) return null;
   const token = await signUserJwt(
     { id: fresh.id, role: fresh.role, email: fresh.email },
-    { accountMfa: { method: "totp", binding: accountMfaBinding(fresh) } },
+    { accountMfa: { method: fresh.twoFactorMethod === "SMS" ? "sms" : "totp", binding: accountMfaBinding(fresh) } },
   );
   await setAuthCookie(res, token, fresh.role);
   await invalidateAuthSessionCacheForUser(fresh.id).catch(() => {});
@@ -2088,6 +2104,7 @@ const verifyTotp: RequestHandler = async (req, res) => {
       return sendError(res, 400, "TOTP not initiated");
     }
 
+    if (user.twoFactorEnabled) return sendError(res, 409, "Verify and turn off the current method before enabling an authenticator.");
     const secret = decrypt(user.totpSecretEnc);
     const isValid = verifyTotpCode(code, secret);
     if (!isValid) {
@@ -2153,8 +2170,8 @@ const getSecurity2faProvision: RequestHandler = async (req, res) => {
     const user = await prisma.user.findUnique({ where: { id: userId }, select: { id: true, email: true, phone: true, twoFactorEnabled: true, twoFactorMethod: true } } as any);
     if (!user) return sendError(res, 404, "User not found");
     // See setupTotp: never replace the secret behind an enabled authenticator.
-    if ((user as any).twoFactorEnabled && (user as any).twoFactorMethod === "TOTP") {
-      return sendError(res, 409, "Authenticator is already on. Turn it off first to set up a new one.");
+    if ((user as any).twoFactorEnabled) {
+      return sendError(res, 409, "Verify and turn off the current two-factor method before setting up an authenticator.");
     }
 
     const issuer = process.env.TOTP_ISSUER || "NoLSAF";
@@ -2195,6 +2212,7 @@ const postSecurity2fa: RequestHandler = async (req, res) => {
     if (!user) return sendError(res, 404, "User not found");
 
     if (action === "disable") {
+      if (!(user as any).twoFactorEnabled || (user as any).twoFactorMethod !== "TOTP") return sendError(res, 409, "Use the active method's verification flow to turn off 2FA.");
       // Mirror /account/2fa/disable behavior but accept the hub payload
       let isValid = false;
       if (code.includes("-")) {
@@ -2225,8 +2243,8 @@ const postSecurity2fa: RequestHandler = async (req, res) => {
     }
 
     // enable
-    if ((user as any).twoFactorEnabled && (user as any).twoFactorMethod === "TOTP") {
-      return sendError(res, 409, "Authenticator is already on. Turn it off first to set up a new one.");
+    if ((user as any).twoFactorEnabled) {
+      return sendError(res, 409, "Verify and turn off the current two-factor method before setting up an authenticator.");
     }
     // If secret was provided, persist it first (best-effort)
     if (secret && typeof secret === "string" && secret.trim()) {
@@ -2763,6 +2781,7 @@ const disable2FA: RequestHandler = async (req, res) => {
       return sendError(res, 400, "2FA not enabled");
     }
 
+    if (user.twoFactorMethod !== "TOTP") return sendError(res, 409, "Use SMS verification to turn off SMS 2FA.");
     // Verify code if provided
     let isValid = false;
     if (code) {
@@ -2840,404 +2859,103 @@ const regenCodes: RequestHandler = async (req, res) => {
 };
 router.post("/2fa/codes/regenerate", sensitive as unknown as RequestHandler, regenCodes as unknown as RequestHandler);
 
-/** 2FA: SMS Send - Send OTP code via SMS */
+/** Dedicated 2FA challenges cannot consume profile-change or login SMS codes.
+ * The existing challenge store provides expiry, atomic consumption and five-attempt limits.
+ */
+const sms2faSendLimit = rateLimit({
+  windowMs: 60_000, limit: 1, standardHeaders: true, legacyHeaders: false,
+  keyGenerator: (req: any) => `sms-2fa:${req.user?.id ?? "unknown"}`,
+  message: (req: any) => ({ error: "Please wait before requesting another SMS code.", cooldownUntil: req.rateLimit?.resetTime?.getTime() ?? Date.now() + 60_000 }),
+});
+const sms2faKey = (id: number) => `account-2fa:${id}`;
+function maskPhone(p: string | null): string { return p ? `••••••${p.slice(-3)}` : "•••••••••"; }
+
 const sendSms2FA: RequestHandler = async (req, res) => {
+  const userId = getUserId(req as AuthedRequest);
   try {
-    const validationResult = smsSendSchema.safeParse(req.body);
-    if (!validationResult.success) {
-      return sendError(res, 400, "Invalid input", validationResult.error.issues);
-    }
-
-    const userId = getUserId(req as AuthedRequest);
+    if (!smsSendSchema.safeParse(req.body).success) return sendError(res, 400, "Invalid input");
     const user = await prisma.user.findUnique({ where: { id: userId } });
-    
-    if (!user) {
-      return sendError(res, 404, "User not found");
-    }
-
-    if (!user.phone) {
-      return sendError(res, 400, "Phone number is required for SMS 2FA. Please update your profile.");
-    }
-
-    // Generate 6-digit OTP code
-    const code = String(Math.floor(100000 + Math.random() * 900000));
-    const codeHash = await hashCode(code);
-    const auditHash = hashOtpCode(code);
-    const expiresAt = new Date(Date.now() + 10 * 60 * 1000); // 10 minutes
-
-    // Store OTP in phoneOtp table
-    await prisma.phoneOtp.create({
-      data: {
-        userId: user.id,
-        phone: user.phone,
-        codeHash,
-        expiresAt,
-      },
+    if (!user) return sendError(res, 404, "User not found");
+    if (user.twoFactorEnabled && user.twoFactorMethod !== "SMS") return sendError(res, 409, "Verify and turn off your authenticator before setting up SMS.");
+    if (!user.phone) return sendError(res, 400, "Add a phone number to your profile before setting up SMS.");
+    const code = generateContactChangeOtp();
+    const disabling = user.twoFactorEnabled && user.twoFactorMethod === "SMS";
+    const challenge = await storeContactChangeChallenge(sms2faKey(userId), {
+      field: "phone", value: user.phone, oldValue: null,
+      stage: disabling ? "AUTHORIZE_EXISTING" : "VERIFY_NEW", codeHash: hashContactChangeCode(code),
     });
-
-    // Send SMS
-    const smsResult = await sendSms(user.phone, `NoLSAF 2FA verification code: ${code}`);
-
-    try {
-      const entity = otpEntityKey("PHONE", user.phone, auditHash);
-      await audit(req as AuthedRequest, "NO4P_OTP_SENT", entity, null, {
-        destinationType: "PHONE",
-        destination: user.phone,
-        codeHash: auditHash,
-        codeMasked: maskOtp(code),
-        expiresAt: expiresAt.toISOString(),
-        usedFor: "USER_2FA_ENABLE",
-        provider: (smsResult as any)?.provider ?? null,
-        userRole: (user as any)?.role ?? null,
-        userName: (user as any)?.name ?? null,
-        policyCompliant: true,
-      });
-    } catch {
-      // swallow
+    const delivery = await sendSms(user.phone, `NoLSAF: ${code} is your code to ${disabling ? "turn off" : "enable"} SMS verification.`);
+    if (!delivery?.success) {
+      await deleteContactChangeChallenge(sms2faKey(userId), "phone");
+      return sendError(res, 503, "SMS delivery failed. Try again shortly.");
     }
-
-    await audit(req as AuthedRequest, "USER_2FA_SMS_SENT", `user:${user.id}`);
-    sendSuccess(res, { phoneMasked: maskPhone(user.phone) }, "SMS code sent successfully");
-  } catch (error: any) {
-    console.error('account.2fa.sms.send failed', error);
-    sendError(res, 500, "Failed to send SMS code");
+    await audit(req as AuthedRequest, "USER_2FA_SMS_SENT", `user:${userId}`, null, { purpose: disabling ? "disable" : "enable" }).catch(() => {});
+    sendSuccess(res, { phoneMasked: maskPhone(user.phone), expiresAt: challenge.expiresAt, cooldownUntil: Date.now() + 60_000 }, "SMS code sent successfully");
+  } catch (error) {
+    await deleteContactChangeChallenge(sms2faKey(userId), "phone");
+    console.error("account.2fa.sms.send failed", error);
+    sendError(res, 503, "Could not send a verification code. Try again shortly.");
   }
 };
+router.post("/2fa/sms/send", sensitive as unknown as RequestHandler, sms2faSendLimit, sendSms2FA);
 
-function maskPhone(p: string | null): string {
-  if (!p) return "•••••••••";
-  const tail = p.slice(-3);
-  return `••••••${tail}`;
-}
-
-router.post("/2fa/sms/send", sensitive as unknown as RequestHandler, sendSms2FA as unknown as RequestHandler);
-
-/** 2FA: SMS Verify - Verify OTP code and enable SMS 2FA */
-const verifySms2FA: RequestHandler = async (req, res) => {
-  try {
-    const validationResult = smsVerifySchema.safeParse(req.body);
-    if (!validationResult.success) {
-      return sendError(res, 400, "Invalid input", validationResult.error.issues);
-    }
-
-    const { code } = validationResult.data;
-    const userId = getUserId(req as AuthedRequest);
-
-    const user = await prisma.user.findUnique({ where: { id: userId } });
-    if (!user) {
-      return sendError(res, 404, "User not found");
-    }
-
-    if (!user.phone) {
-      return sendError(res, 400, "Phone number is required");
-    }
-
-    // Find active OTP
-    const otp = await prisma.phoneOtp.findFirst({
-      where: {
-        userId: user.id,
-        phone: user.phone,
-        usedAt: null,
-        expiresAt: { gt: new Date() },
-      },
-      orderBy: { id: "desc" },
-    });
-
-    if (!otp) {
-      return sendError(res, 400, "No active code found. Please request a new one.");
-    }
-
-    // Verify code
-    const isValid = await verifyCode(otp.codeHash, code);
-    if (!isValid) {
-      try {
-        const auditHash = hashOtpCode(code);
-        const entity = otpEntityKey("PHONE", user.phone, auditHash);
-        await audit(req as AuthedRequest, "NO4P_OTP_VERIFY_FAILED", entity, null, {
-          destinationType: "PHONE",
-          destination: user.phone,
-          codeHash: auditHash,
-          usedFor: "USER_2FA_ENABLE",
-          reason: "invalid",
-          userRole: (user as any)?.role ?? null,
-          userName: (user as any)?.name ?? null,
-        });
-      } catch {
-        // swallow
-      }
-      return sendError(res, 400, "Invalid code");
-    }
-
-    // Mark OTP as used and enable SMS 2FA
-    await prisma.$transaction(async (tx: typeof prisma) => {
-      await tx.phoneOtp.update({
-        where: { id: otp.id },
-        data: { usedAt: new Date() },
-      });
-
-      await tx.user.update({
-        where: { id: user.id },
-        data: {
-          twoFactorEnabled: true,
-          twoFactorMethod: "SMS",
-        },
-      });
-    });
-
+function verifySmsChange(disabling: boolean): RequestHandler {
+  return async (req, res) => {
     try {
-      const auditHash = hashOtpCode(code);
-      const entity = otpEntityKey("PHONE", user.phone, auditHash);
-      await audit(req as AuthedRequest, "NO4P_OTP_USED", entity, null, {
-        destinationType: "PHONE",
-        destination: user.phone,
-        codeHash: auditHash,
-        usedAt: new Date().toISOString(),
-        usedFor: "USER_2FA_ENABLE",
-        policyCompliant: true,
-        userRole: (user as any)?.role ?? null,
-        userName: (user as any)?.name ?? null,
-      });
-    } catch {
-      // swallow
-    }
-
-    await audit(req as AuthedRequest, "USER_2FA_ENABLED", `user:${user.id}`, null, { method: "SMS" });
-    sendSuccess(res, null, "SMS 2FA enabled successfully");
-  } catch (error: any) {
-    console.error('account.2fa.sms.verify failed', error);
-    sendError(res, 500, "Failed to verify SMS code");
-  }
-};
-
-router.post("/2fa/sms/verify", sensitive as unknown as RequestHandler, verifySms2FA as unknown as RequestHandler);
-
-/** 2FA: SMS Disable - Disable SMS 2FA */
-const disableSms2FA: RequestHandler = async (req, res) => {
-  try {
-    const validationResult = smsVerifySchema.safeParse(req.body);
-    if (!validationResult.success) {
-      return sendError(res, 400, "Invalid input", validationResult.error.issues);
-    }
-
-    const { code } = validationResult.data;
-    const userId = getUserId(req as AuthedRequest);
-
-    const user = await prisma.user.findUnique({ where: { id: userId } });
-    if (!user) {
-      return sendError(res, 404, "User not found");
-    }
-
-    if (!user.twoFactorEnabled || user.twoFactorMethod !== "SMS") {
-      return sendError(res, 400, "SMS 2FA is not enabled");
-    }
-
-    if (!user.phone) {
-      return sendError(res, 400, "Phone number not found");
-    }
-
-    // Find active OTP for verification
-    const otp = await prisma.phoneOtp.findFirst({
-      where: {
-        userId: user.id,
-        phone: user.phone,
-        usedAt: null,
-        expiresAt: { gt: new Date() },
-      },
-      orderBy: { id: "desc" },
-    });
-
-    if (!otp) {
-      // If no active OTP, send a new one
-      const newCode = String(Math.floor(100000 + Math.random() * 900000));
-      const codeHash = await hashCode(newCode);
-      const auditHash = hashOtpCode(newCode);
-      const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
-
-      await prisma.phoneOtp.create({
-        data: {
-          userId: user.id,
-          phone: user.phone,
-          codeHash,
-          expiresAt,
-        },
-      });
-
-      const smsResult = await sendSms(user.phone, `NoLSAF 2FA disable verification code: ${newCode}`);
-
-      try {
-        const entity = otpEntityKey("PHONE", user.phone, auditHash);
-        await audit(req as AuthedRequest, "NO4P_OTP_SENT", entity, null, {
-          destinationType: "PHONE",
-          destination: user.phone,
-          codeHash: auditHash,
-          codeMasked: maskOtp(newCode),
-          expiresAt: expiresAt.toISOString(),
-          usedFor: "USER_2FA_DISABLE",
-          provider: (smsResult as any)?.provider ?? null,
-          userRole: (user as any)?.role ?? null,
-          userName: (user as any)?.name ?? null,
-          policyCompliant: true,
-        });
-      } catch {
-        // swallow
-      }
-
-      return sendError(res, 400, "A new verification code has been sent to your phone. Please use it to disable 2FA.");
-    }
-
-    // Verify code
-    const isValid = await verifyCode(otp.codeHash, code);
-    if (!isValid) {
-      try {
-        const auditHash = hashOtpCode(code);
-        const entity = otpEntityKey("PHONE", user.phone, auditHash);
-        await audit(req as AuthedRequest, "NO4P_OTP_VERIFY_FAILED", entity, null, {
-          destinationType: "PHONE",
-          destination: user.phone,
-          codeHash: auditHash,
-          usedFor: "USER_2FA_DISABLE",
-          reason: "invalid",
-          userRole: (user as any)?.role ?? null,
-          userName: (user as any)?.name ?? null,
-        });
-      } catch {
-        // swallow
-      }
-      return sendError(res, 400, "Invalid code");
-    }
-
-    // Mark OTP as used and disable SMS 2FA
-    await prisma.$transaction(async (tx: typeof prisma) => {
-      await tx.phoneOtp.update({
-        where: { id: otp.id },
-        data: { usedAt: new Date() },
-      });
-
-      await tx.user.update({
-        where: { id: user.id },
-        data: {
-          twoFactorEnabled: false,
-          twoFactorMethod: null,
-        },
-      });
-    });
-
-    try {
-      const auditHash = hashOtpCode(code);
-      const entity = otpEntityKey("PHONE", user.phone, auditHash);
-      await audit(req as AuthedRequest, "NO4P_OTP_USED", entity, null, {
-        destinationType: "PHONE",
-        destination: user.phone,
-        codeHash: auditHash,
-        usedAt: new Date().toISOString(),
-        usedFor: "USER_2FA_DISABLE",
-        policyCompliant: true,
-        userRole: (user as any)?.role ?? null,
-        userName: (user as any)?.name ?? null,
-      });
-    } catch {
-      // swallow
-    }
-
-    await audit(req as AuthedRequest, "USER_2FA_DISABLED", `user:${user.id}`, null, { method: "SMS" });
-    sendSuccess(res, null, "SMS 2FA disabled successfully");
-  } catch (error: any) {
-    console.error('account.2fa.sms.disable failed', error);
-    sendError(res, 500, "Failed to disable SMS 2FA");
-  }
-};
-
-router.post("/2fa/sms/disable", sensitive as unknown as RequestHandler, disableSms2FA as unknown as RequestHandler);
-
-/** DELETE /account - delete or soft-delete the current user account */
-const deleteAccount: RequestHandler = async (req, res) => {
-  try {
-    const userId = getUserId(req as AuthedRequest);
-
-    // ── 1. Block deletion if driver has a live trip ──────────────────────
-    try {
-      const liveCount: number = await (prisma as any).transportBooking.count({
-        where: { driverId: userId, status: 'IN_PROGRESS' },
-      });
-      if (liveCount > 0) {
-        return res.status(409).json({
-          error: "You have an active trip in progress. Complete it before deleting your account.",
-          code: "HAS_ACTIVE_TRIPS",
-          count: liveCount,
-        });
-      }
-    } catch { /* transportBooking model may not be present — skipped */ }
-
-    // ── 2. Auto-unassign CONFIRMED trips → return them to PENDING pool ───
-    const unassignedTripIds: number[] = [];
-    try {
-      const confirmedTrips: { id: number }[] = await (prisma as any).transportBooking.findMany({
-        where: { driverId: userId, status: { in: ['CONFIRMED', 'ACCEPTED'] } },
-        select: { id: true },
-      });
-      if (confirmedTrips.length > 0) {
-        await (prisma as any).transportBooking.updateMany({
-          where: { id: { in: confirmedTrips.map((t: any) => t.id) } },
-          data: {
-            driverId: null,
-            status: 'PENDING',
-            notes: `[DRIVER_DELETED] Driver account deleted on ${new Date().toISOString().slice(0, 10)}. Trip returned to pool for reassignment.`,
-          },
-        });
-        unassignedTripIds.push(...confirmedTrips.map((t: any) => t.id));
-      }
-    } catch { /* best-effort */ }
-
-    // ── 3. Revoke active sessions ────────────────────────────────────────
-    try {
-      await prisma.session.updateMany({
-        where: { userId, revokedAt: null },
-        data: { revokedAt: new Date() },
-      });
+      const parsed = smsVerifySchema.safeParse(req.body);
+      if (!parsed.success) return sendError(res, 400, "Enter a six-digit SMS code.");
+      const userId = getUserId(req as AuthedRequest);
+      const user = await prisma.user.findUnique({ where: { id: userId } });
+      if (!user) return sendError(res, 404, "User not found");
+      if (disabling ? (!user.twoFactorEnabled || user.twoFactorMethod !== "SMS") : user.twoFactorEnabled) return sendError(res, 409, "The active method has changed. Refresh security settings before continuing.");
+      if (!user.phone) return sendError(res, 400, "Phone number not found.");
+      const verification = await consumeContactChangeCode(sms2faKey(userId), "phone", disabling ? "AUTHORIZE_EXISTING" : "VERIFY_NEW", parsed.data.code);
+      if (verification.result !== "VALID" || verification.entry?.value !== user.phone) return sendError(res, 400, verification.result === "INVALID" ? "Invalid SMS code." : "This code has expired, was used, or belongs to another action. Request a new SMS code.");
+      // Compare-and-set prevents a parallel method/phone change from being overwritten.
+      const changed = await prisma.user.updateMany({
+        where: { id: userId, phone: user.phone, twoFactorEnabled: user.twoFactorEnabled, twoFactorMethod: user.twoFactorMethod },
+        data: { twoFactorEnabled: !disabling, twoFactorMethod: disabling ? null : "SMS", totpSecretEnc: null, backupCodesHash: [] },
+      } as any);
+      if (changed.count !== 1) return sendError(res, 409, "Security settings changed. Refresh and request a new code.");
       await invalidateAuthSessionCacheForUser(userId).catch(() => {});
-    } catch { /* best-effort */ }
+      await audit(req as AuthedRequest, disabling ? "USER_2FA_DISABLED" : "USER_2FA_ENABLED", `user:${userId}`, null, { method: "SMS" }).catch(() => {});
+      const token = disabling ? null : await issueAccountMfaSession(res, userId);
+      sendSuccess(res, token ? { token } : null, disabling ? "SMS verification disabled." : "SMS verification enabled.");
+    } catch (error) {
+      console.error("account.2fa.sms.verify failed", error);
+      sendError(res, 500, "Could not verify the change. Refresh security settings before retrying.");
+    }
+  };
+}
+router.post("/2fa/sms/verify", sensitive as unknown as RequestHandler, verifySmsChange(false));
+router.post("/2fa/sms/disable", sensitive as unknown as RequestHandler, verifySmsChange(true));
 
-    // ── 4. Capture state for audit / notification ────────────────────────
-    let before: any = null;
-    try { before = await prisma.user.findUnique({ where: { id: userId } }); } catch {}
-    const driverName: string = before?.name ?? 'Deleted Driver';
+/** Preview is advisory; DELETE repeats every obligation check in its transaction. */
+router.get("/deletion-review", sensitive as unknown as RequestHandler, (async (req, res) => {
+  try {
+    const review = await prisma.$transaction(tx => reviewAccountDeletion(tx, getUserId(req as AuthedRequest)), { isolationLevel: "Serializable" });
+    res.json({ ok: true, review });
+  } catch (error) {
+    console.error("account.deletion.review failed", error);
+    res.status(503).json({ code: "DELETION_REVIEW_UNAVAILABLE", error: "We could not check your bookings, work and payments. Try again before closing your account." });
+  }
+}) as RequestHandler);
 
-    // ── 5. Soft-delete with PII anonymisation ────────────────────────────
-    // deletedAt is part of the canonical Prisma schema. Do not infer schema
-    // support from the private delegate _meta property: it is not guaranteed
-    // at runtime and previously made this endpoint fall back to a hard delete.
-    await prisma.user.update({
-      where: { id: userId },
-      data: {
-        deletedAt: new Date(),
-        name: 'Deleted Driver',
-        email: `deleted_${userId}_${Date.now()}@nolsaf.invalid`,
-        phone: null,
-      },
-    });
-
-    // Karibu preferences (birthday, drinks, dietary needs) leave with the account.
-    try { await (prisma as any).karibuGuestPreference.deleteMany({ where: { userId } }); } catch { /* table may not be migrated yet */ }
-
-    // ── 6. Alert admins in real-time if any trips returned to pool ───────
-    try {
-      const io = (req.app as any)?.get?.('io');
-      if (io && unassignedTripIds.length > 0) {
-        io.to('admin:all').emit('driver:account:deleted', {
-          driverId: userId,
-          driverName,
-          unassignedTripIds,
-          at: new Date().toISOString(),
-        });
-      }
-    } catch { /* best-effort */ }
-
-    // ── 7. Audit trail ───────────────────────────────────────────────────
-    await audit(req as AuthedRequest, 'USER_ACCOUNT_DELETE', `user:${userId}`, before, { unassignedTripIds });
-    sendSuccess(res, null, "Account deleted successfully");
+const deleteAccount: RequestHandler = async (req, res) => {
+  const parsed = z.object({ confirmationName: z.string().trim().min(1).max(200) }).strict().safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ code: "DELETION_CONFIRMATION_REQUIRED", error: "Type your account name to confirm closure." });
+  const userId = getUserId(req as AuthedRequest);
+  try {
+    const result = await prisma.$transaction(tx => closeReviewedAccount(tx, userId, parsed.data.confirmationName), { isolationLevel: "Serializable" });
+    if (!result.closed) return res.status(409).json({ code: "ACCOUNT_DELETION_BLOCKED", error: "Complete or transfer the outstanding responsibilities before closing your account.", review: result.review });
+    await invalidateAuthSessionCacheForUser(userId).catch(() => {});
+    clearAuthCookie(res);
+    await audit(req as AuthedRequest, "USER_ACCOUNT_DELETE", `user:${userId}`, null, { retainedRecords: true }).catch(() => {});
+    return res.json({ ok: true, message: "Account closed. Required booking and financial records are retained." });
   } catch (error: any) {
-    console.error('account.delete failed', error);
-    sendError(res, 500, "Failed to delete account");
+    if (error?.message === "CONFIRMATION_NAME_MISMATCH") return res.status(400).json({ code: "DELETION_CONFIRMATION_REQUIRED", error: "Your confirmation does not match the saved account name. Refresh and try again." });
+    console.error("account.delete failed", error);
+    return res.status(503).json({ code: "DELETION_REVIEW_UNAVAILABLE", error: "Account closure could not be completed. Refresh the review before trying again." });
   }
 };
 router.delete("/", sensitive as unknown as RequestHandler, deleteAccount as unknown as RequestHandler);

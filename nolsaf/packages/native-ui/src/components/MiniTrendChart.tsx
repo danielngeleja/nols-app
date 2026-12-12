@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { StyleSheet, View } from "react-native";
+import { Pressable, StyleSheet, View } from "react-native";
 import Svg, { Line, Path } from "react-native-svg";
 
 import { radius, spacing } from "../theme";
@@ -13,10 +13,14 @@ export type TrendSeries = {
 
 export type MiniTrendChartProps = {
   title?: string;
+  summary?: string;
   meta?: string;
   series: TrendSeries[];
   legend?: { label: string; color: string }[];
   height?: number;
+  message?: string;
+  footer?: string;
+  onRetry?: () => void;
 };
 
 const VIEW_WIDTH = 280;
@@ -38,7 +42,7 @@ function buildPath(values: number[], height: number, max: number): string {
 // The dark trend chart card from the web dashboards (14 day line series over a
 // faint grid). Read only: the caller passes the series; the chart only draws.
 // Built on react-native-svg, already a native-ui dependency.
-export function MiniTrendChart({ title, meta, series, legend, height = 96 }: MiniTrendChartProps) {
+export function MiniTrendChart({ summary, title, meta, series, legend, height = 96, message, footer, onRetry }: MiniTrendChartProps) {
   const max = useMemo(
     () => Math.max(1, ...series.flatMap((s) => s.values.map((v) => (Number.isFinite(v) ? v : 0)))),
     [series]
@@ -64,7 +68,13 @@ export function MiniTrendChart({ title, meta, series, legend, height = 96 }: Min
         </View>
       ) : null}
 
-      <Svg width="100%" height={height} viewBox={`0 0 ${VIEW_WIDTH} ${height}`} preserveAspectRatio="none">
+      {summary ? <AppText variant="titleSm" weight="bold" style={styles.summary}>{summary}</AppText> : null}
+      {message ? <View style={[styles.message, { minHeight: height }]}>
+        <AppText variant="bodySmall" style={styles.title} accessibilityLiveRegion="polite">{message}</AppText>
+        {onRetry ? <Pressable accessibilityRole="button" onPress={onRetry} style={styles.retry}>
+          <AppText variant="bodySmall" weight="semiBold" style={styles.title}>Retry</AppText>
+        </Pressable> : null}
+      </View> : <Svg width="100%" height={height} viewBox={`0 0 ${VIEW_WIDTH} ${height}`} preserveAspectRatio="none">
         {gridYs.map((y, i) => (
           <Line key={i} x1={0} y1={y} x2={VIEW_WIDTH} y2={y} stroke="#ffffff" strokeOpacity={0.1} strokeWidth={1} />
         ))}
@@ -79,8 +89,9 @@ export function MiniTrendChart({ title, meta, series, legend, height = 96 }: Min
             strokeDasharray={p.dashed ? "4 3" : undefined}
           />
         ))}
-      </Svg>
+      </Svg>}
 
+      {footer ? <AppText variant="caption" style={styles.footer}>{footer}</AppText> : null}
       {legend && legend.length > 0 ? (
         <View style={styles.legendRow}>
           {legend.map((item, i) => (
@@ -100,10 +111,10 @@ export function MiniTrendChart({ title, meta, series, legend, height = 96 }: Min
 const styles = StyleSheet.create({
   card: {
     backgroundColor: "#04211d",
-    borderRadius: radius.md,
+    borderRadius: 10,
     borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.08)",
-    padding: spacing[3]
+    borderColor: "rgba(255,255,255,0.06)",
+    padding: spacing[4]
   },
   headerRow: {
     flexDirection: "row",
@@ -111,7 +122,11 @@ const styles = StyleSheet.create({
     alignItems: "center",
     marginBottom: spacing[2]
   },
-  title: { color: "rgba(255,255,255,0.85)" },
+  summary: { color: "#ffffff", fontSize: 23, lineHeight: 30, marginBottom: spacing[2] },
+  message: { justifyContent: "center", alignItems: "center", gap: spacing[2] },
+  retry: { minHeight: 44, justifyContent: "center", paddingHorizontal: spacing[4] },
+  footer: { color: "rgba(255,255,255,0.65)", marginTop: spacing[2], lineHeight: 18 },
+  title: { flexShrink: 1, color: "rgba(255,255,255,0.85)" },
   meta: { color: "rgba(255,255,255,0.6)" },
   legendRow: { flexDirection: "row", flexWrap: "wrap", gap: spacing[3], marginTop: spacing[2] },
   legendItem: { flexDirection: "row", alignItems: "center", gap: 5 },

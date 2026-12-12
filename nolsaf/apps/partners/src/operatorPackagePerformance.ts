@@ -1,0 +1,13 @@
+import { apiRequest } from "@nolsaf/native-ui";
+export type PackageMoney = { currency: string; amount: number };
+export type PackagePerformance = { key: string; bookingsReceived: number; completed: number; cancelled: number; revenue: PackageMoney[]; recentBookings: number; previousBookings: number; changePercent: number | null; recentRevenue: PackageMoney[]; previousRevenue: PackageMoney[]; days: { date: string; bookings: number; revenue: PackageMoney[] }[] };
+export type PackagePerformanceData = { items: PackagePerformance[]; from: string; to: string; previousFrom: string; previousTo: string; timezone: string; generatedAt: string };
+export async function fetchPackagePerformance(token: string): Promise<PackagePerformanceData> {
+  const response = await apiRequest<{ ok: boolean; performance: PackagePerformanceData }>("/api/agent/packages/performance", { token }); const data = response?.performance;
+  const count = (n: unknown) => typeof n === "number" && Number.isSafeInteger(n) && n >= 0;
+  const money = (rows: PackageMoney[]) => Array.isArray(rows) && rows.every(row => row && /^[A-Z]{3}$/.test(row.currency) && typeof row.amount === "number" && Number.isFinite(row.amount) && row.amount >= 0) && new Set(rows.map(row => row.currency)).size === rows.length;
+  const date = (v: unknown) => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v);
+  if (!response?.ok || !data || !date(data.from) || !date(data.to) || !date(data.previousFrom) || !date(data.previousTo) || data.timezone !== "Africa/Dar_es_Salaam" || !Number.isFinite(Date.parse(data.generatedAt)) || !Array.isArray(data.items) || data.items.some(item => !item || typeof item.key !== "string" || ![item.bookingsReceived,item.completed,item.cancelled,item.recentBookings,item.previousBookings].every(count) || !money(item.revenue) || !money(item.recentRevenue) || !money(item.previousRevenue) || !Array.isArray(item.days) || item.days.length !== 14 || item.days.some(day => !day || !date(day.date) || !count(day.bookings) || !money(day.revenue)) || item.days[0].date !== data.from || item.days[13].date !== data.to || item.days.reduce((sum,day) => sum + day.bookings,0) !== item.recentBookings || item.changePercent !== (item.previousBookings ? Math.round((item.recentBookings - item.previousBookings) / item.previousBookings * 1000) / 10 : null)) || new Set(data.items.map(item => item.key)).size !== data.items.length) throw new Error("Package statistics could not be verified. Please refresh.");
+  return data;
+}
+export function packageMoneyLabel(rows: PackageMoney[]) { return rows.map(row => `${row.currency} ${new Intl.NumberFormat("en-GB", { maximumFractionDigits: 2 }).format(row.amount)}`).join(" · ") || "No revenue recorded"; }

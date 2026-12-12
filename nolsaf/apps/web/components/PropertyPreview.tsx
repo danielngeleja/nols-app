@@ -1,5 +1,6 @@
 "use client";
 
+import { readPropertyHouseRules, houseRuleExtras } from "@/lib/houseRules";
 import { useState, useEffect, useMemo } from "react";
 import { createPortal } from "react-dom";
 import Image from "next/image";
@@ -289,50 +290,7 @@ export default function PropertyPreview({
   const [ownerAuditLoading, setOwnerAuditLoading] = useState(false);
 
   // Parse houseRules - can be a JSON string or object
-  const houseRules = useMemo(() => {
-    // Prefer `property.houseRules` if present, otherwise fall back to `services.houseRules`
-    const direct = (property as any)?.houseRules;
-    if (direct) {
-      if (typeof direct === 'string') {
-        try {
-          const parsed = JSON.parse(direct);
-          return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed) ? parsed : null;
-        } catch (e) {
-          return null;
-        }
-      }
-      if (typeof direct === 'object' && direct !== null && !Array.isArray(direct)) {
-        return direct;
-      }
-    }
-
-    // Fallback: `services.houseRules` (we persist house rules under services for now)
-    const servicesRaw = (property as any)?.services;
-    let servicesObj: any = null;
-    try {
-      if (typeof servicesRaw === "string" && servicesRaw.trim()) {
-        servicesObj = JSON.parse(servicesRaw);
-      } else if (servicesRaw && typeof servicesRaw === "object") {
-        servicesObj = servicesRaw;
-      }
-    } catch {
-      servicesObj = null;
-    }
-    const viaServices = servicesObj?.houseRules;
-    if (!viaServices) return null;
-    if (typeof viaServices === "string") {
-      try {
-        const parsed = JSON.parse(viaServices);
-        return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed) ? parsed : null;
-      } catch (e) {
-        return null;
-      }
-    }
-    if (typeof viaServices === "object" && viaServices !== null && !Array.isArray(viaServices)) {
-      return viaServices;
-    }
-    return null;
-  }, [property]);
+  const houseRules = useMemo(() => readPropertyHouseRules(property), [property]);
 
   // formatTimeRange is now imported from lib/propertyUtils
 
@@ -391,6 +349,13 @@ export default function PropertyPreview({
       setLoading(false);
     }
   }
+
+  useEffect(() => {
+    const refresh=()=>{if(!document.hidden)void loadProperty();};
+    window.addEventListener("focus",refresh);document.addEventListener("visibilitychange",refresh);
+    return()=>{window.removeEventListener("focus",refresh);document.removeEventListener("visibilitychange",refresh);};
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  },[propertyId,mode]);
 
   useEffect(() => {
     loadProperty();
@@ -2355,13 +2320,13 @@ export default function PropertyPreview({
 
             {/* House rules: the owner's rules first, missing ones flagged for admins, general guidelines last */}
             {houseRules && (() => {
-              const checkIn = formatTimeRange(houseRules.checkInFrom, houseRules.checkInTo);
-              const checkOut = formatTimeRange(houseRules.checkOutFrom, houseRules.checkOutTo);
+              const checkIn = houseRules.checkInFrom && houseRules.checkInTo ? formatTimeRange(houseRules.checkInFrom, houseRules.checkInTo) : houseRules.checkInFrom ? `From ${houseRules.checkInFrom}` : houseRules.checkInTo ? `Until ${houseRules.checkInTo}` : null;
+              const checkOut = houseRules.checkOutFrom && houseRules.checkOutTo ? formatTimeRange(houseRules.checkOutFrom, houseRules.checkOutTo) : houseRules.checkOutFrom || houseRules.checkOutTo ? `By ${houseRules.checkOutFrom || houseRules.checkOutTo}` : null;
               const pets = houseRules.petsAllowed;
               const smokingBanned = houseRules.smokingNotAllowed;
               const items = [
-                { key: "in", label: "Check-in", Icon: Clock, value: checkIn ? `From ${checkIn}` : null, tone: "neutral" as const },
-                { key: "out", label: "Check-out", Icon: Clock, value: checkOut ? `By ${checkOut}` : null, tone: "neutral" as const },
+                { key: "in", label: "Check-in", Icon: Clock, value: checkIn, tone: "neutral" as const },
+                { key: "out", label: "Check-out", Icon: Clock, value: checkOut, tone: "neutral" as const },
                 {
                   key: "pets",
                   label: "Pets",
@@ -2374,7 +2339,7 @@ export default function PropertyPreview({
                   key: "smoke",
                   label: "Smoking",
                   Icon: CigaretteOff,
-                  value: smokingBanned === undefined || smokingBanned === null ? null : smokingBanned ? "Not allowed" : "Allowed",
+                  value: houseRules.smokingPolicy === "outside" ? "Outside only" : smokingBanned == null ? null : smokingBanned ? "Not allowed" : "Allowed",
                   tone: smokingBanned === undefined || smokingBanned === null ? ("neutral" as const) : smokingBanned ? ("no" as const) : ("yes" as const),
                 },
               ];
@@ -2438,6 +2403,7 @@ export default function PropertyPreview({
                       </div>
                     )}
 
+                    {houseRuleExtras(property).map(({label,value})=><div key={label} className="border-0 border-t border-solid border-slate-100 px-4 py-3 text-sm"><span className="font-semibold text-slate-700">{label}: </span><span className="text-slate-600">{value}</span></div>)}
                     {other && (
                       <div className="border-0 border-t border-solid border-slate-100 px-4 py-3.5 sm:px-5">
                         <p className="m-0 text-[11.5px] font-semibold uppercase tracking-[0.08em] text-slate-400">From the owner</p>

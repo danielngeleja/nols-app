@@ -1,0 +1,8 @@
+import { AppButton, AppText } from "@nolsaf/native-ui";
+import { BellRing } from "lucide-react-native";
+import { Linking, View } from "react-native";
+import type { useOperatorPush } from "../useOperatorPush";
+export function OperatorPushSettings({push}:{push:ReturnType<typeof useOperatorPush>}){
+ const message=push.status==="enabled"?"Device registered for booking, document, case and payout alerts. Delivery follows your active session and device settings.":push.status==="denied"?"Notifications are blocked in your device settings.":push.status==="unavailable"?"Device alerts need a newer app build. Your in-app inbox remains available.":push.status==="configuration"?"Device delivery is not configured for this build yet. Your in-app inbox remains available.":push.status==="checking"?"Checking device notification settings…":"Allow important tour updates even when the app is closed.";
+ return <View style={{gap:12}}><View style={{flexDirection:"row",alignItems:"center",gap:9}}><BellRing size={19} color="#277762"/><AppText weight="bold">Device notifications</AppText></View><AppText style={{fontSize:12,lineHeight:19,color:"#6F8274"}}>{message}</AppText>{push.error?<AppText tone="danger" accessibilityRole="alert">{push.error}</AppText>:null}{push.status==="denied"?<AppButton title="Open notification settings" variant="secondary" onPress={()=>void Linking.openSettings().catch(()=>{})}/>:<AppButton title={push.status==="disabled"?"Enable notifications":"Check notification connection"} variant="secondary" loading={push.busy} disabled={push.busy} onPress={push.status==="disabled"?push.enable:push.refresh}/>}</View>;
+}

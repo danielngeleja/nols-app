@@ -7,11 +7,17 @@ import {
   spacing
 } from "@nolsaf/native-ui";
 import { apiRequest } from "@nolsaf/native-ui";
-import { ArrowLeft, BedDouble, Building2, CalendarDays, CalendarOff, Home, Layers, MoreHorizontal, Pencil, Plane, Plus, RefreshCw, Sparkles, Trash2, Umbrella, X } from "lucide-react-native";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { ChevronRight, ArrowLeft, BedDouble, Building2, CalendarDays, CalendarOff, Home, Layers, MoreHorizontal, Pencil, Plane, Plus, RefreshCw, Sparkles, Trash2, Umbrella, X } from "lucide-react-native";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Alert, Animated, Dimensions, Image, Modal, Pressable, ScrollView, StyleSheet, TextInput, View } from "react-native";
 
 import { useAuth } from "../auth";
+import { availabilityRoomOptions, checkExternalAvailability, createExternalBlock, emptyExternalGuest, externalBlockPayload } from "../externalAvailability";
+import { eatCalendarDay, nextCalendarDay, readAvailabilityCalendar, readAvailabilitySummary, roomMatchesCalendar, stayCoversDay } from "../availabilityWorkspace";
+import { roomDirectory } from "../roomDirectory";
+import { ExternalStayRecord } from "./ExternalStayRecord";
+import { ExternalStayReview } from "./ExternalStayReview";
+import { ExternalBookingFields } from "./ExternalBookingFields";
 
 type Property = {
   id: number;
@@ -73,6 +79,9 @@ type Block = {
   roomCode?: string | null;
   notes?: string | null;
   source?: string | null;
+  readOnly?: boolean;
+  guestName?: string | null;
+  bedsBlocked?: number | null;
 };
 
 type CalBooking = { id: number; checkIn: string; checkOut: string; status: string; guestName: string; roomCode?: string | null };
@@ -81,7 +90,7 @@ const MONTHS = ["January","February","March","April","May","June","July","August
 const DAY_LABELS = ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
 
 function fmtShort(iso: string) {
-  try { return new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "2-digit" }); }
+  try { return new Date(iso).toLocaleDateString("en-GB", { timeZone: "Africa/Dar_es_Salaam", day: "numeric", month: "short", year: "2-digit" }); }
   catch { return iso; }
 }
 function toYMD(d: Date) {
@@ -212,7 +221,7 @@ function DatePickerSheet({
 }
 
 const dpS = StyleSheet.create({
-  sheet: { backgroundColor: "#0b1929", borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 20, paddingBottom: 36, borderTopWidth: 1, borderTopColor: "rgba(255,255,255,0.1)" },
+  sheet: { backgroundColor: "#0b1929", borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 20, paddingBottom: 36, borderTopWidth: 1, borderTopColor: "rgba(255,255,255,0.06)" },
   handle: { width: 40, height: 4, borderRadius: 2, backgroundColor: "rgba(255,255,255,0.2)", alignSelf: "center", marginBottom: 16 },
   title: { fontSize: 17, fontWeight: "700", color: "#ffffff", marginBottom: 16, textAlign: "center" },
   monthNav: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 12 },
@@ -229,7 +238,7 @@ const dpS = StyleSheet.create({
   cellTextSelected: { color: "#021a12", fontWeight: "800" },
   cellTextPast: { color: "rgba(255,255,255,0.3)" },
   footer: { flexDirection: "row", gap: 12, marginTop: 16 },
-  cancelBtn: { flex: 1, paddingVertical: 14, borderRadius: 50, borderWidth: 1, borderColor: "rgba(255,255,255,0.15)", alignItems: "center" },
+  cancelBtn: { flex: 1, paddingVertical: 14, borderRadius: 50, borderWidth: 1, borderColor: "rgba(255,255,255,0.06)", alignItems: "center" },
   cancelText: { fontSize: 14, fontWeight: "600", color: "rgba(255,255,255,0.6)" },
   confirmBtn: { flex: 2, paddingVertical: 14, borderRadius: 50, backgroundColor: "#059669", alignItems: "center" },
   confirmText: { fontSize: 14, fontWeight: "700", color: "#ffffff" },
@@ -250,10 +259,16 @@ type RoomNode = { id: string; code: string; name: string; amenities: string[]; c
 type FloorLayout = { id: string; label: string; rooms: RoomNode[] };
 type LayoutData = { version: number; floors: FloorLayout[] };
 
-function FloorPlanScreen({ property, token, onBack }: { property: Property; token: string | null; onBack: () => void }) {
-  const now = new Date();
+export function FloorPlanScreen({ property, token, onBack }: { property: Property; token: string | null; onBack: () => void }) {
+  const now = new Date(`${eatCalendarDay(new Date())}T12:00:00`);
+  const [activeFloorId, setActiveFloorId] = useState<string | null>(null);
   const [layout, setLayout] = useState<LayoutData | null>(null);
   const [occupancy, setOccupancy] = useState<Record<string, RoomOccupancy>>({});
+  const [floorError, setFloorError] = useState("");
+  const [occupancyError, setOccupancyError] = useState("");
+  const layoutRevision = useRef(0);
+  const occupancyRevision = useRef(0);
+  const generationBusy = useRef(false);
   const [layoutLoading, setLayoutLoading] = useState(true);
   const [occLoading, setOccLoading] = useState(false);
   const [generating, setGenerating] = useState(false);
@@ -263,234 +278,63 @@ function FloorPlanScreen({ property, token, onBack }: { property: Property; toke
   const [selectedRoom, setSelectedRoom] = useState<{ room: RoomNode; occ: RoomOccupancy | null } | null>(null);
 
   const loadLayout = async () => {
-    setLayoutLoading(true);
-    try {
-      const r = await apiRequest<any>(`/api/owner/properties/${property.id}/layout`, { token });
-      setLayout(r ?? null);
-    } catch { setLayout(null); }
-    finally { setLayoutLoading(false); }
+    const revision=++layoutRevision.current;setLayoutLoading(true);setFloorError("");
+    try { const data=await apiRequest<LayoutData>(`/api/owner/properties/${property.id}/layout`,{token});if(data!==null&&!Array.isArray(data.floors))throw new Error("Floor plan data is unavailable.");if(revision===layoutRevision.current)setLayout(data); }
+    catch(e){if(revision===layoutRevision.current){setLayout(null);setFloorError(e instanceof Error?e.message:"Could not load floor plan.");}}
+    finally{if(revision===layoutRevision.current)setLayoutLoading(false);}
   };
-
-  const loadOccupancy = async (from = overlayFrom, to = overlayTo) => {
-    if (!from || !to) return;
-    setOccLoading(true);
-    try {
-      const r = await apiRequest<any>(`/api/owner/properties/${property.id}/availability?from=${from}T00:00:00&to=${to}T23:59:59`, { token });
-      const map: Record<string, RoomOccupancy> = {};
-      (r?.rooms ?? []).forEach((rm: RoomOccupancy) => { map[rm.code] = rm; });
-      setOccupancy(map);
-    } catch { setOccupancy({}); }
-    finally { setOccLoading(false); }
+  const loadOccupancy = async (from=overlayFrom,to=overlayTo) => {
+    const revision=++occupancyRevision.current;setOccLoading(true);setOccupancyError("");setOccupancy({});setSelectedRoom(null);
+    try {if(!from||!to||to<=from)throw new Error("Choose a departure date after arrival.");const params=new URLSearchParams({from:`${from}T00:00:00+03:00`,to:`${to}T00:00:00+03:00`});const data=await apiRequest<{rooms:RoomOccupancy[]}>(`/api/owner/properties/${property.id}/availability?${params}`,{token});if(!Array.isArray(data.rooms))throw new Error("Room occupancy is unavailable.");if(revision===occupancyRevision.current)setOccupancy(Object.fromEntries(data.rooms.map(room=>[room.code,room])));}
+    catch(e){if(revision===occupancyRevision.current)setOccupancyError(e instanceof Error?e.message:"Room occupancy is unavailable.");}
+    finally{if(revision===occupancyRevision.current)setOccLoading(false);}
   };
-
   const generate = async () => {
-    setGenerating(true);
-    try {
-      const r = await apiRequest<any>(`/api/owner/properties/${property.id}/layout/generate`, { token, method: "POST" });
-      setLayout(r ?? null);
-      void loadOccupancy();
-    } catch { Alert.alert("Error", "Could not generate floor plan."); }
-    finally { setGenerating(false); }
+    if(generationBusy.current)return;generationBusy.current=true;setGenerating(true);setFloorError("");
+    try{const data=await apiRequest<LayoutData>(`/api/owner/properties/${property.id}/layout/generate`,{token,method:"POST"});if(!data||!Array.isArray(data.floors))throw new Error("Generated floor plan could not be loaded.");setLayout(data);}
+    catch(e){setFloorError(e instanceof Error?e.message:"Could not generate floor plan.");}
+    finally{generationBusy.current=false;setGenerating(false);}
   };
-
-  useEffect(() => { void loadLayout(); }, [property.id]);
-  useEffect(() => { if (layout) void loadOccupancy(); }, [layout]);
+  useEffect(()=>{void loadLayout();return()=>{++layoutRevision.current;++occupancyRevision.current;};},[property.id,token]);
+  useEffect(()=>{if(layout)void loadOccupancy();},[layout]);
 
   const totalFloors = layout?.floors?.length ?? 0;
   const totalRooms  = layout?.floors?.reduce((s, f) => s + f.rooms.length, 0) ?? 0;
 
   const occColor = (occ: RoomOccupancy | undefined) => {
-    if (!occ) return { bg: "rgba(255,255,255,0.05)", border: "rgba(255,255,255,0.1)", label: "rgba(255,255,255,0.4)", dot: "rgba(255,255,255,0.3)" };
+    if (!occ) return { bg: "rgba(255,255,255,0.05)", border: "rgba(255,255,255,0.06)", label: "rgba(255,255,255,0.4)", dot: "rgba(255,255,255,0.3)" };
     if (occ.occupancyPct >= 100) return { bg: "rgba(239,68,68,0.15)",   border: "rgba(239,68,68,0.4)",   label: "#fca5a5", dot: "#ef4444" };
     if (occ.occupancyPct > 0)    return { bg: "rgba(251,191,36,0.15)",  border: "rgba(251,191,36,0.4)",  label: "#fcd34d", dot: "#f59e0b" };
     return                               { bg: "rgba(52,211,153,0.12)", border: "rgba(52,211,153,0.4)",  label: "#6ee7b7", dot: "#34d399" };
   };
 
-  const fmtDate = (ymd: string) => { try { return new Date(ymd + "T12:00:00").toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "2-digit" }); } catch { return ymd; } };
+  const fmtDate = (value: string) => fmtShort(value.length === 10 ? `${value}T12:00:00+03:00` : value);
 
-  return (
-    <View style={fp.root}>
-      {/* ── Top bar ── */}
-      <View style={fp.topBar}>
-        <Pressable onPress={onBack} style={fp.backBtn}>
-          <ArrowLeft size={16} color="rgba(255,255,255,0.75)" />
-          <AppText style={fp.backBtnText}>Availability</AppText>
-        </Pressable>
-        <View style={fp.topRight}>
-          <Pressable onPress={() => { void loadLayout(); void loadOccupancy(); }} style={fp.topIconBtn}>
-            <RefreshCw size={15} color="rgba(255,255,255,0.65)" />
-          </Pressable>
-          <Pressable onPress={generate} style={({ pressed }) => [fp.regenerateBtn, pressed && { opacity: 0.82 }]}>
-            {generating
-              ? <ActivityIndicator color="#fff" size="small" />
-              : <><Sparkles size={14} color="#fff" /><AppText style={fp.regenerateBtnText}>Regenerate</AppText></>}
-          </Pressable>
-        </View>
-      </View>
-
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={fp.scroll}>
-
-        {/* ── Hero card ── */}
-        <View style={fp.heroCard}>
-          <View style={fp.heroCardTop}>
-            <View style={fp.heroIconBox}><Layers size={22} color="#34d399" /></View>
-            <View style={{ flex: 1 }}>
-              <AppText style={fp.heroCardTitle}>Floor Plan</AppText>
-              <AppText style={fp.heroCardProp} numberOfLines={1}>{property.title}</AppText>
-            </View>
-          </View>
-          <AppText style={fp.heroCardSub}>See occupancy overlay and quickly jump between floors.</AppText>
-          <View style={fp.heroBadges}>
-            <View style={fp.connectedBadge}><View style={fp.connectedDot} /><AppText style={fp.connectedText}>Connected</AppText></View>
-            {totalFloors > 0 && <View style={fp.floorBadge}><Layers size={12} color="#34d399" /><AppText style={fp.floorBadgeText}>{totalFloors} floor{totalFloors !== 1 ? "s" : ""}</AppText></View>}
-            {totalRooms > 0  && <View style={fp.floorBadge}><BedDouble size={12} color="rgba(255,255,255,0.55)" /><AppText style={fp.floorBadgeText}>{totalRooms} rooms</AppText></View>}
-          </View>
-        </View>
-
-        {/* ── Overlay window ── */}
-        <View style={fp.overlayCard}>
-          <View style={fp.overlayCardHead}>
-            <View style={fp.overlayIconWrap}><CalendarDays size={16} color="#34d399" /></View>
-            <View style={{ flex: 1 }}>
-              <AppText style={fp.overlayCardTitle}>Overlay window</AppText>
-              <AppText style={fp.overlayCardSub}>Room colors update to show occupancy for this period.</AppText>
-            </View>
-            <View style={fp.livePillSmall}><View style={fp.liveDotSmall} /><AppText style={fp.liveTextSmall}>Live</AppText></View>
-          </View>
-          <View style={fp.overlayDates}>
-            {([{ key: "from" as const, label: "From", val: overlayFrom }, { key: "to" as const, label: "To", val: overlayTo }]).map(({ key, label, val }) => (
-              <Pressable key={key} onPress={() => setFpPickerTarget(key)} style={({ pressed }) => [fp.overlayDateBtn, pressed && { opacity: 0.75 }]}>
-                <View style={fp.overlayDateBtnTop}>
-                  <AppText style={fp.overlayDateLabel}>{label}</AppText>
-                  <CalendarDays size={13} color="#34d399" />
-                </View>
-                <AppText style={fp.overlayDateValue}>{fmtDate(val)}</AppText>
-              </Pressable>
-            ))}
-          </View>
-          {occLoading && (
-            <View style={fp.occLoadingRow}>
-              <ActivityIndicator color="#34d399" size="small" />
-              <AppText style={fp.occLoadingText}>Updating occupancy…</AppText>
-            </View>
-          )}
-        </View>
-
-        {/* ── Floor plan content ── */}
-        {layoutLoading ? (
-          <View style={fp.centerState}>
-            <ActivityIndicator color="#34d399" size="large" />
-            <AppText style={fp.centerText}>Loading floor plan…</AppText>
-          </View>
-        ) : !layout || layout.floors.length === 0 ? (
-          <View style={fp.emptyCard}>
-            <View style={fp.emptyIconRing}><Layers size={32} color="rgba(52,211,153,0.5)" /></View>
-            <AppText style={fp.emptyCardTitle}>No floor plan yet</AppText>
-            <AppText style={fp.emptyCardSub}>Generate a floor plan to see rooms organised by floor.</AppText>
-            <Pressable onPress={generate} style={({ pressed }) => [fp.regenerateBtn, { paddingHorizontal: 28, paddingVertical: 14, marginTop: 4 }, pressed && { opacity: 0.8 }]}>
-              {generating ? <ActivityIndicator color="#fff" size="small" /> : <>
-                <Sparkles size={14} color="#fff" />
-                <AppText style={fp.regenerateBtnText}>Generate floor plan</AppText>
-              </>}
-            </Pressable>
-          </View>
-        ) : (
-          layout.floors.map((floor, fi) => {
-            const rooms = floor.rooms as any[];
-            const canvasW = Dimensions.get("window").width - spacing[4] * 2;
-            const perRow = Math.ceil(rooms.length / 2);
-            const topRooms = rooms.slice(0, perRow);
-            const bottomRooms = rooms.slice(perRow);
-            const roomW = Math.floor((canvasW - 12 - (perRow - 1) * 4) / perRow);
-
-            return (
-              <View key={floor.id} style={fp.floorSection}>
-                {/* Floor label */}
-                <View style={fp.floorHeader}>
-                  <View style={fp.floorIconWrap}><Layers size={13} color="#34d399" /></View>
-                  <AppText style={fp.floorLabel}>{floor.label}</AppText>
-                  <View style={fp.floorBadgePill}><AppText style={fp.floorBadgePillText}>{floor.rooms.length} rooms</AppText></View>
-                </View>
-                <AppText style={fp.floorHint}>Tap any room to view bookings and manage blocks.</AppText>
-
-                {/* Corridor floor plan */}
-                <View style={[fp.corridor, { width: canvasW }]}>
-                  <View style={fp.corridorRow}>
-                    {topRooms.map((room: any) => {
-                      const occ = occupancy[room.code];
-                      const c = occColor(occ);
-                      return (
-                        <Pressable
-                          key={room.id}
-                          onPress={() => setSelectedRoom({ room, occ: occ ?? null })}
-                          style={({ pressed }) => [fp.corridorRoom, fp.corridorRoomTop, { width: roomW, backgroundColor: c.bg, borderColor: c.border }, pressed && { opacity: 0.75 }]}
-                        >
-                          <View style={fp.corridorRoomInner}>
-                            <AppText style={fp.corridorRoomName} numberOfLines={2}>{room.name}</AppText>
-                            <View style={fp.corridorRoomBottom}>
-                              <AppText style={[fp.corridorRoomPct, { color: c.dot }]}>{occ?.occupancyPct ?? 0}%</AppText>
-                              <View style={[fp.corridorRoomDot, { backgroundColor: c.dot }]} />
-                            </View>
-                          </View>
-                          <View style={[fp.doorNotch, { borderColor: c.border }]} />
-                        </Pressable>
-                      );
-                    })}
-                  </View>
-
-                  <View style={fp.corridorHallway}>
-                    <View style={fp.corridorHallwayLine} />
-                    <AppText style={fp.corridorHallwayLabel}>CORRIDOR</AppText>
-                    <View style={fp.corridorHallwayLine} />
-                  </View>
-
-                  <View style={fp.corridorRow}>
-                    {bottomRooms.map((room: any) => {
-                      const occ = occupancy[room.code];
-                      const c = occColor(occ);
-                      return (
-                        <Pressable
-                          key={room.id}
-                          onPress={() => setSelectedRoom({ room, occ: occ ?? null })}
-                          style={({ pressed }) => [fp.corridorRoom, fp.corridorRoomBot, { width: roomW, backgroundColor: c.bg, borderColor: c.border }, pressed && { opacity: 0.75 }]}
-                        >
-                          <View style={[fp.doorNotch, { borderColor: c.border }]} />
-                          <View style={fp.corridorRoomInner}>
-                            <AppText style={fp.corridorRoomName} numberOfLines={2}>{room.name}</AppText>
-                            <View style={fp.corridorRoomBottom}>
-                              <AppText style={[fp.corridorRoomPct, { color: c.dot }]}>{occ?.occupancyPct ?? 0}%</AppText>
-                              <View style={[fp.corridorRoomDot, { backgroundColor: c.dot }]} />
-                            </View>
-                          </View>
-                        </Pressable>
-                      );
-                    })}
-                  </View>
-                </View>
-              </View>
-            );
-          })
-        )}
-
-        {/* ── Legend ── */}
-        {layout && layout.floors.length > 0 && (
-          <View style={fp.legendCard}>
-            <AppText style={fp.legendTitle}>Occupancy key</AppText>
-            <View style={fp.legendRow}>
-              {[
-                { dot: "#34d399", label: "Available" },
-                { dot: "#f59e0b", label: "Partial" },
-                { dot: "#ef4444", label: "Full" },
-                { dot: "rgba(255,255,255,0.25)", label: "No data" },
-              ].map(({ dot, label }) => (
-                <View key={label} style={fp.legendItem}>
-                  <View style={[fp.legendDot, { backgroundColor: dot }]} />
-                  <AppText style={fp.legendText}>{label}</AppText>
-                </View>
-              ))}
-            </View>
-          </View>
-        )}
+  const activeFloor=layout?.floors.find(floor=>floor.id===activeFloorId)||layout?.floors[0];
+  const floorRooms=activeFloor?.rooms||[];
+  const clearRooms=floorRooms.filter(room=>occupancy[room.code]?.occupancyPct===0).length;
+  const occupiedRooms=floorRooms.filter(room=>(occupancy[room.code]?.occupancyPct??-1)>0).length;
+  return <View style={fl.root}>
+      <View style={fl.navigation}><Pressable accessibilityRole="button" accessibilityLabel="Back to property calendar" onPress={onBack} style={fl.iconButton}><ArrowLeft size={20} color={colors.ink}/></Pressable><AppText variant="bodySmall" weight="semiBold" style={fl.flex}>Floor plan</AppText><Pressable accessibilityRole="button" accessibilityLabel="Refresh floor plan and occupancy" disabled={layoutLoading||occLoading||generating} onPress={()=>{void loadLayout();}} style={fl.iconButton}>{layoutLoading||occLoading?<ActivityIndicator size="small" color={colors.primary}/>:<RefreshCw size={19} color={colors.primary}/>}</Pressable></View>
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={fl.content}>
+        <View style={fl.identity}><View style={fl.identityTop}><Layers size={21} color={colors.onHeroSoft}/><AppText variant="caption" style={fl.eyebrow}>ROOM DIRECTORY</AppText></View><AppText variant="title" weight="bold" tone="inverse" style={fl.title}>{property.title}</AppText><AppText variant="caption" style={fl.identityMeta}>{layout?`${totalFloors} ${totalFloors===1?"floor":"floors"} · ${totalRooms} rooms`:layoutLoading?"Loading saved layout…":"Layout unavailable"}</AppText></View>
+        <View style={fl.window}><View style={fl.windowHeading}><AppText variant="bodySmall" weight="bold">Occupancy window</AppText><AppText variant="caption" tone="muted">EAT · departure excluded</AppText></View><View style={fl.dateRow}>{([{key:"from",label:"ARRIVAL",value:overlayFrom},{key:"to",label:"DEPARTURE",value:overlayTo}] as const).map(item=><Pressable key={item.key} accessibilityRole="button" accessibilityLabel={`Change floor-plan ${item.key} date`} onPress={()=>setFpPickerTarget(item.key)} style={fl.date}><AppText variant="caption" tone="muted" style={fl.dateLabel}>{item.label}</AppText><View style={fl.dateValue}><CalendarDays size={14} color={colors.primary}/><AppText variant="bodySmall" weight="semiBold">{fmtDate(item.value)}</AppText></View></Pressable>)}</View>{occLoading?<View style={fl.loadingRow}><ActivityIndicator size="small" color={colors.primary}/><AppText variant="caption" tone="muted">Checking occupied nights…</AppText></View>:null}</View>
+        {floorError||occupancyError?<View style={fl.error}><AppText variant="bodySmall" tone="danger" accessibilityRole="alert">{floorError||occupancyError}</AppText><AppButton title="Try again" variant="ghost" onPress={()=>{void loadLayout();if(layout)void loadOccupancy();}}/></View>:null}
+        {layoutLoading?<View style={fl.empty}><ActivityIndicator color={colors.primary}/><AppText variant="bodySmall" tone="muted">Loading room layout…</AppText></View>:floorError?null:!activeFloor?<View style={fl.empty}><Layers size={30} color={colors.primary}/><AppText variant="titleSm" weight="bold">No saved floor plan</AppText><AppText variant="bodySmall" tone="muted" style={fl.emptyText}>Build the layout from this property’s registered room inventory.</AppText><AppButton title="Generate floor plan" loading={generating} onPress={generate} style={{borderRadius:6}}/></View>:<>
+          <View style={fl.floorHeading}><AppText variant="body" weight="bold">Choose a floor</AppText><AppText variant="caption" tone="muted">{totalFloors} total</AppText></View>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={fl.floorTabs}>{layout!.floors.map(floor=><Pressable key={floor.id} accessibilityRole="button" accessibilityLabel={`Show ${floor.label} floor`} accessibilityState={{selected:activeFloor.id===floor.id}} onPress={()=>setActiveFloorId(floor.id)} style={[fl.floorTab,activeFloor.id===floor.id&&fl.floorTabActive]}><Layers size={15} color={activeFloor.id===floor.id?colors.white:colors.primary}/><AppText variant="bodySmall" weight="semiBold" tone={activeFloor.id===floor.id?"inverse":"primary"}>{floor.label}</AppText><AppText variant="caption" style={{color:activeFloor.id===floor.id?colors.onHeroSoft:colors.softText}}>{floor.rooms.length}</AppText></Pressable>)}</ScrollView>
+          <View style={fl.floorSummary}><View style={fl.flex}><AppText variant="titleSm" weight="bold">{activeFloor.label}</AppText><AppText variant="caption" tone="muted">Tap a room for guest and block details</AppText></View><View style={fl.summaryCounts}><AppText variant="caption" tone="primary">{occLoading||occupancyError?"—":clearRooms} clear</AppText><AppText variant="caption" tone="muted">{occLoading||occupancyError?"—":occupiedRooms} occupied</AppText></View></View>
+          <View style={fl.directory}>{roomDirectory(floorRooms).map(group=><View key={group.title} style={fl.directoryGroup}>
+            <View style={fl.directoryGroupHeading}><AppText variant="bodySmall" weight="bold" style={fl.flex}>{group.title}</AppText><AppText variant="caption" tone="muted">{group.rooms.length}</AppText></View>
+            {group.rooms.map(({room,label,identifier,showCode})=>{const occ=occupancy[room.code];const clear=occ?.occupancyPct===0;const status=!occ?"Not loaded":clear?"Clear":occ.occupancyPct>=100?"Occupied":"Partial";const accessibleStatus=!occ?"Not loaded":clear?"No occupied nights":occ.occupancyPct>=100?"Fully occupied":"Partly occupied";const color=!occ?colors.softText:clear?colors.primary:colors.warning;return <Pressable key={room.id} accessibilityRole="button" accessibilityLabel={`Room ${room.name}, ${accessibleStatus}`} onPress={()=>setSelectedRoom({room,occ:occ||null})} style={({pressed})=>[fl.directoryRow,pressed&&{backgroundColor:colors.surface}]}>
+              <View style={fl.unitMarker}>{identifier?<AppText variant="bodySmall" weight="bold" tone="primary">{identifier}</AppText>:<BedDouble size={17} color={colors.primary}/>}</View>
+              <View style={fl.flex}><AppText variant="bodySmall" weight="semiBold">{label}</AppText>{showCode?<AppText variant="caption" tone="muted" style={fl.unitCode}>{room.code}</AppText>:null}{occ&&occ.occupancyPct>0?<AppText variant="caption" tone="muted" style={fl.unitCode}>{occ.occupancyPct}% of selected window</AppText>:null}</View>
+              <View style={[fl.unitStatus,{backgroundColor:clear?colors.brand[50]:occ?"#fff7e8":colors.surface}]}><View style={[fl.statusDot,{backgroundColor:color}]}/><AppText variant="caption" weight="semiBold" style={{color,fontSize:10}}>{status}</AppText></View><ChevronRight size={15} color={colors.softText}/>
+            </Pressable>;})}
+          </View>)}</View>
+          <AppText variant="caption" tone="muted" style={fl.explanation}>Occupancy reflects booked or blocked nights in the selected window. Missing room data stays marked “Not loaded”.</AppText>
+          <View style={fl.rebuild}><View style={fl.flex}><AppText variant="bodySmall" weight="semiBold">Room inventory changed?</AppText><AppText variant="caption" tone="muted">Rebuild using the property’s saved room setup.</AppText></View><Pressable accessibilityRole="button" accessibilityLabel="Rebuild saved floor plan" disabled={generating||layoutLoading} onPress={generate} style={fl.rebuildAction}>{generating?<ActivityIndicator size="small" color={colors.primary}/>:<RefreshCw size={16} color={colors.primary}/>}<AppText variant="caption" weight="semiBold" tone="primary">Rebuild</AppText></Pressable></View>
+        </>}
       </ScrollView>
 
       {/* Room detail modal — web parity */}
@@ -572,7 +416,7 @@ function FloorPlanScreen({ property, token, onBack }: { property: Property; toke
                       )}
 
                       {/* EXTERNAL BLOCK */}
-                      <View style={[fp.roomSheetSection, { borderTopWidth: 1, borderTopColor: "#f3f4f6" }]}>
+                      <View style={[fp.roomSheetSection, { borderTopWidth: 1, borderTopColor: "#f9fafa" }]}>
                         <View style={fp.roomSheetSectionHead}>
                           <View style={[fp.roomSheetSectionIcon, { backgroundColor: "#fefce8", borderColor: "#fef08a" }]}>
                             <CalendarOff size={16} color="#ca8a04" />
@@ -604,7 +448,7 @@ function FloorPlanScreen({ property, token, onBack }: { property: Property; toke
                           </View>
                         ) : (
                           <AppText style={[fp.roomSheetWindowRange, { paddingLeft: 40, color: "#9ca3af", marginTop: 4 }]}>
-                            No external blocks in this window.
+                            {occupancyError ? "External blocks are unavailable." : "No external blocks in this window."}
                           </AppText>
                         )}
                       </View>
@@ -613,11 +457,11 @@ function FloorPlanScreen({ property, token, onBack }: { property: Property; toke
                       <View style={fp.roomSheetStatsRow}>
                         {[
                           { label: "Capacity",      value: `${(selectedRoom.room.capacity?.adults ?? 0) + (selectedRoom.room.capacity?.children ?? 0)} guests` },
-                          { label: "Nights booked", value: String(occ?.nightsBooked ?? 0) },
-                          { label: "Nights blocked",value: String(occ?.nightsBlocked ?? 0) },
-                          { label: "Occupancy",     value: `${occ?.occupancyPct ?? 0}%` },
+                          { label: "Nights booked", value: occ ? String(occ.nightsBooked) : "—" },
+                          { label: "Nights blocked",value: occ ? String(occ.nightsBlocked) : "—" },
+                          { label: "Occupancy",     value: `${occ ? `${occ.occupancyPct}%` : "—"}` },
                         ].map((s, i, arr) => (
-                          <View key={s.label} style={[fp.roomSheetStatCell, i < arr.length - 1 && { borderRightWidth: 1, borderRightColor: "#f3f4f6" }]}>
+                          <View key={s.label} style={[fp.roomSheetStatCell, i < arr.length - 1 && { borderRightWidth: 1, borderRightColor: "#f9fafa" }]}>
                             <AppText style={fp.roomSheetStatLabel}>{s.label}</AppText>
                             <AppText style={fp.roomSheetStatValue}>{s.value}</AppText>
                           </View>
@@ -654,23 +498,24 @@ function FloorPlanScreen({ property, token, onBack }: { property: Property; toke
         onConfirm={(ymd) => { setOverlayTo(ymd); void loadOccupancy(overlayFrom, ymd); }}
         onClose={() => setFpPickerTarget(null)}
       />
-    </View>
-  );
+    </View>;
 }
+
+const fl=StyleSheet.create({root:{flex:1,backgroundColor:colors.surface},navigation:{flexDirection:"row",alignItems:"center",gap:8,paddingHorizontal:12,backgroundColor:colors.white},iconButton:{width:44,height:48,alignItems:"center",justifyContent:"center"},flex:{flex:1,minWidth:0},content:{padding:16,paddingBottom:32,gap:18},identity:{backgroundColor:"#031f1b",borderRadius:10,padding:18,gap:9},identityTop:{flexDirection:"row",alignItems:"center",gap:8},eyebrow:{fontSize:9,letterSpacing:1.7,color:colors.onHeroSoft},title:{fontSize:24,lineHeight:31,letterSpacing:-0.5},identityMeta:{color:colors.onHeroSoft},window:{padding:14,backgroundColor:colors.white,borderRadius:8,gap:12},windowHeading:{flexDirection:"row",alignItems:"center",justifyContent:"space-between",flexWrap:"wrap",gap:6},dateRow:{flexDirection:"row",gap:10},date:{flex:1,minWidth:0,borderRadius:6,borderWidth:1,borderColor:colors.inputBorder,padding:10,gap:8},dateLabel:{fontSize:9,letterSpacing:1},dateValue:{flexDirection:"row",flexWrap:"wrap",alignItems:"center",gap:6},loadingRow:{flexDirection:"row",alignItems:"center",gap:9},error:{padding:14,borderRadius:6,backgroundColor:"#fff1f2"},empty:{minHeight:180,alignItems:"center",justifyContent:"center",gap:12,padding:20},emptyText:{textAlign:"center",lineHeight:21},floorHeading:{flexDirection:"row",alignItems:"center",justifyContent:"space-between"},floorTabs:{gap:8,paddingRight:12},floorTab:{flexDirection:"row",alignItems:"center",gap:8,paddingHorizontal:12,minHeight:44,borderWidth:1,borderColor:colors.border,borderRadius:6,backgroundColor:colors.white},floorTabActive:{backgroundColor:colors.primaryDeep,borderColor:colors.primaryDeep},floorSummary:{flexDirection:"row",alignItems:"center",gap:10},summaryCounts:{gap:4,alignItems:"flex-end"},directory:{gap:18},directoryGroup:{backgroundColor:colors.white,borderRadius:7,overflow:"hidden"},directoryGroupHeading:{flexDirection:"row",alignItems:"center",gap:10,paddingHorizontal:14,paddingVertical:12,backgroundColor:"#edf3f1"},directoryRow:{minHeight:68,flexDirection:"row",alignItems:"center",gap:10,paddingHorizontal:12,paddingVertical:11,borderBottomWidth:StyleSheet.hairlineWidth,borderBottomColor:colors.border},unitMarker:{width:34,height:36,alignItems:"center",justifyContent:"center",backgroundColor:colors.surface,borderRadius:5},unitCode:{fontSize:10,marginTop:3},unitStatus:{flexDirection:"row",alignItems:"center",gap:4,paddingHorizontal:7,paddingVertical:5,borderRadius:4},roomTile:{width:"48%",minWidth:0,padding:13,borderRadius:7,borderWidth:StyleSheet.hairlineWidth,borderColor:colors.border,backgroundColor:colors.white,gap:7},roomTileTop:{flexDirection:"row",alignItems:"center",justifyContent:"space-between",marginBottom:4},statusDot:{width:6,height:6,borderRadius:3},roomCode:{fontSize:10},roomTileFooter:{flexDirection:"row",alignItems:"center",justifyContent:"space-between",flexWrap:"wrap",gap:5,borderTopWidth:StyleSheet.hairlineWidth,borderTopColor:colors.border,paddingTop:9},explanation:{fontSize:10,lineHeight:18},rebuild:{flexDirection:"row",alignItems:"center",gap:10,paddingTop:12,borderTopWidth:StyleSheet.hairlineWidth,borderTopColor:colors.border},rebuildAction:{flexDirection:"row",alignItems:"center",gap:7,minHeight:44,paddingHorizontal:6}});
 
 const fp = StyleSheet.create({
   root: { flex: 1, backgroundColor: "#020b18" },
   // Top bar
-  topBar: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 16, paddingTop: 16, paddingBottom: 12, borderBottomWidth: 1, borderBottomColor: "rgba(255,255,255,0.07)" },
-  backBtn: { flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 50, borderWidth: 1, borderColor: "rgba(255,255,255,0.12)", backgroundColor: "rgba(255,255,255,0.06)" },
+  topBar: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 16, paddingTop: 16, paddingBottom: 12, borderBottomWidth: 1, borderBottomColor: "rgba(255,255,255,0.06)" },
+  backBtn: { flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 50, borderWidth: 1, borderColor: "rgba(255,255,255,0.06)", backgroundColor: "rgba(255,255,255,0.06)" },
   backBtnText: { fontSize: 13, fontWeight: "600", color: "rgba(255,255,255,0.75)" },
   topRight: { flexDirection: "row", alignItems: "center", gap: 8 },
-  topIconBtn: { width: 36, height: 36, borderRadius: 18, borderWidth: 1, borderColor: "rgba(255,255,255,0.12)", backgroundColor: "rgba(255,255,255,0.06)", alignItems: "center", justifyContent: "center" },
+  topIconBtn: { width: 36, height: 36, borderRadius: 18, borderWidth: 1, borderColor: "rgba(255,255,255,0.06)", backgroundColor: "rgba(255,255,255,0.06)", alignItems: "center", justifyContent: "center" },
   regenerateBtn: { flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 14, paddingVertical: 9, borderRadius: 50, backgroundColor: "#059669" },
   regenerateBtnText: { fontSize: 13, fontWeight: "700", color: "#ffffff" },
   scroll: { padding: 16, gap: 16, paddingBottom: 48 },
   // Hero card
-  heroCard: { borderRadius: 18, borderWidth: 1, borderColor: "rgba(255,255,255,0.1)", backgroundColor: "rgba(255,255,255,0.04)", padding: 18, gap: 12 },
+  heroCard: { borderRadius: 18, borderWidth: 1, borderColor: "rgba(255,255,255,0.06)", backgroundColor: "rgba(255,255,255,0.04)", padding: 18, gap: 12 },
   heroCardTop: { flexDirection: "row", alignItems: "center", gap: 14 },
   heroIconBox: { width: 52, height: 52, borderRadius: 16, backgroundColor: "rgba(52,211,153,0.12)", borderWidth: 1, borderColor: "rgba(52,211,153,0.25)", alignItems: "center", justifyContent: "center", flexShrink: 0 },
   heroCardTitle: { fontSize: 24, fontWeight: "800", color: "#ffffff", letterSpacing: -0.3 },
@@ -680,11 +525,11 @@ const fp = StyleSheet.create({
   connectedBadge: { flexDirection: "row", alignItems: "center", gap: 7, paddingHorizontal: 14, paddingVertical: 9, borderRadius: 50, borderWidth: 1.5, borderColor: "rgba(52,211,153,0.4)", backgroundColor: "rgba(52,211,153,0.12)" },
   connectedDot: { width: 7, height: 7, borderRadius: 3.5, backgroundColor: "#34d399" },
   connectedText: { fontSize: 13, fontWeight: "700", color: "#6ee7b7" },
-  floorBadge: { flexDirection: "row", alignItems: "center", gap: 7, paddingHorizontal: 14, paddingVertical: 9, borderRadius: 50, borderWidth: 1.5, borderColor: "rgba(255,255,255,0.13)", backgroundColor: "rgba(255,255,255,0.06)" },
+  floorBadge: { flexDirection: "row", alignItems: "center", gap: 7, paddingHorizontal: 14, paddingVertical: 9, borderRadius: 50, borderWidth: 1.5, borderColor: "rgba(255,255,255,0.06)", backgroundColor: "rgba(255,255,255,0.06)" },
   floorBadgeText: { fontSize: 13, fontWeight: "600", color: "rgba(255,255,255,0.65)" },
   // Overlay card
-  overlayCard: { borderRadius: 18, borderWidth: 1, borderColor: "rgba(255,255,255,0.1)", backgroundColor: "rgba(255,255,255,0.04)", overflow: "hidden" },
-  overlayCardHead: { flexDirection: "row", alignItems: "center", gap: 12, padding: 16, borderBottomWidth: 1, borderBottomColor: "rgba(255,255,255,0.07)" },
+  overlayCard: { borderRadius: 18, borderWidth: 1, borderColor: "rgba(255,255,255,0.06)", backgroundColor: "rgba(255,255,255,0.04)", overflow: "hidden" },
+  overlayCardHead: { flexDirection: "row", alignItems: "center", gap: 12, padding: 16, borderBottomWidth: 1, borderBottomColor: "rgba(255,255,255,0.06)" },
   overlayIconWrap: { width: 38, height: 38, borderRadius: 11, backgroundColor: "rgba(52,211,153,0.12)", borderWidth: 1, borderColor: "rgba(52,211,153,0.2)", alignItems: "center", justifyContent: "center", flexShrink: 0 },
   overlayCardTitle: { fontSize: 15, fontWeight: "700", color: "#ffffff" },
   overlayCardSub: { fontSize: 12, color: "rgba(255,255,255,0.38)", marginTop: 2, lineHeight: 17 },
@@ -692,7 +537,7 @@ const fp = StyleSheet.create({
   liveDotSmall: { width: 6, height: 6, borderRadius: 3, backgroundColor: "#34d399" },
   liveTextSmall: { fontSize: 11, fontWeight: "700", color: "#6ee7b7" },
   overlayDates: { flexDirection: "row", gap: 10, padding: 14 },
-  overlayDateBtn: { flex: 1, borderRadius: 12, borderWidth: 1, borderColor: "rgba(255,255,255,0.12)", backgroundColor: "rgba(255,255,255,0.06)", padding: 12, gap: 6 },
+  overlayDateBtn: { flex: 1, borderRadius: 12, borderWidth: 1, borderColor: "rgba(255,255,255,0.06)", backgroundColor: "rgba(255,255,255,0.06)", padding: 12, gap: 6 },
   overlayDateBtnTop: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   overlayDateLabel: { fontSize: 10, fontWeight: "700", color: "rgba(255,255,255,0.38)", letterSpacing: 1, textTransform: "uppercase" },
   overlayDateValue: { fontSize: 15, fontWeight: "700", color: "#ffffff" },
@@ -701,7 +546,7 @@ const fp = StyleSheet.create({
   // States
   centerState: { alignItems: "center", gap: 12, paddingVertical: 48 },
   centerText: { fontSize: 15, color: "rgba(255,255,255,0.35)", textAlign: "center" },
-  emptyCard: { borderRadius: 18, borderWidth: 1, borderColor: "rgba(255,255,255,0.08)", backgroundColor: "rgba(255,255,255,0.03)", alignItems: "center", padding: 32, gap: 12 },
+  emptyCard: { borderRadius: 18, borderWidth: 1, borderColor: "rgba(255,255,255,0.06)", backgroundColor: "rgba(255,255,255,0.03)", alignItems: "center", padding: 32, gap: 12 },
   emptyIconRing: { width: 72, height: 72, borderRadius: 36, borderWidth: 2, borderColor: "rgba(52,211,153,0.25)", backgroundColor: "rgba(52,211,153,0.08)", alignItems: "center", justifyContent: "center" },
   emptyCardTitle: { fontSize: 17, fontWeight: "700", color: "#ffffff" },
   emptyCardSub: { fontSize: 13, color: "rgba(255,255,255,0.38)", textAlign: "center", lineHeight: 19 },
@@ -710,11 +555,11 @@ const fp = StyleSheet.create({
   floorHeader: { flexDirection: "row", alignItems: "center", gap: 10 },
   floorIconWrap: { width: 30, height: 30, borderRadius: 8, backgroundColor: "rgba(52,211,153,0.12)", borderWidth: 1, borderColor: "rgba(52,211,153,0.2)", alignItems: "center", justifyContent: "center" },
   floorLabel: { fontSize: 16, fontWeight: "700", color: "#ffffff", flex: 1 },
-  floorBadgePill: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 50, backgroundColor: "rgba(255,255,255,0.07)", borderWidth: 1, borderColor: "rgba(255,255,255,0.1)" },
+  floorBadgePill: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 50, backgroundColor: "rgba(255,255,255,0.07)", borderWidth: 1, borderColor: "rgba(255,255,255,0.06)" },
   floorBadgePillText: { fontSize: 11, color: "rgba(255,255,255,0.45)", fontWeight: "600" },
   floorHint: { fontSize: 12, color: "rgba(255,255,255,0.3)", marginTop: -4 },
   // Corridor floor plan
-  corridor: { borderRadius: 16, borderWidth: 1, borderColor: "rgba(255,255,255,0.1)", backgroundColor: "rgba(255,255,255,0.03)", overflow: "hidden", padding: 6 },
+  corridor: { borderRadius: 16, borderWidth: 1, borderColor: "rgba(255,255,255,0.06)", backgroundColor: "rgba(255,255,255,0.03)", overflow: "hidden", padding: 6 },
   corridorRow: { flexDirection: "row", gap: 4 },
   corridorRoom: { borderWidth: 1.5, borderRadius: 8, overflow: "hidden", minHeight: 80 },
   corridorRoomTop: { borderBottomWidth: 0, borderBottomLeftRadius: 0, borderBottomRightRadius: 0 },
@@ -729,29 +574,29 @@ const fp = StyleSheet.create({
   corridorHallwayLine: { flex: 1, height: 1, backgroundColor: "rgba(255,255,255,0.08)" },
   corridorHallwayLabel: { fontSize: 9, fontWeight: "700", color: "rgba(255,255,255,0.22)", letterSpacing: 2.5 },
   // Legend card
-  legendCard: { borderRadius: 14, borderWidth: 1, borderColor: "rgba(255,255,255,0.08)", backgroundColor: "rgba(255,255,255,0.03)", padding: 14, gap: 10 },
+  legendCard: { borderRadius: 14, borderWidth: 1, borderColor: "rgba(255,255,255,0.06)", backgroundColor: "rgba(255,255,255,0.03)", padding: 14, gap: 10 },
   legendTitle: { fontSize: 11, fontWeight: "700", color: "rgba(255,255,255,0.35)", letterSpacing: 0.8, textTransform: "uppercase" },
   legendRow: { flexDirection: "row", flexWrap: "wrap", gap: 16 },
   legendItem: { flexDirection: "row", alignItems: "center", gap: 7 },
   legendDot: { width: 9, height: 9, borderRadius: 4.5 },
   legendText: { fontSize: 13, color: "rgba(255,255,255,0.55)", fontWeight: "500" },
   // Room detail sheet — web parity (light theme)
-  roomSheet: { backgroundColor: "#ffffff", borderTopLeftRadius: 22, borderTopRightRadius: 22, overflow: "hidden", maxHeight: Dimensions.get("window").height * 0.88, borderTopWidth: 1, borderTopColor: "#e5e7eb" },
-  roomSheetHeader: { flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 18, paddingVertical: 16, borderBottomWidth: 1, borderBottomColor: "#f3f4f6" },
+  roomSheet: { backgroundColor: "#ffffff", borderTopLeftRadius: 12, borderTopRightRadius: 12, overflow: "hidden", maxHeight: Dimensions.get("window").height * 0.88, borderTopWidth: 1, borderTopColor: "#d4dfe3" },
+  roomSheetHeader: { flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 18, paddingVertical: 16, borderBottomWidth: 1, borderBottomColor: "#f9fafa" },
   roomSheetHeaderIcon: { width: 46, height: 46, borderRadius: 14, backgroundColor: "#059669", alignItems: "center", justifyContent: "center", flexShrink: 0 },
   roomSheetName: { fontSize: 18, fontWeight: "700", color: "#111827" },
   roomSheetMeta: { fontSize: 12, color: "#6b7280", marginTop: 3 },
-  roomSheetX: { width: 32, height: 32, borderRadius: 9, backgroundColor: "#f3f4f6", borderWidth: 1, borderColor: "#e5e7eb", alignItems: "center", justifyContent: "center", flexShrink: 0 },
+  roomSheetX: { width: 32, height: 32, borderRadius: 9, backgroundColor: "#f3f4f6", borderWidth: 1, borderColor: "#d4dfe3", alignItems: "center", justifyContent: "center", flexShrink: 0 },
   // Sections
   roomSheetSection: { paddingHorizontal: 18, paddingVertical: 14, gap: 8 },
   roomSheetSectionHead: { flexDirection: "row", alignItems: "center", gap: 10 },
-  roomSheetSectionIcon: { width: 30, height: 30, borderRadius: 8, backgroundColor: "#f0fdf4", borderWidth: 1, borderColor: "#bbf7d0", alignItems: "center", justifyContent: "center", flexShrink: 0 },
+  roomSheetSectionIcon: { width: 30, height: 30, borderRadius: 8, backgroundColor: "#f0fdf4", borderWidth: 1, borderColor: "#ddfbe8", alignItems: "center", justifyContent: "center", flexShrink: 0 },
   roomSheetSectionTitle: { fontSize: 12, fontWeight: "800", color: "#065f46", letterSpacing: 0.6 },
   roomSheetWindowRange: { fontSize: 14, fontWeight: "600", color: "#374151", paddingLeft: 40 },
   roomSheetWindowNote: { fontSize: 12, fontWeight: "400", color: "#9ca3af" },
   // Booking list
   roomSheetBookingList: { paddingHorizontal: 18, paddingBottom: 8, gap: 2 },
-  roomSheetBookingRow: { flexDirection: "row", alignItems: "flex-start", gap: 10, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: "#f9fafb" },
+  roomSheetBookingRow: { flexDirection: "row", alignItems: "flex-start", gap: 10, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: "#fcfcfd" },
   roomSheetBookingDot: { width: 8, height: 8, borderRadius: 4, marginTop: 5, flexShrink: 0 },
   roomSheetBookingGuest: { fontSize: 14, fontWeight: "600", color: "#111827" },
   roomSheetBookingDates: { fontSize: 12, color: "#6b7280", marginTop: 2 },
@@ -762,22 +607,27 @@ const fp = StyleSheet.create({
   roomSheetEmptyTitle: { fontSize: 16, fontWeight: "600", color: "#374151" },
   roomSheetEmptyBody: { fontSize: 13, color: "#9ca3af", textAlign: "center" },
   // Stats row
-  roomSheetStatsRow: { flexDirection: "row", marginHorizontal: 18, marginVertical: 12, borderRadius: 12, borderWidth: 1, borderColor: "#f3f4f6", overflow: "hidden" },
+  roomSheetStatsRow: { flexDirection: "row", marginHorizontal: 18, marginVertical: 12, borderRadius: 12, borderWidth: 1, borderColor: "#f9fafa", overflow: "hidden" },
   roomSheetBlockBadge: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 50, backgroundColor: "#fef9c3", borderWidth: 1, borderColor: "#fde68a" },
   roomSheetBlockBadgeText: { fontSize: 10, fontWeight: "700", color: "#92400e" },
-  roomSheetBlockRow: { flexDirection: "row", alignItems: "flex-start", gap: 10, paddingVertical: 6, borderBottomWidth: 1, borderBottomColor: "#f9fafb" },
+  roomSheetBlockRow: { flexDirection: "row", alignItems: "flex-start", gap: 10, paddingVertical: 6, borderBottomWidth: 1, borderBottomColor: "#fcfcfd" },
   roomSheetStatCell: { flex: 1, paddingVertical: 12, paddingHorizontal: 8, alignItems: "center", gap: 4 },
   roomSheetStatLabel: { fontSize: 9, fontWeight: "700", color: "#9ca3af", letterSpacing: 0.6, textAlign: "center" },
   roomSheetStatValue: { fontSize: 15, fontWeight: "700", color: "#111827" },
 });
 
-function OwnerAvailabilityManageScreen({ property, token, onBack }: { property: Property; token: string | null; onBack: () => void }) {
-  const now = new Date();
+export function OwnerAvailabilityManageScreen({ property, token, onBack, startWithBlock = false }: { property: Property; token: string | null; onBack: () => void; startWithBlock?: boolean }) {
+  const now = new Date(`${eatCalendarDay(new Date())}T12:00:00`);
   const [calMonth, setCalMonth] = useState(new Date(now.getFullYear(), now.getMonth(), 1));
   const [calData, setCalData] = useState<{ bookings: CalBooking[]; blocks: Block[] } | null>(null);
+  const calendarRevision = useRef(0);
+  const summaryRevision = useRef(0);
+  const [calendarError, setCalendarError] = useState("");
+  const [summaryError, setSummaryError] = useState("");
+  const [scopeOpen, setScopeOpen] = useState(false);
   const [calLoading, setCalLoading] = useState(true);
   const [filterStart, setFilterStart] = useState(toYMD(now));
-  const [filterEnd, setFilterEnd] = useState(toYMD(new Date(now.getFullYear(), now.getMonth()+1, 0)));
+  const [filterEnd, setFilterEnd] = useState(toYMD(new Date(now.getFullYear(), now.getMonth()+1, 1)));
   const [summary, setSummary] = useState<any>(null);
   const [byRoomType, setByRoomType] = useState<Record<string, any>>({});
   const [summaryLoading, setSummaryLoading] = useState(false);
@@ -785,7 +635,9 @@ function OwnerAvailabilityManageScreen({ property, token, onBack }: { property: 
   const [calFilter, setCalFilter] = useState<"all" | "bookings" | "blocks">("all");
   const [filterPickerTarget, setFilterPickerTarget] = useState<"from" | "to" | null>(null);
   const [showFloorPlan, setShowFloorPlan] = useState(false);
-  const [addOpen, setAddOpen] = useState(false);
+  const [addOpen, setAddOpen] = useState(startWithBlock);
+  const [externalGuest, setExternalGuest] = useState({ ...emptyExternalGuest });
+  const blockOperation = useRef(false);
   const [blockStart, setBlockStart] = useState("");
   const [blockEnd, setBlockEnd] = useState("");
   const [blockNotes, setBlockNotes] = useState("");
@@ -803,100 +655,58 @@ function OwnerAvailabilityManageScreen({ property, token, onBack }: { property: 
   const [error, setError] = useState<string | null>(null);
   const [selectedDay, setSelectedDay] = useState<{ date: string; bookings: CalBooking[]; blocks: Block[] } | null>(null);
 
-  const loadCalendar = async (month = calMonth) => {
-    setCalLoading(true);
-    const start = toYMD(new Date(month.getFullYear(), month.getMonth(), 1));
-    const end   = toYMD(new Date(month.getFullYear(), month.getMonth()+1, 0));
-    try {
-      const r = await apiRequest<any>(`/api/owner/availability/calendar?propertyId=${property.id}&startDate=${start}T00:00:00&endDate=${end}T23:59:59`, { token });
-      setCalData({ bookings: Array.isArray(r?.bookings) ? r.bookings : [], blocks: Array.isArray(r?.blocks) ? r.blocks : [] });
-    } catch { setCalData({ bookings: [], blocks: [] }); }
-    finally { setCalLoading(false); }
-  };
-
-  const loadSummary = async () => {
-    if (!filterStart || !filterEnd) return;
-    setSummaryLoading(true);
-    try {
-      const r = await apiRequest<any>(`/api/owner/availability/summary?propertyId=${property.id}&startDate=${filterStart}T00:00:00&endDate=${filterEnd}T23:59:59`, { token });
-      setSummary(r?.summary ?? null);
-      setByRoomType(r?.byRoomType ?? {});
-    } catch { setSummary(null); setByRoomType({}); }
-    finally { setSummaryLoading(false); }
-  };
-
-  useEffect(() => { void loadCalendar(); }, [property.id, calMonth]);
-  useEffect(() => { void loadSummary(); }, [property.id]);
+  const loadCalendar = useCallback(async () => {
+    const revision = ++calendarRevision.current; setCalLoading(true); setCalendarError(""); setCalData(null); setSelectedDay(null);
+    const from = toYMD(new Date(calMonth.getFullYear(),calMonth.getMonth(),1));
+    const to = toYMD(new Date(calMonth.getFullYear(),calMonth.getMonth()+1,1));
+    try { const data = await readAvailabilityCalendar(token,property.id,from,to); if(revision===calendarRevision.current) setCalData(data as {bookings:CalBooking[];blocks:Block[]}); }
+    catch(e) { if(revision===calendarRevision.current) setCalendarError(e instanceof Error?e.message:"Calendar records are unavailable."); }
+    finally { if(revision===calendarRevision.current)setCalLoading(false); }
+  },[token,property.id,calMonth]);
+  const loadSummary = useCallback(async () => {
+    const revision = ++summaryRevision.current; setSummaryLoading(true); setSummaryError(""); setSummary(null); setByRoomType({});
+    try { const data = await readAvailabilitySummary(token,property.id,filterStart,filterEnd,selectedRoomType); if(revision===summaryRevision.current){setSummary(data.summary);setByRoomType(data.byRoomType);} }
+    catch(e) { if(revision===summaryRevision.current)setSummaryError(e instanceof Error?e.message:"Inventory totals are unavailable."); }
+    finally { if(revision===summaryRevision.current)setSummaryLoading(false); }
+  },[token,property.id,filterStart,filterEnd,selectedRoomType]);
+  useEffect(()=>{void loadCalendar();return()=>{++calendarRevision.current;};},[loadCalendar]);
+  useEffect(()=>{void loadSummary();return()=>{++summaryRevision.current;};},[loadSummary]);
+  function shiftMonth(delta:number){const month=new Date(calMonth.getFullYear(),calMonth.getMonth()+delta,1);setCalMonth(month);setFilterStart(toYMD(month));setFilterEnd(toYMD(new Date(month.getFullYear(),month.getMonth()+1,1)));}
 
   const resetBlockForm = () => {
+    setExternalGuest({ ...emptyExternalGuest });
     setBlockStart(""); setBlockEnd(""); setBlockNotes("");
     setBlockSource(""); setBlockRoomCode(null); setBlockQuantity(1);
     setPickerTarget(null); setRoomPickerOpen(false); setSourcePickerOpen(false);
     setConfirmOpen(false); setTosAgreed(false); setConflictData(null);
   };
 
+  const blockInput = () => externalBlockPayload({ propertyId: property.id, from: blockStart, to: blockEnd, roomCode: blockRoomCode, quantity: blockQuantity, source: blockSource, notes: blockNotes, guest: externalGuest });
   const addBlock = async () => {
-    if (!blockStart || !blockEnd) { setError("Please select start and end dates."); return; }
-    const today = new Date(); today.setHours(0, 0, 0, 0);
-    const startD = new Date(blockStart + "T00:00:00");
-    const endD   = new Date(blockEnd   + "T00:00:00");
-    if (startD < today) { setError("Start date cannot be in the past."); return; }
-    if (endD <= startD) { setError("End date must be after start date. Same-day blocks are not allowed."); return; }
-    const roomTypes = Array.isArray(property.roomsSpec) ? property.roomsSpec : [];
-    if (roomTypes.length > 0 && !blockRoomCode) { setError("Please select a room type."); return; }
-    if (!blockSource) { setError("Please select a source."); return; }
-    setError(null);
-    setConflictChecking(true);
+    if (blockOperation.current) return;
+    blockOperation.current = true; setError(null); setConflictChecking(true); setTosAgreed(false);
     try {
-      const params = new URLSearchParams({
-        propertyId: String(property.id),
-        startDate: `${blockStart}T00:00:00`,
-        endDate: `${blockEnd}T00:00:00`,
-        ...(blockRoomCode ? { roomCode: blockRoomCode } : {}),
-      });
-      const result = await apiRequest<any>(`/api/owner/availability/check-conflicts?${params}`, { token });
-      const bookingConflicts: any[] = result?.conflictingBookings ?? [];
-      const blockConflicts: any[]   = result?.conflictingBlocks   ?? [];
-      if (bookingConflicts.length > 0) {
-        setError(`Cannot block: ${bookingConflicts.length} active booking${bookingConflicts.length > 1 ? "s" : ""} overlap these dates (${bookingConflicts.map(b => b.guestName).join(", ")}). Cancel them first.`);
-        return;
-      }
-      setConflictData({ conflictingBookings: bookingConflicts, conflictingBlocks: blockConflicts });
-    } catch {
-      setConflictData(null);
-    } finally {
-      setConflictChecking(false);
-    }
-    setConfirmOpen(true);
+      const conflicts = await checkExternalAvailability(token, blockInput());
+      setConflictData(conflicts); setConfirmOpen(true);
+    } catch (e) { setConflictData(null); setError(e instanceof Error ? e.message : "Availability could not be checked. Try again."); }
+    finally { blockOperation.current = false; setConflictChecking(false); }
   };
-
   const submitBlock = async () => {
-    if (!tosAgreed) return;
-    setSaving(true); setError(null);
+    if (!tosAgreed || blockOperation.current) return;
+    blockOperation.current = true; setSaving(true); setError(null);
     try {
-      await apiRequest("/api/owner/availability/blocks", {
-        token, method: "POST",
-        body: {
-          propertyId: property.id,
-          startDate: `${blockStart}T00:00:00`,
-          endDate: `${blockEnd}T00:00:00`,
-          notes: blockNotes || undefined,
-          source: blockSource,
-          roomCode: blockRoomCode || undefined,
-          quantity: blockQuantity,
-        }
-      });
-      setAddOpen(false); resetBlockForm();
-      void loadCalendar();
-    } catch (e) { setError(e instanceof Error ? e.message : "Could not save block."); setConfirmOpen(false); }
-    finally { setSaving(false); }
+      await createExternalBlock(token, blockInput());
+      setAddOpen(false); resetBlockForm(); await Promise.all([loadCalendar(), loadSummary()]);
+    } catch (e) { setError(e instanceof Error ? e.message : "Could not save external stay."); setConfirmOpen(false); }
+    finally { blockOperation.current = false; setSaving(false); }
   };
 
   const deleteBlock = (block: Block) => {
+    if (block.readOnly || block.source === "NRMS") return;
     Alert.alert("Remove block", `Remove from ${fmtShort(block.startDate)} to ${fmtShort(block.endDate)}?`, [
       { text: "Cancel", style: "cancel" },
       { text: "Remove", style: "destructive", onPress: async () => {
-        try { await apiRequest(`/api/owner/availability/blocks/${block.id}`, { token, method: "DELETE" }); void loadCalendar(); }
+        try { await apiRequest(`/api/owner/availability/blocks/${block.id}`, { token, method: "DELETE" }); void loadCalendar(); void loadSummary(); }
         catch { Alert.alert("Error", "Could not delete block."); }
       }}
     ]);
@@ -915,957 +725,104 @@ function OwnerAvailabilityManageScreen({ property, token, onBack }: { property: 
     return cells;
   }, [calMonth]);
 
-  // Returns true when a roomCode belongs to the currently selected room type filter.
-  // A block/booking with NO roomCode is shown only when "All rooms" is selected.
-  const matchesRoomFilter = (roomCode: string | null | undefined): boolean => {
-    if (!selectedRoomType) return true; // "All rooms" — show everything
-    if (!roomCode) return false;        // no room code — hide when filtering by type
-    const rtLower  = selectedRoomType.toLowerCase();
-    const rcLower  = roomCode.toLowerCase();
-    // Match if the code IS the type or STARTS WITH the type (e.g. "suite-1" matches "suite")
-    return rcLower === rtLower || rcLower.startsWith(rtLower + "-") || rcLower.startsWith(rtLower + "_");
+  const matchesRoomFilter=(roomCode:string|null|undefined)=>roomMatchesCalendar(roomCode,selectedRoomType,property.roomsSpec);
+  const visibleBlocks=(calData?.blocks || []).filter(block=>matchesRoomFilter(block.roomCode));
+  const getDayInfo=(day:number)=>{
+    const ymd=`${calMonth.getFullYear()}-${String(calMonth.getMonth()+1).padStart(2,"0")}-${String(day).padStart(2,"0")}`;
+    return {ymd,bookings:(calData?.bookings||[]).filter(booking=>matchesRoomFilter(booking.roomCode)&&stayCoversDay(ymd,booking.checkIn,booking.checkOut)),blocks:visibleBlocks.filter(block=>stayCoversDay(ymd,block.startDate,block.endDate))};
   };
-
-  const getDayInfo = (day: number) => {
-    const ymd = `${calMonth.getFullYear()}-${String(calMonth.getMonth()+1).padStart(2,"0")}-${String(day).padStart(2,"0")}`;
-    const bookings = (calData?.bookings || []).filter(b => {
-      const ci = b.checkIn.slice(0,10); const co = b.checkOut.slice(0,10);
-      return ymd >= ci && ymd < co && matchesRoomFilter(b.roomCode);
-    });
-    const blocks = (calData?.blocks || []).filter(b => {
-      const bs = b.startDate.slice(0,10); const be = b.endDate.slice(0,10);
-      return ymd >= bs && ymd < be && matchesRoomFilter(b.roomCode);
-    });
-    return { ymd, bookings, blocks };
-  };
-
-  const totalBookings = calData?.bookings?.length ?? 0;
-  const totalBlocks = calData?.blocks?.length ?? 0;
 
   if (showFloorPlan) {
     return <FloorPlanScreen property={property} token={token} onBack={() => setShowFloorPlan(false)} />;
   }
 
-  return (
-    <View style={ms.root}>
-      {/* Top nav bar */}
-      <View style={ms.topBar}>
-        <Pressable onPress={onBack} style={ms.backBtn} accessibilityRole="button">
-          <ArrowLeft size={18} color="rgba(255,255,255,0.8)" />
-          <AppText variant="caption" weight="bold" style={ms.backText}>Back</AppText>
-        </Pressable>
-        <View style={ms.topActions}>
-          <Pressable onPress={() => loadCalendar()} style={ms.topBtn} accessibilityRole="button">
-            <RefreshCw size={14} color="rgba(255,255,255,0.7)" />
-            <AppText variant="caption" weight="bold" style={ms.topBtnText}>Refresh</AppText>
-          </Pressable>
-          <Pressable onPress={() => setShowFloorPlan(true)} style={ms.topBtn} accessibilityRole="button">
-            <Layers size={14} color="rgba(255,255,255,0.7)" />
-            <AppText variant="caption" weight="bold" style={ms.topBtnText}>Floor Plan</AppText>
-          </Pressable>
-          <Pressable onPress={() => { setAddOpen(true); setError(null); }} style={ms.addBtn} accessibilityRole="button">
-            <Plus size={15} color={colors.white} />
-            <AppText variant="caption" weight="bold" style={ms.addBtnText}>Add block</AppText>
-          </Pressable>
+  return <View style={cm.root}>
+    <View style={cm.navigation}>
+      <Pressable accessibilityRole="button" accessibilityLabel="Back to availability" onPress={onBack} style={cm.iconButton}><ArrowLeft size={21} color={colors.ink}/></Pressable>
+      <AppText variant="bodySmall" weight="semiBold" style={cm.flex}>Property calendar</AppText>
+      <Pressable accessibilityRole="button" accessibilityLabel="Refresh property calendar" disabled={calLoading || summaryLoading} onPress={()=>{void loadCalendar();void loadSummary();}} style={cm.iconButton}>{calLoading || summaryLoading ? <ActivityIndicator size="small" color={colors.primary}/> : <RefreshCw size={19} color={colors.primary}/>}</Pressable>
+    </View>
+    <ScrollView contentContainerStyle={cm.content} showsVerticalScrollIndicator={false}>
+      <View style={cm.identity}>
+        <View style={cm.identityMain}>
+          <View style={cm.identityLabel}><Building2 size={15} color={colors.onHeroSoft}/><AppText variant="caption" style={cm.eyebrow}>PROPERTY CALENDAR</AppText></View>
+          <AppText variant="title" weight="bold" tone="inverse" style={cm.propertyTitle}>{property.title}</AppText>
+          <AppText variant="caption" style={cm.identityHint}>NoLSAF bookings & external stays</AppText>
+        </View>
+        <View style={cm.identityActions}>
+          <Pressable accessibilityRole="button" accessibilityLabel="Add an external stay" onPress={()=>{resetBlockForm();if(selectedRoomType)setBlockRoomCode(selectedRoomType);setError(null);setAddOpen(true);}} style={({pressed})=>[cm.addAction,pressed&&{opacity:0.65}]}><View style={cm.primaryActionIcon}><Plus size={18} color={colors.white}/></View><View style={cm.flex}><AppText variant="bodySmall" weight="bold" tone="primary">External stay</AppText><AppText variant="caption" tone="muted" style={cm.actionHint}>Hold occupied rooms</AppText></View></Pressable>
+          <View style={cm.identityActionDivider}/>
+          <Pressable accessibilityRole="button" accessibilityLabel="Open property floor plan" onPress={()=>setShowFloorPlan(true)} style={({pressed})=>[cm.floorAction,pressed&&{opacity:0.65}]}><Layers size={19} color={colors.primary}/><View style={cm.flex}><AppText variant="bodySmall" weight="semiBold" tone="primary">Floor plan</AppText><AppText variant="caption" tone="muted" style={cm.actionHint}>Explore rooms</AppText></View></Pressable>
         </View>
       </View>
-
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={ms.scroll}>
-
-        {/* Header card */}
-        <View style={ms.headerCard}>
-          {/* Top row: icon + title + live pill */}
-          <View style={ms.headerCardTop}>
-            <View style={ms.headerIconBox}>
-              <CalendarDays size={18} color="#34d399" />
-            </View>
-            <View style={{ flex: 1, minWidth: 0 }}>
-              <AppText style={ms.headerEyebrow}>OWNER CALENDAR</AppText>
-              <AppText style={ms.headerTitle} numberOfLines={1}>Room Availability</AppText>
-            </View>
-            <View style={ms.headerLivePill}>
-              <View style={ms.headerLiveDot} />
-              <AppText style={ms.headerLiveText}>Live</AppText>
-            </View>
-          </View>
-
-          {/* Property row */}
-          <View style={ms.headerPropRow}>
-            <AppText style={ms.headerPropLabel}>Property</AppText>
-            <AppText style={ms.headerPropName} numberOfLines={1}>{property.title}</AppText>
-          </View>
-
-          {/* Stats row */}
-          <View style={ms.headerStatsRow}>
-            <View style={ms.headerStat}>
-              <AppText style={ms.headerStatNum}>{totalBookings}</AppText>
-              <AppText style={ms.headerStatLabel}>Bookings</AppText>
-            </View>
-            <View style={ms.headerStatDiv} />
-            <View style={ms.headerStat}>
-              <AppText style={[ms.headerStatNum, totalBlocks > 0 && { color: "#fbbf24" }]}>{totalBlocks}</AppText>
-              <AppText style={ms.headerStatLabel}>Blocks</AppText>
-            </View>
-            <View style={ms.headerStatDiv} />
-            <View style={ms.headerStat}>
-              <AppText style={ms.headerStatNum}>{getTotalRooms(property)}</AppText>
-              <AppText style={ms.headerStatLabel}>Total rooms</AppText>
-            </View>
-            <View style={ms.headerStatDiv} />
-            <View style={ms.headerStat}>
-              <AppText style={ms.headerStatHint}>Tap a day to view{"\n"}details or filter</AppText>
-            </View>
-          </View>
-        </View>
-
-        {error ? (
-          <View style={ms.errorBox}>
-            <AppText variant="caption" style={{ color: "#fca5a5" }}>{error}</AppText>
-            <Pressable onPress={() => setError(null)}><X size={14} color="#f87171" /></Pressable>
-          </View>
-        ) : null}
-
-        {/* Property card — Bookings / Blocks + Live indicator */}
-        <View style={ms.propCard}>
-          <View style={ms.propCardTop}>
-            <View style={{ flex: 1, minWidth: 0 }}>
-              <AppText variant="caption" style={ms.propCardLabel}>Property</AppText>
-              <AppText variant="bodySmall" weight="bold" style={ms.propCardTitle} numberOfLines={1}>{property.title}</AppText>
-              <AppText variant="caption" style={ms.propCardHint}>Tap a day to view details, or use filters below.</AppText>
-            </View>
-            <View style={ms.liveBadge}>
-              <AppText variant="caption" style={ms.liveBadgeLabel}>Live</AppText>
-              <ManageLiveDots />
-              <AppText variant="caption" weight="bold" style={ms.liveBadgeStatus}>Connected</AppText>
-            </View>
-          </View>
-          <View style={ms.bookingBlockRow}>
-            <Pressable
-              style={[ms.bookingTile, calFilter === "bookings" && ms.bookingTileActive]}
-              onPress={() => setCalFilter(prev => prev === "bookings" ? "all" : "bookings")}
-            >
-              <AppText variant="caption" weight="bold" style={ms.bookingTileLabel}>Bookings</AppText>
-              <AppText variant="title" weight="bold" style={ms.bookingTileCount}>{totalBookings}</AppText>
-              <AppText variant="caption" style={ms.bookingTileHint}>{calFilter === "bookings" ? "Filtering…" : "Tap to filter"}</AppText>
-            </Pressable>
-            <Pressable
-              style={[ms.blockTile, calFilter === "blocks" && ms.blockTileActive]}
-              onPress={() => setCalFilter(prev => prev === "blocks" ? "all" : "blocks")}
-            >
-              <AppText variant="caption" weight="bold" style={ms.blockTileLabel}>Blocks</AppText>
-              <AppText variant="title" weight="bold" style={ms.blockTileCount}>{totalBlocks}</AppText>
-              <AppText variant="caption" style={ms.blockTileHint}>{calFilter === "blocks" ? "Filtering…" : "Tap to filter"}</AppText>
-            </Pressable>
-          </View>
-
-          {/* Stats panel — expands when a tile is active */}
-          {calFilter !== "all" && (() => {
-            const isBookings = calFilter === "bookings";
-            const accent = isBookings ? "#34d399" : "#fbbf24";
-            const accentBg = isBookings ? "rgba(52,211,153,0.1)" : "rgba(251,191,36,0.1)";
-            const accentBorder = isBookings ? "rgba(52,211,153,0.25)" : "rgba(251,191,36,0.25)";
-            const total   = isBookings ? totalBookings : totalBlocks;
-            const label   = isBookings ? "Bookings this month" : "Blocks this month";
-            const roomBreakdown = Object.entries(byRoomType).map(([type, d]: [string, any]) => ({
-              type,
-              value: isBookings ? (d.bookedRooms ?? 0) : (d.blockedRooms ?? 0),
-              total: d.totalRooms ?? 1,
-            })).filter(r => r.value > 0);
-
-            return (
-              <View style={[ms.statsPanel, { borderColor: accentBorder, backgroundColor: accentBg }]}>
-                {/* Header row */}
-                <View style={ms.statsPanelHead}>
-                  <View style={[ms.statsPanelDot, { backgroundColor: accent }]} />
-                  <AppText style={[ms.statsPanelTitle, { color: accent }]}>{label}</AppText>
-                  <AppText style={[ms.statsPanelTotal, { color: accent }]}>{total}</AppText>
-                </View>
-
-                {/* Summary stats */}
-                {summary ? (
-                  <View style={ms.statsPanelRow}>
-                    {(isBookings ? [
-                      { label: "Rooms booked",    value: summary.totalBookedRooms },
-                      { label: "Available",        value: summary.totalAvailableRooms },
-                      { label: "Availability",     value: `${summary.overallAvailabilityPercentage ?? 0}%` },
-                    ] : [
-                      { label: "Rooms blocked",   value: summary.totalBlockedRooms },
-                      { label: "Available",        value: summary.totalAvailableRooms },
-                      { label: "Total rooms",      value: summary.totalRooms },
-                    ]).map(s => (
-                      <View key={s.label} style={ms.statsPanelStat}>
-                        <AppText style={ms.statsPanelStatLabel}>{s.label}</AppText>
-                        <AppText style={[ms.statsPanelStatValue, { color: accent }]}>{s.value ?? "—"}</AppText>
-                      </View>
-                    ))}
-                  </View>
-                ) : null}
-
-                {/* Per-room-type bar breakdown */}
-                {roomBreakdown.length > 0 ? (
-                  <View style={ms.statsPanelBars}>
-                    {roomBreakdown.map(r => (
-                      <View key={r.type} style={ms.statsPanelBarRow}>
-                        <AppText style={ms.statsPanelBarLabel} numberOfLines={1}>{r.type}</AppText>
-                        <View style={ms.statsPanelBarTrack}>
-                          <View style={[ms.statsPanelBarFill, { width: `${Math.min(100, (r.value / r.total) * 100)}%`, backgroundColor: accent }]} />
-                        </View>
-                        <AppText style={[ms.statsPanelBarCount, { color: accent }]}>{r.value}</AppText>
-                      </View>
-                    ))}
-                  </View>
-                ) : (
-                  <AppText style={ms.statsPanelEmpty}>No data for selected period.</AppText>
-                )}
-              </View>
-            );
-          })()}
-        </View>
-
-        {/* Date filter card */}
-        <View style={ms.filterCard}>
-          {/* Header */}
-          <View style={ms.filterCardHead}>
-            <View style={ms.filterCardIcon}>
-              <CalendarDays size={16} color="#34d399" />
-            </View>
-            <View style={{ flex: 1 }}>
-              <AppText style={ms.filterCardTitle}>Filter by Date Range</AppText>
-              <AppText style={ms.filterCardSub}>Select dates to see availability</AppText>
-            </View>
-            <Pressable
-              onPress={loadSummary}
-              style={({ pressed }) => [ms.updateBtn, pressed && { opacity: 0.75 }]}
-            >
-              <RefreshCw size={13} color="#34d399" />
-              <AppText style={ms.updateBtnText}>Update</AppText>
-            </Pressable>
-          </View>
-
-          {/* Date pickers */}
-          <View style={ms.dateInputRow}>
-            {([
-              { key: "from" as const, label: "FROM", value: filterStart },
-              { key: "to"   as const, label: "TO",   value: filterEnd   },
-            ]).map(({ key, label, value }) => (
-              <View key={key} style={{ flex: 1, gap: spacing[1] }}>
-                <AppText style={ms.dateInputLabel}>{label}</AppText>
-                <Pressable
-                  onPress={() => setFilterPickerTarget(key)}
-                  style={({ pressed }) => [ms.dateInputWrap, pressed && { opacity: 0.75 }]}
-                >
-                  <CalendarDays size={14} color="#34d399" />
-                  <AppText style={[ms.dateInput, !value && { color: "rgba(255,255,255,0.3)" }]} numberOfLines={1}>
-                    {value
-                      ? (() => { try { return new Date(value + "T12:00:00").toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }); } catch { return value; } })()
-                      : label === "FROM" ? "Start date" : "End date"}
-                  </AppText>
-                </Pressable>
-              </View>
-            ))}
-          </View>
-
-          {/* Stats — 4-column balanced bar */}
-          {summaryLoading ? (
-            <View style={ms.filterLoadingRow}>
-              <ActivityIndicator color="#34d399" size="small" />
-              <AppText style={ms.filterLoadingText}>Calculating…</AppText>
-            </View>
-          ) : summary ? (
-            <>
-              <View style={ms.filterStatBar}>
-                {[
-                  { label: "Total",     value: summary.totalRooms,          color: "rgba(255,255,255,0.8)", bg: "rgba(255,255,255,0.06)" },
-                  { label: "Booked",    value: summary.totalBookedRooms,    color: "#34d399",               bg: "rgba(52,211,153,0.1)"   },
-                  { label: "Blocked",   value: summary.totalBlockedRooms,   color: "#fbbf24",               bg: "rgba(251,191,36,0.1)"   },
-                  { label: "Available", value: summary.totalAvailableRooms, color: "#38bdf8",               bg: "rgba(56,189,248,0.1)"   },
-                ].map((s, i, arr) => (
-                  <View key={s.label} style={[ms.filterStatCell, { backgroundColor: s.bg }, i < arr.length - 1 && ms.filterStatCellBorder]}>
-                    <AppText style={[ms.filterStatNum, { color: s.color }]}>{s.value ?? "—"}</AppText>
-                    <AppText style={ms.filterStatLabel}>{s.label}</AppText>
-                  </View>
-                ))}
-              </View>
-              {/* Availability bar */}
-              {summary.totalRooms > 0 && (
-                <View style={ms.filterAvailRow}>
-                  <View style={ms.filterAvailTrack}>
-                    <View style={[ms.filterAvailFillBooked,   { flex: summary.totalBookedRooms }]} />
-                    <View style={[ms.filterAvailFillBlocked,  { flex: summary.totalBlockedRooms }]} />
-                    <View style={[ms.filterAvailFillAvail,    { flex: summary.totalAvailableRooms }]} />
-                  </View>
-                  <AppText style={ms.filterAvailPct}>{summary.overallAvailabilityPercentage ?? 0}% avail.</AppText>
-                </View>
-              )}
-            </>
-          ) : null}
-        </View>
-
-        {/* byRoomType breakdown */}
-        {Object.keys(byRoomType).length > 0 ? (
-          <>
-            <AppText variant="bodySmall" weight="bold" style={ms.sectionTitle}>Room type breakdown</AppText>
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              decelerationRate="fast"
-              snapToInterval={176}
-              snapToAlignment="start"
-              contentContainerStyle={{ gap: spacing[3], paddingRight: spacing[6] }}
-            >
-              {Object.entries(byRoomType).map(([roomType, data]: [string, any]) => (
-                <View key={roomType} style={ms.roomTypeTile}>
-                  <View style={ms.roomTypeTileHead}>
-                    <AppText variant="bodySmall" weight="bold" style={ms.roomTypeName}>{roomType}</AppText>
-                    <AppText variant="caption" style={ms.roomTypePct}>{data.availabilityPercentage ?? "—"}%</AppText>
-                  </View>
-                  {[
-                    { label: "Total",     value: data.totalRooms,     color: "rgba(255,255,255,0.8)" },
-                    { label: "Booked",    value: data.bookedRooms,    color: "#fbbf24" },
-                    { label: "Blocked",   value: data.blockedRooms,   color: "#f87171" },
-                    { label: "Available", value: data.availableRooms, color: "#34d399" },
-                  ].map((row) => (
-                    <View key={row.label} style={ms.roomTypeRow}>
-                      <AppText variant="caption" style={ms.roomTypeRowLabel}>{row.label}:</AppText>
-                      <AppText variant="caption" weight="bold" style={[ms.roomTypeRowValue, { color: row.color }]}>{row.value ?? "—"}</AppText>
-                    </View>
-                  ))}
-                </View>
-              ))}
-            </ScrollView>
-          </>
-        ) : null}
-
-        {/* Rooms & Types filter */}
-        {(() => {
-          const roomTypes = Array.isArray(property.roomsSpec) ? property.roomsSpec : [];
-          const PALETTE = ["#064e3b","#78350f","#0c4a6e","#3b0764","#7c2d12","#134e4a"];
-          const DOTS    = ["#34d399","#fbbf24","#38bdf8","#a78bfa","#fb923c","#22d3ee"];
-          if (!roomTypes.length) return null;
-          return (
-            <>
-              <View style={ms.sectionHead}>
-                <View style={{ flexDirection: "row", alignItems: "center", gap: spacing[2] }}>
-                  <BedDouble size={15} color="rgba(255,255,255,0.6)" />
-                  <AppText variant="bodySmall" weight="bold" style={ms.sectionTitle}>Rooms & Types</AppText>
-                </View>
-                <AppText variant="caption" style={ms.sectionCount}>Filter the calendar</AppText>
-              </View>
-
-              {/* All rooms — full width */}
-              <Pressable
-                onPress={() => setSelectedRoomType(null)}
-                style={({ pressed }) => [ms.rfAllCard, { backgroundColor: !selectedRoomType ? "#065f46" : "#022c22", borderColor: !selectedRoomType ? "rgba(52,211,153,0.5)" : "rgba(52,211,153,0.12)" }, pressed && { opacity: 0.8 }]}
-              >
-                <View style={ms.rfRow}>
-                  <View style={[ms.roomFilterDot, { backgroundColor: "#34d399" }]} />
-                  <AppText variant="bodySmall" weight="bold" style={ms.roomFilterName}>All rooms</AppText>
-                  <AppText variant="caption" style={[ms.roomFilterSub, { flex: 1 }]} numberOfLines={1}>All sources</AppText>
-                </View>
-                <View style={ms.rfAllRight}>
-                  <AppText variant="caption" style={{ color: "rgba(52,211,153,0.5)", fontSize: 10 }}>types</AppText>
-                  <AppText style={{ color: "#34d399", fontSize: 22, fontWeight: "700" }}>{roomTypes.length}</AppText>
-                </View>
-              </Pressable>
-
-              {/* Room types — 2 columns */}
-              <View style={ms.roomFilterGrid}>
-                {roomTypes.map((rt: any, i: number) => {
-                  const key    = rt.roomType || rt.name || "Room";
-                  const active = selectedRoomType === key;
-                  const bg     = PALETTE[i % PALETTE.length];
-                  const dot    = DOTS[i % DOTS.length];
-                  const count  = Number(rt.roomsCount || rt.count || 0);
-                  const code   = rt.roomCode || "Type name";
-                  return (
-                    <Pressable
-                      key={key}
-                      onPress={() => setSelectedRoomType(active ? null : key)}
-                      style={({ pressed }) => [ms.rfTypeCard, { backgroundColor: bg, borderColor: active ? `${dot}70` : `${dot}18` }, pressed && { opacity: 0.8 }]}
-                    >
-                      <View style={ms.rfRow}>
-                        <View style={[ms.roomFilterDot, { backgroundColor: dot }]} />
-                        <AppText variant="bodySmall" weight="bold" style={[ms.roomFilterName, { fontSize: 13 }]} numberOfLines={1}>{key}</AppText>
-                      </View>
-                      <AppText variant="caption" style={[ms.roomFilterSub, { fontSize: 10 }]} numberOfLines={1}>{code}</AppText>
-                      <View style={ms.rfTypeBottom}>
-                        <AppText style={{ color: `${dot}99`, fontSize: 9, fontWeight: "700", letterSpacing: 0.5 }}>rooms</AppText>
-                        <AppText style={{ color: dot, fontSize: 20, fontWeight: "700", lineHeight: 24 }}>{count}</AppText>
-                      </View>
-                    </Pressable>
-                  );
-                })}
-              </View>
-            </>
-          );
-        })()}
-
-        {/* Month calendar — Window */}
-        <View style={ms.windowHeader}>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: spacing[2] }}>
-            <Layers size={14} color="rgba(255,255,255,0.5)" />
-            <AppText variant="caption" weight="bold" style={ms.sectionTitle}>Window</AppText>
-          </View>
-          <Pressable onPress={() => { void loadCalendar(); }} style={ms.refreshSmallBtn}>
-            <RefreshCw size={13} color="rgba(255,255,255,0.6)" />
-            <AppText variant="caption" style={{ color: "rgba(255,255,255,0.5)", fontSize: 11 }}>Refresh</AppText>
-          </Pressable>
-        </View>
-
-        <View style={ms.calCard}>
-          <View style={ms.calHeader}>
-            <Pressable onPress={() => setCalMonth(new Date(calMonth.getFullYear(), calMonth.getMonth()-1, 1))} style={ms.calNavBtn}>
-              <ArrowLeft size={16} color="rgba(255,255,255,0.6)" />
-            </Pressable>
-            <AppText variant="bodySmall" weight="bold" style={ms.calMonthLabel}>
-              {MONTHS[calMonth.getMonth()]} {calMonth.getFullYear()}
-            </AppText>
-            <Pressable onPress={() => setCalMonth(new Date(calMonth.getFullYear(), calMonth.getMonth()+1, 1))} style={ms.calNavBtn}>
-              <View style={{ transform: [{ rotate: "180deg" }] }}>
-                <ArrowLeft size={16} color="rgba(255,255,255,0.6)" />
-              </View>
-            </Pressable>
-          </View>
-          <View style={ms.calDayLabels}>
-            {DAY_LABELS.map(d => <AppText key={d} variant="caption" style={ms.calDayLabel}>{d}</AppText>)}
-          </View>
-          {calLoading ? (
-            <ActivityIndicator color="#34d399" style={{ paddingVertical: spacing[6] }} />
-          ) : (
-            <View style={ms.calGrid}>
-              {monthDays.map((day, idx) => {
-                if (!day) return <View key={`e-${idx}`} style={ms.calCell} />;
-                const { ymd, bookings, blocks } = getDayInfo(day);
-                const hasBooking = bookings.length > 0;
-                const hasBlock = blocks.length > 0;
-                const isToday = ymd === toYMD(now);
-                return (
-                  <Pressable
-                    key={ymd}
-                    onPress={() => setSelectedDay({ date: ymd, bookings, blocks })}
-                    style={[ms.calCell, hasBlock && ms.calCellBlocked, hasBooking && ms.calCellBooked, isToday && ms.calCellToday]}
-                  >
-                    <AppText variant="caption" weight={isToday ? "bold" : "semiBold"} style={[
-                      ms.calCellText,
-                      hasBlock && ms.calCellTextBlocked,
-                      hasBooking && ms.calCellTextBooked,
-                      isToday && ms.calCellTextToday
-                    ]}>{day}</AppText>
-                    {hasBooking && hasBlock ? <View style={ms.calDotRow}><View style={[ms.calDot, { backgroundColor: "#34d399" }]} /><View style={[ms.calDot, { backgroundColor: "#fbbf24" }]} /></View>
-                    : hasBooking ? <View style={ms.calDotRow}><View style={[ms.calDot, { backgroundColor: "#34d399" }]} /></View>
-                    : hasBlock   ? <View style={ms.calDotRow}><View style={[ms.calDot, { backgroundColor: "#fbbf24" }]} /></View>
-                    : null}
-                  </Pressable>
-                );
-              })}
-            </View>
-          )}
-          <View style={ms.calLegend}>
-            <View style={ms.calLegendItem}><View style={[ms.calDot, { backgroundColor: "#34d399" }]} /><AppText variant="caption" style={ms.calLegendText}>Booked</AppText></View>
-            <View style={ms.calLegendItem}><View style={[ms.calDot, { backgroundColor: "#fbbf24" }]} /><AppText variant="caption" style={ms.calLegendText}>Blocked</AppText></View>
-          </View>
-        </View>
-
-        {/* Blocks list */}
-        <View style={ms.sectionHead}>
-          <AppText variant="bodySmall" weight="bold" style={ms.sectionTitle}>Active blocks</AppText>
-          <AppText variant="caption" style={ms.sectionCount}>{totalBlocks} total</AppText>
-        </View>
-
-        {(calData?.blocks ?? []).length === 0 ? (
-          <View style={ms.emptyState}>
-            <CalendarOff size={28} color="rgba(255,255,255,0.2)" />
-            <AppText variant="bodySmall" style={ms.emptyText}>No blocks. Tap + Add block to block dates.</AppText>
-          </View>
-        ) : (
-          <View style={ms.blockList}>
-            {(calData?.blocks ?? []).map((block) => (
-              <View key={block.id} style={ms.blockCard}>
-                <View style={ms.blockIconWrap}><CalendarOff size={14} color="#fbbf24" /></View>
-                <View style={{ flex: 1, minWidth: 0 }}>
-                  <AppText variant="bodySmall" weight="bold" style={ms.blockDates}>
-                    {fmtShort(block.startDate)} → {fmtShort(block.endDate)}
-                  </AppText>
-                  {block.notes ? <AppText variant="caption" style={ms.blockNotes} numberOfLines={1}>{block.notes}</AppText> : null}
-                  {block.source ? <AppText variant="caption" style={ms.blockSource}>{block.source}</AppText> : null}
-                </View>
-                <Pressable onPress={() => deleteBlock(block)} style={ms.deleteBtn} accessibilityRole="button">
-                  <Trash2 size={14} color="#f87171" />
-                </Pressable>
-              </View>
-            ))}
-          </View>
-        )}
-      </ScrollView>
+      <View style={cm.rangePanel}>
+        <View style={cm.sectionHeading}><AppText variant="bodySmall" weight="bold">Stay window</AppText><AppText variant="caption" tone="muted">Departure date excluded · EAT</AppText></View>
+        <View style={cm.rangeRow}>{([{key:"from",label:"FROM",value:filterStart},{key:"to",label:"UNTIL",value:filterEnd}] as const).map(item=><Pressable key={item.key} accessibilityRole="button" accessibilityLabel={`Change ${item.label.toLowerCase()} date`} onPress={()=>setFilterPickerTarget(item.key)} style={cm.dateField}><AppText variant="caption" tone="muted" style={cm.dateLabel}>{item.label}</AppText><View style={cm.dateValueRow}><CalendarDays size={14} color={colors.primary}/><AppText variant="bodySmall" weight="semiBold">{fmtShort(`${item.value}T12:00:00+03:00`)}</AppText></View></Pressable>)}</View>
+        {summaryLoading ? <View style={cm.summaryLoading}><ActivityIndicator size="small" color={colors.primary}/><AppText variant="caption" tone="muted">Checking room inventory…</AppText></View> : summaryError ? <View style={cm.inlineError}><AppText variant="caption" tone="danger">{summaryError}</AppText><Pressable accessibilityRole="button" onPress={()=>void loadSummary()} style={cm.textAction}><AppText variant="caption" weight="semiBold" tone="primary">Retry totals</AppText></Pressable></View> : summary ? <View style={cm.inventoryStats}>{[{label:"Registered",value:summary.totalRooms,color:colors.ink},{label:"NoLSAF",value:summary.totalBookedRooms,color:colors.primary},{label:"Blocked",value:summary.totalBlockedRooms,color:colors.warning},{label:"Available",value:summary.totalAvailableRooms,color:colors.accent.blue}].map(item=><View key={item.label} style={cm.inventoryStat}><AppText variant="titleSm" weight="bold" style={{color:item.color}}>{item.value}</AppText><AppText variant="caption" tone="muted" style={cm.statLabel}>{item.label}</AppText></View>)}</View>:null}
+      </View>
+      <View style={cm.roomHeader}><View style={cm.flex}><AppText variant="bodySmall" weight="bold">Room scope</AppText><AppText variant="caption" tone="muted">Filters dates, totals and external stays</AppText></View><Pressable accessibilityRole="button" accessibilityLabel="Change calendar room scope" onPress={()=>setScopeOpen(true)} style={cm.scopeButton}><BedDouble size={15} color={colors.primary}/><AppText variant="caption" weight="semiBold" tone="primary" style={cm.scopeLabel}>{availabilityRoomOptions(property.roomsSpec).find(row=>row.code===selectedRoomType)?.roomType || "All rooms"}</AppText></Pressable></View>
+      <View style={cm.calendar}>
+        <View style={cm.monthHeader}><Pressable accessibilityRole="button" accessibilityLabel="Previous month" onPress={()=>shiftMonth(-1)} style={cm.iconButton}><ArrowLeft size={18} color={colors.primary}/></Pressable><AppText variant="body" weight="bold">{MONTHS[calMonth.getMonth()]} {calMonth.getFullYear()}</AppText><Pressable accessibilityRole="button" accessibilityLabel="Next month" onPress={()=>shiftMonth(1)} style={cm.iconButton}><View style={{transform:[{rotate:"180deg"}]}}><ArrowLeft size={18} color={colors.primary}/></View></Pressable></View>
+        <View style={cm.sourceFilters}>{([{key:"all",label:"All activity"},{key:"bookings",label:"NoLSAF"},{key:"blocks",label:"External / blocks"}] as const).map(item=><Pressable key={item.key} accessibilityRole="button" accessibilityState={{selected:calFilter===item.key}} onPress={()=>setCalFilter(item.key)} style={[cm.sourceFilter,calFilter===item.key&&cm.sourceActive]}><AppText variant="caption" tone={calFilter===item.key?"primary":"muted"} weight="semiBold">{item.label}</AppText></Pressable>)}</View>
+        <View style={cm.weekdays}>{DAY_LABELS.map(day=><AppText key={day} variant="caption" tone="muted" style={cm.weekday}>{day.slice(0,1)}</AppText>)}</View>
+        {calLoading ? <View style={cm.calendarState}><ActivityIndicator color={colors.primary}/></View>:calendarError ? <View style={cm.calendarState}><AppText variant="bodySmall" tone="danger">{calendarError}</AppText><AppButton title="Reload calendar" variant="ghost" onPress={()=>void loadCalendar()}/></View>:<View style={cm.monthGrid}>{monthDays.map((day,index)=>{if(!day)return <View key={`blank-${index}`} style={cm.dayCell}/>;const info=getDayInfo(day);const booked=calFilter!=="blocks"&&info.bookings.length>0;const blocked=calFilter!=="bookings"&&info.blocks.length>0;return <Pressable key={info.ymd} accessibilityRole="button" accessibilityLabel={`${info.ymd}, ${info.bookings.length} NoLSAF bookings, ${info.blocks.length} external blocks`} onPress={()=>setSelectedDay({date:info.ymd,bookings:info.bookings,blocks:info.blocks})} style={[cm.dayCell,(booked||blocked)&&cm.occupiedCell,info.ymd===eatCalendarDay(new Date())&&cm.todayCell]}><AppText variant="bodySmall" weight="semiBold">{day}</AppText><View style={cm.dayIndicators}>{booked?<View style={[cm.dot,{backgroundColor:colors.primary}]}/>:null}{blocked?<View style={[cm.dot,{backgroundColor:colors.warning}]}/>:null}</View></Pressable>;})}</View>}
+        <View style={cm.legend}><View style={[cm.dot,{backgroundColor:colors.primary}]}/><AppText variant="caption" tone="muted">NoLSAF</AppText><View style={[cm.dot,{backgroundColor:colors.warning}]}/><AppText variant="caption" tone="muted">External / blocked</AppText></View>
+        <AppText variant="caption" tone="muted" style={cm.calendarHint}>Tap a date to inspect stays. An unmarked date does not confirm full availability.</AppText>
+      </View>
+      <View style={cm.sectionHeading}><AppText variant="body" weight="bold">External stays & blocks</AppText><AppText variant="caption" tone="muted">{calData?visibleBlocks.length:"—"} records</AppText></View>
+      <AppText variant="caption" tone="muted">{MONTHS[calMonth.getMonth()]} · selected room scope</AppText>
+      {calLoading?<ActivityIndicator color={colors.primary}/>:calendarError?<AppText variant="bodySmall" tone="muted">Load the calendar to view external records.</AppText>:!visibleBlocks.length?<View style={cm.emptyRecords}><CalendarOff size={23} color={colors.primary}/><AppText variant="bodySmall" tone="muted">No external records in this month and room scope.</AppText></View>:<View style={cm.records}>{visibleBlocks.map(block=><ExternalStayRecord key={`${block.source}-${block.id}`} record={block} roomLabel={availabilityRoomOptions(property.roomsSpec).find(room=>room.code===block.roomCode)?.roomType||block.roomCode||"Room not assigned"} busy={saving} onRemove={()=>deleteBlock(block)}/>)}</View>}
+      {error?<View style={cm.inlineError}><AppText variant="bodySmall" tone="danger" accessibilityRole="alert">{error}</AppText></View>:null}
+    </ScrollView>
 
       {/* Filter date pickers */}
       <DatePickerSheet
         visible={filterPickerTarget === "from"}
         value={filterStart}
         title="Select from date"
-        onConfirm={(ymd) => { setFilterStart(ymd); if (!filterEnd || filterEnd <= ymd) setFilterEnd(ymd); }}
+        onConfirm={(ymd) => { setFilterStart(ymd); setCalMonth(new Date(`${ymd}T12:00:00`)); if (!filterEnd || filterEnd <= ymd) setFilterEnd(nextCalendarDay(ymd)); }}
         onClose={() => setFilterPickerTarget(null)}
       />
       <DatePickerSheet
         visible={filterPickerTarget === "to"}
         value={filterEnd}
-        minDate={filterStart || undefined}
+        minDate={filterStart ? nextCalendarDay(filterStart) : undefined}
         title="Select to date"
-        onConfirm={(ymd) => { setFilterEnd(ymd); void loadSummary(); }}
+        onConfirm={setFilterEnd}
         onClose={() => setFilterPickerTarget(null)}
       />
 
       {/* Day detail modal — exact web copy */}
-      <Modal visible={!!selectedDay} transparent animationType="slide" onRequestClose={() => setSelectedDay(null)}>
-        <View style={ms.sheetOverlay}>
-          <Pressable style={ms.sheetBackdrop} onPress={() => setSelectedDay(null)} />
-          {selectedDay ? (
-            <View style={ms.daySheet}>
+      <Modal visible={scopeOpen} transparent animationType="slide" onRequestClose={()=>setScopeOpen(false)}><View style={cm.modalOverlay}><Pressable style={cm.backdrop} onPress={()=>setScopeOpen(false)}/><ScrollView style={cm.scopeSheet} contentContainerStyle={{padding:20,paddingBottom:32}}><View style={cm.sectionHeading}><AppText variant="titleSm" weight="bold">Room scope</AppText><Pressable accessibilityRole="button" accessibilityLabel="Close room scope" onPress={()=>setScopeOpen(false)} style={cm.iconButton}><X size={19} color={colors.ink}/></Pressable></View>{[{code:null,roomType:"All rooms"},...availabilityRoomOptions(property.roomsSpec)].map(room=><Pressable key={room.code||"all"} accessibilityRole="button" accessibilityLabel={`Scope: ${room.roomType}`} accessibilityState={{selected:selectedRoomType===room.code}} onPress={()=>{setSelectedRoomType(room.code);setScopeOpen(false);}} style={cm.scopeRow}><AppText variant="bodySmall" weight={selectedRoomType===room.code?"bold":"regular"} tone={selectedRoomType===room.code?"primary":"muted"}>{room.roomType}</AppText>{selectedRoomType===room.code?<View style={[cm.dot,{backgroundColor:colors.primary}]}/>:null}</Pressable>)}</ScrollView></View></Modal>
+      <Modal visible={!!selectedDay} transparent animationType="slide" onRequestClose={()=>setSelectedDay(null)}><View style={cm.modalOverlay}><Pressable style={cm.backdrop} onPress={()=>setSelectedDay(null)}/>{selectedDay?<View style={cm.daySheet}><View style={cm.sectionHeading}><View style={cm.flex}><AppText variant="caption" tone="primary">DATE DETAILS · EAT</AppText><AppText variant="titleSm" weight="bold">{fmtShort(`${selectedDay.date}T12:00:00+03:00`)}</AppText></View><Pressable accessibilityRole="button" accessibilityLabel="Close date details" onPress={()=>setSelectedDay(null)} style={cm.iconButton}><X size={20} color={colors.ink}/></Pressable></View><ScrollView contentContainerStyle={{gap:12,paddingVertical:12}}>
+        <AppText variant="bodySmall" weight="bold">NoLSAF bookings · {selectedDay.bookings.length}</AppText>{!selectedDay.bookings.length?<AppText variant="caption" tone="muted">No NoLSAF booking records for this date and scope.</AppText>:selectedDay.bookings.map(booking=><View key={booking.id} style={cm.dayRecord}><AppText variant="bodySmall" weight="semiBold">{booking.guestName||"Guest"}</AppText><AppText variant="caption" tone="muted">{booking.roomCode||"Room not assigned"} · {booking.status.replace(/_/g," ").toLowerCase()}</AppText><AppText variant="caption" tone="muted">{fmtShort(booking.checkIn)} → {fmtShort(booking.checkOut)}</AppText></View>)}
+        <AppText variant="bodySmall" weight="bold">External stays & blocks · {selectedDay.blocks.length}</AppText>{!selectedDay.blocks.length?<AppText variant="caption" tone="muted">No external blocks for this date and scope.</AppText>:selectedDay.blocks.map(block=><View key={`${block.source}-${block.id}`} style={cm.dayRecord}><AppText variant="bodySmall" weight="semiBold">{block.guestName||block.source||"External stay"}</AppText><AppText variant="caption" tone="muted">{block.roomCode||"Unassigned"} · {block.bedsBlocked??"—"} rooms · {block.source||"External"}</AppText>{block.readOnly||block.source==="NRMS"?<AppText variant="caption" tone="primary">Managed in NRMS</AppText>:null}</View>)}
+        </ScrollView>{selectedDay.date>=eatCalendarDay(new Date())?<AppButton title="Add external stay on this date" style={{borderRadius:6}} onPress={()=>{const date=selectedDay.date;resetBlockForm();setBlockStart(date);setBlockEnd(nextCalendarDay(date));if(selectedRoomType)setBlockRoomCode(selectedRoomType);setSelectedDay(null);setError(null);setAddOpen(true);}}/>:<AppText variant="caption" tone="muted">Past dates are read-only.</AppText>}</View>:null}</View></Modal>
 
-              {/* ── Header ── */}
-              <View style={ms.dayHeader}>
-                <View style={ms.dayHeaderIcon}>
-                  <CalendarDays size={22} color="#ffffff" />
-                </View>
-                <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
-                  <AppText style={ms.dayHeaderDate}>
-                    {(() => { try { return new Date(selectedDay.date + "T12:00:00").toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", year: "numeric" }); } catch { return selectedDay.date; } })()}
-                  </AppText>
-                  <AppText style={ms.dayHeaderSub} numberOfLines={1}>
-                    {selectedRoomType ?? "All rooms"} · Review bookings before adding a block
-                  </AppText>
-                </View>
-                <Pressable onPress={() => setSelectedDay(null)} style={ms.dayHeaderX}>
-                  <X size={16} color="#374151" />
-                </Pressable>
+      <Modal visible={addOpen} transparent animationType="slide" onRequestClose={()=>{if(!saving&&!conflictChecking){setAddOpen(false);resetBlockForm();}}}>
+        <View style={ef.overlay}><Pressable style={cm.backdrop} onPress={()=>{if(!saving&&!conflictChecking){setAddOpen(false);resetBlockForm();}}}/>
+          <View style={ef.sheet}>
+            <View style={ef.header}><View style={cm.flex}><AppText variant="caption" style={ef.eyebrow}>EXTERNAL AVAILABILITY</AppText><AppText variant="title" weight="bold" style={ef.title}>Add an external stay</AppText></View><Pressable accessibilityRole="button" accessibilityLabel="Close external stay form" disabled={saving||conflictChecking} onPress={()=>{setAddOpen(false);resetBlockForm();}} style={cm.iconButton}><X size={20} color={colors.ink}/></Pressable></View>
+            <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false} contentContainerStyle={ef.content}>
+              <View style={ef.property}><Building2 size={20} color={colors.primary}/><View style={cm.flex}><AppText variant="bodySmall" weight="semiBold">{property.title}</AppText><AppText variant="caption" tone="muted">Occupied rooms will be held off NoLSAF</AppText></View></View>
+              <View style={ef.section}>
+                <View style={ef.sectionHeading}><BedDouble size={18} color={colors.primary}/><AppText variant="body" weight="bold">Rooms & booking source</AppText></View>
+                <View style={ef.field}><AppText variant="caption" weight="semiBold" tone="muted">Room type or unit *</AppText><Pressable accessibilityRole="button" accessibilityLabel="Select external stay room type" disabled={saving||conflictChecking} onPress={()=>setRoomPickerOpen(true)} style={ef.select}><AppText variant="bodySmall" tone={blockRoomCode?"default":"muted"} style={cm.flex}>{availabilityRoomOptions(property.roomsSpec).find(room=>room.code===blockRoomCode)?.roomType||"Choose room type"}</AppText><View style={{transform:[{rotate:"270deg"}]}}><ArrowLeft size={16} color={colors.primary}/></View></Pressable></View>
+                <View style={ef.field}><AppText variant="caption" weight="semiBold" tone="muted">Booked through *</AppText><Pressable accessibilityRole="button" accessibilityLabel="Select external booking source" disabled={saving||conflictChecking} onPress={()=>setSourcePickerOpen(true)} style={ef.select}><AppText variant="bodySmall" tone={blockSource?"default":"muted"} style={cm.flex}>{({MANUAL:"Direct / walk-in",AIRBNB:"Airbnb",BOOKING_COM:"Booking.com",VRBO:"Vrbo",EXPEDIA:"Expedia",OTHER:"Other"} as Record<string,string>)[blockSource]||"Choose source"}</AppText><View style={{transform:[{rotate:"270deg"}]}}><ArrowLeft size={16} color={colors.primary}/></View></Pressable></View>
+                <View style={ef.quantityRow}><View style={cm.flex}><AppText variant="bodySmall" weight="semiBold">Rooms occupied</AppText><AppText variant="caption" tone="muted">{availabilityRoomOptions(property.roomsSpec).find(room=>room.code===blockRoomCode)?.roomsCount?`${availabilityRoomOptions(property.roomsSpec).find(room=>room.code===blockRoomCode)!.roomsCount} registered in this type`:"Choose a room type first"}</AppText></View><View style={ef.stepper}><Pressable accessibilityRole="button" accessibilityLabel="Decrease occupied rooms" disabled={!blockRoomCode||blockQuantity<=1||saving||conflictChecking} onPress={()=>setBlockQuantity(q=>Math.max(1,q-1))} style={ef.stepButton}><AppText variant="titleSm" tone="primary">−</AppText></Pressable><AppText variant="body" weight="bold" style={ef.quantity}>{blockQuantity}</AppText><Pressable accessibilityRole="button" accessibilityLabel="Increase occupied rooms" disabled={!blockRoomCode||saving||conflictChecking} onPress={()=>{const room=availabilityRoomOptions(property.roomsSpec).find(row=>row.code===blockRoomCode);if(room?.roomsCount)setBlockQuantity(q=>Math.min(room.roomsCount,q+1));}} style={ef.stepButton}><AppText variant="titleSm" tone="primary">+</AppText></Pressable></View></View>
+                {(()=>{const room=availabilityRoomOptions(property.roomsSpec).find(row=>row.code===blockRoomCode);return room?.roomsCount?<Pressable accessibilityRole="button" disabled={saving||conflictChecking} onPress={()=>setBlockQuantity(room.roomsCount)} style={ef.textAction}><AppText variant="caption" weight="semiBold" tone="primary">Use all {room.roomsCount} rooms in this type</AppText></Pressable>:null;})()}
               </View>
-
-              {/* ── Status row ── */}
-              <View style={ms.dayStatusRow}>
-                <View style={[ms.dayStatusDot, { backgroundColor: selectedDay.blocks.length > 0 ? "#f59e0b" : "#3b82f6" }]} />
-                <AppText style={ms.dayStatusLabel}>
-                  {selectedDay.blocks.length > 0
-                    ? `${selectedDay.blocks.length} BLOCK${selectedDay.blocks.length > 1 ? "S" : ""}`
-                    : "NO BLOCKS"}
-                </AppText>
-              </View>
-
-              <ScrollView showsVerticalScrollIndicator={false} bounces={false} style={{ flexShrink: 1 }}>
-                {(() => {
-                  const nb = selectedDay.bookings.length;
-                  const ne = selectedDay.blocks.length;
-                  const total = nb + ne;
-                  const pctB = total > 0 ? Math.round((nb / total) * 100) : 0;
-                  const pctE = total > 0 ? Math.round((ne / total) * 100) : 0;
-
-                  return (
-                    <>
-                      {/* ── 3 stat cards ── */}
-                      <View style={ms.dayStatRow}>
-                        {[
-                          { label: "NOLSAF BOOKINGS", value: nb, pct: pctB, color: "#10b981", bg: "#f0fdf4", border: "#bbf7d0" },
-                          { label: "EXTERNAL BLOCKS",  value: ne, pct: pctE, color: "#f59e0b", bg: "#fffbeb", border: "#fde68a" },
-                          { label: "TOTAL ITEMS",       value: total, pct: null, color: "#6366f1", bg: "#f5f3ff", border: "#ddd6fe" },
-                        ].map((s, i) => (
-                          <View key={i} style={[ms.dayStatCard, { borderColor: s.border, backgroundColor: s.bg }]}>
-                            <AppText style={[ms.dayStatCardLabel, { color: s.color }]}>{s.label}</AppText>
-                            <View style={ms.dayStatCardBottom}>
-                              <AppText style={[ms.dayStatCardNum, { color: "#111827" }]}>{s.value}</AppText>
-                              {s.pct !== null && (
-                                <AppText style={[ms.dayStatCardPct, { color: s.color }]}>({s.pct}%)</AppText>
-                              )}
-                            </View>
-                            <View style={[ms.dayStatCardBar, { backgroundColor: `${s.color}20` }]}>
-                              <View style={[ms.dayStatCardFill, { backgroundColor: s.color, width: s.pct !== null ? `${s.pct}%` : "100%" }]} />
-                            </View>
-                          </View>
-                        ))}
-                      </View>
-
-                      {/* ── Day graph ── */}
-                      <View style={ms.dayGraphSection}>
-                        <View style={ms.dayGraphHead}>
-                          <AppText style={ms.dayGraphTitle}>Day graph</AppText>
-                          <AppText style={ms.dayGraphSub}>Stacked breakdown</AppText>
-                        </View>
-                        {/* Bookings bar */}
-                        <View style={ms.dayGraphRow}>
-                          <AppText style={ms.dayGraphRowLabel}>BOOKINGS</AppText>
-                          <AppText style={ms.dayGraphRowCount}>{nb}</AppText>
-                        </View>
-                        <View style={ms.dayGraphBarTrack}>
-                          <View style={[ms.dayGraphBarFill, { flex: nb, backgroundColor: "#10b981" }]} />
-                          <View style={[ms.dayGraphBarFill, { flex: Math.max(total - nb, 0) || 1, backgroundColor: "#e5e7eb" }]} />
-                        </View>
-                        {nb === 0 && (
-                          <View style={ms.dayGraphEmptyRow}>
-                            <View style={[ms.dayCellDot, { backgroundColor: "#3b82f6" }]} />
-                            <AppText style={ms.dayGraphEmptyLabel}>NO BOOKINGS</AppText>
-                          </View>
-                        )}
-                        {/* Blocks bar */}
-                        <View style={[ms.dayGraphRow, { marginTop: 12 }]}>
-                          <AppText style={ms.dayGraphRowLabel}>EXTERNAL BLOCKS</AppText>
-                          <AppText style={ms.dayGraphRowCount}>{ne}</AppText>
-                        </View>
-                        <View style={ms.dayGraphBarTrack}>
-                          <View style={[ms.dayGraphBarFill, { flex: ne, backgroundColor: "#f59e0b" }]} />
-                          <View style={[ms.dayGraphBarFill, { flex: Math.max(total - ne, 0) || 1, backgroundColor: "#e5e7eb" }]} />
-                        </View>
-                        {ne === 0 && (
-                          <View style={ms.dayGraphEmptyRow}>
-                            <View style={[ms.dayCellDot, { backgroundColor: "#3b82f6" }]} />
-                            <AppText style={ms.dayGraphEmptyLabel}>NO BLOCKS</AppText>
-                          </View>
-                        )}
-                      </View>
-
-                      {/* ── Row 1: by status / by source ── */}
-                      <View style={[ms.dayRow, ms.dayRowBorderTop]}>
-                        <View style={ms.dayCell}>
-                          <AppText style={ms.dayCellLabel}>BOOKINGS BY STATUS</AppText>
-                          {nb === 0
-                            ? <AppText style={ms.dayCellEmpty}>No bookings for this date.</AppText>
-                            : Object.entries(selectedDay.bookings.reduce((acc: Record<string, number>, b) => { acc[b.status] = (acc[b.status] || 0) + 1; return acc; }, {}))
-                                .map(([s, n]) => (
-                                  <View key={s} style={ms.dayCellStatRow}>
-                                    <AppText style={ms.dayCellStatKey}>{s}</AppText>
-                                    <AppText style={ms.dayCellStatVal}>{n}</AppText>
-                                  </View>
-                                ))}
-                        </View>
-                        <View style={[ms.dayCell, ms.dayCellBorderLeft]}>
-                          <AppText style={ms.dayCellLabel}>EXTERNAL BLOCKS BY SOURCE</AppText>
-                          {ne === 0
-                            ? <AppText style={ms.dayCellEmpty}>No external blocks for this date.</AppText>
-                            : Object.entries(selectedDay.blocks.reduce((acc: Record<string, number>, b) => { const src = b.source ?? "MANUAL"; acc[src] = (acc[src] || 0) + 1; return acc; }, {}))
-                                .map(([s, n]) => (
-                                  <View key={s} style={ms.dayCellStatRow}>
-                                    <AppText style={ms.dayCellStatKey}>{s}</AppText>
-                                    <AppText style={ms.dayCellStatVal}>{n}</AppText>
-                                  </View>
-                                ))}
-                        </View>
-                      </View>
-
-                      {/* ── Row 2: item lists ── */}
-                      <View style={[ms.dayRow, ms.dayRowBorderTop]}>
-                        <View style={ms.dayCell}>
-                          <View style={ms.dayCellCountHead}>
-                            <AppText style={ms.dayCellLabel}>NOLSAF BOOKINGS</AppText>
-                            <AppText style={ms.dayCellCountNum}>{nb}</AppText>
-                          </View>
-                          {nb === 0
-                            ? <AppText style={ms.dayCellEmpty}>No bookings on this date.</AppText>
-                            : selectedDay.bookings.map(b => (
-                                <View key={b.id} style={ms.dayCellItem}>
-                                  <View style={[ms.dayCellDot, { backgroundColor: "#10b981" }]} />
-                                  <AppText style={ms.dayCellItemText} numberOfLines={1}>{b.guestName} · {b.status}</AppText>
-                                </View>
-                              ))}
-                        </View>
-                        <View style={[ms.dayCell, ms.dayCellBorderLeft]}>
-                          <View style={ms.dayCellCountHead}>
-                            <AppText style={ms.dayCellLabel}>EXTERNAL BLOCKS</AppText>
-                            <AppText style={ms.dayCellCountNum}>{ne}</AppText>
-                          </View>
-                          {ne === 0
-                            ? <AppText style={ms.dayCellEmpty}>No external blocks on this date.</AppText>
-                            : selectedDay.blocks.map(b => (
-                                <View key={b.id} style={ms.dayCellItem}>
-                                  <View style={[ms.dayCellDot, { backgroundColor: "#f59e0b" }]} />
-                                  <AppText style={ms.dayCellItemText} numberOfLines={1}>{fmtShort(b.startDate)} · {b.source ?? "MANUAL"}</AppText>
-                                </View>
-                              ))}
-                        </View>
-                      </View>
-                    </>
-                  );
-                })()}
-              </ScrollView>
-
-              {/* ── Footer ── */}
-              <View style={ms.dayFooter}>
-                <Pressable
-                  onPress={() => { if (selectedDay) { setBlockStart(selectedDay.date); setBlockEnd(selectedDay.date); } setSelectedDay(null); setAddOpen(true); setError(null); }}
-                  style={({ pressed }) => [ms.dayAddBtn, pressed && { opacity: 0.82 }]}
-                >
-                  <Plus size={16} color="#ffffff" />
-                  <AppText style={ms.dayAddBtnText}>Add external block</AppText>
-                </Pressable>
-                <Pressable onPress={() => setSelectedDay(null)} style={({ pressed }) => [ms.dayCloseBtn, pressed && { opacity: 0.75 }]}>
-                  <AppText style={ms.dayCloseBtnText}>Close</AppText>
-                </Pressable>
-              </View>
-
-            </View>
-          ) : null}
-        </View>
-      </Modal>
-
-      {/* Add block sheet */}
-      <Modal visible={addOpen} transparent animationType="slide" onRequestClose={() => { setAddOpen(false); resetBlockForm(); }}>
-        <View style={ms.sheetOverlay}>
-          <Pressable style={ms.sheetBackdrop} onPress={() => { setAddOpen(false); resetBlockForm(); }} />
-          <ScrollView
-            style={ms.addSheet}
-            contentContainerStyle={ms.addSheetContent}
-            keyboardShouldPersistTaps="handled"
-            showsVerticalScrollIndicator={false}
-          >
-            {/* Handle + header */}
-            <View style={ms.addSheetHandle} />
-            <View style={ms.addSheetHead}>
-              <View>
-                <AppText style={ms.addSheetTitle}>Block dates</AppText>
-                <AppText style={ms.addSheetSub}>Prevent bookings for a date range</AppText>
-              </View>
-              <Pressable onPress={() => { setAddOpen(false); resetBlockForm(); }} style={ms.addSheetX}>
-                <X size={15} color="rgba(255,255,255,0.7)" />
-              </Pressable>
-            </View>
-
-            {/* ── ROOM & SOURCE ── */}
-            <View style={ms.addSection}>
-              <View style={ms.addSectionHeader}>
-                <View style={ms.addSectionIcon}><Home size={14} color="#34d399" /></View>
-                <AppText style={ms.addSectionTitle}>ROOM & SOURCE</AppText>
-              </View>
-              <View style={ms.addFieldRow}>
-                {/* Room Type dropdown */}
-                {(() => {
-                  const roomTypes = Array.isArray(property.roomsSpec) ? property.roomsSpec : [];
-                  const selected = roomTypes.find((rt: any) => (rt.roomCode || rt.roomType || rt.name) === blockRoomCode);
-                  const label = selected ? (selected.roomType || selected.name || "Room") : null;
-                  return (
-                    <View style={{ flex: 1 }}>
-                      <View style={ms.addDropLabel}>
-                        <AppText style={ms.addLabel}>Room Type</AppText>
-                        <AppText style={ms.addRequired}> *</AppText>
-                      </View>
-                      <Pressable onPress={() => setRoomPickerOpen(true)} style={({ pressed }) => [ms.addDropBtn, pressed && { opacity: 0.8 }]}>
-                        <AppText style={label ? ms.addDropValue : ms.addDropPlaceholder} numberOfLines={1}>
-                          {label ?? "Select Room Type"}
-                        </AppText>
-                        <View style={{ transform: [{ rotate: "90deg" }] }}>
-                          <ArrowLeft size={16} color="rgba(255,255,255,0.4)" />
-                        </View>
-                      </Pressable>
-                    </View>
-                  );
-                })()}
-                {/* Source dropdown */}
-                {(() => {
-                  const SOURCE_LABELS: Record<string, string> = { MANUAL: "Manual", AIRBNB: "Airbnb", BOOKING_COM: "Booking.com", VRBO: "Vrbo", EXPEDIA: "Expedia", OTHER: "Other" };
-                  return (
-                    <View style={{ flex: 1 }}>
-                      <View style={ms.addDropLabel}>
-                        <AppText style={ms.addLabel}>Source</AppText>
-                        <AppText style={ms.addRequired}> *</AppText>
-                      </View>
-                      <Pressable onPress={() => setSourcePickerOpen(true)} style={({ pressed }) => [ms.addDropBtn, pressed && { opacity: 0.8 }]}>
-                        <AppText style={blockSource ? ms.addDropValue : ms.addDropPlaceholder} numberOfLines={1}>
-                          {blockSource ? (SOURCE_LABELS[blockSource] ?? blockSource) : "Select source"}
-                        </AppText>
-                        <View style={{ transform: [{ rotate: "90deg" }] }}>
-                          <ArrowLeft size={16} color="rgba(255,255,255,0.4)" />
-                        </View>
-                      </Pressable>
-                    </View>
-                  );
-                })()}
-              </View>
-            </View>
-
-            {/* ── DATE RANGE ── */}
-            <View style={ms.addSection}>
-              <View style={ms.addSectionHeader}>
-                <View style={ms.addSectionIcon}><CalendarDays size={14} color="#34d399" /></View>
-                <AppText style={ms.addSectionTitle}>DATE RANGE</AppText>
-              </View>
-              <View style={ms.addFieldRow}>
-                {(["start", "end"] as const).map((which) => {
-                  const val = which === "start" ? blockStart : blockEnd;
-                  const label = which === "start" ? "Start Date" : "End Date";
-                  const placeholder = which === "start" ? "Select start date" : "Select end date";
-                  return (
-                    <View key={which} style={{ flex: 1 }}>
-                      <View style={ms.addDropLabel}>
-                        <AppText style={ms.addLabel}>{label}</AppText>
-                        <AppText style={ms.addRequired}> *</AppText>
-                      </View>
-                      <Pressable onPress={() => setPickerTarget(which)} style={({ pressed }) => [ms.addDropBtn, pressed && { opacity: 0.75 }]}>
-                        <AppText style={val ? ms.addDropValue : ms.addDropPlaceholder} numberOfLines={1}>
-                          {val ? (() => { try { return new Date(val + "T12:00:00").toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }); } catch { return val; } })() : placeholder}
-                        </AppText>
-                        <CalendarDays size={15} color="#34d399" />
-                      </Pressable>
-                    </View>
-                  );
-                })}
-              </View>
-            </View>
-
-            {/* ── QUANTITY ── */}
-            <View style={ms.addSection}>
-              <View style={ms.addSectionHeader}>
-                <View style={ms.addSectionIcon}><BedDouble size={14} color="#34d399" /></View>
-                <AppText style={ms.addSectionTitle}>QUANTITY</AppText>
-              </View>
-              <View style={ms.addDropLabel}>
-                <AppText style={ms.addLabel}>Beds/Rooms Blocked</AppText>
-                <AppText style={ms.addRequired}> *</AppText>
-              </View>
-              <View style={ms.addQtyRow}>
-                <Pressable onPress={() => setBlockQuantity(q => Math.max(1, q - 1))} style={ms.addQtyBtn}>
-                  <AppText style={ms.addQtyBtnText}>−</AppText>
-                </Pressable>
-                <View style={ms.addQtyDisplay}>
-                  <AppText style={ms.addQtyValue}>{blockQuantity}</AppText>
-                </View>
-                <Pressable onPress={() => setBlockQuantity(q => q + 1)} style={ms.addQtyBtn}>
-                  <AppText style={ms.addQtyBtnText}>+</AppText>
-                </Pressable>
-              </View>
-            </View>
-
-
-            {error ? (
-              <View style={ms.addError}>
-                <AppText style={ms.addErrorText}>{error}</AppText>
-              </View>
-            ) : null}
-
-            <Pressable onPress={addBlock} style={({ pressed }) => [ms.addSubmitBtn, pressed && { opacity: 0.82 }]}>
-              {conflictChecking || saving
-                ? <ActivityIndicator color="#ffffff" size="small" />
-                : <AppText style={ms.addSubmitText}>Review & block</AppText>}
-            </Pressable>
-          </ScrollView>
-        </View>
-      </Modal>
-
-      {/* Confirmation modal */}
-      <Modal visible={confirmOpen} transparent animationType="fade" onRequestClose={() => setConfirmOpen(false)}>
-        <View style={ms.confirmOverlay}>
-          <Pressable style={StyleSheet.absoluteFill} onPress={() => setConfirmOpen(false)} />
-          <View style={ms.confirmSheet}>
-            {/* Header */}
-            <View style={ms.confirmHead}>
-              <View style={ms.confirmHeadIcon}>
-                <Sparkles size={20} color="#ffffff" />
-              </View>
-              <View style={{ flex: 1 }}>
-                <AppText style={ms.confirmTitle}>Confirm creation</AppText>
-                <AppText style={ms.confirmSub}>Please confirm you want to create this availability block.</AppText>
-              </View>
-              <Pressable onPress={() => setConfirmOpen(false)} style={ms.confirmX}>
-                <X size={15} color="#374151" />
-              </Pressable>
-            </View>
-
-            {/* Room Type + Source */}
-            {blockRoomCode || blockSource ? (
-              <View style={ms.confirmGrid}>
-                {blockRoomCode ? (
-                  <View style={ms.confirmCell}>
-                    <AppText style={ms.confirmCellLabel}>ROOM TYPE</AppText>
-                    <AppText style={ms.confirmCellValue}>{blockRoomCode}</AppText>
-                  </View>
-                ) : null}
-                {blockSource ? (
-                  <View style={[ms.confirmCell, blockRoomCode ? ms.confirmCellBorderLeft : null]}>
-                    <AppText style={ms.confirmCellLabel}>SOURCE</AppText>
-                    <AppText style={ms.confirmCellValue}>{blockSource}</AppText>
-                  </View>
-                ) : null}
-              </View>
-            ) : null}
-
-            {/* Check-in + Check-out */}
-            <View style={ms.confirmGrid}>
-              <View style={ms.confirmCell}>
-                <AppText style={ms.confirmCellLabel}>CHECK-IN</AppText>
-                <AppText style={ms.confirmCellValue}>
-                  {blockStart ? (() => { try { return new Date(blockStart + "T12:00:00").toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }); } catch { return blockStart; } })() : "—"}
-                </AppText>
-              </View>
-              <View style={[ms.confirmCell, ms.confirmCellBorderLeft]}>
-                <AppText style={ms.confirmCellLabel}>CHECK-OUT</AppText>
-                <AppText style={ms.confirmCellValue}>
-                  {blockEnd ? (() => { try { return new Date(blockEnd + "T12:00:00").toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }); } catch { return blockEnd; } })() : "—"}
-                </AppText>
-              </View>
-            </View>
-
-            {/* Quantity card */}
-            <View style={ms.confirmQtyCard}>
-              <View style={{ flex: 1 }}>
-                <AppText style={ms.confirmQtyLabel}>BEDS/ROOMS BLOCKED</AppText>
-                <AppText style={ms.confirmQtyValue}>{blockQuantity}</AppText>
-              </View>
-              <AppText style={ms.confirmQtyNote}>This affects availability{"\n"}on your public calendar.</AppText>
-            </View>
-
-            {/* Block overlap warning */}
-            {conflictData && conflictData.conflictingBlocks.length > 0 ? (
-              <View style={ms.confirmWarnCard}>
-                <AppText style={ms.confirmWarnTitle}>
-                  Overlapping block{conflictData.conflictingBlocks.length > 1 ? "s" : ""} detected
-                </AppText>
-                {conflictData.conflictingBlocks.map((b: any) => (
-                  <View key={b.id} style={ms.confirmWarnRow}>
-                    <View style={ms.confirmWarnDot} />
-                    <AppText style={ms.confirmWarnText}>
-                      {fmtShort(b.startDate)} to {fmtShort(b.endDate)}
-                      {b.source ? ` · ${b.source}` : ""}
-                      {b.bedsBlocked ? ` · ${b.bedsBlocked} bed${b.bedsBlocked > 1 ? "s" : ""}` : ""}
-                    </AppText>
-                  </View>
-                ))}
-                <AppText style={ms.confirmWarnNote}>Proceeding will create a duplicate block. You can still continue.</AppText>
-              </View>
-            ) : null}
-
-            {/* ToS */}
-            <View style={ms.confirmTosRow}>
-              <View style={{ flex: 1 }}>
-                <AppText style={ms.confirmTosText}>
-                  I agree to the <AppText style={ms.confirmTosLink}>Terms of Service</AppText>.
-                </AppText>
-                <AppText style={ms.confirmTosSub}>Required before you can create this block.</AppText>
-              </View>
-              <Pressable
-                onPress={() => setTosAgreed(v => !v)}
-                style={[ms.confirmToggle, tosAgreed && ms.confirmToggleOn]}
-              >
-                <View style={[ms.confirmToggleThumb, tosAgreed && ms.confirmToggleThumbOn]} />
-              </Pressable>
-            </View>
-
-            {error ? (
-              <View style={ms.addError}>
-                <AppText style={ms.addErrorText}>{error}</AppText>
-              </View>
-            ) : null}
-
-            {/* Footer */}
-            <View style={ms.confirmFooter}>
-              <Pressable onPress={() => setConfirmOpen(false)} style={ms.confirmCancelBtn}>
-                <AppText style={ms.confirmCancelText}>Cancel</AppText>
-              </Pressable>
-              <Pressable
-                onPress={submitBlock}
-                style={({ pressed }) => [ms.confirmSubmitBtn, !tosAgreed && ms.confirmSubmitDisabled, pressed && { opacity: 0.82 }]}
-              >
-                {saving
-                  ? <ActivityIndicator color="#ffffff" size="small" />
-                  : <AppText style={ms.confirmSubmitText}>Yes, create</AppText>}
-              </Pressable>
-            </View>
+              <View style={ef.section}><View style={ef.sectionHeading}><CalendarDays size={18} color={colors.primary}/><AppText variant="body" weight="bold">Stay dates</AppText></View><View style={ef.dates}>{([{key:"start",label:"Arrival *",value:blockStart},{key:"end",label:"Departure *",value:blockEnd}] as const).map(item=><View key={item.key} style={[ef.field,cm.flex]}><AppText variant="caption" weight="semiBold" tone="muted">{item.label}</AppText><Pressable accessibilityRole="button" accessibilityLabel={`Choose ${item.key==="start"?"arrival":"departure"} date`} disabled={saving||conflictChecking} onPress={()=>setPickerTarget(item.key)} style={ef.dateSelect}><CalendarDays size={15} color={colors.primary}/><AppText variant="bodySmall" tone={item.value?"default":"muted"}>{item.value?fmtShort(`${item.value}T12:00:00+03:00`):"Choose date"}</AppText></Pressable></View>)}</View><AppText variant="caption" tone="muted">Departure day is not blocked. Availability is checked before saving.</AppText></View>
+              <ExternalBookingFields value={externalGuest} onChange={setExternalGuest} disabled={saving||conflictChecking}/>
+              <View style={ef.field}><AppText variant="caption" weight="semiBold" tone="muted">Notes · optional</AppText><TextInput value={blockNotes} onChangeText={setBlockNotes} editable={!saving&&!conflictChecking} multiline accessibilityLabel="External booking notes" placeholder="Anything the front desk should know" placeholderTextColor={colors.softText} style={ef.notes}/></View>
+              {error?<View style={cm.inlineError}><AppText variant="bodySmall" tone="danger" accessibilityRole="alert">{error}</AppText></View>:null}
+            </ScrollView>
+            <View style={ef.footer}><View style={ef.footerSummary}><AppText variant="caption" tone="muted">{blockQuantity} {blockQuantity===1?"room":"rooms"}{blockStart&&blockEnd&&blockEnd>blockStart?` · ${(Date.parse(blockEnd)-Date.parse(blockStart))/86400000} nights`:" · choose stay dates"}</AppText><AppText variant="caption" tone="primary">Review before creating</AppText></View><AppButton title="Check availability & review" loading={conflictChecking||saving} disabled={conflictChecking||saving} onPress={addBlock} style={{borderRadius:6}}/></View>
           </View>
         </View>
       </Modal>
+
+      <ExternalStayReview visible={confirmOpen} propertyTitle={property.title} roomLabel={availabilityRoomOptions(property.roomsSpec).find(room=>room.code===blockRoomCode)?.roomType||blockRoomCode||""} body={confirmOpen?blockInput():null} overlaps={conflictData?.conflictingBlocks||[]} agreed={tosAgreed} busy={saving} error={error} onAgree={()=>setTosAgreed(value=>!value)} onEdit={()=>{if(!saving)setConfirmOpen(false);}} onConfirm={submitBlock}/>
 
       {/* Room Type picker */}
       {(() => {
@@ -1885,9 +842,9 @@ function OwnerAvailabilityManageScreen({ property, token, onBack }: { property: 
                   const dot  = DOTS[i % DOTS.length];
                   const active = blockRoomCode === code;
                   return (
-                    <Pressable key={key} onPress={() => { setBlockRoomCode(code); setRoomPickerOpen(false); }} style={[ms.miniSheetRow, active && { backgroundColor: `${dot}12` }]}>
+                    <Pressable key={key} onPress={() => { setBlockRoomCode(code); setBlockQuantity(1); setRoomPickerOpen(false); }} style={[ms.miniSheetRow, active && { backgroundColor: `${dot}12` }]}>
                       <View style={[ms.miniSheetDot, { backgroundColor: dot }]} />
-                      <AppText style={[ms.miniSheetRowText, active && { color: dot, fontWeight: "700" }]}>{key}</AppText>
+                      <AppText style={[ms.miniSheetRowText, active && { color: colors.primary, fontWeight: "700" }]}>{key}</AppText>
                       <AppText style={[ms.miniSheetRowSub, active && { color: dot }]}>{count} rooms</AppText>
                       {active && <View style={[ms.miniSheetCheck, { backgroundColor: dot }]} />}
                     </Pressable>
@@ -1903,10 +860,10 @@ function OwnerAvailabilityManageScreen({ property, token, onBack }: { property: 
       {(() => {
         const SOURCES = [
           { key: "MANUAL",      label: "Manual",      sub: "Manually blocked",       color: "#34d399" },
-          { key: "AIRBNB",      label: "Airbnb",      sub: "Synced from Airbnb",     color: "#ff5a5f" },
-          { key: "BOOKING_COM", label: "Booking.com", sub: "Synced from Booking.com",color: "#003580" },
-          { key: "VRBO",        label: "Vrbo",        sub: "Synced from Vrbo",       color: "#1a6de0" },
-          { key: "EXPEDIA",     label: "Expedia",     sub: "Synced from Expedia",    color: "#ffd700" },
+          { key: "AIRBNB",      label: "Airbnb",      sub: "Recorded Airbnb stay",     color: "#ff5a5f" },
+          { key: "BOOKING_COM", label: "Booking.com", sub: "Recorded Booking.com stay",color: "#003580" },
+          { key: "VRBO",        label: "Vrbo",        sub: "Recorded Vrbo stay",       color: "#1a6de0" },
+          { key: "EXPEDIA",     label: "Expedia",     sub: "Recorded Expedia stay",    color: "#ffd700" },
           { key: "OTHER",       label: "Other",       sub: "Other external source",  color: "#9ca3af" },
         ];
         return (
@@ -1922,7 +879,7 @@ function OwnerAvailabilityManageScreen({ property, token, onBack }: { property: 
                     <Pressable key={key} onPress={() => { setBlockSource(key); setSourcePickerOpen(false); }} style={[ms.miniSheetRow, active && { backgroundColor: `${color}12` }]}>
                       <View style={[ms.miniSheetDot, { backgroundColor: color }]} />
                       <View style={{ flex: 1 }}>
-                        <AppText style={[ms.miniSheetRowText, active && { color, fontWeight: "700" }]}>{label}</AppText>
+                        <AppText style={[ms.miniSheetRowText, active && { color: colors.primary, fontWeight: "700" }]}>{label}</AppText>
                         <AppText style={ms.miniSheetRowSub}>{sub}</AppText>
                       </View>
                       {active && <View style={[ms.miniSheetCheck, { backgroundColor: color }]} />}
@@ -1956,29 +913,39 @@ function OwnerAvailabilityManageScreen({ property, token, onBack }: { property: 
         onConfirm={(ymd) => setBlockEnd(ymd)}
         onClose={() => setPickerTarget(null)}
       />
-    </View>
-  );
+    </View>;
 }
+
+const ef=StyleSheet.create({overlay:{flex:1,justifyContent:"flex-end"},sheet:{maxHeight:"94%",backgroundColor:colors.white,borderTopLeftRadius:12,borderTopRightRadius:12,overflow:"hidden"},header:{flexDirection:"row",alignItems:"center",gap:10,padding:18,borderBottomWidth:StyleSheet.hairlineWidth,borderBottomColor:colors.border},eyebrow:{color:colors.primary,fontSize:9,letterSpacing:1.4,marginBottom:4},title:{fontSize:23,lineHeight:29,letterSpacing:-0.4},content:{padding:18,gap:24,paddingBottom:24},property:{flexDirection:"row",alignItems:"center",gap:10,padding:12,borderRadius:6,backgroundColor:colors.brand[50]},section:{gap:14},sectionHeading:{flexDirection:"row",alignItems:"center",gap:9},field:{gap:7},select:{minHeight:48,flexDirection:"row",alignItems:"center",gap:8,borderWidth:1,borderColor:colors.inputBorder,borderRadius:6,paddingHorizontal:12},quantityRow:{flexDirection:"row",alignItems:"center",gap:12,paddingTop:4},stepper:{flexDirection:"row",alignItems:"center",borderWidth:1,borderColor:colors.inputBorder,borderRadius:6},stepButton:{width:44,height:44,alignItems:"center",justifyContent:"center"},quantity:{minWidth:30,textAlign:"center"},textAction:{minHeight:36,justifyContent:"center",alignSelf:"flex-start"},dates:{flexDirection:"row",gap:10},dateSelect:{minHeight:50,borderWidth:1,borderColor:colors.inputBorder,borderRadius:6,paddingHorizontal:10,flexDirection:"row",flexWrap:"wrap",alignItems:"center",gap:7},notes:{minHeight:76,borderWidth:1,borderColor:colors.inputBorder,borderRadius:6,color:colors.ink,fontSize:14,padding:12,textAlignVertical:"top"},footer:{paddingHorizontal:18,paddingTop:12,paddingBottom:24,borderTopWidth:StyleSheet.hairlineWidth,borderTopColor:colors.border,gap:10},footerSummary:{flexDirection:"row",flexWrap:"wrap",justifyContent:"space-between",gap:6}});
+
+const cm=StyleSheet.create({
+  root:{flex:1,backgroundColor:colors.surface},navigation:{flexDirection:"row",alignItems:"center",gap:8,paddingHorizontal:12,paddingVertical:6,backgroundColor:colors.white},iconButton:{width:44,height:44,alignItems:"center",justifyContent:"center"},flex:{flex:1,minWidth:0},content:{padding:16,paddingBottom:32,gap:18},
+  identity:{backgroundColor:"#031f1b",borderRadius:8,overflow:"hidden",borderWidth:StyleSheet.hairlineWidth,borderColor:colors.border},identityMain:{padding:17,gap:8},identityLabel:{flexDirection:"row",alignItems:"center",gap:7},eyebrow:{color:colors.onHeroSoft,fontSize:9,letterSpacing:1.5},propertyTitle:{fontSize:23,lineHeight:29,letterSpacing:-0.5},identityHint:{color:colors.onHeroSoft,fontSize:11,lineHeight:18},identityActions:{flexDirection:"row",alignItems:"stretch",backgroundColor:colors.white},addAction:{flex:1.15,minWidth:0,minHeight:72,flexDirection:"row",alignItems:"center",gap:9,paddingHorizontal:13,paddingVertical:12},floorAction:{flex:1,minWidth:0,minHeight:72,flexDirection:"row",alignItems:"center",gap:9,paddingHorizontal:13,paddingVertical:12},primaryActionIcon:{width:30,height:30,borderRadius:6,alignItems:"center",justifyContent:"center",backgroundColor:colors.primary},actionHint:{fontSize:9,lineHeight:15,marginTop:3},identityActionDivider:{width:StyleSheet.hairlineWidth,backgroundColor:colors.border,marginVertical:14},
+  rangePanel:{padding:14,borderRadius:8,backgroundColor:colors.white,gap:13},sectionHeading:{flexDirection:"row",alignItems:"center",justifyContent:"space-between",flexWrap:"wrap",gap:8},rangeRow:{flexDirection:"row",gap:10},dateField:{flex:1,minWidth:0,minHeight:62,borderWidth:1,borderColor:colors.inputBorder,borderRadius:6,padding:10,gap:6},dateLabel:{fontSize:9,letterSpacing:1},dateValueRow:{flexDirection:"row",flexWrap:"wrap",alignItems:"center",gap:6},summaryLoading:{flexDirection:"row",gap:9,alignItems:"center",minHeight:60},inlineError:{padding:12,borderRadius:6,backgroundColor:"#fff1f2",gap:6},textAction:{minHeight:44,justifyContent:"center",alignSelf:"flex-start"},inventoryStats:{flexDirection:"row",borderTopWidth:StyleSheet.hairlineWidth,borderTopColor:colors.border,paddingTop:12},inventoryStat:{flex:1,minWidth:0,gap:4,alignItems:"center"},statLabel:{fontSize:10},
+  roomHeader:{flexDirection:"row",alignItems:"center",flexWrap:"wrap",gap:10},scopeButton:{flexDirection:"row",alignItems:"center",gap:7,minHeight:44,maxWidth:"100%",paddingHorizontal:11,borderWidth:1,borderColor:colors.borderBrand,borderRadius:6,backgroundColor:colors.white},scopeLabel:{flexShrink:1},calendar:{padding:12,borderRadius:8,backgroundColor:colors.white,gap:12},monthHeader:{flexDirection:"row",alignItems:"center",justifyContent:"space-between"},sourceFilters:{flexDirection:"row",flexWrap:"wrap",gap:6},sourceFilter:{minHeight:40,paddingHorizontal:9,justifyContent:"center",borderRadius:5,backgroundColor:colors.surface},sourceActive:{backgroundColor:colors.brand[50]},weekdays:{flexDirection:"row"},weekday:{flex:1,textAlign:"center",fontSize:10},calendarState:{minHeight:190,alignItems:"center",justifyContent:"center",gap:12},monthGrid:{flexDirection:"row",flexWrap:"wrap"},dayCell:{width:"14.2857%",minHeight:48,alignItems:"center",justifyContent:"center",gap:5,borderWidth:1,borderColor:"transparent",borderRadius:5},occupiedCell:{backgroundColor:"#f2f7f6"},todayCell:{borderColor:colors.primary},dayIndicators:{minHeight:5,flexDirection:"row",gap:3},dot:{width:5,height:5,borderRadius:3},legend:{flexDirection:"row",alignItems:"center",flexWrap:"wrap",gap:6,paddingTop:9,borderTopWidth:StyleSheet.hairlineWidth,borderTopColor:colors.border},calendarHint:{fontSize:10,lineHeight:17},
+  emptyRecords:{padding:20,borderRadius:8,backgroundColor:colors.white,alignItems:"center",gap:10},records:{backgroundColor:colors.white,borderRadius:8,paddingHorizontal:14},blockRow:{flexDirection:"row",alignItems:"center",gap:8,paddingVertical:14,borderBottomWidth:StyleSheet.hairlineWidth,borderBottomColor:colors.border},
+  modalOverlay:{flex:1,justifyContent:"flex-end"},backdrop:{position:"absolute",top:0,left:0,right:0,bottom:0,backgroundColor:"rgba(2,20,17,0.5)"},scopeSheet:{maxHeight:"80%",flexGrow:0,backgroundColor:colors.white,borderTopLeftRadius:12,borderTopRightRadius:12},scopeRow:{minHeight:54,flexDirection:"row",alignItems:"center",justifyContent:"space-between",gap:12,borderTopWidth:StyleSheet.hairlineWidth,borderTopColor:colors.border},daySheet:{maxHeight:"85%",backgroundColor:colors.white,borderTopLeftRadius:12,borderTopRightRadius:12,padding:20,paddingBottom:32,gap:12},dayRecord:{borderBottomWidth:StyleSheet.hairlineWidth,borderBottomColor:colors.border,paddingVertical:10,gap:5}
+});
 
 const ms = StyleSheet.create({
   root: { flex: 1, backgroundColor: "#020b18" },
   // Property card
-  propCard: { borderRadius: radius.xl, borderWidth: 1, borderColor: "rgba(255,255,255,0.1)", backgroundColor: "rgba(255,255,255,0.05)", padding: spacing[4], gap: spacing[3] },
+  propCard: { borderRadius: 10, borderWidth: 1, borderColor: "rgba(255,255,255,0.06)", backgroundColor: "rgba(255,255,255,0.05)", padding: spacing[4], gap: spacing[3] },
   propCardTop: { flexDirection: "row", alignItems: "flex-start", gap: spacing[3] },
   propCardLabel: { color: "rgba(255,255,255,0.4)", fontSize: 10, letterSpacing: 1 },
   propCardTitle: { color: colors.white, fontSize: 16 },
   propCardHint: { color: "rgba(255,255,255,0.4)", fontSize: 12, marginTop: 3 },
-  liveBadge: { borderRadius: radius.lg, borderWidth: 1, borderColor: "rgba(255,255,255,0.1)", backgroundColor: "rgba(255,255,255,0.06)", padding: spacing[3], alignItems: "center", gap: spacing[1], flexShrink: 0 },
+  liveBadge: { borderRadius: 8, borderWidth: 1, borderColor: "rgba(255,255,255,0.06)", backgroundColor: "rgba(255,255,255,0.06)", padding: spacing[3], alignItems: "center", gap: spacing[1], flexShrink: 0 },
   liveBadgeLabel: { color: "rgba(255,255,255,0.4)", fontSize: 9 },
   liveBadgeStatus: { color: "#34d399", fontSize: 10 },
   // Stats expansion panel
-  statsPanel: { borderRadius: radius.xl, borderWidth: 1, padding: spacing[4], gap: spacing[3] },
+  statsPanel: { borderRadius: 10, borderWidth: 1, padding: spacing[4], gap: spacing[3] },
   statsPanelHead: { flexDirection: "row", alignItems: "center", gap: spacing[2] },
   statsPanelDot: { width: 8, height: 8, borderRadius: 4 },
   statsPanelTitle: { flex: 1, fontSize: 12, fontWeight: "700", letterSpacing: 0.3 },
   statsPanelTotal: { fontSize: 20, fontWeight: "800" },
   statsPanelRow: { flexDirection: "row", gap: spacing[2] },
-  statsPanelStat: { flex: 1, gap: 3, borderRadius: radius.lg, borderWidth: 1, borderColor: "rgba(255,255,255,0.07)", backgroundColor: "rgba(255,255,255,0.04)", padding: spacing[3] },
+  statsPanelStat: { flex: 1, gap: 3, borderRadius: 8, borderWidth: 1, borderColor: "rgba(255,255,255,0.06)", backgroundColor: "rgba(255,255,255,0.04)", padding: spacing[3] },
   statsPanelStatLabel: { fontSize: 9, fontWeight: "700", color: "rgba(255,255,255,0.35)", letterSpacing: 0.7, textTransform: "uppercase" },
   statsPanelStatValue: { fontSize: 18, fontWeight: "800" },
   statsPanelBars: { gap: spacing[2] },
@@ -1989,18 +956,18 @@ const ms = StyleSheet.create({
   statsPanelBarCount: { width: 24, fontSize: 12, fontWeight: "700", textAlign: "right" },
   statsPanelEmpty: { fontSize: 12, color: "rgba(255,255,255,0.3)", textAlign: "center", paddingVertical: spacing[2] },
   bookingBlockRow: { flexDirection: "row", gap: spacing[3] },
-  bookingTile: { flex: 1, borderRadius: radius.xl, borderWidth: 1, borderColor: "rgba(52,211,153,0.25)", backgroundColor: "#022c22", padding: spacing[3], gap: spacing[1] },
+  bookingTile: { flex: 1, borderRadius: 10, borderWidth: 1, borderColor: "rgba(52,211,153,0.25)", backgroundColor: "#022c22", padding: spacing[3], gap: spacing[1] },
   bookingTileActive: { backgroundColor: "#064e3b", borderColor: "rgba(52,211,153,0.5)" },
   bookingTileLabel: { color: "#6ee7b7", fontSize: 11 },
   bookingTileCount: { color: colors.white, fontSize: 24 },
   bookingTileHint: { color: "rgba(52,211,153,0.45)", fontSize: 10 },
-  blockTile: { flex: 1, borderRadius: radius.xl, borderWidth: 1, borderColor: "rgba(251,191,36,0.25)", backgroundColor: "#3a1a05", padding: spacing[3], gap: spacing[1] },
+  blockTile: { flex: 1, borderRadius: 10, borderWidth: 1, borderColor: "rgba(251,191,36,0.25)", backgroundColor: "#3a1a05", padding: spacing[3], gap: spacing[1] },
   blockTileActive: { backgroundColor: "#78350f", borderColor: "rgba(251,191,36,0.5)" },
   blockTileLabel: { color: "#fcd34d", fontSize: 11 },
   blockTileCount: { color: colors.white, fontSize: 24 },
   blockTileHint: { color: "rgba(251,191,36,0.45)", fontSize: 10 },
   // Room type tiles
-  roomTypeTile: { width: 160, borderRadius: radius.xl, borderWidth: 1, borderColor: "rgba(255,255,255,0.1)", backgroundColor: "rgba(255,255,255,0.05)", padding: spacing[4], gap: spacing[2] },
+  roomTypeTile: { width: 160, borderRadius: 10, borderWidth: 1, borderColor: "rgba(255,255,255,0.06)", backgroundColor: "rgba(255,255,255,0.05)", padding: spacing[4], gap: spacing[2] },
   roomTypeTileHead: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   roomTypeName: { color: colors.white, fontSize: 13, flex: 1 },
   roomTypePct: { color: "rgba(255,255,255,0.4)", fontSize: 11 },
@@ -2011,7 +978,7 @@ const ms = StyleSheet.create({
   // All rooms — full-width horizontal card
   rfAllCard: {
     width: "100%",
-    borderRadius: radius.xl,
+    borderRadius: 10,
     borderWidth: 1,
     paddingHorizontal: spacing[4],
     paddingVertical: spacing[3],
@@ -2024,7 +991,7 @@ const ms = StyleSheet.create({
   roomFilterGrid: { flexDirection: "row", flexWrap: "wrap", gap: spacing[2] },
   rfTypeCard: {
     width: "48.5%",
-    borderRadius: radius.xl,
+    borderRadius: 10,
     borderWidth: 1,
     padding: spacing[3],
     gap: spacing[1],
@@ -2033,7 +1000,7 @@ const ms = StyleSheet.create({
   // Keep old name so any remaining references compile
   roomFilterCard: {
     width: "47.5%",
-    borderRadius: radius.xl,
+    borderRadius: 10,
     borderWidth: 1,
     padding: spacing[4],
     gap: spacing[1],
@@ -2054,22 +1021,22 @@ const ms = StyleSheet.create({
   rfCountNum: { fontSize: 32, fontWeight: "700", lineHeight: 36 },
   // Window header
   windowHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
-  refreshSmallBtn: { flexDirection: "row", alignItems: "center", gap: spacing[1], paddingHorizontal: spacing[3], paddingVertical: spacing[1], borderRadius: radius.full, borderWidth: 1, borderColor: "rgba(255,255,255,0.1)", backgroundColor: "rgba(255,255,255,0.05)" },
+  refreshSmallBtn: { flexDirection: "row", alignItems: "center", gap: spacing[1], paddingHorizontal: spacing[3], paddingVertical: spacing[1], borderRadius: radius.full, borderWidth: 1, borderColor: "rgba(255,255,255,0.06)", backgroundColor: "rgba(255,255,255,0.05)" },
   topBar: {
     flexDirection: "row", alignItems: "center", justifyContent: "space-between",
     paddingHorizontal: spacing[4], paddingTop: spacing[4], paddingBottom: spacing[3],
-    borderBottomWidth: 1, borderBottomColor: "rgba(255,255,255,0.08)"
+    borderBottomWidth: 1, borderBottomColor: "rgba(255,255,255,0.06)"
   },
-  backBtn: { flexDirection: "row", alignItems: "center", gap: spacing[2], paddingHorizontal: spacing[3], paddingVertical: spacing[2], borderRadius: radius.xl, borderWidth: 1, borderColor: "rgba(255,255,255,0.12)", backgroundColor: "rgba(255,255,255,0.06)" },
+  backBtn: { flexDirection: "row", alignItems: "center", gap: spacing[2], paddingHorizontal: spacing[3], paddingVertical: spacing[2], borderRadius: 10, borderWidth: 1, borderColor: "rgba(255,255,255,0.06)", backgroundColor: "rgba(255,255,255,0.06)" },
   backText: { color: "rgba(255,255,255,0.8)", fontSize: 13 },
   topActions: { flexDirection: "row", alignItems: "center", gap: spacing[2] },
-  topBtn: { flexDirection: "row", alignItems: "center", gap: spacing[2], paddingHorizontal: spacing[3], paddingVertical: spacing[2], borderRadius: radius.xl, borderWidth: 1, borderColor: "rgba(255,255,255,0.12)", backgroundColor: "rgba(255,255,255,0.06)" },
+  topBtn: { flexDirection: "row", alignItems: "center", gap: spacing[2], paddingHorizontal: spacing[3], paddingVertical: spacing[2], borderRadius: 10, borderWidth: 1, borderColor: "rgba(255,255,255,0.06)", backgroundColor: "rgba(255,255,255,0.06)" },
   topBtnText: { color: "rgba(255,255,255,0.7)", fontSize: 12 },
-  addBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: spacing[2], paddingHorizontal: spacing[3], paddingVertical: spacing[2], borderRadius: radius.xl, backgroundColor: "#059669" },
+  addBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: spacing[2], paddingHorizontal: spacing[3], paddingVertical: spacing[2], borderRadius: 10, backgroundColor: "#059669" },
   addBtnText: { color: colors.white, fontSize: 12 },
   scroll: { padding: spacing[4], gap: spacing[4], paddingBottom: spacing[8] },
   // Header card — replaces the old title block
-  headerCard: { borderRadius: radius.xl, borderWidth: 1, borderColor: "rgba(255,255,255,0.1)", backgroundColor: "rgba(255,255,255,0.04)", overflow: "hidden" },
+  headerCard: { borderRadius: 10, borderWidth: 1, borderColor: "rgba(255,255,255,0.06)", backgroundColor: "rgba(255,255,255,0.04)", overflow: "hidden" },
   headerCardTop: { flexDirection: "row", alignItems: "center", gap: spacing[3], paddingHorizontal: spacing[4], paddingTop: spacing[4], paddingBottom: spacing[3] },
   headerIconBox: { width: 40, height: 40, borderRadius: 12, backgroundColor: "rgba(52,211,153,0.12)", borderWidth: 1, borderColor: "rgba(52,211,153,0.22)", alignItems: "center", justifyContent: "center", flexShrink: 0 },
   headerEyebrow: { fontSize: 9, fontWeight: "700", color: "rgba(255,255,255,0.35)", letterSpacing: 1.5, textTransform: "uppercase" },
@@ -2077,7 +1044,7 @@ const ms = StyleSheet.create({
   headerLivePill: { flexDirection: "row", alignItems: "center", gap: 5, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 50, borderWidth: 1, borderColor: "rgba(52,211,153,0.3)", backgroundColor: "rgba(52,211,153,0.1)", flexShrink: 0 },
   headerLiveDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: "#34d399" },
   headerLiveText: { fontSize: 11, fontWeight: "700", color: "#6ee7b7" },
-  headerPropRow: { flexDirection: "row", alignItems: "center", gap: spacing[2], paddingHorizontal: spacing[4], paddingBottom: spacing[3], borderBottomWidth: 1, borderBottomColor: "rgba(255,255,255,0.07)" },
+  headerPropRow: { flexDirection: "row", alignItems: "center", gap: spacing[2], paddingHorizontal: spacing[4], paddingBottom: spacing[3], borderBottomWidth: 1, borderBottomColor: "rgba(255,255,255,0.06)" },
   headerPropLabel: { fontSize: 10, fontWeight: "600", color: "rgba(255,255,255,0.3)", letterSpacing: 0.5 },
   headerPropName: { flex: 1, fontSize: 13, fontWeight: "600", color: "rgba(255,255,255,0.7)" },
   headerStatsRow: { flexDirection: "row", alignItems: "center", paddingHorizontal: spacing[4], paddingVertical: spacing[3] },
@@ -2094,22 +1061,22 @@ const ms = StyleSheet.create({
   livePill: { flexDirection: "row", alignItems: "center", gap: spacing[2], paddingHorizontal: spacing[3], paddingVertical: 5, borderRadius: radius.full, borderWidth: 1, borderColor: "rgba(52,211,153,0.3)", backgroundColor: "rgba(52,211,153,0.1)" },
   livePillDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: "#34d399" },
   livePillText: { color: "#a7f3d0", fontSize: 11 },
-  countPill: { flexDirection: "row", alignItems: "center", gap: spacing[2], paddingHorizontal: spacing[3], paddingVertical: 5, borderRadius: radius.full, borderWidth: 1, borderColor: "rgba(255,255,255,0.12)", backgroundColor: "rgba(255,255,255,0.06)" },
+  countPill: { flexDirection: "row", alignItems: "center", gap: spacing[2], paddingHorizontal: spacing[3], paddingVertical: 5, borderRadius: radius.full, borderWidth: 1, borderColor: "rgba(255,255,255,0.06)", backgroundColor: "rgba(255,255,255,0.06)" },
   countPillText: { color: "rgba(255,255,255,0.6)", fontSize: 11 },
-  errorBox: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", padding: spacing[3], borderRadius: radius.lg, borderWidth: 1, borderColor: "rgba(239,68,68,0.3)", backgroundColor: "rgba(239,68,68,0.1)" },
-  filterCard: { borderRadius: radius.xl, borderWidth: 1, borderColor: "rgba(255,255,255,0.1)", backgroundColor: "rgba(255,255,255,0.04)", overflow: "hidden" },
-  filterCardHead: { flexDirection: "row", alignItems: "center", gap: spacing[3], padding: spacing[4], borderBottomWidth: 1, borderBottomColor: "rgba(255,255,255,0.07)" },
+  errorBox: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", padding: spacing[3], borderRadius: 8, borderWidth: 1, borderColor: "rgba(239,68,68,0.3)", backgroundColor: "rgba(239,68,68,0.1)" },
+  filterCard: { borderRadius: 10, borderWidth: 1, borderColor: "rgba(255,255,255,0.06)", backgroundColor: "rgba(255,255,255,0.04)", overflow: "hidden" },
+  filterCardHead: { flexDirection: "row", alignItems: "center", gap: spacing[3], padding: spacing[4], borderBottomWidth: 1, borderBottomColor: "rgba(255,255,255,0.06)" },
   filterCardIcon: { width: 36, height: 36, borderRadius: 10, backgroundColor: "rgba(52,211,153,0.12)", borderWidth: 1, borderColor: "rgba(52,211,153,0.2)", alignItems: "center", justifyContent: "center", flexShrink: 0 },
   filterCardTitle: { color: colors.white, fontSize: 14, fontWeight: "700" },
   filterCardSub: { color: "rgba(255,255,255,0.38)", fontSize: 11, marginTop: 2 },
-  updateBtn: { flexDirection: "row", alignItems: "center", gap: spacing[2], paddingHorizontal: spacing[3], paddingVertical: spacing[2], borderRadius: radius.xl, borderWidth: 1, borderColor: "rgba(52,211,153,0.3)", backgroundColor: "rgba(52,211,153,0.12)" },
+  updateBtn: { flexDirection: "row", alignItems: "center", gap: spacing[2], paddingHorizontal: spacing[3], paddingVertical: spacing[2], borderRadius: 10, borderWidth: 1, borderColor: "rgba(52,211,153,0.3)", backgroundColor: "rgba(52,211,153,0.12)" },
   updateBtnText: { color: "#34d399", fontSize: 12, fontWeight: "700" },
   // Filter stat bar
   filterLoadingRow: { flexDirection: "row", alignItems: "center", gap: spacing[2], padding: spacing[4] },
   filterLoadingText: { fontSize: 12, color: "rgba(255,255,255,0.35)" },
-  filterStatBar: { flexDirection: "row", borderTopWidth: 1, borderTopColor: "rgba(255,255,255,0.07)" },
+  filterStatBar: { flexDirection: "row", borderTopWidth: 1, borderTopColor: "rgba(255,255,255,0.06)" },
   filterStatCell: { flex: 1, paddingVertical: spacing[3], alignItems: "center", gap: 3 },
-  filterStatCellBorder: { borderRightWidth: 1, borderRightColor: "rgba(255,255,255,0.07)" },
+  filterStatCellBorder: { borderRightWidth: 1, borderRightColor: "rgba(255,255,255,0.06)" },
   filterStatNum: { fontSize: 22, fontWeight: "800", lineHeight: 26 },
   filterStatLabel: { fontSize: 9, fontWeight: "700", color: "rgba(255,255,255,0.35)", letterSpacing: 0.8, textTransform: "uppercase" },
   // Availability stacked bar
@@ -2121,14 +1088,14 @@ const ms = StyleSheet.create({
   filterAvailPct: { fontSize: 11, fontWeight: "700", color: "#38bdf8", flexShrink: 0 },
   dateInputRow: { flexDirection: "row", gap: spacing[3], padding: spacing[4] },
   dateInputLabel: { color: "rgba(255,255,255,0.45)", fontSize: 10, letterSpacing: 1.2, marginBottom: spacing[1] },
-  dateInputWrap: { flexDirection: "row", alignItems: "center", gap: spacing[2], borderRadius: radius.lg, borderWidth: 1, borderColor: "rgba(255,255,255,0.12)", backgroundColor: "rgba(255,255,255,0.06)", paddingHorizontal: spacing[3], paddingVertical: spacing[2] },
+  dateInputWrap: { flexDirection: "row", alignItems: "center", gap: spacing[2], borderRadius: 8, borderWidth: 1, borderColor: "rgba(255,255,255,0.06)", backgroundColor: "rgba(255,255,255,0.06)", paddingHorizontal: spacing[3], paddingVertical: spacing[2] },
   dateInput: { flex: 1, color: colors.white, fontSize: 13, padding: 0 },
   summaryGrid: { flexDirection: "row", flexWrap: "wrap", gap: spacing[2] },
-  summaryTile: { width: "48%", borderRadius: radius.lg, borderWidth: 1, borderColor: "rgba(255,255,255,0.08)", backgroundColor: "rgba(255,255,255,0.04)", padding: spacing[3], gap: spacing[1] },
+  summaryTile: { width: "48%", borderRadius: 8, borderWidth: 1, borderColor: "rgba(255,255,255,0.06)", backgroundColor: "rgba(255,255,255,0.04)", padding: spacing[3], gap: spacing[1] },
   summaryTileLabel: { color: "rgba(255,255,255,0.35)", fontSize: 10, letterSpacing: 0.8 },
   summaryTileValue: { color: colors.white },
-  calCard: { borderRadius: radius.xl, borderWidth: 1, borderColor: "rgba(255,255,255,0.1)", backgroundColor: "rgba(255,255,255,0.04)", overflow: "hidden" },
-  calHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", padding: spacing[4], borderBottomWidth: 1, borderBottomColor: "rgba(255,255,255,0.08)" },
+  calCard: { borderRadius: 10, borderWidth: 1, borderColor: "rgba(255,255,255,0.06)", backgroundColor: "rgba(255,255,255,0.04)", overflow: "hidden" },
+  calHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", padding: spacing[4], borderBottomWidth: 1, borderBottomColor: "rgba(255,255,255,0.06)" },
   calNavBtn: { width: 32, height: 32, borderRadius: radius.full, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(255,255,255,0.06)" },
   calMonthLabel: { color: colors.white, fontSize: 14 },
   calDayLabels: { flexDirection: "row", paddingVertical: spacing[2], borderBottomWidth: 1, borderBottomColor: "rgba(255,255,255,0.06)" },
@@ -2153,7 +1120,7 @@ const ms = StyleSheet.create({
   emptyState: { alignItems: "center", gap: spacing[2], paddingVertical: spacing[6] },
   emptyText: { color: "rgba(255,255,255,0.3)", textAlign: "center" },
   blockList: { gap: spacing[2] },
-  blockCard: { flexDirection: "row", alignItems: "center", gap: spacing[3], borderRadius: radius.xl, borderWidth: 1, borderColor: "rgba(255,255,255,0.1)", backgroundColor: "rgba(255,255,255,0.05)", padding: spacing[3] },
+  blockCard: { flexDirection: "row", alignItems: "center", gap: spacing[3], borderRadius: 10, borderWidth: 1, borderColor: "rgba(255,255,255,0.06)", backgroundColor: "rgba(255,255,255,0.05)", padding: spacing[3] },
   blockIconWrap: { width: 32, height: 32, borderRadius: radius.md, backgroundColor: "rgba(251,191,36,0.15)", alignItems: "center", justifyContent: "center" },
   blockDates: { color: colors.white, fontSize: 13 },
   blockNotes: { color: "rgba(255,255,255,0.45)", fontSize: 11 },
@@ -2161,27 +1128,27 @@ const ms = StyleSheet.create({
   deleteBtn: { width: 32, height: 32, borderRadius: radius.md, backgroundColor: "rgba(239,68,68,0.12)", alignItems: "center", justifyContent: "center" },
   sheetOverlay: { flex: 1, justifyContent: "flex-end" },
   sheetBackdrop: { ...StyleSheet.absoluteFill, backgroundColor: "rgba(2,11,24,0.7)" },
-  sheet: { backgroundColor: "#0f172a", borderTopLeftRadius: radius.xl, borderTopRightRadius: radius.xl, padding: spacing[5], paddingBottom: spacing[8], gap: spacing[3], borderTopWidth: 1, borderTopColor: "rgba(255,255,255,0.1)" },
+  sheet: { backgroundColor: "#0f172a", borderTopLeftRadius: radius.xl, borderTopRightRadius: radius.xl, padding: spacing[5], paddingBottom: spacing[8], gap: spacing[3], borderTopWidth: 1, borderTopColor: "rgba(255,255,255,0.06)" },
   sheetHandle: { width: 40, height: 4, borderRadius: 2, backgroundColor: "rgba(255,255,255,0.15)", alignSelf: "center", marginBottom: spacing[2] },
   sheetTitle: { color: colors.white },
   sheetSub: { color: "rgba(255,255,255,0.4)", fontSize: 12, marginTop: -spacing[2] },
   sheetSection: { color: "rgba(255,255,255,0.5)", fontSize: 10, letterSpacing: 1.2, textTransform: "uppercase" },
   sheetRow: { flexDirection: "row", alignItems: "center", gap: spacing[2] },
   sheetRowText: { color: "rgba(255,255,255,0.75)", flex: 1 },
-  sheetClose: { alignItems: "center", paddingVertical: spacing[3], borderRadius: radius.xl, backgroundColor: "rgba(255,255,255,0.08)" },
+  sheetClose: { alignItems: "center", paddingVertical: spacing[3], borderRadius: 10, backgroundColor: "rgba(255,255,255,0.08)" },
   // Day detail sheet — exact web copy
   daySheet: {
     backgroundColor: "#ffffff",
     borderTopLeftRadius: 20, borderTopRightRadius: 20,
     overflow: "hidden",
-    borderTopWidth: 1, borderTopColor: "#e5e7eb",
+    borderTopWidth: 1, borderTopColor: "#d4dfe3",
     maxHeight: Dimensions.get("window").height * 0.88,
   },
   // Header
   dayHeader: {
     flexDirection: "row", alignItems: "center", gap: 14,
     paddingHorizontal: 20, paddingVertical: 18,
-    borderBottomWidth: 1, borderBottomColor: "#e5e7eb",
+    borderBottomWidth: 1, borderBottomColor: "#d4dfe3",
     backgroundColor: "#ffffff"
   },
   dayHeaderIcon: {
@@ -2195,7 +1162,7 @@ const ms = StyleSheet.create({
   dayHeaderSub: { fontSize: 13, color: "#6b7280", lineHeight: 18 },
   dayHeaderX: {
     width: 36, height: 36, borderRadius: 10,
-    backgroundColor: "#f3f4f6", borderWidth: 1, borderColor: "#e5e7eb",
+    backgroundColor: "#f3f4f6", borderWidth: 1, borderColor: "#d4dfe3",
     alignItems: "center", justifyContent: "center", flexShrink: 0
   },
   // Status row
@@ -2203,15 +1170,15 @@ const ms = StyleSheet.create({
     flexDirection: "row", alignItems: "center", gap: 8,
     paddingHorizontal: 20, paddingVertical: 12,
     backgroundColor: "#f9fafb",
-    borderBottomWidth: 1, borderBottomColor: "#e5e7eb"
+    borderBottomWidth: 1, borderBottomColor: "#d4dfe3"
   },
   dayStatusDot: { width: 8, height: 8, borderRadius: 4 },
   dayStatusLabel: { fontSize: 13, fontWeight: "700", color: "#111827", letterSpacing: 0.4 },
   // Grid rows
   dayRow: { flexDirection: "row" },
-  dayRowBorderTop: { borderTopWidth: 1, borderTopColor: "#e5e7eb" },
+  dayRowBorderTop: { borderTopWidth: 1, borderTopColor: "#d4dfe3" },
   dayCell: { flex: 1, padding: 16, gap: 8, backgroundColor: "#ffffff" },
-  dayCellBorderLeft: { borderLeftWidth: 1, borderLeftColor: "#e5e7eb" },
+  dayCellBorderLeft: { borderLeftWidth: 1, borderLeftColor: "#d4dfe3" },
   dayCellLabel: {
     fontSize: 11, fontWeight: "700", color: "#111827",
     letterSpacing: 0.6, textTransform: "uppercase"
@@ -2229,7 +1196,7 @@ const ms = StyleSheet.create({
   dayFooter: {
     flexDirection: "row", alignItems: "center", gap: 12,
     paddingHorizontal: 16, paddingVertical: 14,
-    borderTopWidth: 1, borderTopColor: "#e5e7eb",
+    borderTopWidth: 1, borderTopColor: "#d4dfe3",
     backgroundColor: "#ffffff"
   },
   dayAddBtn: {
@@ -2240,12 +1207,12 @@ const ms = StyleSheet.create({
   dayAddBtnText: { fontSize: 15, fontWeight: "700", color: "#ffffff" },
   dayCloseBtn: {
     paddingHorizontal: 20, paddingVertical: 15,
-    borderRadius: 50, borderWidth: 1.5, borderColor: "#d1d5db",
+    borderRadius: 50, borderWidth: 1.5, borderColor: "#e8eaed",
     backgroundColor: "#ffffff"
   },
   dayCloseBtnText: { fontSize: 15, fontWeight: "600", color: "#111827" },
   // 3 stat cards
-  dayStatRow: { flexDirection: "row", gap: 8, padding: 12, backgroundColor: "#f9fafb", borderBottomWidth: 1, borderBottomColor: "#e5e7eb" },
+  dayStatRow: { flexDirection: "row", gap: 8, padding: 12, backgroundColor: "#f9fafb", borderBottomWidth: 1, borderBottomColor: "#d4dfe3" },
   dayStatCard: { flex: 1, borderRadius: 12, borderWidth: 1, padding: 10, gap: 4 },
   dayStatCardLabel: { fontSize: 9, fontWeight: "700", letterSpacing: 0.6, textTransform: "uppercase" },
   dayStatCardBottom: { flexDirection: "row", alignItems: "baseline", gap: 4 },
@@ -2254,7 +1221,7 @@ const ms = StyleSheet.create({
   dayStatCardBar: { height: 4, borderRadius: 2, overflow: "hidden", marginTop: 4 },
   dayStatCardFill: { height: 4, borderRadius: 2, minWidth: 4 },
   // Day graph
-  dayGraphSection: { padding: 16, borderBottomWidth: 1, borderBottomColor: "#e5e7eb", gap: 6 },
+  dayGraphSection: { padding: 16, borderBottomWidth: 1, borderBottomColor: "#d4dfe3", gap: 6 },
   dayGraphHead: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 4 },
   dayGraphTitle: { fontSize: 15, fontWeight: "700", color: "#111827" },
   dayGraphSub: { fontSize: 12, color: "#9ca3af" },
@@ -2267,9 +1234,9 @@ const ms = StyleSheet.create({
   dayGraphEmptyLabel: { fontSize: 12, fontWeight: "600", color: "#6b7280", letterSpacing: 0.4 },
   fieldGroup: { gap: spacing[1] },
   fieldLabel: { color: "rgba(255,255,255,0.45)", fontSize: 10, letterSpacing: 1, textTransform: "uppercase" },
-  input: { borderRadius: radius.lg, borderWidth: 1, borderColor: "rgba(255,255,255,0.12)", backgroundColor: "rgba(255,255,255,0.06)", paddingHorizontal: spacing[4], paddingVertical: spacing[3], fontSize: 14, color: colors.white },
+  input: { borderRadius: 8, borderWidth: 1, borderColor: "rgba(255,255,255,0.06)", backgroundColor: "rgba(255,255,255,0.06)", paddingHorizontal: spacing[4], paddingVertical: spacing[3], fontSize: 14, color: colors.white },
   // Add block sheet
-  addSheet: { backgroundColor: "#0b1929", borderTopLeftRadius: 22, borderTopRightRadius: 22, maxHeight: "90%", borderTopWidth: 1, borderTopColor: "rgba(255,255,255,0.1)" },
+  addSheet: { backgroundColor: "#0b1929", borderTopLeftRadius: 12, borderTopRightRadius: 12, maxHeight: "90%", borderTopWidth: 1, borderTopColor: "rgba(255,255,255,0.06)" },
   addSheetContent: { padding: 20, gap: 20, paddingBottom: 40 },
   addSheetHandle: { width: 40, height: 4, borderRadius: 2, backgroundColor: "rgba(255,255,255,0.2)", alignSelf: "center", marginBottom: 4 },
   addSheetHead: { flexDirection: "row", alignItems: "flex-start", justifyContent: "space-between" },
@@ -2277,18 +1244,18 @@ const ms = StyleSheet.create({
   addSheetSub: { fontSize: 13, color: "rgba(255,255,255,0.45)", marginTop: 3 },
   addSheetX: { width: 32, height: 32, borderRadius: 16, backgroundColor: "rgba(255,255,255,0.08)", alignItems: "center", justifyContent: "center" },
   addFieldRow: { flexDirection: "row", gap: 12 },
-  addDateBtn: { flex: 1, borderRadius: 14, borderWidth: 1, borderColor: "rgba(255,255,255,0.12)", backgroundColor: "rgba(255,255,255,0.06)", padding: 14, gap: 6 },
+  addDateBtn: { flex: 1, borderRadius: 14, borderWidth: 1, borderColor: "rgba(255,255,255,0.06)", backgroundColor: "rgba(255,255,255,0.06)", padding: 14, gap: 6 },
   addDateBtnTop: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   addDateBtnValue: { fontSize: 14, fontWeight: "600", color: "#ffffff" },
   addDateBtnPlaceholder: { fontSize: 13, color: "rgba(255,255,255,0.25)" },
   addFieldGroup: { gap: 10 },
   addLabel: { fontSize: 10, fontWeight: "700", color: "rgba(255,255,255,0.45)", letterSpacing: 1.2, marginBottom: 2 },
-  addInputWrap: { flexDirection: "row", alignItems: "center", gap: 8, borderRadius: 12, borderWidth: 1, borderColor: "rgba(255,255,255,0.12)", backgroundColor: "rgba(255,255,255,0.06)", paddingHorizontal: 14, paddingVertical: 12 },
+  addInputWrap: { flexDirection: "row", alignItems: "center", gap: 8, borderRadius: 12, borderWidth: 1, borderColor: "rgba(255,255,255,0.06)", backgroundColor: "rgba(255,255,255,0.06)", paddingHorizontal: 14, paddingVertical: 12 },
   addInput: { flex: 1, color: "#ffffff", fontSize: 14, padding: 0 },
   addSourceChip: {
     alignItems: "center", gap: 8, paddingHorizontal: 14, paddingVertical: 12,
     borderRadius: 16, borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.12)", backgroundColor: "rgba(255,255,255,0.05)",
+    borderColor: "rgba(255,255,255,0.06)", backgroundColor: "rgba(255,255,255,0.05)",
     minWidth: 76
   },
   addSourceIconWrap: {
@@ -2299,21 +1266,21 @@ const ms = StyleSheet.create({
   // Confirmation modal
   confirmOverlay: { flex: 1, justifyContent: "center", alignItems: "center", padding: 20, backgroundColor: "rgba(0,0,0,0.45)" },
   confirmSheet: { width: "100%", backgroundColor: "#ffffff", borderRadius: 18, overflow: "hidden" },
-  confirmHead: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 14, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: "#f3f4f6" },
+  confirmHead: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 14, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: "#f9fafa" },
   confirmHeadIcon: { width: 36, height: 36, borderRadius: 10, backgroundColor: "#059669", alignItems: "center", justifyContent: "center", flexShrink: 0 },
   confirmTitle: { fontSize: 15, fontWeight: "700", color: "#111827", flex: 1 },
   confirmSub: { fontSize: 11, color: "#9ca3af", marginTop: 1 },
   confirmX: { width: 28, height: 28, borderRadius: 8, backgroundColor: "#f3f4f6", alignItems: "center", justifyContent: "center", flexShrink: 0 },
-  confirmGrid: { flexDirection: "row", borderBottomWidth: 1, borderBottomColor: "#f3f4f6" },
+  confirmGrid: { flexDirection: "row", borderBottomWidth: 1, borderBottomColor: "#f9fafa" },
   confirmCell: { flex: 1, paddingHorizontal: 14, paddingVertical: 10, gap: 3 },
-  confirmCellBorderLeft: { borderLeftWidth: 1, borderLeftColor: "#f3f4f6" },
+  confirmCellBorderLeft: { borderLeftWidth: 1, borderLeftColor: "#f9fafa" },
   confirmCellLabel: { fontSize: 9, fontWeight: "700", color: "#9ca3af", letterSpacing: 0.9, textTransform: "uppercase" },
   confirmCellValue: { fontSize: 14, fontWeight: "700", color: "#111827" },
-  confirmQtyCard: { flexDirection: "row", alignItems: "center", marginHorizontal: 12, marginVertical: 10, paddingHorizontal: 14, paddingVertical: 10, borderRadius: 10, backgroundColor: "#f0fdf4", borderWidth: 1, borderColor: "#bbf7d0" },
+  confirmQtyCard: { flexDirection: "row", alignItems: "center", marginHorizontal: 12, marginVertical: 10, paddingHorizontal: 14, paddingVertical: 10, borderRadius: 10, backgroundColor: "#f0fdf4", borderWidth: 1, borderColor: "#ddfbe8" },
   confirmQtyLabel: { fontSize: 9, fontWeight: "700", color: "#059669", letterSpacing: 0.9, textTransform: "uppercase" },
   confirmQtyValue: { fontSize: 20, fontWeight: "800", color: "#111827", marginTop: 2 },
   confirmQtyNote: { fontSize: 11, color: "#6b7280", textAlign: "right", lineHeight: 16, flex: 1 },
-  confirmTosRow: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 14, paddingVertical: 10, borderTopWidth: 1, borderTopColor: "#f3f4f6" },
+  confirmTosRow: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 14, paddingVertical: 10, borderTopWidth: 1, borderTopColor: "#f9fafa" },
   confirmTosText: { fontSize: 12, color: "#374151", flex: 1 },
   confirmTosLink: { fontSize: 12, color: "#059669", fontWeight: "600" },
   confirmTosSub: { fontSize: 10, color: "#9ca3af", marginTop: 1 },
@@ -2327,8 +1294,8 @@ const ms = StyleSheet.create({
   confirmWarnDot: { width: 5, height: 5, borderRadius: 2.5, backgroundColor: "#f59e0b", marginTop: 4, flexShrink: 0 },
   confirmWarnText: { fontSize: 11, color: "#78350f", flex: 1 },
   confirmWarnNote: { fontSize: 10, color: "#a16207", marginTop: 2 },
-  confirmFooter: { flexDirection: "row", gap: 8, paddingHorizontal: 12, paddingVertical: 12, borderTopWidth: 1, borderTopColor: "#f3f4f6" },
-  confirmCancelBtn: { flex: 1, paddingVertical: 11, borderRadius: 50, borderWidth: 1.5, borderColor: "#e5e7eb", alignItems: "center" },
+  confirmFooter: { flexDirection: "row", gap: 8, paddingHorizontal: 12, paddingVertical: 12, borderTopWidth: 1, borderTopColor: "#f9fafa" },
+  confirmCancelBtn: { flex: 1, paddingVertical: 11, borderRadius: 50, borderWidth: 1.5, borderColor: "#d4dfe3", alignItems: "center" },
   confirmCancelText: { fontSize: 13, fontWeight: "600", color: "#6b7280" },
   confirmSubmitBtn: { flex: 2, paddingVertical: 11, borderRadius: 50, backgroundColor: "#059669", alignItems: "center" },
   confirmSubmitDisabled: { backgroundColor: "#6ee7b7" },
@@ -2341,29 +1308,29 @@ const ms = StyleSheet.create({
   // Dropdown fields
   addDropLabel: { flexDirection: "row", alignItems: "center", marginBottom: 6 },
   addRequired: { fontSize: 13, fontWeight: "700", color: "#f87171" },
-  addDropBtn: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, borderRadius: 12, borderWidth: 1, borderColor: "rgba(255,255,255,0.14)", backgroundColor: "rgba(255,255,255,0.06)", paddingHorizontal: 14, paddingVertical: 14 },
+  addDropBtn: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, borderRadius: 12, borderWidth: 1, borderColor: "rgba(255,255,255,0.06)", backgroundColor: "rgba(255,255,255,0.06)", paddingHorizontal: 14, paddingVertical: 14 },
   addDropValue: { flex: 1, fontSize: 14, fontWeight: "600", color: "#ffffff" },
   addDropPlaceholder: { flex: 1, fontSize: 14, color: "rgba(255,255,255,0.28)" },
   // Quantity stepper
   addQtyRow: { flexDirection: "row", alignItems: "center", gap: 12 },
-  addQtyBtn: { width: 44, height: 44, borderRadius: 10, borderWidth: 1, borderColor: "rgba(255,255,255,0.15)", backgroundColor: "rgba(255,255,255,0.07)", alignItems: "center", justifyContent: "center" },
+  addQtyBtn: { width: 44, height: 44, borderRadius: 10, borderWidth: 1, borderColor: "rgba(255,255,255,0.06)", backgroundColor: "rgba(255,255,255,0.07)", alignItems: "center", justifyContent: "center" },
   addQtyBtnText: { fontSize: 22, fontWeight: "300", color: "#ffffff", lineHeight: 26 },
-  addQtyDisplay: { flex: 1, height: 44, borderRadius: 10, borderWidth: 1, borderColor: "rgba(255,255,255,0.14)", backgroundColor: "rgba(255,255,255,0.06)", alignItems: "center", justifyContent: "center" },
+  addQtyDisplay: { flex: 1, height: 44, borderRadius: 10, borderWidth: 1, borderColor: "rgba(255,255,255,0.06)", backgroundColor: "rgba(255,255,255,0.06)", alignItems: "center", justifyContent: "center" },
   addQtyValue: { fontSize: 18, fontWeight: "700", color: "#ffffff" },
   // Mini picker sheet
-  miniSheet: { backgroundColor: "#0b1929", borderTopLeftRadius: 22, borderTopRightRadius: 22, paddingBottom: 36, borderTopWidth: 1, borderTopColor: "rgba(255,255,255,0.1)" },
-  miniSheetHandle: { width: 40, height: 4, borderRadius: 2, backgroundColor: "rgba(255,255,255,0.2)", alignSelf: "center", marginTop: 12, marginBottom: 4 },
-  miniSheetTitle: { fontSize: 15, fontWeight: "700", color: "#ffffff", paddingHorizontal: 20, paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: "rgba(255,255,255,0.08)" },
+  miniSheet: { backgroundColor: colors.white, borderTopLeftRadius: 12, borderTopRightRadius: 12, paddingBottom: 36, borderTopWidth: 1, borderTopColor: "rgba(255,255,255,0.06)" },
+  miniSheetHandle: { width: 32, height: 4, borderRadius: 2, backgroundColor: colors.border, alignSelf: "center", marginTop: 12, marginBottom: 4 },
+  miniSheetTitle: { fontSize: 18, fontWeight: "700", color: colors.ink, paddingHorizontal: 20, paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: "rgba(255,255,255,0.06)" },
   miniSheetRow: { flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 20, paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: "rgba(255,255,255,0.05)" },
   miniSheetDot: { width: 10, height: 10, borderRadius: 5, flexShrink: 0 },
-  miniSheetRowText: { flex: 1, fontSize: 15, color: "rgba(255,255,255,0.8)", fontWeight: "500" },
-  miniSheetRowSub: { fontSize: 12, color: "rgba(255,255,255,0.35)" },
+  miniSheetRowText: { flex: 1, fontSize: 14, color: colors.ink, fontWeight: "500" },
+  miniSheetRowSub: { fontSize: 11, color: colors.mutedText },
   miniSheetCheck: { width: 8, height: 8, borderRadius: 4 },
   // Legacy (kept for reference)
   addRoomHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   addRoomRequired: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 50, backgroundColor: "rgba(239,68,68,0.15)", borderWidth: 1, borderColor: "rgba(239,68,68,0.3)" },
   addRoomRequiredText: { fontSize: 10, fontWeight: "700", color: "#f87171", letterSpacing: 0.3 },
-  addRoomCard: { width: 88, alignItems: "center", gap: 8, paddingVertical: 14, paddingHorizontal: 10, borderRadius: 16, borderWidth: 1.5, borderColor: "rgba(255,255,255,0.1)", backgroundColor: "rgba(255,255,255,0.05)" },
+  addRoomCard: { width: 88, alignItems: "center", gap: 8, paddingVertical: 14, paddingHorizontal: 10, borderRadius: 16, borderWidth: 1.5, borderColor: "rgba(255,255,255,0.06)", backgroundColor: "rgba(255,255,255,0.05)" },
   addRoomCardIcon: { width: 44, height: 44, borderRadius: 12, alignItems: "center", justifyContent: "center" },
   addRoomCardName: { fontSize: 12, fontWeight: "700", color: "rgba(255,255,255,0.55)", textAlign: "center" },
   addRoomCardBadge: { paddingHorizontal: 10, paddingVertical: 3, borderRadius: 50, minWidth: 28, alignItems: "center" },
@@ -2377,7 +1344,7 @@ const ms = StyleSheet.create({
 const manageStyles = StyleSheet.create({
   blockCard: {
     flexDirection: "row", alignItems: "center", gap: spacing[3],
-    backgroundColor: colors.white, borderRadius: radius.xl,
+    backgroundColor: colors.white, borderRadius: 10,
     borderWidth: 1, borderColor: colors.border,
     padding: spacing[4],
     shadowColor: "#000", shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.04, shadowRadius: 3, elevation: 1
@@ -2389,7 +1356,7 @@ const manageStyles = StyleSheet.create({
   blockDates: { color: colors.primaryDeep },
   deleteBtn: {
     width: 34, height: 34, borderRadius: radius.md,
-    backgroundColor: "#fff1f2", borderWidth: 1, borderColor: "#fecdd3",
+    backgroundColor: "#fff1f2", borderWidth: 1, borderColor: "#fee6e9",
     alignItems: "center", justifyContent: "center"
   },
   sheetOverlay: { flex: 1, justifyContent: "flex-end" },
@@ -2407,7 +1374,7 @@ const manageStyles = StyleSheet.create({
   fieldGroup: { gap: spacing[1] },
   fieldLabel: { color: colors.softText, fontSize: 10, letterSpacing: 1, textTransform: "uppercase" },
   input: {
-    borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border,
+    borderRadius: 8, borderWidth: 1, borderColor: colors.inputBorder,
     backgroundColor: colors.surface, paddingHorizontal: spacing[4],
     paddingVertical: spacing[3], fontSize: 14, color: colors.ink
   }
@@ -2445,6 +1412,7 @@ export function OwnerAvailabilityScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [managingProperty, setManagingProperty] = useState<Property | null>(null);
+  const [startWithBlock, setStartWithBlock] = useState(false);
 
   const ranges = useMemo(() => {
     const now = new Date();
@@ -2466,9 +1434,15 @@ export function OwnerAvailabilityScreen() {
     else setLoading(true);
     setError(null);
     try {
-      const data = await apiRequest<any>("/api/owner/properties/mine?status=APPROVED&pageSize=50", { token });
-      const items: Property[] = Array.isArray(data) ? data : (data?.items || []);
-      setProperties(items);
+      const items: Property[] = [];
+      for (let page = 1; ; page++) {
+        const data = await apiRequest<any>(`/api/owner/properties/mine?status=APPROVED&pageSize=100&page=${page}`, { token });
+        if (!Array.isArray(data?.items)) throw new Error("The property list is unavailable.");
+        items.push(...data.items.map((row: Property) => ({...row, roomsSpec: availabilityRoomOptions(row.roomsSpec)})));
+        if (items.length >= Number(data.total) || !data.items.length) break;
+        if (!Number.isFinite(Number(data.total))) throw new Error("The property list could not be loaded completely.");
+      }
+      setSummaries({}); setProperties(items);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not load properties.");
     } finally {
@@ -2482,7 +1456,7 @@ export function OwnerAvailabilityScreen() {
   useEffect(() => {
     if (!properties.length) return;
     let cancelled = false;
-    const periods: PeriodKey[] = ["today", "week", "month"];
+    const periods: PeriodKey[] = ["today"];
 
     const fetchOne = async (propertyId: number, period: PeriodKey) => {
       if (cancelled) return;
@@ -2550,197 +1524,21 @@ export function OwnerAvailabilityScreen() {
     );
   }
 
-  const totalFloors = properties.reduce((sum, p) => sum + getFloorCount(p), 0);
-
-  if (managingProperty) {
-    return (
-      <OwnerAvailabilityManageScreen
-        property={managingProperty}
-        token={token}
-        onBack={() => setManagingProperty(null)}
-      />
-    );
-  }
-
-  return (
-    <View style={styles.root}>
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scroll}>
-
-        {/* Hero */}
-        <View style={styles.hero}>
-          {/* Top row */}
-          <View style={styles.heroTop}>
-            <View style={styles.heroIconWrap}>
-              <CalendarDays size={20} color={colors.primary} />
-            </View>
-            <View style={styles.heroTitleBlock}>
-              <AppText variant="caption" weight="bold" style={styles.heroEyebrow}>
-                OWNER DASHBOARD
-              </AppText>
-              <AppText variant="title" weight="bold" style={styles.heroTitle}>
-                Room Availability
-              </AppText>
-            </View>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Refresh"
-              onPress={() => fetchProperties(true)}
-              style={({ pressed }) => [styles.refreshBtn, pressed && styles.pressed]}
-            >
-              <RefreshCw size={16} color={colors.softText} />
-            </Pressable>
-          </View>
-
-          <AppText variant="bodySmall" style={styles.heroSub}>
-            Monitor bookings, block dates and keep every room's calendar up to date.
-          </AppText>
-
-          <View style={styles.heroDivider} />
-
-          {/* Stats */}
-          <View style={styles.heroStatRow}>
-            <View style={styles.heroStatItem}>
-              <AppText variant="caption" weight="bold" style={styles.heroStatLabel}>PROPERTIES</AppText>
-              <AppText variant="titleSm" weight="bold" style={styles.heroStatValue}>{properties.length}</AppText>
-            </View>
-            <View style={styles.heroStatSep} />
-            <View style={styles.heroStatItem}>
-              <AppText variant="caption" weight="bold" style={styles.heroStatLabel}>TOTAL FLOORS</AppText>
-              <AppText variant="titleSm" weight="bold" style={styles.heroStatValue}>{totalFloors}</AppText>
-            </View>
-            <View style={styles.heroStatSep} />
-            <View style={styles.heroStatItem}>
-              <AppText variant="caption" weight="bold" style={styles.heroStatLabel}>LIVE SYNC</AppText>
-              <View style={styles.syncPill}>
-                <LiveDot />
-                <AppText variant="caption" weight="bold" style={styles.syncText}>Active</AppText>
-              </View>
-            </View>
-          </View>
-        </View>
-
-        {refreshing ? (
-          <View style={styles.refreshingRow}>
-            <ActivityIndicator size="small" color={colors.primary} />
-            <AppText variant="caption" tone="muted">Refreshing…</AppText>
-          </View>
-        ) : null}
-
-        {/* Property cards */}
-        {properties.map((property) => {
-          const floors = getFloorCount(property);
-          const rooms  = getTotalRooms(property);
-          const avail  = summaries[property.id];
-          const aload  = sumLoading[property.id];
-          const location = [property.city, property.district, property.regionName].filter(Boolean).join(", ") || "Location not set";
-          const cover = Array.isArray(property.photos) && property.photos.length > 0 ? property.photos[0] : null;
-          const availPct = avail?.today?.overallAvailabilityPercentage;
-
-          const fmt = (v: number | undefined, loading?: boolean) => {
-            if (typeof v === "number") return String(v);
-            return loading ? "…" : "—";
-          };
-
-          return (
-            <View key={property.id} style={styles.propertyCard}>
-
-              {/* Banner with cover photo */}
-              <View style={styles.cardBanner}>
-                {cover ? (
-                  <Image source={{ uri: cover }} style={styles.cardBannerImage} resizeMode="cover" />
-                ) : (
-                  <View style={styles.cardBannerFallback} />
-                )}
-                {/* Dark gradient overlay */}
-                <View style={styles.cardBannerOverlay} />
-
-                {/* Top badges */}
-                <View style={styles.cardBannerBadges}>
-                  <View style={styles.approvedBadge}>
-                    <AppText variant="caption" weight="bold" style={styles.approvedBadgeText}>APPROVED</AppText>
-                  </View>
-                  <View style={styles.roomsBadge}>
-                    <BedDouble size={10} color="rgba(255,255,255,0.7)" />
-                    <AppText variant="caption" weight="bold" style={styles.roomsBadgeText}>{rooms} rooms</AppText>
-                  </View>
-                </View>
-
-                {/* Property identity */}
-                <View style={styles.cardBannerBottom}>
-                  <View style={styles.cardBannerIcon}>
-                    <BedDouble size={18} color="rgba(255,255,255,0.8)" />
-                  </View>
-                  <View style={{ flex: 1, minWidth: 0 }}>
-                    <AppText variant="bodySmall" weight="extraBold" tone="inverse" numberOfLines={1}>
-                      {property.title}
-                    </AppText>
-                    <AppText variant="caption" numberOfLines={1} style={styles.cardLocation}>
-                      {location}
-                    </AppText>
-                  </View>
-                </View>
-              </View>
-
-              {/* Dark stat row */}
-              <View style={styles.statRow}>
-                <DarkStatTile icon={<Layers size={13} color="#34d399" />} label="Floors" value={String(floors)} />
-                <View style={styles.statSep} />
-                <DarkStatTile icon={<BedDouble size={13} color="#22d3ee" />} label="Rooms" value={String(rooms)} />
-                <View style={styles.statSep} />
-                <DarkStatTile
-                  icon={<Sparkles size={13} color={availPct != null && availPct >= 50 ? "#34d399" : "#fbbf24"} />}
-                  label="Avail. today"
-                  value={availPct != null ? `${availPct}%` : fmt(undefined, aload?.today)}
-                  valueColor={availPct != null && availPct >= 50 ? "#34d399" : "#fbbf24"}
-                />
-              </View>
-
-              {/* Dark table */}
-              <View style={styles.table}>
-                <View style={styles.tableHead}>
-                  <View style={styles.tableCell} />
-                  <AppText variant="caption" weight="bold" style={[styles.tableCellRight, styles.tableHeaderText]}>Today</AppText>
-                  <AppText variant="caption" weight="bold" style={[styles.tableCellRight, styles.tableHeaderText]}>Week</AppText>
-                  <AppText variant="caption" weight="bold" style={[styles.tableCellRight, styles.tableHeaderText]}>Month</AppText>
-                </View>
-                <View style={styles.tableRow}>
-                  <View style={[styles.tableCell, styles.tableLabelCell]}>
-                    <View style={[styles.tableRowDot, { backgroundColor: "#10b981" }]} />
-                    <AppText variant="caption" weight="semiBold" style={styles.tableRowLabel}>NoLSAF</AppText>
-                  </View>
-                  <AppText variant="bodySmall" weight="bold" style={[styles.tableCellRight, styles.tableGreen]}>{fmt(avail?.today?.totalBookedRooms, aload?.today)}</AppText>
-                  <AppText variant="bodySmall" weight="bold" style={[styles.tableCellRight, styles.tableGreen]}>{fmt(avail?.week?.totalBookedRooms,  aload?.week)}</AppText>
-                  <AppText variant="bodySmall" weight="bold" style={[styles.tableCellRight, styles.tableGreen]}>{fmt(avail?.month?.totalBookedRooms, aload?.month)}</AppText>
-                </View>
-                <View style={[styles.tableRow, styles.tableRowBorder]}>
-                  <View style={[styles.tableCell, styles.tableLabelCell]}>
-                    <View style={[styles.tableRowDot, { backgroundColor: "#f59e0b" }]} />
-                    <AppText variant="caption" weight="semiBold" style={styles.tableRowLabel}>Blocked</AppText>
-                  </View>
-                  <AppText variant="bodySmall" weight="bold" style={[styles.tableCellRight, styles.tableAmber]}>{fmt(avail?.today?.totalBlockedRooms, aload?.today)}</AppText>
-                  <AppText variant="bodySmall" weight="bold" style={[styles.tableCellRight, styles.tableAmber]}>{fmt(avail?.week?.totalBlockedRooms,  aload?.week)}</AppText>
-                  <AppText variant="bodySmall" weight="bold" style={[styles.tableCellRight, styles.tableAmber]}>{fmt(avail?.month?.totalBlockedRooms, aload?.month)}</AppText>
-                </View>
-              </View>
-
-              {/* CTA */}
-              <View style={styles.cardFooter}>
-                <AppText variant="caption" style={styles.cardFooterHint}>Tap to manage calendar</AppText>
-                <Pressable
-                  accessibilityRole="button"
-                  onPress={() => setManagingProperty(property)}
-                  style={({ pressed }) => [styles.manageBtn, pressed && styles.pressed]}
-                >
-                  <CalendarDays size={14} color={colors.white} />
-                  <AppText variant="caption" weight="bold" style={styles.manageBtnText}>Manage</AppText>
-                </Pressable>
-              </View>
-            </View>
-          );
-        })}
-      </ScrollView>
-    </View>
-  );
+  if (managingProperty) return <OwnerAvailabilityManageScreen property={managingProperty} token={token} startWithBlock={startWithBlock} onBack={() => { setManagingProperty(null); void fetchProperties(true); }} />;
+  return <View style={styles.root}>
+    <ScrollView contentContainerStyle={{padding:16,paddingBottom:32,gap:16}}>
+      <View style={{flexDirection:"row",alignItems:"center",justifyContent:"space-between"}}><View><AppText variant="caption" tone="primary" style={{fontSize:10,letterSpacing:1.4}}>INVENTORY CONTROL</AppText><AppText variant="title" weight="bold" style={{fontSize:28}}>Availability</AppText></View><Pressable accessibilityRole="button" accessibilityLabel="Refresh availability" onPress={()=>void fetchProperties(true)} style={{width:44,height:44,alignItems:"center",justifyContent:"center"}}>{refreshing?<ActivityIndicator color={colors.primary}/>:<RefreshCw size={20} color={colors.primary}/>}</Pressable></View>
+      <View style={{backgroundColor:"#031f1b",borderRadius:10,padding:18,gap:10}}><CalendarOff size={25} color={colors.onHeroSoft}/><AppText variant="titleSm" weight="bold" tone="inverse">Every booking, one room inventory.</AppText><AppText variant="bodySmall" style={{color:colors.onHeroSoft,lineHeight:21}}>Record stays taken outside NoLSAF so occupied rooms cannot be booked again here.</AppText><AppText variant="caption" style={{color:colors.onHeroSoft}}>Choose a property below to manage dates and external blocks.</AppText></View>
+      <View style={{flexDirection:"row",justifyContent:"space-between"}}><AppText variant="body" weight="bold">Your properties</AppText><AppText variant="caption" tone="muted">{properties.length} listings</AppText></View>
+      {properties.map(property=>{const data=summaries[property.id]?.today;return <View key={property.id} style={{backgroundColor:colors.white,borderRadius:8,padding:16,gap:14}}>
+        <View style={{flexDirection:"row",alignItems:"center",gap:10}}><Building2 size={22} color={colors.primary}/><View style={{flex:1,minWidth:0}}><AppText variant="body" weight="bold">{property.title}</AppText><AppText variant="caption" tone="muted">{[property.city,property.district,property.regionName].filter(Boolean).join(", ")}</AppText></View></View>
+        <View style={{flexDirection:"row",gap:12,paddingVertical:12,borderTopWidth:StyleSheet.hairlineWidth,borderBottomWidth:StyleSheet.hairlineWidth,borderColor:colors.border}}>{[{label:"NoLSAF",value:data?.totalBookedRooms},{label:"External / blocked",value:data?.totalBlockedRooms},{label:"Available",value:data?.totalAvailableRooms}].map(item=><View key={item.label} style={{flex:1,gap:4}}><AppText variant="caption" tone="muted" style={{fontSize:10}}>{item.label}</AppText><AppText variant="titleSm" weight="bold">{item.value ?? (sumLoading[property.id]?.today?"…":"—")}</AppText></View>)}</View>
+        <AppText variant="caption" tone="muted">Today’s room inventory · Tanzania time</AppText>
+        <View style={{flexDirection:"row",gap:8}}><Pressable accessibilityRole="button" onPress={()=>{setStartWithBlock(false);setManagingProperty(property);}} style={{flex:1,minHeight:44,alignItems:"center",justifyContent:"center",borderRadius:6,borderWidth:1,borderColor:colors.border}}><AppText variant="caption" weight="semiBold" tone="primary">Open calendar</AppText></Pressable><Pressable accessibilityRole="button" onPress={()=>{setStartWithBlock(true);setManagingProperty(property);}} style={{flex:1,minHeight:44,alignItems:"center",justifyContent:"center",borderRadius:6,backgroundColor:colors.primaryDeep}}><AppText variant="caption" weight="semiBold" tone="inverse">Add external stay</AppText></Pressable></View>
+      </View>})}
+      <AppText variant="caption" tone="muted" style={{lineHeight:19}}>External blocks update NoLSAF inventory. This form does not confirm changes on Airbnb, Booking.com or other platforms.</AppText>
+    </ScrollView>
+  </View>;
 }
 
 function DarkStatTile({ icon, label, value, valueColor }: { icon: React.ReactNode; label: string; value: string; valueColor?: string }) {
@@ -2780,7 +1578,7 @@ const styles = StyleSheet.create({
   heroIconWrap: {
     width: 44, height: 44, borderRadius: radius.xl,
     backgroundColor: colors.brand[50],
-    borderWidth: 1, borderColor: colors.brand[100],
+    borderWidth: 1, borderColor: colors.borderBrand,
     alignItems: "center", justifyContent: "center",
     flexShrink: 0
   },
@@ -2812,7 +1610,7 @@ const styles = StyleSheet.create({
   propertyCard: {
     borderRadius: radius.xl,
     borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.08)",
+    borderColor: "rgba(255,255,255,0.06)",
     backgroundColor: colors.primaryDeep,
     overflow: "hidden",
     shadowColor: "#000",
@@ -2829,7 +1627,7 @@ const styles = StyleSheet.create({
     padding: spacing[4],
     gap: spacing[3],
     borderBottomWidth: 1,
-    borderBottomColor: "rgba(255,255,255,0.08)",
+    borderBottomColor: "rgba(255,255,255,0.06)",
     overflow: "hidden"
   },
   cardBannerImage: {
@@ -2856,14 +1654,14 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing[2], paddingVertical: 3,
     borderRadius: radius.full,
     backgroundColor: "rgba(255,255,255,0.08)",
-    borderWidth: 1, borderColor: "rgba(255,255,255,0.12)"
+    borderWidth: 1, borderColor: "rgba(255,255,255,0.06)"
   },
   roomsBadgeText: { color: "rgba(255,255,255,0.7)", fontSize: 9 },
   cardBannerBottom: { flexDirection: "row", alignItems: "center", gap: spacing[3], zIndex: 1 },
   cardBannerIcon: {
     width: 38, height: 38, borderRadius: radius.md,
     backgroundColor: "rgba(255,255,255,0.1)",
-    borderWidth: 1, borderColor: "rgba(255,255,255,0.15)",
+    borderWidth: 1, borderColor: "rgba(255,255,255,0.06)",
     alignItems: "center", justifyContent: "center", flexShrink: 0
   },
   cardLocation: { color: "rgba(255,255,255,0.45)", fontSize: 12 },
@@ -2874,7 +1672,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing[4],
     paddingVertical: spacing[4],
     borderBottomWidth: 1,
-    borderBottomColor: "rgba(255,255,255,0.08)"
+    borderBottomColor: "rgba(255,255,255,0.06)"
   },
   statSep: { width: 1, backgroundColor: "rgba(255,255,255,0.10)", marginHorizontal: spacing[3] },
   statTile: { flex: 1, gap: spacing[1] },
@@ -2887,15 +1685,15 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing[4],
     paddingVertical: spacing[3],
     borderBottomWidth: 1,
-    borderBottomColor: "rgba(255,255,255,0.08)"
+    borderBottomColor: "rgba(255,255,255,0.06)"
   },
   tableHead: {
     flexDirection: "row", alignItems: "center",
     paddingVertical: spacing[2],
-    borderBottomWidth: 1, borderBottomColor: "rgba(255,255,255,0.08)"
+    borderBottomWidth: 1, borderBottomColor: "rgba(255,255,255,0.06)"
   },
   tableRow: { flexDirection: "row", alignItems: "center", paddingVertical: spacing[2] },
-  tableRowBorder: { borderTopWidth: 1, borderTopColor: "rgba(255,255,255,0.08)" },
+  tableRowBorder: { borderTopWidth: 1, borderTopColor: "rgba(255,255,255,0.06)" },
   tableCell: { flex: 1 },
   tableHeaderText: { color: "rgba(255,255,255,0.35)", fontSize: 10, letterSpacing: 0.8 },
   tableCellRight: { flex: 1, textAlign: "right" },

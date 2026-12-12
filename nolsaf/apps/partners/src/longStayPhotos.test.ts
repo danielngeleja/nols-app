@@ -1,0 +1,10 @@
+import { beforeEach,expect,it,vi } from "vitest";
+const h=vi.hoisted(()=>({permission:vi.fn(),pick:vi.fn(),upload:vi.fn(),info:vi.fn()}));
+vi.mock("@nolsaf/native-ui",()=>({apiUploadFile:h.upload}));
+vi.mock("expo-image-picker",()=>({requestMediaLibraryPermissionsAsync:h.permission,launchImageLibraryAsync:h.pick}));
+vi.mock("expo-file-system/legacy",()=>({getInfoAsync:h.info}));
+import { uploadLongStayPhotos } from "./longStayPhotos";
+beforeEach(()=>{Object.values(h).forEach(fn=>fn.mockReset());h.permission.mockResolvedValue({granted:true});h.pick.mockResolvedValue({canceled:false,assets:[{uri:"file:///evidence.jpg",fileName:"evidence.jpg",mimeType:"image/jpeg",fileSize:100000}]});h.upload.mockResolvedValue({secure_url:"https://res.cloudinary.com/account/image/upload/uploads/evidence.jpg"});});
+it("uploads actual selected evidence through the web's authenticated uploads folder",async()=>{expect(await uploadLongStayPhotos("session")).toEqual(["https://res.cloudinary.com/account/image/upload/uploads/evidence.jpg"]);expect(h.upload).toHaveBeenCalledWith("/api/uploads/cloudinary/upload?folder=uploads",{token:"session",file:{uri:"file:///evidence.jpg",name:"evidence.jpg",type:"image/jpeg"},fields:{folder:"uploads"}});});
+it("makes no upload when selection is cancelled",async()=>{h.pick.mockResolvedValue({canceled:true});expect(await uploadLongStayPhotos("session")).toEqual([]);expect(h.upload).not.toHaveBeenCalled();});
+it("rejects files outside the web evidence format and size limits",async()=>{h.pick.mockResolvedValue({canceled:false,assets:[{uri:"file:///huge.png",mimeType:"image/png",fileSize:3*1024*1024}]});await expect(uploadLongStayPhotos("session")).rejects.toThrow("2 MB");expect(h.upload).not.toHaveBeenCalled();});

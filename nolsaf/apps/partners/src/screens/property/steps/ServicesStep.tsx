@@ -17,6 +17,7 @@ import {
   View,
 } from "react-native";
 
+import { Section, Toggle } from "../propertyForm";
 import { FACILITY_TYPES, PARKING_OPTIONS, REACH_MODES, SERVICE_TOGGLES } from "../data";
 import type { Facility, PropertyDraft, ReachMode, ServicesData } from "../types";
 
@@ -166,7 +167,7 @@ export function ServicesStep({ draft, setDraft, onNext, saving }: Props) {
           {s.parking === "paid" && (
             <View style={styles.paidPriceWrap}>
               <AppInput
-                label="Parking price (TZS/day)"
+                label={draft.rentalMode === "LONG_STAY" ? "Parking price (TZS/month)" : "Parking price (TZS/day)"}
                 value={s.parkingPrice}
                 onChangeText={v => setServices({ parkingPrice: v.replace(/\D/g, "") })}
                 keyboardType="number-pad"
@@ -240,6 +241,16 @@ export function ServicesStep({ draft, setDraft, onNext, saving }: Props) {
           </Pressable>
         </SectionCard>
 
+        <Section title="Home services and parking" collapsed>
+          <Toggle label="Private chef available" value={Boolean(draft.services.privateChef)} onChange={privateChef => setDraft(d => ({ ...d, services: { ...d.services, privateChef } }))} />
+          <Toggle label="Playground" value={Boolean(draft.services.playground)} onChange={playground => setDraft(d => ({ ...d, services: { ...d.services, playground } }))} />
+          <Toggle label="Cleaning service" value={Boolean(draft.services.cleaningService)} onChange={cleaningService => setDraft(d => ({ ...d, services: { ...d.services, cleaningService } }))} />
+          {draft.services.parking && draft.services.parking !== "no" ? <>
+            <AppInput label="Parking spaces" value={String(draft.services.parkingSpaces ?? "")} keyboardType="number-pad" onChangeText={v => setDraft(d => ({ ...d, services: { ...d.services, parkingSpaces: v === "" ? undefined : Number(v) } }))} />
+            <Toggle label="Covered parking" value={Boolean(draft.services.parkingCovered)} onChange={parkingCovered => setDraft(d => ({ ...d, services: { ...d.services, parkingCovered } }))} />
+          </> : null}
+          <AppText variant="caption" tone="muted">{draft.rentalMode === "LONG_STAY" ? "Paid parking is priced per month." : "Paid parking is priced per day."}</AppText>
+        </Section>
         <View style={styles.footer}>
           <AppButton
             title={saving ? "Saving..." : "Continue to Details"}

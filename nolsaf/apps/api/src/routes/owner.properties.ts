@@ -8,6 +8,7 @@ import { z } from "zod";
 import { auditLog } from "../lib/audit.js";
 
 // ✅ ADD THIS IMPORT NEAR THE TOP
+import { shouldRegeneratePropertyLayout } from "../lib/propertyLayoutChange.js";
 import { regenerateAndSaveLayout } from "../lib/autoLayout.js";
 import { ensureRoomsSpecCodes } from "../lib/roomSelectionCode.js";
 import { invalidateCache, cacheKeys } from "../lib/performance.js";
@@ -833,7 +834,7 @@ router.post("/", (async (req: AuthedRequest, res) => {
       meta: e?.meta,
       stack: e?.stack,
     });
-    res.status(400).json({ error: e?.errors ?? e?.message ?? "Invalid payload" });
+    res.status(400).json({ error: e?.issues ?? e?.errors ?? e?.message ?? "Invalid payload" });
   }
 }) as RequestHandler);
 
@@ -1062,7 +1063,7 @@ router.put("/:id", (async (req: AuthedRequest, res) => {
     }
     // ✅ AFTER UPDATE — OPTIONAL ?regen=1 OR WHEN ROOMS EXIST
     const regen = String(req.query.regen ?? "") === "1";
-    if (regen || (Array.isArray(parsed.roomsSpec) && parsed.roomsSpec.length > 0)) {
+    if (shouldRegeneratePropertyLayout(beforeForAudit?.roomsSpec, parsed.roomsSpec, regen)) {
       try { await regenerateAndSaveLayout(id); } catch {}
     }
 
@@ -1093,7 +1094,7 @@ router.put("/:id", (async (req: AuthedRequest, res) => {
       meta: e?.meta,
       stack: e?.stack,
     });
-    res.status(400).json({ error: e?.errors ?? e?.message ?? "Update failed" });
+    res.status(400).json({ error: e?.issues ?? e?.errors ?? e?.message ?? "Update failed" });
   }
 }) as RequestHandler);
 

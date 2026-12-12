@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
   userFindUnique: vi.fn(),
   userFindFirst: vi.fn(),
   userUpdate: vi.fn(),
+  userUpdateMany: vi.fn(),
   userDocumentFindMany: vi.fn(),
   sessionUpdateMany: vi.fn(),
   accountFindUnique: vi.fn(),
@@ -24,7 +25,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@nolsaf/prisma", () => ({
   prisma: {
-    user: { findUnique: mocks.userFindUnique, findFirst: mocks.userFindFirst, update: mocks.userUpdate },
+    user: { findUnique: mocks.userFindUnique, findFirst: mocks.userFindFirst, update: mocks.userUpdate, updateMany: mocks.userUpdateMany },
     userDocument: { findMany: mocks.userDocumentFindMany },
     session: { updateMany: mocks.sessionUpdateMany },
     payoutAccount: { findUnique: mocks.accountFindUnique },
@@ -107,25 +108,12 @@ describe("secure payout destination update", () => {
     mocks.transaction.mockImplementation(async (callback: any) => callback(tx));
   });
 
-  it("soft-deletes an account without relying on Prisma delegate metadata", async () => {
-    mocks.userFindUnique.mockResolvedValue({ id: 44, name: "Account Owner" });
-
+  it("requires a server-side account closure confirmation", async () => {
     const response = await request(app()).delete("/account");
-
-    expect(response.status).toBe(200);
-    expect(response.body).toMatchObject({
-      ok: true,
-      message: "Account deleted successfully",
-    });
-    expect(mocks.userUpdate).toHaveBeenCalledWith({
-      where: { id: 44 },
-      data: {
-        deletedAt: expect.any(Date),
-        name: "Deleted Driver",
-        email: expect.stringMatching(/^deleted_44_\d+@nolsaf\.invalid$/),
-        phone: null,
-      },
-    });
+    expect(response.status).toBe(400);
+    expect(response.body.code).toBe("DELETION_CONFIRMATION_REQUIRED");
+    expect(mocks.userUpdate).not.toHaveBeenCalled();
+    expect(mocks.sessionUpdateMany).not.toHaveBeenCalled();
   });
 
   it("accepts only the supported payout banks and stores their canonical code", async () => {
@@ -556,5 +544,76 @@ describe("secure payout destination update", () => {
     expect(response.status).toBe(409);
     expect(response.body.code).toBe("PAYOUT_CONTACT_COOLDOWN");
     expect(mocks.lookup).not.toHaveBeenCalled();
+  });
+});
+
+describe("method-specific account 2FA API", () => {
+  const user = { id: 44, phone: "+255700000001", role: "OWNER", twoFactorEnabled: false, twoFactorMethod: null, totpSecretEnc: null };
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    mocks.userFindUnique.mockResolvedValue({ ...user });
+    mocks.audit.mockResolvedValue(undefined); mocks.sendSms.mockResolvedValue({ success: true }); mocks.userUpdateMany.mockResolvedValue({ count: 1 });
+    const { deleteContactChangeChallenge } = await import("../lib/contactChangeOtp");
+    await deleteContactChangeChallenge("account-2fa:44", "phone");
+  });
+  async function send() {
+    const response = await request(app()).post("/account/2fa/sms/send").send({});
+    expect(response.status).toBe(200);
+    return mocks.sendSms.mock.calls.at(-1)![1].match(/\b(\d{6})\b/)[1];
+  }
+  it("reports real delivery failure and invalidates the undelivered challenge", async () => {
+    mocks.sendSms.mockResolvedValue({ success: false });
+    const response = await request(app()).post("/account/2fa/sms/send").send({}); expect(response.status).toBe(503);
+    const code = mocks.sendSms.mock.calls.at(-1)![1].match(/\b(\d{6})\b/)[1];
+    expect((await request(app()).post("/account/2fa/sms/verify").send({ code })).status).toBe(400);
+    expect(mocks.userUpdateMany).not.toHaveBeenCalled();
+  });
+  it("consumes the exact 2FA code only once and clears obsolete authenticator credentials", async () => {
+    const code = await send(); const enabled = await request(app()).post("/account/2fa/sms/verify").send({ code });
+    expect(enabled.status).toBe(200); expect(enabled.body.ok).toBe(true);
+    expect(mocks.userUpdateMany).toHaveBeenCalledWith(expect.objectContaining({ data: { twoFactorEnabled: true, twoFactorMethod: "SMS", totpSecretEnc: null, backupCodesHash: [] } }));
+    expect((await request(app()).post("/account/2fa/sms/verify").send({ code })).status).toBe(400);
+    expect(mocks.userUpdateMany).toHaveBeenCalledTimes(1);
+  });
+  it("requires verification of an active authenticator before switching to SMS", async () => {
+    mocks.userFindUnique.mockResolvedValue({ ...user, twoFactorEnabled: true, twoFactorMethod: "TOTP" });
+    expect((await request(app()).post("/account/2fa/sms/send").send({})).status).toBe(409);
+    expect((await request(app()).post("/account/2fa/sms/verify").send({ code: "123456" })).status).toBe(409);
+    expect(mocks.sendSms).not.toHaveBeenCalled(); expect(mocks.userUpdateMany).not.toHaveBeenCalled();
+  });
+  it("disables SMS with a dedicated disabling challenge", async () => {
+    mocks.userFindUnique.mockResolvedValue({ ...user, twoFactorEnabled: true, twoFactorMethod: "SMS" });
+    const code = await send();
+    expect((await request(app()).post("/account/2fa/sms/disable").send({ code })).status).toBe(200);
+    expect(mocks.userUpdateMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ twoFactorEnabled: true, twoFactorMethod: "SMS" }), data: expect.objectContaining({ twoFactorEnabled: false, twoFactorMethod: null }) }));
+  });
+  it("rejects enabling codes used for disabling, including after a method change", async () => {
+    const code = await send();
+    mocks.userFindUnique.mockResolvedValue({ ...user, twoFactorEnabled: true, twoFactorMethod: "SMS" });
+    expect((await request(app()).post("/account/2fa/sms/disable").send({ code })).status).toBe(400);
+    expect(mocks.userUpdateMany).not.toHaveBeenCalled();
+  });
+  it("rejects a code if the registered phone changed", async () => {
+    const code = await send(); mocks.userFindUnique.mockResolvedValue({ ...user, phone: "+255700000002" });
+    expect((await request(app()).post("/account/2fa/sms/verify").send({ code })).status).toBe(400);
+    expect(mocks.userUpdateMany).not.toHaveBeenCalled();
+  });
+  it("invalidates the challenge after five incorrect codes", async () => {
+    const code = await send(); const wrong = code === "111111" ? "222222" : "111111";
+    for (let i = 0; i < 5; i++) expect((await request(app()).post("/account/2fa/sms/verify").send({ code: wrong })).status).toBe(400);
+    expect((await request(app()).post("/account/2fa/sms/verify").send({ code })).status).toBe(400);
+    expect(mocks.userUpdateMany).not.toHaveBeenCalled();
+  });
+  it("blocks stale authenticator secrets from bypassing an active SMS method", async () => {
+    mocks.userFindUnique.mockResolvedValue({ ...user, twoFactorEnabled: true, twoFactorMethod: "SMS", totpSecretEnc: "old" });
+    expect((await request(app()).get("/account/security/2fa/provision?type=totp")).status).toBe(409);
+    expect((await request(app()).post("/account/security/2fa").send({ type: "totp", action: "disable", code: "123456" })).status).toBe(409);
+    expect((await request(app()).post("/account/security/2fa").send({ type: "totp", action: "enable", code: "123456", secret: "new" })).status).toBe(409);
+    expect((await request(app()).post("/account/2fa/disable").send({ code: "123456" })).status).toBe(409);
+    expect(mocks.userUpdate).not.toHaveBeenCalled();
+  });
+  it("fails closed if a concurrent settings change wins", async () => {
+    const code = await send(); mocks.userUpdateMany.mockResolvedValue({ count: 0 });
+    expect((await request(app()).post("/account/2fa/sms/verify").send({ code })).status).toBe(409);
   });
 });

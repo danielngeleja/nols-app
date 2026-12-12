@@ -1,58 +1,28 @@
-import {
-  AppButton,
-  AppCard,
-  AppInput,
-  AppText,
-  StateView,
-  StatusBadge,
-  colors,
-  radius,
-  spacing
-} from "@nolsaf/native-ui";
-import { ArrowUpDown, CalendarCheck, CheckCircle2, Clock, LogIn, LogOut, RefreshCw, Search, Star, UserRound } from "lucide-react-native";
-import { useEffect, useMemo, useState } from "react";
-import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, TextInput, View } from "react-native";
-
+import { AppButton, AppInput, AppText, StateView, colors, radius, spacing } from "@nolsaf/native-ui";
+import { ArrowRight, ArrowUpRight, ArrowUpDown, CalendarCheck, CalendarDays, CheckCircle2, ChevronRight, LogIn, LogOut, RefreshCw, ScanLine, Search, Star, X } from "lucide-react-native";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ActivityIndicator, AppState, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, TextInput, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useAuth } from "../auth";
-import {
-  OwnerBooking,
-  OwnerBookingCounts,
-  OwnerBookingLane,
-  bookingAmount,
-  bookingCode,
-  confirmOwnerCheckout,
-  fetchOwnerBookingCounts,
-  fetchOwnerBookingsForLane,
-  formatShortDate,
-  formatTzs,
-  formatTzsCompact,
-  guestName,
-  guestPhone,
-  nightsBetween,
-  normalizedStatus,
-  propertyTitle
-} from "../ownerBookings";
-
-type OwnerBookingsScreenProps = {
-  onOpenValidate: () => void;
-};
-
-const LANES: Array<{ key: OwnerBookingLane; label: string; helper: string; dot: string }> = [
-  { key: "all",         label: "All",        helper: "All bookings",  dot: "#94a3b8" },
-  { key: "recent",      label: "Recent",     helper: "Latest 50",     dot: "#3b82f6" },
-  { key: "checkedIn",   label: "Checked in", helper: "Live guests",   dot: "#10b981" },
-  { key: "checkoutDue", label: "Check out",  helper: "Due soon",      dot: "#f59e0b" },
-  { key: "checkedOut",  label: "History",    helper: "Completed",     dot: "#8b5cf6" }
+import { OwnerBooking, OwnerBookingLane, bookingCode, confirmOwnerCheckout, formatTzs, guestName, guestPhone, nightsBetween, normalizedStatus, propertyTitle } from "../ownerBookings";
+import { bookingStayLabel, bookingStatusLabel, loadBookingWorkspace, recordedOwnerAmount } from "../ownerBookings/bookingWorkspace";
+type OwnerBookingsScreenProps = { onOpenValidate: () => void };
+const LANES: { key: OwnerBookingLane; label: string; heading: string; scope: string; empty: string }[] = [
+  { key: "recent", label: "Latest", heading: "Latest bookings", scope: "Recent booking records", empty: "No recent bookings" },
+  { key: "checkedIn", label: "In house", heading: "Guests in house", scope: "Currently checked-in stays", empty: "No guests in house" },
+  { key: "checkoutDue", label: "Departures", heading: "Departure desk", scope: "Upcoming and overdue checkouts", empty: "No departures due" },
+  { key: "checkedOut", label: "History", heading: "Completed stays", scope: "Recorded guest checkouts", empty: "No completed stays" },
+  { key: "all", label: "All stays", heading: "Booking records", scope: "Reporting window · past and next 180 days", empty: "No stays in this period" }
 ];
+const SORTS = [{key:"date_desc",label:"Newest check-in"},{key:"date_asc",label:"Oldest check-in"},{key:"amount_desc",label:"Highest owner amount"},{key:"amount_asc",label:"Lowest owner amount"}] as const;
 
 export function OwnerBookingsScreen({ onOpenValidate }: OwnerBookingsScreenProps) {
   const { token } = useAuth();
+  const insets = useSafeAreaInsets();
   const [lane, setLane] = useState<OwnerBookingLane>("recent");
-  const [bookings, setBookings] = useState<OwnerBooking[]>([]);
-  const [counts, setCounts] = useState<OwnerBookingCounts>({ all: 0, recent: 0, checkedIn: 0, checkoutDue: 0, checkedOut: 0 });
+  const [workspace, setWorkspace] = useState<Awaited<ReturnType<typeof loadBookingWorkspace>> | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [checkoutTarget, setCheckoutTarget] = useState<OwnerBooking | null>(null);
   const [detailBooking, setDetailBooking] = useState<OwnerBooking | null>(null);
@@ -62,404 +32,123 @@ export function OwnerBookingsScreen({ onOpenValidate }: OwnerBookingsScreenProps
   const [feedback, setFeedback] = useState("");
   const [agree, setAgree] = useState(false);
   const [checkoutLoading, setCheckoutLoading] = useState(false);
-
-  const load = async (nextLane = lane, silent = false) => {
-    if (silent) setRefreshing(true);
-    else setLoading(true);
-    setError(null);
+  const [checkoutError, setCheckoutError] = useState<string | null>(null);
+  const loadId = useRef(0);
+  const checkingOut = useRef(false);
+  const load = useCallback(async (silent = false) => {
+    const request = ++loadId.current;
+    silent ? setRefreshing(true) : setLoading(true);
     try {
-      const [items, nextCounts] = await Promise.all([
-        fetchOwnerBookingsForLane(nextLane, { token }),
-        fetchOwnerBookingCounts({ token })
-      ]);
-      setBookings(items);
-      setCounts(nextCounts);
-    } catch (err) {
-      setBookings([]);
-      setError(err instanceof Error ? err.message : "Could not load owner bookings.");
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  };
-
+      const data = await loadBookingWorkspace(token);
+      if (request === loadId.current) setWorkspace(data);
+    } finally { if (request === loadId.current) { setLoading(false); setRefreshing(false); } }
+  }, [token]);
   useEffect(() => {
-    void load(lane);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [lane]);
-
+    setWorkspace(null); void load();
+    const subscription = AppState.addEventListener("change", state => { if (state === "active" && !checkingOut.current) void load(true); });
+    return () => { ++loadId.current; subscription.remove(); };
+  }, [load]);
+  const bookings = workspace?.lanes[lane];
+  const error = workspace?.errors[lane];
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const list = bookings.filter((booking) => {
-      if (!q) return true;
-      const haystack = [
-        propertyTitle(booking),
-        guestName(booking),
-        guestPhone(booking),
-        bookingCode(booking),
-        booking.roomType,
-        booking.roomCode,
-        booking.status
-      ].join(" ").toLowerCase();
-      return haystack.includes(q);
+    const items = (bookings || []).filter(b => !q || [guestName(b), guestPhone(b), propertyTitle(b), bookingCode(b), b.bookingReference, b.roomType, b.roomCode, b.status].join(" ").toLowerCase().includes(q));
+    return items.sort((a, b) => {
+      if (sortKey.startsWith("amount")) {
+        const av = recordedOwnerAmount(a), bv = recordedOwnerAmount(b);
+        if (av === null) return bv === null ? 0 : 1;
+        if (bv === null) return -1;
+        return sortKey === "amount_desc" ? bv - av : av - bv;
+      }
+      const av = Date.parse(a.checkIn || ""), bv = Date.parse(b.checkIn || "");
+      if (!Number.isFinite(av)) return Number.isFinite(bv) ? 1 : 0;
+      if (!Number.isFinite(bv)) return -1;
+      return sortKey === "date_desc" ? bv - av : av - bv;
     });
-    list.sort((a, b) => {
-      if (sortKey === "date_desc") return new Date(String(b.checkIn ?? "")).getTime() - new Date(String(a.checkIn ?? "")).getTime();
-      if (sortKey === "date_asc")  return new Date(String(a.checkIn ?? "")).getTime() - new Date(String(b.checkIn ?? "")).getTime();
-      if (sortKey === "amount_desc") return bookingAmount(b) - bookingAmount(a);
-      if (sortKey === "amount_asc")  return bookingAmount(a) - bookingAmount(b);
-      return 0;
-    });
-    return list;
   }, [bookings, query, sortKey]);
-
-  const summary = useMemo(() => {
-    const totalValue = filtered.reduce((sum, item) => sum + bookingAmount(item), 0);
-    return {
-      count: filtered.length,
-      totalValue,
-      checkedIn: filtered.filter((item) => normalizedStatus(item) === "CHECKED_IN").length,
-      confirmed: filtered.filter((item) => normalizedStatus(item) === "CONFIRMED").length
-    };
-  }, [filtered]);
-
-  const openCheckout = (booking: OwnerBooking) => {
-    setCheckoutTarget(booking);
-    setRating(0);
-    setFeedback("");
-    setAgree(false);
-    setError(null);
-  };
-
+  const laneInfo = LANES.find(item => item.key === lane)!;
+  const count = (key: OwnerBookingLane) => workspace?.lanes[key]?.length ?? "—";
+  const openCheckout = (booking: OwnerBooking) => { setCheckoutTarget(booking); setRating(0); setFeedback(""); setAgree(false); setCheckoutError(null); };
   const submitCheckout = async () => {
-    if (!checkoutTarget) return;
-    if (rating < 1) {
-      setError("Please rate the guest before confirming check out.");
-      return;
-    }
-    if (!agree) {
-      setError("Please confirm the check out terms first.");
-      return;
-    }
-    setCheckoutLoading(true);
-    setError(null);
-    try {
-      await confirmOwnerCheckout({ token, bookingId: checkoutTarget.id, rating, feedback });
-      setCheckoutTarget(null);
-      await load(lane, true);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not confirm check out.");
-    } finally {
-      setCheckoutLoading(false);
-    }
+    if (!checkoutTarget || checkingOut.current || rating < 1 || !agree) return;
+    checkingOut.current = true; setCheckoutLoading(true); setCheckoutError(null);
+    try { await confirmOwnerCheckout({ token, bookingId: checkoutTarget.id, rating, feedback }); setCheckoutTarget(null); await load(true); }
+    catch (error) { setCheckoutError(error instanceof Error ? error.message : "Could not confirm checkout."); }
+    finally { checkingOut.current = false; setCheckoutLoading(false); }
   };
-
-  return (
-    <View style={styles.root}>
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scroll}>
-        <View style={styles.hero}>
-          <View style={styles.heroTop}>
-            <View style={styles.heroLeft}>
-              <View style={styles.heroIcon}>
-                <CalendarCheck size={20} color={colors.white} />
-              </View>
-              <View>
-                <AppText variant="caption" weight="bold" style={styles.heroEyebrow}>
-                  OWNER BOOKINGS
-                </AppText>
-                <AppText variant="titleSm" weight="bold" tone="inverse">
-                  Guest movement
-                </AppText>
-              </View>
-            </View>
-            <Pressable accessibilityRole="button" accessibilityLabel="Refresh bookings" onPress={() => load(lane, true)} style={({ pressed }) => [styles.refreshButton, pressed && styles.pressed]}>
-              <RefreshCw size={17} color={colors.onHeroSoft} />
-            </Pressable>
-          </View>
-
-          <View style={styles.heroDivider} />
-
-          <View style={styles.heroStats}>
-            <View style={styles.heroStatItem}>
-              <AppText variant="caption" style={styles.heroStatLabel}>SHOWING</AppText>
-              <AppText variant="titleSm" weight="bold" tone="inverse">{summary.count.toLocaleString()}</AppText>
-            </View>
-            <View style={styles.heroStatSep} />
-            <View style={styles.heroStatItem}>
-              <AppText variant="caption" style={styles.heroStatLabel}>CHECKED IN</AppText>
-              <AppText variant="titleSm" weight="bold" tone="inverse">{summary.checkedIn}</AppText>
-            </View>
-            <View style={styles.heroStatSep} />
-            <View style={styles.heroStatItem}>
-              <AppText variant="caption" style={styles.heroStatLabel}>OWNER AMOUNT</AppText>
-              <AppText variant="titleSm" weight="bold" tone="inverse" numberOfLines={1}>{formatTzsCompact(summary.totalValue)}</AppText>
-              <AppText variant="caption" style={[styles.heroStatLabel, { fontSize: 9, opacity: 0.5, marginTop: 1 }]}>
-                {filtered.length > 0 ? formatTzs(summary.totalValue) : "—"}
-              </AppText>
-            </View>
-          </View>
-        </View>
-
-        <View style={styles.laneWrap}>
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            decelerationRate="fast"
-            contentContainerStyle={styles.laneScroll}
-          >
-            {LANES.map((item) => {
-              const active = lane === item.key;
-              return (
-                <Pressable
-                  key={item.key}
-                  accessibilityRole="button"
-                  onPress={() => setLane(item.key)}
-                  style={({ pressed }) => [styles.laneChip, active && styles.laneChipActive, pressed && styles.pressed]}
-                >
-                  <View style={styles.laneChipTop}>
-                    <View style={[styles.laneDot, { backgroundColor: active ? "rgba(255,255,255,0.6)" : item.dot }]} />
-                    <AppText variant="bodySmall" weight="bold" style={active ? styles.laneTextActive : styles.laneText} numberOfLines={1}>
-                      {item.label}
-                    </AppText>
-                  </View>
-                  <View style={styles.laneChipBottom}>
-                    <View style={[styles.laneCountBadge, active && styles.laneCountBadgeActive]}>
-                      <AppText variant="caption" weight="bold" style={active ? styles.laneCountActive : styles.laneCount}>
-                        {counts[item.key]}
-                      </AppText>
-                    </View>
-                    <AppText variant="caption" style={active ? styles.laneHelperActive : styles.laneHelper} numberOfLines={1}>
-                      {item.helper}
-                    </AppText>
-                  </View>
-                </Pressable>
-              );
-            })}
-          </ScrollView>
-        </View>
-
-        <View style={styles.searchRow}>
-          <View style={styles.searchBar}>
-            <Search size={16} color={colors.softText} />
-            <TextInput
-              value={query}
-              onChangeText={setQuery}
-              placeholder="Search guest, property, code..."
-              placeholderTextColor={colors.softText}
-              style={styles.searchInput}
-              returnKeyType="search"
-              clearButtonMode="while-editing"
-            />
-          </View>
-          <Pressable
-            onPress={() => setShowSort((v) => !v)}
-            style={({ pressed }) => [styles.sortToggleBtn, showSort && styles.sortToggleBtnActive, pressed && styles.pressed]}
-            accessibilityLabel="Sort options"
-          >
-            <ArrowUpDown size={16} color={showSort ? colors.white : colors.primaryDeep} />
-            {sortKey !== "date_desc" && !showSort ? <View style={styles.sortActiveDot} /> : null}
+  return <View style={styles.root}>
+    <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.scroll} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void load(true)} tintColor={colors.primary} />}>
+      <View style={styles.pageHeader}>
+        <View style={styles.flex}><AppText variant="caption" weight="semiBold" style={styles.eyebrow}>FRONT DESK</AppText><AppText variant="title" weight="bold" style={styles.pageTitle}>Bookings</AppText></View>
+        <Pressable accessibilityRole="button" accessibilityLabel="Refresh bookings" disabled={loading || refreshing} onPress={() => void load(true)} style={styles.refreshButton}>{refreshing ? <ActivityIndicator size="small" color={colors.primary} /> : <RefreshCw size={19} color={colors.primary} />}</Pressable>
+      </View>
+      <View style={styles.frontDesk}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Check in a guest" onPress={onOpenValidate} style={({ pressed }) => [styles.arrivalAction, pressed && styles.pressed]}>
+          <View style={styles.scanIcon}><ScanLine size={25} color={colors.onHeroSoft} strokeWidth={1.6} /></View>
+          <View style={styles.flex}><AppText variant="titleSm" weight="bold" tone="inverse">Check in a guest</AppText><AppText variant="caption" style={styles.arrivalHint}>Scan a receipt or enter a booking code</AppText></View><ArrowUpRight size={20} color={colors.onHeroSoft} />
+        </Pressable>
+        <View style={styles.operations}>
+          <Pressable accessibilityRole="button" accessibilityLabel="View in-house bookings" onPress={() => setLane("checkedIn")} style={styles.operation}>
+            <LogIn size={17} color={colors.primary} /><View style={styles.flex}><AppText variant="caption" tone="muted">In house</AppText><AppText variant="titleSm" weight="bold">{count("checkedIn")}</AppText></View>
+          </Pressable>
+          <View style={styles.operationDivider} />
+          <Pressable accessibilityRole="button" accessibilityLabel="View departures due" onPress={() => setLane("checkoutDue")} style={styles.operation}>
+            <LogOut size={17} color={colors.warning} /><View style={styles.flex}><AppText variant="caption" tone="muted">Departure due</AppText><AppText variant="titleSm" weight="bold">{count("checkoutDue")}</AppText></View>
           </Pressable>
         </View>
-
-        {showSort ? (
-          <View style={styles.sortPanel}>
-            <View style={styles.sortPanelHeader}>
-              <AppText variant="caption" weight="bold" style={styles.sortPanelTitle}>SORT BY</AppText>
-            </View>
-            <View style={styles.sortGrid}>
-              {([
-                { key: "date_desc",   label: "Newest",  sub: "Check-in ↓" },
-                { key: "date_asc",    label: "Oldest",  sub: "Check-in ↑" },
-                { key: "amount_desc", label: "Highest", sub: "Payout ↓" },
-                { key: "amount_asc",  label: "Lowest",  sub: "Payout ↑" }
-              ] as const).map((opt) => {
-                const active = sortKey === opt.key;
-                return (
-                  <Pressable
-                    key={opt.key}
-                    onPress={() => { setSortKey(opt.key); setShowSort(false); }}
-                    style={({ pressed }) => [styles.sortCell, active && styles.sortCellActive, pressed && styles.pressed]}
-                  >
-                    {active ? <View style={styles.sortCellDot} /> : null}
-                    <AppText variant="bodySmall" weight="bold" style={active ? styles.sortCellLabelActive : styles.sortCellLabel}>
-                      {opt.label}
-                    </AppText>
-                    <AppText variant="caption" style={active ? styles.sortCellSubActive : styles.sortCellSub}>
-                      {opt.sub}
-                    </AppText>
-                  </Pressable>
-                );
-              })}
-            </View>
-          </View>
-        ) : null}
-
-        <View style={styles.quickActions}>
-          <AppButton title="Validate code" onPress={onOpenValidate} icon={<LogIn size={18} color={colors.white} />} />
-          <View style={styles.quickStats}>
-            <MiniCount label="Confirmed" value={summary.confirmed} tone="amber" />
-            <MiniCount label="Checked in" value={summary.checkedIn} tone="green" />
-          </View>
-        </View>
-
-        {error ? (
-          <View style={styles.errorBox}>
-            <AppText variant="bodySmall" tone="danger">
-              {error}
-            </AppText>
-          </View>
-        ) : null}
-
-        {loading ? (
-          <View style={styles.loadingBox}>
-            <ActivityIndicator color={colors.primary} />
-            <AppText variant="bodySmall" tone="muted">
-              Loading owner bookings
-            </AppText>
-          </View>
-        ) : filtered.length === 0 ? (
-          <StateView title="No bookings here" message="Try another segment or refresh to pull the latest owner booking activity." actionLabel="Refresh" onAction={() => load(lane, true)} />
-        ) : (
-          <View style={styles.list}>
-            {filtered.map((booking) => (
-              <BookingCard key={`${lane}-${booking.id}`} booking={booking} lane={lane} onCheckout={openCheckout} onPress={() => setDetailBooking(booking)} />
-            ))}
-          </View>
-        )}
-
-        {refreshing ? (
-          <View style={styles.refreshing}>
-            <ActivityIndicator size="small" color={colors.primary} />
-            <AppText variant="caption" tone="muted">
-              Refreshing
-            </AppText>
-          </View>
-        ) : null}
+      </View>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.lanes}>
+        {LANES.map(item => <Pressable key={item.key} accessibilityRole="button" accessibilityLabel={`${item.label} bookings`} accessibilityState={{ selected: lane === item.key }} onPress={() => setLane(item.key)} style={[styles.lane, lane === item.key && styles.laneActive]}><AppText variant="bodySmall" weight={lane === item.key ? "bold" : "medium"} tone={lane === item.key ? "primary" : "muted"}>{item.label}</AppText></Pressable>)}
       </ScrollView>
-
-      <BookingDetailSheet
-        booking={detailBooking}
-        onClose={() => setDetailBooking(null)}
-        onCheckout={(b) => { setDetailBooking(null); openCheckout(b); }}
-      />
-      <CheckoutModal
-        booking={checkoutTarget}
-        rating={rating}
-        feedback={feedback}
-        agree={agree}
-        loading={checkoutLoading}
-        onRating={setRating}
-        onFeedback={setFeedback}
-        onAgree={setAgree}
-        onClose={() => setCheckoutTarget(null)}
-        onConfirm={submitCheckout}
-      />
-    </View>
-  );
+      <View style={styles.searchRow}>
+        <View style={styles.searchBar}><Search size={17} color={colors.softText} /><TextInput value={query} onChangeText={setQuery} accessibilityLabel="Search bookings" placeholder="Guest, property or reference" placeholderTextColor={colors.softText} style={styles.searchInput} autoCapitalize="none" returnKeyType="search" clearButtonMode="while-editing" /></View>
+        <Pressable accessibilityRole="button" accessibilityLabel="Sort bookings" accessibilityState={{ expanded: showSort }} onPress={() => setShowSort(v => !v)} style={[styles.sortButton, showSort && styles.sortButtonActive]}><ArrowUpDown size={18} color={showSort ? colors.white : colors.primary} /></Pressable>
+      </View>
+      <View style={styles.ledgerHeader}>
+        <View style={styles.ledgerTitleRow}><AppText variant="body" weight="bold" style={styles.flex}>{laneInfo.heading}</AppText><View style={styles.resultCount}><AppText variant="caption" weight="semiBold" tone="primary">{loading ? "…" : bookings ? `${filtered.length} ${filtered.length === 1 ? "stay" : "stays"}` : "—"}</AppText></View></View>
+        <AppText variant="caption" tone="muted" style={styles.ledgerScope}>{query ? `Search results · ${laneInfo.scope}` : laneInfo.scope}</AppText>
+        {sortKey !== "date_desc" ? <Pressable accessibilityRole="button" accessibilityLabel="Change booking sort order" onPress={() => setShowSort(true)} style={styles.currentSort}><ArrowUpDown size={12} color={colors.primary} /><AppText variant="caption" tone="primary">{SORTS.find(item => item.key === sortKey)?.label}</AppText></Pressable> : null}
+      </View>
+      {loading ? <View style={styles.loading}><ActivityIndicator color={colors.primary} /><AppText variant="bodySmall" tone="muted">Loading your front desk…</AppText></View> : error ? <StateView title="Bookings are unavailable" message={error} actionLabel="Try again" onAction={() => void load(true)} /> : !filtered.length ? <View style={styles.empty}><CalendarCheck size={28} color={colors.primary} /><AppText variant="titleSm" weight="bold">{query ? "No matching stays" : laneInfo.empty}</AppText><AppText variant="bodySmall" tone="muted" style={styles.emptyCopy}>{query ? "Try another guest name, property or reference." : "New activity will appear here when booking records change."}</AppText>{query ? <AppButton title="Clear search" variant="ghost" onPress={() => setQuery("")} /> : null}</View> : <View style={styles.list}>{filtered.map(booking => <BookingRow key={booking.id} booking={booking} onOpen={() => setDetailBooking(booking)} onCheckout={() => openCheckout(booking)} onValidate={onOpenValidate} />)}</View>}
+    </ScrollView>
+    <Modal visible={showSort} transparent animationType="slide" onRequestClose={() => setShowSort(false)}>
+      <View style={styles.sortOverlay}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Dismiss sorting" style={styles.sortBackdrop} onPress={() => setShowSort(false)} />
+        <View style={[styles.sortSheet, { paddingBottom: Math.max(insets.bottom, 16) }]}>
+          <View style={styles.sortHeader}><View style={styles.flex}><AppText variant="titleSm" weight="bold">Sort bookings</AppText><AppText variant="caption" tone="muted">Choose how stays are ordered</AppText></View><Pressable accessibilityRole="button" accessibilityLabel="Close sorting" onPress={() => setShowSort(false)} style={styles.sortClose}><X size={20} color={colors.ink} /></Pressable></View>
+          {SORTS.map(item => <Pressable key={item.key} accessibilityRole="radio" accessibilityState={{ checked: sortKey === item.key }} onPress={() => { setSortKey(item.key); setShowSort(false); }} style={styles.sortOption}><AppText variant="bodySmall" weight={sortKey === item.key ? "semiBold" : "regular"} tone={sortKey === item.key ? "primary" : "muted"}>{item.label}</AppText><View style={[styles.sortRadio, sortKey === item.key && styles.sortRadioSelected]}>{sortKey === item.key ? <View style={styles.sortRadioDot} /> : null}</View></Pressable>)}
+        </View>
+      </View>
+    </Modal>
+    <BookingDetailSheet booking={detailBooking} onClose={() => setDetailBooking(null)} onCheckout={b => { setDetailBooking(null); openCheckout(b); }} />
+    <CheckoutModal booking={checkoutTarget} rating={rating} feedback={feedback} agree={agree} loading={checkoutLoading} error={checkoutError} onRating={setRating} onFeedback={setFeedback} onAgree={setAgree} onClose={() => { if (!checkoutLoading) setCheckoutTarget(null); }} onConfirm={submitCheckout} />
+  </View>;
 }
 
-function BookingCard({ booking, lane, onCheckout, onPress }: { booking: OwnerBooking; lane: OwnerBookingLane; onCheckout: (booking: OwnerBooking) => void; onPress: () => void }) {
+function BookingRow({ booking, onOpen, onCheckout, onValidate }: { booking: OwnerBooking; onOpen: () => void; onCheckout: () => void; onValidate: () => void }) {
   const status = normalizedStatus(booking);
-  const canCheckout = (lane === "checkoutDue" || status === "CHECKED_IN") && status === "CHECKED_IN";
-
-  const isCheckedIn  = status === "CHECKED_IN";
-  const isCheckedOut = status === "CHECKED_OUT";
-
-  const iconBg    = isCheckedIn  ? "#d1fae5" : isCheckedOut ? "#f1f5f9" : "#fef3c7";
-  const iconColor = isCheckedIn  ? "#059669" : isCheckedOut ? "#64748b" : "#d97706";
-  const pillBg    = isCheckedIn  ? "#ecfdf5" : isCheckedOut ? "#f8fafc" : "#fffbeb";
-  const pillBorder= isCheckedIn  ? "#10b98130" : isCheckedOut ? "#e2e8f0" : "#f59e0b30";
-  const pillText  = isCheckedIn  ? "#059669"  : isCheckedOut ? "#64748b" : "#d97706";
-  const nights    = nightsBetween(booking.checkIn, booking.checkOut);
-
-  const StatusIcon = isCheckedOut ? LogOut : isCheckedIn ? CheckCircle2 : Clock;
-
-  return (
-    <Pressable accessibilityRole="button" onPress={onPress} style={({ pressed }) => [styles.bookingCard, pressed && styles.pressed]}>
-      {/* Top: property + status */}
-      <View style={styles.cardTop}>
-        <View style={[styles.statusMark, { backgroundColor: iconBg }]}>
-          <StatusIcon size={17} color={iconColor} />
-        </View>
-        <View style={styles.cardTitle}>
-          <AppText variant="bodySmall" weight="extraBold" numberOfLines={1} style={styles.propertyName}>
-            {propertyTitle(booking)}
-          </AppText>
-          <AppText variant="caption" tone="muted" numberOfLines={1}>
-            {bookingCode(booking)}  ·  {booking.roomType || booking.roomCode || "Room"}
-          </AppText>
-        </View>
-        <View style={[styles.statusPill, { backgroundColor: pillBg, borderColor: pillBorder }]}>
-          <AppText variant="caption" weight="bold" style={[styles.statusPillText, { color: pillText }]}>
-            {status.replace("_", " ")}
-          </AppText>
-        </View>
-      </View>
-
-      <View style={styles.bookingDivider} />
-
-      {/* Guest + amount */}
-      <View style={styles.guestRow}>
-        <View style={styles.guestAvatar}>
-          <AppText variant="caption" weight="bold" style={styles.guestInitial}>
-            {(guestName(booking) || "G").charAt(0).toUpperCase()}
-          </AppText>
-        </View>
-        <View style={styles.cardTitle}>
-          <AppText variant="bodySmall" weight="bold" numberOfLines={1}>
-            {guestName(booking)}
-          </AppText>
-          <AppText variant="caption" tone="muted" numberOfLines={1}>
-            {guestPhone(booking) || "No phone"}
-          </AppText>
-        </View>
-        <View style={styles.amountBlock}>
-          <AppText variant="caption" style={styles.amountLabel}>PAYOUT</AppText>
-          <AppText variant="bodySmall" weight="extraBold" style={styles.amount} numberOfLines={1}>
-            {formatTzs(bookingAmount(booking))}
-          </AppText>
-        </View>
-      </View>
-
-      <View style={styles.bookingDivider} />
-
-      {/* Date bridge */}
-      <View style={styles.dateBridge}>
-        <View>
-          <AppText variant="caption" weight="bold" style={styles.dateLabel}>CHECK IN</AppText>
-          <AppText variant="bodySmall" weight="bold" style={styles.dateValue}>{formatShortDate(booking.checkIn)}</AppText>
-        </View>
-        {nights != null ? (
-          <View style={styles.nightsBadge}>
-            <AppText variant="caption" weight="bold" style={styles.nightsText}>{nights}n</AppText>
-          </View>
-        ) : <View />}
-        <View style={styles.dateRight}>
-          <AppText variant="caption" weight="bold" style={styles.dateLabel}>CHECK OUT</AppText>
-          <AppText variant="bodySmall" weight="bold" style={styles.dateValue}>{formatShortDate(booking.checkOut)}</AppText>
-        </View>
-      </View>
-
-      {canCheckout ? (
-        <Pressable
-          accessibilityRole="button"
-          onPress={() => onCheckout(booking)}
-          style={({ pressed }) => [styles.checkoutBtn, pressed && styles.pressed]}
-        >
-          <LogOut size={15} color={colors.primary} />
-          <AppText variant="caption" weight="bold" style={styles.checkoutBtnText}>Confirm check out</AppText>
-        </Pressable>
-      ) : null}
+  const inHouse = status === "CHECKED_IN";
+  const awaiting = ["CONFIRMED", "PENDING_CHECKIN"].includes(status);
+  const amount = recordedOwnerAmount(booking);
+  const nights = booking.checkIn && booking.checkOut && Date.parse(booking.checkOut) > Date.parse(booking.checkIn) ? nightsBetween(booking.checkIn, booking.checkOut) : null;
+  return <View style={styles.bookingRow}>
+    <Pressable accessibilityRole="button" accessibilityLabel={`View booking for ${guestName(booking)}`} onPress={onOpen} style={({ pressed }) => [styles.bookingMain, pressed && styles.pressed]}>
+      <View style={styles.rowHeading}><View style={styles.avatar}><AppText variant="bodySmall" weight="bold" tone="primary">{guestName(booking).charAt(0).toUpperCase()}</AppText></View><View style={styles.flex}><AppText variant="body" weight="bold" numberOfLines={2}>{guestName(booking)}</AppText><AppText variant="caption" tone="muted" numberOfLines={2}>{propertyTitle(booking)}</AppText></View><ChevronRight size={17} color={colors.softText} /></View>
+      <View style={styles.rowMeta}><View style={[styles.statusDot, { backgroundColor: inHouse ? colors.primary : awaiting ? colors.warning : colors.softText }]} /><AppText variant="caption" tone={inHouse ? "primary" : "muted"}>{bookingStatusLabel(status)}</AppText><AppText variant="caption" tone="muted">·</AppText><AppText variant="caption" tone="muted" style={styles.reference}>{booking.bookingReference || bookingCode(booking)}</AppText></View>
+      <View style={styles.stayDates}><CalendarDays size={14} color={colors.softText} /><AppText variant="caption" tone="muted">{bookingStayLabel(booking.checkIn)}</AppText><ArrowRight size={13} color={colors.softText} /><AppText variant="caption" tone="muted">{bookingStayLabel(booking.checkOut)}</AppText>{nights !== null ? <AppText variant="caption" tone="muted">· {nights}n</AppText> : null}</View>
+      <View style={styles.rowBottom}><AppText variant="caption" tone="muted">Owner amount</AppText><AppText variant="bodySmall" weight="bold" tone="primary">{amount === null ? "Not recorded" : formatTzs(amount)}</AppText></View>
     </Pressable>
-  );
+    {inHouse || awaiting ? <View style={styles.rowActions}><AppText variant="caption" tone="muted">{booking.roomType || booking.roomCode || ""}</AppText><Pressable accessibilityRole="button" accessibilityLabel={`${inHouse ? "Check out" : "Check in"} ${guestName(booking)}`} onPress={inHouse ? onCheckout : onValidate} style={styles.rowAction}><AppText variant="caption" weight="semiBold" tone="primary">{inHouse ? "Check out guest" : "Check in guest"}</AppText><ArrowUpRight size={14} color={colors.primary} /></Pressable></View> : null}
+  </View>;
 }
 
 function BookingDetailSheet({ booking, onClose, onCheckout }: { booking: OwnerBooking | null; onClose: () => void; onCheckout: (b: OwnerBooking) => void }) {
+  const insets = useSafeAreaInsets();
   if (!booking) return null;
   const status = normalizedStatus(booking);
   const isCheckedIn  = status === "CHECKED_IN";
   const isCheckedOut = status === "CHECKED_OUT";
-  const nights = nightsBetween(booking.checkIn, booking.checkOut);
+  const nights = booking.checkIn && booking.checkOut && Date.parse(booking.checkOut) > Date.parse(booking.checkIn) ? nightsBetween(booking.checkIn, booking.checkOut) : null;
   const pillBg   = isCheckedIn ? "#ecfdf5" : isCheckedOut ? "#f8fafc" : "#fffbeb";
   const pillText = isCheckedIn ? "#059669" : isCheckedOut ? "#64748b" : "#d97706";
   const canCheckout = isCheckedIn;
@@ -468,7 +157,7 @@ function BookingDetailSheet({ booking, onClose, onCheckout }: { booking: OwnerBo
     <Modal visible transparent animationType="slide" onRequestClose={onClose}>
       <View style={sheetStyles.overlay}>
         <Pressable style={sheetStyles.backdrop} onPress={onClose} />
-        <View style={sheetStyles.sheet}>
+        <ScrollView style={sheetStyles.sheet} contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 16) }}>
           {/* Handle */}
           <View style={sheetStyles.handle} />
 
@@ -476,11 +165,11 @@ function BookingDetailSheet({ booking, onClose, onCheckout }: { booking: OwnerBo
           <View style={sheetStyles.header}>
             <View style={sheetStyles.headerLeft}>
               <AppText variant="titleSm" weight="bold" numberOfLines={1}>{propertyTitle(booking)}</AppText>
-              <AppText variant="caption" tone="muted">{bookingCode(booking)}  ·  {booking.roomType || "Room"}</AppText>
+              <AppText variant="caption" tone="muted">{booking.bookingReference || bookingCode(booking)}  ·  {booking.roomType || "Room not recorded"}</AppText>
             </View>
             <View style={[sheetStyles.statusPill, { backgroundColor: pillBg }]}>
               <AppText variant="caption" weight="bold" style={{ color: pillText, fontSize: 10, letterSpacing: 0.5 }}>
-                {status.replace("_", " ")}
+                {bookingStatusLabel(status)}
               </AppText>
             </View>
           </View>
@@ -504,10 +193,10 @@ function BookingDetailSheet({ booking, onClose, onCheckout }: { booking: OwnerBo
 
           {/* Stats grid */}
           <View style={sheetStyles.grid}>
-            <SheetTile label="Check in"     value={formatShortDate(booking.checkIn)} />
-            <SheetTile label="Check out"    value={formatShortDate(booking.checkOut)} />
+            <SheetTile label="Check in"     value={bookingStayLabel(booking.checkIn)} />
+            <SheetTile label="Check out"    value={bookingStayLabel(booking.checkOut)} />
             <SheetTile label="Nights"       value={nights != null ? `${nights} nights` : "—"} />
-            <SheetTile label="Owner payout" value={formatTzs(bookingAmount(booking))} accent />
+            <SheetTile label="Owner payout" value={recordedOwnerAmount(booking) === null ? "Not recorded" : formatTzs(recordedOwnerAmount(booking))} accent />
           </View>
 
           <View style={sheetStyles.divider} />
@@ -531,7 +220,7 @@ function BookingDetailSheet({ booking, onClose, onCheckout }: { booking: OwnerBo
               <AppText variant="bodySmall" weight="bold" tone="muted">Close</AppText>
             </Pressable>
           )}
-        </View>
+        </ScrollView>
       </View>
     </Modal>
   );
@@ -550,8 +239,10 @@ const sheetStyles = StyleSheet.create({
   overlay: { flex: 1, justifyContent: "flex-end" },
   backdrop: { ...StyleSheet.absoluteFill, backgroundColor: "rgba(15,23,42,0.45)" },
   sheet: {
-    borderTopLeftRadius: radius.xl,
-    borderTopRightRadius: radius.xl,
+    maxHeight: "90%",
+    flexGrow: 0,
+    borderTopLeftRadius: 12,
+    borderTopRightRadius: 12,
     backgroundColor: colors.white,
     paddingBottom: spacing[6],
     overflow: "hidden"
@@ -570,7 +261,7 @@ const sheetStyles = StyleSheet.create({
   headerLeft: { flex: 1, minWidth: 0, gap: 3 },
   statusPill: {
     paddingHorizontal: spacing[2], paddingVertical: 3,
-    borderRadius: radius.full, flexShrink: 0
+    borderRadius: 8, flexShrink: 0
   },
   divider: { height: 1, backgroundColor: colors.border, marginHorizontal: spacing[4] },
   guestBlock: {
@@ -578,7 +269,7 @@ const sheetStyles = StyleSheet.create({
     gap: spacing[3], paddingHorizontal: spacing[4], paddingVertical: spacing[4]
   },
   guestAvatar: {
-    width: 44, height: 44, borderRadius: radius.full,
+    width: 44, height: 44, borderRadius: 8,
     backgroundColor: colors.primaryDeep,
     alignItems: "center", justifyContent: "center", flexShrink: 0
   },
@@ -588,9 +279,9 @@ const sheetStyles = StyleSheet.create({
     paddingHorizontal: spacing[4], paddingVertical: spacing[4], gap: spacing[2]
   },
   tile: {
-    width: "48%", borderRadius: radius.lg,
-    borderWidth: 1, borderColor: colors.border,
-    backgroundColor: colors.surface,
+    width: "100%", flexDirection: "row", alignItems: "center", justifyContent: "space-between",
+    borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border,
+    backgroundColor: colors.white,
     padding: spacing[3], gap: 4
   },
   tileLabel: { color: colors.softText, fontSize: 10, letterSpacing: 1 },
@@ -599,7 +290,7 @@ const sheetStyles = StyleSheet.create({
   actionBtn: {
     flexDirection: "row", alignItems: "center", justifyContent: "center",
     gap: spacing[2], marginHorizontal: spacing[4], marginTop: spacing[3],
-    paddingVertical: spacing[4], borderRadius: radius.xl,
+    paddingVertical: spacing[4], borderRadius: 8,
     borderWidth: 1, borderColor: colors.border
   },
   actionBtnPrimary: { backgroundColor: colors.primaryDeep, borderColor: colors.primaryDeep }
@@ -615,7 +306,8 @@ function CheckoutModal({
   onFeedback,
   onAgree,
   onClose,
-  onConfirm
+  onConfirm,
+  error
 }: {
   booking: OwnerBooking | null;
   rating: number;
@@ -627,13 +319,15 @@ function CheckoutModal({
   onAgree: (value: boolean) => void;
   onClose: () => void;
   onConfirm: () => void;
+  error: string | null;
 }) {
+  const insets = useSafeAreaInsets();
   if (!booking) return null;
 
   return (
     <Modal visible transparent animationType="fade" onRequestClose={onClose}>
       <View style={styles.modalOverlay}>
-        <View style={styles.modalSheet}>
+        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={[styles.modalSheet, { paddingBottom: Math.max(insets.bottom, 20) }]} style={{ maxHeight: "90%" }}>
           <AppText variant="title" weight="bold">
             Confirm check out
           </AppText>
@@ -643,15 +337,15 @@ function CheckoutModal({
 
           <View style={styles.starRow}>
             {[1, 2, 3, 4, 5].map((value) => (
-              <Pressable key={value} accessibilityRole="button" onPress={() => onRating(value)} style={[styles.starButton, rating >= value && styles.starButtonActive]}>
+              <Pressable key={value} accessibilityRole="button" accessibilityLabel={`Rate guest ${value} of 5 stars`} disabled={loading} onPress={() => onRating(value)} style={[styles.starButton, rating >= value && styles.starButtonActive]}>
                 <Star size={20} color={rating >= value ? colors.white : colors.softText} fill={rating >= value ? colors.white : "transparent"} />
               </Pressable>
             ))}
           </View>
 
-          <AppInput label="Note" value={feedback} onChangeText={onFeedback} placeholder="Optional check out note" multiline numberOfLines={3} style={styles.feedbackInput} />
+          <AppInput editable={!loading} label="Note" value={feedback} onChangeText={onFeedback} placeholder="Optional check out note" multiline numberOfLines={3} style={styles.feedbackInput} />
 
-          <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: agree }} onPress={() => onAgree(!agree)} style={styles.agreeRow}>
+          <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: agree }} disabled={loading} onPress={() => onAgree(!agree)} style={styles.agreeRow}>
             <View style={[styles.checkbox, agree && styles.checkboxOn]}>
               {agree ? <CheckCircle2 size={14} color={colors.white} /> : null}
             </View>
@@ -660,394 +354,81 @@ function CheckoutModal({
             </AppText>
           </Pressable>
 
+          {error ? <AppText variant="bodySmall" tone="danger" accessibilityRole="alert">{error}</AppText> : null}
           <View style={styles.modalActions}>
-            <AppButton title="Cancel" variant="ghost" onPress={onClose} style={styles.modalAction} />
+            <AppButton title="Cancel" disabled={loading} variant="ghost" onPress={onClose} style={styles.modalAction} />
             <AppButton title="Confirm" loading={loading} disabled={rating < 1 || !agree} onPress={onConfirm} style={styles.modalAction} />
           </View>
-        </View>
+        </ScrollView>
       </View>
     </Modal>
   );
 }
 
-function HeroMini({ label, value }: { label: string; value: string }) {
-  return (
-    <View style={styles.heroMini}>
-      <AppText variant="caption" style={styles.heroMiniLabel}>
-        {label}
-      </AppText>
-      <AppText variant="bodySmall" weight="bold" tone="inverse" numberOfLines={1}>
-        {value}
-      </AppText>
-    </View>
-  );
-}
-
-function MiniCount({ label, value, tone }: { label: string; value: number; tone: "amber" | "green" }) {
-  return (
-    <View style={styles.miniCount}>
-      <AppText variant="caption" tone="muted" numberOfLines={1}>
-        {label}
-      </AppText>
-      <AppText variant="titleSm" weight="bold" style={tone === "green" ? styles.greenText : styles.amberText}>
-        {value}
-      </AppText>
-    </View>
-  );
-}
-
-function DatePill({ label, value }: { label: string; value: string }) {
-  return (
-    <View style={styles.datePill}>
-      <AppText variant="caption" tone="muted" weight="bold" style={styles.dateLabel}>
-        {label}
-      </AppText>
-      <AppText variant="bodySmall" weight="semiBold">
-        {value}
-      </AppText>
-    </View>
-  );
-}
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.surface },
-  scroll: { padding: spacing[3], paddingBottom: spacing[8], gap: spacing[3] },
-  hero: {
-    borderRadius: radius.xl,
-    padding: spacing[4],
-    gap: spacing[3],
-    backgroundColor: colors.primaryDeep
-  },
-  heroTop: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
-  heroLeft: { flexDirection: "row", alignItems: "center", gap: spacing[3] },
-  heroIcon: {
-    width: 40,
-    height: 40,
-    borderRadius: radius.lg,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: "rgba(255,255,255,0.13)",
-    borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.18)"
-  },
-  refreshButton: {
-    width: 36,
-    height: 36,
-    borderRadius: radius.full,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: "rgba(255,255,255,0.10)",
-    borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.13)"
-  },
-  heroEyebrow: { color: "rgba(255,255,255,0.45)", fontSize: 10, letterSpacing: 1.8 },
-  heroDivider: { height: 1, backgroundColor: "rgba(255,255,255,0.10)" },
-  heroStats: { flexDirection: "row", alignItems: "center" },
-  heroMini: {
-    flex: 1,
-    borderRadius: radius.md,
-    backgroundColor: "rgba(255,255,255,0.10)",
-    borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.13)",
-    padding: spacing[3],
-    gap: spacing[1]
-  },
-  heroMiniLabel: { color: "rgba(255,255,255,0.48)", fontSize: 10, letterSpacing: 1 },
-  heroStatItem: { flex: 1, gap: 3 },
-  heroStatSep: { width: 1, height: 32, backgroundColor: "rgba(255,255,255,0.12)", marginHorizontal: spacing[3] },
-  heroStatLabel: { color: "rgba(255,255,255,0.4)", fontSize: 9, letterSpacing: 1.2 },
-  laneWrap: { marginHorizontal: -spacing[3] },
-  laneScroll: { paddingHorizontal: spacing[3], gap: spacing[2], paddingRight: spacing[6] },
-  laneChip: {
-    width: 110,
-    borderRadius: radius.xl,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.white,
-    paddingHorizontal: spacing[3],
-    paddingVertical: spacing[3],
-    gap: spacing[2],
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.04,
-    shadowRadius: 3,
-    elevation: 1
-  },
-  laneChipActive: {
-    backgroundColor: colors.primaryDeep,
-    borderColor: colors.primaryDeep,
-    shadowColor: colors.primaryDeep,
-    shadowOpacity: 0.25,
-    shadowRadius: 8,
-    elevation: 4
-  },
-  laneChipTop: { flexDirection: "row", alignItems: "center", gap: spacing[2] },
-  laneDot: { width: 7, height: 7, borderRadius: radius.full, flexShrink: 0 },
-  laneChipBottom: { flexDirection: "row", alignItems: "center", gap: spacing[2] },
-  laneText: { color: colors.primaryDeep, fontSize: 13, flex: 1 },
-  laneTextActive: { color: colors.white, fontSize: 13, flex: 1 },
-  laneCountBadge: {
-    paddingHorizontal: 6,
-    paddingVertical: 1,
-    borderRadius: radius.full,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-    minWidth: 22,
-    alignItems: "center"
-  },
-  laneCountBadgeActive: { backgroundColor: "rgba(255,255,255,0.2)", borderColor: "transparent" },
-  laneCount: { color: colors.primaryDeep, fontSize: 11 },
-  laneCountActive: { color: colors.white, fontSize: 11 },
-  laneHelper: { color: colors.softText, fontSize: 10, flex: 1 },
-  laneHelperActive: { color: "rgba(255,255,255,0.5)", fontSize: 10, flex: 1 },
-  pressed: { opacity: 0.75 },
-  searchRow: { flexDirection: "row", alignItems: "center", gap: spacing[2] },
-  searchBar: {
-    flex: 1,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing[3],
-    borderRadius: radius.xl,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.white,
-    paddingHorizontal: spacing[4],
-    height: 48,
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.04,
-    shadowRadius: 4,
-    elevation: 1
-  },
-  searchInput: {
-    flex: 1,
-    fontSize: 14,
-    color: colors.ink,
-    paddingVertical: 0
-  },
-  sortToggleBtn: {
-    width: 48,
-    height: 48,
-    borderRadius: radius.xl,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.white,
-    alignItems: "center",
-    justifyContent: "center",
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.04,
-    shadowRadius: 4,
-    elevation: 1
-  },
-  sortToggleBtnActive: {
-    backgroundColor: colors.primaryDeep,
-    borderColor: colors.primaryDeep
-  },
-  sortActiveDot: {
-    position: "absolute",
-    top: 9,
-    right: 9,
-    width: 7,
-    height: 7,
-    borderRadius: radius.full,
-    backgroundColor: "#f59e0b",
-    borderWidth: 1.5,
-    borderColor: colors.white
-  },
-  sortPanel: {
-    borderRadius: radius.xl,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.white,
-    overflow: "hidden",
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.06,
-    shadowRadius: 8,
-    elevation: 3
-  },
-  sortPanelHeader: {
-    paddingHorizontal: spacing[4],
-    paddingTop: spacing[3],
-    paddingBottom: spacing[2]
-  },
-  sortPanelTitle: {
-    color: colors.softText,
-    fontSize: 10,
-    letterSpacing: 1.5
-  },
-  sortGrid: {
-    flexDirection: "row",
-    flexWrap: "wrap"
-  },
-  sortCell: {
-    width: "50%",
-    paddingHorizontal: spacing[4],
-    paddingVertical: spacing[4],
-    gap: spacing[1],
-    borderTopWidth: 1,
-    borderTopColor: colors.border,
-    position: "relative"
-  },
-  sortCellActive: {
-    backgroundColor: colors.primaryDeep
-  },
-  sortCellDot: {
-    position: "absolute",
-    top: spacing[3],
-    right: spacing[3],
-    width: 6,
-    height: 6,
-    borderRadius: radius.full,
-    backgroundColor: "#34d399"
-  },
-  sortCellLabel: { color: colors.primaryDeep, fontSize: 14 },
-  sortCellLabelActive: { color: colors.white, fontSize: 14 },
-  sortCellSub: { color: colors.softText, fontSize: 11 },
-  sortCellSubActive: { color: "rgba(255,255,255,0.5)", fontSize: 11 },
-  quickActions: { gap: spacing[2] },
-  quickStats: { flexDirection: "row", gap: spacing[2] },
-  miniCount: {
-    flex: 1,
-    minWidth: 0,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.white,
-    padding: spacing[3]
-  },
-  greenText: { color: colors.success },
-  amberText: { color: colors.warning },
-  errorBox: {
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: "#fecaca",
-    backgroundColor: "#fef2f2",
-    padding: spacing[3]
-  },
-  loadingBox: {
-    alignItems: "center",
-    justifyContent: "center",
-    gap: spacing[2],
-    borderRadius: radius.lg,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.white,
-    padding: spacing[6]
-  },
-  list: { gap: spacing[3] },
-  refreshing: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: spacing[2] },
-  bookingCard: {
-    borderRadius: radius.xl,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.white,
-    overflow: "hidden",
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.05,
-    shadowRadius: 6,
-    elevation: 2
-  },
-  cardTop: { flexDirection: "row", alignItems: "center", gap: spacing[3], padding: spacing[4] },
-  bookingDivider: { height: 1, backgroundColor: colors.border, marginHorizontal: spacing[4] },
-  statusMark: { width: 38, height: 38, borderRadius: radius.md, alignItems: "center", justifyContent: "center", flexShrink: 0 },
-  propertyName: { color: colors.primaryDeep, letterSpacing: 0.2 },
-  statusPill: { paddingHorizontal: spacing[2], paddingVertical: 3, borderRadius: radius.full, borderWidth: 1, flexShrink: 0 },
-  statusPillText: { fontSize: 10, letterSpacing: 0.5 },
-  cardTitle: { flex: 1, minWidth: 0 },
-  guestRow: { flexDirection: "row", alignItems: "center", gap: spacing[3], padding: spacing[4] },
-  guestAvatar: {
-    width: 36,
-    height: 36,
-    borderRadius: radius.full,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: colors.primaryDeep,
-    flexShrink: 0
-  },
-  guestInitial: { color: colors.white, fontSize: 14 },
-  amountBlock: { alignItems: "flex-end", gap: 2 },
-  amountLabel: { color: colors.softText, fontSize: 9, letterSpacing: 1.2 },
-  amount: { color: colors.primaryDeep, maxWidth: 130, textAlign: "right" },
-  dateBridge: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    paddingHorizontal: spacing[4],
-    paddingVertical: spacing[3]
-  },
-  datePill: {
-    minWidth: 104,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-    paddingHorizontal: spacing[3],
-    paddingVertical: spacing[2],
-    gap: 2
-  },
-  dateRight: { alignItems: "flex-end" },
-  dateLabel: { color: colors.softText, fontSize: 9, letterSpacing: 1.2, textTransform: "uppercase" },
-  dateValue: { color: colors.primaryDeep, marginTop: 2 },
-  nightsBadge: {
-    backgroundColor: colors.brand[50],
-    borderRadius: radius.full,
-    paddingHorizontal: spacing[3],
-    paddingVertical: spacing[1],
-    borderWidth: 1,
-    borderColor: colors.brand[100]
-  },
-  nightsText: { color: colors.primary, fontSize: 11 },
-  checkoutBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: spacing[2],
-    margin: spacing[4],
-    marginTop: spacing[2],
-    paddingVertical: spacing[3],
-    borderRadius: radius.xl,
-    borderWidth: 1,
-    borderColor: colors.brand[100],
-    backgroundColor: colors.brand[50]
-  },
-  checkoutBtnText: { color: colors.primary, fontSize: 13 },
-  modalOverlay: {
-    flex: 1,
-    justifyContent: "flex-end",
-    backgroundColor: "rgba(2,6,23,0.42)",
-    padding: spacing[4]
-  },
-  modalSheet: { borderRadius: radius.xl, backgroundColor: colors.white, padding: spacing[5], gap: spacing[3] },
-  starRow: { flexDirection: "row", gap: spacing[2] },
-  starButton: {
-    width: 42,
-    height: 42,
-    borderRadius: radius.md,
-    alignItems: "center",
-    justifyContent: "center",
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surface
-  },
+  scroll: { padding: spacing[4], paddingBottom: spacing[8], gap: spacing[4] },
+  flex: { flex: 1, minWidth: 0 },
+  pageHeader: { flexDirection: "row", alignItems: "center", gap: 12 },
+  eyebrow: { color: colors.primary, fontSize: 10, letterSpacing: 1.6, marginBottom: 3 },
+  pageTitle: { fontSize: 29, lineHeight: 36, letterSpacing: -0.8 },
+  refreshButton: { width: 44, height: 44, borderRadius: 8, backgroundColor: colors.white, alignItems: "center", justifyContent: "center", borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border },
+  frontDesk: { borderRadius: 10, overflow: "hidden", backgroundColor: colors.white },
+  arrivalAction: { flexDirection: "row", alignItems: "center", padding: 16, gap: 12, backgroundColor: "#031f1b", minHeight: 88 },
+  scanIcon: { width: 44, height: 44, borderRadius: 8, backgroundColor: "rgba(255,255,255,0.08)", alignItems: "center", justifyContent: "center" },
+  arrivalHint: { color: colors.onHeroSoft, fontSize: 11, marginTop: 4, lineHeight: 17 },
+  operations: { flexDirection: "row", alignItems: "center", paddingVertical: 6 },
+  operation: { flex: 1, flexDirection: "row", alignItems: "center", minHeight: 62, paddingHorizontal: 16, gap: 10 },
+  operationDivider: { width: StyleSheet.hairlineWidth, height: 32, backgroundColor: colors.border },
+  lanes: { gap: 20, paddingRight: 16, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border },
+  lane: { minHeight: 44, justifyContent: "center", borderBottomWidth: 2, borderBottomColor: "transparent", paddingHorizontal: 2 },
+  laneActive: { borderBottomColor: colors.primary },
+  searchRow: { flexDirection: "row", gap: 8 },
+  searchBar: { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 9, paddingHorizontal: 12, minHeight: 46, borderRadius: 8, backgroundColor: colors.white, borderWidth: 1, borderColor: colors.inputBorder },
+  searchInput: { flex: 1, minWidth: 0, fontSize: 13, color: colors.ink, paddingVertical: 0 },
+  sortButton: { width: 46, height: 46, borderRadius: 8, backgroundColor: colors.white, alignItems: "center", justifyContent: "center", borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border },
+  sortButtonActive: { backgroundColor: colors.primaryDeep },
+  sortOverlay: { flex: 1, justifyContent: "flex-end" },
+  sortBackdrop: { position: "absolute", left: 0, right: 0, top: 0, bottom: 0, backgroundColor: "rgba(2,20,17,0.45)" },
+  sortSheet: { backgroundColor: colors.white, borderTopLeftRadius: 12, borderTopRightRadius: 12, paddingHorizontal: 20, paddingTop: 16 },
+  sortHeader: { flexDirection: "row", alignItems: "center", gap: 12, paddingBottom: 12 },
+  sortClose: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
+  sortOption: { minHeight: 56, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
+  sortRadio: { width: 20, height: 20, borderRadius: 10, borderWidth: 1.5, borderColor: colors.inputBorder, alignItems: "center", justifyContent: "center" },
+  sortRadioSelected: { borderColor: colors.primary },
+  sortRadioDot: { width: 10, height: 10, borderRadius: 5, backgroundColor: colors.primary },
+  ledgerHeader: { gap: 5 },
+  ledgerTitleRow: { flexDirection: "row", alignItems: "center", gap: 12 },
+  resultCount: { paddingHorizontal: 8, paddingVertical: 4, borderRadius: 5, backgroundColor: colors.brand[50] },
+  ledgerScope: { fontSize: 11, lineHeight: 17 },
+  currentSort: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 32, alignSelf: "flex-start" },
+  loading: { minHeight: 180, alignItems: "center", justifyContent: "center", gap: 12 },
+  empty: { minHeight: 180, padding: 20, alignItems: "center", justifyContent: "center", gap: 12, backgroundColor: colors.white, borderRadius: 8 },
+  emptyCopy: { textAlign: "center", lineHeight: 21 },
+  list: { backgroundColor: colors.white, borderRadius: 8, overflow: "hidden" },
+  bookingRow: { padding: 15, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border },
+  bookingMain: { gap: 11 },
+  rowHeading: { flexDirection: "row", alignItems: "center", gap: 10 },
+  avatar: { width: 38, height: 38, borderRadius: 10, backgroundColor: colors.brand[50], alignItems: "center", justifyContent: "center" },
+  rowMeta: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 6 },
+  statusDot: { width: 5, height: 5, borderRadius: 3 },
+  reference: { flexShrink: 1, fontSize: 10 },
+  stayDates: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", columnGap: 6, rowGap: 4 },
+  rowBottom: { flexDirection: "row", justifyContent: "space-between", flexWrap: "wrap", gap: 6, paddingTop: 3 },
+  rowActions: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 6, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border, marginTop: 12, paddingTop: 3 },
+  rowAction: { minHeight: 44, flexDirection: "row", alignItems: "center", gap: 6 },
+  pressed: { opacity: 0.7 },
+  modalOverlay: { flex: 1, justifyContent: "flex-end", backgroundColor: "rgba(2,20,17,0.5)", padding: 16 },
+  modalSheet: { borderRadius: 10, backgroundColor: colors.white, padding: 20, gap: 16 },
+  starRow: { flexDirection: "row", gap: 8 },
+  starButton: { width: 44, height: 44, borderRadius: 6, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   starButtonActive: { backgroundColor: colors.warning, borderColor: colors.warning },
   feedbackInput: { minHeight: 86, textAlignVertical: "top" },
-  agreeRow: { flexDirection: "row", alignItems: "flex-start", gap: spacing[3] },
-  checkbox: {
-    width: 22,
-    height: 22,
-    borderRadius: radius.sm,
-    borderWidth: 1,
-    borderColor: colors.border,
-    alignItems: "center",
-    justifyContent: "center",
-    marginTop: 1
-  },
+  agreeRow: { flexDirection: "row", alignItems: "flex-start", gap: 12, minHeight: 44 },
+  checkbox: { width: 22, height: 22, borderRadius: 4, borderWidth: 1, borderColor: colors.inputBorder, alignItems: "center", justifyContent: "center", marginTop: 1 },
   checkboxOn: { backgroundColor: colors.primary, borderColor: colors.primary },
   agreeText: { flex: 1, minWidth: 0 },
-  modalActions: { flexDirection: "row", gap: spacing[2] },
-  modalAction: { flex: 1 }
+  modalActions: { flexDirection: "row", gap: 8 },
+  modalAction: { flex: 1, borderRadius: 6 }
 });

@@ -1,3 +1,5 @@
+import { operatorPayoutPolicyDocument } from "../lib/operatorPayoutPolicyDocument.js";
+import { loadOperatorDashboard } from "../lib/operatorDashboard.js";
 import { Router } from "express";
 import type { RequestHandler } from "express";
 import { z } from "zod";
@@ -988,6 +990,20 @@ router.post(
     return res.json({ ok: true, workflow: nextWorkflow });
   })
 );
+
+// Read-only dashboard; the paid-booking scope matches the operator web workspace.
+router.get("/payout-policy", requireRole("AGENT") as RequestHandler, limitAgentPortalRead as any, asyncHandler(async (req: any, res) => {
+  const gate = await getActiveAgent(req as AuthedRequest);
+  if (!gate.ok) return res.status(gate.status).json({ ok: false, error: gate.error, message: gate.message });
+  res.json({ ok: true, policy: operatorPayoutPolicyDocument });
+}));
+
+router.get("/home-summary", requireRole("AGENT") as RequestHandler, limitAgentPortalRead as any, asyncHandler(async (req: any, res) => {
+  const gate = await getActiveAgent(req as AuthedRequest);
+  if (!gate.ok) return res.status(gate.status).json({ ok: false, error: gate.error, message: gate.message });
+  const dashboard = await loadOperatorDashboard(prisma, gate.agent.id);
+  return res.json({ ok: true, dashboard });
+}));
 
 // GET /api/agent/me
 router.get(

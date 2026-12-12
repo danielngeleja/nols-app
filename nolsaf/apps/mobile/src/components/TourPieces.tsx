@@ -81,6 +81,7 @@ type Step = {
   startLabel: string;
   endLabel: string;
   activity: string;
+  description?: string;
   vibe: string | null;
   period: DayPeriod;
   gapBefore: number;
@@ -100,6 +101,7 @@ function buildSteps(day: DiscoveryItineraryDay): Step[] {
       startLabel: start != null ? formatClock(start) : e.start || "Flexible",
       endLabel: end != null ? formatClock(end) : e.end,
       activity: e.activity || "Activity",
+      description: e.description,
       vibe: meaningfulVibe(e.vibe),
       period: periodOf(start),
       gapBefore
@@ -212,7 +214,7 @@ export function TourItinerary({ days }: { days: DiscoveryItineraryDay[] }) {
           {days.map((d, i) => {
             const on = i === active;
             const done = i < active;
-            const { name, note } = labels[i];
+            const { name } = labels[i];
             return (
               <Pressable
                 key={`tab-${d.day}-${i}`}
@@ -230,19 +232,6 @@ export function TourItinerary({ days }: { days: DiscoveryItineraryDay[] }) {
                     </AppText>
                   </View>
                   <View style={[styles.stepLine, i === days.length - 1 && styles.stepLineHidden, done && styles.stepLineOn]} />
-                </View>
-                <View style={styles.stepLabel}>
-                  <AppText variant="caption" tone="soft" numberOfLines={1}>
-                    Day {d.day}
-                  </AppText>
-                  <AppText variant="caption" weight="bold" tone={on ? "primary" : "default"} numberOfLines={1} style={styles.stepName}>
-                    {name}
-                  </AppText>
-                  {note ? (
-                    <AppText variant="caption" tone="soft" numberOfLines={1} style={styles.stepNote}>
-                      {note}
-                    </AppText>
-                  ) : null}
                 </View>
               </Pressable>
             );
@@ -377,6 +366,7 @@ export function TourItinerary({ days }: { days: DiscoveryItineraryDay[] }) {
                       <AppText variant="bodySmall" weight="semiBold" style={styles.stepText}>
                         {s.activity}
                       </AppText>
+                      {s.description ? <AppText variant="bodySmall" tone="soft" style={{ lineHeight: 22 }}>{s.description}</AppText> : null}
                       {span || s.vibe ? (
                         <View style={styles.stepMeta}>
                           {span ? (
@@ -465,8 +455,6 @@ const styles = StyleSheet.create({
 
   // Day stepper
   stepNode: { alignItems: "center", gap: 6 },
-  stepLabel: { alignSelf: "stretch", alignItems: "center", paddingHorizontal: 4 },
-  stepNote: { fontSize: 10, textAlign: "center" },
   stepTrack: { flexDirection: "row", alignItems: "center", alignSelf: "stretch" },
   stepLine: { flex: 1, height: 2, backgroundColor: colors.border },
   stepLineOn: { backgroundColor: colors.primary },
@@ -486,7 +474,6 @@ const styles = StyleSheet.create({
   stepNum: { color: colors.softText },
   stepNumDone: { color: colors.primary },
   stepNumOn: { color: colors.white },
-  stepName: { textAlign: "center", paddingHorizontal: 2 },
 
   // Day panel
   dayPanel: {

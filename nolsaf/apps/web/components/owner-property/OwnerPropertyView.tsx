@@ -3,6 +3,7 @@
 /* eslint-disable @next/next/no-img-element */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import { OwnerHouseRules } from "./OwnerHouseRules";
 import { useRouter } from "next/navigation";
 import {
   ArrowLeft,
@@ -169,6 +170,12 @@ export default function OwnerPropertyView({ propertyId, slug, onBack, onUpdated 
       setError(e?.response?.data?.error || "This property could not be loaded.");
     }
   }, [propertyId]);
+
+  useEffect(() => {
+    const refresh=()=>{if(!document.hidden)void load();};
+    window.addEventListener("focus",refresh);document.addEventListener("visibilitychange",refresh);
+    return()=>{window.removeEventListener("focus",refresh);document.removeEventListener("visibilitychange",refresh);};
+  },[load]);
 
   useEffect(() => {
     void load();
@@ -403,6 +410,8 @@ export default function OwnerPropertyView({ propertyId, slug, onBack, onUpdated 
               <p className="m-0 mt-3 text-sm text-slate-500">No amenities listed yet.</p>
             )}
           </section>
+
+          <OwnerHouseRules property={property} onEdit={openEditor}/>
 
           {/* Rooms */}
           <section className="space-y-3">

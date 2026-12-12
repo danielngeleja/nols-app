@@ -22,7 +22,7 @@ export function MapPicker({ latitude, longitude, onChange }: Props) {
   const commitManual = () => {
     const lat = parseFloat(localLat);
     const lng = parseFloat(localLng);
-    if (isNaN(lat) || isNaN(lng)) return;
+    if (!localLat.trim() || !localLng.trim() || !Number.isFinite(Number(localLat)) || !Number.isFinite(Number(localLng)) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return;
     onChange(localLat, localLng);
   };
 

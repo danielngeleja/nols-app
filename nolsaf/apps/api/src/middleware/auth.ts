@@ -180,7 +180,7 @@ export async function verifyToken(token: string): Promise<AuthedUser | null> {
             select: {
               id: true, role: true, email: true, nrmsFinanceRole: true,
               suspendedAt: true, isDisabled: true, tokensValidAfter: true,
-              twoFactorEnabled: true, twoFactorMethod: true, totpSecretEnc: true,
+              twoFactorEnabled: true, twoFactorMethod: true, totpSecretEnc: true, phone: true,
               agentProfile: { select: { status: true } },
             },
           },
@@ -205,7 +205,7 @@ export async function verifyToken(token: string): Promise<AuthedUser | null> {
             select: {
               id: true, role: true, email: true, suspendedAt: true,
               isDisabled: true, tokensValidAfter: true,
-              twoFactorEnabled: true, twoFactorMethod: true, totpSecretEnc: true,
+              twoFactorEnabled: true, twoFactorMethod: true, totpSecretEnc: true, phone: true,
               agentProfile: { select: { status: true } },
             },
           },

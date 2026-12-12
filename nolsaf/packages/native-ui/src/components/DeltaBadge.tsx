@@ -6,8 +6,8 @@ import { AppText } from "./AppText";
 type DeltaDirection = "up" | "down" | "steady";
 
 const tone: Record<DeltaDirection, { bg: string; text: string; border: string; arrow: string }> = {
-  up: { bg: "#eaf3de", text: "#27500a", border: "#c0dd97", arrow: "↑" },
-  down: { bg: "#fcebeb", text: "#791f1f", border: "#f7c1c1", arrow: "↓" },
+  up: { bg: "#eaf3de", text: "#27500a", border: "#e0eecb", arrow: "↑" },
+  down: { bg: "#fcebeb", text: "#791f1f", border: "#fbe0e0", arrow: "↓" },
   steady: { bg: colors.surface, text: colors.mutedText, border: colors.border, arrow: "–" }
 };
 

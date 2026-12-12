@@ -7,6 +7,7 @@ import { DeltaBadge, DeltaBadgeProps } from "./DeltaBadge";
 import { Sparkline } from "./Sparkline";
 
 export type StatCardProps = {
+  compact?: boolean;
   label: string;
   value: string | number;
   icon?: ReactNode;
@@ -24,17 +25,17 @@ export type StatCardProps = {
 // given and never computes them. Pass onPress to make it a tappable button that
 // drills into a detail screen. Follows the Overflow Prevention Policy
 // (numberOfLines + minWidth 0 + flexShrink) from NATIVE_APP_SETUP.md.
-export function StatCard({ label, value, icon, iconBg, caption, delta, spark, onPress }: StatCardProps) {
+export function StatCard({ compact = false, label, value, icon, iconBg, caption, delta, spark, onPress }: StatCardProps) {
   const body = (
     <>
       <View style={styles.headerRow}>
         <View style={styles.left}>
-          {icon ? <View style={[styles.iconWrap, iconBg ? { backgroundColor: iconBg } : null]}>{icon}</View> : null}
+          {icon ? <View style={[styles.iconWrap, compact && styles.compactIcon, iconBg ? { backgroundColor: iconBg } : null]}>{icon}</View> : null}
           <View style={styles.labelCol}>
             <AppText variant="caption" tone="muted" numberOfLines={1}>
               {label}
             </AppText>
-            <AppText variant="title" weight="semiBold" numberOfLines={1}>
+            <AppText variant="title" weight="semiBold" numberOfLines={1} style={compact ? styles.compactValue : undefined}>
               {String(value)}
             </AppText>
           </View>
@@ -43,7 +44,7 @@ export function StatCard({ label, value, icon, iconBg, caption, delta, spark, on
       </View>
 
       {caption ? (
-        <AppText variant="caption" tone="muted" numberOfLines={1} style={{ marginTop: spacing[2] }}>
+        <AppText variant="caption" tone="muted" numberOfLines={compact ? 2 : 1} style={{ marginTop: spacing[2] }}>
           {caption}
         </AppText>
       ) : null}
@@ -62,17 +63,20 @@ export function StatCard({ label, value, icon, iconBg, caption, delta, spark, on
         accessibilityRole="button"
         accessibilityLabel={`${label}, ${String(value)}`}
         onPress={onPress}
-        style={({ pressed }) => [styles.card, pressed && styles.cardPressed]}
+        style={({ pressed }) => [styles.card, compact && styles.compactCard, pressed && styles.cardPressed]}
       >
         {body}
       </Pressable>
     );
   }
 
-  return <View style={styles.card}>{body}</View>;
+  return <View style={[styles.card, compact && styles.compactCard]}>{body}</View>;
 }
 
 const styles = StyleSheet.create({
+  compactCard: { borderRadius: 10, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border, padding: 12, shadowOpacity: 0, elevation: 0 },
+  compactIcon: { width: 30, height: 30, borderRadius: 8 },
+  compactValue: { fontSize: 20, lineHeight: 26, letterSpacing: -0.4 },
   card: {
     flex: 1,
     minWidth: 0,

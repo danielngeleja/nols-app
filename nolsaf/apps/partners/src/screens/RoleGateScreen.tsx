@@ -65,7 +65,7 @@ export function RoleGateScreen() {
       return (
         <GateMessage
           title="Account temporarily suspended"
-          message="Your operator account is under review, so assignments are paused. If you believe this is an error, contact security@nolsaf.com or hr@nolsaf.com."
+          message="Your operator account is under review. Contact NoLSAF support if you believe this is an error."
           onSignOut={signOut}
         />
       );

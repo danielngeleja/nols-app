@@ -14,8 +14,10 @@ router.get('/', (async (req: AuthedRequest, res: any) => {
   const tab = req.query.tab === 'viewed' ? 'viewed' : 'unread';
   const page = Number(req.query.page ?? '1');
   const pageSize = Number(req.query.pageSize ?? '20');
+  if (!Number.isSafeInteger(page) || page < 1 || !Number.isSafeInteger(pageSize) || pageSize < 1 || pageSize > 100) return res.status(400).json({error:'invalid_query'});
 
   const result = await fetchNotifications({ tab: tab as any, page, pageSize, ownerId });
+  if ('error' in result) return res.status(503).json({error:'notifications_unavailable'});
   // Older merchant-decision notifications only stored the application ID and a
   // generic payments URL. Resolve the actual linked property at read time so
   // both existing and newly created notifications open the right application.

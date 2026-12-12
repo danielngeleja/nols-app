@@ -88,7 +88,7 @@ const variantStyles = StyleSheet.create({
   },
   secondary: {
     backgroundColor: colors.brand[50],
-    borderColor: colors.brand[100]
+    borderColor: colors.borderBrand
   },
   ghost: {
     backgroundColor: colors.white,

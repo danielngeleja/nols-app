@@ -69,7 +69,7 @@ export async function signUserJwt(
     expiresInSeconds?: number;
     /** Required authentication method for a usable ADMIN session. */
     adminMfa?: "passkey" | "totp";
-    accountMfa?: { method: "totp" | "backup_code"; binding: string };
+    accountMfa?: { method: "totp" | "backup_code" | "sms"; binding: string };
   } = {},
 ): Promise<string> {
   let sessionId: string | null = null;

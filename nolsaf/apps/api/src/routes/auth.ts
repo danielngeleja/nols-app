@@ -28,7 +28,7 @@ import { invalidateAuthSessionCacheForToken } from '../lib/authSessionCache.js';
 import { getLoginAppRoleError, normalizeAccountRole } from '../lib/loginAppRolePolicy.js';
 import { beginAdminMfaChallenge } from './auth.adminMfa.js';
 import { accountMfaRouter, beginAccountMfaChallenge } from './auth.accountMfa.js';
-import { requiresAccountTotp } from '../lib/accountMfaPolicy.js';
+import { requiresAccountMfa } from '../lib/accountMfaPolicy.js';
 import { resolveRegistrationSource } from '../lib/registrationLifecycle.js';
 import { attributePropertyShare } from '../lib/propertyShareAttribution.js';
 import { referralCandidates, type ReferralKind } from '../lib/referralCode.js';
@@ -951,7 +951,7 @@ router.post('/verify-otp', limitOtpVerify, async (req, res) => {
         // ignore update failures; login can still proceed
       }
 
-      if (requiresAccountTotp(existing)) return await beginAccountMfaChallenge(req, res, existing.id);
+      if (requiresAccountMfa(existing)) return await beginAccountMfaChallenge(req, res, existing.id);
       const token = await signUserJwt({ id: existing.id, role: existing.role as any, email: existing.email });
       await setAuthCookie(res, token, existing.role as any);
       return res.json({
@@ -1381,7 +1381,7 @@ router.post("/login-password", limitLoginAttempts, asyncHandler(async (req, res,
     if (String(user.role || '').toUpperCase() === 'ADMIN') {
       return await beginAdminMfaChallenge(req, res, user as any);
     }
-    if (requiresAccountTotp(user)) return await beginAccountMfaChallenge(req, res, user.id);
+    if (requiresAccountMfa(user)) return await beginAccountMfaChallenge(req, res, user.id);
 
     // Generate JWT token with error handling
     let token: string;
@@ -2600,7 +2600,7 @@ router.post('/passkeys/verify', async (req, res) => {
     }
 
     const isAdmin = String((user as any).role || '').toUpperCase() === 'ADMIN';
-    if (requiresAccountTotp(user)) return await beginAccountMfaChallenge(req, res, (user as any).id);
+    if (requiresAccountMfa(user)) return await beginAccountMfaChallenge(req, res, (user as any).id);
     const token = await signUserJwt(
       { id: (user as any).id, role: (user as any).role, email: (user as any).email },
       isAdmin ? { adminMfa: 'passkey' } : undefined,

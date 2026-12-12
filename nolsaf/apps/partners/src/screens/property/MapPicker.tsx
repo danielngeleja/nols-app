@@ -1,5 +1,4 @@
 import { AppText, colors, radius, spacing } from "@nolsaf/native-ui";
-import MapboxGL from "@rnmapbox/maps";
 import * as Location from "expo-location";
 import { MapPin, Navigation2, PenLine } from "lucide-react-native";
 import { useEffect, useRef, useState } from "react";
@@ -12,7 +11,11 @@ import {
   View,
 } from "react-native";
 
-MapboxGL.setAccessToken(process.env.EXPO_PUBLIC_MAPBOX_TOKEN ?? "");
+const mapToken = process.env.EXPO_PUBLIC_MAPBOX_TOKEN?.trim();
+let MapboxGL: typeof import("@rnmapbox/maps") | null = null;
+if (mapToken) {
+  try { MapboxGL = require("@rnmapbox/maps").default; MapboxGL?.setAccessToken(mapToken); } catch { MapboxGL = null; }
+}
 
 const TZ_CENTER: [number, number] = [34.8888, -6.3690];
 
@@ -24,6 +27,8 @@ type Props = {
 
 export function MapPicker({ latitude, longitude, onChange }: Props) {
   const camera  = useRef<any>(null);
+  const [mapFailed, setMapFailed] = useState(false);
+  const [error, setError] = useState("");
   const [locating, setLocating] = useState(false);
 
   // Local mirror — lets user type freely; committed on blur if valid
@@ -48,7 +53,8 @@ export function MapPicker({ latitude, longitude, onChange }: Props) {
   const commitManual = () => {
     const lat = parseFloat(localLat);
     const lng = parseFloat(localLng);
-    if (isNaN(lat) || isNaN(lng)) return;
+    if (!localLat.trim() || !localLng.trim() || !Number.isFinite(Number(localLat)) || !Number.isFinite(Number(localLng)) || Math.abs(lat) > 90 || Math.abs(lng) > 180) { setError("Enter valid latitude (−90 to 90) and longitude (−180 to 180)."); return; }
+    setError("");
     onChange(localLat, localLng);
     camera.current?.setCamera({
       centerCoordinate: [lng, lat],
@@ -68,10 +74,11 @@ export function MapPicker({ latitude, longitude, onChange }: Props) {
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleLocate = async () => {
-    setLocating(true);
+    if (locating) return;
+    setLocating(true); setError("");
     try {
       const { status } = await Location.requestForegroundPermissionsAsync();
-      if (status !== "granted") return;
+      if (status !== "granted") { setError("Location permission is needed for GPS. You can enter coordinates below."); return; }
       const pos = await Location.getCurrentPositionAsync({
         accuracy: Location.Accuracy.High,
       });
@@ -81,7 +88,7 @@ export function MapPicker({ latitude, longitude, onChange }: Props) {
         zoomLevel: 16,
         animationDuration: 600,
       });
-    } finally {
+    } catch { setError("Could not find your location. Try again or enter coordinates below."); } finally {
       setLocating(false);
     }
   };
@@ -90,10 +97,11 @@ export function MapPicker({ latitude, longitude, onChange }: Props) {
     <View style={styles.wrap}>
 
       {/* ── Map — native only (Mapbox has no web renderer) ── */}
-      {Platform.OS !== "web" && <View style={styles.mapContainer}>
+      {Platform.OS !== "web" && MapboxGL && !mapFailed && <View style={styles.mapContainer}>
         <MapboxGL.MapView
           style={styles.map}
           styleURL={MapboxGL.StyleURL.Street}
+          onMapLoadingError={() => setMapFailed(true)}
           attributionEnabled={false}
           logoEnabled={false}
           onPress={(e: any) => {
@@ -153,15 +161,17 @@ export function MapPicker({ latitude, longitude, onChange }: Props) {
       </View>}
 
       {/* Web fallback — map not available */}
-      {Platform.OS === "web" && (
+      {(Platform.OS === "web" || !MapboxGL || mapFailed) && (
         <View style={styles.webFallback}>
           <MapPin size={20} color={colors.softText} />
           <AppText variant="caption" tone="muted" style={{ textAlign: "center" }}>
-            Interactive map available on the Android app.{"\n"}Use the fields below to enter coordinates manually.
+            Use GPS or enter your property coordinates below.
           </AppText>
         </View>
       )}
 
+      <Pressable accessibilityRole="button" onPress={handleLocate} disabled={locating} style={{ padding: spacing[3], alignItems: "center" }}><AppText tone="primary">{locating ? "Finding location..." : "Use my current location"}</AppText></Pressable>
+      {error ? <AppText variant="caption" tone="danger" style={{ padding: spacing[3] }}>{error}</AppText> : null}
       {/* ── Coordinate readout strip ── */}
       <View style={styles.readout}>
         {hasPin ? (

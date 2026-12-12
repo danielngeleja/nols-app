@@ -1,3 +1,4 @@
+import { REGIONS_FULL_DATA } from "../../../../web/lib/tzRegionsFull";
 // ── Tanzania regions + districts (compact form from tzRegions.ts) ──────────
 
 export const TZ_REGIONS: Record<string, string[]> = {
@@ -34,7 +35,8 @@ export const TZ_REGIONS: Record<string, string[]> = {
   "UNGUJA KUSINI":   ["KATI","KUSINI"],
 };
 
-export const REGION_NAMES = Object.keys(TZ_REGIONS).sort();
+export const REGION_NAMES = REGIONS_FULL_DATA.map(r => r.name).sort();
+export const getDistricts = (name: string) => REGIONS_FULL_DATA.find(r => r.name === name)?.districts?.map(d => d.name) || [];
 
 // ── Property types ─────────────────────────────────────────────────────────
 
@@ -138,7 +140,7 @@ export const PAYMENT_MODES = [
 
 // ── Full location hierarchy (ward / street cascade + postcode autofill) ─────
 
-import { REGIONS_FULL_DATA } from "../../../../web/lib/tzRegionsFull";
+
 
 export type WardInfo = { name: string; postcode: string };
 

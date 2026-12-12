@@ -11,11 +11,26 @@ export type AuthUser = {
   fullName?: string | null;
   phone?: string | null;
   avatarUrl?: string | null;
+  tin?: string | null;
+  address?: string | null;
+  emailVerifiedAt?: string | null;
+  phoneVerifiedAt?: string | null;
+  documentsUnavailable?: boolean;
+  documents?: AccountDocument[] | null;
   suspendedAt?: string | null;
   registrationStatus?: "INCOMPLETE" | "COMPLETE";
   registrationSource?: string | null;
   profileCompletedAt?: string | null;
   hasPassword?: boolean;
+};
+
+export type AccountDocument = {
+  id: number;
+  type: string;
+  url?: string | null;
+  status?: string | null;
+  reason?: string | null;
+  metadata?: { fileName?: string; expiresOn?: string; expiresAt?: string; expires_on?: string } | null;
 };
 
 export type LoginResponse = {
@@ -24,6 +39,10 @@ export type LoginResponse = {
   user?: AuthUser;
   error?: string;
   message?: string;
+  mfaRequired?: boolean;
+  challengeId?: string;
+  method?: "TOTP" | "SMS";
+  phoneMasked?: string;
 };
 
 export type AuthState = {
@@ -44,3 +63,5 @@ export type AgentMe = {
     } | null;
   } | null;
 };
+
+export type AccountMfaChallenge = { challengeId: string; method: "TOTP" | "SMS"; phoneMasked?: string };

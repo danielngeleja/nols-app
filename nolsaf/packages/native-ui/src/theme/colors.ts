@@ -21,7 +21,10 @@ export const colors = {
   text: "#0f172a",
   mutedText: "#475569",
   softText: "#64748b",
-  border: "#e2e8f0",
+  // Light, visible outlines separate surfaces; inputs have a clearer edge.
+  border: "#d4dfe3",
+  borderBrand: "#cfe2dd",
+  inputBorder: "#b8c7cd",
   info: "#022099",
   success: "#16a34a",
   danger: "#dc2626",

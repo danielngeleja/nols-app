@@ -1,3 +1,4 @@
+import { PartnerConnectionStatus, PartnerErrorBoundary } from "./src/PartnerRuntime";
 import { Inter_400Regular, Inter_500Medium, Inter_600SemiBold, Inter_700Bold, Inter_800ExtraBold, useFonts } from "@expo-google-fonts/inter";
 import { NolsafLogoMark, colors, configureApiClient } from "@nolsaf/native-ui";
 import * as SplashScreen from "expo-splash-screen";
@@ -7,6 +8,7 @@ import { ActivityIndicator, StyleSheet, View } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
 import { AuthProvider, useAuth } from "./src/auth";
+import { AppLockProvider, AppLockGate } from "./src/lock";
 import { env } from "./src/lib/env";
 import { LoginScreen } from "./src/screens/LoginScreen";
 import { RoleGateScreen } from "./src/screens/RoleGateScreen";
@@ -39,7 +41,7 @@ function AppContent() {
 }
 
 export default function App() {
-  const [fontsLoaded] = useFonts({
+  const [fontsLoaded, fontError] = useFonts({
     Inter_400Regular,
     Inter_500Medium,
     Inter_600SemiBold,
@@ -48,20 +50,22 @@ export default function App() {
   });
 
   const onLayout = useCallback(() => {
-    if (fontsLoaded) void SplashScreen.hideAsync().catch(() => undefined);
-  }, [fontsLoaded]);
+    if (fontsLoaded || fontError) void SplashScreen.hideAsync().catch(() => undefined);
+  }, [fontsLoaded, fontError]);
 
   useEffect(() => {
-    if (fontsLoaded) void SplashScreen.hideAsync().catch(() => undefined);
-  }, [fontsLoaded]);
+    if (fontsLoaded || fontError) void SplashScreen.hideAsync().catch(() => undefined);
+  }, [fontsLoaded, fontError]);
 
   return (
     <SafeAreaProvider style={styles.root} onLayout={onLayout}>
       <StatusBar style="dark" />
-      {fontsLoaded ? (
-        <AuthProvider>
-          <AppContent />
-        </AuthProvider>
+      {fontsLoaded || fontError ? (
+        <PartnerErrorBoundary><AuthProvider>
+          <AppLockProvider>
+            <AppLockGate><PartnerConnectionStatus /><PartnerErrorBoundary><AppContent /></PartnerErrorBoundary></AppLockGate>
+          </AppLockProvider>
+        </AuthProvider></PartnerErrorBoundary>
       ) : (
         <BootScreen />
       )}

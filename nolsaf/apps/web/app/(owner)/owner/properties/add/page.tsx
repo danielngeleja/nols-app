@@ -1,4 +1,5 @@
 "use client";
+import { readPropertyHouseRules, serializeHouseRules } from "@/lib/houseRules";
 import type { ReactNode } from "react";
 import { useMemo, useRef, useState, useEffect, useCallback } from "react";
 import { twMerge } from "tailwind-merge";
@@ -276,48 +277,10 @@ export default function AddProperty() {
               if (property.totalBathrooms) setTotalBathrooms(property.totalBathrooms);
               if (property.maxGuests) setMaxGuests(property.maxGuests);
 
-              // Load house rules (for public display: check-in/out, pets, smoking, etc.)
-              if (property.houseRules) {
-                try {
-                  const hr =
-                    typeof property.houseRules === "string"
-                      ? JSON.parse(property.houseRules)
-                      : property.houseRules;
-                  if (hr && typeof hr === "object" && !Array.isArray(hr)) {
-                    const hrObj = typeof hr === "object" && hr !== null ? hr : {};
-                    setHouseRules((prev) => {
-                      const prevObj = typeof prev === "object" && prev !== null ? prev : {
-                        checkInFrom: "",
-                        checkInTo: "",
-                        checkOutFrom: "",
-                        checkOutTo: "",
-                        petsAllowed: null,
-                        petsNote: "",
-                        smokingNotAllowed: null,
-                        other: "",
-                      };
-                      return {
-                        ...prevObj,
-                      // If backend stores a single string like "14:00 – 22:00", keep it in the "from" field.
-                        checkInFrom: String((hrObj as any).checkIn || prevObj.checkInFrom || ""),
-                        checkOutFrom: String((hrObj as any).checkOut || prevObj.checkOutFrom || ""),
-                      petsAllowed:
-                          typeof (hrObj as any).pets === "boolean" ? (hrObj as any).pets : prevObj.petsAllowed,
-                        petsNote: String((hrObj as any).petsNote || prevObj.petsNote || ""),
-                      // In public UI, houseRules.smoking is treated as "Smoking Not Allowed" when true.
-                      smokingNotAllowed:
-                          typeof (hrObj as any).smoking === "boolean"
-                            ? (hrObj as any).smoking
-                            : prevObj.smokingNotAllowed,
-                        other: String((hrObj as any).other || prevObj.other || ""),
-                      };
-                    });
-                  }
-                } catch (e) {
-                  console.error("Error parsing houseRules:", e);
-                }
-              }
-              
+              // App and web saves share the canonical services.houseRules format.
+              const savedRules=readPropertyHouseRules(property);
+              if(savedRules)setHouseRules(savedRules);
+
               // Load photos
               const imageUrls = Array.isArray(property.images)
                 ? property.images.map((img: any) => img.url || img).filter(Boolean)
@@ -1366,31 +1329,7 @@ export default function AddProperty() {
       return "";
     };
 
-    const houseRulesObj = (() => {
-      const hr = typeof houseRules === "object" && houseRules !== null ? houseRules : {
-        checkInFrom: "",
-        checkInTo: "",
-        checkOutFrom: "",
-        checkOutTo: "",
-        petsAllowed: null,
-        petsNote: "",
-        smokingNotAllowed: null,
-        other: "",
-      };
-      const checkIn = fmtWindow(hr.checkInFrom || "", hr.checkInTo || "");
-      const checkOut = fmtWindow(hr.checkOutFrom || "", hr.checkOutTo || "");
-
-      const out: any = {};
-      if (checkIn) out.checkIn = checkIn;
-      if (checkOut) out.checkOut = checkOut;
-      if (typeof hr.petsAllowed === "boolean") out.pets = hr.petsAllowed;
-      if (hr.petsNote && typeof hr.petsNote === "string" && hr.petsNote.trim()) out.petsNote = hr.petsNote.trim();
-      // In public UI, houseRules.smoking === true means "Smoking Not Allowed"
-      if (typeof hr.smokingNotAllowed === "boolean") out.smoking = hr.smokingNotAllowed;
-      if (hr.other && typeof hr.other === "string" && hr.other.trim()) out.other = hr.other.trim();
-
-      return Object.keys(out).length ? out : null;
-    })();
+    const houseRulesObj = serializeHouseRules(houseRules);
 
     return {
       title,

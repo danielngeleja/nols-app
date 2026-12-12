@@ -76,7 +76,7 @@ export function TotalsStep({
     houseRules.other.trim(),
   ].filter(Boolean).length;
 
-  const setRule = (patch: Record<string, unknown>) => setHouseRules((prev: any) => ({ ...prev, ...patch }));
+  const setRule = (patch: Record<string, unknown>) => setHouseRules((prev: any) => ({ ...prev, ...patch, ...(Object.prototype.hasOwnProperty.call(patch,"smokingNotAllowed") ? {smokingPolicy:patch.smokingNotAllowed == null ? "" : patch.smokingNotAllowed ? "none":"allowed"} : {}) }));
 
   return (
     <AddPropertySection as="section" sectionRef={sectionRef} isVisible={isVisible} className="add-property-step-surface">

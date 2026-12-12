@@ -1,0 +1,10 @@
+import { beforeEach,expect,it,vi } from "vitest";
+const request=vi.hoisted(()=>vi.fn());
+vi.mock("@nolsaf/native-ui",()=>({apiRequest:request}));
+import { fetchOwnerReport,fetchOwnerReportPrintToken,fetchOwnerReportProperties,fmtDateOnly,startOfTodayUtc,formatTzsFull } from "./ownerReports";
+beforeEach(()=>{request.mockReset();});
+it("uses the actual GET print-token route",async()=>{await fetchOwnerReportPrintToken({token:"session"});expect(request).toHaveBeenCalledWith("/api/owner/reports/print-token",{token:"session"});});
+it("passes report scope through to the API",async()=>{await fetchOwnerReport({token:"session",tab:"stays",filters:{from:"2026-12-01",to:"2026-12-11",groupBy:"week",propertyId:7}});const url=new URL(request.mock.calls[0][0],"http://localhost");expect(url.searchParams.get("propertyId")).toBe("7");expect(url.searchParams.get("groupBy")).toBe("week");});
+it("loads every property page without hiding historical property statuses",async()=>{request.mockResolvedValueOnce({items:[{id:1}],total:2}).mockResolvedValueOnce({items:[{id:2}],total:2});expect(await fetchOwnerReportProperties({token:"session"})).toEqual([{id:1},{id:2}]);expect(request.mock.calls[1][0]).toContain("page=2");expect(request.mock.calls[0][0]).not.toContain("status=APPROVED");});
+it("uses the current Tanzania calendar day after UTC evening",()=>{expect(fmtDateOnly(startOfTodayUtc(new Date("2026-12-10T22:00:00Z")))).toBe("2026-12-11");});
+it("keeps missing money separate from a recorded zero",()=>{expect(formatTzsFull(undefined)).toBe("—");expect(formatTzsFull(0)).toBe("TZS 0");});

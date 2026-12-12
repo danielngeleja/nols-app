@@ -1,7 +1,7 @@
 import { ReactNode } from "react";
 import { StyleSheet, View } from "react-native";
 
-import { radius, spacing } from "../theme";
+import { spacing } from "../theme";
 import { AppText } from "./AppText";
 
 export type HeroStatProps = {
@@ -46,10 +46,10 @@ const styles = StyleSheet.create({
   card: {
     flex: 1,
     minWidth: 0,
-    backgroundColor: "rgba(255,255,255,0.05)",
+    backgroundColor: "rgba(0,0,0,0.12)",
     borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.12)",
-    borderRadius: radius.md,
+    borderColor: "rgba(255,255,255,0.06)",
+    borderRadius: 8,
     padding: spacing[3]
   },
   headerRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },

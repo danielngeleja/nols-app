@@ -1,0 +1,12 @@
+import { expect, it, vi } from "vitest";
+vi.mock("react/jsx-runtime",()=>({jsx:(type:any,props:any)=>({type,props}),jsxs:(type:any,props:any)=>({type,props})}));
+vi.mock("react-native",()=>({ActivityIndicator:"ActivityIndicator",Pressable:"Pressable",View:"View"}));
+vi.mock("@nolsaf/native-ui",()=>({AppText:"Text"}));
+vi.mock("lucide-react-native",()=>Object.fromEntries(["ArrowRight","CheckCircle2","Landmark","Plus","RefreshCw","Wallet"].map(name=>[name,name])));
+import { OperatorRevenueOverview } from "./OperatorRevenueOverview";
+const base=()=>({data:null,destination:null,accountState:"missing" as const,loading:false,onAccount:vi.fn(),onRetry:vi.fn()});
+function nodes(node:any):any[]{if(!node||typeof node!=="object")return[];if(Array.isArray(node))return node.flatMap(nodes);return[node,...nodes(node.props?.children??null)];}
+function text(node:any):string{if(typeof node==="string"||typeof node==="number")return String(node);if(Array.isArray(node))return node.map(text).join(" ");return node?.props?text(node.props.children??null):"";}
+it("offers adding an account only after the API confirms no saved account",()=>{const props=base(),tree=OperatorRevenueOverview(props);nodes(tree).find(n=>n.type==="Pressable").props.onPress();expect(props.onAccount).toHaveBeenCalledOnce();expect(text(tree)).toContain("Set up your payout account");});
+it("does not confuse a failed account check with a missing account",()=>{const props=base(),tree=OperatorRevenueOverview({...props,accountState:"unavailable"});expect(text(tree)).toContain("Payout account unavailable");nodes(tree).find(n=>n.type==="Pressable").props.onPress();expect(props.onRetry).toHaveBeenCalledOnce();expect(props.onAccount).not.toHaveBeenCalled();});
+it("keeps unknown data distinct from actual zero earnings and displays verified saved details",()=>{const missing=OperatorRevenueOverview({...base(),accountState:"checking",loading:true});expect(nodes(missing).find(n=>n.type==="Pressable").props.disabled).toBe(true);expect(text(missing)).not.toContain("USD");const tree=OperatorRevenueOverview({...base(),data:{summary:{totalRevenue:0,pendingRevenue:0,currency:"USD"},items:[]},accountState:"ready",destination:{id:7,type:"MOBILE_MONEY",provider:"vodacom",accountName:"API HOLDER",accountNumber:"***123",isVerified:true}});expect(text(tree)).toContain("USD");expect(text(tree)).toContain("0");expect(text(tree)).toContain("API HOLDER");expect(text(tree)).toContain("vodacom · ***123");});
