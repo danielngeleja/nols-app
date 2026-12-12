@@ -7,19 +7,27 @@ import { getRedis } from "../lib/redis.js";
 import { audit } from "../lib/audit.js";
 import { signUserJwt, setAuthCookie } from "../lib/sessionManager.js";
 import { recordSuccessfulSignIn } from "../lib/newSignInAlert.js";
-import { accountMfaBinding, requiresAccountTotp } from "../lib/accountMfaPolicy.js";
+import { accountMfaBinding, requiresAccountMfa } from "../lib/accountMfaPolicy.js";
+import { sendSms } from "../lib/sms.js";
+import { generate6, hashCode as smsHash } from "../lib/otp.js";
 import { limitOtpVerify } from "../middleware/rateLimit.js";
 import { getDriverWebAppGate } from "../lib/loginAppRolePolicy.js";
 
 const TTL = 300_000;
 const PREFIX = "auth:account-mfa:";
-type Challenge = { userId: number; binding: string; expiresAt: number; attempts: number };
+type Challenge = { userId: number; binding: string; expiresAt: number; attempts: number; smsCodeHash?: string };
 const local = new Map<string, Challenge>();
+const smsSent = new Map<number, number>();
 const usedCodes = new Map<string, number>();
 const userAttempts = new Map<number, { count: number; expiresAt: number }>();
 function redisStore() {
   const redis = getRedis();
-  if (!redis && process.env.NODE_ENV === "production") throw new Error("MFA store unavailable");
+  // getRedis() also returns connecting/closed clients. A client object is not
+  // proof of an available store; local development must use its intended fallback.
+  if (!redis || redis.status !== "ready") {
+    if (process.env.NODE_ENV === "production") throw new Error("MFA store unavailable");
+    return null;
+  }
   return redis;
 }
 function identityBinding(user: any): string {
@@ -32,7 +40,9 @@ function identityBinding(user: any): string {
 // Attempts and consumption are atomic across API workers. Redis failure never
 // falls back to a separate store in production and cannot mint a session.
 async function attempt(id: string): Promise<Challenge | null> {
-  const redis = redisStore();
+  // Keep a development challenge in the store where it was created, even if
+  // Redis reconnects while the person is entering their code.
+  const redis = process.env.NODE_ENV !== "production" && local.has(id) ? null : redisStore();
   if (redis) {
     const raw = await redis.eval(`
       local raw = redis.call('GET', KEYS[1])
@@ -53,7 +63,7 @@ async function attempt(id: string): Promise<Challenge | null> {
   return { ...state };
 }
 async function consume(id: string): Promise<boolean> {
-  const redis = redisStore();
+  const redis = process.env.NODE_ENV !== "production" && local.has(id) ? null : redisStore();
   if (redis) return Number(await redis.del(PREFIX + id)) === 1;
   return local.delete(id);
 }
@@ -88,20 +98,32 @@ export async function beginAccountMfaChallenge(_req: Request, res: Response, use
   res.setHeader("Cache-Control", "private, no-store");
   try {
     const user = await prisma.user.findUnique({ where: { id: userId } });
-    if (!user || !requiresAccountTotp(user) || !user.totpSecretEnc || user.isDisabled || user.suspendedAt) {
+    if (!user || !requiresAccountMfa(user) || (user.twoFactorMethod === "SMS" ? !user.phone : !user.totpSecretEnc) || user.isDisabled || user.suspendedAt) {
       return res.status(403).json({ code: "MFA_UNAVAILABLE", message: "Account verification is unavailable. Contact support." });
     }
+    const isSms = user.twoFactorMethod === "SMS";
+    const redis = redisStore();
+    if (isSms) {
+      const allowed = redis ? (await redis.set(PREFIX + "sms-send:" + userId, "1", "EX", 60, "NX")) === "OK" : (smsSent.get(userId) ?? 0) <= Date.now();
+      if (!allowed) return res.status(429).json({ code: "MFA_RATE_LIMITED", message: "Please wait one minute before requesting another sign-in SMS." });
+      if (!redis) { for (const [id, expiry] of smsSent) if (expiry <= Date.now()) smsSent.delete(id); smsSent.set(userId, Date.now() + 60_000); }
+    }
+    const smsCode = isSms ? generate6() : null;
     const challengeId = crypto.randomBytes(32).toString("hex");
     const state: Challenge = { userId, binding: identityBinding(user), expiresAt: Date.now() + TTL, attempts: 0 };
-    const redis = redisStore();
+    if (smsCode) state.smsCodeHash = smsHash(smsCode);
     if (redis) await redis.set(PREFIX + challengeId, JSON.stringify(state), "PX", TTL);
     else {
       for (const [id, value] of local) if (value.expiresAt <= Date.now()) local.delete(id);
       local.set(challengeId, state);
     }
+    if (smsCode) {
+      const delivery = await sendSms(user.phone!, `NoLSAF sign-in code: ${smsCode}. Do not share this code.`);
+      if (!delivery?.success) { await consume(challengeId); return res.status(503).json({ code: "MFA_UNAVAILABLE", message: "Could not deliver your sign-in SMS. Try again shortly." }); }
+    }
     // This opaque challenge is not a JWT and cannot authenticate API requests.
     return res.status(202).json({ ok: false, mfaRequired: true, code: "MFA_REQUIRED",
-      method: "TOTP", challengeId, expiresInSeconds: TTL / 1000 });
+      method: isSms ? "SMS" : "TOTP", ...(isSms ? { phoneMasked: `••••••${user.phone!.slice(-3)}` } : {}), challengeId, expiresInSeconds: TTL / 1000 });
   } catch {
     return res.status(503).json({ code: "MFA_UNAVAILABLE", message: "Verification is temporarily unavailable. Please try again." });
   }
@@ -121,7 +143,7 @@ accountMfaRouter.post("/mfa/verify", limitOtpVerify, async (req, res) => {
       return res.status(429).json({ code: "MFA_RATE_LIMITED", message: "Too many verification attempts. Wait 15 minutes before trying again." });
     }
     const user = await prisma.user.findUnique({ where: { id: state.userId } });
-    if (!user || user.suspendedAt || user.isDisabled || !requiresAccountTotp(user)
+    if (!user || user.suspendedAt || user.isDisabled || !requiresAccountMfa(user)
       || identityBinding(user) !== state.binding
       || (user.role === "AGENT" && (await prisma.agentProfile.findUnique({ where: { userId: user.id } }))?.status !== "ACTIVE")) {
       await consume(challengeId);
@@ -132,11 +154,15 @@ accountMfaRouter.post("/mfa/verify", limitOtpVerify, async (req, res) => {
     const hashes = Array.isArray(user.backupCodesHash) ? user.backupCodesHash.filter((h): h is string => typeof h === "string") : [];
     let matchedHash: string | undefined;
     let valid = false;
-    if (backup && suppliedCode.length >= 6 && suppliedCode.length <= 128) {
+    const sms = user.twoFactorMethod === "SMS";
+    if (sms && !backup && /^\d{6}$/.test(suppliedCode) && state.smsCodeHash) {
+      const expected = Buffer.from(state.smsCodeHash, "hex"), actual = Buffer.from(smsHash(suppliedCode), "hex");
+      valid = expected.length === actual.length && crypto.timingSafeEqual(expected, actual);
+    } else if (!sms && backup && suppliedCode.length >= 6 && suppliedCode.length <= 128) {
       const candidates = backupCodeCandidates(suppliedCode);
       outer: for (const hash of hashes) for (const candidate of candidates) if (await verifyCode(hash, candidate)) { matchedHash = hash; break outer; }
       valid = Boolean(matchedHash);
-    } else if (!backup && /^\d{6}$/.test(suppliedCode) && user.totpSecretEnc) {
+    } else if (!sms && !backup && /^\d{6}$/.test(suppliedCode) && user.totpSecretEnc) {
       try { valid = verifyTotp(suppliedCode, decrypt(user.totpSecretEnc, { log: false })); }
       catch { valid = false; }
     }
@@ -149,7 +175,7 @@ accountMfaRouter.post("/mfa/verify", limitOtpVerify, async (req, res) => {
         data: { backupCodesHash: hashes.filter((h) => h !== matchedHash) },
       });
       if (changed.count !== 1) return res.status(400).json({ code: "MFA_INVALID", message: "This backup code is no longer available." });
-    } else if (!await claimTotp(user, suppliedCode)) {
+    } else if (!sms && !await claimTotp(user, suppliedCode)) {
       return res.status(400).json({ code: "MFA_REPLAY", message: "Wait for a new authenticator code, then sign in again." });
     }
     // Recheck credential changes after asynchronous cryptographic verification.
@@ -157,7 +183,7 @@ accountMfaRouter.post("/mfa/verify", limitOtpVerify, async (req, res) => {
     if (!fresh || fresh.suspendedAt || fresh.isDisabled || identityBinding(fresh) !== state.binding) {
       return res.status(403).json({ code: "MFA_ACCOUNT_CHANGED", message: "Your account changed. Please sign in again." });
     }
-    const method = backup ? "backup_code" : "totp";
+    const method = sms ? "sms" : backup ? "backup_code" : "totp";
     // Second step passed: an approved driver on the website is sent to the Driver app.
     const driverAppGate = getDriverWebAppGate(fresh, undefined, req.headers["x-nolsaf-client"]);
     if (driverAppGate) return res.status(403).json(driverAppGate);

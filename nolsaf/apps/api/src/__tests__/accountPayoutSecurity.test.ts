@@ -3,12 +3,14 @@ import request from "supertest";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
+  role: "OWNER",
   userFindUnique: vi.fn(),
   userFindFirst: vi.fn(),
   userUpdate: vi.fn(),
   userDocumentFindMany: vi.fn(),
   sessionUpdateMany: vi.fn(),
   accountFindUnique: vi.fn(),
+  accountFindFirst: vi.fn(),
   accountCount: vi.fn(),
   transaction: vi.fn(),
   lookup: vi.fn(),
@@ -33,7 +35,7 @@ vi.mock("@nolsaf/prisma", () => ({
     user: { findUnique: mocks.userFindUnique, findFirst: mocks.userFindFirst, update: mocks.userUpdate },
     userDocument: { findMany: mocks.userDocumentFindMany },
     session: { updateMany: mocks.sessionUpdateMany },
-    payoutAccount: { findUnique: mocks.accountFindUnique, count: mocks.accountCount },
+    payoutAccount: { findUnique: mocks.accountFindUnique, findFirst: mocks.accountFindFirst, count: mocks.accountCount },
     systemSetting: { findUnique: mocks.systemSettingFindUnique },
     notification: { create: mocks.notificationCreate },
     $transaction: mocks.transaction,
@@ -42,7 +44,7 @@ vi.mock("@nolsaf/prisma", () => ({
 
 vi.mock("../middleware/auth.js", () => ({
   requireAuth: (req: any, _res: any, next: any) => {
-    req.user = { id: 44, role: "OWNER", imp: false };
+    req.user = { id: 44, role: mocks.role, imp: false };
     req.sessionId = "session-current";
     next();
   },
@@ -111,6 +113,7 @@ function ownerApp() {
 describe("secure payout destination update", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.role = "OWNER";
     mocks.banks.mockResolvedValue(["Example Commercial Bank", "CRDB"]);
     mocks.userFindUnique.mockResolvedValue({ payout: null });
     mocks.userFindFirst.mockResolvedValue(null);
@@ -129,6 +132,45 @@ describe("secure payout destination update", () => {
     mocks.auditOrThrow.mockResolvedValue(undefined);
   });
 
+  it("verifies and saves an operator wallet using only the provider's holder, then reads back that active account", async () => {
+    mocks.role = "AGENT";
+    const now = new Date();
+    const account = { id: 18, userId: 44, type: "MOBILE_MONEY", provider: "vodacom", accountNumber: "255712345678", accountName: "PROVIDER VERIFIED HOLDER", isVerified: true, verifiedAt: now, lastVerifiedAt: now, destinationChangedAt: now };
+    mocks.userFindUnique.mockResolvedValue({ payout: null, email: "operator@example.test", phone: "255700000009" });
+    mocks.lookup.mockResolvedValue({ name: account.accountName, status: true, statusCode: 200, accountNumber: account.accountNumber, bankName: "M-Pesa" });
+    mocks.txAccountCreate.mockResolvedValue(account);
+    const preview = await request(app()).post("/account/payouts/verify").send({ payoutPreferred: "MOBILE_MONEY", mobileMoneyProvider: "vodacom", mobileMoneyNumber: account.accountNumber }).expect(200);
+    expect(preview.body.data.destination.accountName).toBe(account.accountName);
+    expect(preview.body.data.capabilities.nameLookupVerified).toBe(true);
+    expect(mocks.txUserUpdate).not.toHaveBeenCalled();
+    const saved = await request(app()).put("/account/payouts").send({ challengeToken: preview.body.data.challengeToken }).expect(200);
+    expect(saved.body.data.payoutAccount).toMatchObject({ id: account.id, accountName: account.accountName, provider: "vodacom", isVerified: true });
+    expect(mocks.txUserUpdate).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 44 }, data: { payout: { payoutPreferred: "MOBILE_MONEY", mobileMoneyProvider: "vodacom", mobileMoneyNumber: "encrypted:255712345678", mobileMoneyAccountName: account.accountName } } }));
+    mocks.accountFindFirst.mockResolvedValue(account);
+    const readback = await request(app()).get("/account/payouts/destination").expect(200);
+    expect(readback.body.data.destination).toMatchObject(saved.body.data.payoutAccount);
+    expect(readback.body.data.destination.accountNumber).not.toBe(account.accountNumber);
+    expect(mocks.lookup).toHaveBeenCalledTimes(1);
+  });
+
+  it("returns only the current user's active verified destination, masked for native claims", async () => {
+    mocks.accountFindFirst.mockResolvedValueOnce({ id: 7, type: "BANK", provider: "CRDB", accountName: "Operator", accountNumber: "123456789", isVerified: true });
+    const response = await request(app()).get("/account/payouts/destination");
+    expect(response.status).toBe(200);
+    expect(response.body.data.destination.accountNumber).not.toBe("123456789");
+    expect(response.body.data.destination.accountNumber).toMatch(/789$/);
+    expect(mocks.accountFindFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { userId: 44, isActive: true, isVerified: true, type: { in: ["BANK", "MOBILE_MONEY"] } } }));
+    expect(mocks.userUpdate).not.toHaveBeenCalled();
+  });
+
+  it("distinguishes no verified payee from a failed database read", async () => {
+    mocks.accountFindFirst.mockResolvedValueOnce(null);
+    expect((await request(app()).get("/account/payouts/destination")).body).toEqual({ ok: true, data: { destination: null } });
+    mocks.accountFindFirst.mockRejectedValueOnce(new Error("unavailable"));
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    try { const response = await request(app()).get("/account/payouts/destination"); expect(response.status).toBe(503); expect(response.body.ok).toBe(false); } finally { log.mockRestore(); }
+  });
+
   it("refuses the legacy owner account write path before it can bypass confirmation", async () => {
     const response = await request(ownerApp()).post("/owner/payouts/accounts").send({
       type: "MOBILE_MONEY", provider: "azampesa", accountNumber: "255700000001",
@@ -140,25 +182,12 @@ describe("secure payout destination update", () => {
     expect(mocks.lookup).not.toHaveBeenCalled();
   });
 
-  it("soft-deletes an account without relying on Prisma delegate metadata", async () => {
-    mocks.userFindUnique.mockResolvedValue({ id: 44, name: "Account Owner" });
-
+  it("requires a server-side account closure confirmation", async () => {
     const response = await request(app()).delete("/account");
-
-    expect(response.status).toBe(200);
-    expect(response.body).toMatchObject({
-      ok: true,
-      message: "Account deleted successfully",
-    });
-    expect(mocks.userUpdate).toHaveBeenCalledWith({
-      where: { id: 44 },
-      data: {
-        deletedAt: expect.any(Date),
-        name: "Deleted Driver",
-        email: expect.stringMatching(/^deleted_44_\d+@nolsaf\.invalid$/),
-        phone: null,
-      },
-    });
+    expect(response.status).toBe(400);
+    expect(response.body.code).toBe("DELETION_CONFIRMATION_REQUIRED");
+    expect(mocks.userUpdate).not.toHaveBeenCalled();
+    expect(mocks.sessionUpdateMany).not.toHaveBeenCalled();
   });
 
   it("logs the directory failure stage and provider status without exposing the error text", async () => {

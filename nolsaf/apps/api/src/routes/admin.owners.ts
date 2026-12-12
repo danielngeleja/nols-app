@@ -91,9 +91,10 @@ router.get("/:id/account-activity", async (req, res) => {
     if (!owner) return res.status(404).json({ error: "Owner not found" });
     const limit = 25;
     const scope = ownerActivityScope(id);
+    const calculatedAt=new Date();
     const recent = {
       ...scope,
-      createdAt: { gte: new Date(Date.now() - ownerBehaviourDays * 86_400_000) },
+      createdAt: { gte: new Date(calculatedAt.getTime() - ownerBehaviourDays * 86_400_000), lte:calculatedAt },
       AND: { OR: [{ actorRole: null }, { actorRole: { not: { endsWith: ":IMP" } } }] },
     } satisfies Prisma.AuditLogWhereInput;
     const timelineWhere = {
@@ -132,8 +133,8 @@ router.get("/:id/account-activity", async (req, res) => {
       // than a passkey or authenticator, so the card says which one is used.
       twoFactorMethod: owner.twoFactorEnabled ? owner.twoFactorMethod ?? null : null,
       passkeyCount: owner._count.passkeys,
-      behaviour: ownerBehaviourScore(new Map(signalCounts.map(({ action, _count }) => [action, _count._all])),
-        owner._count.passkeys > 0 || (owner.twoFactorEnabled && owner.twoFactorMethod === "TOTP"), recentActivity != null),
+      behaviour: {...ownerBehaviourScore(new Map(signalCounts.map(({ action, _count }) => [action, _count._all])),
+        owner._count.passkeys > 0 || (owner.twoFactorEnabled && owner.twoFactorMethod === "TOTP"), recentActivity != null),calculatedAt:calculatedAt.toISOString(),windowFrom:recent.createdAt.gte.toISOString(),windowTo:calculatedAt.toISOString()},
       destination: destination ? {
         type: destination.type, provider: destination.provider, ending: payoutAccountEnding(destination.accountNumber),
         changedAt: destination.destinationChangedAt,
@@ -257,7 +258,7 @@ router.post(
       const scope = ownerActivityScope(id);
       const recent = {
         ...scope,
-        createdAt: { gte: new Date(now.getTime() - ownerBehaviourDays * 86_400_000) },
+        createdAt: { gte: new Date(now.getTime() - ownerBehaviourDays * 86_400_000), lte:now },
         AND: { OR: [{ actorRole: null }, { actorRole: { not: { endsWith: ":IMP" } } }] },
       } satisfies Prisma.AuditLogWhereInput;
       const [admin, factors, signalCounts, recentActivity, eventRows] = await Promise.all([

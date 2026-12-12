@@ -1,3 +1,16 @@
+import { attachOperatorSupport, supportChannel, operatorSupportThread, replyOperatorSupport } from "../lib/operatorSupport.js";
+import { auditOrThrow } from "../lib/audit.js";
+import { loadOperatorCasePreview } from "../lib/operatorCasePreview.js";
+import { caseViews, loadOperatorCaseInbox } from "../lib/operatorCaseInbox.js";
+import { loadOperatorCaseFinancials } from "../lib/operatorCaseFinancials.js";
+import { loadTourDocumentPreview } from "../lib/tourDocumentPreview.js";
+import { travellerRevision, tripDocumentRevision, reviewCorrections } from "../lib/tourDocumentReview.js";
+import { randomUUID as travellerEventId } from "node:crypto";
+import { permitHistory, travellerFeedbackTarget } from "../lib/tourTravellerWorkflow.js";
+import { buildOperatorActivityPlan } from "../lib/operatorActivityPlan.js";
+import { loadOperatorPackagePerformance } from "../lib/operatorPackagePerformance.js";
+import { operatorPayoutPolicyDocument } from "../lib/operatorPayoutPolicyDocument.js";
+import { loadOperatorDashboard } from "../lib/operatorDashboard.js";
 import { Router } from "express";
 import type { RequestHandler } from "express";
 import { z } from "zod";
@@ -5,7 +18,7 @@ import { prisma } from "@nolsaf/prisma";
 import { AuthedRequest, blockImpersonated, requireRole } from "../middleware/auth.js";
 import { asyncHandler } from "../middleware/errorHandler.js";
 import { audit } from "../lib/audit.js";
-import { notifyAdmins, notifyUser } from "../lib/notifications.js";
+import { createUserNotification, publishUserNotification, notifyAdmins, notifyUser } from "../lib/notifications.js";
 import {
   limitAgentNotifyAdmin,
   limitAgentPortalRead,
@@ -14,13 +27,13 @@ import {
 } from "../middleware/rateLimit.js";
 import { buildOperatorProfileSeed, mergeOperatorProfileSeed } from "../lib/operatorProfileSeed.js";
 import { extractPlannedActivities } from "../lib/agentPlannedActivities.js";
-import { computeAgentLevel, resolveTierLadder } from "../lib/agentLevel.js";
+import { buildAgentLevelGuide, computeAgentLevel, resolveTierLadder } from "../lib/agentLevel.js";
 import { canClaimFinalTourPayout } from "../lib/tourLifecycle.js";
 import { balanceAfterAdvances, balanceDisputeDeadline, computeAdvanceOffer, maxAdvanceRequest, ADVANCE_TRANCHE, TOUR_PAYOUT_POLICY_VERSION, tourPayoutPolicyAt } from "../lib/tourPayoutPolicy.js";
 import { loadAdvanceTotals, loadAdvanceTotalsFor, loadOperatorStanding } from "../lib/tourPayouts.js";
 import { checkAdvanceExposure } from "../lib/tourPayoutControls.js";
 import { classifyOperatorCaseResponsibility } from "../lib/tourCaseResponsibility.js";
-import { reconcileTourPackages } from "../lib/operatorPackages.js";
+import { operatorPackageRegister, reconcileTourPackages } from "../lib/operatorPackages.js";
 import { OPERATOR_CONTRACT_CURRENT_VERSION, effectiveOperatorContractVersion, loadOperatorContractTemplate } from "../lib/operatorContract.js";
 import { photoLimitBreaches, photoLimitMessage } from "../lib/operatorPhotoLimits.js";
 import { customerRecordReference, isCustomerRecordReference, matchesCustomerRecordReference } from "../lib/customerBookingReference.js";
@@ -273,81 +286,6 @@ function hasTimeToken(value: string): boolean {
   const v = String(value || "").trim();
   if (!v) return false;
   return /(\b([01]?\d|2[0-3]):[0-5]\d\b)|(\b(1[0-2]|0?[1-9])\s?(am|pm)\b)/i.test(v);
-}
-
-function countFromActivityShape(value: unknown): number {
-  if (typeof value === "string") {
-    const lines = value
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .filter(Boolean)
-      .filter((line) => !/^day\s*\d+\s*:?.*$/i.test(line));
-    return lines.length;
-  }
-
-  if (Array.isArray(value)) {
-    return value.reduce((sum, item) => sum + countFromActivityShape(item), 0);
-  }
-
-  if (!value || typeof value !== "object") return 0;
-
-  const obj = value as Record<string, unknown>;
-
-  if (Array.isArray(obj.itinerary)) {
-    return countFromActivityShape(obj.itinerary);
-  }
-
-  const nestedCount =
-    countFromActivityShape(obj.timeline)
-    + countFromActivityShape(obj.events)
-    + countFromActivityShape(obj.activities);
-  if (nestedCount > 0) return nestedCount;
-
-  const label = String(obj.label || obj.activity || obj.name || obj.title || "").trim();
-  const description = String(obj.description || obj.notes || "").trim();
-  const time = String(obj.time || obj.startTime || "").trim();
-
-  if (label || (time && description)) return 1;
-  return 0;
-}
-
-function estimatePlannedActivityCount(metadata: unknown, packageSnapshot: unknown): number {
-  const md = metadata && typeof metadata === "object" && !Array.isArray(metadata)
-    ? (metadata as Record<string, unknown>)
-    : ({} as Record<string, unknown>);
-  const pkg = packageSnapshot && typeof packageSnapshot === "object" && !Array.isArray(packageSnapshot)
-    ? (packageSnapshot as Record<string, unknown>)
-    : ({} as Record<string, unknown>);
-
-  const candidates: unknown[] = [
-    (md.servicePlan as any)?.activities,
-    (md.agentPlan as any)?.activities,
-    (md.plan as any)?.activities,
-    (md.agreedPlan as any)?.activities,
-    (md.confirmedPlan as any)?.activities,
-    md.itinerary,
-    md.activities,
-    md.servicePlan,
-    md.agentPlan,
-    md.plan,
-    md.agreedPlan,
-    md.confirmedPlan,
-    pkg.itinerary,
-    (pkg.package as any)?.itinerary,
-    (pkg.selectedPackage as any)?.itinerary,
-    (pkg.details as any)?.itinerary,
-    (pkg.dayByDay as any)?.itinerary,
-    pkg.timeline,
-    pkg,
-  ];
-
-  for (const candidate of candidates) {
-    const count = countFromActivityShape(candidate);
-    if (count > 0) return count;
-  }
-
-  const fallbackText = extractPlannedActivities(metadata, packageSnapshot);
-  return countFromActivityShape(fallbackText);
 }
 
 const itineraryTimelineSchema = z
@@ -856,6 +794,11 @@ router.get(
   asyncHandler(async (req: any, res) => {
     const gate = await getActiveAgent(req as AuthedRequest);
     if (!gate.ok) return res.status(gate.status).json({ ok: false, error: gate.error });
+    if (req.query.page != null) {
+      const parsed = z.object({ page:z.coerce.number().int().min(1).max(100000), pageSize:z.coerce.number().int().min(1).max(100).default(25), q:z.string().trim().max(150).default(""), view:z.enum(caseViews).default("all") }).strict().safeParse(req.query);
+      if (!parsed.success) return res.status(400).json({error:"Invalid case inbox query"});
+      return res.json(await loadOperatorCaseInbox(prisma,gate.agent.id,parsed.data));
+    }
     const status = String(req.query?.status || "").trim().toUpperCase();
     const cases = await prisma.tourCase.findMany({
       where: {
@@ -931,7 +874,8 @@ router.get(
       const responsibility = classifyOperatorCaseResponsibility({ bookingOperatorAgentId: booking.operatorAgentId, requestingAgentId: gate.agent.id, paymentStatus: booking.paymentStatus, eventTypes: item.events.map((event) => event.type) });
       return responsibility.visible ? [{ ...item, operatorReceiptStatus: responsibility.status }] : [];
     });
-    return res.json({ ok: true, cases: visibleCases });
+    const financials = await loadOperatorCaseFinancials(prisma, booking.id, visibleCases.map(item => item.id));
+    return res.json({ ok: true, cases: visibleCases.map(item => ({ ...item, financialRecords: financials.get(item.id) || [] })) });
   })
 );
 
@@ -951,6 +895,7 @@ router.post(
     const responsibility = classifyOperatorCaseResponsibility({ bookingOperatorAgentId: item.booking.operatorAgentId, requestingAgentId: gate.agent.id, paymentStatus: item.booking.paymentStatus, eventTypes: item.events.map((event) => event.type) });
     if (!responsibility.visible || !responsibility.canRespond) return res.status(403).json({ error: "This case has not been delivered to this operator by NoLSAF", code: responsibility.status });
     if (["CLOSED", "WITHDRAWN", "RESOLVED", "REJECTED"].includes(item.status)) return res.status(409).json({ error: "Case is closed" });
+    if (["CANCELLATION", "REFUND"].includes(item.type) && item.status === "APPROVED") return res.status(409).json({ error: "NoLSAF has approved the refund decision. This record is read-only while settlement is tracked.", code: "CASE_DECISION_LOCKED" });
     if (["CANCELLATION", "REFUND"].includes(item.type) && ["RESOLVE", "REJECT"].includes(action)) return res.status(403).json({ error: "Cancellation and refund decisions require NoLSAF review" });
     const status = action === "ACKNOWLEDGE" ? "ACKNOWLEDGED" : action === "ESCALATE" ? "ESCALATED" : action === "RESOLVE" ? "RESOLVED" : "REJECTED";
     const updated = await prisma.$transaction(async (tx) => {
@@ -1001,6 +946,7 @@ router.post(
     if (!item) return res.status(404).json({ error: "Case not found" });
     const responsibility = classifyOperatorCaseResponsibility({ bookingOperatorAgentId: item.booking.operatorAgentId, requestingAgentId: gate.agent.id, paymentStatus: item.booking.paymentStatus, eventTypes: item.events.map((event) => event.type) });
     if (responsibility.status !== "RECEIVED") return res.status(409).json({ error: "Acknowledge receipt of this case before submitting operator evidence", code: "CASE_NOT_RECEIVED" });
+    if (item.status === "APPROVED") return res.status(409).json({ error: "The refund decision is approved. Contact NoLSAF if further evidence must be reviewed.", code: "CASE_DECISION_LOCKED" });
     if (["WITHDRAWN", "CLOSED", "RESOLVED", "REJECTED"].includes(item.status)) return res.status(409).json({ error: "Case is closed" });
     const updated = await prisma.$transaction(async (tx) => {
       const value = await tx.tourCase.update({ where: { id: item.id }, data: { status: "UNDER_REVIEW" } });
@@ -1096,6 +1042,27 @@ router.post(
     return res.json({ ok: true, workflow: nextWorkflow });
   })
 );
+
+// Read-only dashboard; the paid-booking scope matches the operator web workspace.
+router.get("/payout-policy", requireRole("AGENT") as RequestHandler, limitAgentPortalRead as any, asyncHandler(async (req: any, res) => {
+  const gate = await getActiveAgent(req as AuthedRequest);
+  if (!gate.ok) return res.status(gate.status).json({ ok: false, error: gate.error, message: gate.message });
+  res.json({ ok: true, policy: operatorPayoutPolicyDocument });
+}));
+
+router.get("/packages/performance", requireRole("AGENT") as RequestHandler, limitAgentPortalRead as any, asyncHandler(async (req: any, res) => {
+  const gate = await getActiveAgent(req as AuthedRequest);
+  if (!gate.ok) return res.status(gate.status).json({ ok: false, error: gate.error, message: gate.message });
+  const keys = operatorPackageRegister(gate.agent.operatorProfile).packages.filter(pkg => pkg.state === "LIVE" || pkg.state === "LIVE_WITH_CHANGES").map(pkg => pkg.key);
+  return res.json({ ok: true, performance: await loadOperatorPackagePerformance(prisma, gate.agent.id, keys) });
+}));
+
+router.get("/home-summary", requireRole("AGENT") as RequestHandler, limitAgentPortalRead as any, asyncHandler(async (req: any, res) => {
+  const gate = await getActiveAgent(req as AuthedRequest);
+  if (!gate.ok) return res.status(gate.status).json({ ok: false, error: gate.error, message: gate.message });
+  const dashboard = await loadOperatorDashboard(prisma, gate.agent.id);
+  return res.json({ ok: true, dashboard });
+}));
 
 // GET /api/agent/me
 router.get(
@@ -1231,6 +1198,7 @@ router.get(
             type: true,
             url: true,
             status: true,
+            reason: true,
             metadata: true,
             createdAt: true,
             updatedAt: true,
@@ -1267,6 +1235,9 @@ router.get(
             ? (doc.metadata as Record<string, any>)
             : {};
           return {
+            id: doc.id,
+            type: doc.type,
+            reason: doc.reason || null,
             url: String(doc.url),
             status: String(doc.status || "PENDING").toUpperCase(),
             uploadedAt: String(md.uploadedAt || doc.createdAt?.toISOString?.() || ""),
@@ -1305,6 +1276,7 @@ router.get(
       // Non-blocking fallback: keep existing operator profile response.
     }
 
+    const packageRegister = operatorPackageRegister(operatorProfile);
     return res.json({
       ok: true,
       agent: {
@@ -1314,6 +1286,7 @@ router.get(
         status: agent.status,
         level: levelInfo.level,
         levelBenefits: levelInfo.benefits,
+        levelGuide: buildAgentLevelGuide(tiers),
         levelProgress: levelInfo.next,
         completedTrips: levelInfo.completedTours,
         noLSAFRevenue: levelInfo.noLSAFRevenue,
@@ -1328,6 +1301,8 @@ router.get(
         maxActiveRequests: (agent as any).maxActiveRequests ?? null,
         currentActiveRequests: (agent as any).currentActiveRequests ?? null,
         operatorProfile,
+        approvedPackages: packageRegister.packages.filter(pkg => pkg.state === "LIVE" || pkg.state === "LIVE_WITH_CHANGES").map(pkg => ({ key: pkg.key, item: pkg.item })),
+        packageReview: { profileApproved: packageRegister.profileApproved, underReview: packageRegister.underReview },
         employmentCommencedAt: (agent as any).createdAt ?? null,
         employmentType: (agent as any)?.applications?.[0]?.job?.type ?? null,
         employmentTitle: (agent as any)?.applications?.[0]?.job?.title ?? null,
@@ -1643,6 +1618,17 @@ router.post(
       agentEmail: agent.user?.email ?? null,
     };
 
+    if (meta.category === "partner_support") {
+      const channel = supportChannel(req);
+      const result = await prisma.$transaction(async tx => {
+        const notice = await tx.notification.create({ data: { userId:null, ownerId:null, type:"agent", unread:true, requiresAction:true, title:parsed.data.title, body:parsed.data.body, meta:{...meta,agentUserId:authedId,supportChannel:channel.channel,supportChannelEvidence:channel.channelEvidence,supportClient:channel.client} } });
+        const conversation = await attachOperatorSupport(tx, notice);
+        await auditOrThrow(tx,req,"OPERATOR_SUPPORT_SUBMITTED","CHATBOT_CONVERSATION",null,{requestId:notice.id},conversation.id);
+        return { id:notice.id, conversationId:conversation.id };
+      });
+      return res.json({ok:true,...result});
+    }
+
     const created = await prisma.notification.create({
       data: {
         userId: null,
@@ -1659,6 +1645,18 @@ router.post(
     return res.json({ ok: true, id: created.id });
   })
 );
+
+router.get("/support-requests/:requestId",requireRole("AGENT") as RequestHandler,limitAgentPortalRead as any,asyncHandler(async(req:any,res)=>{
+  const id=Number(req.params.requestId);if(!Number.isSafeInteger(id)||id<=0)return res.status(400).json({error:"Invalid support request"});
+  try{const thread=await operatorSupportThread(prisma,req.user.id,id);return res.json({ok:true,thread});}catch(error:any){return res.status(error.status||503).json({error:error.status?error.message:"Support history could not load."});}
+}));
+
+router.post("/support-requests/:requestId/replies",requireRole("AGENT") as RequestHandler,limitAgentProfileWrite as any,asyncHandler(async(req:any,res)=>{
+ const gate=await getActiveAgent(req as AuthedRequest);if(!gate.ok)return res.status(gate.status).json({error:gate.error});
+ const id=Number(req.params.requestId),content=typeof req.body?.content==="string"?req.body.content.trim():"";
+ if(!Number.isSafeInteger(id)||id<=0||content.length<1||content.length>4000)return res.status(400).json({error:"Add a reply of up to 4000 characters."});
+ try{const result=await replyOperatorSupport(prisma,req,id,content);return res.json({ok:true,...result});}catch(error:any){return res.status(error.status||503).json({error:error.status?error.message:"Reply could not be confirmed. Reload before retrying."});}
+}));
 
 // GET /api/agent/revenues
 // Returns per-trip revenue breakdown + summary totals for the authenticated agent.
@@ -2482,6 +2480,7 @@ router.get(
           title: t.destination ? `${t.title} • ${t.destination}` : t.title,
           description: null,
           plannedActivities,
+          activityPlan: buildOperatorActivityPlan({ metadata: t.metadata, packageSnapshot: t.packageSnapshot, plannedActivities }),
           packageSnapshot: t.packageSnapshot || null,
           metadata: t.metadata || null,
           activityChecks,
@@ -2546,16 +2545,21 @@ router.post(
 
     const booking = await prisma.tourBooking.findFirst({
       where: { id: idNum, operatorAgentId: agent.id, ...paidTourBookingWhere() },
-      select: { id: true, metadata: true, packageSnapshot: true, status: true },
+      select: { id: true, metadata: true, packageSnapshot: true, status: true, endDate: true, updatedAt: true },
     });
     if (!booking) return res.status(404).json({ error: "Not found" });
 
     const statusUpper = String(booking.status || "").toUpperCase();
-    if (statusUpper.includes("CANCEL") || statusUpper.includes("COMPLETE")) {
+    if (statusUpper.includes("CANCEL") || statusUpper.includes("COMPLETE") || ["REFUNDED", "REJECTED", "EXPIRED", "DONE", "FINISHED", "CHECKED_OUT"].includes(statusUpper)) {
       return res.status(400).json({ error: "Cannot update checklist for cancelled/completed booking" });
     }
 
-    const { activityId, checked, totalActivities } = bodyParsed.data;
+    const { activityId, checked } = bodyParsed.data;
+    const plan = buildOperatorActivityPlan({ metadata: booking.metadata, packageSnapshot: booking.packageSnapshot, plannedActivities: extractPlannedActivities(booking.metadata, booking.packageSnapshot) });
+    const activityIds = plan.flatMap(day => day.items.map(item => item.id));
+    if (!activityIds.length || new Set(activityIds).size !== activityIds.length || !activityIds.includes(activityId)) {
+      return res.status(409).json({ ok: false, error: "Activity is not in the current booked itinerary. Refresh this booking." });
+    }
     const nowIso = new Date().toISOString();
     const md = booking.metadata && typeof booking.metadata === "object" && !Array.isArray(booking.metadata)
       ? ({ ...(booking.metadata as any) } as Record<string, any>)
@@ -2587,9 +2591,13 @@ router.post(
       });
     }
 
-    const checks = progress.checks && typeof progress.checks === "object" && !Array.isArray(progress.checks)
-      ? ({ ...(progress.checks as any) } as Record<string, any>)
-      : ({} as Record<string, any>);
+    const checksSource = progress.checks && typeof progress.checks === "object" && !Array.isArray(progress.checks)
+      ? progress.checks
+      : (md.activityChecks && typeof md.activityChecks === "object" && !Array.isArray(md.activityChecks) ? md.activityChecks : {});
+    const checks: Record<string, any> = Object.fromEntries(Object.entries(checksSource).flatMap(([id, value]) => {
+      const at = typeof value === "string" ? value : (value as any)?.checkedAt;
+      return typeof at === "string" && Number.isFinite(Date.parse(at)) ? [[id, typeof value === "string" ? { checkedAt: at } : value]] : [];
+    }));
 
     if (checked) {
       checks[activityId] = {
@@ -2615,11 +2623,8 @@ router.post(
     progress.updatedAt = nowIso;
     progress.updatedByAgentId = agent.id;
 
-    const expectedCount = Math.max(
-      estimatePlannedActivityCount(booking.metadata, booking.packageSnapshot),
-      Number.isFinite(Number(totalActivities)) ? Number(totalActivities) : 0,
-    );
-    const checkedCount = Object.keys(checks).length;
+    const expectedCount = activityIds.length;
+    const checkedCount = activityIds.filter(id => Boolean(checks[id])).length;
     if (expectedCount > 0 && checkedCount >= expectedCount) {
       progress.lockedAt = nowIso;
       progress.lockedByAgentId = agent.id;
@@ -2632,8 +2637,8 @@ router.post(
       && !["OPERATOR_COMPLETED", "COMPLETED"].includes(String(booking.status || "").toUpperCase());
     const operatorCompletedAt = new Date(nowIso);
 
-    await prisma.tourBooking.update({
-      where: { id: booking.id },
+    const saved = await prisma.tourBooking.updateMany({
+      where: { id: booking.id, operatorAgentId: agent.id, updatedAt: booking.updatedAt, status: booking.status },
       data: {
         metadata: md as any,
         ...(shouldMarkOperatorCompleted ? {
@@ -2642,8 +2647,8 @@ router.post(
           disputeWindowEndsAt: balanceDisputeDeadline(operatorCompletedAt, booking.endDate),
         } : {}),
       },
-      select: { id: true },
     });
+    if (saved.count !== 1) return res.status(409).json({ ok: false, error: "This booking changed on another device. Refresh before updating the checklist." });
 
     const flatChecks = Object.fromEntries(
       Object.entries(checks)
@@ -2688,7 +2693,7 @@ router.get(
     }
 
     const t = await prisma.tourBooking.findFirst({
-      where: { id: idNum, operatorAgentId: agent.id, ...paidTourBookingWhere() },
+      where: { id: idNum, operatorAgentId: agent.id, OR: [paidTourBookingWhere(), { paymentStatus: "REFUNDED" }] },
       select: {
         id: true,
         bookingCode: true,
@@ -2715,6 +2720,7 @@ router.get(
         payoutPaidAt: true,
         operatorPayoutAmount: true,
         completedAt: true,
+        paidAt: true,
         createdAt: true,
         updatedAt: true,
       },
@@ -2744,6 +2750,7 @@ router.get(
         bookingCode: t.bookingCode,
         ref: customerRecordReference("tour", t.id),
         packageId: t.packageId || null,
+        activityPlan: buildOperatorActivityPlan({ metadata: t.metadata, packageSnapshot: t.packageSnapshot, plannedActivities: extractPlannedActivities(t.metadata, t.packageSnapshot) }),
         packageSnapshot: t.packageSnapshot || null,
         operatorSnapshot: t.operatorSnapshot || null,
         title: t.destination ? `${t.title} • ${t.destination}` : t.title,
@@ -2754,6 +2761,7 @@ router.get(
         payoutStatus: t.payoutStatus || null,
         payoutPaidAt: t.payoutPaidAt ? t.payoutPaidAt.toISOString() : null,
         operatorPayoutAmount: t.operatorPayoutAmount != null ? Number(t.operatorPayoutAmount) : null,
+        paidAt: t.paidAt ? t.paidAt.toISOString() : null,
         createdAt: t.createdAt,
         updatedAt: t.updatedAt,
         tripDate: t.startDate ? t.startDate.toISOString() : null,
@@ -2803,10 +2811,13 @@ router.post(
 
     const booking = await prisma.tourBooking.findFirst({
       where: { id: idNum, operatorAgentId: agent.id, ...paidTourBookingWhere() },
-      select: { id: true, bookingCode: true, metadata: true, status: true },
+      select: { id: true, bookingCode: true, metadata: true, status: true, updatedAt: true },
     });
 
     if (!booking) return res.status(404).json({ error: "Not found" });
+    if (["OPERATOR_COMPLETED", "COMPLETED", "DONE", "FINISHED", "CHECKED_OUT", "CANCELED", "CANCELLED", "REFUNDED", "EXPIRED", "REJECTED"].includes(String(booking.status || "").toUpperCase())) {
+      return res.status(409).json({ ok: false, error: "Pickup validation is closed for this booking" });
+    }
 
     const expectedSuffix = String(booking.bookingCode || "")
       .replace(/[^a-zA-Z0-9]/g, "")
@@ -2827,6 +2838,8 @@ router.post(
     const md = booking.metadata && typeof booking.metadata === "object" && !Array.isArray(booking.metadata)
       ? ({ ...(booking.metadata as any) } as Record<string, any>)
       : ({} as Record<string, any>);
+
+    if (md.pickupValidation?.validated === true) return res.json({ ok: true, pickupValidation: md.pickupValidation, status: booking.status });
 
     const nowIso = new Date().toISOString();
     const event = {
@@ -2903,14 +2916,14 @@ router.post(
         : []),
     ].slice(-100);
 
-    await prisma.tourBooking.update({
-      where: { id: booking.id },
+    const saved = await prisma.tourBooking.updateMany({
+      where: { id: booking.id, operatorAgentId: agent.id, updatedAt: booking.updatedAt, status: booking.status },
       data: {
         metadata: md as any,
         ...(shouldAdvance ? { status: "IN_PROGRESS" } : {}),
       },
-      select: { id: true },
     });
+    if (saved.count !== 1) return res.status(409).json({ ok: false, error: "This booking changed on another device. Refresh before validating pickup." });
 
     if (shouldAdvance) {
       await alertAdminsAboutOperator("tour_trip_started", agent, { tourBookingId: booking.id, bookingCode: booking.bookingCode });
@@ -3031,7 +3044,7 @@ router.get(
     if (!gate.ok) return res.status(gate.status).json({ ok: false, error: gate.error, message: gate.message });
     const agent = gate.agent;
 
-    const paramsParsed = idParamsSchema.safeParse(req.params || {});
+    const paramsParsed = idParamsSchema.safeParse({ id: req.params.id });
     if (!paramsParsed.success) return res.status(400).json({ error: "Invalid id" });
 
     const idNum = Number(paramsParsed.data.id);
@@ -3061,15 +3074,18 @@ router.get(
       : ({} as Record<string, any>);
     const members = Array.isArray(md.groupMembers) ? md.groupMembers : [];
 
+    res.setHeader("Cache-Control", "private, no-store");
     return res.json({
       ok: true,
       bookingId: booking.id,
+      bookingRef: customerRecordReference("tour", booking.id),
       bookingCode: booking.bookingCode,
       title: booking.title,
       destination: booking.destination || null,
       startDate: booking.startDate ? booking.startDate.toISOString() : null,
       status: booking.status,
       travelerCount: booking.travelerCount,
+      bookingDocuments: Array.isArray(md.travellerDocuments) ? md.travellerDocuments.map((doc: any) => ({ ...doc, revisionToken: tripDocumentRevision(doc) })) : [],
       leadGuest: {
         fullName: booking.guestName || null,
         email: booking.guestEmail || null,
@@ -3101,8 +3117,18 @@ router.get(
         }
         return {
           id: m.id || null,
+          revisionToken: travellerRevision(m),
           fullName: m.fullName || null,
           nationality: m.nationality || null,
+          dateOfBirth: m.dateOfBirth || null,
+          documentNumber: m.documentNumber || null,
+          documentType: m.documentType || null,
+          documentExpiry: m.documentExpiry || null,
+          email: m.email || null,
+          notes: m.notes || null,
+          updatedAt: m.updatedAt || null,
+          permitHistory: Array.isArray(m.permitHistory) ? m.permitHistory : [],
+          documentConcerns: Array.isArray(m.documentConcerns) ? m.documentConcerns : [],
           phone: m.phone || null,
           relation: m.relation || null,
           photoUrl: m.photoUrl || null,
@@ -3117,7 +3143,57 @@ router.get(
   })
 );
 
+router.post("/tour-bookings/:id/cases/:caseId/evidence/preview",requireRole("AGENT") as RequestHandler,limitAgentPortalRead as any,asyncHandler(async(req:any,res)=>{
+  const gate=await getActiveAgent(req as AuthedRequest);if(!gate.ok)return res.status(gate.status).json({error:gate.error});
+  const parsed=z.object({eventId:z.number().int().positive(),documentIndex:z.number().int().min(0).max(49),page:z.number().int().min(1).max(1000).default(1)}).strict().safeParse(req.body);
+  const bookingId=Number(req.params.id),caseId=Number(req.params.caseId);
+  if(!parsed.success||!Number.isSafeInteger(bookingId)||bookingId<=0||!Number.isSafeInteger(caseId)||caseId<=0)return res.status(400).json({error:"Invalid evidence preview request"});
+  try{const result=await loadOperatorCasePreview(prisma,gate.agent.id,bookingId,caseId,parsed.data.eventId,parsed.data.documentIndex,parsed.data.page);res.setHeader("Cache-Control","private, no-store");return res.json({ok:true,...result});}
+  catch(error:any){return res.status([400,403,404].includes(error.status)?error.status:503).json({error:[400,403,404].includes(error.status)?error.message:"Evidence preview could not load. Retry when the connection returns."});}
+}));
+
+const documentPreviewSchema = z.object({ scope: z.enum(["booking", "traveller"]), documentId: z.string().min(1).max(150).optional(), memberId: z.string().min(1).max(120).optional(), documentIndex: z.number().int().min(0).max(49).optional(), expectedRevision: z.string().regex(/^[a-f0-9]{64}$/).optional(), page: z.number().int().min(1).max(1000).default(1) }).strict();
+router.post("/tour-bookings/:id/documents/preview", requireRole("AGENT") as RequestHandler, limitAgentPortalRead as any, asyncHandler(async (req: any, res) => {
+  const gate = await getActiveAgent(req as AuthedRequest);
+  if (!gate.ok) return res.status(gate.status).json({ ok: false, error: gate.error });
+  const parsed = documentPreviewSchema.safeParse(req.body), id = Number(req.params.id);
+  if (!parsed.success || !Number.isSafeInteger(id) || id <= 0) return res.status(400).json({ error: "Invalid document preview request" });
+  try { const preview = await loadTourDocumentPreview(prisma, gate.agent.id, id, parsed.data); res.setHeader("Cache-Control", "private, no-store"); return res.json({ ok: true, ...preview }); }
+  catch (error: any) { return res.status([400, 403, 404, 409].includes(error?.status) ? error.status : 503).json({ ok: false, error: [400, 403, 404, 409].includes(error?.status) ? error.message : "Document preview is unavailable. Retry or open the original file." }); }
+}));
+
+const tripDocumentReviewSchema = z.object({ reviewStatus: z.enum(["PENDING_REVIEW", "ACCEPTED", "NEEDS_CORRECTION"]), reviewNote: z.string().max(500).default(""), expectedRevision: z.string().regex(/^[a-f0-9]{64}$/).optional() }).strict();
+router.post("/tour-bookings/:id/documents/:documentId/review", requireRole("AGENT") as RequestHandler, limitAgentProfileWrite as any, asyncHandler(async (req: any, res) => {
+  const gate = await getActiveAgent(req as AuthedRequest);
+  if (!gate.ok) return res.status(gate.status).json({ ok: false, error: gate.error });
+  const parsed = tripDocumentReviewSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "Invalid document review" });
+  if (parsed.data.reviewStatus === "NEEDS_CORRECTION" && parsed.data.reviewNote.trim().length < 5) return res.status(400).json({ error: "Explain what the traveller needs to correct" });
+  const id = Number(req.params.id), documentId = String(req.params.documentId || "");
+  if (!Number.isSafeInteger(id) || id <= 0 || !documentId) return res.status(400).json({ error: "Invalid booking or document" });
+  const booking = await prisma.tourBooking.findFirst({ where: { id, operatorAgentId: gate.agent.id, ...paidTourBookingWhere() }, select: { id: true, bookingCode: true, customerId: true, status: true, metadata: true, updatedAt: true } });
+  if (!booking || !booking.customerId) return res.status(404).json({ error: "Booking not found" });
+  if (["COMPLETED", "OPERATOR_COMPLETED", "CANCELED", "CANCELLED", "REFUNDED"].includes(booking.status)) return res.status(409).json({ error: "Document review is closed for this booking" });
+  const md = booking.metadata && typeof booking.metadata === "object" && !Array.isArray(booking.metadata) ? { ...(booking.metadata as any) } : {};
+  const docs: any[] = Array.isArray(md.travellerDocuments) ? md.travellerDocuments : [];
+  const index = docs.findIndex(doc => String(doc.id) === documentId);
+  if (index < 0) return res.status(404).json({ error: "Document not found in this booking" });
+  if (parsed.data.expectedRevision && parsed.data.expectedRevision !== tripDocumentRevision(docs[index])) return res.status(409).json({ error: "The traveller replaced this file. Reload and review the latest version before saving." });
+  const now = new Date().toISOString(), note = parsed.data.reviewNote.trim() || null;
+  const document = { ...docs[index], correctionStatus: parsed.data.reviewStatus === "NEEDS_CORRECTION" ? "REQUESTED" : parsed.data.reviewStatus === "ACCEPTED" && docs[index].correctionStatus ? "RESOLVED" : docs[index].correctionStatus || null, correctionRequestedAt: parsed.data.reviewStatus === "NEEDS_CORRECTION" ? now : docs[index].correctionRequestedAt || null, correctionResolvedAt: parsed.data.reviewStatus === "NEEDS_CORRECTION" ? null : parsed.data.reviewStatus === "ACCEPTED" && docs[index].correctionStatus ? now : docs[index].correctionResolvedAt || null, reviewStatus: parsed.data.reviewStatus, reviewNote: note, reviewedAt: now, reviewHistory: [...(Array.isArray(docs[index].reviewHistory) ? docs[index].reviewHistory : []), { id: travellerEventId(), status: parsed.data.reviewStatus, note, at: now, revision: docs[index].revision || 1, byAgentId: gate.agent.id }].slice(-50) };
+  md.travellerDocuments = docs.map((doc, i) => i === index ? document : doc);
+  const notice = await prisma.$transaction(async tx => {
+    const saved = await tx.tourBooking.updateMany({ where: { id: booking.id, operatorAgentId: gate.agent.id, updatedAt: booking.updatedAt }, data: { metadata: md } });
+    if (saved.count !== 1) return null;
+    return createUserNotification(tx, booking.customerId!, "tour_booking_document_reviewed", { ...travellerFeedbackTarget(booking), documentId, documentLabel: document.label, reviewStatus: parsed.data.reviewStatus, reviewNote: note });
+  });
+  if (!notice) return res.status(409).json({ error: "Trip documents changed. Reload before reviewing." });
+  publishUserNotification(notice, "tour_booking_document_reviewed");
+  return res.json({ ok: true, document });
+}));
+
 const permitStatusSchema = z.object({
+  expectedRevision: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   permitStatus: z.enum(["NOT_STARTED", "PROCESSING", "APPROVED", "REJECTED"]),
   permitNote: z.string().max(500).optional().default(""),
 });
@@ -3135,7 +3211,7 @@ router.patch(
     if (!gate.ok) return res.status(gate.status).json({ ok: false, error: gate.error, message: gate.message });
     const agent = gate.agent;
 
-    const paramsParsed = idParamsSchema.safeParse(req.params || {});
+    const paramsParsed = idParamsSchema.safeParse({ id: req.params.id });
     if (!paramsParsed.success) return res.status(400).json({ error: "Invalid id" });
 
     const idNum = Number(paramsParsed.data.id);
@@ -3151,9 +3227,10 @@ router.patch(
 
     const booking = await prisma.tourBooking.findFirst({
       where: { id: idNum, operatorAgentId: agent.id, ...paidTourBookingWhere() },
-      select: { id: true, metadata: true },
+      select: { id: true, metadata: true, status: true, bookingCode: true, customerId: true, updatedAt: true },
     });
     if (!booking) return res.status(404).json({ error: "Not found" });
+    if (["COMPLETED", "OPERATOR_COMPLETED", "DONE", "FINISHED", "CHECKED_OUT", "CANCELED", "CANCELLED", "REFUNDED", "EXPIRED", "REJECTED"].includes(String(booking.status || "").toUpperCase())) return res.status(409).json({ ok: false, error: "Permit processing is closed for this booking" });
 
     const md = booking.metadata && typeof booking.metadata === "object" && !Array.isArray(booking.metadata)
       ? ({ ...(booking.metadata as any) } as Record<string, any>)
@@ -3162,22 +3239,29 @@ router.patch(
 
     const memberIndex = members.findIndex((m: any) => String(m.id) === memberId);
     if (memberIndex < 0) return res.status(404).json({ error: "Traveller not found" });
+    if (bodyParsed.data.expectedRevision && bodyParsed.data.expectedRevision !== travellerRevision(members[memberIndex])) return res.status(409).json({ error: "Traveller details changed. Reload and review the latest submission before saving." });
 
+    if (bodyParsed.data.permitStatus === "REJECTED" && bodyParsed.data.permitNote.trim().length < 5) return res.status(400).json({ ok: false, error: "Explain what the traveller needs to correct." });
     const nowIso = new Date().toISOString();
     members[memberIndex] = {
       ...members[memberIndex],
+      documentConcerns: ["PROCESSING", "APPROVED"].includes(bodyParsed.data.permitStatus) ? reviewCorrections(members[memberIndex], nowIso, agent.id) : members[memberIndex].documentConcerns || [],
       permitStatus: bodyParsed.data.permitStatus,
       permitNote: bodyParsed.data.permitNote?.trim() || null,
       permitUpdatedAt: nowIso,
       permitUpdatedByAgentId: agent.id,
+      permitHistory: permitHistory(members[memberIndex], bodyParsed.data.permitStatus, bodyParsed.data.permitNote?.trim() || null, agent.id, nowIso),
     };
     md.groupMembers = members;
 
-    await prisma.tourBooking.update({
-      where: { id: booking.id },
-      data: { metadata: md as any },
-      select: { id: true },
+    const notice = await prisma.$transaction(async (tx) => {
+      const saved = await tx.tourBooking.updateMany({ where: { id: booking.id, operatorAgentId: agent.id, updatedAt: booking.updatedAt }, data: { metadata: md as any } });
+      if (saved.count !== 1) return null;
+      if (!booking.customerId) throw new Error("No traveller account is linked to this booking");
+      return createUserNotification(tx, booking.customerId, "tour_permit_status", { ...travellerFeedbackTarget(booking, memberId), memberName: members[memberIndex].fullName || null, permitStatus: bodyParsed.data.permitStatus, permitNote: bodyParsed.data.permitNote.trim() || null });
     });
+    if (!notice) return res.status(409).json({ ok: false, error: "Traveller details changed. Reload before updating permit processing." });
+    publishUserNotification(notice, "tour_permit_status");
 
     return res.json({
       ok: true,
@@ -3197,7 +3281,8 @@ router.patch(
 // Operator raises a document concern and notifies the customer.
 // ============================================================
 const documentConcernSchema = z.object({
-  message: z.string().min(5).max(500),
+  expectedRevision: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+  message: z.string().trim().min(5).max(500),
   concernType: z.enum(["MISSING_DOCUMENT", "MISMATCH", "EXPIRED", "UNREADABLE", "OTHER"]).default("OTHER"),
 });
 
@@ -3210,7 +3295,7 @@ router.post(
     if (!gate.ok) return res.status(gate.status).json({ ok: false, error: gate.error, message: gate.message });
     const agent = gate.agent;
 
-    const paramsParsed = idParamsSchema.safeParse(req.params || {});
+    const paramsParsed = idParamsSchema.safeParse({ id: req.params.id });
     if (!paramsParsed.success) return res.status(400).json({ error: "Invalid id" });
 
     const idNum = Number(paramsParsed.data.id);
@@ -3226,9 +3311,10 @@ router.post(
 
     const booking = await prisma.tourBooking.findFirst({
       where: { id: idNum, operatorAgentId: agent.id, ...paidTourBookingWhere() },
-      select: { id: true, bookingCode: true, customerId: true, metadata: true },
+      select: { id: true, bookingCode: true, customerId: true, metadata: true, status: true, updatedAt: true },
     });
     if (!booking) return res.status(404).json({ error: "Not found" });
+    if (["COMPLETED", "OPERATOR_COMPLETED", "DONE", "FINISHED", "CHECKED_OUT", "CANCELED", "CANCELLED", "REFUNDED", "EXPIRED", "REJECTED"].includes(String(booking.status || "").toUpperCase())) return res.status(409).json({ ok: false, error: "Permit processing is closed for this booking" });
     if (!booking.customerId) return res.status(400).json({ error: "No customer linked to this booking" });
 
     const md = booking.metadata && typeof booking.metadata === "object" && !Array.isArray(booking.metadata)
@@ -3237,16 +3323,20 @@ router.post(
     const members = Array.isArray(md.groupMembers) ? md.groupMembers : [];
     const member = members.find((m: any) => String(m.id) === memberId);
     if (!member) return res.status(404).json({ error: "Traveller not found" });
+    if (bodyParsed.data.expectedRevision && bodyParsed.data.expectedRevision !== travellerRevision(member)) return res.status(409).json({ error: "Traveller details changed. Reload before requesting a correction." });
 
-    await notifyUser(booking.customerId, "document_concern", {
-      bookingCode: booking.bookingCode || "",
-      bookingId: booking.id,
-      memberName: member.fullName || "a traveller",
-      memberId,
-      concernType: bodyParsed.data.concernType,
-      message: bodyParsed.data.message.trim(),
-      operatorAgentId: agent.id,
+    const alreadyRecorded = (Array.isArray(member.documentConcerns) ? member.documentConcerns : []).some((entry: any) => (!entry.status || entry.status === "REQUESTED") && entry.concernType === bodyParsed.data.concernType && entry.message === bodyParsed.data.message.trim());
+    if (alreadyRecorded) return res.json({ ok: true, sent: true, alreadyRecorded: true });
+    const nowIso = new Date().toISOString();
+    const concern = { id: travellerEventId(), status: "REQUESTED", requestedAt: nowIso, concernType: bodyParsed.data.concernType, message: bodyParsed.data.message.trim(), createdAt: nowIso, byAgentId: agent.id };
+    md.groupMembers = members.map((m: any) => String(m.id) === memberId ? { ...m, permitStatus: "REJECTED", permitNote: concern.message, permitUpdatedAt: nowIso, permitHistory: permitHistory(m, "REJECTED", concern.message, agent.id, nowIso), documentConcerns: [...(Array.isArray(m.documentConcerns) ? m.documentConcerns : []), concern].slice(-50) } : m);
+    const notice = await prisma.$transaction(async (tx) => {
+      const saved = await tx.tourBooking.updateMany({ where: { id: booking.id, operatorAgentId: agent.id, updatedAt: booking.updatedAt }, data: { metadata: md as any } });
+      if (saved.count !== 1) return null;
+      return createUserNotification(tx, booking.customerId!, "document_concern", { ...travellerFeedbackTarget(booking, memberId), memberName: member.fullName || null, concernType: concern.concernType, message: concern.message, operatorAgentId: agent.id });
     });
+    if (!notice) return res.status(409).json({ ok: false, error: "Traveller details changed. Reload before sending feedback." });
+    publishUserNotification(notice, "document_concern");
     await alertAdminsAboutOperator("tour_traveller_document_concern", agent, {
       tourBookingId: booking.id,
       bookingCode: booking.bookingCode || "",

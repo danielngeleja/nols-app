@@ -711,6 +711,8 @@ export async function notifyOwner(ownerId: number, template: string, data: any) 
         title: "Evidence requested for your tour cancellation",
         body: `NoLSAF requested supporting evidence for tour cancellation case #${data.caseId || ""}. Open your tour booking and upload the requested files in the cancellation case.`
       },
+      agent_support_reply: { title: "NoLSAF replied to your support request", body: `Support request #${data.supportRequestId} has a new reply. Open the shared support record to read it.` },
+      agent_support_resolved: { title: "Your support request was resolved", body: `Support request #${data.supportRequestId} was marked resolved. Open the shared record to review the replies.` },
       tour_case_operator_message: {
         title: "Tour operator responded to your case",
         body: `Your tour operator added an update to case #${data.caseId || ""}${data.bookingCode ? ` for booking ${data.bookingCode}` : ""}. Open the tour booking to review the shared case activity.`
@@ -1414,6 +1416,18 @@ export async function createUserNotification(db: Pick<Prisma.TransactionClient, 
         title: data.title || "Group Stay Update",
         body: data.body || data.message || "You have an update on your group stay booking."
       },
+      agent_traveller_roster_updated: {
+        title: "Traveller details updated",
+        body: `The traveller group for booking ${data.bookingCode || ""} has changed. Open this booking to review its details and permit documents.`
+      },
+      tour_booking_document_reviewed: {
+        title: "Trip document review",
+        body: `Your operator reviewed ${data.documentLabel || "a trip document"} for booking ${data.bookingCode || ""}: ${String(data.reviewStatus || "updated").replace(/_/g, " ").toLowerCase()}.${data.reviewNote ? ` ${data.reviewNote}` : ""}`
+      },
+      tour_permit_status: {
+        title: "Traveller permit update",
+        body: `Permit processing for ${data.memberName || "a traveller"} on booking ${data.bookingCode || ""} is now ${String(data.permitStatus || "updated").replace(/_/g, " ").toLowerCase()}.${data.permitNote ? ` ${data.permitNote}` : ""}`
+      },
       document_concern: {
         title: "Document concern on your booking",
         body: `Your tour operator raised a concern about traveller documents for booking ${data.bookingCode || ""}${data.memberName ? ` (traveller: ${data.memberName})` : ""}: ${data.message || "Please review your uploaded documents."}`
@@ -1439,7 +1453,7 @@ export async function createUserNotification(db: Pick<Prisma.TransactionClient, 
             ? "sales"
             : template.startsWith("cancellation")
               ? "cancellation"
-              : template === "document_concern"
+              : (template === "document_concern" || template === "tour_permit_status" || template === "tour_booking_document_reviewed")
                 ? "booking"
                 : "system"
       }
@@ -1479,6 +1493,10 @@ export function publishUserNotification(created: Pick<Notification, "id" | "user
 
 export async function notifyUser(userId: number, template: string, data: any) {
   try {
+    if (template === "admin_message") {
+      const recipient = await prisma.user.findUnique({ where: { id: Number(userId) }, select: { role: true } });
+      data = { ...data, recipientRole: recipient?.role || null };
+    }
     publishUserNotification(await createUserNotification(prisma, userId, template, data));
   } catch (err: any) {
     console.error("[notify] user failed", err?.message || err);

@@ -46,7 +46,7 @@ export interface OwnerPayoutRecordData {
   codeLocked: boolean;
   wrongCodes: number;
   failedLast14Days: number;
-  behaviour: { score: number | null; band: string; days: number; signals: Array<{ label: string; value: string; severity: string }> };
+  behaviour: { protection?: { accountLockouts: number; ipRateLimits: number }; score: number | null; band: string; days: number; signals: Array<{ label: string; value: string; severity: string }> };
   controls: { hold: { at: Date | string; reason: string | null } | null; alwaysReview: { reason: string | null } | null };
   withdrawals: Array<{ reference: string; amount: number; status: string; route: "AUTO" | "MANUAL"; createdAt: Date | string; paidAt: Date | string | null }>;
   events: Array<{ createdAt: string; label: string; actor: string; detail: string | null }>;
@@ -209,6 +209,7 @@ function draw(doc: PDFKit.PDFDocument, data: OwnerPayoutRecordData) {
   row("Failed payouts, last 14 days", String(data.failedLast14Days), data.failedLast14Days ? RED : INK);
 
   section(`Behaviour score, last ${data.behaviour.days} days`);
+  if(data.behaviour.protection){row("Account lockout episodes",String(data.behaviour.protection.accountLockouts));row("Shared-IP rate-limit episodes",String(data.behaviour.protection.ipRateLimits));}
   row("Score", data.behaviour.score == null ? "No recent records" : `${data.behaviour.score} / 100, ${BAND[data.behaviour.band] ?? data.behaviour.band}`,
     data.behaviour.band === "ACTION" ? RED : data.behaviour.band === "WATCH" ? AMBER : INK);
   for (const s of data.behaviour.signals) {

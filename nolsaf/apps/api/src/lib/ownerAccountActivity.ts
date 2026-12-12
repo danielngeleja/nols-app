@@ -4,6 +4,8 @@ import { gradeUp, worst, type Severity } from "./operatorActivity.js";
 
 const actions = {
   USER_LOGIN: ["sign-in", "Signed in"],
+  LOGIN_RATE_LIMITED: ["sign-in", "IP sign-in rate limit reached"],
+  LOGIN_ACCOUNT_LOCKED: ["sign-in", "Account sign-in lockout triggered"],
   USER_LOGOUT: ["sign-in", "Signed out"],
   NO4P_OTP_VERIFY_FAILED: ["sign-in", "Verification code rejected"],
   USER_PASSWORD_CHANGE: ["security", "Password changed"],
@@ -66,7 +68,7 @@ export function ownerActivityScope(id: number): Prisma.AuditLogWhereInput {
 export const ownerBehaviourDays = 30;
 const credentialActions = ["USER_PASSWORD_CHANGE", "ACCOUNT_PASSWORD_RESET", "USER_2FA_DISABLED"];
 export const ownerBehaviourEventFilter: Prisma.AuditLogWhereInput = { OR: [
-  { action: { in: [...credentialActions, "USER_PAYOUT_LOOKUP_MISMATCH", "NO4P_OTP_VERIFY_FAILED"] } },
+  { action: { in: [...credentialActions, "USER_PAYOUT_LOOKUP_MISMATCH", "NO4P_OTP_VERIFY_FAILED", "LOGIN_RATE_LIMITED", "LOGIN_ACCOUNT_LOCKED"] } },
   { action: "USER_PAYOUT_DESTINATION_VERIFIED", afterJson: { path: "$.change", equals: "changed" } },
   { action: "USER_LOGIN", afterJson: { path: "$.success", equals: false } },
   { action: "CONTACT_CHANGED", afterJson: { path: "$.actualChange", equals: true } },
@@ -82,13 +84,16 @@ export function ownerBehaviourScore(counts: ReadonlyMap<string, number>, strongS
       deduction: severity === "ACTION" ? points[1] : severity === "WATCH" ? points[0] : 0,
     };
   }
+  const protection={accountLockouts:count("LOGIN_ACCOUNT_LOCKED"),ipRateLimits:count("LOGIN_RATE_LIMITED")};
+  const failedSignIns=signal("signIn", "Failed sign-ins", count("USER_LOGIN") + count("NO4P_OTP_VERIFY_FAILED"), 5, 15, [8, 18], "Recorded password and verification-code failures tied to the account. Blocked retries are not additional credential failures.");
+  if(protection.accountLockouts>0 && failedSignIns.severity === "CLEAN"){failedSignIns.severity="WATCH";failedSignIns.deduction=8;}
+  failedSignIns.rule="Watch at 5 failures or an account lockout · Review at 15 failures";
   const signals = [
     signal("destination", "Payout destination replacements", count("USER_PAYOUT_DESTINATION_VERIFIED"), 2, 4, [10, 25],
       "Replacing an existing destination counts. Adding the first account or reverifying the same one does not."),
     signal("mismatch", "Payout verification mismatches", count("USER_PAYOUT_LOOKUP_MISMATCH"), 1, 3, [12, 30],
       "Provider checks that returned mismatched account details."),
-    signal("signIn", "Failed sign-ins", count("USER_LOGIN") + count("NO4P_OTP_VERIFY_FAILED"), 5, 15, [8, 18],
-      "Recorded password and verification-code failures tied to the account."),
+    failedSignIns,
     signal("credentials", "Security changes", [...credentialActions, "CONTACT_CHANGED"].reduce((total, action) => total + count(action), 0), 2, 4, [8, 15],
       "Password changes or resets, email or phone changes, and disabling two-step verification."),
     {
@@ -100,7 +105,8 @@ export function ownerBehaviourScore(counts: ReadonlyMap<string, number>, strongS
   ];
   return {
     days: ownerBehaviourDays,
-    score: hasRecentActivity ? 100 - signals.reduce((total, item) => total + item.deduction, 0) : null,
+    protection,
+    score: hasRecentActivity ? Math.max(0, Math.min(100,100 - signals.reduce((total, item) => total + item.deduction, 0))) : null,
     band: hasRecentActivity ? worst(signals.map((item) => item.severity)) : "NO_DATA" as const,
     signals,
   };
@@ -127,7 +133,7 @@ export function ownerActivityEvent(row: {
   let label: string = defaultLabel;
   let detail: string | null = null;
   const failed = (row.action === "USER_LOGIN" && data.success === false) ||
-    ["USER_PASSWORD_CHANGE_FAILED", "USER_PAYOUT_LOOKUP_MISMATCH", "NO4P_OTP_VERIFY_FAILED",
+    ["LOGIN_RATE_LIMITED", "LOGIN_ACCOUNT_LOCKED", "USER_PASSWORD_CHANGE_FAILED", "USER_PAYOUT_LOOKUP_MISMATCH", "NO4P_OTP_VERIFY_FAILED",
       "OWNER_WITHDRAWAL_OTP_FAILED", "OWNER_WITHDRAWAL_OTP_LOCKED"].includes(row.action);
   if (category === "withdrawals") {
     if (typeof data.reason === "string" && data.reason.trim()) detail = `Reason: ${data.reason.trim().slice(0, 300)}`;
@@ -146,6 +152,10 @@ export function ownerActivityEvent(row: {
     }
   }
   if (row.action === "USER_LOGIN" && failed) label = "Sign-in failed";
+  if (["LOGIN_RATE_LIMITED","LOGIN_ACCOUNT_LOCKED"].includes(row.action)) {
+    const until=typeof data.cooldownUntil==="string"?new Date(data.cooldownUntil):null;
+    detail=[row.action==="LOGIN_RATE_LIMITED"?"Shared IP protection · password was not checked":"Account protection after failed attempts",Number.isSafeInteger(data.attempts)?`${data.attempts} failed attempts`:null,Number.isSafeInteger(data.limit)?`Limit ${data.limit}`:null,until&&Number.isFinite(until.getTime())?`Restricted until ${new Intl.DateTimeFormat("en-GB",{day:"numeric",month:"short",hour:"2-digit",minute:"2-digit",timeZone:"Africa/Dar_es_Salaam"}).format(until)} EAT`:null].filter(Boolean).join(" · ");
+  }
   if (row.action === "CONTACT_CHANGED") {
     const field = data.field === "email" ? "Email address" : data.field === "phone" ? "Phone number" : "Security contact";
     label = data.actualChange === false ? `${field} verified` : `${field} changed`;
@@ -161,7 +171,7 @@ export function ownerActivityEvent(row: {
     detail = [providerName(data.provider), ending ? `Ending in ${ending}` : null,
       data.change === "changed" && previous ? `Previously ending in ${previous}` : null].filter(Boolean).join(" · ") || null;
   }
-  const actor = row.actorRole?.endsWith(":IMP") ? "Support session"
+  const actor = category === "sign-in" && failed ? "Account-targeted attempt" : row.actorRole?.endsWith(":IMP") ? "Support session"
     : row.actorRole === "ADMIN" ? "Admin"
     : row.actorId === ownerId ? "Owner"
     : row.action === "ACCOUNT_PASSWORD_RESET" || row.action === "ACCOUNT_PASSWORD_CREATED" ? "Email recovery"
@@ -170,6 +180,6 @@ export function ownerActivityEvent(row: {
     id: row.id.toString(), category, label, detail, actor,
     tone: failed ? "failed" : category === "security" || category === "withdrawals" || row.action === "USER_PAYOUT_DESTINATION_VERIFIED" ? "change" : "neutral",
     createdAt: row.createdAt.toISOString(), ip: row.ip || null,
-    device: row.ua ? describeDevice(row.ua) : null,
+    device: data.client === "PARTNERS_APP" ? "Partners app (reported)" : row.ua ? describeDevice(row.ua) : null,
   };
 }

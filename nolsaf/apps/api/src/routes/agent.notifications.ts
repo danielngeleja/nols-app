@@ -1,3 +1,5 @@
+import { operatorNotificationScope } from "../lib/operatorNotificationScope.js";
+import { operatorNotificationShortcut } from "../lib/operatorNotificationShortcut.js";
 import { Router } from "express";
 import { prisma } from "@nolsaf/prisma";
 import { z } from "zod";
@@ -9,8 +11,8 @@ import { deleteReadNotification,deleteReadNotifications, fetchNotifications, mar
 const router = Router();
 router.use(requireAuth as any, requireRole("AGENT") as any);
 
-// Everything addressed to this operator: admin and booking messages ("agent"), tour
-// cancellation cases ("cancellation") and NRMS hotel partnership updates ("system").
+// Tour operations, company and security updates only; the shared system type also
+// contains other roles' messages, so every operation applies the same role scope.
 const AGENT_INBOX_TYPES = ["agent", "cancellation", "system"];
 
 const listQuerySchema = z
@@ -51,21 +53,29 @@ router.get(
     const page = parsed.data.page;
     const pageSize = parsed.data.pageSize;
 
-    const result: any = await fetchNotifications({ tab: tab as any, page, pageSize, userId, types: AGENT_INBOX_TYPES } as any);
+    const result: any = await fetchNotifications({ tab: tab as any, page, pageSize, userId, types: AGENT_INBOX_TYPES, scope: operatorNotificationScope } as any);
+    if (!Array.isArray(result?.items) || !Number.isSafeInteger(result.total) || !Number.isSafeInteger(result.totalUnread)) return res.status(503).json({ error: "Operator inbox could not be verified. Please refresh." });
     // Each notification carries its shortcut: the page to open and whether the operator must act.
     if (Array.isArray(result?.items)) {
-      result.items = result.items.map((item: any) => ({ ...item, action: agentNotificationAction(item.meta, item.type) }));
+      result.items = result.items.map((item: any) => ({ ...item, meta: { ...(item.meta || {}), operatorShortcut: operatorNotificationShortcut(item.meta, item.type) }, action: agentNotificationAction(item.meta, item.type) }));
     }
     return res.json(result);
   }) as any
 );
+
+router.get("/:id",limitAgentPortalRead as any,(async(req:AuthedRequest,res:any)=>{
+  const id=Number(req.params.id);if(!Number.isSafeInteger(id)||id<=0)return res.status(400).json({error:"Invalid notification"});
+  const item=await prisma.notification.findFirst({where:{id,userId:req.user!.id,type:{in:AGENT_INBOX_TYPES},AND:[operatorNotificationScope]}});
+  if(!item)return res.status(404).json({error:"This notification is no longer available in your operator inbox."});
+  return res.json({ok:true,item:{...item,meta:{...((item.meta as any)||{}),operatorShortcut:operatorNotificationShortcut(item.meta,item.type)}}});
+}) as any);
 
 router.post(
   "/mark-all-read",
   limitAgentPortalRead as any,
   (async (req: AuthedRequest, res: any) => {
     const result = await prisma.notification.updateMany({
-      where: { userId: req.user!.id, type: { in: AGENT_INBOX_TYPES }, unread: true },
+      where: { userId: req.user!.id, type: { in: AGENT_INBOX_TYPES }, unread: true, AND: [operatorNotificationScope] },
       data: { unread: false, readAt: new Date() },
     });
     return res.json({ ok: true, updated: result.count });
@@ -84,7 +94,7 @@ router.post(
     if (!Number.isFinite(id) || id <= 0) return res.status(400).json({ ok: false, error: "invalid_id" });
 
     const userId = req.user!.id;
-    const r = await markNotificationRead(id, undefined, userId, { types: AGENT_INBOX_TYPES });
+    const r = await markNotificationRead(id, undefined, userId, { types: AGENT_INBOX_TYPES, scope: operatorNotificationScope });
     if (!r.ok) return res.status(404).json(r);
     return res.json(r);
   }) as any
@@ -94,7 +104,7 @@ router.delete(
   "/read",
   limitAgentPortalRead as any,
   (async (req: AuthedRequest, res: any) => {
-    const result = await deleteReadNotifications({ userId: req.user!.id, types: AGENT_INBOX_TYPES });
+    const result = await deleteReadNotifications({ userId: req.user!.id, types: AGENT_INBOX_TYPES, scope: operatorNotificationScope });
     if (!result.ok) return res.status(500).json(result);
     return res.json(result);
   }) as any
@@ -106,7 +116,7 @@ router.delete(
   (async (req: AuthedRequest, res: any) => {
     const params = idParamsSchema.safeParse(req.params ?? {});
     if (!params.success) return res.status(400).json({ ok: false, error: "invalid_id" });
-    const result = await deleteReadNotification(Number(params.data.id), undefined, req.user!.id, { types: AGENT_INBOX_TYPES });
+    const result = await deleteReadNotification(Number(params.data.id), undefined, req.user!.id, { types: AGENT_INBOX_TYPES, scope: operatorNotificationScope });
     if (!result.ok) return res.status(404).json(result);
     return res.json(result);
   }) as any

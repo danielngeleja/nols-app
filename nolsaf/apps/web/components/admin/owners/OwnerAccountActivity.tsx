@@ -29,7 +29,7 @@ type Signal = {
   key: string; label: string; value: string; severity: Exclude<keyof typeof bands, "NO_DATA">;
   reason: string; rule: string; deduction: number;
 };
-type Behaviour = { days: number; score: number | null; band: keyof typeof bands; signals: Signal[] };
+type Behaviour = { calculatedAt?: string; windowFrom?: string; windowTo?: string; protection?: {accountLockouts:number;ipRateLimits:number}; days: number; score: number | null; band: keyof typeof bands; signals: Signal[] };
 type Activity = {
   items: Event[]; twoFactorEnabled: boolean; twoFactorMethod?: string | null; passkeyCount?: number;
   pagination?: { page: number; pageSize: number; total: number };
@@ -71,7 +71,7 @@ function BehaviourScore({ behaviour }: { behaviour: Behaviour }) {
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div>
             <h4 id="owner-behaviour-score" className="m-0 text-sm font-semibold text-slate-950">Behaviour score</h4>
-            <p className="m-0 mt-0.5 text-xs text-slate-600">Last {days} days</p>
+            <p className="m-0 mt-0.5 text-xs text-slate-600">Last {days} days</p>{behaviour.calculatedAt?<p className="m-0 mt-1 text-[10px] text-slate-500">Calculated {eat(behaviour.calculatedAt)}</p>:null}
           </div>
           <span className={`rounded-sm px-2 py-1 text-xs font-semibold ${tone.badge}`}>{tone.label}</span>
         </div>
@@ -92,7 +92,8 @@ function BehaviourScore({ behaviour }: { behaviour: Behaviour }) {
           Score breakdown <ChevronDown className="size-4 shrink-0 group-open:rotate-180" aria-hidden />
         </summary>
         <div className="px-4 pb-3">
-          <p className="m-0 mb-2 text-xs leading-5 text-slate-600">The score starts at 100. Flagged signals deduct points. Any signal at its review threshold sets the status to Review needed.</p>
+          <p className="m-0 mb-2 text-xs leading-5 text-slate-600">The score starts at 100 and changes when a rule threshold is crossed. Checked failures count once. An account lockout raises the failed-sign-in signal to at least Watch; shared-IP throttles do not deduct extra points. This is an account-security indicator, not proof of owner misconduct.</p>
+          {behaviour.protection?<p className="m-0 mb-3 rounded-sm bg-slate-50 p-2 text-xs leading-5 text-slate-600">Protection events in this window: <strong>{behaviour.protection.accountLockouts}</strong> account lockouts · <strong>{behaviour.protection.ipRateLimits}</strong> shared-IP limit episodes. Repeated blocked retries in one cooldown are grouped into one episode.</p>:null}
           <ul className="m-0 grid list-none gap-2 p-0 lg:grid-cols-2">
             {signals.map((signal) => (
               <li key={signal.key} className="min-w-0 rounded-sm border border-solid border-slate-200 p-2.5">
@@ -117,11 +118,14 @@ export default function OwnerAccountActivity({ ownerId, initialCategory }: { own
   const [category, setCategory] = useState<Category>(() => filters.find((filter) => filter.key === initialCategory)?.key ?? "all");
   const [page, setPage] = useState(1);
   const [attempt, setAttempt] = useState(0);
+  const [refreshTick,setRefreshTick]=useState(0);
   const [activity, setActivity] = useState<Activity | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
   const timelineTitle = useRef<HTMLHeadingElement>(null);
   const focusOnPageChange = useRef(false);
+
+  useEffect(()=>{const refresh=()=>{if(document.visibilityState==="visible")setRefreshTick(value=>value+1);};const timer=setInterval(refresh,60000);document.addEventListener("visibilitychange",refresh);return()=>{clearInterval(timer);document.removeEventListener("visibilitychange",refresh);};},[]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -139,7 +143,7 @@ export default function OwnerAccountActivity({ ownerId, initialCategory }: { own
       if (!controller.signal.aborted) setLoading(false);
     });
     return () => controller.abort();
-  }, [ownerId, category, page, attempt]);
+  }, [ownerId, category, page, attempt, refreshTick]);
 
   useEffect(() => {
     if (loading || error || !focusOnPageChange.current) return;

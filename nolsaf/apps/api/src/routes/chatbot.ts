@@ -547,6 +547,7 @@ router.get("/conversations/:sessionId", limitChatbotConversations, async (req: R
       where: { sessionId: ownSessionId },
       include: {
         messages: {
+          where: { role: { not: "support_context" } },
           orderBy: { createdAt: "asc" },
         },
       },
@@ -838,6 +839,7 @@ router.get("/conversations", requireAuth as any, async (req: Request, res: Respo
       where: { userId },
       include: {
         messages: {
+          where: { role: { not: "support_context" } },
           orderBy: { createdAt: "desc" },
           take: 1, // Get last message for preview
         },

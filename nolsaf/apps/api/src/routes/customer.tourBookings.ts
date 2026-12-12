@@ -1,3 +1,5 @@
+import { tripSubmission } from "../lib/tourDocumentReview.js";
+import { resetChangedTravellerPermit, saveTravellerRoster } from "../lib/tourTravellerWorkflow.js";
 import { Router } from "express";
 import type { RequestHandler } from "express";
 import crypto from "crypto";
@@ -1786,6 +1788,7 @@ router.get("/:id/group-members", (async (req: AuthedRequest, res) => {
       title: booking.title,
       bookingCode: booking.bookingCode,
       travelerCount: booking.travelerCount,
+      bookingDocuments: safeArray(md.travellerDocuments),
       members,
     });
   } catch (error: any) {
@@ -1798,6 +1801,25 @@ router.get("/:id/group-members", (async (req: AuthedRequest, res) => {
  * POST /api/customer/tour-bookings/:id/group-members
  * Adds a traveller to the group roster for this package booking.
  */
+// Trip attachments are shared explicitly with this booking, not inferred from account documents.
+router.put("/:id/documents", (async (req: AuthedRequest, res) => {
+  const idNum = Number(req.params.id), userId = req.user!.id;
+  if (!Number.isSafeInteger(idNum) || idNum <= 0) return res.status(400).json({ error: "Invalid booking id" });
+  const type = cleanText(req.body?.type, 80), label = cleanText(req.body?.label, 160), url = cleanUrl(req.body?.url, 1200), fileName = cleanText(req.body?.fileName, 160);
+  if (!type || !label || !url.startsWith("https://")) return res.status(400).json({ error: "A document type, label and secure upload URL are required" });
+  const booking = await prisma.tourBooking.findFirst({ where: { id: idNum, customerId: userId }, select: { id: true, metadata: true, operatorAgentId: true, bookingCode: true, paymentStatus: true, paidAt: true, status: true, updatedAt: true } });
+  if (!booking) return res.status(404).json({ error: "Tour booking not found" });
+  if (["COMPLETED", "OPERATOR_COMPLETED", "CANCELED", "CANCELLED", "REFUNDED"].includes(booking.status)) return res.status(409).json({ error: "Document submission is closed for this trip" });
+  const md = safeObject(booking.metadata), docs = safeArray(md.travellerDocuments), now = new Date().toISOString();
+  const old = docs.find((doc: any) => doc.type === type);
+  const document = tripSubmission(old, { type, label, url, fileName: fileName || null, uploadedByUserId: userId }, now, crypto.randomUUID());
+  md.travellerDocuments = [...docs.filter((doc: any) => doc.type !== type), document].slice(-50);
+  appendTimelineEvent(md, { type: "TRIP_DOCUMENT_SUBMITTED", label: "Trip document submitted for operator review", at: now, meta: { documentId: document.id, type } });
+  try { await saveTravellerRoster(prisma, booking, userId, md, document.id, "UPDATED", "document"); }
+  catch (error: any) { return res.status(error?.status === 409 ? 409 : 500).json({ error: error?.status === 409 ? error.message : "Trip document could not be saved" }); }
+  return res.json({ ok: true, document });
+}) as RequestHandler);
+
 router.post("/:id/group-members", (async (req: AuthedRequest, res) => {
   try {
     const userId = req.user!.id;
@@ -1823,7 +1845,7 @@ router.post("/:id/group-members", (async (req: AuthedRequest, res) => {
 
     const booking = await prisma.tourBooking.findFirst({
       where: { id: idNum, customerId: userId },
-      select: { id: true, metadata: true, travelerCount: true },
+      select: { id: true, metadata: true, travelerCount: true, operatorAgentId: true, bookingCode: true, paymentStatus: true, paidAt: true, updatedAt: true },
     });
     if (!booking) return res.status(404).json({ error: "Tour booking not found" });
 
@@ -1864,16 +1886,12 @@ router.post("/:id/group-members", (async (req: AuthedRequest, res) => {
       meta: { fullName, relation },
     });
 
-    await prisma.tourBooking.update({
-      where: { id: booking.id },
-      data: { metadata: md as any },
-      select: { id: true },
-    });
+    await saveTravellerRoster(prisma, booking, userId, md, String(entry.id), "ADDED");
 
     return res.json({ ok: true, member: entry, members: md.groupMembers });
   } catch (error: any) {
     console.error("POST /customer/tour-bookings/:id/group-members error:", error);
-    return res.status(500).json({ error: "Failed to add traveller" });
+    return res.status(error?.status === 409 ? 409 : 500).json({ error: error?.status === 409 ? error.message : "Failed to add traveller" });
   }
 }) as RequestHandler);
 
@@ -1910,7 +1928,7 @@ router.patch("/:id/group-members/:memberId", (async (req: AuthedRequest, res) =>
 
     const booking = await prisma.tourBooking.findFirst({
       where: { id: idNum, customerId: userId },
-      select: { id: true, metadata: true },
+      select: { id: true, metadata: true, operatorAgentId: true, bookingCode: true, paymentStatus: true, paidAt: true, updatedAt: true },
     });
     if (!booking) return res.status(404).json({ error: "Tour booking not found" });
 
@@ -1942,7 +1960,7 @@ router.patch("/:id/group-members/:memberId", (async (req: AuthedRequest, res) =>
     };
     if (documents) updated.documents = documents;
     const next = [...prev];
-    next[idx] = updated;
+    next[idx] = resetChangedTravellerPermit(existing, updated, nowIso);
     md.groupMembers = next;
     appendTimelineEvent(md, {
       type: "GROUP_MEMBER_UPDATED",
@@ -1951,16 +1969,12 @@ router.patch("/:id/group-members/:memberId", (async (req: AuthedRequest, res) =>
       meta: { fullName, relation },
     });
 
-    await prisma.tourBooking.update({
-      where: { id: booking.id },
-      data: { metadata: md as any },
-      select: { id: true },
-    });
+    await saveTravellerRoster(prisma, booking, userId, md, memberId, "UPDATED");
 
-    return res.json({ ok: true, member: updated, members: md.groupMembers });
+    return res.json({ ok: true, member: next[idx], members: md.groupMembers });
   } catch (error: any) {
     console.error("PATCH /customer/tour-bookings/:id/group-members/:memberId error:", error);
-    return res.status(500).json({ error: "Failed to update traveller" });
+    return res.status(error?.status === 409 ? 409 : 500).json({ error: error?.status === 409 ? error.message : "Failed to update traveller" });
   }
 }) as RequestHandler);
 
@@ -1979,7 +1993,7 @@ router.delete("/:id/group-members/:memberId", (async (req: AuthedRequest, res) =
 
     const booking = await prisma.tourBooking.findFirst({
       where: { id: idNum, customerId: userId },
-      select: { id: true, metadata: true },
+      select: { id: true, metadata: true, operatorAgentId: true, bookingCode: true, paymentStatus: true, paidAt: true, updatedAt: true },
     });
     if (!booking) return res.status(404).json({ error: "Tour booking not found" });
 
@@ -1997,16 +2011,12 @@ router.delete("/:id/group-members/:memberId", (async (req: AuthedRequest, res) =
       meta: { fullName: removed?.fullName || null },
     });
 
-    await prisma.tourBooking.update({
-      where: { id: booking.id },
-      data: { metadata: md as any },
-      select: { id: true },
-    });
+    await saveTravellerRoster(prisma, booking, userId, md, memberId, "REMOVED");
 
     return res.json({ ok: true, members: md.groupMembers });
   } catch (error: any) {
     console.error("DELETE /customer/tour-bookings/:id/group-members/:memberId error:", error);
-    return res.status(500).json({ error: "Failed to remove traveller" });
+    return res.status(error?.status === 409 ? 409 : 500).json({ error: error?.status === 409 ? error.message : "Failed to remove traveller" });
   }
 }) as RequestHandler);
 

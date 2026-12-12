@@ -123,7 +123,7 @@ export default function TwoFactorSettings({
         setTotpFlow("provision")
         dispatchToast({ type: "error", title: "2FA", message: "Failed to enable authenticator." })
       } else {
-        setStatus((s) => (s ? { ...s, totpEnabled: true } : { totpEnabled: true, smsEnabled: false }))
+        setStatus((s) => ({ ...s, totpEnabled: true, smsEnabled: false }))
         setTotpFlow("enabled")
         if (Array.isArray(body?.backupCodes)) setBackupCodes(body.backupCodes)
         dispatchToast({ type: "success", title: "Two-factor enabled", message: "Authenticator/TOTP enabled." })
@@ -235,14 +235,15 @@ export default function TwoFactorSettings({
       } else {
         const statusRes = await fetch(statusUrl, { credentials: "include" })
         const statusBody = await statusRes.json().catch(() => null)
-        if (statusBody) {
+        if (statusRes.ok && typeof statusBody?.totpEnabled === "boolean" && typeof statusBody?.smsEnabled === "boolean") {
           const isTotpEnabled = !!statusBody.totpEnabled
           const isSmsEnabled = !!statusBody.smsEnabled
           setStatus({ totpEnabled: isTotpEnabled, smsEnabled: isSmsEnabled, phone: statusBody.phone ?? null })
           setSmsFlow(isSmsEnabled ? "enabled" : "idle")
         } else {
-          setStatus((s) => (s ? { ...s, smsEnabled: true } : { totpEnabled: false, smsEnabled: true }))
-          setSmsFlow("enabled")
+          setStatus(null)
+          setSmsFlow("idle")
+          throw new Error("SMS setup was accepted, but security status could not refresh. Reload before making another change.")
         }
         setOtp("")
         dispatchToast({ type: "success", title: "Two-factor enabled", message: "SMS-based 2FA enabled." })
@@ -317,14 +318,15 @@ export default function TwoFactorSettings({
       } else {
         const statusRes = await fetch(statusUrl, { credentials: "include" })
         const statusBody = await statusRes.json().catch(() => null)
-        if (statusBody) {
+        if (statusRes.ok && typeof statusBody?.totpEnabled === "boolean" && typeof statusBody?.smsEnabled === "boolean") {
           const isTotpEnabled = !!statusBody.totpEnabled
           const isSmsEnabled = !!statusBody.smsEnabled
           setStatus({ totpEnabled: isTotpEnabled, smsEnabled: isSmsEnabled, phone: statusBody.phone ?? null })
           setSmsFlow(isSmsEnabled ? "enabled" : "disabled")
         } else {
-          setStatus((s) => (s ? { ...s, smsEnabled: false } : { totpEnabled: false, smsEnabled: false }))
-          setSmsFlow("disabled")
+          setStatus(null)
+          setSmsFlow("idle")
+          throw new Error("The change was accepted, but security status could not refresh. Reload before making another change.")
         }
         setSmsDisableCode("")
         setShowSmsDisableInput(false)

@@ -1,4 +1,5 @@
 ﻿"use client";
+import AccountClosure from "@/components/security/AccountClosure";
 import { createPortal } from "react-dom";
 import { useEffect, useMemo, useState, useRef, useCallback } from "react";
 import Link from "next/link";
@@ -156,10 +157,7 @@ export default function OwnerProfile() {
   const [businessLicenceExpiresOn, setBusinessLicenceExpiresOn] = useState<string>("");
   // Delete account
   const [deleteOpen, setDeleteOpen] = useState(false);
-  const [deleteStep, setDeleteStep] = useState<'confirm' | 'verify'>('confirm');
-  const [deleteInput, setDeleteInput] = useState('');
   const [deleteLoading, setDeleteLoading] = useState(false);
-  const [deleteError, setDeleteError] = useState<string | null>(null);
 
 
   const requiredDocTypes = useMemo(
@@ -263,6 +261,48 @@ export default function OwnerProfile() {
     if (!exp) return false;
     return exp.getTime() < Date.now();
   }, []);
+
+  useEffect(() => {
+    if (!me || loading || saving || avatarUploading || docUploading || contactChangeLoading) return;
+    let active = true;
+    let checking = false;
+    const syncOwnerProfile = async () => {
+      if (document.visibilityState !== "visible" || checking) return;
+      checking = true;
+      try {
+        const response = await api.get("/api/account/me");
+        const latest = response.data?.data ?? response.data;
+        if (!active || !latest || latest.id !== me.id) return;
+        const fields = [
+          "fullName", "name", "tin", "address", "avatarUrl", "email", "phone",
+          "emailVerifiedAt", "phoneVerifiedAt", "documents", "documentsUnavailable",
+        ];
+        const snapshot = Object.fromEntries(fields.filter((field) => field in latest).map((field) => [field, latest[field]]));
+        const editable = ["fullName", "tin", "address"];
+        setForm((current: any) => {
+          const updated = { ...current, ...snapshot };
+          for (const field of editable) {
+            if (String(current[field] ?? "").trim() !== String(me[field] ?? "").trim()) updated[field] = current[field];
+          }
+          return updated;
+        });
+        const current = { ...me, ...snapshot };
+        setMe(current);
+        (window as any).ME = current;
+      } catch {
+        // Keep the currently displayed profile if a background refresh fails.
+      } finally {
+        checking = false;
+      }
+    };
+    window.addEventListener("focus", syncOwnerProfile);
+    document.addEventListener("visibilitychange", syncOwnerProfile);
+    return () => {
+      active = false;
+      window.removeEventListener("focus", syncOwnerProfile);
+      document.removeEventListener("visibilitychange", syncOwnerProfile);
+    };
+  }, [me, loading, saving, avatarUploading, docUploading, contactChangeLoading]);
 
   const uploadDocumentForType = async (type: string, file: File | null) => {
     if (!file || !type) return;
@@ -508,16 +548,6 @@ export default function OwnerProfile() {
     return s;
   };
 
-  const isValidUrl = (value: string) => {
-    try {
-      // eslint-disable-next-line no-new
-      new URL(value);
-      return true;
-    } catch {
-      return false;
-    }
-  };
-
   const openContactChange = (field: "email" | "phone") => {
     setContactChangeError(null);
     setContactChange({
@@ -637,28 +667,16 @@ export default function OwnerProfile() {
     setSaving(true);
     setEditingField(null); // Close any open edit fields
     try {
-      const payload: any = {};
-      const fullName = String(form.fullName || form.name || '').trim();
-      if (fullName) payload.fullName = fullName;
-
-      const avatarUrl = String(form.avatarUrl || '').trim();
-      if (avatarUrl) {
-        // API requires a real URL (data: URLs will be rejected).
-        if (!isValidUrl(avatarUrl) || avatarUrl.startsWith('data:')) {
-          // Ignore invalid avatarUrl instead of failing the entire save.
-          console.warn('Ignoring invalid avatarUrl for profile update');
-        } else {
-          payload.avatarUrl = avatarUrl;
-        }
+      const payload: Record<string, string> = {};
+      for (const field of ["fullName", "tin", "address"]) {
+        const value = String(form[field] ?? "").trim();
+        if (value !== String(me?.[field] ?? "").trim()) payload[field] = value;
       }
-
-      const tin = String(form.tin || '').trim();
-      if (tin) payload.tin = tin;
-
-      const address = String(form.address || '').trim();
-      if (address) payload.address = address;
-
-      await api.put("/api/account/profile", payload);
+      if (payload.fullName === "") {
+        setError("Enter your full name.");
+        return;
+      }
+      if (Object.keys(payload).length) await api.put("/api/account/profile", payload);
       // Profile writes are independent from payout verification and documents.
       setMe((current: any) => {
         const updated = { ...(current ?? {}), ...payload };
@@ -670,12 +688,6 @@ export default function OwnerProfile() {
       setError(null);
       // Auto-hide success message after 3 seconds
       setTimeout(() => setSuccess(null), 3000);
-      // update local `me` shortcut and global window.ME
-      try {
-        const updatedMe = { ...(me ?? {}), ...payload };
-        setMe(updatedMe);
-        try { (window as any).ME = updatedMe; } catch (e) { /* ignore */ }
-      } catch (e) { /* ignore */ }
       
       // Reload audit history after save
       try {
@@ -1248,7 +1260,7 @@ export default function OwnerProfile() {
             <div className="mt-0.5 text-xs text-slate-500">Permanently remove this owner account. You will be asked to confirm.</div>
           </div>
           <button type="button"
-            onClick={() => { setDeleteOpen(true); setDeleteStep('confirm'); setDeleteInput(''); setDeleteError(null); }}
+            onClick={() => { setDeleteOpen(true); }}
             className="inline-flex h-9 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-solid border-rose-200 bg-rose-50 px-3.5 text-xs font-semibold text-rose-700 transition-colors hover:bg-rose-100">
             <Trash2 className="h-3.5 w-3.5" />Delete account
           </button>
@@ -1504,113 +1516,10 @@ export default function OwnerProfile() {
         document.body
       )}
 
-      {/* Delete account modal */}
-      {deleteOpen && createPortal(
-        <div
-          role="dialog"
-          aria-modal="true"
-          className="fixed inset-0 z-[9999] flex items-end sm:items-center justify-center p-4"
-          onClick={(e) => { if (e.target === e.currentTarget) setDeleteOpen(false); }}
-        >
-          <div className="absolute inset-0 bg-black/50 backdrop-blur-sm" aria-hidden />
-          <div className="relative w-full max-w-sm rounded-lg bg-white shadow-2xl overflow-hidden">
-            <div className="h-1 w-full bg-gradient-to-r from-rose-500 to-rose-600" />
-
-            {deleteStep === 'confirm' && (
-              <div className="p-6">
-                <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-lg bg-rose-50 border border-solid border-rose-100">
-                  <Trash2 className="h-6 w-6 text-rose-600" />
-                </div>
-                <h2 className="text-center text-lg font-bold text-slate-900">Delete your account?</h2>
-                <p className="mt-2 text-center text-sm text-slate-500">
-                  This is{" "}<span className="font-semibold text-rose-600">permanent and irreversible</span>.{" "}
-                  Everything linked to your account will be removed.
-                </p>
-                <ul className="mt-4 space-y-2 rounded-lg border border-solid border-rose-100 bg-rose-50/60 px-4 py-3">
-                  {[
-                    'Your profile, listings and booking history will be permanently deleted.',
-                    'Any active bookings linked to your account will be cancelled.',
-                    'You will lose access immediately — no recovery is possible.',
-                  ].map((item) => (
-                    <li key={item} className="flex items-start gap-2 text-xs text-rose-800">
-                      <AlertTriangle className="mt-px h-3.5 w-3.5 flex-shrink-0 text-rose-500" />
-                      {item}
-                    </li>
-                  ))}
-                </ul>
-                <div className="mt-5 flex gap-3">
-                  <button
-                    onClick={() => setDeleteOpen(false)}
-                    className="flex-1 rounded-lg border border-solid border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors"
-                  >
-                    No, keep my account
-                  </button>
-                  <button
-                    onClick={() => setDeleteStep('verify')}
-                    className="flex-1 rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-700 transition-colors"
-                  >
-                    Yes, continue
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {deleteStep === 'verify' && (
-              <div className="p-6 overflow-x-hidden">
-                <button
-                  onClick={() => setDeleteStep('confirm')}
-                  className="mb-4 flex items-center gap-1.5 text-xs font-semibold text-slate-500 hover:text-slate-700 transition-colors"
-                >
-                  <ArrowLeft className="h-3.5 w-3.5" /> Back
-                </button>
-                <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-lg bg-rose-50 border border-solid border-rose-100">
-                  <ShieldCheck className="h-6 w-6 text-rose-600" />
-                </div>
-                <h2 className="text-center text-lg font-bold text-slate-900">Final confirmation</h2>
-                <p className="mt-2 text-center text-sm text-slate-500">
-                  Type your full name exactly as shown below to confirm deletion.
-                </p>
-                <div className="mt-3 rounded-lg bg-slate-100 px-3 py-2 text-center text-xs font-mono font-semibold text-slate-700">
-                  {form.fullName || '—'}
-                </div>
-                <div className="mt-3 flex justify-center">
-                  <input
-                    type="text"
-                    autoFocus
-                    autoComplete="off"
-                    placeholder="Type your full name…"
-                    value={deleteInput}
-                    onChange={(e) => setDeleteInput(e.target.value)}
-                    className="w-48 min-w-0 rounded-md border border-solid border-slate-200 bg-slate-50 px-3 py-2 text-sm text-center placeholder:text-slate-400 focus:border-rose-400 focus:outline-none focus:ring-2 focus:ring-inset focus:ring-rose-400/25"
-                  />
-                </div>
-                {deleteError && (
-                  <p className="mt-2 rounded-lg bg-rose-50 border border-solid border-rose-200 px-3 py-2 text-xs text-rose-700">{deleteError}</p>
-                )}
-                <button
-                  disabled={deleteInput.trim() !== (form.fullName ?? '').trim() || deleteLoading}
-                  onClick={async () => {
-                    setDeleteLoading(true);
-                    setDeleteError(null);
-                    try {
-                      await api.delete('/api/account');
-                      try { await fetch('/api/auth/logout', { method: 'POST', credentials: 'include' }); } catch {}
-                      window.location.href = '/';
-                    } catch (err: any) {
-                      setDeleteLoading(false);
-                      setDeleteError(err?.response?.data?.error ?? err?.message ?? 'Could not delete account. Please try again.');
-                    }
-                  }}
-                  className="mt-4 w-full rounded-md bg-rose-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-rose-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-                >
-                  {deleteLoading ? 'Deleting…' : 'Permanently delete my account'}
-                </button>
-                <p className="mt-3 text-center text-xs text-slate-400">This cannot be undone.</p>
-              </div>
-            )}
-          </div>
-        </div>
-      , document.body)}
+      {/* Account closure uses the same review and guarded DELETE as the app. */}
+      {deleteOpen && createPortal(<div role="dialog" aria-modal="true" aria-label="Account closure" className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/50 p-4">
+        <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-lg bg-white shadow-xl"><AccountClosure onCancel={() => setDeleteOpen(false)} onWorking={setDeleteLoading} /></div>
+      </div>, document.body)}
 
 
 

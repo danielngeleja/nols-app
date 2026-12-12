@@ -88,18 +88,25 @@ export default function OwnerSiteHeader({ unreadMessages = 0 }: { unreadMessages
       sessionStorage.setItem("navigationContext", "owner");
     }
 
-    (async () => {
+    let active = true;
+    let refreshingProfile = false;
+    const refreshProfile = async () => {
+      if (refreshingProfile || document.visibilityState !== "visible") return;
+      refreshingProfile = true;
       try {
-        const r = await fetchAccountSession();
-        if (!r.ok) return;
+        const r = await fetchAccountSession({ cache: "no-store" });
+        if (!active || !r.ok) return;
         const me = r.data;
-        if (me?.avatarUrl) setAvatarUrl(me.avatarUrl);
-        if (me?.displayName || me?.fullName || me?.name) setUserName(me.displayName || me.fullName || me.name || null);
-        if (me?.email) setUserEmail(me.email);
+        setAvatarUrl(me?.avatarUrl || null);
+        setUserName(me?.displayName || me?.fullName || me?.name || null);
+        setUserEmail(me?.email || null);
       } catch {
-        // ignore
+        // Keep the current identity if the session refresh cannot complete.
+      } finally {
+        refreshingProfile = false;
       }
-    })();
+    };
+    void refreshProfile();
 
     if (typeof window === "undefined") return;
 
@@ -128,10 +135,15 @@ export default function OwnerSiteHeader({ unreadMessages = 0 }: { unreadMessages
 
     document.addEventListener("click", handleClickOutside);
     document.addEventListener("keydown", handleKey);
+    document.addEventListener("visibilitychange", refreshProfile);
+    window.addEventListener("focus", refreshProfile);
     window.addEventListener("nolsaf:profile-updated", handleProfileUpdated as EventListener);
     return () => {
+      active = false;
       document.removeEventListener("click", handleClickOutside);
       document.removeEventListener("keydown", handleKey);
+      document.removeEventListener("visibilitychange", refreshProfile);
+      window.removeEventListener("focus", refreshProfile);
       window.removeEventListener("nolsaf:profile-updated", handleProfileUpdated as EventListener);
     };
   }, []);
