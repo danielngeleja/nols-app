@@ -1,13 +1,16 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { createPortal } from "react-dom";
 import Image from "next/image";
 import Link from "next/link";
+import tourStyle from "./TourChoice.module.css";
 import {
   BadgeCheck,
+  BedDouble,
   Building2,
+  BookOpen,
   Bus,
   CalendarClock,
   Car,
@@ -339,7 +342,17 @@ export default function OperatorPublicProfile({
   const otherServices = (p.services || []).filter((s) => !grouped.has(s));
   const hasOffer = serviceGroups.length > 0 || otherServices.length > 0 || (p.specializations?.length ?? 0) > 0 || (p.addOns?.length ?? 0) > 0;
   const hasPlanning = Boolean(p.maxTripsPerDay || p.minimumBookingNotice || p.guidesAvailable || p.peakSeasonAvailability) || (p.seasonalPrices?.length ?? 0) > 0;
-  const aboutLong = String(p.description || "").length > 360;
+  const aboutRef = useRef<HTMLParagraphElement>(null);
+  const [aboutLong, setAboutLong] = useState(false);
+  useEffect(() => {
+    const bio = aboutRef.current;
+    if (!bio || aboutOpen) return;
+    const measure = () => setAboutLong(bio.scrollHeight > bio.clientHeight + 1);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(bio);
+    return () => observer.disconnect();
+  }, [p.description, aboutOpen]);
 
   const fleet = {
     units: (p.vehicles || []).reduce((sum, v) => sum + (Number(v.quantity) || 1), 0),
@@ -420,7 +433,7 @@ export default function OperatorPublicProfile({
   const selHref = selected ? bookHref(selected, selectedIdx) : null;
   const pickTour = (index: number) => {
     setPickedTour(index);
-    setTravellers(Math.max(1, Number(tours[index]?.minPax) || 1));
+    setTravellers(selTravellers);
   };
   useEffect(() => {
     if (detailsFor == null) return;
@@ -632,69 +645,64 @@ export default function OperatorPublicProfile({
             </dl>
           ) : null}
 
-          {p.description ? (
-            <SectionCard
-              icon={<FileText className="h-5 w-5" aria-hidden />}
-              eyebrow="Operator overview"
-              title={`About ${p.companyName || "this operator"}`}
-              action={aboutLong ? (
-                <button type="button" onClick={() => setAboutOpen((v) => !v)} aria-label={aboutOpen ? "Show less" : "Read more"} className="inline-flex h-9 w-9 flex-shrink-0 cursor-pointer items-center justify-center rounded-md border border-solid border-slate-200 bg-white text-slate-700 shadow-sm hover:bg-slate-50">
-                  {aboutOpen ? <ChevronUp className="h-3.5 w-3.5" aria-hidden /> : <ChevronDown className="h-3.5 w-3.5" aria-hidden />}
-                </button>
-              ) : undefined}
-            >
-              <p className={`m-0 whitespace-pre-wrap text-[15px] leading-7 text-slate-700 ${aboutOpen || !aboutLong ? "" : "line-clamp-4"}`}>{p.description}</p>
-              {aboutLong && !aboutOpen ? (
-                <button type="button" onClick={() => setAboutOpen(true)} className="mt-1 cursor-pointer border-0 bg-transparent p-0 text-[13px] font-semibold text-[#02665e] hover:underline">Read more</button>
-              ) : null}
-
-              {/* Who you travel with: the languages they guide in and the kinds of trips they run */}
+          {p.description || languages.length || p.tourismTypes?.length ? (
+            <section className="min-w-0 rounded-md border border-solid border-slate-200 bg-white px-4 py-3 sm:px-5">
+              <h2 className="m-0 flex items-center gap-2 text-base font-semibold leading-snug tracking-tight text-slate-950">
+                <span aria-hidden className="h-4 w-1 shrink-0 rounded-sm bg-[#078276]" />
+                About {p.companyName || "this operator"}
+              </h2>
+              {p.description && (
+                <div className="mt-1.5">
+                  <p ref={aboutRef} className={`m-0 whitespace-pre-line break-words text-[13.5px] leading-[21px] text-slate-600 ${aboutOpen ? "" : "line-clamp-2"}`}>
+                    {p.description}
+                  </p>
+                  {aboutLong && (
+                    <button type="button" aria-expanded={aboutOpen} onClick={() => setAboutOpen(v => !v)}
+                      className="inline-flex min-h-7 cursor-pointer items-center gap-1 rounded border-0 bg-transparent p-0 text-xs font-semibold text-[#02665e] hover:text-[#014d47]">
+                      {aboutOpen ? "Show less" : "Read more"}
+                      {aboutOpen ? <ChevronUp size={14} aria-hidden /> : <ChevronDown size={14} aria-hidden />}
+                    </button>
+                  )}
+                </div>
+              )}
               {languages.length || p.tourismTypes?.length ? (
-                <div className={`mt-5 grid grid-cols-1 gap-3 ${languages.length && p.tourismTypes?.length ? "md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]" : ""}`}>
+                <dl className="m-0 mt-2 grid gap-2.5 border-0 border-t border-solid border-slate-100 pt-2.5 text-[12.5px] leading-5">
                   {languages.length ? (
-                    <section aria-label="Languages" className="min-w-0 rounded-xl border border-solid border-slate-200 bg-slate-50/60 p-3.5">
-                      <div className="mb-2.5 flex items-baseline justify-between gap-2">
-                        <h3 className="m-0 flex items-center gap-1.5 text-[12.5px] font-semibold text-slate-800">
-                          <Languages className="h-3.5 w-3.5 text-[#02665e]" aria-hidden /> Guides in
-                        </h3>
-                        <span className="text-[11.5px] tabular-nums text-slate-400">{languages.length} {languages.length === 1 ? "language" : "languages"}</span>
-                      </div>
-                      <ul className="m-0 flex list-none flex-wrap gap-1.5 p-0">
-                        {languages.map((lang) => (
-                          <li key={lang} className="inline-flex min-w-0 items-center gap-2 rounded-lg bg-white py-1 pl-1 pr-2.5 text-[13px] font-medium text-slate-800 shadow-[0_1px_0_rgba(15,23,42,0.04)] ring-1 ring-inset ring-slate-200">
-                            <span className="inline-flex h-6 min-w-6 items-center justify-center rounded-md bg-[#02665e]/[0.08] px-1 text-[10px] font-bold tracking-wide text-[#02665e]">{languageLook(lang).code}</span>
+                    <div className="grid gap-1 sm:grid-cols-[110px_minmax(0,1fr)] sm:gap-3">
+                      <dt className="flex items-center gap-1.5 font-semibold text-[#075e55]">
+                        <Languages size={15} aria-hidden /> Guides in
+                      </dt>
+                      <dd className="m-0 flex flex-wrap gap-x-4 gap-y-1 text-slate-800">
+                        {languages.map(lang => (
+                          <span key={lang} className="inline-flex items-center gap-1.5">
+                            <span aria-hidden className="rounded bg-[#edf7f4] px-1 text-[10px] font-bold text-[#02665e]">{languageLook(lang).code}</span>
                             {lang}
-                          </li>
+                          </span>
                         ))}
-                      </ul>
-                    </section>
+                      </dd>
+                    </div>
                   ) : null}
                   {p.tourismTypes?.length ? (
-                    <section aria-label="Tour styles" className="min-w-0 rounded-xl border border-solid border-slate-200 bg-slate-50/60 p-3.5">
-                      <div className="mb-2.5 flex items-baseline justify-between gap-2">
-                        <h3 className="m-0 flex items-center gap-1.5 text-[12.5px] font-semibold text-slate-800">
-                          <Compass className="h-3.5 w-3.5 text-[#02665e]" aria-hidden /> Tour styles
-                        </h3>
-                        <span className="text-[11.5px] tabular-nums text-slate-400">{p.tourismTypes.length} {p.tourismTypes.length === 1 ? "style" : "styles"}</span>
-                      </div>
-                      <ul className="m-0 grid list-none grid-cols-1 gap-1.5 p-0 sm:grid-cols-2">
-                        {p.tourismTypes.map((t) => {
-                          const { Icon, hex } = experienceLook(t);
+                    <div className="grid gap-1 sm:grid-cols-[110px_minmax(0,1fr)] sm:gap-3">
+                      <dt className="flex items-center gap-1.5 self-start font-semibold text-[#075e55]">
+                        <Compass size={15} aria-hidden /> Tour styles
+                      </dt>
+                      <dd className="m-0 flex flex-wrap gap-x-4 gap-y-1.5 text-slate-800">
+                        {p.tourismTypes.map(style => {
+                          const { Icon, hex } = experienceLook(style);
                           return (
-                            <li key={t} className="flex min-w-0 items-center gap-2.5 rounded-lg bg-white px-2 py-1.5 ring-1 ring-inset ring-slate-200 transition-colors hover:ring-slate-300">
-                              <span className="inline-flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-md" style={{ backgroundColor: `${hex}14`, color: hex }}>
-                                <Icon className="h-4 w-4" aria-hidden />
-                              </span>
-                              <span className="min-w-0 truncate text-[13px] font-semibold text-slate-800" title={t}>{t}</span>
-                            </li>
+                            <span key={style} className="inline-flex min-w-0 items-center gap-1.5">
+                              <Icon size={15} className="shrink-0" style={{ color: hex }} aria-hidden />
+                              {style}
+                            </span>
                           );
                         })}
-                      </ul>
-                    </section>
+                      </dd>
+                    </div>
                   ) : null}
-                </div>
+                </dl>
               ) : null}
-            </SectionCard>
+            </section>
           ) : null}
 
           {hasOffer ? (
@@ -972,271 +980,128 @@ export default function OperatorPublicProfile({
 
           {/* ── Tour chooser: pick one, see what matters, set travellers, book ── */}
           {selected ? (
-            <div id="toursSection" className="scroll-mt-24 overflow-hidden rounded-lg border border-solid border-slate-200 bg-white shadow-[0_18px_40px_-24px_rgba(2,40,36,0.35)]">
-              <div className="flex items-end justify-between gap-3 px-5 pt-5">
-                <div className="min-w-0">
-                  <h2 className="m-0 text-[18px] font-bold leading-tight tracking-tight text-slate-900">{tours.length > 1 ? "Choose your tour" : "Your tour"}</h2>
-                  {recommendedTour && recommendedIndex < 0 ? (
-                    <p className="m-0 mt-1 text-[12.5px] text-slate-600">The recommended tour is no longer listed. See the operator&apos;s available tours below.</p>
-                  ) : null}
-                  {tours.length > 1 && cheapest && new Set(priced.map((r) => r.currency)).size === 1 ? (
-                    <p className="m-0 mt-1 text-[12.5px] text-slate-500">
-                      From <span className="font-semibold text-slate-900">{money(cheapest.price, cheapest.currency)}</span> per person
-                    </p>
-                  ) : null}
-                </div>
-                {tours.length > 1 ? (
-                  <span className="flex-shrink-0 rounded-full bg-slate-100 px-2.5 py-1 text-[11.5px] font-semibold tabular-nums text-slate-600">{tours.length} options</span>
-                ) : null}
+            <section id="toursSection" aria-label="Tour planner" className="scroll-mt-28 min-w-0">
+              <div className="flex flex-wrap items-center justify-between gap-2 px-1 pb-3">
+                <h2 className="m-0 text-base font-bold tracking-tight text-slate-950">{tours.length === 1 ? "Your tour" : "Choose your tour"}</h2>
+                <span className="text-xs text-slate-600">Per person</span>
               </div>
-
-              {/* Options: one decision, compared on duration and price */}
-              {tours.length > 1 ? (() => {
-                // Compare like with like: price per day only when every priced tour uses one currency.
-                const daysOf = (pkg: PublicPackage) => Number(String(pkg.duration || "").match(/\d+/)?.[0]) || 0;
-                const oneCurrency = new Set(priced.map((r) => r.currency)).size === 1;
-                const perDay = priced
-                  .filter((r) => daysOf(r.pkg) > 0)
-                  .map((r) => ({ index: r.index, value: r.price / daysOf(r.pkg) }));
-                const bestPerDay = oneCurrency && perDay.length > 1
-                  ? perDay.reduce((low, r) => (r.value < low.value ? r : low))
-                  : null;
-                return (
-                  <div role="radiogroup" aria-label="Tour packages" className="mx-5 mt-4 flex flex-col gap-2.5">
-                    {tours.map((pkg, idx) => {
-                      const active = idx === selectedIdx;
-                      const price = displayPrice(pkg.pricePerPerson);
-                      const hasPrice = Number.isFinite(price) && price > 0;
-                      const currency = String(pkg.currency || "USD").toUpperCase();
-                      const days = daysOf(pkg);
-                      const isCheapest = Boolean(cheapest && cheapest.index === idx && priced.length > 1);
-                      const isBestPerDay = Boolean(bestPerDay && bestPerDay.index === idx && !isCheapest);
-                      const delta = hasPrice && oneCurrency && cheapest && !isCheapest && price > cheapest.price ? price - cheapest.price : 0;
-                      const perDayText = hasPrice && days && oneCurrency ? `${money(price / days, currency)} a day` : "";
-                      const priceText = hasPrice ? money(price, currency) : "On request";
-                      const badge = isCheapest ? (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 ring-1 ring-inset ring-emerald-100">
-                          <BadgeCheck className="h-3 w-3" aria-hidden /> Lowest price
-                        </span>
-                      ) : isBestPerDay ? (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-sky-50 px-2 py-0.5 text-[11px] font-semibold text-sky-700 ring-1 ring-inset ring-sky-100">
-                          <Sparkles className="h-3 w-3" aria-hidden /> Best value per day
-                        </span>
-                      ) : null;
-                      return (
-                        <button
-                          key={pkg.id || idx}
-                          type="button"
-                          role="radio"
-                          aria-checked={active}
-                          onClick={() => pickTour(idx)}
-                          title={pkg.name || undefined}
-                          className={[
-                            "group box-border w-full cursor-pointer rounded-2xl border-0 bg-white text-left motion-safe:transition-all motion-safe:duration-300 motion-safe:ease-out",
-                            "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#02665e]",
-                            active
-                              ? "px-4 py-4 shadow-[0_0_0_4px_rgba(2,102,94,0.08),0_16px_32px_-20px_rgba(2,102,94,0.55)] ring-[1.5px] ring-inset ring-[#02665e]"
-                              : "px-4 py-3 ring-1 ring-inset ring-slate-200 hover:ring-slate-300 hover:shadow-[0_10px_24px_-20px_rgba(15,23,42,0.5)]",
-                          ].join(" ")}
-                        >
-                          <span className="flex items-start gap-3">
-                            {/* Radio */}
-                            <span
-                              className={`mt-[2px] flex h-5 w-5 flex-shrink-0 items-center justify-center rounded-full motion-safe:transition-all motion-safe:duration-200 ${
-                                active ? "ring-[1.5px] ring-inset ring-[#02665e]" : "ring-[1.5px] ring-inset ring-slate-300 group-hover:ring-slate-400"
-                              }`}
-                              aria-hidden
-                            >
-                              <span className={`h-2.5 w-2.5 rounded-full bg-[#02665e] motion-safe:transition-transform motion-safe:duration-200 ${active ? "scale-100" : "scale-0"}`} />
-                            </span>
-
-                            <span className="min-w-0 flex-1">
-                              <span className="flex items-start justify-between gap-3">
-                                <span
-                                  className={`min-w-0 font-semibold leading-snug text-slate-900 ${active ? "text-[15px]" : "text-[14px]"}`}
-                                  style={{ display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden" }}
-                                >
-                                  {pkg.name || `Tour ${idx + 1}`}
-                                </span>
-                                {!active ? (
-                                  <span className="flex-shrink-0 whitespace-nowrap text-[14px] font-semibold leading-snug tabular-nums text-slate-900">{priceText}</span>
-                                ) : null}
-                              </span>
-
-                              <span className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[12px] leading-5 text-slate-500">
-                                {pkg.destination ? (
-                                  <span className="flex min-w-0 items-center gap-1">
-                                    <MapPin className="h-3.5 w-3.5 flex-shrink-0 text-slate-400" aria-hidden />
-                                    <span className="truncate">{pkg.destination}</span>
-                                  </span>
-                                ) : null}
-                                {durationText(pkg.duration) ? (
-                                  <span className="flex items-center gap-1">
-                                    <Clock3 className="h-3.5 w-3.5 text-slate-400" aria-hidden />
-                                    {durationText(pkg.duration)}
-                                  </span>
-                                ) : null}
-                                {!active && (badge || delta) ? (
-                                  <span className="ml-auto flex-shrink-0">
-                                    {badge ? (
-                                      <span className={`text-[11px] font-semibold ${isCheapest ? "text-emerald-700" : "text-sky-700"}`}>{isCheapest ? "Lowest price" : "Best value per day"}</span>
-                                    ) : (
-                                      <span className="text-[11px] tabular-nums text-slate-400">+{money(delta, currency)}</span>
-                                    )}
-                                  </span>
-                                ) : null}
-                              </span>
-
-                              {active ? (
-                                <span className="nols-entrance mt-3.5 block">
-                                  <span className="flex items-end justify-between gap-3">
-                                    <span className="flex items-baseline gap-1.5">
-                                      <span className="whitespace-nowrap text-[24px] font-bold leading-none tracking-tight tabular-nums text-[#02665e]">{priceText}</span>
-                                      {hasPrice ? <span className="text-[12px] text-slate-500">per person</span> : null}
-                                    </span>
-                                    {perDayText ? <span className="whitespace-nowrap text-[11.5px] tabular-nums text-slate-400">{perDayText}</span> : null}
-                                  </span>
-                                  {badge || delta ? (
-                                    <span className="mt-2.5 flex flex-wrap items-center gap-2">
-                                      {badge}
-                                      {delta ? <span className="text-[11.5px] tabular-nums text-slate-500">{money(delta, currency)} more than the lowest</span> : null}
-                                    </span>
-                                  ) : null}
-                                </span>
-                              ) : null}
-                            </span>
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                );
-              })() : null}
-
-              {/* The selected tour at a glance */}
-              <div className="mt-4 border-0 border-t border-solid border-slate-100 px-5 pt-4">
-                {tours.length === 1 ? (
-                  <h3 className="m-0 mb-3 text-[16px] font-bold text-slate-900">{selected.name || "Tour"}</h3>
-                ) : null}
-                {/* The plan comes first: what you will actually do is the deciding detail. */}
-                {selected.itinerary?.length ? (
-                  <ItineraryPreview key={selected.id || selectedIdx} pkg={selected} onOpen={() => setDetailsFor(selectedIdx)} />
-                ) : null}
-                {tours.length > 1 ? (
-                  <div className={`mb-2.5 text-[12px] font-semibold text-slate-500 ${selected.itinerary?.length ? "mt-4" : ""}`}>In this tour</div>
-                ) : null}
-                {(() => {
-                  // Fixed cells, label over value: they line up in two even
-                  // columns however long a value is, instead of wrapping chips.
-                  const facts = [
-                    durationText(selected.duration) ? { Icon: Clock3, label: "Duration", text: durationText(selected.duration) } : null,
-                    groupText(selected) ? { Icon: Users, label: "Group size", text: groupText(selected) } : null,
-                    selected.mode ? { Icon: Car, label: "Transport", text: selected.mode } : null,
-                    selected.accommodation
-                      ? { Icon: Landmark, label: "Stay", text: selected.accommodation }
-                      : selected.mealPlan ? { Icon: Utensils, label: "Meals", text: selected.mealPlan } : null,
-                  ].filter((c): c is { Icon: typeof Clock3; label: string; text: string } => Boolean(c));
-                  if (!facts.length) return null;
+              {recommendedTour && recommendedIndex < 0 && <p className="m-0 px-4 pb-2 text-xs text-slate-600">The recommended tour is no longer listed.</p>}
+              <fieldset className="m-0 min-w-0 border-0 px-0 pb-4 pt-0">
+                <legend className="sr-only">Select a tour</legend>
+                {tours.map((pkg, idx) => {
+                  const active = idx === selectedIdx;
+                  const price = displayPrice(pkg.pricePerPerson);
+                  const hasPrice = Number.isFinite(price) && price > 0;
+                  const currency = String(pkg.currency || "USD").toUpperCase();
+                  const days = tourDays(pkg);
+                  const duration = durationText(pkg.duration);
+                  const itinerary = pkg.itinerary || [];
+                  const planned = new Set(itinerary.map((d, i) => Number(d.day) || i + 1));
+                  const name = pkg.name || `Tour ${idx + 1}`;
+                  const action = planned.size ? "View full itinerary" : "View tour details";
+                  const coverage = planned.size && days > planned.size ? `${planned.size} of ${days} days listed` : "";
                   return (
-                    <dl className={`m-0 grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-solid border-slate-200 bg-slate-200 ${tours.length === 1 ? "mt-3" : ""}`}>
-                      {facts.map(({ Icon, label, text }, i) => (
-                        <div
-                          key={label}
-                          className={`flex min-w-0 items-start gap-2 bg-white px-2.5 py-2 ${facts.length % 2 === 1 && i === facts.length - 1 ? "col-span-2" : ""}`}
-                        >
-                          <Icon className="mt-0.5 h-3.5 w-3.5 flex-shrink-0 text-[#02665e]" aria-hidden />
-                          <div className="min-w-0 leading-tight">
-                            <dt className="text-[10.5px] text-slate-500">{label}</dt>
-                            <dd className="m-0 mt-0.5 truncate text-[12.5px] font-semibold text-slate-900" title={text}>{text}</dd>
-                          </div>
-                        </div>
-                      ))}
-                    </dl>
-                  );
-                })()}
-                {selected.included?.length ? (
-                  <div className="mt-3 text-[11.5px] font-semibold text-slate-500">Included</div>
-                ) : null}
-                {selected.included?.length ? (
-                  <ul className="m-0 mt-2 grid list-none grid-cols-2 gap-x-3 gap-y-2 p-0">
-                    {selected.included.slice(0, 4).map((item) => (
-                      <li key={item} className="flex min-w-0 items-center gap-1.5 text-[12.5px] text-slate-700">
-                        <span className="inline-flex h-4 w-4 flex-shrink-0 items-center justify-center rounded-full bg-[#02665e]/10">
-                          <Check className="h-2.5 w-2.5 text-[#02665e]" strokeWidth={3.2} aria-hidden />
+                    <div key={pkg.id || idx} data-selected={active} className={tourStyle.option}>
+                      <label className={tourStyle.body}>
+                        <input type="radio" name="operator-tour" className="sr-only" checked={active} onChange={() => pickTour(idx)} />
+                        <span className={tourStyle.mark} aria-hidden>{active && <Check size={12} strokeWidth={3} />}</span>
+                        <span className={tourStyle.content}>
+                          <strong>{name}</strong>
+                          <span>{[duration, pkg.destination].filter(Boolean).join(" · ")}</span>
                         </span>
-                        <span className="truncate" title={item}>{item}</span>
-                      </li>
-                    ))}
-                  </ul>
-                ) : null}
-                {/* With a plan, the timeline above already opens the details; without one, offer them here. */}
-                {!selected.itinerary?.length ? (
-                  <button
-                    type="button"
-                    onClick={() => setDetailsFor(selectedIdx)}
-                    className="group mt-3 flex w-full cursor-pointer items-center gap-2.5 rounded-lg border border-solid border-[#02665e]/25 bg-[#02665e]/[0.04] px-2.5 py-2 text-left transition-colors hover:border-[#02665e]/45 hover:bg-[#02665e]/[0.07]"
-                  >
-                    <span className="inline-flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-md bg-[#02665e] text-white">
-                      <FileText className="h-3.5 w-3.5" aria-hidden />
-                    </span>
-                    <span className="min-w-0 flex-1 leading-tight">
-                      <span className="block text-[12.5px] font-semibold text-slate-900">Full tour details</span>
-                      <span className="mt-0.5 block text-[11.5px] text-slate-500">Inclusions, meeting point and more</span>
-                    </span>
-                    <ChevronRight className="h-4 w-4 flex-shrink-0 text-[#02665e] transition-transform group-hover:translate-x-0.5" aria-hidden />
-                  </button>
-                ) : null}
-                {discountText(selected) ? (
-                  <div className="mt-3 flex items-center gap-1.5 rounded-md bg-[#02665e]/[0.07] px-2.5 py-1.5 text-[12px] font-semibold text-[#02665e]">
-                    <BadgeCheck className="h-3.5 w-3.5 flex-shrink-0" aria-hidden />
-                    {discountText(selected)}
+                        <span className={tourStyle.fare}>
+                          <strong>{hasPrice ? money(price, currency) : "On request"}</strong>
+                          {hasPrice && days > 1 && <span>{money(price / days, currency)}/day</span>}
+                        </span>
+                      </label>
+                      <button type="button" className={tourStyle.itinerary} aria-haspopup="dialog"
+                        aria-label={`${action} for ${name}${coverage ? ", " + coverage : ""}`}
+                        onClick={() => setDetailsFor(idx)}>
+                        <BookOpen size={15} aria-hidden />
+                        <strong>{action}</strong>
+                        {planned.size > 0 && days > 1 && days <= 12 && (
+                          <span aria-hidden className={tourStyle.days}>
+                            {Array.from({ length: days }, (_, i) => (
+                              <i key={i} data-listed={planned.has(i + 1)} style={{ animationDelay: `${i * 45}ms` }} />
+                            ))}
+                          </span>
+                        )}
+                        {coverage && <span className={tourStyle.coverage}>{coverage}</span>}
+                        <ChevronRight size={15} aria-hidden />
+                      </button>
+                    </div>
+                  );
+                })}
+              </fieldset>
+              <section className={tourStyle.summary} aria-label="Selected tour details">
+                <h3 className={tourStyle.caption} aria-live="polite">
+                  <span className={tourStyle.emblem}><Compass size={17} aria-hidden /></span>
+                  {selected.name || `Tour ${selectedIdx + 1}`}
+                </h3>
+                <div key={selectedIdx} className={tourStyle.summaryBody}>
+                  {(selected.mode || selected.accommodation || selected.mealPlan) && (
+                    <dl className={tourStyle.facts}>
+                      {[
+                        { Icon: Car, label: "Transport", value: selected.mode },
+                        { Icon: /camp|tent/i.test(selected.accommodation || "") ? Tent : BedDouble, label: "Stay", value: selected.accommodation },
+                        { Icon: Utensils, label: "Meals", value: selected.mealPlan },
+                      ].map(({ Icon, label, value }) => value ? (
+                        <div key={label}>
+                          <dt><Icon size={15} aria-hidden />{label}</dt>
+                          <dd>{value}</dd>
+                        </div>
+                      ) : null)}
+                    </dl>
+                  )}
+                  {selected.included?.length ? (
+                    <div className={tourStyle.inclusions}>
+                      <strong>Included</strong>
+                      <ul>
+                        {selected.included.slice(0, 4).map(item => (
+                          <li key={item}><Check size={13} strokeWidth={2.5} aria-hidden />{item}</li>
+                        ))}
+                        {selected.included.length > 4 && (
+                          <li><button type="button" aria-haspopup="dialog" onClick={() => setDetailsFor(selectedIdx)}>
+                            +{selected.included.length - 4} more
+                          </button></li>
+                        )}
+                      </ul>
+                    </div>
+                  ) : null}
+                  {discountText(selected) && <div className={tourStyle.discount}><BadgeCheck size={15} aria-hidden />{discountText(selected)}</div>}
+                </div>
+              </section>
+              <div className="relative rounded-b-md border border-solid border-slate-200 [border-top-style:dashed] bg-[#f4f9f7] px-4 py-3">
+                <span aria-hidden className="absolute -left-2 -top-2 h-4 w-4 rounded-full border border-solid border-[#cbded9] bg-white" />
+                <span aria-hidden className="absolute -right-2 -top-2 h-4 w-4 rounded-full border border-solid border-[#cbded9] bg-white" />
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <strong className="block text-[13px] text-slate-900">Travellers</strong>
+                    <span className="text-xs text-slate-600">{groupText(selected) || `Up to ${selMax} people`}</span>
                   </div>
-                ) : null}
-              </div>
-
-              {/* Travellers and the estimated total */}
-              <div className="mt-4 bg-slate-50/70 px-5 py-4">
-                <div className="flex items-center justify-between gap-3">
-                  <div className="leading-tight">
-                    <div className="text-[13px] font-semibold text-slate-900">Travellers</div>
-                    <div className="mt-0.5 text-[11.5px] text-slate-500">{selected.maxPax ? `Group of ${selMin} to ${selMax}` : `Minimum ${selMin}`}</div>
-                  </div>
-                  <div className="inline-flex items-center rounded-md border border-solid border-slate-300 bg-white">
-                    <button type="button" aria-label="Fewer travellers" disabled={selTravellers <= selMin} onClick={() => setTravellers(selTravellers - 1)} className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-md border-0 bg-transparent text-lg font-semibold text-slate-700 disabled:cursor-not-allowed disabled:text-slate-300">−</button>
-                    <span className="w-7 text-center text-[15px] font-bold tabular-nums text-slate-900" aria-live="polite">{selTravellers}</span>
-                    <button type="button" aria-label="More travellers" disabled={selTravellers >= selMax} onClick={() => setTravellers(selTravellers + 1)} className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-md border-0 bg-transparent text-lg font-semibold text-slate-700 disabled:cursor-not-allowed disabled:text-slate-300">+</button>
+                  <div className="inline-flex items-center rounded-md border border-solid border-[#cbded9] bg-white text-[#02665e]">
+                    <button type="button" aria-label="Fewer travellers" disabled={selTravellers <= selMin} onClick={() => setTravellers(selTravellers - 1)} className="h-10 w-10 cursor-pointer border-0 bg-transparent text-lg text-inherit disabled:cursor-default disabled:text-slate-300">−</button>
+                    <span className="w-7 text-center text-sm font-bold tabular-nums text-slate-950">{selTravellers}</span>
+                    <button type="button" aria-label="More travellers" disabled={selTravellers >= selMax} onClick={() => setTravellers(selTravellers + 1)} className="h-10 w-10 cursor-pointer border-0 bg-transparent text-lg text-inherit disabled:cursor-default disabled:text-slate-300">+</button>
                   </div>
                 </div>
-                {selHasPrice ? (
-                  <div className="mt-3.5 flex items-end justify-between gap-3 border-0 border-t border-dashed border-slate-200 pt-3.5">
-                    <div className="leading-tight">
-                      <div className="text-[13px] font-semibold text-slate-900">Estimated total</div>
-                      <div className="mt-0.5 text-[11.5px] tabular-nums text-slate-500">
-                        {money(selPrice, selCurrency)} × {selTravellers} traveller{selTravellers === 1 ? "" : "s"}
-                      </div>
-                    </div>
-                    <div className="text-[22px] font-black leading-none tabular-nums tracking-tight text-slate-900">{money(selPrice * selTravellers, selCurrency)}</div>
+                <div className="my-3 flex flex-wrap items-end justify-between gap-1 text-slate-950" aria-live="polite" aria-atomic="true">
+                  <div>
+                    <span className="block text-[13px] font-semibold">Estimated total</span>
+                    <span className="text-xs text-slate-600">{selHasPrice ? `${money(selPrice, selCurrency)} × ` : ""}{selTravellers} traveller{selTravellers === 1 ? "" : "s"}</span>
                   </div>
-                ) : null}
+                  <strong className="text-[21px] leading-tight tracking-tight text-[#064c45] tabular-nums">{selHasPrice ? money(selPrice * selTravellers, selCurrency) : "On request"}</strong>
+                </div>
                 {selHref ? (
-                  <Link
-                    href={`${selHref}&travelers=${selTravellers}`}
-                    className="mt-3 inline-flex h-12 w-full items-center justify-center gap-2 rounded-md bg-[#02665e] text-[15px] font-semibold text-white no-underline shadow-sm transition-colors hover:bg-[#014e47]"
-                  >
-                    Book this tour
-                    <ChevronRight className="h-4 w-4" aria-hidden />
+                  <Link href={`${selHref}&travelers=${selTravellers}`} className="flex min-h-12 items-center justify-center gap-2 rounded-md bg-[#02665e] px-3 text-sm font-semibold text-white no-underline transition-colors hover:bg-[#014e47] hover:no-underline">
+                    <CalendarClock size={17} aria-hidden /> Choose a date
                   </Link>
                 ) : (
-                  <span className="mt-3 inline-flex h-12 w-full items-center justify-center rounded-md bg-slate-200 text-[13px] font-semibold text-slate-500">
-                    {previewOnly ? "Booking opens on your live profile" : "Booking unavailable"}
-                  </span>
+                  <span className="block text-center text-sm font-semibold text-slate-600">{previewOnly ? "Booking opens on your live profile" : "Booking unavailable"}</span>
                 )}
-                <p className="m-0 mt-2 flex items-center justify-center gap-1.5 text-[11.5px] text-slate-500">
-                  <Lock className="h-3 w-3 text-emerald-600" aria-hidden />
-                  Pick your date next. Final price confirmed at checkout.
-                </p>
+                {selHref && <p className="m-0 mt-2 flex items-center justify-center gap-1.5 text-center text-[11.5px] text-slate-600"><Lock size={12} aria-hidden /> Final price confirmed at checkout.</p>}
               </div>
-            </div>
+            </section>
           ) : null}
         </aside>
       </div>
@@ -1519,157 +1384,12 @@ function monthIndex(value: string): number | null {
   return i >= 0 ? i : null;
 }
 
-/** "07:30" to minutes after midnight; null when there is no usable time. */
-function clockMinutes(value: string): number | null {
-  const m = String(value || "").match(/^(\d{1,2})[:.](\d{2})/);
-  if (!m) return null;
-  const h = Number(m[1]);
-  const min = Number(m[2]);
-  return h < 24 && min < 60 ? h * 60 + min : null;
+
+function tourDays(pkg: PublicPackage) {
+  const match = durationText(pkg.duration).match(/^(\d+)\s*days?\b/i);
+  return match ? Number(match[1]) : 0;
 }
 
-/**
- * The day-by-day plan as a compact, interactive strip in the booking panel:
- * one segment per day of the trip (planned days filled, unplanned ones
- * dashed), and the chosen day's activities placed on a time rail. Tap a day to
- * see its rhythm; the full plan is one click away.
- */
-function ItineraryPreview({ pkg, onOpen }: { pkg: PublicPackage; onOpen: () => void }) {
-  const byDay = new Map<number, ItineraryDay>();
-  [...(pkg.itinerary || [])]
-    .sort((a, b) => (Number(a.day) || 0) - (Number(b.day) || 0))
-    .forEach((d, i) => byDay.set(Number(d.day) || i + 1, d));
-  const planned = byDay.size;
-  const tripDays = Math.max(planned, Math.max(0, ...byDay.keys()), Number(String(pkg.duration || "").match(/\d+/)?.[0]) || 0);
-  const dayNumbers = Array.from({ length: tripDays }, (_, i) => i + 1);
-  const [active, setActive] = useState<number>(() => dayNumbers.find((n) => byDay.has(n)) ?? 1);
-
-  const day = byDay.get(active);
-  const events = [...(day?.events || [])]
-    .map((e) => ({ ...e, at: clockMinutes(e.startTime) }))
-    .sort((a, b) => (a.at ?? 9999) - (b.at ?? 9999));
-  const timed = events.filter((e) => e.at !== null) as Array<(typeof events)[number] & { at: number }>;
-  // A daytime rail, widened only when the plan starts earlier or ends later.
-  const railStart = Math.min(6 * 60, ...timed.map((e) => e.at));
-  const railEnd = Math.max(20 * 60, ...timed.map((e) => e.at));
-  const pos = (at: number) => ((at - railStart) / Math.max(1, railEnd - railStart)) * 100;
-  const hourLabel = (mins: number) => `${String(Math.floor(mins / 60)).padStart(2, "0")}:00`;
-
-  return (
-    <section aria-label="Day by day plan" className="rounded-lg border border-solid border-slate-200 bg-white px-3 pb-3 pt-2.5">
-      <div className="flex items-center justify-between gap-2">
-        <span className="flex min-w-0 items-center gap-1.5 text-[12.5px] font-semibold text-slate-900">
-          <Route className="h-3.5 w-3.5 flex-shrink-0 text-[#02665e]" aria-hidden />
-          Day by day
-          <span className="truncate font-normal text-slate-400">
-            · {planned < tripDays ? `${planned} of ${tripDays} days planned` : `${tripDays} day${tripDays === 1 ? "" : "s"}`}
-          </span>
-        </span>
-      </div>
-
-      {/* One segment per day of the trip */}
-      <div role="tablist" aria-label="Choose a day" className="mt-2 flex gap-1 overflow-x-auto pb-0.5 [scrollbar-width:none]">
-        {dayNumbers.map((n) => {
-          const has = byDay.has(n);
-          const on = n === active;
-          const count = byDay.get(n)?.events?.length || 0;
-          return (
-            <button
-              key={n}
-              type="button"
-              role="tab"
-              aria-selected={on}
-              aria-label={`Day ${n}${has ? `, ${count} activit${count === 1 ? "y" : "ies"}` : ", not planned yet"}`}
-              onClick={() => setActive(n)}
-              className={[
-                "relative box-border h-8 min-w-[34px] flex-1 cursor-pointer rounded-md p-0 text-[11.5px] font-bold tabular-nums transition-all duration-200",
-                on
-                  ? "border-0 bg-[#02665e] text-white shadow-[0_4px_12px_-6px_rgba(2,102,94,0.8)]"
-                  : has
-                    ? "border-0 bg-[#02665e]/[0.09] text-[#024d47] hover:bg-[#02665e]/[0.16]"
-                    : "border border-dashed border-slate-300 bg-transparent text-slate-400 hover:border-slate-400",
-              ].join(" ")}
-            >
-              {n}
-              {/* How full the day is, as small ticks */}
-              {has && count ? (
-                <span className="absolute bottom-1 left-1/2 flex -translate-x-1/2 gap-[2px]" aria-hidden>
-                  {Array.from({ length: Math.min(count, 4) }).map((_, i) => (
-                    <span key={i} className={`h-[3px] w-[3px] rounded-full ${on ? "bg-white/80" : "bg-[#02665e]/50"}`} />
-                  ))}
-                </span>
-              ) : null}
-            </button>
-          );
-        })}
-      </div>
-
-      {/* The chosen day: title, then its activities on a time rail */}
-      <div key={active} role="tabpanel" className="nols-entrance mt-2.5 min-w-0">
-        {day ? (
-          <>
-            <div className="flex items-baseline justify-between gap-2">
-              <span className="min-w-0 truncate text-[13px] font-semibold text-slate-900" title={day.title || undefined}>{day.title || `Day ${active}`}</span>
-              {events.length ? <span className="flex-shrink-0 text-[11px] tabular-nums text-slate-400">{events.length} activit{events.length === 1 ? "y" : "ies"}</span> : null}
-            </div>
-            {timed.length ? (
-              <div className="mt-2.5">
-                <div className="relative h-4">
-                  <span className="absolute inset-x-0 top-1/2 h-[3px] -translate-y-1/2 rounded-full bg-slate-100" aria-hidden />
-                  <span
-                    className="absolute top-1/2 h-[3px] -translate-y-1/2 rounded-full bg-[#02665e]/25"
-                    style={{ left: `${pos(timed[0].at)}%`, width: `${Math.max(0, pos(timed[timed.length - 1].at) - pos(timed[0].at))}%` }}
-                    aria-hidden
-                  />
-                  {timed.map((e) => (
-                    <span
-                      key={e.id || `${e.startTime}-${e.activity}`}
-                      title={`${e.startTime} ${e.activity}`}
-                      className="absolute top-1/2 h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-[#02665e] ring-2 ring-white"
-                      style={{ left: `${pos(e.at)}%` }}
-                    />
-                  ))}
-                </div>
-                <div className="mt-0.5 flex justify-between text-[10px] tabular-nums text-slate-400" aria-hidden>
-                  <span>{hourLabel(railStart)}</span>
-                  <span>{hourLabel(Math.round((railStart + railEnd) / 120) * 60)}</span>
-                  <span>{hourLabel(Math.ceil(railEnd / 60) * 60)}</span>
-                </div>
-              </div>
-            ) : null}
-            {events.length ? (
-              <p className="m-0 mt-1.5 truncate text-[11.5px] text-slate-600">
-                {events.slice(0, 3).map((e, i) => (
-                  <span key={e.id || i}>
-                    {i ? <span className="text-slate-300"> · </span> : null}
-                    {e.startTime ? <span className="font-medium tabular-nums text-slate-500">{e.startTime} </span> : null}
-                    {e.activity}
-                  </span>
-                ))}
-                {events.length > 3 ? <span className="text-slate-400"> · +{events.length - 3}</span> : null}
-              </p>
-            ) : day.description ? (
-              <p className="m-0 mt-1 line-clamp-2 text-[11.5px] text-slate-500">{day.description}</p>
-            ) : null}
-          </>
-        ) : (
-          <p className="m-0 text-[12px] text-slate-500">Day {active} is not planned yet. Ask the operator when you book.</p>
-        )}
-      </div>
-
-      {/* The full itinerary is a deciding detail, so it gets a real button, not a corner link. */}
-      <button
-        type="button"
-        onClick={onOpen}
-        className="group mt-3 box-border flex w-full cursor-pointer items-center gap-2.5 rounded-lg border-[1.5px] border-solid border-[#02665e] bg-white px-3 py-2.5 text-left text-[13px] font-semibold text-[#02665e] transition-colors hover:bg-[#02665e]/[0.05] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#02665e]"
-      >
-        <FileText className="h-4 w-4 flex-shrink-0" aria-hidden />
-        <span className="min-w-0 flex-1">{tripDays > 1 ? `See the full ${tripDays}-day plan` : "See the full plan"}</span>
-        <ChevronRight className="h-4 w-4 flex-shrink-0 transition-transform group-hover:translate-x-0.5" aria-hidden />
-      </button>
-    </section>
-  );
-}
 
 /**
  * Languages are typed freely by operators. Show the proper name and its

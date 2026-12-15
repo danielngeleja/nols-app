@@ -297,7 +297,7 @@ const listActivities = async (req: any, res: any) => {
 
 // ─── POST /api/public/nolscope/estimate ──────────────────────────────────────
 
-const createEstimate = async (req: any, res: any) => {
+const calculateEstimate = async (req: any, res: any, preview: boolean) => {
   // ── input validation with Zod ──────────────────────────────────────────────
   const validation = EstimateRequestSchema.safeParse(req.body);
   
@@ -324,6 +324,10 @@ const createEstimate = async (req: any, res: any) => {
   const transportPref = body.transportPreference || 'any';
   const tier = body.tier || 'standard';
   const requestedActivityCodes = body.activities || [];
+
+  if (preview && (destInputs.length > 2 || requestedActivityCodes.length || !Number.isFinite(startDate.getTime()))) {
+    return res.status(400).json({ error: "Preview supports up to two stops and no activities." });
+  }
 
   const destCodes = destInputs.map((d) => d.code.toUpperCase());
 
@@ -786,6 +790,8 @@ const createEstimate = async (req: any, res: any) => {
     generatedAt: new Date().toISOString(),
   };
 
+  if (preview) return res.json(responsePayload);
+
   // ── persist to trip_estimates ─────────────────────────────────────────────
   // Best-effort — never fail the response if the DB write fails
   let savedId: number | null = null;
@@ -963,7 +969,8 @@ router.get('/destinations',          limitNolScopeList, asyncHandler(listDestina
 router.get('/visa-fee/:nationality', limitNolScopeList, asyncHandler(getVisaFee));
 router.get('/activities',            limitNolScopeList, asyncHandler(listActivities));
 router.get('/data-freshness',        limitNolScopeList, asyncHandler(getDataFreshness));
-router.post('/estimate',             limitNolScopeEstimate, asyncHandler(createEstimate));
+router.post('/preview', limitNolScopeList, asyncHandler((req, res) => calculateEstimate(req, res, true)));
+router.post('/estimate', limitNolScopeEstimate, asyncHandler((req, res) => calculateEstimate(req, res, false)));
 router.get('/estimate/:reference',   limitNolScopeList, asyncHandler(getEstimate));
 
 export default router;

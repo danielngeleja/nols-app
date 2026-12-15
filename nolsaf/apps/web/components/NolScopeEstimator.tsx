@@ -11,6 +11,7 @@
  * line (park by park, leg by leg, night by night) instead of one number.
  */
 
+import NolScopeGateway from "./NolScopeGateway";
 import DatePickerField from "@/components/DatePickerField";
 import { openAdminReportPrintWindow, renderAndPrintAdminReport, updateAdminReportPrintWindowStatus } from "@/lib/adminReportPrint";
 import { buildEstimatePrintHtml } from "@/lib/nolscopeEstimatePrint";
@@ -42,6 +43,7 @@ import {
   Binoculars,
   Building2,
   Bus,
+  Ship,
   Calculator,
   Calendar,
   Car,
@@ -60,12 +62,13 @@ import {
   Minus,
   Moon,
   Mountain,
+  Pencil,
   Plane,
   Plus,
   Receipt,
   RefreshCw,
   Route,
-  Share2,
+  SlidersHorizontal,
   Shield,
   ShieldCheck,
   Sparkles,
@@ -101,10 +104,17 @@ interface Activity {
   code: string;
   name: string;
   category: string;
-  basePrice?: number;
+  basePrice: number;
+  priceUnit: string;
+  duration?: string;
   description?: string;
   destinationCode?: string;
   destinationCodes?: string[];
+}
+
+function activityTotal(activity: Activity, adults: number) {
+  const shared = activity.priceUnit === "per-vehicle" || activity.priceUnit === "per-group";
+  return activity.basePrice * (shared ? 1 : adults);
 }
 
 interface VisaInfo {
@@ -179,17 +189,18 @@ function countryFlag(code: string): string {
 }
 
 const TIERS = [
-  { key: "budget", label: "Budget", sub: "Shared transport, guesthouses and budget lodges", Icon: TentTree, hex: "#16a34a" },
-  { key: "standard", label: "Standard", sub: "Private transfers, mid-range lodges and hotels", Icon: BedDouble, hex: "#2563eb" },
-  { key: "luxury", label: "Luxury", sub: "Luxury camps, private chefs and charter flights", Icon: Sparkles, hex: "#d97706" },
+  { value: "budget", label: "Budget", sub: "Guesthouses and simple lodges", Icon: TentTree },
+  { value: "standard", label: "Standard", sub: "Mid-range hotels and lodges", Icon: BedDouble },
+  { value: "luxury", label: "Luxury", sub: "Premium camps and resorts", Icon: Sparkles },
 ];
 
 const TRANSPORT_OPTIONS = [
-  { value: "any", label: "Best available", sub: "Cheapest route we know", Icon: Sparkles, hex: BRAND },
-  { value: "shared-taxi", label: "Shared / public", sub: "Lowest cost", Icon: Users, hex: "#10b981" },
-  { value: "private-car", label: "Private vehicle", sub: "Priced per vehicle", Icon: Car, hex: "#3b82f6" },
-  { value: "flight", label: "Charter / flight", sub: "Fastest", Icon: Plane, hex: "#8b5cf6" },
-  { value: "bus", label: "Bus / ferry", sub: "Scheduled services", Icon: Bus, hex: "#f59e0b" },
+  { value: "any", label: "Best available", Icon: Sparkles },
+  { value: "shared-taxi", label: "Shared taxi", Icon: Users },
+  { value: "private-car", label: "Private vehicle", Icon: Car },
+  { value: "flight", label: "Flight", Icon: Plane },
+  { value: "bus", label: "Bus", Icon: Bus },
+  { value: "ferry", label: "Ferry", Icon: Ship },
 ];
 
 const CATEGORY_ICONS: Record<CategoryKey, typeof Globe> = {
@@ -252,10 +263,11 @@ function confidenceLabel(c: number) {
 
 export default function NolScopeEstimator() {
   const estimatorRef = useRef<HTMLDivElement | null>(null);
+  const [planning, setPlanning] = useState(false);
   const [step, setStep] = useState(0);
 
   // Step 0: basics
-  const [nationality, setNationality] = useState("TZ");
+  const [nationality, setNationality] = useState("");
   const [startDate, setStartDate] = useState("");
   const [adults, setAdults] = useState(2);
   const [children, setChildren] = useState(0);
@@ -269,6 +281,7 @@ export default function NolScopeEstimator() {
   // Step 1: destinations
   const [destinations, setDestinations] = useState<DestinationEntry[]>([]);
   const [availableDests, setAvailableDests] = useState<Destination[]>([]);
+  const [showSeasons, setShowSeasons] = useState(false);
   const [loadingDests, setLoadingDests] = useState(true);
 
   // Step 2: activities
@@ -284,7 +297,6 @@ export default function NolScopeEstimator() {
   // Step 4: result
   const [result, setResult] = useState<EstimateResult | null>(null);
   const [loadingEstimate, setLoadingEstimate] = useState(false);
-  const [loadingStage, setLoadingStage] = useState(0);
   const [estimateError, setEstimateError] = useState("");
 
   const travelMonth = startDate ? new Date(`${startDate}T00:00:00`).getMonth() + 1 : null;
@@ -321,6 +333,11 @@ export default function NolScopeEstimator() {
   // ── visa fee for the chosen passport, shown the moment it is picked ───────
   useEffect(() => {
     let alive = true;
+    setVisa(null);
+    if (!nationality) {
+      setVisaLoading(false);
+      return;
+    }
     setVisaLoading(true);
     fetch(`/api/public/nolscope/visa-fee/${encodeURIComponent(nationality)}`)
       .then((r) => (r.ok ? r.json() : null))
@@ -377,8 +394,11 @@ export default function NolScopeEstimator() {
     const codes = destCodesKey ? destCodesKey.split("|") : [];
     if (!codes.length) {
       setAvailableActivities([]);
+      setSelectedActivities([]);
+      setLoadingActs(false);
       return;
     }
+    let active = true;
     setLoadingActs(true);
     Promise.all(
       codes.map((c) =>
@@ -389,7 +409,9 @@ export default function NolScopeEstimator() {
               code: a.activityCode ?? a.code,
               name: a.activityName ?? a.name,
               category: a.category ?? "",
-              basePrice: a.averageCost ?? a.basePrice ?? a.minCost ?? 0,
+              basePrice: Number(a.averageCost ?? a.basePrice ?? a.minCost) || 0,
+              priceUnit: a.priceUnit ?? "per-person",
+              duration: Number(a.durationHours) > 0 ? `${Number(a.durationHours)} hr` : a.duration ? cleanLabel(a.duration) : undefined,
               description: a.description,
               destinationCode: c,
               destinationCodes: [c],
@@ -399,6 +421,7 @@ export default function NolScopeEstimator() {
       )
     )
       .then((groups) => {
+        if (!active) return;
         const seen = new Map<string, Activity>();
         const merged: Activity[] = [];
         for (const grp of groups) {
@@ -417,7 +440,8 @@ export default function NolScopeEstimator() {
         // Drop selections that no longer belong to any chosen destination
         setSelectedActivities((prev) => prev.filter((code) => merged.some((a) => a.code === code)));
       })
-      .finally(() => setLoadingActs(false));
+      .finally(() => { if (active) setLoadingActs(false); });
+    return () => { active = false; };
   }, [destCodesKey]);
 
   // ── derived ───────────────────────────────────────────────────────────────
@@ -459,15 +483,16 @@ export default function NolScopeEstimator() {
 
   // A filter left over from another route falls back to All
   useEffect(() => {
+    if (activityFilter === "__chosen" && selectedActivities.length) return;
     if (activityFilter !== "all" && !activityCategories.some((c) => c.key === activityFilter)) setActivityFilter("all");
-  }, [activityCategories, activityFilter]);
+  }, [activityCategories, activityFilter, selectedActivities.length]);
 
   const selectedActivityCost = useMemo(
     () =>
       availableActivities
         .filter((a) => selectedActivities.includes(a.code))
-        .reduce((sum, a) => sum + (Number(a.basePrice) || 0), 0),
-    [availableActivities, selectedActivities]
+        .reduce((sum, a) => sum + activityTotal(a, adults), 0),
+    [availableActivities, selectedActivities, adults]
   );
 
   const canNext = useCallback((): boolean => {
@@ -479,15 +504,8 @@ export default function NolScopeEstimator() {
   // ── estimate ──────────────────────────────────────────────────────────────
   const runEstimate = useCallback(async () => {
     setLoadingEstimate(true);
-    setLoadingStage(0);
     setEstimateError("");
-    // Walk the named checks while the engine works; a short floor keeps the reveal from flashing
-    const stageTimer = window.setInterval(() => setLoadingStage((s) => Math.min(s + 1, 4)), 550);
     const started = Date.now();
-    const settle = async () => {
-      const wait = Math.max(0, 2400 - (Date.now() - started));
-      if (wait) await new Promise((r) => setTimeout(r, wait));
-    };
     try {
       const res = await fetch("/api/public/nolscope/estimate", {
         method: "POST",
@@ -503,14 +521,18 @@ export default function NolScopeEstimator() {
         }),
       });
       const data = await res.json();
-      await settle();
       if (!res.ok) setEstimateError(data?.error ?? "We could not build this estimate.");
-      else setResult(data);
+      else {
+        // Let a fast response complete one orbit. Errors and reduced motion skip the delay.
+        const remaining = 1800 - (Date.now() - started);
+        if (remaining > 0 && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+          await new Promise(resolve => window.setTimeout(resolve, remaining));
+        }
+        setResult(data);
+      }
     } catch {
-      await settle();
       setEstimateError("Network error. Please try again.");
     } finally {
-      window.clearInterval(stageTimer);
       setLoadingEstimate(false);
     }
   }, [nationality, destinations, startDate, adults, children, transportPref, selectedActivities, tier]);
@@ -543,6 +565,7 @@ export default function NolScopeEstimator() {
   };
 
   const restart = () => {
+    setNationality("");
     setStep(0);
     setResult(null);
     setEstimateError("");
@@ -564,7 +587,7 @@ export default function NolScopeEstimator() {
       return next;
     });
 
-  const selectedNat = NATIONALITIES.find((n) => n.code === nationality) ?? NATIONALITIES[0];
+  const selectedNat = NATIONALITIES.find((n) => n.code === nationality);
   const filteredNats = NATIONALITIES.filter(
     (n) => n.label.toLowerCase().includes(natSearch.toLowerCase()) || n.code.toLowerCase().includes(natSearch.toLowerCase())
   );
@@ -572,19 +595,41 @@ export default function NolScopeEstimator() {
   // ── render ────────────────────────────────────────────────────────────────
   return (
     <div ref={estimatorRef} id="nolscope-estimator" className="w-full scroll-mt-24">
-      <style>{"#nolscope-estimator, #nolscope-estimator * { box-sizing: border-box; }"}</style>
+      <style>{"#nolscope-estimator, #nolscope-estimator * { box-sizing: border-box; } #nolscope-estimator :is(a,button) { text-decoration: none; }"}</style>
 
+      <div hidden={planning}>
+        {destinations.length > 0 && <button type="button" onClick={() => setPlanning(true)} className="mb-3 cursor-pointer border-0 bg-transparent text-sm font-semibold text-[#00665c]">Resume my estimate</button>}
+        <NolScopeGateway places={availableDests} loading={loadingDests} onStart={(trip) => {
+          setDestinations(trip.destinations);
+          setStartDate(trip.startDate);
+          setAdults(trip.adults);
+          setChildren(0);
+          setTier(trip.tier);
+          setNationality(trip.nationality);
+          setSelectedActivities([]);
+          setTransportPref("any");
+          setStep(0);
+          setResult(null);
+          setPlanning(true);
+          focusEstimator();
+        }} />
+      </div>
+      {planning && <>
+      <button type="button" disabled={loadingEstimate} onClick={() => { setPlanning(false); focusEstimator(); }}
+        className="mb-4 inline-flex items-center gap-2 border-0 bg-transparent text-sm font-semibold text-[#02665e] cursor-pointer">
+        <ArrowLeft size={16} /> Back to trip ideas
+      </button>
       <StepBar current={step} onJump={goTo} />
 
       <div className={`grid gap-6 ${step < 4 ? "lg:grid-cols-[minmax(0,1fr)_340px]" : ""}`}>
         {/* ── Step card ── */}
-        <div className="min-w-0 overflow-hidden rounded-xl border border-solid border-slate-300/80 bg-white shadow-[0_10px_30px_-24px_rgba(2,40,36,0.45)]">
+        <div className="min-w-0 overflow-hidden rounded-md border border-solid border-slate-300/80 bg-white shadow-[0_10px_30px_-24px_rgba(2,40,36,0.45)]">
           {/* Step 0: basics */}
           {step === 0 && (
-            <StepPanel index={0} title="Tell us about your trip" sub="Your passport decides visa and park rates, so start there.">
+            <StepPanel index={0} title="Who’s travelling?" sub="Your passport determines the visa and park fees we use.">
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <div>
-                  <FieldLabel>Nationality</FieldLabel>
+                <div className="min-w-0">
+                  <FieldLabel>Passport country *</FieldLabel>
                   <button
                     ref={natBtnRef}
                     type="button"
@@ -593,10 +638,13 @@ export default function NolScopeEstimator() {
                       computeNatPos();
                     }}
                     aria-expanded={natOpen}
-                    className="flex h-12 w-full cursor-pointer items-center gap-2.5 rounded-lg border border-solid border-slate-300 bg-white px-3 text-left [font-family:inherit] transition hover:border-slate-400 focus:outline-none focus-visible:border-[#02665e] focus-visible:ring-4 focus-visible:ring-[#02665e]/10"
+                    aria-label={`Passport country, required, ${selectedNat?.label ?? "Select country"}`}
+                    className="flex h-12 w-full cursor-pointer items-center gap-2.5 rounded-md border border-solid border-slate-300 bg-white px-3 text-left [font-family:inherit] transition hover:border-slate-400 focus:outline-none focus-visible:border-[#02665e] focus-visible:ring-4 focus-visible:ring-[#02665e]/10"
                   >
-                    <span className="text-2xl leading-none" suppressHydrationWarning>{countryFlag(nationality)}</span>
-                    <span className="min-w-0 flex-1 truncate text-sm font-semibold text-slate-800">{selectedNat.label}</span>
+                    {selectedNat ? (
+                      <span className="text-2xl leading-none" suppressHydrationWarning>{countryFlag(nationality)}</span>
+                    ) : <Globe size={18} className="text-slate-500" aria-hidden />}
+                    <span className={`min-w-0 flex-1 truncate text-sm ${selectedNat ? "font-semibold text-slate-800" : "text-slate-500"}`}>{selectedNat?.label ?? "Select country"}</span>
                     <ChevronDown className={`h-4 w-4 flex-shrink-0 text-slate-400 transition-transform ${natOpen ? "rotate-180" : ""}`} />
                   </button>
                   {typeof document !== "undefined" && natOpen && natPortalPos
@@ -604,7 +652,7 @@ export default function NolScopeEstimator() {
                         // Portalled to <body>, outside the estimator's box-sizing scope, so every child sets border-box itself
                         <div
                           data-nat-portal
-                          className="fixed z-[9999] box-border overflow-hidden rounded-2xl border border-solid border-slate-200 bg-white shadow-[0_18px_40px_-12px_rgba(15,23,42,0.35)] [&_*]:box-border"
+                          className="fixed z-[9999] box-border overflow-hidden rounded-md border border-solid border-slate-200 bg-white shadow-[0_18px_40px_-12px_rgba(15,23,42,0.35)] [&_*]:box-border"
                           style={{ top: natPortalPos.top, left: natPortalPos.left, width: natPortalPos.width }}
                         >
                           <div className="border-0 border-b border-solid border-slate-100 p-2">
@@ -641,29 +689,8 @@ export default function NolScopeEstimator() {
                         document.body
                       )
                     : null}
-                </div>
-
-                <div>
-                  <FieldLabel>Travel start date</FieldLabel>
-                  <DatePickerField
-                    label="Travel start date"
-                    value={startDate}
-                    onChangeAction={setStartDate}
-                    min={new Date().toISOString().slice(0, 10)}
-                    widthClassName="w-full"
-                    size="md"
-                    allowPast={false}
-                    twoMonths={false}
-                    strongBorder
-                    squared
-                  />
-                </div>
-              </div>
-
-              {/* What we already know about this traveller */}
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <InsightCard Icon={FileCheck} hex="#0f766e" title="Your visa">
-                  {visaLoading && !visa ? (
+                  {!selectedNat ? "Select your passport country to continue." : visaLoading && !visa ? (
                     <span className="text-slate-400">Checking visa rules</span>
                   ) : visa ? (
                     visa.amount > 0 ? (
@@ -680,15 +707,28 @@ export default function NolScopeEstimator() {
                     <span className="text-slate-400">Visa details unavailable</span>
                   )}
                 </InsightCard>
-                <InsightCard Icon={Calendar} hex="#d97706" title="Your travel month">
-                  {travelMonth ? (
-                    <>
-                      <span className="font-bold text-slate-900">{MONTHS[travelMonth - 1]}</span>. We will show how each destination fits it next.
-                    </>
-                  ) : (
-                    <span className="text-slate-400">Pick a date to see seasons</span>
-                  )}
-                </InsightCard>
+                </div>
+
+                <div>
+                  <FieldLabel>Travel start date</FieldLabel>
+                  <DatePickerField
+                    label="Travel start date"
+                    value={startDate}
+                    onChangeAction={setStartDate}
+                    min={new Date().toISOString().slice(0, 10)}
+                    widthClassName="w-full"
+                    size="md"
+                    allowPast={false}
+                    twoMonths={false}
+                    strongBorder
+                    squared
+                  />
+                  <InsightCard Icon={Calendar} hex="#0f766e" title="Season outlook">
+                    {travelMonth && availableDests.length ? (
+                      <>{availableDests.filter(d => d.bestMonths.includes(travelMonth)).length} of {availableDests.length} destinations list <strong>{MONTHS[travelMonth - 1]}</strong> among their best months.</>
+                    ) : startDate ? (loadingDests ? "Checking seasons…" : "Season data unavailable") : "Choose a date to see seasonal matches."}
+                  </InsightCard>
+                </div>
               </div>
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -703,17 +743,28 @@ export default function NolScopeEstimator() {
             <StepPanel
               index={1}
               title="Where would you like to go?"
-              sub={travelMonth ? `Each place is matched to ${MONTHS[travelMonth - 1]}, your travel month.` : "Pick one or more places and the nights for each."}
+              sub="Select your stops and adjust the nights at each one."
             >
-              <div className="-mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11.5px] text-slate-500">
-                <span className="inline-flex items-center gap-1.5"><span className="h-2 w-3 rounded-[2px] bg-emerald-400" />Best months</span>
-                <span className="inline-flex items-center gap-1.5"><span className="h-2 w-3 rounded-[2px] bg-amber-400" />Peak months</span>
-                {travelMonth ? <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-3 rounded-[2px] bg-slate-200 outline outline-2 outline-offset-1 outline-slate-900" />{MONTHS[travelMonth - 1]}, your month</span> : null}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-2 text-[13px] font-semibold text-[#02665e]" aria-live="polite">
+                  <Route size={16} aria-hidden />
+                  {destinations.length ? `${destinations.length} stop${destinations.length === 1 ? "" : "s"} · ${totalNights} night${totalNights === 1 ? "" : "s"}` : "Choose your first stop"}
+                </span>
+                <button type="button" aria-expanded={showSeasons} onClick={() => setShowSeasons(v => !v)}
+                  className="inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-md border border-solid border-slate-200 bg-white px-3 text-xs font-semibold text-[#02665e] transition-colors hover:bg-emerald-50">
+                  <Calendar size={15} aria-hidden />{showSeasons ? "Hide calendar" : "Compare months"}
+                  <ChevronDown size={14} className={`motion-safe:transition-transform ${showSeasons ? "rotate-180" : ""}`} />
+                </button>
               </div>
+              {showSeasons && <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600">
+                <span className="inline-flex items-center gap-1.5"><span className="h-2 w-3 rounded-sm bg-emerald-400" />Best months</span>
+                <span className="inline-flex items-center gap-1.5"><span className="h-2 w-3 rounded-sm bg-amber-400" />Peak months</span>
+                {travelMonth && <span>{MONTHS[travelMonth - 1]} is your travel month</span>}
+              </div>}
               {loadingDests ? (
                 <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
                   {Array.from({ length: 4 }).map((_, i) => (
-                    <div key={i} className="h-36 animate-pulse rounded-xl bg-slate-100" />
+                    <div key={i} className="h-36 animate-pulse rounded-md bg-slate-100" />
                   ))}
                 </div>
               ) : (
@@ -726,6 +777,7 @@ export default function NolScopeEstimator() {
                         <DestCard
                           key={dest.code}
                           dest={dest}
+                          showSeasons={showSeasons}
                           month={travelMonth}
                           order={entry ? destinations.indexOf(entry) + 1 : 0}
                           days={entry?.days ?? 0}
@@ -738,7 +790,7 @@ export default function NolScopeEstimator() {
 
                   {/* The route: order matters, transport is priced leg by leg */}
                   {destinations.length > 1 ? (
-                    <div className="rounded-2xl border border-solid border-[#02665e]/20 bg-[#02665e]/[0.04] p-4">
+                    <div className="rounded-md border border-solid border-[#02665e]/20 bg-[#02665e]/[0.04] p-4">
                       <div className="flex items-center gap-2">
                         <Route className="h-4 w-4 text-[#02665e]" aria-hidden />
                         <p className="m-0 text-[14px] font-bold text-slate-900">Your route</p>
@@ -746,7 +798,7 @@ export default function NolScopeEstimator() {
                       </div>
                       <ol className="m-0 mt-3 list-none space-y-2 p-0">
                         {destinations.map((d, i) => (
-                          <li key={d.code} className="flex items-center gap-3 rounded-xl bg-white px-3 py-2 ring-1 ring-slate-200/80">
+                          <li key={d.code} className="flex items-center gap-3 rounded-md bg-white px-3 py-2 ring-1 ring-slate-200/80">
                             <span className="inline-flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-full bg-[#02665e] text-[12px] font-black text-white">{i + 1}</span>
                             <span className="min-w-0 flex-1 truncate text-[14px] font-semibold text-slate-800">{destByCode.get(d.code.toUpperCase())?.name ?? d.code}</span>
                             <span className="text-[12px] tabular-nums text-slate-500">{d.days} night{d.days === 1 ? "" : "s"}</span>
@@ -770,11 +822,11 @@ export default function NolScopeEstimator() {
 
           {/* Step 2: activities */}
           {step === 2 && (
-            <StepPanel index={2} title="What would you like to do?" sub="Optional. Skip it for a base trip cost.">
+            <StepPanel index={2} title="Which activities should we include?" sub="Optional. Select activities to estimate their cost. Nothing is booked.">
               {loadingActs ? (
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   {Array.from({ length: 4 }).map((_, i) => (
-                    <div key={i} className="h-20 animate-pulse rounded-xl bg-slate-100" />
+                    <div key={i} className="h-20 animate-pulse rounded-md bg-slate-100" />
                   ))}
                 </div>
               ) : activitiesByDestination.length === 0 ? (
@@ -785,88 +837,90 @@ export default function NolScopeEstimator() {
                 </div>
               ) : (
                 <>
-                  {/* Filter by kind of activity, so fewer choices show at once */}
-                  {activityCategories.length > 1 ? (
-                    <div className="flex flex-wrap gap-1.5" role="group" aria-label="Activity type">
-                      {[{ key: "all", label: "All", count: availableActivities.length }, ...activityCategories].map((c) => {
-                        const on = activityFilter === c.key;
-                        const look = c.key === "all" ? null : categoryLook(c.key);
-                        return (
-                          <button
-                            key={c.key}
-                            type="button"
-                            aria-pressed={on}
-                            onClick={() => setActivityFilter(c.key)}
-                            className={`inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border border-solid px-2.5 text-[12.5px] font-semibold [font-family:inherit] transition-colors ${
-                              on ? "border-[#02665e] bg-[#02665e]/[0.08] text-[#02665e]" : "border-slate-300/80 bg-white text-slate-700 hover:border-slate-400"
-                            }`}
-                          >
-                            {look ? <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: look.hex }} /> : null}
-                            {c.label}
-                            <span className={`tabular-nums ${on ? "text-[#02665e]/70" : "text-slate-400"}`}>{c.count}</span>
-                          </button>
-                        );
-                      })}
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-[#edf8f4] px-3 py-2 text-[#07584f]">
+                    <div aria-live="polite" aria-atomic="true">
+                      <p className="m-0 text-sm font-semibold">
+                        {selectedActivities.length
+                          ? `${selectedActivities.length} selected · ${fmtUSD(selectedActivityCost)} estimated`
+                          : "No activities added"}
+                      </p>
+                      <p className="m-0 text-xs leading-5">
+                        Base prices for {adults} adult{adults === 1 ? "" : "s"} before seasonal adjustments.
+                      </p>
                     </div>
-                  ) : null}
-
+                    {selectedActivities.length ? (
+                      <button type="button" onClick={() => { setSelectedActivities([]); setActivityFilter("all"); }}
+                        className="inline-flex min-h-9 cursor-pointer items-center gap-1 rounded border-0 bg-transparent px-2 text-xs font-semibold text-[#07584f] hover:bg-white">
+                        <X size={14} aria-hidden /> Clear all
+                      </button>
+                    ) : (
+                      <button type="button" onClick={goNext} className="inline-flex min-h-9 cursor-pointer items-center gap-1 rounded border-0 bg-transparent px-2 text-xs font-semibold text-[#07584f] hover:bg-white">
+                        Skip activities <ArrowRight size={14} aria-hidden />
+                      </button>
+                    )}
+                  </div>
+                  {(activityCategories.length > 1 || selectedActivities.length > 0) && (
+                    <div className="flex flex-wrap gap-1.5" role="group" aria-label="Filter activities">
+                      {[{ key: "all", label: "All", count: availableActivities.length },
+                        ...activityCategories,
+                        ...(selectedActivities.length ? [{ key: "__chosen", label: "Selected", count: selectedActivities.length }] : [])
+                      ].map(c => (
+                        <button key={c.key} type="button" aria-pressed={activityFilter === c.key} onClick={() => setActivityFilter(c.key)}
+                          className="inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-md border-0 bg-slate-100 px-2.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-200 aria-pressed:bg-[#02665e] aria-pressed:text-white">
+                          {c.key === "__chosen" && <Check size={13} aria-hidden />}
+                          {c.label} <span className="font-normal tabular-nums">{c.count}</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
                   <div className="space-y-5">
-                    {activitiesByDestination.map((group) => {
-                      const shown = group.activities.filter((a) => activityFilter === "all" || (a.category || "Other") === activityFilter);
+                    {activitiesByDestination.map(group => {
+                      const shown = group.activities.filter(a => activityFilter === "__chosen"
+                        ? selectedActivities.includes(a.code)
+                        : activityFilter === "all" || (a.category || "Other") === activityFilter);
                       if (!shown.length) return null;
-                      const groupTotal = group.activities.filter((a) => selectedActivities.includes(a.code)).reduce((s, a) => s + (Number(a.basePrice) || 0), 0);
                       return (
                         <section key={group.code} aria-label={group.name}>
-                          {/* Place heading: a line, not another box */}
-                          <div className="mb-2 flex items-baseline justify-between gap-3">
-                            <p className="m-0 flex min-w-0 items-center gap-1.5 text-[14px] font-semibold text-slate-900">
-                              <MapPin className="h-3.5 w-3.5 flex-shrink-0 self-center text-[#02665e]" aria-hidden />
-                              <span className="truncate">{group.name}</span>
-                              <span className="flex-shrink-0 font-normal text-slate-400">· {group.days} night{group.days === 1 ? "" : "s"}</span>
-                            </p>
-                            <p className="m-0 flex-shrink-0 text-[12px] text-slate-500">
-                              {groupTotal > 0 ? <span className="font-semibold tabular-nums text-[#02665e]">{fmtUSD(groupTotal)} · </span> : null}
-                              {group.selectedCount} of {group.activities.length} added
-                            </p>
+                          <div className="mb-2 flex flex-wrap items-center justify-between gap-1">
+                            <h3 className="m-0 flex items-center gap-1.5 text-sm font-semibold text-slate-900">
+                              <MapPin size={15} className="shrink-0 text-[#02665e]" aria-hidden />{group.name}
+                            </h3>
+                            <span className="text-xs text-slate-600">
+                              {group.days} {group.days === 1 ? "night" : "nights"}
+                              {group.selectedCount > 0 && <strong className="text-[#02665e]"> · {group.selectedCount} selected</strong>}
+                            </span>
                           </div>
-
-                          {/* One list per place: tick, what it is, what it costs */}
-                          <ul className="m-0 list-none overflow-hidden rounded-lg border border-solid border-slate-300/80 p-0">
-                            {shown.map((act) => {
-                              const on = selectedActivities.includes(act.code);
-                              const look = categoryLook(act.category || "Other");
+                          <ul className="m-0 list-none overflow-hidden rounded-md border border-solid border-slate-200 p-0">
+                            {shown.map(act => {
+                              const selected = selectedActivities.includes(act.code);
+                              const unit = act.priceUnit === "per-vehicle" ? "vehicle" : act.priceUnit === "per-group" ? "group" : "adult";
                               return (
-                                <li key={`${group.code}-${act.code}`} className="border-0 border-t border-solid border-slate-100 first:border-t-0">
-                                  <button
-                                    type="button"
-                                    aria-pressed={on}
-                                    onClick={() => setSelectedActivities((prev) => (on ? prev.filter((c) => c !== act.code) : [...prev, act.code]))}
-                                    className={`flex w-full cursor-pointer items-center gap-3 border-0 px-3.5 py-3 text-left [font-family:inherit] transition-colors ${
-                                      on ? "bg-[#02665e]/[0.05]" : "bg-white hover:bg-slate-50"
-                                    }`}
-                                  >
-                                    <span
-                                      className={`inline-flex h-5 w-5 flex-shrink-0 items-center justify-center rounded-md border border-solid ${
-                                        on ? "border-[#02665e] bg-[#02665e] text-white" : "border-slate-300 bg-white"
-                                      }`}
-                                    >
-                                      {on ? <Check className="h-3.5 w-3.5" strokeWidth={3} /> : null}
+                                <li key={act.code} className={`border-0 border-t border-solid border-slate-200 first:border-t-0 motion-safe:transition-colors ${selected ? "bg-[#f0faf6]" : "bg-white hover:bg-slate-50"}`}>
+                                  <label className="flex cursor-pointer items-start gap-2.5 px-3 py-3">
+                                    <input type="checkbox" className="peer sr-only" checked={selected}
+                                      onChange={() => setSelectedActivities(prev => prev.includes(act.code) ? prev.filter(c => c !== act.code) : [...prev, act.code])} />
+                                    <span aria-hidden className={`mt-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded border border-solid peer-focus-visible:ring-2 peer-focus-visible:ring-[#02665e] peer-focus-visible:ring-offset-2 ${selected ? "border-[#02665e] bg-[#02665e] text-white" : "border-slate-300 bg-white text-[#02665e]"}`}>
+                                      {selected ? <Check size={14} strokeWidth={3} /> : <Plus size={14} />}
                                     </span>
                                     <span className="min-w-0 flex-1">
-                                      <span className="block truncate text-[14px] font-semibold leading-snug text-slate-900">{act.name}</span>
-                                      <span className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[12px] text-slate-500">
-                                        <span className="h-1.5 w-1.5 flex-shrink-0 rounded-full" style={{ backgroundColor: look.hex }} />
-                                        <span className="flex-shrink-0 font-medium text-slate-600">{cleanLabel(act.category || "Activity")}</span>
-                                        {act.description ? <span className="hidden truncate sm:inline">· {act.description}</span> : null}
+                                      <span className="block text-[13.5px] font-semibold leading-snug text-slate-900">{act.name}</span>
+                                      <span className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-600">
+                                        <span className="inline-flex items-center gap-1.5"><span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: categoryLook(act.category).hex }} />{cleanLabel(act.category || "Activity")}</span>
+                                        {act.duration && <span className="inline-flex items-center gap-1"><Clock size={12} aria-hidden />{act.duration}</span>}
                                       </span>
                                     </span>
-                                    {act.basePrice ? (
-                                      <span className="flex-shrink-0 text-right leading-tight">
-                                        <span className={`block text-[14.5px] font-bold tabular-nums ${on ? "text-[#02665e]" : "text-slate-900"}`}>{fmtUSD(act.basePrice)}</span>
-                                        <span className="block text-[10.5px] text-slate-400">per person</span>
-                                      </span>
-                                    ) : null}
-                                  </button>
+                                    <span className="shrink-0 text-right">
+                                      <strong className="block text-sm tabular-nums text-[#07584f]">{fmtUSD(activityTotal(act, adults))}</strong>
+                                      <span className="block text-[11px] text-slate-600">{unit === "adult" && adults > 1 ? `${adults} × ${fmtUSD(act.basePrice)}` : `per ${unit}`}</span>
+                                    </span>
+                                  </label>
+                                  {act.description && <details className="group -mt-2 pb-2 pl-[42px] pr-3">
+                                    <summary className="inline-flex min-h-7 cursor-pointer list-none items-center gap-1 text-xs font-medium text-[#02665e] [&::-webkit-details-marker]:hidden">
+                                      Details <span className="sr-only">for {act.name}</span>
+                                      <ChevronDown size={13} aria-hidden className="motion-safe:transition-transform group-open:rotate-180" />
+                                    </summary>
+                                    <p className="m-0 pb-1 text-xs leading-5 text-slate-600">{act.description}</p>
+                                  </details>}
                                 </li>
                               );
                             })}
@@ -875,23 +929,6 @@ export default function NolScopeEstimator() {
                       );
                     })}
                   </div>
-
-                  {/* Running total of what is chosen */}
-                  {selectedActivities.length ? (
-                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-[#02665e] px-4 py-3 text-white">
-                      <p className="m-0 text-[13.5px]">
-                        <span className="font-bold">{selectedActivities.length} activit{selectedActivities.length === 1 ? "y" : "ies"} chosen</span>
-                        <span className="text-white/75"> · about {fmtUSD(selectedActivityCost)} per person</span>
-                      </p>
-                      <button
-                        type="button"
-                        onClick={() => setSelectedActivities([])}
-                        className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-md border-0 bg-white/15 px-3 text-[12.5px] font-semibold text-white [font-family:inherit] hover:bg-white/25"
-                      >
-                        <X className="h-3.5 w-3.5" /> Clear
-                      </button>
-                    </div>
-                  ) : null}
                 </>
               )}
             </StepPanel>
@@ -899,70 +936,31 @@ export default function NolScopeEstimator() {
 
           {/* Step 3: style */}
           {step === 3 && (
-            <StepPanel index={3} title="Travel style and transport" sub="These two choices move the estimate the most.">
-              <div>
-                <p className="m-0 mb-2.5 text-[14px] font-semibold text-slate-900">Where you sleep</p>
-                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3" role="radiogroup" aria-label="Where you sleep">
-                  {TIERS.map((t, i) => {
-                    const on = tier === t.key;
-                    return (
-                      <button
-                        key={t.key}
-                        type="button"
-                        role="radio"
-                        aria-checked={on}
-                        onClick={() => setTier(t.key)}
-                        className={`relative flex cursor-pointer items-start gap-3 rounded-lg border border-solid p-3.5 text-left [font-family:inherit] transition-colors ${
-                          on ? "border-[#02665e] bg-[#02665e]/[0.04] ring-1 ring-[#02665e]" : "border-slate-300/80 bg-white hover:border-slate-400"
-                        }`}
-                      >
-                        <span className={`inline-flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-md ${on ? "bg-[#02665e] text-white" : "bg-[#02665e]/[0.07] text-[#02665e]"}`}>
-                          <t.Icon className="h-[18px] w-[18px]" />
-                        </span>
-                        <span className="min-w-0 flex-1 pr-5">
-                          <span className="flex items-baseline gap-2">
-                            <span className="text-[14.5px] font-semibold text-slate-900">{t.label}</span>
-                            {/* Relative cost at a glance */}
-                            <span className="text-[12px] font-semibold tracking-wide" aria-label={["Lowest cost", "Mid cost", "Highest cost"][i] ?? undefined}>
-                              <span className="text-[#02665e]">{"$".repeat(i + 1)}</span>
-                              <span className="text-slate-300">{"$".repeat(Math.max(0, TIERS.length - i - 1))}</span>
-                            </span>
-                          </span>
-                          <span className="mt-0.5 block text-[12.5px] leading-snug text-slate-500">{t.sub}</span>
-                        </span>
-                        <RadioDot on={on} />
-                      </button>
-                    );
-                  })}
+            <StepPanel index={3} title="Stays and transport">
+              <StyleChoices name="stay" title="Accommodation" options={TIERS} value={tier} onChange={setTier}
+                detail={`${totalNights} ${totalNights === 1 ? "night" : "nights"} · ${adults} ${adults === 1 ? "adult" : "adults"}`} />
+              <StyleChoices name="transport" title="Transport preference" options={TRANSPORT_OPTIONS} value={transportPref} onChange={setTransportPref}
+                detail={destinations.length === 1 ? "Return transfer" : `${destinations.length - 1} ${destinations.length === 2 ? "transfer" : "transfers"}`} />
+              <div className="rounded-md bg-[#eff8f5] px-3 py-2.5 text-[#174f49]">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] font-semibold">
+                  <Route size={15} aria-hidden />
+                  {destinations.map(({ code }, i) => (
+                    <span key={code} className="inline-flex min-w-0 items-center gap-2">
+                      {i > 0 && <ArrowRight size={14} className="shrink-0 text-[#398a7e]" aria-hidden />}
+                      {destByCode.get(code.toUpperCase())?.name ?? cleanLabel(code)}
+                    </span>
+                  ))}
                 </div>
-              </div>
-
-              <div className="border-0 border-t border-solid border-slate-100 pt-5">
-                <p className="m-0 mb-2.5 text-[14px] font-semibold text-slate-900">How you move between places</p>
-                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5" role="radiogroup" aria-label="How you move between places">
-                  {TRANSPORT_OPTIONS.map((opt) => {
-                    const on = transportPref === opt.value;
-                    return (
-                      <button
-                        key={opt.value}
-                        type="button"
-                        role="radio"
-                        aria-checked={on}
-                        onClick={() => setTransportPref(opt.value)}
-                        className={`relative flex cursor-pointer flex-col items-start gap-1 rounded-lg border border-solid px-3 py-2.5 text-left [font-family:inherit] transition-colors ${
-                          on ? "border-[#02665e] bg-[#02665e]/[0.04] ring-1 ring-[#02665e]" : "border-slate-300/80 bg-white hover:border-slate-400"
-                        }`}
-                      >
-                        <span className="flex w-full items-center justify-between gap-2">
-                          <opt.Icon className={`h-4 w-4 ${on ? "text-[#02665e]" : "text-slate-500"}`} aria-hidden />
-                          <RadioDot on={on} inline />
-                        </span>
-                        <span className={`mt-0.5 text-[13px] font-semibold leading-tight ${on ? "text-[#02665e]" : "text-slate-800"}`}>{opt.label}</span>
-                        <span className="text-[11px] leading-tight text-slate-500">{opt.sub}</span>
-                      </button>
-                    );
-                  })}
-                </div>
+                <p aria-live="polite" className="m-0 mt-1 text-xs leading-relaxed">
+                  {transportPref === "any"
+                    ? "We use the lowest average fare available for each leg."
+                    : <>
+                        {transportPref === "private-car"
+                          ? "Private vehicle fares cover the group."
+                          : `Fares are counted for ${travellers} traveller${travellers === 1 ? "" : "s"}.`}
+                        {" "}If unavailable, we use the lowest average fare for that leg.
+                      </>}
+                </p>
               </div>
             </StepPanel>
           )}
@@ -971,7 +969,7 @@ export default function NolScopeEstimator() {
           {step === 4 && (
             <div className="p-5 sm:p-7">
               {loadingEstimate ? (
-                <EstimateLoading stage={loadingStage} />
+                <EstimateLoading nights={totalNights} stops={destinations.length} travellers={travellers} />
               ) : estimateError ? (
                 <div className="py-12 text-center">
                   <TriangleAlert className="mx-auto h-8 w-8 text-rose-500" />
@@ -979,7 +977,7 @@ export default function NolScopeEstimator() {
                   <button
                     type="button"
                     onClick={() => void runEstimate()}
-                    className="mt-4 inline-flex h-11 cursor-pointer items-center gap-2 rounded-xl border-0 bg-[#02665e] px-5 text-sm font-semibold text-white hover:bg-[#014d47]"
+                    className="mt-4 inline-flex h-11 cursor-pointer items-center gap-2 rounded-md border-0 bg-[#02665e] px-5 text-sm font-semibold text-white hover:bg-[#014d47]"
                   >
                     <RefreshCw className="h-4 w-4" /> Try again
                   </button>
@@ -1043,9 +1041,10 @@ export default function NolScopeEstimator() {
           <aside className="h-fit space-y-3 lg:sticky lg:top-24">
             <TripPanel
               step={step}
-              nationalityLabel={selectedNat.label}
-              flag={countryFlag(nationality)}
+              nationalityLabel={selectedNat?.label ?? ""}
+              flag={selectedNat ? countryFlag(nationality) : ""}
               visa={visa}
+              visaLoading={visaLoading}
               startDate={startDate}
               adults={adults}
               childCount={children}
@@ -1054,7 +1053,7 @@ export default function NolScopeEstimator() {
               month={travelMonth}
               totalNights={totalNights}
               activityCount={selectedActivities.length}
-              activityCost={selectedActivityCost * Math.max(1, adults)}
+              activityCost={selectedActivityCost}
               tier={tier}
               transportPref={transportPref}
               onJump={goTo}
@@ -1066,6 +1065,7 @@ export default function NolScopeEstimator() {
           </aside>
         ) : null}
       </div>
+      </>}
     </div>
   );
 }
@@ -1076,7 +1076,7 @@ function StepBar({ current, onJump }: { current: number; onJump: (i: number) => 
   // A light progress stepper: square markers joined by lines that fill as you
   // pass each step. Finished steps are buttons back; the rest are plain labels.
   return (
-    <nav aria-label="Estimate steps" className="mb-6 rounded-xl border border-solid border-slate-300/80 bg-white px-3 py-3 sm:px-5">
+    <nav aria-label="Estimate steps" className="mb-6 rounded-md border border-solid border-slate-300/80 bg-white px-3 py-3 sm:px-5">
       <ol className="m-0 flex list-none items-center p-0">
         {STEPS.map(({ label }, i) => {
           const done = i < current;
@@ -1105,8 +1105,8 @@ function StepBar({ current, onJump }: { current: number; onJump: (i: number) => 
                   {done ? <Check className="h-3.5 w-3.5" strokeWidth={3} /> : i + 1}
                 </span>
                 <span
-                  className={`truncate text-[13px] font-semibold ${active ? "block text-slate-900" : "hidden sm:block"} ${
-                    done ? "text-[#02665e] group-hover:underline" : active ? "" : "text-slate-400"
+                  className={`hidden truncate text-[13px] font-semibold md:block ${active ? "text-slate-900" : ""} ${
+                    done ? "text-[#02665e] group-hover:text-emerald-800" : active ? "" : "text-slate-400"
                   }`}
                 >
                   {label}
@@ -1123,29 +1123,55 @@ function StepBar({ current, onJump }: { current: number; onJump: (i: number) => 
   );
 }
 
-/** Single-choice marker for radio cards: a small ring, filled in brand green when chosen. */
-function RadioDot({ on, inline = false }: { on: boolean; inline?: boolean }) {
+function StyleChoices({ name, title, detail, options, value, onChange }: {
+  name: "stay" | "transport";
+  title: string;
+  detail: string;
+  options: { value: string; label: string; sub?: string; Icon: typeof Globe }[];
+  value: string;
+  onChange: (value: string) => void;
+}) {
   return (
-    <span
-      aria-hidden
-      className={`${inline ? "" : "absolute right-3 top-3.5 "}inline-flex h-4 w-4 flex-shrink-0 items-center justify-center rounded-full border border-solid ${
-        on ? "border-[#02665e] bg-[#02665e]" : "border-slate-300 bg-white"
-      }`}
-    >
-      {on ? <span className="h-1.5 w-1.5 rounded-full bg-white" /> : null}
-    </span>
+    <fieldset className="m-0 min-w-0 border-0 p-0">
+      <legend className="mb-2 w-full p-0">
+        <span className="flex flex-wrap items-baseline justify-between gap-1">
+          <span className="text-sm font-semibold text-slate-900">{title}</span>
+          <span className="text-xs font-medium text-slate-500">{detail}</span>
+        </span>
+      </legend>
+      <div className={`grid gap-2 sm:grid-cols-3 ${name === "stay" ? "grid-cols-1" : "grid-cols-2"}`}>
+        {options.map(({ value: key, label, sub, Icon }) => {
+          const selected = value === key;
+          return (
+            <label key={key} className={`relative flex min-h-11 min-w-0 cursor-pointer items-center gap-2 rounded-md border border-solid px-2.5 py-2 text-[13px] focus-within:ring-2 focus-within:ring-[#02665e]/30 motion-safe:transition-colors sm:px-3 ${
+              selected ? "border-[#168477] bg-[#eff9f5] text-[#00594f]" : "border-slate-200 bg-white text-slate-800 hover:border-[#70b3a9]"
+            }`}>
+              <input type="radio" className="sr-only" name={`nolscope-${name}`} value={key} checked={selected} onChange={() => onChange(key)} />
+              <Icon size={17} aria-hidden className={`shrink-0 ${sub ? "mt-0.5 self-start" : ""} ${selected ? "text-[#02665e]" : "text-slate-500"}`} />
+              <span className="min-w-0 flex-1 leading-snug">
+                <span className="block font-semibold">{label}</span>
+                {sub && <span className="mt-0.5 block text-xs text-slate-600">{sub}</span>}
+              </span>
+              <span aria-hidden className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-[#02665e] text-white motion-safe:transition-[opacity,transform] motion-safe:duration-200 ${sub ? "mt-0.5 self-start" : ""} ${selected ? "scale-100 opacity-100" : "scale-75 opacity-0"}`}>
+                <Check size={11} strokeWidth={3} />
+              </span>
+            </label>
+          );
+        })}
+      </div>
+    </fieldset>
   );
 }
 
 function StepPanel({ index, title, sub, children }: { index: number; title: string; sub?: string; children: React.ReactNode }) {
   return (
     <div>
-      <div className="border-0 border-b border-solid border-slate-100 px-5 pb-4 pt-5 sm:px-7 sm:pt-6">
-        <p className="m-0 text-[12px] font-bold text-[#02665e]">Step {index + 1} of {STEPS.length}</p>
+      <div className="border-0 border-b border-solid border-slate-100 px-4 py-4 sm:px-5">
+        <p className="m-0 mb-1 flex items-center gap-2 text-[12px] font-semibold text-[#02665e]"><span className="h-1.5 w-1.5 rounded-full bg-[#168477]" />{STEPS[index].label} · {index + 1} of {STEPS.length}</p>
         <h2 className="m-0 mt-0.5 text-[20px] font-bold leading-tight tracking-tight text-slate-950 sm:text-[22px]">{title}</h2>
         {sub ? <p className="m-0 mt-1 text-[13.5px] text-slate-500">{sub}</p> : null}
       </div>
-      <div className="flex flex-col gap-5 p-5 sm:p-7">{children}</div>
+      <div className="flex flex-col gap-4 p-4 sm:p-5">{children}</div>
     </div>
   );
 }
@@ -1156,8 +1182,8 @@ function FieldLabel({ children }: { children: React.ReactNode }) {
 
 function InsightCard({ Icon, hex, title, children }: { Icon: typeof Globe; hex: string; title: string; children: React.ReactNode }) {
   return (
-    <div className="flex items-start gap-3 rounded-lg bg-slate-50 px-3.5 py-3 ring-1 ring-inset ring-slate-200">
-      <span className="inline-flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-lg" style={{ backgroundColor: `${hex}14`, color: hex }}>
+    <div className="mt-2 flex items-start gap-2 px-0.5 py-1">
+      <span className="mt-0.5 inline-flex shrink-0" style={{ color: hex }}>
         <Icon className="h-4 w-4" />
       </span>
       <div className="min-w-0 leading-snug">
@@ -1185,10 +1211,10 @@ function IconButton({ label, disabled, onClick, children }: { label: string; dis
 
 function CounterField({ label, sub, value, min, max, onChange }: { label: string; sub?: string; value: number; min: number; max: number; onChange: (v: number) => void }) {
   return (
-    <div className="flex items-center justify-between gap-4 rounded-lg border border-solid border-slate-300 bg-white px-4 py-3">
+    <div className="flex items-center justify-between gap-2 rounded-md bg-[#f3f8f7] px-3 py-2.5">
       <div className="leading-tight">
         <span className="block text-[14px] font-semibold text-slate-800">{label}</span>
-        {sub ? <span className="text-[11.5px] text-slate-400">{sub}</span> : null}
+        {sub ? <span className="text-[11.5px] text-slate-600">{sub}</span> : null}
       </div>
       <div className="inline-flex items-center overflow-hidden rounded-md border border-solid border-slate-300 bg-white">
         <button
@@ -1223,7 +1249,7 @@ function MonthStrip({ dest, month }: { dest: Destination; month: number | null }
   // Twelve small cells; the travel month is outlined in place, so there is no
   // floating marker to read around. The legend sits in the step header.
   return (
-    <span className="flex items-center gap-[3px]" aria-hidden>
+    <span className="mt-2 flex items-center gap-[3px]" aria-hidden>
       {MONTHS.map((m, i) => {
         const n = i + 1;
         const tone = dest.peakMonths.includes(n) ? "bg-amber-400" : dest.bestMonths.includes(n) ? "bg-emerald-400" : "bg-slate-200";
@@ -1231,8 +1257,8 @@ function MonthStrip({ dest, month }: { dest: Destination; month: number | null }
         return (
           <span
             key={m}
-            className={`flex-1 rounded-[2px] ${tone} ${isTravel ? "h-3 outline outline-2 outline-offset-1 outline-slate-900" : "h-2"}`}
-          />
+            title={m} className={`flex-1 rounded-[2px] text-center text-[10px] font-bold leading-5 text-slate-900 ${tone} ${isTravel ? "ring-1 ring-slate-800 ring-offset-1" : ""}`}
+          >{m[0]}</span>
         );
       })}
     </span>
@@ -1240,6 +1266,7 @@ function MonthStrip({ dest, month }: { dest: Destination; month: number | null }
 }
 
 function DestCard({
+  showSeasons,
   dest,
   month,
   order,
@@ -1247,6 +1274,7 @@ function DestCard({
   onToggle,
   onDaysChange,
 }: {
+  showSeasons: boolean;
   dest: Destination;
   month: number | null;
   order: number;
@@ -1258,11 +1286,12 @@ function DestCard({
   const { Icon } = destLook(dest);
   const fit = seasonFit(dest, month);
   const best = monthRanges(dest.bestMonths);
+  const peak = monthRanges(dest.peakMonths);
   const typical = dest.avgStayDays || 0;
   return (
     <div
-      className={`flex flex-col overflow-hidden rounded-xl border border-solid bg-white transition-colors ${
-        selected ? "border-[#02665e] ring-1 ring-[#02665e]" : "border-slate-300/80 hover:border-slate-400"
+      className={`flex min-w-0 flex-col overflow-hidden rounded-md border border-solid motion-safe:transition-colors ${
+        selected ? "border-[#168477] bg-[#f6fcfa]" : "border-slate-200 bg-white hover:border-[#70b3a9]"
       }`}
     >
       <button type="button" onClick={onToggle} aria-pressed={selected} className="flex w-full cursor-pointer flex-col border-0 bg-transparent p-0 text-left [font-family:inherit]">
@@ -1275,9 +1304,9 @@ function DestCard({
         ) : null}
 
         {/* Header: what the place is, and whether it is in the trip (its stop number when it is) */}
-        <span className="flex items-start gap-3 px-3.5 pb-2.5 pt-3.5">
+        <span className="flex w-full items-start gap-2.5 px-3 pb-2 pt-3">
           <span
-            className={`inline-flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-lg ${
+            className={`inline-flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-md ${
               selected ? "bg-[#02665e] text-white" : "bg-[#02665e]/[0.07] text-[#02665e]"
             }`}
           >
@@ -1285,8 +1314,8 @@ function DestCard({
           </span>
           <span className="min-w-0 flex-1">
             <span className="block text-[14.5px] font-semibold leading-snug text-slate-900">{dest.name}</span>
-            <span className="mt-0.5 block truncate text-[12px] text-slate-500">
-              {[cleanLabel(dest.destinationType), dest.region, typical ? `${typical} nights typical` : null].filter(Boolean).join(" · ")}
+            <span className="mt-0.5 block text-[12px] leading-snug text-slate-500">
+              {[cleanLabel(dest.destinationType), dest.region, typical ? `${typical} ${typical === 1 ? "night" : "nights"} typical` : null].filter(Boolean).join(" · ")}
             </span>
           </span>
           <span
@@ -1294,23 +1323,23 @@ function DestCard({
               selected ? "border-[#02665e] bg-[#02665e] text-white" : "border-slate-300 bg-white"
             }`}
           >
-            {selected ? <Check className="h-3.5 w-3.5" strokeWidth={3} /> : null}
+            {selected ? <Check className="h-3.5 w-3.5" strokeWidth={3} /> : <Plus size={14} className="text-[#02665e]" />}
           </span>
         </span>
 
         {/* Season: how your month fits, when it is best, and the year at a glance */}
-        <span className="block px-3.5 pb-3.5">
-          <span className="mb-2 flex items-center justify-between gap-3">
+        <span className="block w-full px-3 pb-3">
+          <span className="flex flex-wrap items-center justify-between gap-1.5">
             {fit ? (
               <span className={`rounded px-1.5 py-0.5 text-[11px] font-semibold ${fit.tone}`}>
-                {month ? `${MONTHS[month - 1].slice(0, 3)} · ` : ""}{fit.label}
+                {month ? `${MONTHS[month - 1].slice(0, 3)} · ` : ""}{fit.label === "Shoulder month" ? "Mixed conditions" : fit.label}
               </span>
             ) : (
               <span className="text-[11.5px] text-slate-400">Pick a date to see the season</span>
             )}
-            {best ? <span className="truncate text-[11.5px] text-slate-500">Best {best}</span> : null}
+            {showSeasons && best ? <span className="text-[11.5px] text-slate-500">Best {best}</span> : null}
           </span>
-          <MonthStrip dest={dest} month={month} />
+          {showSeasons && <><MonthStrip dest={dest} month={month} />{peak && <span className="sr-only">Peak months {peak}</span>}</>}
         </span>
       </button>
 
@@ -1331,7 +1360,7 @@ function DestCard({
                   <button
                     type="button"
                     onClick={() => onDaysChange(typical)}
-                    className="cursor-pointer border-0 bg-transparent p-0 text-[11.5px] font-semibold text-[#02665e] underline-offset-2 [font-family:inherit] hover:underline"
+                    className="cursor-pointer border-0 bg-transparent p-0 text-[11.5px] font-semibold text-[#02665e] [font-family:inherit] hover:text-emerald-800"
                   >
                     Use {typical}
                   </button>
@@ -1361,6 +1390,7 @@ function TripPanel({
   nationalityLabel,
   flag,
   visa,
+  visaLoading,
   startDate,
   adults,
   childCount,
@@ -1378,6 +1408,7 @@ function TripPanel({
   nationalityLabel: string;
   flag: string;
   visa: VisaInfo | null;
+  visaLoading: boolean;
   startDate: string;
   adults: number;
   childCount: number;
@@ -1391,153 +1422,127 @@ function TripPanel({
   transportPref: string;
   onJump: (i: number) => void;
 }) {
-  const endDate = startDate && totalNights ? new Date(new Date(`${startDate}T00:00:00`).getTime() + totalNights * 86_400_000) : null;
-  const dateText = startDate
-    ? `${new Date(`${startDate}T00:00:00`).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}${endDate ? ` to ${endDate.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}` : ""}`
-    : "";
-  const rows: Array<{ i: number; label: string; Icon: typeof Globe; value: React.ReactNode; empty: boolean }> = [
-    {
-      i: 0,
-      label: "Travellers",
-      Icon: Users,
-      value: (
-        <>
-          <span suppressHydrationWarning>{flag}</span> {nationalityLabel} · {adults} adult{adults === 1 ? "" : "s"}
-          {childCount ? `, ${childCount} child${childCount === 1 ? "" : "ren"}` : ""}
-        </>
-      ),
-      empty: false,
-    },
-    { i: 0, label: "Dates", Icon: Calendar, value: dateText || "Not set", empty: !startDate },
-    {
-      i: 0,
-      label: "Visa",
-      Icon: FileCheck,
-      value: visa ? (visa.amount > 0 ? `${fmtUSD(visa.amount * adults)} for ${adults} adult${adults === 1 ? "" : "s"}` : "No visa fee") : "Checking",
-      empty: !visa,
-    },
-    {
-      i: 1,
-      label: "Route",
-      Icon: Route,
-      value: destinations.length ? `${destinations.length} place${destinations.length === 1 ? "" : "s"} · ${totalNights} night${totalNights === 1 ? "" : "s"}` : "Not chosen yet",
-      empty: !destinations.length,
-    },
-    {
-      i: 2,
-      label: "Activities",
-      Icon: Sparkles,
-      value: activityCount ? `${activityCount} chosen · about ${fmtUSD(activityCost)}` : step > 2 ? "None, base cost only" : "Not chosen yet",
-      empty: !activityCount && step <= 2,
-    },
-    {
-      i: 3,
-      label: "Style",
-      Icon: BedDouble,
-      value: step >= 3 ? `${cleanLabel(tier)} · ${TRANSPORT_OPTIONS.find((o) => o.value === transportPref)?.label ?? "Best available"}` : "Not chosen yet",
-      empty: step < 3,
-    },
-  ];
-  const ready = rows.filter((r) => !r.empty).length;
+  const arrival = (offset: number, year = false) => {
+    if (!startDate) return "";
+    const date = new Date(`${startDate}T00:00:00Z`);
+    date.setUTCDate(date.getUTCDate() + offset);
+    return date.toLocaleDateString("en-GB", {
+      day: "numeric", month: "short", year: year ? "numeric" : undefined, timeZone: "UTC",
+    });
+  };
+  const transport = TRANSPORT_OPTIONS.find(o => o.value === transportPref);
+  const edit = (target: number, label: string) => target < step ? (
+    <button type="button" onClick={() => onJump(target)} aria-label={`Edit ${label}`}
+      className="inline-flex h-8 cursor-pointer items-center gap-1 rounded border-0 bg-transparent px-1.5 text-xs font-semibold text-[#02665e] transition-colors hover:bg-[#e6f6f1]">
+      <Pencil size={12} aria-hidden /> Edit
+    </button>
+  ) : null;
+
   return (
-    <div className="overflow-hidden rounded-xl border border-solid border-slate-300/80 bg-white">
-      {/* Header: what the trip is so far, and how complete it is */}
-      <div className="px-4 pb-3 pt-3.5">
-        <div className="flex items-baseline justify-between gap-3">
-          <p className="m-0 text-[15px] font-semibold text-slate-950">Your trip</p>
-          <span className="text-[11.5px] font-medium tabular-nums text-slate-500">
-            {ready} of {rows.length} ready
+    <section className="overflow-hidden rounded-md border border-solid border-[#d5e4e0] bg-white text-[13px] leading-snug text-slate-800">
+      <div className="bg-[#054b45] px-4 py-3 text-white">
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="m-0 flex items-center gap-2 text-[15px] font-semibold"><Route size={16} aria-hidden />Estimate details</h3>
+          <span className="inline-flex items-center gap-1 text-xs text-emerald-100">
+            {totalNights ? <><Moon size={13} aria-hidden />{totalNights} {totalNights === 1 ? "night" : "nights"}</> : "Tanzania"}
           </span>
         </div>
-        <p className="m-0 mt-0.5 text-[12.5px] text-slate-500">{destinations.length ? `${totalNights} night${totalNights === 1 ? "" : "s"} in Tanzania` : "Fill in the steps to build it"}</p>
-        <div className="mt-2.5 h-1 overflow-hidden rounded-sm bg-slate-100">
-          <div className="h-full rounded-sm bg-[#02665e] transition-all duration-500" style={{ width: `${(ready / rows.length) * 100}%` }} />
+        {startDate && <div className="mt-2 flex items-center gap-2 text-sm font-semibold tabular-nums">
+          {arrival(0, !totalNights)}
+          {totalNights > 0 && <>
+            <span aria-hidden className="flex flex-1 items-center gap-1.5 text-emerald-200">
+              <span className="h-px flex-1 bg-white/25" /><ArrowRight size={14} />
+            </span>
+            <span className="sr-only">to</span>{arrival(totalNights, true)}
+          </>}
+        </div>}
+      </div>
+
+      <div className="px-4 pb-3 pt-2">
+        <div className="flex min-h-8 items-center justify-between gap-2">
+          <strong className="flex items-center gap-2"><Users size={15} className="text-[#02665e]" aria-hidden />
+            {adults} adult{adults === 1 ? "" : "s"}{childCount ? ` · ${childCount} child${childCount === 1 ? "" : "ren"}` : ""}
+          </strong>
+          {edit(0, "travellers, passport and dates")}
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-xs text-slate-600">
+          <span><span suppressHydrationWarning>{flag}</span> {nationalityLabel || "Passport country required"}</span>
+          {nationalityLabel && <span>{visa ? (visa.amount > 0 ? `Adult visas · ${fmtUSD(visa.amount * adults)}` : "No visa fee") : visaLoading ? "Checking visa…" : "Visa fee unavailable"}</span>}
         </div>
       </div>
 
-      {/* Summary lines: label left, value right; finished steps open for editing */}
-      <div className="border-0 border-t border-solid border-slate-100">
-        {rows.map((row) => {
-          const clickable = row.i < step;
-          const body = (
-            <>
-              <span className="w-[76px] flex-shrink-0 text-[12px] text-slate-500">{row.label}</span>
-              <span className={`block min-w-0 flex-1 truncate text-right text-[12.5px] ${row.empty ? "text-slate-400" : "font-semibold text-slate-900"} ${clickable ? "group-hover:hidden" : ""}`}>
-                {row.value}
-              </span>
-              {clickable ? <span className="hidden flex-1 text-right text-[12.5px] font-semibold text-[#02665e] group-hover:block">Edit</span> : null}
-            </>
-          );
-          return clickable ? (
-            <button
-              key={row.label}
-              type="button"
-              onClick={() => onJump(row.i)}
-              title={`Edit ${row.label.toLowerCase()}`}
-              className="group flex w-full cursor-pointer items-center gap-3 border-0 border-b border-solid border-slate-100 bg-transparent px-4 py-2.5 text-left [font-family:inherit] last:border-b-0 hover:bg-slate-50"
-            >
-              {body}
-            </button>
-          ) : (
-            <div key={row.label} className="flex items-center gap-3 border-0 border-b border-solid border-slate-100 px-4 py-2.5 last:border-b-0">
-              {body}
-            </div>
-          );
-        })}
+      <div className="border-0 border-y border-solid border-slate-100 bg-[#f7fbfa] px-4 pb-3 pt-2">
+        <div className="flex min-h-8 items-center justify-between gap-2">
+          <strong>Itinerary{destinations.length ? ` · ${destinations.length} stop${destinations.length === 1 ? "" : "s"}` : ""}</strong>
+          {edit(1, "route and nights")}
+        </div>
+        {!destinations.length && <span className="text-xs text-slate-500">Choose your stops in Destinations.</span>}
+        <ol className="m-0 list-none p-0">
+          {destinations.map((d, i) => {
+            const dest = destByCode.get(d.code.toUpperCase());
+            const fit = dest ? seasonFit(dest, month) : null;
+            const offset = destinations.slice(0, i).reduce((sum, stop) => sum + stop.days, 0);
+            return (
+              <li key={d.code} className="relative flex items-start gap-2.5 pb-3 last:pb-0">
+                {i + 1 < destinations.length && <span aria-hidden className="absolute bottom-0 left-[9px] top-5 w-px bg-[#9bcac0]" />}
+                <span className="relative inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#02665e] text-[11px] font-semibold text-white">{i + 1}</span>
+                <span className="min-w-0 flex-1">
+                  <span className="block break-words font-semibold leading-5">{dest?.name ?? d.code}</span>
+                  <span className="text-xs text-slate-600">{startDate && `${arrival(offset)} · `}{d.days} {d.days === 1 ? "night" : "nights"}</span>
+                </span>
+                {fit && <span title={fit.text} className={`shrink-0 rounded px-1.5 py-0.5 text-[10.5px] font-medium ${fit.tone}`}>{fit.label === "Shoulder month" ? "Mixed" : fit.label.replace(" to go", "")}</span>}
+              </li>
+            );
+          })}
+        </ol>
       </div>
 
-      {destinations.length ? (
-        <div className="border-0 border-t border-solid border-slate-100 bg-slate-50/70 px-4 py-3">
-          <p className="m-0 mb-2 text-[11.5px] font-medium text-slate-500">Route order</p>
-          <ol className="m-0 list-none space-y-1.5 p-0">
-            {destinations.map((d, i) => {
-              const dest = destByCode.get(d.code.toUpperCase());
-              const fit = dest ? seasonFit(dest, month) : null;
-              return (
-                <li key={d.code} className="flex items-center gap-2 text-[12.5px]">
-                  <span className="inline-flex h-[18px] w-[18px] flex-shrink-0 items-center justify-center rounded bg-[#02665e] text-[10.5px] font-bold tabular-nums text-white">{i + 1}</span>
-                  <span className="min-w-0 flex-1 truncate font-medium text-slate-800">{dest?.name ?? d.code}</span>
-                  <span className="flex-shrink-0 text-[11px] tabular-nums text-slate-500">{d.days}n</span>
-                  {fit ? <span className={`flex-shrink-0 rounded px-1.5 py-px text-[10px] font-semibold ${fit.tone}`}>{fit.label.replace(" to go", "")}</span> : null}
-                </li>
-              );
-            })}
-          </ol>
+      <div className="space-y-2 px-4 py-3">
+        <div className="flex items-center gap-2">
+          <Sparkles size={15} className="shrink-0 text-[#02665e]" aria-hidden />
+          <span className="min-w-0 flex-1">
+            {activityCount ? <>{activityCount} {activityCount === 1 ? "activity" : "activities"} · <strong>≈ {fmtUSD(activityCost)}</strong></> : step > 2 ? "No activities added" : "Activities optional"}
+          </span>
+          {edit(2, "activities")}
         </div>
-      ) : null}
-    </div>
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+          <span className="inline-flex items-center gap-2"><BedDouble size={15} className="text-[#02665e]" aria-hidden />{cleanLabel(tier)}</span>
+          {transport && <span className="inline-flex items-center gap-2"><transport.Icon size={15} className="text-[#02665e]" aria-hidden />{transport.label}</span>}
+        </div>
+      </div>
+    </section>
   );
 }
 
-/** The engine's checks, ticked off in turn while the estimate is built. */
-function EstimateLoading({ stage }: { stage: number }) {
-  const checks = ["Visa rules for your passport", "Park fees for each stop", "Transport between stops", "Seasonal pricing for your month", "Accommodation and extras"];
+function EstimateLoading({ nights, stops, travellers }: { nights: number; stops: number; travellers: number }) {
   return (
-    <div className="mx-auto max-w-md py-8">
-      <div className="flex items-center gap-3">
-        <span className="relative inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-[#02665e] text-white">
-          <span className="absolute inset-0 animate-ping rounded-2xl bg-[#02665e]/30" />
-          <Calculator className="relative h-6 w-6" />
-        </span>
-        <div>
-          <p className="m-0 text-[18px] font-bold text-slate-950">Building your estimate</p>
-          <p className="m-0 text-[13px] text-slate-500">Checking current rates for your exact trip.</p>
-        </div>
-      </div>
-      <ol className="m-0 mt-5 list-none space-y-2 p-0">
-        {checks.map((label, i) => {
-          const done = i < stage;
-          const active = i === stage;
-          return (
-            <li key={label} className={`flex items-center gap-3 rounded-xl border border-solid px-3.5 py-2.5 transition ${active ? "border-[#02665e]/30 bg-[#02665e]/[0.05]" : "border-slate-200 bg-white"}`}>
-              <span className={`inline-flex h-6 w-6 items-center justify-center rounded-full ${done ? "bg-[#02665e] text-white" : active ? "bg-[#02665e]/10 text-[#02665e]" : "bg-slate-100 text-slate-400"}`}>
-                {done ? <CheckCircle2 className="h-4 w-4" /> : active ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <span className="text-[11px] font-bold">{i + 1}</span>}
-              </span>
-              <span className={`text-[13.5px] ${done ? "font-semibold text-slate-700" : active ? "font-semibold text-[#02665e]" : "text-slate-400"}`}>{label}</span>
-            </li>
-          );
-        })}
-      </ol>
+    <div role="status" className="flex flex-col items-center py-6 text-center sm:py-10">
+      <svg aria-hidden viewBox="0 0 200 200" className="h-40 w-40 sm:h-48 sm:w-48" fill="none">
+        <circle cx="100" cy="100" r="82" stroke="#b4d8cf" strokeDasharray="2 5" />
+        <circle cx="100" cy="100" r="66" stroke="#e2f3ee" strokeWidth="8" />
+        <circle cx="100" cy="100" r="59" fill="#043f3a" stroke="#168477" strokeWidth="3" />
+        <g className="origin-center motion-safe:animate-spin motion-safe:[animation-duration:3.2s]">
+          {Array.from({ length: 16 }, (_, i) => (
+            <g key={i} transform={`rotate(${i * 22.5} 100 100)`}>
+              <path d="M96 85 Q78 65 85 47 Q94 44 103 45 Q88 63 101 85Z" fill="#52bda7" />
+              <path d="M96 85 Q78 65 85 47 Q87 46 91 46 Q83 63 96 85Z" fill="#b9f7dc" />
+            </g>
+          ))}
+        </g>
+        <circle cx="100" cy="100" r="16" fill="#0b6259" stroke="#d0f7e9" strokeWidth="2" />
+        <circle cx="100" cy="100" r="6" fill="#b2f3d4" />
+        <g className="origin-center motion-safe:animate-spin motion-safe:[animation-direction:reverse] motion-safe:[animation-duration:4s]">
+          <circle cx="100" cy="100" r="66" stroke="#33a68e" strokeWidth="3" strokeDasharray="52 86.23" strokeLinecap="round" />
+        </g>
+        <g className="origin-center motion-safe:animate-spin motion-safe:[animation-duration:1.8s]">
+          <path d="M18 100 A82 82 0 0 1 84 19.6" stroke="#088875" strokeWidth="2.5" strokeLinecap="round" />
+          <g transform="translate(100 18) rotate(45)">
+            <Plane x={-14} y={-14} size={28} strokeWidth={1.6} fill="#d1fae5" color="#005d52" />
+          </g>
+        </g>
+      </svg>
+      <h2 className="mb-1 mt-4 text-xl font-bold tracking-tight text-slate-950">Calculating your trip cost</h2>
+      <p className="m-0 text-sm text-slate-600">{stops} {stops === 1 ? "stop" : "stops"} · {nights} {nights === 1 ? "night" : "nights"} · {travellers} {travellers === 1 ? "traveller" : "travellers"}</p>
     </div>
   );
 }
@@ -1567,6 +1572,8 @@ function ResultView({
 }) {
   const [open, setOpen] = useState<CategoryKey | null>("parkFees");
   const [copied, setCopied] = useState(false);
+  const [manualCopy, setManualCopy] = useState(false);
+  const [stayIndex, setStayIndex] = useState(0);
   const [printing, setPrinting] = useState(false);
   const conf = confidenceLabel(result.confidence);
   const nat = NATIONALITIES.find((n) => n.code === nationality) ?? NATIONALITIES[0];
@@ -1584,23 +1591,23 @@ function ResultView({
   const insights = estimateInsights(result, nameOf);
   const reportUrl = result.reference && typeof window !== "undefined" ? new URL(estimateReportPath(result.reference), window.location.origin).toString() : null;
 
-  const staysHref = (() => {
-    // The browse page runs one text search, so only a single destination filters usefully
-    const names = (result.destinations || []).map((code) =>
-      nameOf(code)
-        .replace(/\s+(National Park|Conservation Area|Game Reserve|Nature Reserve|Archipelago|Islands?|Region|District)$/i, "")
-        .replace(/^(Mount|Lake|River|Cape)\s+/i, "")
-        .trim()
-    );
-    return names.length === 1 && names[0] ? `/public/properties?q=${encodeURIComponent(names[0])}` : "/public/properties";
-  })();
+  const stop = route[stayIndex] ?? route[0];
+  const stayQuery = stop ? nameOf(stop.code)
+    .replace(/\s+(National Park|Conservation Area|Game Reserve|Nature Reserve|Archipelago|Islands?|Region|District|City)$/i, "")
+    .replace(/^(Mount|Lake|River|Cape)\s+/i, "")
+    .trim() : "";
+  const staysHref = stayQuery ? `/public/properties?q=${encodeURIComponent(stayQuery)}` : "/public/properties";
 
-  const copyLink = () => {
-    // The saved report link reopens this exact estimate; the page URL alone would start a blank one
-    navigator.clipboard?.writeText(reportUrl ?? window.location.href).then(() => {
+  const copyLink = async () => {
+    if (!reportUrl) return;
+    try {
+      await navigator.clipboard.writeText(reportUrl);
+      setManualCopy(false);
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1800);
-    });
+    } catch {
+      setManualCopy(true);
+    }
   };
 
   // Print on the shared NoLSAF report template: a proper document, not a screenshot of this page
@@ -1653,7 +1660,7 @@ function ResultView({
   return (
     <div className="flex flex-col gap-5">
       {/* ── Headline ── */}
-      <div className="overflow-hidden rounded-xl bg-[#024d47] text-white">
+      <div className="overflow-hidden rounded-md bg-[#024d47] text-white">
         <div className="grid gap-6 p-5 sm:p-6 md:grid-cols-[minmax(0,1fr)_240px] md:gap-8">
           <div className="min-w-0">
             <p className="m-0 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[12.5px] text-white/70">
@@ -1775,7 +1782,7 @@ function ResultView({
       })()}
 
       {/* ── Itemised breakdown: a cost table you can open line by line ── */}
-      <div className="overflow-hidden rounded-xl border border-solid border-slate-300/80 bg-white">
+      <div className="overflow-hidden rounded-md border border-solid border-slate-300/80 bg-white">
         <div className="flex items-baseline justify-between gap-3 border-0 border-b border-solid border-slate-100 px-4 py-3 sm:px-5">
           <p className="m-0 text-[15px] font-semibold text-slate-950">Line by line</p>
           <span className="text-[12px] text-slate-500">Open a line for the detail</span>
@@ -1828,7 +1835,7 @@ function ResultView({
 
       {/* ── Seasonal pricing ── */}
       {result.appliedRules?.length ? (
-        <div className="rounded-xl border border-solid border-slate-300/80 bg-white p-4 sm:p-5">
+        <div className="rounded-md border border-solid border-slate-300/80 bg-white p-4 sm:p-5">
           <p className="m-0 text-[15px] font-semibold text-slate-950">Seasonal pricing applied</p>
           <div className="mt-3 grid gap-2 sm:grid-cols-2">
             {result.appliedRules.map((r, i) => (
@@ -1847,7 +1854,7 @@ function ResultView({
       ) : null}
 
       {/* ── Where the numbers come from ── */}
-      <div className="rounded-xl border border-solid border-[#02665e]/20 bg-[#02665e]/[0.04] p-4 sm:p-5">
+      <div className="rounded-md border border-solid border-[#02665e]/20 bg-[#02665e]/[0.04] p-4 sm:p-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p className="m-0 flex items-center gap-2 text-[15px] font-semibold text-slate-950">
             <ShieldCheck className="h-5 w-5 text-[#02665e]" /> Where these numbers come from
@@ -1879,80 +1886,74 @@ function ResultView({
         </p>
       </div>
 
-      {/* ── Next: book it, keep it, or change it ── */}
-      <div className="overflow-hidden rounded-xl border border-solid border-slate-300/80 bg-white">
-        <div className="grid gap-2.5 p-3.5 sm:grid-cols-2 sm:p-4">
-          <a
-            href={staysHref}
-            className="group flex items-center gap-3 rounded-lg bg-[#02665e] px-4 py-3.5 text-white no-underline transition-colors hover:bg-[#014d47]"
-          >
-            <span className="inline-flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-md bg-white/15">
-              <BedDouble className="h-5 w-5" />
-            </span>
-            <span className="min-w-0 flex-1 leading-tight">
-              <span className="block text-[14.5px] font-semibold">Find verified stays</span>
-              <span className="mt-0.5 block text-[12px] text-white/75">Book the nights this estimate priced</span>
-            </span>
-            <ArrowRight className="h-5 w-5 flex-shrink-0 transition-transform group-hover:translate-x-0.5" />
-          </a>
-          <Link
-            href="/public/tour-packages"
-            className="group flex items-center gap-3 rounded-lg border border-solid border-slate-300/80 bg-white px-4 py-3.5 text-[#02665e] no-underline transition-colors hover:border-[#02665e]/40 hover:bg-[#02665e]/[0.03]"
-          >
-            <span className="inline-flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-md bg-[#02665e]/[0.07]">
-              <Ticket className="h-5 w-5" />
-            </span>
-            <span className="min-w-0 flex-1 leading-tight">
-              <span className="block text-[14.5px] font-semibold text-slate-900">Compare tour packages</span>
-              <span className="mt-0.5 block text-[12px] text-slate-500">Verified operators, all-in prices</span>
-            </span>
-            <ArrowRight className="h-5 w-5 flex-shrink-0 transition-transform group-hover:translate-x-0.5" />
-          </Link>
+      <section aria-label="Plan and save your trip" className="overflow-hidden rounded-md border border-solid border-[#d4e4df] bg-white">
+        <div className="grid items-center gap-3 bg-[#063f3c] px-4 py-3 text-white lg:grid-cols-[minmax(0,1fr)_auto] lg:gap-6">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 text-xs font-semibold text-[#a7edd4]">
+              <BedDouble size={16} aria-hidden />
+              {route.length > 1 ? `Choose where to stay · ${route.length} stops` : "Your stay"}
+            </div>
+            <div role="group" aria-label="Stay destinations" className="mt-1 flex overflow-x-auto py-1 [scrollbar-color:#68ad9e_transparent] [scrollbar-width:thin]">
+              {route.map((d, i) => {
+                const selected = stayIndex === i;
+                const checkIn = new Date(`${startDate}T00:00:00Z`);
+                checkIn.setUTCDate(checkIn.getUTCDate() + route.slice(0, i).reduce((sum, leg) => sum + leg.days, 0));
+                const date = startDate ? checkIn.toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" }) : "";
+                return (
+                  <button key={d.code} type="button" aria-pressed={selected} disabled={route.length === 1}
+                    onClick={() => setStayIndex(i)}
+                    className="group relative flex min-w-[128px] max-w-[212px] flex-1 cursor-pointer flex-col items-start gap-1 rounded border-0 bg-transparent p-0 text-left text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-emerald-200 disabled:max-w-none disabled:cursor-default disabled:opacity-100">
+                    <span aria-hidden className="flex h-6 w-full items-center">
+                      <span className={`w-2 border-0 border-t border-solid ${i ? "border-[#70b6a7]" : "border-transparent"}`} />
+                      <span className={`grid h-5 w-5 shrink-0 place-items-center rounded-full text-[11px] font-bold motion-safe:transition-colors ${selected ? "bg-[#a3f5cf] text-[#053d37] ring-[3px] ring-[#a3f5cf]/15" : "border border-solid border-[#78b4a9] text-white group-hover:bg-white/15"}`}>
+                        {selected ? <Check size={13} strokeWidth={3} /> : i + 1}
+                      </span>
+                      {i < route.length - 1 && <span className="flex-1 border-0 border-t border-dashed border-[#70b6a7]" />}
+                    </span>
+                    <span className={`px-2 text-[13px] font-semibold leading-snug ${selected ? "text-[#a3f5cf]" : "text-white"}`}>{nameOf(d.code)}</span>
+                    <span className="px-2 pb-1 text-xs text-[#c7e1dd]">{date && `${date} · `}{d.days} {d.days === 1 ? "night" : "nights"}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 lg:max-w-[260px] lg:flex-col lg:items-stretch lg:border-0 lg:border-l lg:border-solid lg:border-white/20 lg:pl-5">
+            <a href={staysHref} className="group inline-flex min-h-11 flex-auto items-center justify-center gap-2 rounded-md bg-[#a3f5cf] px-4 py-2 text-center text-[13px] font-bold text-[#053d37] transition-colors hover:bg-[#c4ffe2]">
+              <span aria-live="polite">{stayQuery ? `Find stays in ${stayQuery}` : "Find verified stays"}</span>
+              <ArrowRight size={16} className="shrink-0 motion-safe:transition-transform motion-safe:group-hover:translate-x-0.5" aria-hidden />
+            </a>
+            <Link href="/public/tour-packages" className="inline-flex min-h-10 flex-auto items-center justify-center gap-2 rounded-md border border-solid border-white/30 px-3 text-[13px] font-semibold text-white transition-colors hover:bg-white/10">
+              <Ticket size={16} aria-hidden /> Compare tours
+            </Link>
+          </div>
         </div>
-        <div className="grid grid-cols-2 border-0 border-t border-solid border-slate-100 sm:grid-cols-4">
-          <ToolAction onClick={printEstimate} Icon={printing ? Loader2 : Download} spin={printing} label={printing ? "Preparing" : "Print or save PDF"} sub="Full itemised document" highlight />
-          <ToolAction onClick={copyLink} Icon={copied ? CheckCircle2 : Copy} label={copied ? "Link copied" : "Copy link"} sub="Share this page" />
-          <ToolAction onClick={onChangeStyle} Icon={ArrowLeft} label="Change style" sub="Try another level" />
-          <ToolAction onClick={onRestart} Icon={RefreshCw} label="New estimate" sub="Start again" />
+        <div className="grid grid-cols-2 gap-1 border-0 border-t border-solid border-[#dfebe7] p-2 sm:flex sm:items-center">
+          <ToolAction onClick={printEstimate} Icon={printing ? Loader2 : Download} busy={printing} label={printing ? "Preparing…" : "Print or save PDF"} />
+          {reportUrl && <ToolAction onClick={copyLink} Icon={copied ? CheckCircle2 : Copy} label={copied ? "Link copied" : "Copy trip link"} />}
+          <span className="hidden sm:block sm:flex-1" />
+          <ToolAction onClick={onChangeStyle} Icon={SlidersHorizontal} label="Change style" />
+          <ToolAction onClick={onRestart} Icon={RefreshCw} label="New estimate" />
         </div>
-      </div>
+        {manualCopy && reportUrl && <label className="block px-4 pb-3 text-xs text-slate-600">
+          Copy your estimate link
+          <input readOnly value={reportUrl} onFocus={e => e.target.select()} className="mt-1 block w-full rounded border border-solid border-slate-200 p-2 text-sm" />
+        </label>}
+      </section>
     </div>
   );
 }
 
-/** A tool in the action strip: icon tile, label, one-line purpose. */
-function ToolAction({
-  onClick,
-  Icon,
-  label,
-  sub,
-  spin,
-  highlight,
-}: {
+function ToolAction({ onClick, Icon, label, busy = false }: {
   onClick: () => void;
-  Icon: typeof Share2;
+  Icon: typeof Copy;
   label: string;
-  sub: string;
-  spin?: boolean;
-  highlight?: boolean;
+  busy?: boolean;
 }) {
   return (
-    <button
-      type="button"
-      onClick={onClick}
-      className="group flex cursor-pointer items-center gap-3 border-0 border-b border-r border-solid border-slate-100 bg-transparent px-4 py-3 text-left [font-family:inherit] transition-colors hover:bg-slate-50 sm:border-b-0"
-    >
-      <span
-        className={`inline-flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-md transition-colors ${
-          highlight ? "bg-[#02665e]/10 text-[#02665e]" : "bg-slate-100 text-slate-600 group-hover:bg-[#02665e]/10 group-hover:text-[#02665e]"
-        }`}
-      >
-        <Icon className={`h-4 w-4 ${spin ? "animate-spin" : ""}`} />
-      </span>
-      <span className="min-w-0 leading-tight">
-        <span className="block truncate text-[13px] font-semibold text-slate-900">{label}</span>
-        <span className="block truncate text-[11px] text-slate-500">{sub}</span>
-      </span>
+    <button type="button" onClick={onClick} disabled={busy}
+      className="inline-flex min-h-10 cursor-pointer items-center justify-center gap-2 rounded border-0 bg-transparent px-1 text-[12.5px] font-semibold text-slate-700 transition-colors hover:bg-[#edf8f4] hover:text-[#02665e] disabled:cursor-wait sm:px-3">
+      <Icon size={15} aria-hidden className={`shrink-0 text-[#02665e] ${busy ? "motion-safe:animate-spin" : ""}`} />
+      <span aria-live="polite">{label}</span>
     </button>
   );
 }
@@ -2154,7 +2155,7 @@ function DetailGrid({ rows }: { rows: Array<[string, string]> }) {
   return (
     <dl className="m-0 grid grid-cols-2 gap-2 sm:grid-cols-4">
       {rows.map(([k, v]) => (
-        <div key={k} className="rounded-xl bg-white px-3 py-2 ring-1 ring-slate-200/80">
+        <div key={k} className="rounded-md bg-white px-3 py-2 ring-1 ring-slate-200/80">
           <dt className="text-[11px] font-semibold text-slate-500">{k}</dt>
           <dd className="m-0 mt-0.5 text-[13.5px] font-bold text-slate-900">{v}</dd>
         </div>
