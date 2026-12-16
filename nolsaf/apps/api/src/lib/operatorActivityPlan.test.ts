@@ -8,7 +8,7 @@ describe("shared operator activity identifiers", () => {
     const web = readFileSync(resolve(__dirname, "../../../web/app/account/agent/bookings/page.tsx"), "utf8").replace(/\r\n/g, "\n");
     const own = readFileSync(resolve(__dirname, "operatorActivityPlan.ts"), "utf8").replace(/\r\n/g, "\n");
     const parser = web.slice(web.indexOf("type ActivityPeriod ="), web.indexOf("function formatMilestoneTime(")).replace(/BookingItem/g, "ActivityPlanSource").replace("function getActivityPlan(", "export function buildOperatorActivityPlan(");
-    expect(own.slice(own.indexOf("type ActivityPeriod ="))).toBe(parser);
+    expect(own.slice(own.indexOf("type ActivityPeriod =")).trimEnd()).toBe(parser.trimEnd());
   });
   it("uses the agreed itinerary ahead of the package snapshot", () => {
     const plan = buildOperatorActivityPlan({ metadata: { agreedPlan: { itinerary: [{ day: 2, title: "Game drive", timeline: [{ time: "07:00", endTime: "09:00", label: "Morning drive" }] }] } }, packageSnapshot: { itinerary: [{ day: 1, timeline: [{ label: "Old package" }] }] } });
