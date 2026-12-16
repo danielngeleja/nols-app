@@ -26,6 +26,7 @@ import adminSalesRegionsRouter from "./admin.sales.regions.js";
 import salesRegionRouter from "./sales.region.js";
 import adminSalesVisitRequestsRouter from "./admin.sales.visitRequests.js";
 import salesPropertiesRouter from "./sales.properties.js";
+import { salesDistributionRouter } from "./sales.distribution.js";
 import { adminSalesMaterialsRouter, salesMaterialsRouter } from "./sales.materials.js";
 import salesEarningsRouter from "./sales.earnings.js";
 import salesPayoutsRouter from "./sales.payouts.js";
@@ -67,6 +68,7 @@ export function registerSalesRoutes(app: Express): void {
   // Regional leads only (docs/SALES_REGIONS.md); 404 to everyone else.
   app.use("/api/sales", salesRegionRouter as RequestHandler);
   app.use("/api/sales", salesPropertiesRouter as RequestHandler);
+  app.use("/api/sales", salesDistributionRouter as RequestHandler);
   app.use("/api/sales", salesMaterialsRouter as RequestHandler);
   app.use("/api/sales", salesEarningsRouter as RequestHandler);
   app.use("/api/sales", salesPayoutsRouter as RequestHandler);

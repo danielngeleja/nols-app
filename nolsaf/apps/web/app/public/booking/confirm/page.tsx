@@ -4,6 +4,7 @@ import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { readAgencyRef } from "@/lib/agencyRef";
+import { readSalesPortfolioToken } from "@/lib/salesPortfolioToken";
 import { discountedNightlyNet, roomDiscountPercent } from "@/lib/roomDiscount";
 import {
   MapPin,
@@ -21,7 +22,6 @@ import {
   Info,
   Car,
   Navigation,
-  Edit2,
   Plane,
   Hotel,
   UserRound,
@@ -761,6 +761,7 @@ export default function BookingConfirmPage() {
               : null,
         pickupLocation: requiresArrivalInfo && pickupLocation.trim() ? pickupLocation.trim() : null,
         agencyRef: readAgencyRef(),
+        salesPortfolioToken: readSalesPortfolioToken(),
         // The guest ticked that they pay for electricity (only sent when they must).
         ...(guestPaysElectricity(electricityRule) ? { acceptElectricity: electricityAccepted } : {}),
       };

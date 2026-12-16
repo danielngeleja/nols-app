@@ -9,6 +9,7 @@ import publicCareersApplyRouter from "./public.careers.apply";
 import publicCareersRouter from "./public.careers";
 import publicDriverVerificationRouter from "./public.driverVerification";
 import publicSalesCardsRouter from "./public.salesCards.js";
+import { publicSalesDistributionRouter } from "./sales.distribution.js";
 import publicVisitRequestsRouter from "./public.visitRequests.js";
 import { router as publicEmailVerify } from "./public.email.verify";
 import publicGroupStayReceiptRouter from "./public.groupStayReceipt";
@@ -91,6 +92,7 @@ export function registerPublicContentRoutes(app: Express): void {
   app.use("/api/public/tour-visa-itineraries", publicTourVisaItinerariesRouter);
   app.use("/api/public/driver-verification", publicDriverVerificationRouter);
   app.use("/api/public/sales-cards", publicSalesCardsRouter);
+  app.use("/api/public/sales-portfolios", publicSalesDistributionRouter);
   // Owners asking for a NoLSAF visit (docs/SALES_VISIT_REQUESTS.md).
   app.use("/api/public/visit-requests", publicVisitRequestsRouter);
 }

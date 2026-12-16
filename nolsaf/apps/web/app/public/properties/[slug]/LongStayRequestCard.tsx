@@ -11,6 +11,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Armchair, BadgeCheck, CalendarCheck, CalendarRange, Check, CheckCircle2, Footprints, Loader2, Lock, MessageCircleQuestion, PawPrint, Plus, Timer, UsersRound, X, type LucideIcon } from "lucide-react";
 import apiClient from "@/lib/apiClient";
+import { readSalesPortfolioToken } from "@/lib/salesPortfolioToken";
 import DatePickerField from "@/components/DatePickerField";
 import type { PublicInspectionReport } from "./LongStayInspectionReport";
 
@@ -123,7 +124,7 @@ export default function LongStayRequestCard({ propertySlug, propertyTitle, longS
     setError("");
     setBusy(true);
     try {
-      const response = await apiClient.post<{ ref: string }>("/api/customer/long-stay/reservations", { property: propertySlug, moveInDate: moveIn, termMonths: term });
+      const response = await apiClient.post<{ ref: string }>("/api/customer/long-stay/reservations", { property: propertySlug, moveInDate: moveIn, termMonths: term, salesPortfolioToken: readSalesPortfolioToken() });
       setDone({ kind: "reserved", ref: response.data.ref });
       review.current?.close();
     } catch (requestError: any) {

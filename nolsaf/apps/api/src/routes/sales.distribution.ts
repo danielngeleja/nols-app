@@ -1,0 +1,185 @@
+import { Router, type RequestHandler } from "express";
+import { z } from "zod";
+import { prisma } from "@nolsaf/prisma";
+import { asyncHandler } from "../middleware/errorHandler.js";
+import { requireAuth } from "../middleware/auth.js";
+import { partnerIdFor, requireActivePartnerContract, requireWorkspaceAccess, type SalesAuthedRequest } from "../middleware/salesWorkspace.js";
+import { rateLimitWithRedis } from "../lib/redisRateLimitStore.js";
+import { CONTRACT_EARNING_STATUSES } from "../lib/salesPartner.js";
+import { toPublicCard } from "../lib/publicPropertyDto.js";
+import { extractPublicKeyFromSlug } from "../lib/publicPropertyKey.js";
+import { bookingOutcome, newPortfolioToken, PORTFOLIO_SOURCES, PORTFOLIO_TOKEN } from "../lib/salesDistribution.js";
+import { propertyRef } from "../lib/salesReference.js";
+
+const db = prisma as any;
+const publicRouter = Router();
+const partnerRouter = Router();
+const codePattern = /^[A-Za-z0-9_-]{4,30}$/;
+const rangeSchema = z.coerce.number().int().refine((n) => [7, 30, 90].includes(n)).default(30);
+const sourceSchema = z.enum(PORTFOLIO_SOURCES).optional();
+const publicLimit = rateLimitWithRedis({ windowMs: 60_000, limit: 90, standardHeaders: "draft-7", legacyHeaders: false });
+const writeLimit = rateLimitWithRedis({ windowMs: 60_000, limit: 35, standardHeaders: "draft-7", legacyHeaders: false });
+
+function publicOrigin(): string {
+  return String(process.env.WEB_ORIGIN || process.env.FRONTEND_URL || process.env.APP_ORIGIN || (process.env.NODE_ENV === "production" ? "https://www.nolsaf.com" : "http://localhost:3000")).replace(/\/+$/, "");
+}
+
+async function livePartner(code: string) {
+  if (!codePattern.test(code)) return null;
+  const now = new Date();
+  return db.salesPartnerProfile.findFirst({
+    where: {
+      agentCode: code,
+      status: "ACTIVE",
+      user: { suspendedAt: null, isDisabled: { not: true } },
+      contracts: { some: { status: { in: [...CONTRACT_EARNING_STATUSES] }, startsAt: { lte: now }, expiresAt: { gt: now } } },
+    },
+    select: { id: true, agentCode: true, region: true, user: { select: { id: true, name: true, fullName: true, avatarUrl: true } } },
+  });
+}
+
+const activeProperty = (partnerId: number) => ({
+  status: "APPROVED",
+  salesAttributions: { some: { salesPartnerId: partnerId, status: "ACTIVE" } },
+});
+
+/** Public profile shows only live, approved properties. No owner or guest data. */
+publicRouter.get("/:code", publicLimit, asyncHandler(async (req, res) => {
+  const partner = await livePartner(String(req.params.code || ""));
+  if (!partner) return res.status(404).json({ error: "Partner portfolio unavailable" });
+  const page = Math.max(1, Math.min(1000, Number(req.query.page) || 1));
+  const pageSize = 24;
+  const where = activeProperty(partner.id);
+  const [total, properties] = await Promise.all([
+    db.property.count({ where }),
+    db.property.findMany({
+      where, orderBy: { id: "desc" }, skip: (page - 1) * pageSize, take: pageSize,
+      select: {
+        id: true, nrmsBookingKey: true, rentalMode: true, title: true, type: true,
+        regionName: true, district: true, ward: true, city: true, country: true,
+        parkPlacement: true, services: true, basePrice: true, currency: true,
+        roomsSpec: true, maxGuests: true, totalBedrooms: true, totalBathrooms: true,
+        photos: true,
+        images: { select: { url: true, thumbnailUrl: true, status: true }, orderBy: { createdAt: "asc" } },
+        longStayListing: { select: { monthlyRent: true, currency: true } },
+      },
+    }),
+  ]);
+  res.setHeader("Cache-Control", "public, max-age=30");
+  return res.json({ partner: { code: partner.agentCode, name: partner.user?.fullName || partner.user?.name || "NoLSAF Sales Partner", region: partner.region, avatarUrl: partner.user?.avatarUrl || null }, properties: properties.map(toPublicCard), total, page, pageSize });
+}));
+
+const openSchema = z.object({ token: z.string().regex(PORTFOLIO_TOKEN).nullish(), source: sourceSchema }).strict();
+/** One anonymous session token; reopening the portfolio increments its open count. */
+publicRouter.post("/:code/open", writeLimit, asyncHandler(async (req, res) => {
+  const parsed = openSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "Invalid portfolio visit" });
+  const partner = await livePartner(String(req.params.code || ""));
+  if (!partner) return res.status(404).json({ error: "Partner portfolio unavailable" });
+  if ((req as any).user?.id === partner.user?.id) return res.json({ token: null, self: true });
+  const old = parsed.data.token ? await db.salesPortfolioVisit.findUnique({ where: { token: parsed.data.token } }) : null;
+  if (old && old.partnerId === partner.id && Date.now() - new Date(old.firstOpenedAt).getTime() <= 30 * 86_400_000) {
+    await db.$transaction([
+      db.salesPortfolioVisit.update({ where: { id: old.id }, data: { openCount: { increment: 1 }, lastOpenedAt: new Date() } }),
+      db.salesPortfolioOpen.create({ data: { visitId: old.id, partnerId: partner.id, source: parsed.data.source || old.source || null } }),
+    ]);
+    return res.json({ token: old.token });
+  }
+  const created = await db.$transaction(async (tx: any) => {
+    const visit = await tx.salesPortfolioVisit.create({ data: { token: newPortfolioToken(), partnerId: partner.id, source: parsed.data.source || null } });
+    await tx.salesPortfolioOpen.create({ data: { visitId: visit.id, partnerId: partner.id, source: parsed.data.source || null } });
+    return visit;
+  });
+  return res.status(201).json({ token: created.token });
+}));
+
+const propertyOpenSchema = z.object({ token: z.string().regex(PORTFOLIO_TOKEN), slug: z.string().trim().max(220) }).strict();
+publicRouter.post("/property-open", writeLimit, asyncHandler(async (req, res) => {
+  const parsed = propertyOpenSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ counted: false });
+  const key = extractPublicKeyFromSlug(parsed.data.slug);
+  if (!key) return res.json({ counted: false });
+  const visit = await db.salesPortfolioVisit.findUnique({ where: { token: parsed.data.token } });
+  if (!visit || Date.now() - new Date(visit.firstOpenedAt).getTime() > 30 * 86_400_000) return res.json({ counted: false });
+  if ((req as any).user?.id) {
+    const partner = await db.salesPartnerProfile.findUnique({ where: { id: visit.partnerId }, select: { userId: true } });
+    if (partner?.userId === (req as any).user.id) return res.json({ counted: false });
+  }
+  const property = await db.property.findFirst({ where: { nrmsBookingKey: key, ...activeProperty(visit.partnerId) }, select: { id: true } });
+  if (!property) return res.json({ counted: false });
+  await db.salesPortfolioPropertyOpen.create({ data: { visitId: visit.id, partnerId: visit.partnerId, propertyId: property.id } });
+  return res.json({ counted: true });
+}));
+
+partnerRouter.use(requireAuth as RequestHandler, requireWorkspaceAccess("SALES"), requireActivePartnerContract);
+partnerRouter.get("/distribution", asyncHandler(async (req: SalesAuthedRequest, res) => {
+  const partnerId = partnerIdFor(req);
+  if (!partnerId) return res.status(403).json({ error: "Sales partner context required" });
+  const parsed = rangeSchema.safeParse(req.query.days);
+  if (!parsed.success) return res.status(400).json({ error: "Choose 7, 30 or 90 days" });
+  const days = parsed.data;
+  const since = new Date(Date.now() - days * 86_400_000);
+  const partner = await db.salesPartnerProfile.findUnique({ where: { id: partnerId }, select: { agentCode: true } });
+  const properties = await db.property.findMany({
+    where: activeProperty(partnerId), orderBy: { id: "desc" },
+    select: { id: true, title: true, nrmsBookingKey: true, city: true, regionName: true },
+  });
+  const ids = properties.map((p: any) => p.id);
+  const [visits, portfolioOpens, sources, opens, referred, allBookings, referredTenancies, allTenancies] = await Promise.all([
+    db.salesPortfolioVisit.count({ where: { partnerId, firstOpenedAt: { gte: since } } }),
+    db.salesPortfolioOpen.count({ where: { partnerId, openedAt: { gte: since } } }),
+    db.salesPortfolioOpen.groupBy({ by: ["source"], where: { partnerId, openedAt: { gte: since } }, _count: { id: true } }),
+    db.salesPortfolioPropertyOpen.groupBy({ by: ["propertyId"], where: { partnerId, propertyId: { in: ids }, openedAt: { gte: since } }, _count: { id: true } }),
+    db.salesPortfolioBooking.findMany({ where: { partnerId, propertyId: { in: ids }, createdAt: { gte: since } }, select: { bookingId: true, propertyId: true } }),
+    ids.length ? db.booking.groupBy({ by: ["propertyId", "status"], where: { propertyId: { in: ids }, createdAt: { gte: since } }, _count: { id: true } }) : [],
+    db.salesPortfolioTenancy.findMany({ where: { partnerId, propertyId: { in: ids }, createdAt: { gte: since } }, select: { tenancyId: true, propertyId: true } }),
+    ids.length ? db.tenancy.groupBy({ by: ["propertyId"], where: { propertyId: { in: ids }, createdAt: { gte: since } }, _count: { id: true } }) : [],
+  ]);
+  const bookingRows = referred.length ? await db.booking.findMany({ where: { id: { in: referred.map((r: any) => r.bookingId) } }, select: { id: true, status: true } }) : [];
+  const statusByBooking = new Map<number, string>(bookingRows.map((b: any) => [b.id, b.status]));
+  const opensByProperty = new Map<number, any>(opens.map((row: any) => [row.propertyId, row]));
+  const referredByProperty = new Map<number, Record<string, number>>();
+  const totals = { completed: 0, confirmed: 0, unfinished: 0, cancelled: 0 };
+  for (const row of referred) {
+    const status = statusByBooking.get(row.bookingId);
+    if (!status) continue;
+    const outcome = bookingOutcome(status);
+    totals[outcome]++;
+    const perProperty = referredByProperty.get(row.propertyId) || { completed: 0, confirmed: 0, unfinished: 0, cancelled: 0 };
+    perProperty[outcome]++;
+    referredByProperty.set(row.propertyId, perProperty);
+  }
+  const allByProperty = new Map<number, number>();
+  for (const row of allBookings) allByProperty.set(row.propertyId, (allByProperty.get(row.propertyId) || 0) + row._count.id);
+  const allTenanciesByProperty = new Map<number, number>(allTenancies.map((row: any) => [row.propertyId, row._count.id]));
+  const linkedTenancies = referredTenancies.length ? await db.tenancy.findMany({ where: { id: { in: referredTenancies.map((r: any) => r.tenancyId) } }, select: { id: true, status: true } }) : [];
+  const statusByTenancy = new Map<number, string>(linkedTenancies.map((t: any) => [t.id, t.status]));
+  const tenancyByProperty = new Map<number, { requested: number; active: number; closed: number; cancelled: number }>();
+  const tenancyTotals = { requested: 0, active: 0, closed: 0, cancelled: 0 };
+  for (const row of referredTenancies) {
+    const status = statusByTenancy.get(row.tenancyId);
+    if (!status) continue;
+    const outcome = ["ACTIVE", "ENDING"].includes(status) ? "active" : ["CLOSED", "COMPLETED"].includes(status) ? "closed" : ["CANCELLED", "CANCELED", "EXPIRED", "DECLINED"].includes(status) ? "cancelled" : "requested";
+    tenancyTotals[outcome]++;
+    const perProperty = tenancyByProperty.get(row.propertyId) || { requested: 0, active: 0, closed: 0, cancelled: 0 };
+    perProperty[outcome]++;
+    tenancyByProperty.set(row.propertyId, perProperty);
+  }
+  res.setHeader("Cache-Control", "no-store");
+  return res.json({
+    url: `${publicOrigin()}/public/sales-partner/${encodeURIComponent(partner?.agentCode || "")}`,
+    days,
+    summary: { properties: properties.length, portfolioOpens, visitorSessions: visits, propertyOpens: opens.reduce((n: number, row: any) => n + Number(row._count.id || 0), 0), referredBookings: referred.length, referredReservations: referredTenancies.length, ...totals, tenancy: tenancyTotals },
+    sources: sources.map((row: any) => ({ source: row.source || "direct", opens: Number(row._count.id || 0) })),
+    properties: properties.map((p: any) => ({
+      id: p.id, ref: propertyRef(p.id), title: p.title, place: p.city || p.regionName || null,
+      opens: Number(opensByProperty.get(p.id)?._count.id || 0),
+      referredBookings: referredByProperty.get(p.id) || { completed: 0, confirmed: 0, unfinished: 0, cancelled: 0 },
+      allBookings: allByProperty.get(p.id) || 0,
+      referredReservations: tenancyByProperty.get(p.id) || { requested: 0, active: 0, closed: 0, cancelled: 0 },
+      allReservations: allTenanciesByProperty.get(p.id) || 0,
+    })),
+  });
+}));
+
+export { publicRouter as publicSalesDistributionRouter, partnerRouter as salesDistributionRouter };

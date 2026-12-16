@@ -19,6 +19,7 @@ import {
   Phone,
   QrCode,
   Receipt,
+  Share2,
   Send,
   ShieldCheck,
   TrendingUp,
@@ -285,6 +286,11 @@ export default function SalesPropertyDetailPage() {
               description={placeLine(property)}
               actions={
                 <div className="flex flex-wrap gap-2">
+                  {property.status === "APPROVED" ? (
+                    <Link href="/sales/distribution" className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-solid border-[#02665e] bg-[#02665e] px-4 text-sm font-bold text-white no-underline transition hover:bg-[#014d47]">
+                      <Share2 className="h-4 w-4" aria-hidden /> Share collection
+                    </Link>
+                  ) : null}
                   {property.status === "APPROVED" ? (
                     <Link
                       href={`/sales/properties/${propertyId}/sticker`}

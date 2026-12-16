@@ -1,0 +1,40 @@
+# Sales Partner distribution portfolio
+
+The public URL `/public/sales-partner/{agentCode}` is stable. It displays only
+approved properties with an active attribution to a partner whose Sales Partner
+profile and contract are currently active. The partner's name and region are
+public; owner and guest details are never returned. Removing approval or
+attribution removes the property from the next uncached public collection response
+(the public response may be cached for up to 30 seconds).
+
+The Sales workspace's **Distribution** page shares that URL and reports 7, 30
+or 90 days of activity. `channel=instagram|facebook|whatsapp|copy|other` labels
+the link used to open the collection. The Instagram button copies a URL for a
+profile bio or message; it does not claim to publish to Instagram.
+
+## Metric definitions
+
+| Metric | Source and meaning |
+| --- | --- |
+| Collection opens | Anonymous `SalesPortfolioOpen` rows, one per successful page open. Refreshes count again. |
+| New browser sessions | `SalesPortfolioVisit` rows first created in the period. No visitor IP, agent string or identity is stored. |
+| Property opens | `SalesPortfolioPropertyOpen` rows for approved, actively attributed properties opened with a portfolio visit token. |
+| Bookings created | `SalesPortfolioBooking` rows, written only after the normal booking succeeds and the property remains actively attributed. |
+| Unfinished bookings | Link-attributed bookings whose current booking status is not yet confirmed or checked out. It does **not** count checkout forms abandoned before a booking was created. |
+| Confirmed stays | Link-attributed bookings currently confirmed or checked in. |
+| Completed stays | Link-attributed bookings currently checked out. |
+| Cancelled or expired | Link-attributed bookings with a terminal cancellation, no-show or expiry status. |
+| All property bookings | Aggregate bookings for the partner's currently approved and actively attributed properties, from every channel. It is displayed separately from link-attributed bookings. |
+| Long stay reservations | `SalesPortfolioTenancy` rows for a tenancy reservation created from the link, with current tenancy status grouped as in progress, active, closed or cancelled. These are separate from stay bookings. |
+
+The anonymous browser-session token is held in session storage and sent with a
+booking or long stay reservation request for reporting only. The server checks that it is at most 30
+days old, that the visitor opened the booked property from that collection, and
+that the property is actively attributed to the partner.
+It never changes prices, payment, owner visibility, Agency Desk attribution or
+Sales Partner commission. The booking status remains the source of truth for
+outcomes, so status changes update the report without a second ledger.
+
+The database change is the forward-only
+`20261217120000_sales_partner_distribution` migration. Deploy the migration
+before the API and web changes using the normal staging and release gates.

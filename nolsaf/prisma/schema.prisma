@@ -11793,6 +11793,80 @@ model AcquisitionSource {
   @@map("acquisition_source")
 }
 
+/// Aggregate, anonymous traffic from a Sales Partner's public portfolio.
+/// The opaque token lives in the visitor's browser session; no IP, user agent,
+/// guest identity or booking amount is stored here. It does not earn commission.
+model SalesPortfolioVisit {
+  id            Int      @id @default(autoincrement())
+  token         String   @unique @db.VarChar(32)
+  partnerId     Int
+  source        String?  @db.VarChar(24)
+  openCount     Int      @default(1)
+  firstOpenedAt DateTime @default(now())
+  lastOpenedAt  DateTime @default(now())
+
+  @@index([partnerId, firstOpenedAt])
+  @@map("sales_portfolio_visit")
+}
+
+/// Every portfolio page opening is recorded without visitor identity, so
+/// 7/30/90-day reports count activity in the correct period.
+model SalesPortfolioOpen {
+  id        Int      @id @default(autoincrement())
+  visitId   Int
+  partnerId Int
+  source    String?  @db.VarChar(24)
+  openedAt  DateTime @default(now())
+
+  @@index([partnerId, openedAt])
+  @@index([visitId])
+  @@map("sales_portfolio_open")
+}
+
+/// Each opening of an approved attributed property reached from a portfolio.
+model SalesPortfolioPropertyOpen {
+  id            Int      @id @default(autoincrement())
+  visitId       Int
+  partnerId     Int
+  propertyId    Int
+  openedAt      DateTime @default(now())
+
+  @@index([visitId, propertyId])
+  @@index([partnerId, propertyId, openedAt])
+  @@map("sales_portfolio_property_open")
+}
+
+/// Reporting attribution for a booking created after opening a partner's
+/// portfolio. Booking payment and partner commission remain authoritative in
+/// their existing tables. One booking can have only one portfolio attribution.
+model SalesPortfolioBooking {
+  id         Int      @id @default(autoincrement())
+  bookingId  Int      @unique
+  visitId    Int
+  partnerId  Int
+  propertyId Int
+  createdAt  DateTime @default(now())
+
+  @@index([partnerId, createdAt])
+  @@index([partnerId, propertyId, createdAt])
+  @@map("sales_portfolio_booking")
+}
+
+/// Reporting attribution for a long-stay reservation. Tenancy status remains
+/// authoritative and this row does not affect fees or commission.
+model SalesPortfolioTenancy {
+  id         Int      @id @default(autoincrement())
+  tenancyId  Int      @unique
+  visitId    Int
+  partnerId  Int
+  propertyId Int
+  createdAt  DateTime @default(now())
+
+  @@index([partnerId, createdAt])
+  @@index([partnerId, propertyId, createdAt])
+  @@map("sales_portfolio_tenancy")
+}
+
 /// A Sales Partner asks NoLSAF to switch long stay on for the owner of an
 /// assisted listing (docs/LONG_STAY_RENTALS.md section 15). Approval creates
 /// the owner's LongStayLandlordGrant: per owner, not per property. Plain

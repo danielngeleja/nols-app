@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { usePathname } from "next/navigation";
 import { captureAgencyRefFromUrl } from "@/lib/agencyRef";
+import { captureSalesPortfolioTokenFromUrl, readSalesPortfolioToken } from "@/lib/salesPortfolioToken";
 import { AnimatePresence, motion } from "framer-motion";
 import PublicHeader from "@/components/PublicHeader";
 import PublicFooter from "@/components/PublicFooter";
@@ -11,10 +12,22 @@ import { CurrencyProvider } from "@/contexts/CurrencyContext";
 
 export default function PublicLayout({ children }: { children: ReactNode }) {
   const pathname = usePathname();
+  const lastPropertyOpen = useRef("");
 
   // Agency Desk booking links land on public pages with ?ag=...
   useEffect(() => {
     captureAgencyRefFromUrl();
+    captureSalesPortfolioTokenFromUrl();
+    const match = /^\/public\/properties\/([^/]+)$/.exec(pathname);
+    const token = readSalesPortfolioToken();
+    if (match && token && lastPropertyOpen.current !== `${pathname}:${token}`) {
+      lastPropertyOpen.current = `${pathname}:${token}`;
+      void fetch("/api/public/sales-portfolios/property-open", {
+        method: "POST", credentials: "include", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token, slug: decodeURIComponent(match[1]) }),
+      }).catch(() => undefined);
+    }
+    if (!match) lastPropertyOpen.current = "";
   }, [pathname]);
 
   return (
