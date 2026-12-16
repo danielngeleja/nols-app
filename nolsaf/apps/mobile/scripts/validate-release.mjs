@@ -83,9 +83,12 @@ function walk(path) {
 walk(join(mobileRoot, "src"));
 
 const assetLinks = readFileSync(join(repoRoot, "apps/web/app/.well-known/assetlinks.json/route.ts"), "utf8");
-const appleAssociation = readFileSync(join(repoRoot, "apps/web/app/.well-known/apple-app-site-association/route.ts"), "utf8");
 assert(assetLinks.includes("delegate_permission/common.handle_all_urls"), "Website assetlinks must authorize Android App Links.");
-assert(appleAssociation.includes("/register*"), "Website Apple association must match referral registration links.");
+// Apple Universal Links are an iOS release gate, not an Android AAB gate.
+if (process.argv.includes("--platform=ios")) {
+  const appleAssociation = readFileSync(join(repoRoot, "apps/web/app/.well-known/apple-app-site-association/route.ts"), "utf8");
+  assert(appleAssociation.includes("/register*"), "Website Apple association must match referral registration links.");
+}
 
 if (process.argv.includes("--require-env")) {
   for (const name of ["EXPO_PUBLIC_API_URL", "EXPO_PUBLIC_WEB_URL", "EXPO_PUBLIC_SOCKET_URL"]) {
