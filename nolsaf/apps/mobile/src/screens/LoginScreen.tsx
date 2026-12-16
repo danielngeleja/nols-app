@@ -229,7 +229,7 @@ export function LoginScreen({ navigation }: Props) {
 
   // Headline and one short line for each step.
   const heading = pendingMfa
-    ? { title: "Verify it's you", subtitle: "Enter the code from your authenticator app." }
+    ? { title: "Verify it's you", subtitle: pendingMfa.method === "SMS" ? "Enter the code sent to your phone." : "Enter the code from your authenticator app." }
     : stage === "password"
       ? { title: "Enter your password", subtitle: undefined }
       : stage === "code"

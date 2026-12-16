@@ -1,5 +1,5 @@
 import { KeyRound, LifeBuoy, ShieldCheck } from "lucide-react-native";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 
 import { AppButton, AppCard, AppInput, AppStack, AppText } from "../components";
@@ -8,17 +8,17 @@ import { colors, radius, spacing } from "../theme";
 import { useAuth } from "./AuthProvider";
 
 /**
- * Second sign-in step for an account with an authenticator app turned on.
- * The API has held the session back; a 6-digit authenticator code, or one of
- * the backup codes (each works once), releases it. Mirrors the web
- * AccountMfaLoginGate so both read and behave the same.
+ * Second sign-in step for an account with two-factor authentication.
+ * The API holds the session until the configured method is verified.
  */
 export function AccountMfaStep({ onRestart }: { onRestart: (message: string) => void }) {
   const { pendingMfa, verifyMfa, cancelMfa } = useAuth();
+  const isSms = pendingMfa?.method === "SMS";
   const [useBackup, setUseBackup] = useState(false);
   const [code, setCode] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const submitting = useRef(false);
   const [secondsLeft, setSecondsLeft] = useState(() => remaining(pendingMfa?.expiresAt));
 
   useEffect(() => {
@@ -33,30 +33,34 @@ export function AccountMfaStep({ onRestart }: { onRestart: (message: string) => 
     }
   }, [cancelMfa, onRestart, pendingMfa, secondsLeft]);
 
-  const ready = useBackup ? code.replace(/[^A-Za-z0-9]/g, "").length >= 8 : code.length === 6;
+  const ready = !isSms && useBackup ? code.replace(/[^A-Za-z0-9]/g, "").length >= 8 : code.length === 6;
 
   async function submit(value = code) {
-    if (loading) return;
+    if (submitting.current) return;
+    submitting.current = true;
     setLoading(true);
     setError(null);
     try {
-      await verifyMfa(value, useBackup);
+      await verifyMfa(value, !isSms && useBackup);
     } catch (err) {
       const reason = ((err as ApiError)?.payload as { code?: string } | undefined)?.code;
       const message = err instanceof Error ? err.message : "";
-      if (reason === "MFA_EXPIRED" || reason === "MFA_ACCOUNT_CHANGED" || reason === "MFA_UNAVAILABLE") {
+      if (["MFA_EXPIRED", "MFA_ACCOUNT_CHANGED", "MFA_UNAVAILABLE", "MFA_REPLAY", "MFA_RATE_LIMITED"].includes(reason || "")) {
         onRestart(message || "Sign in again to verify your account.");
         return;
       }
       setError(
         reason === "MFA_INVALID"
-          ? useBackup
+          ? isSms
+            ? "That SMS code is not correct. Check the latest message and try again."
+            : useBackup
             ? "That backup code is not valid or has already been used."
             : "That code is not correct. Make sure your phone's time is set automatically, then try the newest code."
           : message || "We could not verify that code. Please try again."
       );
       setCode("");
     } finally {
+      submitting.current = false;
       setLoading(false);
     }
   }
@@ -72,21 +76,23 @@ export function AccountMfaStep({ onRestart }: { onRestart: (message: string) => 
       <AppStack gap={4}>
         <View style={styles.head}>
           <View style={styles.headIcon}>
-            {useBackup ? <LifeBuoy color={colors.primary} size={20} /> : <ShieldCheck color={colors.primary} size={20} />}
+            {!isSms && useBackup ? <LifeBuoy color={colors.primary} size={20} /> : <ShieldCheck color={colors.primary} size={20} />}
           </View>
           <View style={styles.flex}>
             <AppText variant="bodySmall" weight="extraBold">
-              {useBackup ? "Use a backup code" : "Enter your authenticator code"}
+              {isSms ? "Enter your SMS code" : useBackup ? "Use a backup code" : "Enter your authenticator code"}
             </AppText>
             <AppText variant="caption" tone="muted">
-              {useBackup
+              {isSms
+                ? `Enter the 6-digit code sent to ${pendingMfa?.phoneMasked || "your phone"}.`
+                : useBackup
                 ? "One of the codes you saved when you turned on the authenticator. Each code works once."
                 : "Open your authenticator app and enter the 6-digit code for NoLSAF."}
             </AppText>
           </View>
         </View>
 
-        {useBackup ? (
+        {!isSms && useBackup ? (
           <AppInput
             label="Backup code"
             value={code}
@@ -104,7 +110,7 @@ export function AccountMfaStep({ onRestart }: { onRestart: (message: string) => 
           />
         ) : (
           <AppInput
-            label="Authenticator code"
+            label={isSms ? "SMS code" : "Authenticator code"}
             value={code}
             onChangeText={(value) => {
               const next = value.replace(/\D/g, "").slice(0, 6);
@@ -131,11 +137,13 @@ export function AccountMfaStep({ onRestart }: { onRestart: (message: string) => 
 
         <AppButton title="Verify and sign in" loading={loading} disabled={!ready} onPress={() => submit()} icon={<KeyRound color={colors.white} size={18} />} />
 
-        <Pressable accessibilityRole="button" onPress={switchMode} disabled={loading} style={styles.switchLink}>
-          <AppText variant="bodySmall" weight="bold" tone="primary">
-            {useBackup ? "Use the authenticator code instead" : "Lost your phone? Use a backup code"}
-          </AppText>
-        </Pressable>
+        {!isSms ? (
+          <Pressable accessibilityRole="button" onPress={switchMode} disabled={loading} style={styles.switchLink}>
+            <AppText variant="bodySmall" weight="bold" tone="primary">
+              {useBackup ? "Use the authenticator code instead" : "Lost your phone? Use a backup code"}
+            </AppText>
+          </Pressable>
+        ) : null}
 
         <View style={styles.footer}>
           <AppText variant="caption" tone="soft">

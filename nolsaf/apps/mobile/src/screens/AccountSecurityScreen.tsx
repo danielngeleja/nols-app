@@ -33,14 +33,17 @@ import {
   AccountPasskey,
   changeAccountPassword,
   deleteAccountPasskey,
+  disableAccountSms2fa,
   fetchAccount2faStatus,
   fetchAccountPasskeys,
   provisionAccountTotp,
   regenerateBackupCodes,
+  sendAccountSms2faCode,
   updateAccount2fa
 } from "../auth/authApi";
 import { AppButton, AppCard, AppInput, AppStack, AppText, BackupCodesPanel, SafeScreen, ScreenHeader } from "../components";
 import { getErrorMessage } from "../lib/apiClient";
+import { useSecureScreen } from "../lib/secureScreen";
 import { useAppLock } from "../lock";
 import { RootStackParamList } from "../navigation/types";
 import { colors, radius, shadows, spacing } from "../theme";
@@ -98,6 +101,7 @@ function fmtDate(value?: string | null) {
 
 export function AccountSecurityScreen({ route, navigation }: Props) {
   const mode = route.params.mode;
+  useSecureScreen(mode === "2fa");
   return (
     <SafeScreen contentStyle={styles.screen}>
       <AppStack gap={4}>
@@ -524,6 +528,9 @@ function TwoFactorPanel() {
   const [loading, setLoading] = useState(false);
   const [regenOpen, setRegenOpen] = useState(false);
   const [regenCode, setRegenCode] = useState("");
+  const [smsDisableSent, setSmsDisableSent] = useState(false);
+  const [smsDisableCode, setSmsDisableCode] = useState("");
+  const [smsPhone, setSmsPhone] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     if (!token) return;
@@ -590,6 +597,42 @@ function TwoFactorPanel() {
       await load();
     } catch (err) {
       setMessage(err instanceof Error ? err.message : "Could not disable 2FA.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function sendSmsDisableCode() {
+    if (!token) return;
+    setLoading(true);
+    setMessage(null);
+    try {
+      const response = await sendAccountSms2faCode(token);
+      setSmsPhone(response.data?.phoneMasked || null);
+      setSmsDisableCode("");
+      setSmsDisableSent(true);
+      setMessage("A code was sent to your phone. Enter it to turn off SMS verification.");
+    } catch (err) {
+      setMessage(getErrorMessage(err, "Could not send the SMS code. Try again."));
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function disableSms() {
+    if (!token || !/^\d{6}$/.test(smsDisableCode)) return;
+    setLoading(true);
+    setMessage(null);
+    try {
+      await disableAccountSms2fa(token, smsDisableCode);
+      setSmsDisableSent(false);
+      setSmsDisableCode("");
+      setSmsPhone(null);
+      await refreshProfile();
+      await load();
+      setMessage("SMS verification disabled.");
+    } catch (err) {
+      setMessage(getErrorMessage(err, "Could not turn off SMS verification. Try again."));
     } finally {
       setLoading(false);
     }
@@ -674,7 +717,30 @@ function TwoFactorPanel() {
             </View>
           ) : null}
 
-          {enabled && !showingCodes ? (
+          {status?.smsEnabled ? (
+            <AppStack gap={3}>
+              {smsDisableSent ? (
+                <>
+                  <AppText variant="caption" tone="muted">Enter the 6-digit code sent to {smsPhone || "your phone"}.</AppText>
+                  <AppInput
+                    label="SMS code"
+                    value={smsDisableCode}
+                    onChangeText={(value) => setSmsDisableCode(value.replace(/\D/g, "").slice(0, 6))}
+                    keyboardType="number-pad"
+                    maxLength={6}
+                    textContentType="oneTimeCode"
+                    autoComplete="one-time-code"
+                  />
+                  <AppButton title="Confirm and disable SMS verification" variant="danger" loading={loading} disabled={smsDisableCode.length !== 6} onPress={disableSms} />
+                  <AppButton title="Cancel" variant="ghost" disabled={loading} onPress={() => { setSmsDisableSent(false); setSmsDisableCode(""); setSmsPhone(null); setMessage(null); }} />
+                </>
+              ) : (
+                <AppButton title="Send code to disable SMS verification" variant="danger" loading={loading} onPress={sendSmsDisableCode} />
+              )}
+            </AppStack>
+          ) : null}
+
+          {status?.totpEnabled && !showingCodes ? (
             <AppStack gap={3}>
               <AppInput label="Authenticator or backup code" value={code} onChangeText={setCode} placeholder="Code required to disable" />
               <AppButton title="Disable 2FA" variant="danger" loading={loading} onPress={disable} />

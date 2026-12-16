@@ -1,7 +1,7 @@
 import { useIsFocused } from "@react-navigation/native";
 import { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { ArrowLeft, ArrowUpDown, CalendarDays, ChevronDown, MapPin, Search, SearchX, ShieldCheck, SlidersHorizontal, X } from "lucide-react-native";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Dimensions, FlatList, Keyboard, Pressable, ScrollView, StyleSheet, TextInput, useWindowDimensions, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
@@ -19,11 +19,12 @@ import {
   PropertyFilters,
   PropertyFiltersSheet,
   PropertyRail,
-  SORT_OPTIONS,
-  StateView
+  SORT_OPTIONS
 } from "../components";
 import { PendingBookingsCart } from "../components/PendingBookingsCart";
+import { StaysConnectedNotice, StaysConnectionState, type StaysLoadIssue } from "../components/StaysConnectionState";
 import { TANZANIA_REGIONS as REGIONS } from "../data/destinations";
+import { type ApiError } from "../lib/apiClient";
 import { RootStackParamList } from "../navigation/types";
 import { fetchPropertiesAvailability, fetchPublicProperties, PublicPropertyCard, useSavedProperties } from "../properties";
 import { colors, fonts, radius, spacing } from "../theme";
@@ -80,6 +81,17 @@ export function VerifiedStaysScreen({ navigation, route }: Props) {
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [loadIssue, setLoadIssue] = useState<StaysLoadIssue>("connection");
+  const [retrying, setRetrying] = useState(false);
+  const [retryFailed, setRetryFailed] = useState(false);
+  const [showConnected, setShowConnected] = useState(false);
+  const searchRequest = useRef(0);
+  const connectedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => () => {
+    searchRequest.current += 1;
+    if (connectedTimer.current) clearTimeout(connectedTimer.current);
+  }, []);
 
   const [query, setQuery] = useState("");
   const [region, setRegion] = useState(route.params?.region ?? "");
@@ -102,11 +114,19 @@ export function VerifiedStaysScreen({ navigation, route }: Props) {
   }, []);
 
   const runSearch = useCallback(
-    async (override?: { q?: string; region?: string }) => {
+    async (override?: { q?: string; region?: string }, retry = false) => {
       const q = (override?.q ?? query).trim();
       const reg = override?.region ?? region;
-      setLoading(true);
-      setError(null);
+      const requestId = ++searchRequest.current;
+      if (connectedTimer.current) clearTimeout(connectedTimer.current);
+      setShowConnected(false);
+      setRetryFailed(false);
+      if (retry) setRetrying(true);
+      else {
+        setLoading(true);
+        setError(null);
+        setRetrying(false);
+      }
       try {
         const response = await fetchPublicProperties({
           q: q || undefined,
@@ -118,14 +138,26 @@ export function VerifiedStaysScreen({ navigation, route }: Props) {
           pageSize: 50,
           sort: filters.sort
         });
+        if (requestId !== searchRequest.current) return;
         setItems(response.items || []);
         setTotal(response.total || 0);
+        setError(null);
+        if (retry) {
+          setShowConnected(true);
+          connectedTimer.current = setTimeout(() => setShowConnected(false), 4000);
+        }
       } catch (e) {
+        if (requestId !== searchRequest.current) return;
         setError(e instanceof Error ? e.message : "Failed to load verified stays.");
+        setLoadIssue((e as ApiError)?.status === 0 ? "connection" : "service");
+        setRetryFailed(retry);
         setItems([]);
         setTotal(0);
       } finally {
-        setLoading(false);
+        if (requestId === searchRequest.current) {
+          setLoading(false);
+          setRetrying(false);
+        }
       }
     },
     [query, region, filters]
@@ -330,6 +362,8 @@ export function VerifiedStaysScreen({ navigation, route }: Props) {
         </View>
       </View>
 
+      {showConnected ? <StaysConnectedNotice /> : null}
+
       {activeChips.length > 0 ? (
         <View style={styles.activeRow}>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow} keyboardShouldPersistTaps="handled">
@@ -365,7 +399,7 @@ export function VerifiedStaysScreen({ navigation, route }: Props) {
         </AppText>
       </View>
     ) : error ? (
-      <StateView title="Could not load stays" message={error} actionLabel="Try again" onAction={() => runSearch()} />
+      <StaysConnectionState issue={loadIssue} retrying={retrying} retryFailed={retryFailed} onRetry={() => void runSearch(undefined, true)} />
     ) : (
       <View style={styles.empty}>
         <SearchX color={colors.softText} size={26} />

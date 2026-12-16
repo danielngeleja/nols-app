@@ -8,7 +8,7 @@ import { ApiError, setUnauthorizedHandler } from "../lib/apiClient";
 import { unregisterPushDevice } from "../notifications/pushNotifications";
 
 /** A sign-in held at the authenticator step (the account has 2FA turned on). */
-export type PendingMfa = { challengeId: string; expiresAt: number };
+export type PendingMfa = { challengeId: string; expiresAt: number; method: "TOTP" | "SMS"; phoneMasked?: string };
 
 type AuthContextValue = AuthState & {
   signIn: (email: string, password: string) => Promise<void>;
@@ -85,7 +85,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
       await clearStoredToken();
       becomeGuest(
         code === "MFA_REQUIRED"
-          ? "Your account now uses an authenticator app. Sign in again and enter its code."
+          ? "Your account now requires two-factor verification. Sign in again to enter its code."
           : "Your session ended. Please sign in again."
       );
     });
@@ -114,7 +114,9 @@ export function AuthProvider({ children }: PropsWithChildren) {
     if (!response?.mfaRequired || !response.challengeId) return false;
     setPendingMfa({
       challengeId: response.challengeId,
-      expiresAt: Date.now() + Math.max(30, Number(response.expiresInSeconds) || 300) * 1000
+      expiresAt: Date.now() + Math.max(30, Number(response.expiresInSeconds) || 300) * 1000,
+      method: response.method === "SMS" ? "SMS" : "TOTP",
+      phoneMasked: response.phoneMasked
     });
     return true;
   }, []);
@@ -132,7 +134,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
       } catch (err) {
         // Expired, changed, or out of attempts: this challenge is spent, start the sign-in again.
         const reason = ((err as ApiError)?.payload as { code?: string } | undefined)?.code;
-        if (reason === "MFA_EXPIRED" || reason === "MFA_ACCOUNT_CHANGED" || reason === "MFA_UNAVAILABLE") setPendingMfa(null);
+        if (["MFA_EXPIRED", "MFA_ACCOUNT_CHANGED", "MFA_UNAVAILABLE", "MFA_REPLAY", "MFA_RATE_LIMITED"].includes(reason || "")) setPendingMfa(null);
         throw err;
       }
     },

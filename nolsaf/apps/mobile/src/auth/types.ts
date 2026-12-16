@@ -22,13 +22,15 @@ export type AuthUser = {
 };
 
 /**
- * Sent instead of a session when the account has an authenticator turned on:
+ * Sent instead of a session when the account has two-factor authentication:
  * sign-in finishes only after verifyAccountMfa accepts a code for this challenge.
  */
 export type AccountMfaChallenge = {
   mfaRequired?: boolean;
   challengeId?: string;
   expiresInSeconds?: number;
+  method?: "TOTP" | "SMS";
+  phoneMasked?: string;
 };
 
 export type LoginResponse = AccountMfaChallenge & {

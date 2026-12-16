@@ -1,9 +1,8 @@
 import { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { ArrowLeft, MapPin, Search, ShieldCheck, SlidersHorizontal, TicketsPlane, X } from "lucide-react-native";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
-  Animated,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -48,10 +47,8 @@ export function TourPackagesScreen({ navigation }: Props) {
     else setLoading(true);
     setError(null);
     try {
-      const [ops, cats, ts] = await Promise.all([fetchAllFeaturedTourOperators(), fetchTourCategories(), fetchTourismSites()]);
+      const ops = await fetchAllFeaturedTourOperators();
       setOperators(ops);
-      setCategories(cats);
-      setSites(ts);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to load tour operators.");
     } finally {
@@ -63,6 +60,13 @@ export function TourPackagesScreen({ navigation }: Props) {
   useEffect(() => {
     void load();
   }, [load]);
+
+  useEffect(() => {
+    let active = true;
+    void fetchTourCategories().then((items) => { if (active) setCategories(items); });
+    void fetchTourismSites().then((items) => { if (active) setSites(items); });
+    return () => { active = false; };
+  }, []);
 
   const filtered = useMemo(
     () => applyFeaturedTourFilters(operators, { search, category, site, sort }),
@@ -79,148 +83,139 @@ export function TourPackagesScreen({ navigation }: Props) {
     setSort("recommended");
   };
 
-  // Collapse the hero as the (tall) operator card is scrolled, expand on scroll up.
-  const scrollY = useRef(new Animated.Value(0)).current;
-  const heroMaxHeight = scrollY.interpolate({ inputRange: [0, 150], outputRange: [200, 0], extrapolate: "clamp" });
-  const heroOpacity = scrollY.interpolate({ inputRange: [0, 95], outputRange: [1, 0], extrapolate: "clamp" });
-  const heroTranslateY = scrollY.interpolate({ inputRange: [0, 150], outputRange: [0, -16], extrapolate: "clamp" });
-
   return (
     <View style={styles.root}>
       <SafeScreen scroll={false} padded={false} contentStyle={styles.flex}>
-        <Animated.View
-          style={[styles.headerWrap, { maxHeight: heroMaxHeight, opacity: heroOpacity, transform: [{ translateY: heroTranslateY }] }]}
+        <ScrollView
+          style={styles.list}
+          contentContainerStyle={styles.scrollContent}
+          stickyHeaderIndices={[1]}
+          showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
+          refreshControl={
+            <RefreshControl refreshing={refreshing} onRefresh={() => load("refresh")} tintColor={colors.primary} colors={[colors.primary]} />
+          }
         >
-          <TourHero onBack={() => navigation.goBack()} count={operators.length} loading={loading} />
-        </Animated.View>
-
-        {/* Search + filters control */}
-        <View style={styles.controls}>
-          <View style={styles.searchBox}>
-            <Search color={colors.softText} size={18} />
-            <TextInput
-              value={search}
-              onChangeText={setSearch}
-              placeholder="Search package or operator"
-              placeholderTextColor={colors.softText}
-              style={styles.searchInput}
-              returnKeyType="search"
-            />
-            {search ? (
-              <Pressable accessibilityRole="button" onPress={() => setSearch("")} hitSlop={8}>
-                <X color={colors.softText} size={16} />
-              </Pressable>
-            ) : null}
+          <View style={styles.headerWrap}>
+            <TourHero onBack={() => navigation.goBack()} count={operators.length} loading={loading} />
           </View>
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => setFiltersOpen(true)}
-            style={[styles.filterButton, advancedCount > 0 && styles.filterButtonOn]}
-          >
-            <SlidersHorizontal color={advancedCount > 0 ? colors.white : colors.primary} size={18} />
-            {advancedCount > 0 ? (
-              <View style={styles.filterBadge}>
-                <AppText variant="caption" weight="bold" tone="inverse">
-                  {advancedCount}
-                </AppText>
-              </View>
-            ) : null}
-          </Pressable>
-        </View>
 
-        {/* Category chips */}
-        {!loading && !error ? (
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.chipsRow}
-            style={styles.chipsScroll}
-          >
-            {["All", ...categories].map((c) => {
-              const on = category === c;
-              return (
-                <Pressable
-                  key={c}
-                  accessibilityRole="button"
-                  onPress={() => setCategory(c)}
-                  style={({ pressed }) => [styles.catChip, on && styles.catChipOn, pressed && !on && styles.catChipPressed]}
-                >
-                  <AppText variant="bodySmall" weight={on ? "bold" : "semiBold"} tone={on ? "inverse" : "muted"}>
-                    {c}
+          <View style={styles.stickyControls}>
+            {/* Search + filters control */}
+            <View style={styles.controls}>
+              <View style={styles.searchBox}>
+                <Search color={colors.softText} size={18} />
+                <TextInput
+                  value={search}
+                  onChangeText={setSearch}
+                  placeholder="Search package or operator"
+                  placeholderTextColor={colors.softText}
+                  style={styles.searchInput}
+                  returnKeyType="search"
+                />
+                {search ? (
+                  <Pressable accessibilityRole="button" onPress={() => setSearch("")} hitSlop={8}>
+                    <X color={colors.softText} size={16} />
+                  </Pressable>
+                ) : null}
+              </View>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => setFiltersOpen(true)}
+                style={[styles.filterButton, advancedCount > 0 && styles.filterButtonOn]}
+              >
+                <SlidersHorizontal color={advancedCount > 0 ? colors.white : colors.primary} size={18} />
+                {advancedCount > 0 ? (
+                  <View style={styles.filterBadge}>
+                    <AppText variant="caption" weight="bold" tone="inverse">
+                      {advancedCount}
+                    </AppText>
+                  </View>
+                ) : null}
+              </Pressable>
+            </View>
+
+            {/* Category chips */}
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.chipsRow}
+              style={styles.chipsScroll}
+            >
+              {["All", ...categories].map((c) => {
+                const on = category === c;
+                return (
+                  <Pressable
+                    key={c}
+                    accessibilityRole="button"
+                    onPress={() => setCategory(c)}
+                    style={({ pressed }) => [styles.catChip, on && styles.catChipOn, pressed && !on && styles.catChipPressed]}
+                  >
+                    <AppText variant="bodySmall" weight={on ? "bold" : "semiBold"} tone={on ? "inverse" : "muted"}>
+                      {c}
+                    </AppText>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+
+            {/* Active filter summary */}
+            {hasLookup || sort !== "recommended" ? (
+              <View style={styles.activeRow}>
+                <AppText variant="caption" tone="muted" style={styles.flex} numberOfLines={1}>
+                  {filtered.length} {filtered.length === 1 ? "operator" : "operators"}
+                </AppText>
+                <Pressable accessibilityRole="button" onPress={clearAll} hitSlop={8}>
+                  <AppText variant="caption" weight="bold" tone="primary">
+                    Clear all
                   </AppText>
                 </Pressable>
-              );
-            })}
-          </ScrollView>
-        ) : null}
+              </View>
+            ) : null}
+          </View>
 
-        {/* Active filter summary */}
-        {hasLookup || sort !== "recommended" ? (
-          <View style={styles.activeRow}>
-            <AppText variant="caption" tone="muted" style={styles.flex} numberOfLines={1}>
-              {filtered.length} {filtered.length === 1 ? "operator" : "operators"}
-            </AppText>
-            <Pressable accessibilityRole="button" onPress={clearAll} hitSlop={8}>
-              <AppText variant="caption" weight="bold" tone="primary">
-                Clear all
+          {loading ? (
+            <View style={styles.center}>
+              <ActivityIndicator color={colors.primary} />
+              <AppText variant="bodySmall" tone="muted">
+                Loading tour operators...
               </AppText>
-            </Pressable>
-          </View>
-        ) : null}
-
-        {loading ? (
-          <View style={styles.center}>
-            <ActivityIndicator color={colors.primary} />
-            <AppText variant="bodySmall" tone="muted">
-              Loading tour operators...
-            </AppText>
-          </View>
-        ) : error ? (
-          <View style={styles.stateWrap}>
-            <StateView title="Could not load operators" message={error} actionLabel="Try again" onAction={() => load()} />
-          </View>
-        ) : (
-          <Animated.ScrollView
-            style={styles.list}
-            contentContainerStyle={styles.scrollContent}
-            showsVerticalScrollIndicator={false}
-            scrollEventThrottle={16}
-            onScroll={Animated.event([{ nativeEvent: { contentOffset: { y: scrollY } } }], { useNativeDriver: false })}
-            refreshControl={
-              <RefreshControl refreshing={refreshing} onRefresh={() => load("refresh")} tintColor={colors.primary} colors={[colors.primary]} />
-            }
-          >
-            {filtered.length === 0 ? (
-              <View style={styles.stateWrap}>
-                {operators.length === 0 ? (
-                  <StateView
-                    title="Tour packages onboarding"
-                    message="We are onboarding verified tour operators and packages. Check back soon, or explore stays in the meantime."
-                    actionLabel="Browse stays"
-                    onAction={() => navigation.navigate("VerifiedStays")}
-                  />
-                ) : (
-                  <StateView
-                    title="No approved package found yet"
-                    message="We could not find an approved package matching your search or filters. Try another destination, park, site, or category."
-                    actionLabel="Clear all"
-                    onAction={clearAll}
-                  />
-                )}
-              </View>
-            ) : (
-              <View style={styles.listWrap}>
-                {filtered.map((op) => (
-                  <OperatorListCard
-                    key={op.key}
-                    item={op}
-                    onPress={() => navigation.navigate("TourOperator", { agentId: op.agentId, operatorKey: op.operatorKey, operatorName: op.operatorName })}
-                  />
-                ))}
-              </View>
-            )}
-          </Animated.ScrollView>
-        )}
+            </View>
+          ) : error ? (
+            <View style={styles.stateWrap}>
+              <StateView title="Could not load operators" message={error} actionLabel="Try again" onAction={() => load()} />
+            </View>
+          ) : filtered.length === 0 ? (
+            <View style={styles.stateWrap}>
+              {operators.length === 0 ? (
+                <StateView
+                  title="Tour packages onboarding"
+                  message="We are onboarding verified tour operators and packages. Check back soon, or explore stays in the meantime."
+                  actionLabel="Browse stays"
+                  onAction={() => navigation.navigate("VerifiedStays")}
+                />
+              ) : (
+                <StateView
+                  title="No approved package found yet"
+                  message="We could not find an approved package matching your search or filters. Try another destination, park, site, or category."
+                  actionLabel="Clear all"
+                  onAction={clearAll}
+                />
+              )}
+            </View>
+          ) : (
+            <View style={styles.listWrap}>
+              {filtered.map((op) => (
+                <OperatorListCard
+                  key={op.key}
+                  item={op}
+                  onPress={() => navigation.navigate("TourOperator", { agentId: op.agentId, operatorKey: op.operatorKey, operatorName: op.operatorName })}
+                />
+              ))}
+            </View>
+          )}
+        </ScrollView>
       </SafeScreen>
 
       {/* Advanced filters sheet, classified and slide up, matching Verified Stays */}
@@ -340,7 +335,8 @@ function TourHero({ onBack, count, loading }: { onBack: () => void; count: numbe
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.surface },
   flex: { flex: 1, minWidth: 0 },
-  headerWrap: { paddingHorizontal: spacing[4], paddingTop: spacing[4], overflow: "hidden" },
+  headerWrap: { paddingHorizontal: spacing[4], paddingTop: spacing[4] },
+  stickyControls: { backgroundColor: colors.surface, paddingBottom: spacing[2], zIndex: 1 },
   hero: {
     gap: spacing[4],
     borderRadius: radius.md,
@@ -423,8 +419,8 @@ const styles = StyleSheet.create({
     paddingTop: spacing[3]
   },
   list: { flex: 1 },
-  scrollContent: { paddingTop: spacing[4], paddingBottom: spacing[10], flexGrow: 1 },
-  listWrap: { paddingHorizontal: spacing[4], gap: spacing[4] },
+  scrollContent: { paddingBottom: spacing[10], flexGrow: 1 },
+  listWrap: { paddingHorizontal: spacing[4], paddingTop: spacing[4], gap: spacing[4] },
   opCard: {
     borderRadius: radius.lg,
     borderWidth: 1,
