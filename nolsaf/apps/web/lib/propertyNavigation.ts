@@ -38,7 +38,7 @@ export function goBackFromProperty(replace: (href: string) => void) {
   }
   const fallback = () => replace(results.pathname + results.search);
 
-  const navigation = (window as Window & { navigation?: BrowserNavigation }).navigation;
+  const navigation = (window as unknown as { navigation?: BrowserNavigation }).navigation;
   const entry = navigation?.currentEntry;
   if (navigation && entry && entry.index >= 0) {
     // Section links create history entries too. Skip entries for this listing.
