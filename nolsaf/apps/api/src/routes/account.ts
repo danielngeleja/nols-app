@@ -3135,6 +3135,23 @@ const deleteAccount: RequestHandler = async (req, res) => {
   try {
     const result = await prisma.$transaction(tx => closeReviewedAccount(tx, userId, parsed.data.confirmationName), { isolationLevel: "Serializable" });
     if (!result.closed) return res.status(409).json({ code: "ACCOUNT_DELETION_BLOCKED", error: "Complete or transfer the outstanding responsibilities before closing your account.", review: result.review });
+    try {
+      (global as any).io?.to("admin").emit("admin:notification:new", {
+        id: result.notification.id,
+        title: result.notification.title,
+        body: result.notification.body,
+        type: result.notification.type,
+        template: "account_self_closed",
+        priority: "normal",
+        severity: "info",
+        category: "privacy",
+        requiresAction: false,
+        createdAt: result.notification.createdAt,
+        meta: result.notification.meta
+      });
+    } catch {
+      // The saved inbox row remains authoritative when live delivery is unavailable.
+    }
     await invalidateAuthSessionCacheForUser(userId).catch(() => {});
     clearAuthCookie(res);
     await audit(req as AuthedRequest, "USER_ACCOUNT_DELETE", `user:${userId}`, null, { retainedRecords: true }).catch(() => {});

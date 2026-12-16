@@ -12,6 +12,7 @@ describe("admin notification kinds", () => {
     expect(adminKindOf({ meta: { notificationKind: "payment_unmatched" } })).toMatchObject({ severity: "critical", category: "money", requiresAction: true });
     expect(adminKindOf({ meta: { notificationKind: "property_approved" } })).toMatchObject({ severity: "info", requiresAction: false });
     expect(adminKindOf({ meta: { kind: "invoice_paid_admin" } })).toMatchObject({ key: "invoice_paid_admin", requiresAction: false });
+    expect(adminKindOf({ meta: { notificationKind: "account_self_closed" } })).toMatchObject({ category: "privacy", severity: "info", requiresAction: false });
     expect(adminKindOf({ type: "chatbot", meta: null })).toMatchObject({ key: "type:chatbot", category: "support", requiresAction: true });
   });
 

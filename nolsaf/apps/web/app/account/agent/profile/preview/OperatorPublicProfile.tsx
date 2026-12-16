@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { createPortal } from "react-dom";
 import Image from "next/image";
@@ -228,9 +228,35 @@ export default function OperatorPublicProfile({
 }) {
   const [lightbox, setLightbox] = useState<number | null>(null);
   const [aboutOpen, setAboutOpen] = useState(false);
+  const [expandedPlaceKinds, setExpandedPlaceKinds] = useState<string[]>([]);
   const [shareNote, setShareNote] = useState<string | null>(null);
   const [mounted, setMounted] = useState(false);
   useEffect(() => setMounted(true), []);
+  // Twiga already lifts above sticky booking bars when this height is supplied.
+  const stickyBarCleanup = useRef<(() => void) | null>(null);
+  const liftChatAboveBar = useCallback((el: HTMLDivElement | null) => {
+    stickyBarCleanup.current?.();
+    stickyBarCleanup.current = null;
+    const root = document.documentElement;
+    if (!el) {
+      delete root.dataset.stickyBar;
+      root.style.removeProperty("--sticky-bar-lift");
+      return;
+    }
+    const measure = () => {
+      const top = el.getBoundingClientRect().top;
+      root.style.setProperty("--sticky-bar-lift", `${Math.max(0, Math.round(window.innerHeight - top))}px`);
+    };
+    root.dataset.stickyBar = "1";
+    measure();
+    const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : null;
+    observer?.observe(el);
+    window.addEventListener("resize", measure);
+    stickyBarCleanup.current = () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, []);
 
   // Photo tour sections, in the order a traveller cares about: where they go,
   // what they ride in, who guides them. Each photo belongs to its first section.
@@ -716,8 +742,7 @@ export default function OperatorPublicProfile({
           ) : null}
 
           {sites.length ? (
-            <SectionCard icon={<Mountain className="h-5 w-5" aria-hidden />} eyebrow="Where they guide" title="Parks and places covered">
-              {/* Places grouped by kind, in the same strip style as the services */}
+            <section aria-labelledby="operator-places-title" className="overflow-hidden rounded-2xl border border-solid border-[#dce6dc] bg-white shadow-sm">
               {(() => {
                 const byKind = new Map<string, { look: ReturnType<typeof placeLook>; places: string[] }>();
                 for (const site of sites) {
@@ -740,39 +765,43 @@ export default function OperatorPublicProfile({
                 };
                 return (
                   <>
-                    <p className="m-0 mb-3.5 text-[14px] text-slate-600">
-                      <span className="font-semibold text-slate-900">{sites.length} place{sites.length === 1 ? "" : "s"}</span>
-                      {kinds.length > 1 ? `: ${kinds.map((k) => plural(k.look.kind, k.places.length)).join(", ")}.` : "."}
-                    </p>
-                    <ul className="m-0 grid list-none grid-cols-1 gap-2.5 p-0 md:grid-cols-2">
-                      {kinds.map(({ look: { Icon, kind, hex }, places }, i) => (
-                        <li
-                          key={kind}
-                          className="nols-entrance min-w-0 rounded-lg border border-solid border-slate-200 bg-white px-3.5 py-3 transition-colors hover:border-slate-300"
-                          style={{ animationDelay: `${Math.min(i, 6) * 50}ms` }}
-                        >
-                          <div className="mb-2 flex items-center justify-between gap-2">
-                            <span className="flex min-w-0 items-center gap-1.5 text-[12.5px] font-semibold text-slate-900">
-                              <Icon className="h-3.5 w-3.5 flex-shrink-0" style={{ color: hex }} aria-hidden />
-                              <span className="truncate">{places.length === 1 ? kind : plural(kind, places.length).replace(/^\d+\s/, "").replace(/^./, (c) => c.toUpperCase())}</span>
-                            </span>
-                            <span className="flex-shrink-0 text-[11px] tabular-nums text-slate-400">{places.length}</span>
-                          </div>
-                          <ul className="m-0 flex list-none flex-wrap gap-1.5 p-0">
-                            {places.map((place) => (
-                              <li key={place} className="inline-flex min-w-0 items-center gap-1.5 rounded-md px-2 py-1 text-[12.5px] font-medium text-slate-800" style={{ backgroundColor: `${hex}12` }}>
-                                <MapPin className="h-3 w-3 flex-shrink-0" style={{ color: hex }} aria-hidden />
-                                <span className="min-w-0">{place}</span>
-                              </li>
-                            ))}
-                          </ul>
-                        </li>
-                      ))}
+                    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 pb-2 pt-4 sm:px-5 sm:pt-5">
+                      <div className="flex min-w-0 items-center gap-3">
+                        <span className="flex h-8 w-8 flex-none items-center justify-center rounded-lg bg-[#eaf3ee] text-[#02665e]"><Mountain className="h-[17px] w-[17px]" aria-hidden /></span>
+                        <div className="min-w-0"><div className="text-[10px] font-bold uppercase tracking-[0.13em] text-[#02665e]">Where they guide</div><h2 id="operator-places-title" className="m-0 text-[17px] font-semibold leading-snug text-slate-950">Parks and places covered</h2></div>
+                      </div>
+                      <span className="rounded-full bg-[#edf5ef] px-3 py-1 text-[11px] font-semibold tabular-nums text-[#245c47]">{sites.length} place{sites.length === 1 ? "" : "s"}</span>
+                    </div>
+                    <ul className="m-0 grid list-none grid-cols-1 gap-2.5 p-4 pt-2 sm:grid-cols-2 sm:px-5 sm:pb-5">
+                      {kinds.map(({ look: { Icon, kind, hex }, places }, index) => {
+                        const expanded = expandedPlaceKinds.includes(kind);
+                        const orderedPlaces = [...places].sort((a, b) => placePreviewRank(a) - placePreviewRank(b));
+                        const shown = expanded ? orderedPlaces : orderedPlaces.slice(0, 3);
+                        const featured = kinds.length > 2 && index === 0 && places.length > 3;
+                        return (
+                          <li key={kind} className={`group relative min-w-0 overflow-hidden rounded-xl border border-solid p-3.5 motion-safe:transition-[transform,box-shadow] motion-safe:duration-200 motion-safe:hover:-translate-y-0.5 hover:shadow-[0_10px_22px_-17px_rgba(15,23,42,0.45)] sm:p-4 ${featured ? "sm:col-span-2" : ""}`} style={{ backgroundColor: `${hex}0b`, borderColor: `${hex}24` }}>
+                            <div className="pointer-events-none absolute -right-10 -top-16 h-36 w-36 rounded-full border-2 opacity-[0.12]" style={{ borderColor: hex, boxShadow: `0 0 0 19px ${hex}12, 0 0 0 39px ${hex}0a` }} aria-hidden />
+                            <div className="relative flex items-center gap-2.5">
+                              <span className="flex h-8 w-8 flex-none items-center justify-center rounded-lg bg-white/80 shadow-sm"><Icon className="h-4 w-4" style={{ color: hex }} aria-hidden /></span>
+                              <span className="min-w-0 flex-1 text-[11px] font-bold uppercase tracking-[0.09em] text-slate-600">{places.length === 1 ? kind : plural(kind, places.length).replace(/^\d+\s/, "").replace(/^./, (c) => c.toUpperCase())}</span>
+                              <span className="text-[11px] font-semibold tabular-nums text-slate-500">{String(places.length).padStart(2, "0")}</span>
+                            </div>
+                            <div className={`relative mt-3 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5 ${featured ? "sm:gap-x-5" : ""}`}>
+                              {shown.map((place, placeIndex) => <span key={place} className={`inline-flex max-w-full items-center gap-1.5 leading-snug ${placeIndex === 0 ? "text-[16px] font-semibold text-slate-950" : "text-[12px] font-medium text-slate-700"}`}>
+                                {placeIndex > 0 ? <span className="h-1 w-1 flex-none rounded-full" style={{ backgroundColor: hex }} aria-hidden /> : null}{place}
+                              </span>)}
+                              {places.length > 3 ? <button type="button" aria-expanded={expanded} onClick={() => setExpandedPlaceKinds((current) => {
+                                return current.includes(kind) ? current.filter((value) => value !== kind) : [...current, kind];
+                              })} className="rounded-md px-1 py-0.5 text-[12px] font-semibold motion-safe:transition-colors hover:bg-white/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#02665e]/40" style={{ color: hex }}>{expanded ? "Show less" : `+${places.length - 3} more`}</button> : null}
+                            </div>
+                          </li>
+                        );
+                      })}
                     </ul>
                   </>
                 );
               })()}
-            </SectionCard>
+            </section>
           ) : null}
 
           {p.vehicles?.length || p.tools?.length ? (
@@ -927,7 +956,7 @@ export default function OperatorPublicProfile({
               {/* Phones and tablets: keep price and the next step one tap away */}
               {mounted
                 ? createPortal(
-                    <div className="fixed inset-x-0 bottom-[calc(60px+env(safe-area-inset-bottom,0px))] z-40 border-0 border-t border-solid border-slate-200 bg-white/95 px-4 py-2.5 shadow-[0_-8px_24px_-12px_rgba(15,23,42,0.18)] backdrop-blur md:bottom-0 lg:hidden">
+                    <div ref={liftChatAboveBar} className="fixed inset-x-0 bottom-[calc(60px+env(safe-area-inset-bottom,0px))] z-40 border-0 border-t border-solid border-slate-200 bg-white/95 px-4 py-2.5 shadow-[0_-8px_24px_-12px_rgba(15,23,42,0.18)] backdrop-blur md:bottom-0 lg:hidden">
                       <div className="mx-auto flex max-w-3xl items-center gap-3">
                         <div className="min-w-0 flex-1">
                           <p className="m-0 flex items-baseline gap-1 text-[15px] font-bold text-slate-900">
@@ -1572,6 +1601,16 @@ function placeLook(name: string): { Icon: typeof Check; kind: string; hex: strin
   if (/island|zanzibar|pemba|mafia|beach|coast/.test(n)) return { Icon: Palmtree, kind: "Island and coast", hex: "#0891b2" };
   if (/mount|kilimanjaro|meru|crater|hill/.test(n)) return { Icon: Mountain, kind: "Mountain", hex: "#7c3aed" };
   return { Icon: MapPin, kind: "Destination", hex: "#02665e" };
+}
+
+/** Familiar landmarks lead each category's short preview when the operator covers them. */
+function placePreviewRank(name: string): number {
+  const place = name.toLowerCase();
+  if (place.includes("serengeti")) return 0;
+  if (place.includes("kilimanjaro")) return 1;
+  if (place.includes("zanzibar")) return 2;
+  if (place.includes("ngorongoro")) return 3;
+  return 4;
 }
 
 /** A service's own icon, so the list reads at a glance instead of as a checklist. Order matters. */

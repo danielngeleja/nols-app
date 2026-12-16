@@ -147,6 +147,7 @@ export const ADMIN_NOTIFICATION_KINDS: Record<string, AdminKind> = {
   operator_contract_signed: info("people"),
 
   // Security and privacy
+  account_self_closed: info("privacy"),
   owner_account_security: info("security"),
   security_account_locked: act("critical", "security"),
   security_ip_burst: act("critical", "security"),

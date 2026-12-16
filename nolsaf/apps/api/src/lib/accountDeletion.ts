@@ -1,7 +1,7 @@
 import type { Prisma } from "@prisma/client";
 
 export type DeletionBlocker = { code: string; title: string; count: number; action: string; href: string };
-export type DeletionReview = { eligible: boolean; confirmationName: string; blockers: DeletionBlocker[]; checkedAt: string };
+export type DeletionReview = { eligible: boolean; confirmationName: string; accountRole: string; blockers: DeletionBlocker[]; checkedAt: string };
 type Db = Prisma.TransactionClient;
 
 /** No optional-table fallbacks: if obligations cannot be checked, closure must fail. */
@@ -80,7 +80,7 @@ export async function reviewAccountDeletion(db: Db, userId: number, now = new Da
   if (!confirmationName) blockers.push({ code: "ACCOUNT_NAME", title: "Account identity needs attention", count: 1, action: "Save your full name in your profile before requesting closure.", href: owner ? "/owner/profile" : "/account/security" });
   if (role === "ADMIN") blockers.push({ code: "ADMIN_HANDOVER", title: "Administrator handover", count: 1, action: "Contact another administrator to transfer your responsibilities.", href: "/admin" });
   blockers.sort((a, b) => a.code.localeCompare(b.code));
-  return { eligible: blockers.length === 0, confirmationName, blockers, checkedAt: now.toISOString() };
+  return { eligible: blockers.length === 0, confirmationName, accountRole: role, blockers, checkedAt: now.toISOString() };
 }
 
 export async function closeReviewedAccount(db: Db, userId: number, confirmationName: string, now = new Date()) {
@@ -94,5 +94,25 @@ export async function closeReviewedAccount(db: Db, userId: number, confirmationN
   await db.tourPackage.updateMany({ where: { operator: { userId } }, data: { status: "ARCHIVED", archivedAt: now } });
   await db.session.updateMany({ where: { userId, revokedAt: null }, data: { revokedAt: now } });
   await db.user.update({ where: { id: userId }, data: { deletedAt: now, isDisabled: true, tokensValidAfter: now, name: "Deleted Account", fullName: null, email: `deleted_${userId}_${now.getTime()}@nolsaf.invalid`, phone: null, avatarUrl: null } });
-  return { closed: true as const, review };
+  // Persist the admin inbox event in the closure transaction. A failed inbox
+  // write must not silently leave a closed account with no operational record.
+  const notification = await db.notification.create({
+    data: {
+      userId: null,
+      ownerId: null,
+      type: "system",
+      title: "Account closed by its holder",
+      body: `${review.accountRole.charAt(0)}${review.accountRole.slice(1).toLowerCase()} account #${userId} was closed by its holder. Access and active sessions were revoked. Required booking and financial records remain under their retention rules.`,
+      unread: true,
+      requiresAction: false,
+      meta: {
+        notificationKind: "account_self_closed",
+        accountId: userId,
+        accountRole: review.accountRole,
+        closedAt: now.toISOString(),
+        href: `/admin/users/${userId}`
+      }
+    }
+  });
+  return { closed: true as const, review, notification };
 }
