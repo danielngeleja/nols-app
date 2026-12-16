@@ -8,10 +8,8 @@
  * actual AzamPay submission remain a separate, deliberate step
  * (see admin.disbursements.ts), matching how Sales Partner payouts work.
  *
- * Verification (AzamPay Name Lookup) will fail with a clear configuration
- * error until AZAMPAY_DISBURSE_PUBLIC_KEY and the checksum field contract
- * are set — see services/azampay/disbursement. That is expected pre-launch
- * behaviour, not a bug in this route.
+ * Payout destinations are added through the verified two-step account route;
+ * this router only lists destinations and handles payout requests.
  */
 
 import { Router, type RequestHandler, type Response } from "express";
@@ -20,25 +18,20 @@ import { prisma } from "@nolsaf/prisma";
 import { type AuthedRequest, blockImpersonated, requireAuth, requireRole } from "../middleware/auth.js";
 import { asyncHandler } from "../middleware/errorHandler.js";
 import { limitOwnerPayoutRead } from "../middleware/rateLimit.js";
-import { azamPayNameLookup } from "../services/azampay/disbursement/client.js";
-import { AzamPayDisburseError } from "../services/azampay/disbursement/errors.js";
 import { requestDisbursement, PayoutStateError } from "../services/payouts/ledger.js";
 import { PayoutIneligibleError } from "../services/payouts/eligibility.js";
 import { ownerPayoutStage, payoutReleaseEnabled } from "../services/payouts/release.js";
-import { confirmWithdrawal, startWithdrawal, WithdrawalError } from "../services/payouts/withdrawal.js";
+import { confirmWithdrawal, WithdrawalError } from "../services/payouts/withdrawal.js";
+import { confirmAmountWithdrawal, startAmountWithdrawal } from "../services/payouts/partialWithdrawal.js";
+import { OwnerWithdrawalLimitError, ownerWithdrawalAllowance } from "../services/payouts/ownerWithdrawalLimit.js";
 import { openRecoveryTotal } from "../services/payouts/recovery.js";
+import { recentOwnerWithdrawals } from "../services/payouts/ownerWithdrawalView.js";
+import { destinationChangeAnchor, loadPayoutSafeguards } from "../services/payouts/riskScoring.js";
 import { customerBookingReference, ownerInvoiceReference } from "../lib/customerBookingReference.js";
+import { requireOwnerStrongSession } from "../lib/ownerMfaPolicy.js";
 
 export const router = Router();
 router.use(requireAuth as RequestHandler, requireRole("OWNER") as RequestHandler, blockImpersonated as RequestHandler);
-
-const addAccountSchema = z
-  .object({
-    type: z.enum(["MOBILE_MONEY", "BANK"]),
-    provider: z.string().trim().min(2).max(30),
-    accountNumber: z.string().trim().min(4).max(40),
-  })
-  .strict();
 
 const requestSchema = z
   .object({
@@ -57,58 +50,32 @@ router.get(
       where: { userId: req.user!.id },
       orderBy: { createdAt: "desc" },
     });
-    res.json({ ok: true, accounts });
+    const { recentChangeHours } = await loadPayoutSafeguards();
+    // When the active destination can first receive payouts. Null when it can
+    // now, including an owner's first account, which never waits.
+    const active = accounts.find((a) => a.isActive && a.isVerified && a.isDefault) ?? accounts.find((a) => a.isActive && a.isVerified);
+    const anchor = active ? await destinationChangeAnchor(active) : null;
+    const usableFrom = anchor ? new Date(anchor.getTime() + recentChangeHours * 60 * 60 * 1000) : null;
+    res.json({
+      ok: true,
+      accounts,
+      securityWaitingHours: recentChangeHours,
+      activeUsableFrom: usableFrom && usableFrom.getTime() > Date.now() ? usableFrom.toISOString() : null,
+    });
   })
 );
 
-/**
- * POST /owner/payouts/accounts — register a payout destination. Attempts an
- * AzamPay Name Lookup immediately; the account is saved unverified either
- * way (verification cannot block onboarding while the provider contract is
- * still pending confirmation from AzamPay).
- */
+/** Legacy write path cannot bypass name lookup, owner confirmation, or alerts. */
 router.post(
   "/accounts",
   limitOwnerPayoutRead,
-  asyncHandler(async (req: AuthedRequest, res: Response) => {
-    const body = addAccountSchema.parse(req.body);
-
-    let accountName = req.user!.name || `Owner #${req.user!.id}`;
-    let isVerified = false;
-    let verifiedAt: Date | null = null;
-    let verificationWarning: string | null = null;
-
-    try {
-      const lookup = await azamPayNameLookup({ bankName: body.provider, accountNumber: body.accountNumber });
-      accountName = lookup.name || accountName;
-      isVerified = Boolean(lookup.status);
-      verifiedAt = isVerified ? new Date() : null;
-    } catch (err) {
-      verificationWarning =
-        err instanceof AzamPayDisburseError
-          ? `AzamPay verification unavailable: ${err.providerMessage ?? err.message}`
-          : err instanceof Error
-            ? `AzamPay verification unavailable: ${err.message}`
-            : "AzamPay verification unavailable";
-    }
-
-    const account = await prisma.payoutAccount.create({
-      data: {
-        userId: req.user!.id,
-        type: body.type,
-        provider: body.provider,
-        accountNumber: body.accountNumber,
-        accountName,
-        isVerified,
-        verifiedAt,
-        // Provenance anchor for riskScoring.RECENT_ACCOUNT_CHANGE. Must be
-        // set wherever a destination is created or edited, and nowhere else.
-        destinationChangedAt: new Date(),
-      },
+  (_req, res) => {
+    res.status(410).json({
+      ok: false,
+      code: "PAYOUT_VERIFICATION_REQUIRED",
+      error: "Verify the payout destination, confirm the account holder, then save it through /api/account/payouts.",
     });
-
-    res.status(201).json({ ok: true, account, verificationWarning });
-  })
+  }
 );
 
 /** GET /owner/payouts — this owner's disbursement history. */
@@ -126,14 +93,37 @@ router.get(
   })
 );
 
+/** A WebAuthn assertion over the withdrawal's own challenge. */
+const passkeyAssertionSchema = z.object({
+  id: z.string().max(1024),
+  rawId: z.string().max(1024),
+  type: z.literal("public-key"),
+  response: z.object({
+    authenticatorData: z.string().max(4096),
+    clientDataJSON: z.string().max(4096),
+    signature: z.string().max(4096),
+    userHandle: z.string().max(1024).nullable().optional(),
+  }),
+  clientExtensionResults: z.record(z.string(), z.unknown()).optional(),
+  authenticatorAttachment: z.string().max(40).nullable().optional(),
+});
+
+/** Exactly one proof: the 6-digit code, or a passkey signature. */
 const confirmWithdrawalSchema = z
   .object({
     challengeRef: z.string().trim().min(10).max(40),
-    code: z.string().trim().regex(/^\d{6}$/),
+    code: z.string().trim().regex(/^\d{6}$/).optional(),
+    passkey: passkeyAssertionSchema.optional(),
   })
-  .strict();
+  .strict()
+  .refine((body) => Boolean(body.code) !== Boolean(body.passkey));
+const startWithdrawalSchema = z.object({ amount: z.number().int().positive() }).strict();
 
 function sendWithdrawalError(res: Response, err: unknown): boolean {
+  if (err instanceof OwnerWithdrawalLimitError) {
+    res.status(err.code === "LIMIT_UNAVAILABLE" ? 503 : 409).json({ ok: false, code: err.code, error: err.message, remainingToday: err.remaining });
+    return true;
+  }
   if (!(err instanceof WithdrawalError)) return false;
   res.status(err.httpStatus).json({ ok: false, code: err.code, error: err.message, ...err.extra });
   return true;
@@ -141,15 +131,21 @@ function sendWithdrawalError(res: Response, err: unknown): boolean {
 
 /**
  * POST /owner/payouts/withdraw/challenge — the owner tapped Withdraw.
- * Sends a code bound to every payout that is ready now and the live
- * destination. The code itself is never returned.
+ * Sends a code bound to the chosen cash amount, exact booking portions and
+ * live destination. The code itself is never returned.
  */
 router.post(
   "/withdraw/challenge",
+  requireOwnerStrongSession,
   limitOwnerPayoutRead,
   asyncHandler(async (req: AuthedRequest, res: Response) => {
+    const body = startWithdrawalSchema.safeParse(req.body);
+    if (!body.success) {
+      res.status(400).json({ ok: false, code: "INVALID_AMOUNT", error: "Enter a whole TZS withdrawal amount greater than zero." });
+      return;
+    }
     try {
-      res.json({ ok: true, ...(await startWithdrawal(req.user!.id)) });
+      res.json({ ok: true, ...(await startAmountWithdrawal(req.user!.id, body.data.amount)) });
     } catch (err) {
       if (!sendWithdrawalError(res, err)) throw err;
     }
@@ -159,15 +155,30 @@ router.post(
 /** POST /owner/payouts/withdraw/confirm — the owner entered the code. */
 router.post(
   "/withdraw/confirm",
+  requireOwnerStrongSession,
   limitOwnerPayoutRead,
   asyncHandler(async (req: AuthedRequest, res: Response) => {
     const body = confirmWithdrawalSchema.safeParse(req.body);
     if (!body.success) {
-      res.status(400).json({ ok: false, code: "INVALID_CODE", error: "Enter the 6-digit code." });
+      res.status(400).json({ ok: false, code: "INVALID_CODE", error: "Enter the 6-digit code, or confirm with your passkey." });
       return;
     }
     try {
-      res.json({ ok: true, ...(await confirmWithdrawal(req.user!.id, body.data.challengeRef, body.data.code)) });
+      const pending = await prisma.payoutWithdrawalChallenge.findUnique({
+        where: { reference: body.data.challengeRef }, select: { planVersion: true },
+      });
+      if (pending?.planVersion === 1 && !body.data.code) {
+        res.status(400).json({ ok: false, code: "INVALID_CODE", error: "Enter the 6-digit code." });
+        return;
+      }
+      const confirmed = pending?.planVersion === 1
+        ? await confirmWithdrawal(req.user!.id, body.data.challengeRef, body.data.code!)
+        : await confirmAmountWithdrawal(
+          req.user!.id,
+          body.data.challengeRef,
+          body.data.passkey ? { passkey: body.data.passkey } : body.data.code!,
+        );
+      res.json({ ok: true, ...confirmed });
     } catch (err) {
       if (!sendWithdrawalError(res, err)) throw err;
     }
@@ -188,12 +199,20 @@ router.get(
       res.json({ ok: true, enabled: false, releases: [] });
       return;
     }
+    let dailyAllowance;
+    try {
+      dailyAllowance = await ownerWithdrawalAllowance(req.user!.id, new Date());
+    } catch (error) {
+      if (!sendWithdrawalError(res, error)) throw error;
+      return;
+    }
     const rows = await prisma.payoutRelease.findMany({
       where: { ownerId: req.user!.id },
       orderBy: { releaseAt: "desc" },
       take: 200,
       include: {
         booking: { select: { checkIn: true, checkOut: true, guestName: true, property: { select: { title: true } } } },
+        withdrawalJobs: { orderBy: { id: "desc" }, take: 1, select: { status: true } },
       },
     });
     const claims = await prisma.invoice.findMany({
@@ -207,14 +226,47 @@ router.get(
       _sum: { amount: true },
     });
     const recoveredByClaim = new Map(recovered.map((r) => [r.invoiceId, Number(r._sum.amount ?? 0)]));
+    const allocations = await prisma.payoutWithdrawalAllocation.findMany({
+      where: { releaseId: { in: rows.map((r) => r.id) }, cancelledAt: null },
+      select: { releaseId: true, grossAmount: true, recoveryDeduction: true, challengeId: true },
+    });
+    const transfers = await prisma.disbursement.findMany({
+      where: { sourceType: "OWNER_WITHDRAWAL", sourceId: { in: [...new Set(allocations.map((a) => a.challengeId))] } },
+      select: { sourceId: true, status: true, paidAt: true },
+    });
+    const transferByChallenge = new Map<number, (typeof transfers)[number]>(transfers.map((row) => [row.sourceId, row]));
+    const allocationsByRelease = new Map<number, typeof allocations>();
+    for (const allocation of allocations) allocationsByRelease.set(allocation.releaseId, [
+      ...(allocationsByRelease.get(allocation.releaseId) ?? []), allocation,
+    ]);
 
     res.json({
       ok: true,
       enabled: true,
       // Still owed from earlier refunds or chargebacks; taken from the next withdrawal.
       recoveryDue: await openRecoveryTotal(req.user!.id),
+      dailyLimit: dailyAllowance.limit,
+      dailyUsed: dailyAllowance.used,
+      dailyRemaining: dailyAllowance.remaining,
+      dailyResetAt: dailyAllowance.end,
+      // Each confirmed withdrawal as one tracked item (Requested, Checked, Sending, Paid or Returned).
+      withdrawals: await recentOwnerWithdrawals(req.user!.id),
       releases: rows.map((r) => {
         const claim = claimById.get(r.sourceId);
+        const portions = allocationsByRelease.get(r.id) ?? [];
+        const claimTotal = Number(claim?.netPayable ?? 0);
+        const reservedGross = portions.reduce((sum, part) => sum + Number(part.grossAmount), 0);
+        const remaining = Math.max(0, Math.round((claimTotal - reservedGross) * 100) / 100);
+        const paidPortions = portions.filter((part) => transferByChallenge.get(part.challengeId)?.status === "PAID");
+        const paidAmount = paidPortions.reduce((sum, part) => sum + Number(part.grossAmount) - Number(part.recoveryDeduction), 0);
+        const inProgressAmount = portions.filter((part) => transferByChallenge.get(part.challengeId)?.status !== "PAID")
+          .reduce((sum, part) => sum + Number(part.grossAmount) - Number(part.recoveryDeduction), 0);
+        const paidAt = paidPortions.map((part) => transferByChallenge.get(part.challengeId)?.paidAt)
+          .filter((date): date is Date => !!date).sort((a, b) => b.getTime() - a.getTime())[0] ?? null;
+        const baseStage = ownerPayoutStage({ status: r.status, lane: r.lane, holdReason: r.holdReason, claimStatus: claim?.status ?? null, handoffStatus: r.withdrawalJobs[0]?.status ?? null });
+        const stage = portions.length && r.status === "AVAILABLE"
+          ? remaining > 0 ? "READY" : inProgressAmount > 0 ? "UNDER_REVIEW" : "PAID"
+          : baseStage;
         return {
           bookingReference: customerBookingReference(r.bookingId),
           invoiceReference: ownerInvoiceReference(r.sourceId),
@@ -222,17 +274,22 @@ router.get(
           guestName: r.booking.guestName ?? null,
           checkIn: r.booking.checkIn,
           checkOut: r.booking.checkOut,
-          amount: claim?.netPayable ?? null,
+          amount: portions.length ? (stage === "READY" ? remaining : stage === "PAID" ? paidAmount : inProgressAmount) : claim?.netPayable ?? null,
+          originalAmount: claim?.netPayable ?? null,
+          readyAmount: r.status === "AVAILABLE" ? remaining : 0,
+          inProgressAmount,
+          paidAmount: portions.length ? paidAmount : baseStage === "PAID" ? claimTotal : 0,
           recoveryDeducted: recoveredByClaim.get(r.sourceId) ?? 0,
           currency: "TZS",
           status: r.status,
-          stage: ownerPayoutStage({ status: r.status, lane: r.lane, holdReason: r.holdReason, claimStatus: claim?.status ?? null }),
+          stage,
           rule: r.rule,
           releaseAt: r.releaseAt,
           availableAt: r.availableAt,
-          reason: r.holdReason,
+          reason: r.status === "WITHDRAWING" && (r.withdrawalJobs[0]?.status === "REVIEW_REQUIRED" || !r.withdrawalJobs[0])
+            ? "Our payments team is checking this request" : r.holdReason,
           releasedAt: r.releasedAt,
-          paidAt: claim?.paidAt ?? null,
+          paidAt: paidAt ?? claim?.paidAt ?? null,
         };
       }),
     });
@@ -246,8 +303,12 @@ router.get(
  */
 router.post(
   "/request",
+  requireOwnerStrongSession,
   limitOwnerPayoutRead,
   asyncHandler(async (req: AuthedRequest, res: Response) => {
+    if (payoutReleaseEnabled()) {
+      return res.status(409).json({ error: "Use the verified owner withdrawal flow for ready booking payouts." });
+    }
     const body = requestSchema.parse(req.body);
 
     const invoice = await prisma.invoice.findUnique({ where: { id: body.invoiceId }, select: { ownerId: true } });

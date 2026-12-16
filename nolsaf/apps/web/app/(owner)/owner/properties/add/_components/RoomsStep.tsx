@@ -1,30 +1,53 @@
+import type { ReactNode } from "react";
 import Image from "next/image";
 import type { Dispatch, SetStateAction } from "react";
-import { AlertCircle, ArrowRight, Check, ChevronDown, Cigarette, CigaretteOff, Copy, Info, Minus, Pencil, Plus, Trash2 } from "lucide-react";
+import { AlertCircle, ArrowRight, Banknote, Check, ChevronDown, Cigarette, CigaretteOff, Copy, Info, Minus, Pencil, Plus, Trash2 } from "lucide-react";
 import { BATHROOM_ICONS, OTHER_AMENITIES_ICONS } from "@/lib/amenityIcons";
 import { useEffect, useMemo, useState } from "react";
 import { AddPropertySection } from "./AddPropertySection";
 import { StepFooter } from "./StepFooter";
 import { FloorPlanner } from "./FloorPlanner";
+import { RoomTypePicker } from "./RoomTypePicker";
 import { RoomPhotoSlots } from "./RoomPhotoSlots";
+import { EntireUnitEditor } from "./EntireUnitEditor";
+import { NightlyPriceDialog } from "./NightlyPriceDialog";
+import type { BedroomLayout } from "@/lib/listingInventory";
+import { isRoomOnlyPropertyType, type PropertyBookingMode } from "@/lib/propertyBookingMode";
 import type { FloorUses } from "./floorUses";
+
+export { UNIT_AMENITY_ITEMS } from "./EntireUnitEditor";
 
 export const BATH_ITEMS = ["Free toiletries", "Toilet paper", "Shower", "Water Heater", "Toilet", "Hairdryer", "Trash Bin", "Toilet Brush", "Mirror", "Slippers", "Bathrobe", "Bath Mat", "Towel"];
 export const ROOM_ITEMS = ["Free Wi-Fi", "Table", "Chair", "Iron", "TV", "Flat Screen TV", "PS Station", "Wardrobe", "Air Conditioning", "Mini Fridge", "Coffee Maker", "Phone", "Mirror", "Bedside Lamps", "Heating", "Desk", "Safe", "Clothes Rack", "Blackout Curtains", "Couches"];
 
+const ROOM_TYPE_GROUPS = [
+  { label: "Room class", names: ["Standard", "Superior", "Deluxe", "Premium", "Executive", "Business", "Luxury"] },
+  { label: "Suites", names: ["Suite", "Junior Suite", "Deluxe Suite", "Executive Suite", "Presidential Suite", "Royal Suite", "Penthouse Suite"] },
+  { label: "Layout and occupancy", names: ["Single", "Double", "Twin", "Twin/Double", "Triple", "Quadruple", "Studio", "Family", "Dormitory room"] },
+] as const;
+const ROOM_TYPE_NAMES = new Set<string>([...ROOM_TYPE_GROUPS.flatMap((group) => group.names), "Other"]);
+
 
 export function RoomsStep({
+  longStaySlot = null,
+  monthly = false,
   isVisible,
   sectionRef,
   currentStep,
   goToPreviousStep,
   goToNextStep,
   buildingType,
+  propertyType,
+  bookingMode,
+  unitBedrooms,
+  setUnitBedrooms,
   totalFloors,
   roomType,
   setRoomType,
   beds,
   changeBed,
+  roomMaxGuests,
+  setRoomMaxGuests,
   roomsCount,
   setRoomsCount,
   roomFloors,
@@ -56,6 +79,13 @@ export function RoomsStep({
   setRoomImageUploading,
   pricePerNight,
   setPricePerNight,
+  commissionPercent,
+  unitPricingMode,
+  setUnitPricingMode,
+  unitIncludedGuests,
+  setUnitIncludedGuests,
+  unitExtraGuestFee,
+  setUnitExtraGuestFee,
   addRoomType,
   editingRoomIndex,
   onEditRoom,
@@ -69,17 +99,27 @@ export function RoomsStep({
   toggleStr,
   BED_ICONS,
 }: {
+  /** The monthly terms card, shown after the home is described. */
+  longStaySlot?: ReactNode;
+  /** True when the home is let by the month: whole place only, no nightly price. */
+  monthly?: boolean;
   isVisible: boolean;
   sectionRef: (el: HTMLElement | null) => void;
   currentStep: number;
   goToPreviousStep: () => void;
   goToNextStep: () => void;
   buildingType: string;
+  propertyType: string;
+  bookingMode: PropertyBookingMode;
+  unitBedrooms: BedroomLayout[];
+  setUnitBedrooms: (value: BedroomLayout[]) => void;
   totalFloors: number | "";
   roomType: string;
   setRoomType: (v: string) => void;
   beds: Record<string, number>;
   changeBed: (k: string, delta: number) => void;
+  roomMaxGuests: number | "";
+  setRoomMaxGuests: (v: number | "") => void;
   roomsCount: number | "";
   setRoomsCount: (v: number | "") => void;
   roomFloors: number[];
@@ -111,6 +151,13 @@ export function RoomsStep({
   setRoomImageUploading: (updater: (prev: boolean[]) => boolean[]) => void;
   pricePerNight: number | "";
   setPricePerNight: (v: number | "") => void;
+  commissionPercent: number | null;
+  unitPricingMode: "FLAT" | "EXTRA_GUEST";
+  setUnitPricingMode: (v: "FLAT" | "EXTRA_GUEST") => void;
+  unitIncludedGuests: number | "";
+  setUnitIncludedGuests: (v: number | "") => void;
+  unitExtraGuestFee: number | "";
+  setUnitExtraGuestFee: (v: number | "") => void;
   addRoomType: () => void;
   /** Index of the saved group being edited in the form, or null for a new group */
   editingRoomIndex: number | null;
@@ -124,15 +171,22 @@ export function RoomsStep({
   toggleStr: (arr: string[], setArr: (v: string[]) => void, item: string) => void;
   BED_ICONS: Record<string, any>;
 }) {
+  const [customRoomTypeSelected, setCustomRoomTypeSelected] = useState(false);
+  // The room's nightly rate is edited in a popup card; the side panel shows the result.
+  const [roomPriceOpen, setRoomPriceOpen] = useState(false);
+  useEffect(() => {
+    if (ROOM_TYPE_NAMES.has(roomType)) setCustomRoomTypeSelected(false);
+  }, [roomType]);
+  const customRoomType = customRoomTypeSelected || (roomType.trim().length > 0 && !ROOM_TYPE_NAMES.has(roomType));
   const bedsPerRoom = useMemo(() => {
     return Object.values(beds || {}).reduce((sum, n) => sum + (Number(n) || 0), 0);
   }, [beds]);
   const roomCountNum = typeof roomsCount === "number" ? roomsCount : 0;
-  const selectedBedsSummary = ["twin", "full", "queen", "king"]
-    .filter((key) => Number(beds?.[key]) > 0)
+  const selectedBedTypes = ["twin", "full", "queen", "king"].filter((key) => Number(beds?.[key]) > 0);
+  const selectedBedsSummary = selectedBedTypes
     .map((key) => `${beds[key]} ${key.charAt(0).toUpperCase() + key.slice(1)}`)
     .join(" + ");
-  const selectedBedTypeCount = ["twin", "full", "queen", "king"].filter((key) => Number(beds?.[key]) > 0).length;
+  const selectedBedTypeCount = selectedBedTypes.length;
   const shouldConfirmMixedBeds = roomCountNum > 1 && selectedBedTypeCount > 1;
 
   const roomTypeOk = String(roomType || "").trim().length > 0;
@@ -164,13 +218,16 @@ export function RoomsStep({
   }, [roomFloors, roomFloorDistribution]);
 
   const floorsOk = !isMultiStorey || (roomFloors.length > 0 && roomsCountOk && floorDistSum === roomCountNum);
-  const canAddRoomType = roomTypeOk && roomsCountOk && bedsOk && roomImagesOk && priceOk && floorsOk;
+  const capacityOk = Number.isInteger(Number(roomMaxGuests)) && Number(roomMaxGuests) >= 1 && Number(roomMaxGuests) <= 99;
+  const guestPricingOk = unitPricingMode === "FLAT" || (Number.isInteger(Number(unitIncludedGuests)) && Number(unitIncludedGuests) >= 1 && Number(unitIncludedGuests) < Number(roomMaxGuests) && Number(unitExtraGuestFee) > 0);
+  const canAddRoomType = roomTypeOk && roomsCountOk && bedsOk && capacityOk && guestPricingOk && roomImagesOk && priceOk && floorsOk;
   const roomSetupOk = roomTypeOk && roomsCountOk && bedsOk && floorsOk;
   const requiredChecks = [
     { label: "Room type", done: roomTypeOk },
-    { label: "Rooms & beds", done: roomsCountOk && bedsOk && floorsOk },
+    { label: "Rooms, beds & guests", done: roomsCountOk && bedsOk && capacityOk && floorsOk },
     { label: "3 photos", done: roomImagesOk },
     { label: "Nightly price", done: priceOk },
+    { label: "Guest pricing", done: guestPricingOk },
   ];
   const completedChecks = requiredChecks.filter((item) => item.done).length;
   const savedRoomsTotal = (definedRooms || []).reduce((sum, r) => sum + (Number(r?.roomsCount) || 0), 0);
@@ -322,6 +379,38 @@ export function RoomsStep({
   const savedNo = finishNo + 1;
 
 
+  const roomOnly = isRoomOnlyPropertyType(propertyType);
+  const hasSavedWholeUnit = definedRooms.some((room) => room.bookingMode === "ENTIRE_UNIT");
+  const modePicker = roomOnly && hasSavedWholeUnit ? <div className="mb-3 rounded-lg border border-solid border-amber-400/40 bg-amber-400/10 px-3 py-2 text-sm text-amber-100" role="alert">
+    {propertyType} listings use individually bookable rooms. Remove the saved whole-place unit below, then add its room types.
+  </div> : null;
+
+  if ((bookingMode === "ENTIRE_UNIT" || bookingMode === "UNITS") && (!roomOnly || hasSavedWholeUnit)) return <AddPropertySection as="section" sectionRef={sectionRef} isVisible={isVisible} className="add-property-step-surface">
+    {isVisible && <div className="w-full">{modePicker}<EntireUnitEditor
+      unitsMode={bookingMode === "UNITS"} propertyType={propertyType}
+      roomType={roomType} setRoomType={setRoomType}
+      roomsCount={roomsCount} setRoomsCount={setRoomsCount}
+      bedrooms={unitBedrooms} setBedrooms={setUnitBedrooms}
+      roomDescription={roomDescription} setRoomDescription={setRoomDescription}
+      bathItems={bathItems} setBathItems={setBathItems}
+      otherAmenities={otherAmenities} setOtherAmenities={setOtherAmenities}
+      otherAmenitiesText={otherAmenitiesText} setOtherAmenitiesText={setOtherAmenitiesText}
+      roomImages={roomImages} onPickRoomImages={onPickRoomImages} setRoomImages={setRoomImages}
+      roomImageSaved={roomImageSaved} setRoomImageSaved={setRoomImageSaved}
+      roomImageUploading={roomImageUploading} setRoomImageUploading={setRoomImageUploading}
+      pricePerNight={pricePerNight} setPricePerNight={setPricePerNight}
+      commissionPercent={commissionPercent}
+      pricingMode={unitPricingMode} setPricingMode={setUnitPricingMode}
+      includedGuests={unitIncludedGuests} setIncludedGuests={setUnitIncludedGuests}
+      extraGuestFee={unitExtraGuestFee} setExtraGuestFee={setUnitExtraGuestFee}
+      addRoomType={addRoomType} editingRoomIndex={editingRoomIndex} onEditRoom={onEditRoom}
+      onRemoveRoom={onRemoveRoom} onCancelRoomEdit={onCancelRoomEdit} definedRooms={definedRooms}
+      bathOptions={BATH_ITEMS} sharedOptions={ROOM_ITEMS}
+      monthly={monthly}
+    />{longStaySlot}</div>}
+    {isVisible && <StepFooter onPrev={goToPreviousStep} onNext={goToNextStep} prevDisabled={currentStep <= 0} nextDisabled={currentStep >= 6} />}
+  </AddPropertySection>;
+
   return (
     <AddPropertySection
       as="section"
@@ -331,6 +420,7 @@ export function RoomsStep({
     >
       {isVisible && (
         <div className="w-full">
+          {modePicker}
           <div id="rooms-step-start" className="ap-step-ground">
             {editingRoomIndex !== null && definedRooms[editingRoomIndex] ? (
               <div className="ap-block ap-editing">
@@ -371,7 +461,7 @@ export function RoomsStep({
               </header>
 
               <div className="ap-card-body">
-                <div className="ap-fields-3">
+                <div className="ap-fields-3 ap-room-group-fields">
                   {/* Room type */}
                   <div>
                     <div className="ap-label-row">
@@ -383,18 +473,16 @@ export function RoomsStep({
                           <Info className="h-3.5 w-3.5" />
                           Guide
                         </summary>
-                        <div className="absolute right-0 z-20 mt-2 w-80 max-w-[calc(100vw-3rem)] rounded-lg border border-solid border-white/20 bg-[#1d2427] p-3.5 shadow-[0_20px_50px_-20px_rgba(0,0,0,0.9)]">
+                        <div className="ap-room-type-guide absolute right-0 z-20 mt-2 w-80 max-w-[calc(100vw-3rem)] rounded-md border border-solid border-white/15 bg-[#1d2427] p-3.5 shadow-[0_20px_50px_-20px_rgba(0,0,0,0.9)]">
                           <dl className="m-0 space-y-2 text-[12px]">
                             {[
-                              ["Single", "A room mainly intended for one guest."],
-                              ["Double", "A room intended for two guests, usually with one larger bed."],
-                              ["Studio", "An open-plan unit where sleeping and living areas share one space."],
-                              ["Suite", "A larger premium unit with a separate or defined living area."],
-                              ["Family", "A room designed for a family or group, often with multiple beds."],
-                              ["Other", "Use when none of the listed room types accurately describe it."],
+                              ["Room class", "Standard, Deluxe and Executive describe the level or style of a room."],
+                              ["Suite", "Use Junior, Executive or Presidential Suite when that is the name guests will book."],
+                              ["Layout", "Single, Double, Twin and Family describe the room arrangement. Set the actual beds below."],
+                              ["Custom", "Enter your own guest-facing name, such as Deluxe Twin Room with Sea View."],
                             ].map(([name, meaning]) => (
                               <div key={name} className="flex gap-2">
-                                <dt className="w-14 shrink-0 font-bold text-white">{name}</dt>
+                                <dt className="w-20 shrink-0 font-bold text-white">{name}</dt>
                                 <dd className="m-0 leading-relaxed text-white/65">{meaning}</dd>
                               </div>
                             ))}
@@ -402,34 +490,34 @@ export function RoomsStep({
                         </div>
                       </details>
                     </div>
-                    <div className="relative">
-                      <select
-                        id="room-type"
-                        value={roomType}
-                        onChange={(e) => setRoomType(e.target.value)}
-                        className={`ap-select${roomTypeOk ? " is-set" : ""}`}
-                      >
-                        <option value="">Select a room type</option>
-                        <option value="Single">Single</option>
-                        <option value="Double">Double</option>
-                        <option value="Studio">Studio</option>
-                        <option value="Suite">Suite</option>
-                        <option value="Family">Family</option>
-                        <option value="Other">Other</option>
-                      </select>
-                      <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-white/40" />
-                    </div>
+                    <RoomTypePicker
+                      value={customRoomType ? "__custom__" : roomType}
+                      groups={ROOM_TYPE_GROUPS}
+                      onChange={(value) => {
+                        if (value === "__custom__") {
+                          setCustomRoomTypeSelected(true);
+                          setRoomType("");
+                        } else {
+                          setCustomRoomTypeSelected(false);
+                          setRoomType(value);
+                        }
+                      }}
+                    />
+                    {customRoomType && <div className="mt-2">
+                      <label htmlFor="custom-room-type" className="ap-label">Name shown to guests</label>
+                      <input id="custom-room-type" className="ap-input" maxLength={100} value={roomType} onChange={(event) => setRoomType(event.target.value)} placeholder="e.g. Deluxe Twin Room with Sea View" />
+                    </div>}
                   </div>
 
                   {/* How many. With floors, the floors are the truth and this is their sum. */}
                   {isMultiStorey && floorOptions.length > 0 ? (
                     <div>
                       <span className="ap-label">
-                        Number of {roomTypeOk ? roomType : "identical"} rooms <span className="text-red-300">*</span>
+                        Rooms in this group <span className="text-red-300">*</span>
                       </span>
                       <div className={`ap-sum${roomsCountOk ? " is-set" : ""}`} aria-live="polite">
                         <span className="ap-sum-value">{roomCountNum}</span>
-                        <span className="ap-sum-note">{roomsCountOk ? "sum of the floors" : "add rooms per floor"}</span>
+                        <span className="ap-sum-note">{roomsCountOk ? "Total from floors" : "Add counts below"}</span>
                         <button
                           type="button"
                           className="ap-sum-link"
@@ -443,7 +531,7 @@ export function RoomsStep({
                   ) : (
                   <div>
                     <label htmlFor="rooms-count" className="ap-label">
-                      Number of {roomTypeOk ? roomType : "identical"} rooms <span className="text-red-300">*</span>
+                      Rooms in this group <span className="text-red-300">*</span>
                     </label>
                     <div className="ap-stepper">
                       <button
@@ -460,6 +548,7 @@ export function RoomsStep({
                         value={roomsCount as any}
                         onChange={(e) => setRoomsCount(numOrEmpty(e.target.value))}
                         type="number"
+                        inputMode="numeric"
                         min={1}
                         placeholder="0"
                         className={roomsCountOk ? "is-set" : ""}
@@ -478,8 +567,8 @@ export function RoomsStep({
 
                   {/* Smoking */}
                   <div>
-                    <span className="ap-label">Smoking inside</span>
-                    <div className="ap-toggles" role="radiogroup" aria-label="Smoking allowed">
+                    <span className="ap-label">Indoor smoking</span>
+                    <div className="ap-toggles is-seg" role="radiogroup" aria-label="Indoor smoking">
                       {[
                         { value: "no" as const, label: "Not allowed", icon: CigaretteOff },
                         { value: "yes" as const, label: "Allowed", icon: Cigarette },
@@ -492,8 +581,9 @@ export function RoomsStep({
                           onClick={() => setSmoking(value)}
                           className={`ap-toggle${smoking === value ? " is-on" : ""}`}
                         >
-                          <SmokingIcon className="h-4 w-4" />
+                          <SmokingIcon className="h-4 w-4" aria-hidden />
                           {label}
+                          {smoking === value ? <Check className="h-3.5 w-3.5 shrink-0" aria-hidden /> : null}
                         </button>
                       ))}
                     </div>
@@ -510,18 +600,20 @@ export function RoomsStep({
                 ) : null}
               </div>
 
-              <div className="ap-card-body">
-                <label htmlFor="room-description" className="ap-label">
-                  {roomTypeOk ? `Describe this ${roomType} room` : "Describe this room"}{" "}
-                  <span className="font-normal text-white/40">optional</span>
-                </label>
+              <div className="ap-card-body ap-room-description">
+                <div className="ap-room-description-head">
+                  <label htmlFor="room-description">What makes this room different?</label>
+                  <span>Recommended</span>
+                </div>
+                <p id="room-description-help">Mention the view, layout or anything guests should know. No need to repeat beds and amenities.</p>
                 <textarea
                   id="room-description"
                   value={roomDescription}
                   onChange={(e) => setRoomDescription(e.target.value)}
-                  rows={3}
+                  rows={2}
                   className="ap-input ap-textarea"
-                  placeholder="e.g. Spacious rooms with natural light, a work desk, and garden views"
+                  aria-describedby="room-description-help"
+                  placeholder="e.g. A quiet, garden-facing room with a private balcony."
                 />
               </div>
             </section>
@@ -533,59 +625,74 @@ export function RoomsStep({
               <header className="ap-card-head">
                 <span className="ap-card-head-no">2</span>
                 <div className="ap-card-head-copy">
-                  <h3 className="ap-card-title">Beds in one {roomTypeOk ? roomType : "room"}</h3>
-                  <p className="ap-card-sub">Only the beds physically inside a single room.</p>
+                  <h3 className="ap-card-title">Bed layout &amp; guest capacity</h3>
+                  <p className="ap-card-sub">One room can have several bed types. Add the number of each below.</p>
                 </div>
-                {bedsPerRoom > 0 ? (
+                {bedsPerRoom > 0 && capacityOk ? (
                   <span className="ap-card-tag">
                     <Check className="h-3.5 w-3.5" aria-hidden />
-                    {selectedBedsSummary}
+                    {bedsPerRoom} {bedsPerRoom === 1 ? "bed" : "beds"} · {selectedBedTypeCount} {selectedBedTypeCount === 1 ? "type" : "types"}
                   </span>
                 ) : (
-                  <span className="ap-card-tag is-todo">Required</span>
+                  <span className="ap-card-tag is-todo">{!capacityOk ? "Set guest capacity" : "Add beds"}</span>
                 )}
               </header>
 
               <div className="ap-card-body space-y-3">
+                {selectedBedTypes.length > 0 ? <div className="ap-bed-layout-summary" aria-live="polite" aria-atomic="true">
+                  <span className="ap-bed-layout-label">In each room</span>
+                  <ul aria-label="Selected bed combination">
+                    {selectedBedTypes.map((key, index) => <li key={key}>
+                      {index > 0 ? <span className="ap-bed-layout-plus" aria-hidden>+</span> : null}
+                      <span className="ap-bed-layout-chip"><strong>{beds[key]}</strong>{key.charAt(0).toUpperCase() + key.slice(1)}{beds[key] === 1 ? " bed" : " beds"}</span>
+                    </li>)}
+                  </ul>
+                </div> : null}
                 <div className="ap-beds">
                   {[
-                    { key: "twin", label: "Twin", size: "99 × 191 cm", sleeps: "Sleeps 1" },
-                    { key: "full", label: "Full", size: "137 × 191 cm", sleeps: "Sleeps 2" },
-                    { key: "queen", label: "Queen", size: "152 × 203 cm", sleeps: "Sleeps 2" },
-                    { key: "king", label: "King", size: "193 × 203 cm", sleeps: "Sleeps 2" },
-                  ].map(({ key: k, label, size, sleeps }) => {
+                    { key: "twin", label: "Twin", size: "99 × 191 cm" },
+                    { key: "full", label: "Full", size: "137 × 191 cm" },
+                    { key: "queen", label: "Queen", size: "152 × 203 cm" },
+                    { key: "king", label: "King", size: "193 × 203 cm" },
+                  ].map(({ key: k, label, size }) => {
                     const BedIcon = BED_ICONS[k];
                     const bedCount = beds[k] ?? 0;
                     return (
                       <div key={k} className={`ap-bed${bedCount > 0 ? " is-on" : ""}`}>
-                        <span className="ap-bed-ico">{BedIcon ? <BedIcon className="h-4 w-4" /> : null}</span>
-                        <span className="min-w-0 flex-1">
-                          <span className="block text-[13px] font-semibold text-white">{label} bed</span>
-                          <span className="block truncate text-[11.5px] text-white/50">{size} · {sleeps}</span>
-                        </span>
-                        <span className="ap-stepper is-small">
-                          <button
-                            type="button"
-                            aria-label={`Remove one ${k} bed`}
-                            onClick={() => changeBed(k, -1)}
-                            disabled={bedCount === 0}
-                            className="ap-step-btn"
-                          >
+                        <div className="ap-bed-top">
+                          <span className="ap-bed-ico">{BedIcon ? <BedIcon className="h-4 w-4" /> : null}</span>
+                          <span className="ap-bed-copy"><span className="ap-bed-name">{label} bed</span><span className="ap-bed-size">{size}</span></span>
+                        </div>
+                        <div className="ap-bed-step">
+                          <button type="button" aria-label={`Remove one ${k} bed`} onClick={() => changeBed(k, -1)} disabled={bedCount === 0} className="ap-bed-step-btn">
                             <Minus className="h-3.5 w-3.5" />
                           </button>
-                          <span className="ap-step-val">{bedCount}</span>
-                          <button
-                            type="button"
-                            aria-label={`Add one ${k} bed`}
-                            onClick={() => changeBed(k, 1)}
-                            className="ap-step-btn is-plus"
-                          >
+                          <span className="ap-bed-step-val" aria-live="polite">{bedCount}</span>
+                          <button type="button" aria-label={`Add one ${k} bed`} onClick={() => changeBed(k, 1)} className="ap-bed-step-btn is-plus">
                             <Plus className="h-3.5 w-3.5" />
                           </button>
-                        </span>
+                        </div>
                       </div>
                     );
                   })}
+                </div>
+
+                <div className="ap-bedroom-capacity ap-room-capacity">
+                  <div className="ap-bedroom-capacity-copy">
+                    <div className="ap-room-capacity-heading">
+                      <label className="ap-label" htmlFor="room-max-guests">Guests per room <span className="text-red-300">*</span></label>
+                      <span className={`ap-room-capacity-status${capacityOk ? " is-set" : ""}`} aria-live="polite">{capacityOk ? <><Check className="h-3 w-3" aria-hidden />Set</> : "Required"}</span>
+                    </div>
+                    <p id="room-max-guests-help" className="ap-note">Applies to each room in this group.</p>
+                  </div>
+                  <div className="ap-bedroom-capacity-controls">
+                    <div className={`ap-stepper ap-bedroom-capacity-stepper${capacityOk ? " is-set" : ""}`}>
+                      <button type="button" className="ap-step-btn" aria-label="One fewer guest per room" disabled={Number(roomMaxGuests) <= 1} onClick={() => setRoomMaxGuests(Number(roomMaxGuests) - 1)}><Minus className="h-4 w-4" aria-hidden /></button>
+                      <input id="room-max-guests" type="text" inputMode="numeric" required aria-required="true" aria-describedby="room-max-guests-help" value={roomMaxGuests} placeholder="Set" onChange={(event) => { const raw = event.target.value.replace(/[^0-9]/g, "").slice(0, 2); setRoomMaxGuests(raw ? Number(raw) : ""); }} />
+                      <button type="button" className="ap-step-btn is-plus" aria-label="One more guest per room" disabled={Number(roomMaxGuests) >= 99} onClick={() => setRoomMaxGuests(Math.max(0, Number(roomMaxGuests) || 0) + 1)}><Plus className="h-4 w-4" aria-hidden /></button>
+                    </div>
+                    <span className="ap-bedroom-capacity-unit">guests</span>
+                  </div>
                 </div>
 
                 {shouldConfirmMixedBeds ? (
@@ -647,7 +754,7 @@ export function RoomsStep({
                 <div className="ap-fields-3">
                   <div className="sm:col-span-2">
                     <span className="ap-label">Bathroom</span>
-                    <div className="ap-toggles" role="radiogroup" aria-label="Bathroom type">
+                    <div className="ap-toggles is-seg" role="radiogroup" aria-label="Bathroom type">
                       {[
                         { value: "yes" as const, label: "Private", help: "Only this room" },
                         { value: "no" as const, label: "Shared", help: "Used by others" },
@@ -661,7 +768,7 @@ export function RoomsStep({
                           className={`ap-toggle${bathPrivate === option.value ? " is-on" : ""}`}
                         >
                           {option.label}
-                          <span className="font-normal text-white/55">{option.help}</span>
+                          <span className="ap-toggle-help">{option.help}</span>
                         </button>
                       ))}
                     </div>
@@ -733,7 +840,7 @@ export function RoomsStep({
                 <span className="ap-card-head-no">{finishNo}</span>
                 <div className="ap-card-head-copy">
                   <h3 className="ap-card-title">Photos and price</h3>
-                  <p className="ap-card-sub">Three photos, one nightly rate, then save the group.</p>
+                  <p className="ap-card-sub">Add three photos, set the base rate and guest pricing, then save the group.</p>
                 </div>
                 <span className={`ap-card-tag${canAddRoomType ? "" : " is-todo"}`}>
                   {canAddRoomType ? (
@@ -765,43 +872,50 @@ export function RoomsStep({
                 </div>
 
                 <aside className="ap-split-side">
-                  <label htmlFor="room-nightly-price" className="ap-label">
-                    Nightly rate, one {roomTypeOk ? roomType : "room"} <span className="text-red-300">*</span>
-                  </label>
-                  <div className={`ap-price is-lg${priceOk ? " is-set" : ""}`}>
-                    <span className="ap-price-unit">TZS</span>
-                    <input
-                      id="room-nightly-price"
-                      value={pricePerNight === "" ? "" : Number(pricePerNight).toLocaleString("en-US")}
-                      onChange={(e) => {
-                        const raw = e.target.value.replace(/,/g, "");
-                        const val = numOrEmpty(raw);
-                        setPricePerNight(val);
-                      }}
-                      type="text"
-                      inputMode="numeric"
-                      placeholder="50,000"
-                    />
-                  </div>
-                  {!priceOk && pricePerNight !== "" ? (
-                    <p className="ap-field-error">Minimum nightly price is TZS 5,000.</p>
-                  ) : null}
-
-                  <dl className="ap-rate">
-                    <div>
-                      <dt>{roomCountNum > 1 ? `All ${roomCountNum} rooms, one night` : "One room, one night"}</dt>
-                      <dd>
-                        {priceOk
-                          ? `TZS ${(Number(pricePerNight) * Math.max(1, roomCountNum)).toLocaleString("en-US")}`
-                          : "Not set"}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt>Minimum rate</dt>
-                      <dd>TZS 5,000</dd>
-                    </div>
-                  </dl>
-                  <p className="m-0 ap-note">Your base rate. NoLSAF commission is added later.</p>
+                  {(() => {
+                    const roomGuests = capacityOk ? Number(roomMaxGuests) : 0;
+                    const roomName = roomTypeOk ? roomType : "room";
+                    const ruleText = !priceOk
+                      ? `Set the rate for one ${roomName} per night.`
+                      : unitPricingMode === "EXTRA_GUEST"
+                        ? (guestPricingOk
+                          ? `Covers ${unitIncludedGuests} guest${Number(unitIncludedGuests) === 1 ? "" : "s"}, then TZS ${Number(unitExtraGuestFee).toLocaleString("en-US")} per extra guest`
+                          : "Extra guest fee not finished")
+                        : roomGuests > 0 ? `Same price for up to ${roomGuests} guests` : "Same price for every booking";
+                    const allRooms = roomCountNum > 1 && priceOk
+                      ? `All ${roomCountNum} rooms for one night: TZS ${(Number(pricePerNight) * roomCountNum).toLocaleString("en-US")} before the NoLSAF fee.`
+                      : null;
+                    return <>
+                      <span className="ap-label">Nightly rate, one {roomName} <span className="text-red-300">*</span></span>
+                      <div className={`ap-np-summary${priceOk && guestPricingOk ? " is-set" : ""}`}>
+                        <span className="ap-np-summary-ico" aria-hidden><Banknote className="h-4 w-4" /></span>
+                        <div className="min-w-0 flex-1">
+                          <strong className="ap-np-summary-value">{priceOk ? `TZS ${Number(pricePerNight).toLocaleString("en-US")}` : "Not set"}{priceOk ? <small> per night</small> : null}</strong>
+                          <span className={`ap-np-summary-rule${priceOk && !guestPricingOk ? " is-warn" : ""}`}>{ruleText}</span>
+                          {allRooms ? <span className="ap-np-summary-rule">{allRooms}</span> : null}
+                        </div>
+                        <button type="button" className={`ap-btn${priceOk ? "" : " is-primary"}`} onClick={() => setRoomPriceOpen(true)}>
+                          {priceOk ? <><Pencil className="h-4 w-4" />Edit</> : <><Banknote className="h-4 w-4" />Set rate</>}
+                        </button>
+                      </div>
+                      <NightlyPriceDialog
+                        open={roomPriceOpen}
+                        onClose={() => setRoomPriceOpen(false)}
+                        value={{ pricePerNight, pricingMode: unitPricingMode, includedGuests: unitIncludedGuests, extraGuestFee: unitExtraGuestFee }}
+                        guestCapacity={roomGuests}
+                        commissionPercent={commissionPercent}
+                        subject={`One ${roomName}`}
+                        priceLabel={`Your rate for one ${roomName} per night`}
+                        note={allRooms}
+                        onSave={(next) => {
+                          setPricePerNight(next.pricePerNight);
+                          setUnitPricingMode(next.pricingMode);
+                          setUnitIncludedGuests(next.includedGuests);
+                          setUnitExtraGuestFee(next.extraGuestFee);
+                        }}
+                      />
+                    </>;
+                  })()}
 
                   <ul className="ap-checklist is-stacked">
                     {requiredChecks.map((item) => (
@@ -884,6 +998,8 @@ export function RoomsStep({
                       .join(" + ") || "No beds";
                     const meta = [
                       bedLabel,
+                      Number(r.maxGuestsPerUnit) > 0 ? `Sleeps ${r.maxGuestsPerUnit} per room` : "Capacity needed",
+                      Number(r.extraGuestFee) > 0 ? `+TZS ${Number(r.extraGuestFee).toLocaleString("en-US")} per extra guest` : "Flat guest rate",
                       r.bathPrivate === "yes" ? "Private bath" : "Shared bath",
                       r.smoking === "yes" ? "Smoking" : "No smoking",
                       distLabel ? `Floors ${distLabel}` : "",
@@ -1064,7 +1180,7 @@ export function RoomsStep({
           onPrev={goToPreviousStep}
           onNext={goToNextStep}
           prevDisabled={currentStep <= 0}
-          nextDisabled={currentStep >= 5}
+          nextDisabled={currentStep >= 6}
         />
       )}
     </AddPropertySection>

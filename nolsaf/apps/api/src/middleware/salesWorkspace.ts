@@ -11,6 +11,7 @@
 import type { Response, NextFunction, RequestHandler } from "express";
 import { prisma } from "@nolsaf/prisma";
 import type { AuthedRequest } from "./auth.js";
+import { asyncHandler } from "./errorHandler.js";
 import {
   CONTRACT_EARNING_STATUSES,
   isContractEarning,
@@ -136,7 +137,7 @@ export async function listWorkspaces(userId: number, _role: string): Promise<Wor
  * everything.
  */
 export function requireWorkspaceAccess(workspace: WorkspaceType): RequestHandler {
-  return (async (req: SalesAuthedRequest, res: Response, next: NextFunction) => {
+  return asyncHandler(async (req: SalesAuthedRequest, res: Response, next: NextFunction) => {
     const user = req.user;
     if (!user?.id) return res.status(401).json({ error: "Authentication required" });
 
@@ -152,7 +153,7 @@ export function requireWorkspaceAccess(workspace: WorkspaceType): RequestHandler
     }
 
     return next();
-  }) as RequestHandler;
+  });
 }
 
 /**

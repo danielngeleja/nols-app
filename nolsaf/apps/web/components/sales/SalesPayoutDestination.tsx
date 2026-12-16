@@ -6,7 +6,7 @@
 // token is required to confirm. The API then sets the verified default payout
 // account that disbursements pay into and syncs the sales withdrawal profile.
 import { useEffect, useState } from "react";
-import { AlertTriangle, CheckCircle2, Loader2, Pencil, ShieldCheck, Smartphone } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Landmark, Loader2, Lock, ShieldCheck, Smartphone } from "lucide-react";
 import apiClient from "@/lib/apiClient";
 
 type Current = { name: string | null; method: string | null; accountMasked: string | null } | null | undefined;
@@ -17,7 +17,7 @@ type Preview = {
   destination: { provider: string; accountName: string; accountNumber: string };
 };
 
-/** AzamPay's disbursement rails. Sales payouts are paid to mobile money. */
+/** AzamPay's mobile money rails. Banks come from the live payout directory. */
 const PROVIDERS = [
   { value: "vodacom", label: "M-Pesa" },
   { value: "yas", label: "Mixx by Yas" },
@@ -48,8 +48,24 @@ function apiError(cause: any, fallback: string): string {
 export default function SalesPayoutDestination({ current, loading, onSaved }: { current: Current; loading: boolean; onSaved: () => void }) {
   const ready = Boolean(current?.name && current?.method && current?.accountMasked);
   const [mode, setMode] = useState<"view" | "edit" | "confirm">("view");
+  const [method, setMethod] = useState<"MOBILE_MONEY" | "BANK">("MOBILE_MONEY");
   const [provider, setProvider] = useState<string>("vodacom");
   const [number, setNumber] = useState("");
+  const [banks, setBanks] = useState<string[] | null>(null);
+  const [banksError, setBanksError] = useState("");
+  const [bankName, setBankName] = useState("");
+  const [bankAccount, setBankAccount] = useState("");
+
+  // The bank list is AzamPay's live payout directory: only banks NoLSAF can pay into.
+  useEffect(() => {
+    if (mode !== "edit" || method !== "BANK" || banks) return;
+    let active = true;
+    setBanksError("");
+    apiClient.get("/api/account/payouts/banks")
+      .then((response) => { if (active) setBanks(Array.isArray(response.data?.banks) ? response.data.banks : []); })
+      .catch(() => { if (active) setBanksError("The bank list is not available right now. Try again in a minute, or use mobile money."); });
+    return () => { active = false; };
+  }, [mode, method, banks]);
   const [preview, setPreview] = useState<Preview | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -66,27 +82,28 @@ export default function SalesPayoutDestination({ current, loading, onSaved }: { 
   }, [mode, preview]);
 
   const wallet = toWalletNumber(number);
+  const bankNumber = bankAccount.replace(/[\s-]/g, "");
+  const canLookUp = method === "MOBILE_MONEY"
+    ? Boolean(wallet)
+    : Boolean(bankName && /^[A-Za-z0-9]{4,40}$/.test(bankNumber));
 
   const lookup = async () => {
+    if (busy || !canLookUp) return;
     setError("");
     setSaved("");
-    if (!wallet) {
-      setError("Enter a Tanzanian mobile number, for example 0754 123 456.");
-      return;
-    }
     setBusy(true);
     try {
-      const response = await apiClient.post("/api/account/payouts/verify", {
-        payoutPreferred: "MOBILE_MONEY",
-        mobileMoneyProvider: provider,
-        mobileMoneyNumber: wallet,
-      });
+      const response = await apiClient.post("/api/account/payouts/verify", method === "BANK"
+        ? { payoutPreferred: "BANK", bankName, bankAccountNumber: bankNumber }
+        : { payoutPreferred: "MOBILE_MONEY", mobileMoneyProvider: provider, mobileMoneyNumber: wallet });
       const data = response.data?.data;
       if (!data?.challengeToken || !data?.destination?.accountName) throw new Error("The account holder could not be confirmed.");
       setPreview(data);
       setMode("confirm");
     } catch (cause: any) {
-      setError(apiError(cause, "We could not verify this number. Check the provider and number, then try again."));
+      setError(apiError(cause, method === "BANK"
+        ? "We could not verify this account. Check the bank and account number, then try again."
+        : "We could not verify this number. Check the provider and number, then try again."));
     } finally {
       setBusy(false);
     }
@@ -102,6 +119,7 @@ export default function SalesPayoutDestination({ current, loading, onSaved }: { 
       setMode("view");
       setPreview(null);
       setNumber("");
+      setBankAccount("");
       onSaved();
     } catch (cause: any) {
       if (cause?.response?.status === 410) {
@@ -116,17 +134,19 @@ export default function SalesPayoutDestination({ current, loading, onSaved }: { 
     }
   };
 
-  const input = "block min-h-11 w-full rounded-xl border border-slate-200 bg-white px-3.5 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-emerald-400 focus:ring-2 focus:ring-emerald-100";
+  const input = "block min-h-11 w-full rounded-lg border border-slate-200 bg-white px-3.5 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-emerald-400 focus:ring-2 focus:ring-emerald-100";
 
   return (
     <div>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="m-0 flex items-center gap-2 text-sm font-semibold text-slate-800">
-          <Smartphone className="h-4 w-4 text-emerald-700" aria-hidden />
+          {/bank/i.test(String(current?.method || "")) || (mode !== "view" && method === "BANK")
+            ? <Landmark className="h-4 w-4 text-[#02665e]" aria-hidden />
+            : <Smartphone className="h-4 w-4 text-[#02665e]" aria-hidden />}
           Payout destination
         </p>
         {!loading && mode === "view" ? (
-          <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium ${ready ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-700"}`}>
+          <span className={`inline-flex items-center gap-1.5 rounded-md px-2 py-0.5 text-xs font-medium ${ready ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-700"}`}>
             {ready ? <CheckCircle2 className="h-3.5 w-3.5" aria-hidden /> : <AlertTriangle className="h-3.5 w-3.5" aria-hidden />}
             {ready ? "Verified" : "Not set"}
           </span>
@@ -142,37 +162,33 @@ export default function SalesPayoutDestination({ current, loading, onSaved }: { 
         <>
           {ready ? (
             <div className="mt-4 flex items-center gap-3">
-              <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-emerald-50 text-emerald-700">
+              <span className="grid h-11 w-11 shrink-0 place-items-center rounded-lg bg-emerald-50 text-emerald-700">
                 <ShieldCheck className="h-5 w-5" aria-hidden />
               </span>
               <div className="min-w-0 flex-1">
                 <p className="m-0 truncate text-sm font-semibold text-slate-900">{current!.name}</p>
                 <p className="m-0 mt-0.5 text-xs text-slate-500">{current!.method} · ending {String(current!.accountMasked).replace(/\*/g, "").slice(-4)}</p>
               </div>
-              <button
-                type="button"
-                onClick={() => { setMode("edit"); setError(""); setSaved(""); }}
-                className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm font-medium text-slate-700 transition hover:border-emerald-300 hover:text-emerald-800"
-              >
-                <Pencil className="h-3.5 w-3.5" aria-hidden />
-                Change
-              </button>
+              {/* Locked once set: a payout destination is not changed from the sales portal. */}
+              <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-slate-100 px-2 py-1 text-[11px] font-semibold text-slate-600" title="Contact NoLSAF support if this account must change">
+                <Lock className="h-3 w-3" aria-hidden /> Locked
+              </span>
             </div>
           ) : (
-            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl bg-slate-50 p-4">
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg bg-slate-50 p-4">
               <div className="flex min-w-0 items-center gap-3">
-                <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-white text-slate-400 shadow-sm">
+                <span className="grid h-10 w-10 shrink-0 place-items-center rounded-lg bg-white text-slate-400 shadow-sm">
                   <Smartphone className="h-5 w-5" aria-hidden />
                 </span>
                 <div className="min-w-0">
                   <p className="m-0 text-sm font-medium text-slate-800">No destination yet</p>
-                  <p className="m-0 mt-0.5 text-xs text-slate-500">Add the M-Pesa, Mixx, Airtel, HaloPesa or AzamPesa number your earnings go to.</p>
+                  <p className="m-0 mt-0.5 text-xs text-slate-500">Add the mobile money number or bank account your earnings go to.</p>
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => { setMode("edit"); setError(""); }}
-                className="inline-flex min-h-9 items-center rounded-lg bg-[#087f68] px-3.5 text-sm font-semibold text-white transition hover:bg-[#066b59]"
+                className="inline-flex min-h-9 items-center rounded-lg bg-[#02665e] px-3.5 text-sm font-semibold text-white transition hover:bg-[#014d47]"
               >
                 Add destination
               </button>
@@ -185,38 +201,95 @@ export default function SalesPayoutDestination({ current, loading, onSaved }: { 
           className="mt-4 space-y-3"
           onSubmit={(event) => { event.preventDefault(); void lookup(); }}
         >
-          <div className="grid gap-3 sm:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
-            <label className="block text-xs font-medium text-slate-600">
-              Mobile money
-              <select value={provider} onChange={(event) => setProvider(event.target.value)} className={`${input} mt-1.5`}>
-                {PROVIDERS.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
-              </select>
-            </label>
-            <label className="block text-xs font-medium text-slate-600">
-              Wallet number
-              <input
-                value={number}
-                onChange={(event) => setNumber(event.target.value)}
-                inputMode="tel"
-                autoComplete="tel"
-                placeholder="0754 123 456"
-                className={`${input} mt-1.5`}
-              />
-            </label>
+          {/* Where the money goes: mobile money or a bank account */}
+          <div role="radiogroup" aria-label="Payout method" className="grid grid-cols-2 gap-1 rounded-lg bg-slate-100 p-1">
+            {([
+              { value: "MOBILE_MONEY", label: "Mobile money", Icon: Smartphone },
+              { value: "BANK", label: "Bank account", Icon: Landmark },
+            ] as const).map(({ value, label, Icon }) => (
+              <button
+                key={value}
+                type="button"
+                role="radio"
+                aria-checked={method === value}
+                disabled={busy}
+                onClick={() => { setMethod(value); setError(""); }}
+                className={`inline-flex min-h-9 items-center justify-center gap-2 rounded-md border-0 text-sm font-semibold transition ${method === value ? "bg-white text-[#02665e] shadow-sm" : "bg-transparent text-slate-500 hover:text-slate-800"}`}
+              >
+                <Icon className="h-4 w-4" aria-hidden /> {label}
+              </button>
+            ))}
           </div>
-          <p className="m-0 text-xs text-slate-500">We look the number up with the provider and show you the registered name before anything is saved.</p>
+
+          {method === "MOBILE_MONEY" ? (
+            <div className="grid gap-3 sm:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
+              <label className="block text-xs font-medium text-slate-600">
+                Provider
+                <select value={provider} onChange={(event) => setProvider(event.target.value)} disabled={busy} className={`${input} mt-1.5`}>
+                  {PROVIDERS.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
+                </select>
+              </label>
+              <label className="block text-xs font-medium text-slate-600">
+                Wallet number
+                <input
+                  value={number}
+                  disabled={busy}
+                  onChange={(event) => setNumber(event.target.value)}
+                  inputMode="tel"
+                  autoComplete="tel"
+                  placeholder="0754 123 456"
+                  className={`${input} mt-1.5`}
+                />
+              </label>
+            </div>
+          ) : (
+            <div className="grid gap-3">
+              <label className="block text-xs font-medium text-slate-600">
+                Bank
+                <select
+                  value={bankName}
+                  onChange={(event) => setBankName(event.target.value)}
+                  disabled={busy || !banks}
+                  className={`${input} mt-1.5 disabled:bg-slate-50`}
+                >
+                  <option value="">{banks ? "Choose your bank" : banksError ? "Bank list unavailable" : "Loading banks…"}</option>
+                  {(banks ?? []).map((bank) => <option key={bank} value={bank}>{bank}</option>)}
+                </select>
+              </label>
+              <label className="block text-xs font-medium text-slate-600">
+                Account number
+                <input
+                  value={bankAccount}
+                  disabled={busy}
+                  onChange={(event) => setBankAccount(event.target.value)}
+                  autoComplete="off"
+                  placeholder="0150123456789"
+                  maxLength={44}
+                  className={`${input} mt-1.5 font-mono`}
+                />
+              </label>
+              {banksError ? <p className="m-0 text-xs text-amber-700">{banksError}</p> : null}
+            </div>
+          )}
+
+          <p className="m-0 text-xs text-slate-500">
+            {method === "BANK"
+              ? "We check the account with the bank through AzamPay and show you the registered name before anything is saved."
+              : "We look the number up with the provider and show you the registered name before anything is saved."}
+          </p>
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="submit"
-              disabled={busy || !number.trim()}
-              className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-[#087f68] px-4 text-sm font-semibold text-white transition hover:bg-[#066b59] disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-500"
+              disabled={busy || !canLookUp}
+              className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-[#02665e] px-4 text-sm font-semibold text-white transition hover:bg-[#014d47] disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-500"
             >
               {busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : null}
-              {busy ? "Looking up" : "Look up name"}
+              {busy ? "Checking" : method === "BANK" ? "Check account" : "Look up name"}
             </button>
             <button
               type="button"
               onClick={() => { setMode("view"); setError(""); }}
+              disabled={busy}
               className="inline-flex min-h-10 items-center rounded-lg px-3 text-sm font-medium text-slate-600 hover:bg-slate-100"
             >
               Cancel
@@ -224,7 +297,7 @@ export default function SalesPayoutDestination({ current, loading, onSaved }: { 
           </div>
         </form>
       ) : preview ? (
-        <div className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50/60 p-4">
+        <div className="mt-4 rounded-lg border border-emerald-200 bg-emerald-50/60 p-4">
           <p className="m-0 text-xs font-medium text-emerald-800">Registered to</p>
           <p className="m-0 mt-0.5 text-lg font-bold tracking-tight text-slate-900">{preview.destination.accountName}</p>
           <p className="m-0 mt-0.5 text-sm text-slate-600">
@@ -239,7 +312,7 @@ export default function SalesPayoutDestination({ current, loading, onSaved }: { 
               type="button"
               onClick={() => void confirm()}
               disabled={busy || secondsLeft === 0}
-              className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-[#087f68] px-4 text-sm font-semibold text-white transition hover:bg-[#066b59] disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-500"
+              className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-[#02665e] px-4 text-sm font-semibold text-white transition hover:bg-[#014d47] disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-500"
             >
               {busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <CheckCircle2 className="h-4 w-4" aria-hidden />}
               {busy ? "Saving" : "Yes, save this destination"}
@@ -247,6 +320,7 @@ export default function SalesPayoutDestination({ current, loading, onSaved }: { 
             <button
               type="button"
               onClick={() => { setMode("edit"); setPreview(null); }}
+              disabled={busy}
               className="inline-flex min-h-10 items-center rounded-lg px-3 text-sm font-medium text-slate-600 hover:bg-white"
             >
               Not me, change it
@@ -262,7 +336,11 @@ export default function SalesPayoutDestination({ current, loading, onSaved }: { 
         </p>
       ) : null}
 
-      <p className="m-0 mt-3 text-xs text-slate-400">Each payout request keeps a copy of the destination it was made with.</p>
+      <p className="m-0 mt-3 text-xs text-slate-400">
+        {ready
+          ? "Your payout account is locked. If it must change, contact NoLSAF support."
+          : "Choose carefully: once saved, your payout account cannot be changed here."}
+      </p>
     </div>
   );
 }

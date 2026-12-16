@@ -1,887 +1,610 @@
 "use client";
-import { useEffect, useState, useCallback, useRef } from "react";
-import { UserPlus, Truck, Search, ExternalLink, X, MapPin, Eye, AlertCircle, RefreshCw, Loader2 } from "lucide-react";
+
+import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import apiClient from "@/lib/apiClient";
-import { useAdminQueryId } from "@/lib/adminRecordRefs";
-import TableRow from "@/components/TableRow";
 import { useSearchParams } from "next/navigation";
+import { AlertTriangle, ArrowDown, ArrowUp, ArrowUpDown, Check, ChevronRight, Copy, ExternalLink, Link2, Loader2, MapPin, Search, Users, X } from "lucide-react";
+import apiClient from "@/lib/apiClient";
+import { useAdminHref, useAdminQueryId } from "@/lib/adminRecordRefs";
+import DriversHeader, { DRIVER_MOTION_CSS, DriverPanel, FigureBar, REWARD_TABS, initials, titleCase } from "@/components/admin/drivers/DriversHeader";
 
 const api = apiClient;
 
-function authify() {}
-
-// Input sanitization helper
-function sanitizeInput(input: string): string {
-  return input.trim().replace(/[<>]/g, "");
-}
-
-// Validate driver ID
-function isValidDriverId(id: number | null): boolean {
-  return id !== null && Number.isInteger(id) && id > 0;
-}
-
-type Driver = {
-  id: number;
+type Driver = { id: number; name: string; email: string; phone?: string; suspendedAt?: string | null; createdAt?: string };
+type Referral = {
+  id: string;
   name: string;
   email: string;
   phone?: string;
-  suspendedAt?: string | null;
-  createdAt?: string;
+  registeredAs?: "OWNER" | "DRIVER" | "CUSTOMER" | "USER" | "TRAVELLER";
+  status: "active" | "completed";
+  joinedAt: string;
+  registeredAt: string;
+  linkSharedAt: string;
+  region?: string | null;
+  district?: string | null;
+  spend?: number;
+  creditsEarned: number;
 };
-
 type ReferralData = {
-  driver: Driver & {
-    region?: string | null;
-    district?: string | null;
-  };
+  driver: Driver & { region?: string | null; district?: string | null };
   referralCode: string;
   referralLink: string;
   totalReferrals: number;
   activeReferrals: number;
   totalCredits: number;
   pendingCredits: number;
-  referrals: Array<{
-    id: string;
-    name: string;
-    email: string;
-    phone?: string;
-    registeredAs?: "OWNER" | "DRIVER" | "CUSTOMER" | "USER" | "TRAVELLER";
-    status: "active" | "completed";
-    joinedAt: string;
-    registeredAt: string;
-    linkSharedAt: string;
-    region?: string | null;
-    district?: string | null;
-    spend?: number;
-    creditsEarned: number;
-  }>;
+  referrals: Referral[];
 };
+type Tab = "all" | "with" | "none" | "suspended";
+type SortKey = "driver" | "referred" | "active" | "credits" | "pending" | "last";
+type RefSort = "name" | "registered" | "as" | "status" | "spend" | "credits";
 
-type FilterType = "all" | "active" | "suspended" | "recent" | "high_rated";
-type SortType = "name_asc" | "name_desc" | "newest" | "oldest";
+const REG_TH = "whitespace-nowrap border border-solid border-neutral-200 bg-neutral-100 px-3 py-2.5 text-[13px] font-semibold text-neutral-700";
+const REG_TD = "h-11 border border-solid border-neutral-200 px-3 py-1.5 align-middle";
+const EAT_TZ = "Africa/Dar_es_Salaam";
+const PAGE_SIZE = 20;
+const tzs = (n: number | null | undefined) => `TZS ${Math.round(Number(n ?? 0)).toLocaleString()}`;
+const eatStamp = (iso: string | null | undefined) => {
+  const d = new Date(String(iso ?? ""));
+  return iso && Number.isFinite(d.getTime())
+    ? `${d.toLocaleString("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", hour12: false, timeZone: EAT_TZ })} EAT`
+    : "Not recorded";
+};
+const eatDay = (iso: string | null | undefined) => {
+  const d = new Date(String(iso ?? ""));
+  return iso && Number.isFinite(d.getTime()) ? d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: EAT_TZ }) : "-";
+};
+const ROLE = (r?: Referral["registeredAs"]) =>
+  r === "OWNER" ? { label: "Owner", tone: "bg-violet-500", chip: "bg-violet-50 text-violet-800 ring-violet-200" }
+    : r === "DRIVER" ? { label: "Driver", tone: "bg-sky-500", chip: "bg-sky-50 text-sky-800 ring-sky-200" }
+      : { label: "Traveller", tone: "bg-[#02665e]", chip: "bg-emerald-50 text-emerald-800 ring-emerald-200" };
+const place = (r: { district?: string | null; region?: string | null }) => [r.district, r.region].filter(Boolean).join(", ");
+const lastJoin = (d?: ReferralData) => (d?.referrals ?? []).reduce<string | null>((m, r) => (!m || new Date(r.registeredAt) > new Date(m) ? r.registeredAt : m), null);
+
+/** Runs fn over items a few at a time, reporting each result as it lands. */
+async function eachLimited<T>(items: T[], limit: number, fn: (item: T) => Promise<void>) {
+  let i = 0;
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (i < items.length) {
+      const item = items[i++];
+      await fn(item);
+    }
+  });
+  await Promise.all(workers);
+}
+
+function Sortable<K extends string>({ k, label, sortBy, sortDir, onSort, align = "left" }: { k: K; label: string; sortBy: K; sortDir: "asc" | "desc"; onSort: (k: K) => void; align?: "left" | "right" | "center" }) {
+  return (
+    <th scope="col" className={`${REG_TH} ${align === "right" ? "text-right" : align === "center" ? "text-center" : "text-left"}`}>
+      <button type="button" onClick={() => onSort(k)}
+        className={`inline-flex cursor-pointer items-center gap-1 border-0 bg-transparent p-0 text-[13px] font-semibold [font-family:inherit] ${sortBy === k ? "text-[#02665e]" : "text-neutral-700 hover:text-[#02665e]"}`}>
+        {label}
+        {sortBy === k ? (sortDir === "asc" ? <ArrowUp className="h-3 w-3" aria-hidden /> : <ArrowDown className="h-3 w-3" aria-hidden />) : <ArrowUpDown className="h-3 w-3 text-neutral-400" aria-hidden />}
+      </button>
+    </th>
+  );
+}
 
 export default function AdminDriversReferralsPage() {
   const searchParams = useSearchParams();
   const queryDriverId = useAdminQueryId("driver", searchParams?.get("driverId"), "driverId");
+  const recordHref = useAdminHref();
+
   const [drivers, setDrivers] = useState<Driver[]>([]);
-  const [selectedDriver, setSelectedDriver] = useState<number | null>(null);
-  const [referralData, setReferralData] = useState<ReferralData | null>(null);
+  const [byDriver, setByDriver] = useState<Record<number, ReferralData | "error">>({});
   const [loading, setLoading] = useState(true);
-  const [loadingReferrals, setLoadingReferrals] = useState(false);
-  const [search, setSearch] = useState("");
-  const [debouncedSearch, setDebouncedSearch] = useState("");
-  const [filter, setFilter] = useState<FilterType>("all");
-  const [sort, setSort] = useState<SortType>("name_asc");
-  const [viewingReferral, setViewingReferral] = useState<ReferralData["referrals"][0] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [referralsError, setReferralsError] = useState<string | null>(null);
-  const searchTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const [search, setSearch] = useState("");
+  const [tab, setTab] = useState<Tab>("all");
+  const [sortBy, setSortBy] = useState<SortKey>("referred");
+  const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
+  const [page, setPage] = useState(1);
+  const [openId, setOpenId] = useState<number | null>(null);
+  const [viewing, setViewing] = useState<Referral | null>(null);
+  const [copied, setCopied] = useState<string | null>(null);
+  const [refSort, setRefSort] = useState<RefSort>("registered");
+  const [refDir, setRefDir] = useState<"asc" | "desc">("desc");
 
-  // Debounce search input
-  useEffect(() => {
-    if (searchTimeoutRef.current) {
-      clearTimeout(searchTimeoutRef.current);
-    }
-    searchTimeoutRef.current = setTimeout(() => {
-      setDebouncedSearch(search);
-    }, 300);
-    return () => {
-      if (searchTimeoutRef.current) {
-        clearTimeout(searchTimeoutRef.current);
-      }
-    };
-  }, [search]);
-
-  useEffect(() => {
-    authify();
-    loadDrivers();
-  }, []);
-
-  useEffect(() => {
-    const id = queryDriverId ?? 0;
-    if (!Number.isFinite(id) || id <= 0) return;
-    if (!drivers.length) return;
-    if (selectedDriver === id) return;
-    const exists = drivers.some((d) => d.id === id);
-    if (!exists) return;
-    void loadDriverReferrals(id);
-  }, [queryDriverId, drivers, selectedDriver]);
-
-  async function loadDrivers() {
+  const load = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-        const r = await api.get<{ items: Driver[]; total: number }>("/api/admin/drivers", { 
-          params: { page: 1, pageSize: 500 }
+      const r = await api.get<{ items: Driver[] }>("/api/admin/drivers", { params: { page: 1, pageSize: 500 } });
+      const list = r.data?.items ?? [];
+      setDrivers(list);
+      setByDriver({});
+      setLoading(false);
+      await eachLimited(list, 6, async (d) => {
+        try {
+          const res = await api.get<ReferralData>(`/api/admin/drivers/${d.id}/referrals`);
+          setByDriver((m) => ({ ...m, [d.id]: res.data }));
+        } catch {
+          setByDriver((m) => ({ ...m, [d.id]: "error" }));
+        }
       });
-      const driversList = r.data?.items ?? [];
-      setDrivers(driversList);
     } catch (err: any) {
-      const errorMessage = err?.response?.data?.error || err?.message || "Failed to load drivers";
-      setError(errorMessage);
-      console.error("Failed to load drivers", err);
+      setError(err?.response?.data?.error || "Drivers could not be loaded.");
       setDrivers([]);
-    } finally {
       setLoading(false);
     }
-  }
-
-  async function loadDriverReferrals(driverId: number) {
-    if (!isValidDriverId(driverId)) {
-      setReferralsError("Invalid driver ID");
-      return;
-    }
-
-    setLoadingReferrals(true);
-    setReferralsError(null);
-    try {
-      const r = await api.get<ReferralData>(`/api/admin/drivers/${driverId}/referrals`);
-      setReferralData(r.data);
-      setSelectedDriver(driverId);
-    } catch (err: any) {
-      const errorMessage = err?.response?.data?.error || err?.message || "Failed to load driver referrals";
-      setReferralsError(errorMessage);
-      console.error("Failed to load driver referrals", err);
-      setReferralData(null);
-    } finally {
-      setLoadingReferrals(false);
-    }
-  }
-
-  const handleSearchChange = useCallback((value: string) => {
-    const sanitized = sanitizeInput(value);
-    setSearch(sanitized);
   }, []);
 
-  const filteredDrivers = drivers
-    .filter((d) => {
-      // Search filter (using debounced search)
-      const matchesSearch = 
-        !debouncedSearch ||
-        d.name.toLowerCase().includes(debouncedSearch.toLowerCase()) ||
-        d.email.toLowerCase().includes(debouncedSearch.toLowerCase()) ||
-        (d.phone && d.phone.toLowerCase().includes(debouncedSearch.toLowerCase()));
-      
-      if (!matchesSearch) return false;
+  useEffect(() => { void load(); }, [load]);
 
-      // Status filter
-      switch (filter) {
-        case "active":
-          return !d.suspendedAt;
-        case "suspended":
-          return !!d.suspendedAt;
-        case "recent":
-          if (!d.createdAt) return false;
-          const createdDate = new Date(d.createdAt);
-          const weekAgo = new Date();
-          weekAgo.setDate(weekAgo.getDate() - 7);
-          return createdDate >= weekAgo;
-        case "high_rated":
-          // For now, show all if we don't have rating data
-          return true;
-        default:
-          return true;
-      }
-    })
-    .sort((a, b) => {
-      switch (sort) {
-        case "name_asc":
-          return a.name.localeCompare(b.name);
-        case "name_desc":
-          return b.name.localeCompare(a.name);
-        case "newest":
-          const dateA = a.createdAt ? new Date(a.createdAt).getTime() : 0;
-          const dateB = b.createdAt ? new Date(b.createdAt).getTime() : 0;
-          return dateB - dateA;
-        case "oldest":
-          const dateA2 = a.createdAt ? new Date(a.createdAt).getTime() : 0;
-          const dateB2 = b.createdAt ? new Date(b.createdAt).getTime() : 0;
-          return dateA2 - dateB2;
-        default:
-          return 0;
-      }
+  useEffect(() => {
+    if (queryDriverId && queryDriverId > 0 && drivers.some((d) => d.id === queryDriverId)) setOpenId(queryDriverId);
+  }, [queryDriverId, drivers]);
+
+  const dataOf = (id: number) => {
+    const v = byDriver[id];
+    return v && v !== "error" ? v : undefined;
+  };
+  const loaded = Object.keys(byDriver).length;
+  const scanning = !loading && loaded < drivers.length;
+
+  const all = useMemo(() => Object.values(byDriver).filter((v): v is ReferralData => v !== "error"), [byDriver]);
+  const peopleTotal = all.reduce((n, d) => n + (d.totalReferrals || 0), 0);
+  const creditsTotal = all.reduce((n, d) => n + (d.totalCredits || 0), 0);
+  const pendingTotal = all.reduce((n, d) => n + (d.pendingCredits || 0), 0);
+  const referrers = all.filter((d) => d.totalReferrals > 0).length;
+
+  const mix = useMemo(() => {
+    const m = { Traveller: 0, Owner: 0, Driver: 0 } as Record<string, number>;
+    for (const d of all) for (const r of d.referrals) m[ROLE(r.registeredAs).label] += 1;
+    return (["Traveller", "Owner", "Driver"] as const).map((k) => ({ k, n: m[k], tone: ROLE(k === "Owner" ? "OWNER" : k === "Driver" ? "DRIVER" : "TRAVELLER").tone }));
+  }, [all]);
+  const mixTotal = mix.reduce((n, m) => n + m.n, 0);
+
+  const top = useMemo(
+    () => drivers.map((d) => ({ d, x: dataOf(d.id) })).filter((r) => (r.x?.totalReferrals ?? 0) > 0).sort((a, b) => (b.x!.totalReferrals - a.x!.totalReferrals) || (b.x!.totalCredits - a.x!.totalCredits)).slice(0, 5),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [drivers, byDriver],
+  );
+  const topMax = top[0]?.x?.totalReferrals ?? 1;
+
+  const counts = {
+    all: drivers.length,
+    with: drivers.filter((d) => (dataOf(d.id)?.totalReferrals ?? 0) > 0).length,
+    none: drivers.filter((d) => dataOf(d.id) && dataOf(d.id)!.totalReferrals === 0).length,
+    suspended: drivers.filter((d) => d.suspendedAt).length,
+  };
+
+  const rows = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const list = drivers.filter((d) => {
+      const x = dataOf(d.id);
+      if (tab === "with" && !((x?.totalReferrals ?? 0) > 0)) return false;
+      if (tab === "none" && !(x && x.totalReferrals === 0)) return false;
+      if (tab === "suspended" && !d.suspendedAt) return false;
+      if (!q) return true;
+      return d.name.toLowerCase().includes(q) || d.email.toLowerCase().includes(q) || String(d.phone ?? "").includes(q) || String(x?.referralCode ?? "").toLowerCase().includes(q);
     });
+    const read = (d: Driver): string | number => {
+      const x = dataOf(d.id);
+      switch (sortBy) {
+        case "driver": return d.name.toLowerCase();
+        case "referred": return x?.totalReferrals ?? -1;
+        case "active": return x?.activeReferrals ?? -1;
+        case "credits": return x?.totalCredits ?? -1;
+        case "pending": return x?.pendingCredits ?? -1;
+        case "last": return lastJoin(x) ? new Date(lastJoin(x)!).getTime() : 0;
+      }
+    };
+    return list.sort((a, b) => {
+      const av = read(a);
+      const bv = read(b);
+      const cmp = typeof av === "number" && typeof bv === "number" ? av - bv : String(av).localeCompare(String(bv));
+      return (sortDir === "asc" ? cmp : -cmp) || a.name.localeCompare(b.name);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [drivers, byDriver, search, tab, sortBy, sortDir]);
+
+  useEffect(() => setPage(1), [search, tab, sortBy, sortDir]);
+  const pages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
+  const safePage = Math.min(page, pages);
+  const start = (safePage - 1) * PAGE_SIZE;
+  const paged = rows.slice(start, start + PAGE_SIZE);
+
+  const onSort = (k: SortKey) => {
+    if (sortBy === k) setSortDir((p) => (p === "asc" ? "desc" : "asc"));
+    else { setSortBy(k); setSortDir(k === "driver" ? "asc" : "desc"); }
+  };
+  const onRefSort = (k: RefSort) => {
+    if (refSort === k) setRefDir((p) => (p === "asc" ? "desc" : "asc"));
+    else { setRefSort(k); setRefDir(k === "name" || k === "as" || k === "status" ? "asc" : "desc"); }
+  };
+
+  const copy = async (key: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(key);
+      setTimeout(() => setCopied(null), 1600);
+    } catch {
+      /* clipboard blocked */
+    }
+  };
+
+  const open = openId != null ? drivers.find((d) => d.id === openId) ?? null : null;
+  const openData = openId != null ? byDriver[openId] : undefined;
+  const openRefs = useMemo(() => {
+    const list = openData && openData !== "error" ? [...openData.referrals] : [];
+    const read = (r: Referral): string | number => {
+      switch (refSort) {
+        case "name": return r.name.toLowerCase();
+        case "registered": return new Date(r.registeredAt).getTime() || 0;
+        case "as": return ROLE(r.registeredAs).label;
+        case "status": return r.status;
+        case "spend": return r.spend ?? 0;
+        case "credits": return r.creditsEarned ?? 0;
+      }
+    };
+    return list.sort((a, b) => {
+      const av = read(a);
+      const bv = read(b);
+      const cmp = typeof av === "number" && typeof bv === "number" ? av - bv : String(av).localeCompare(String(bv));
+      return refDir === "asc" ? cmp : -cmp;
+    });
+  }, [openData, refSort, refDir]);
+
+  useEffect(() => {
+    if (openId == null) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { if (viewing) setViewing(null); else setOpenId(null); } };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [openId, viewing]);
+
+  const CopyBtn = ({ k, text, label }: { k: string; text: string; label: string }) => (
+    <button type="button" onClick={(e) => { e.stopPropagation(); void copy(k, text); }} aria-label={label}
+      className="inline-flex h-6 w-6 flex-shrink-0 cursor-pointer items-center justify-center rounded border border-solid border-neutral-200 bg-white text-neutral-500 hover:text-[#02665e]">
+      {copied === k ? <Check className="h-3 w-3 text-[#02665e]" aria-hidden /> : <Copy className="h-3 w-3" aria-hidden />}
+    </button>
+  );
 
   return (
-    <div className="space-y-4 lg:space-y-6 w-full overflow-x-hidden" style={{ maxWidth: '100%', boxSizing: 'border-box' }}>
-      {/* Premium Banner */}
-      <div style={{ position: "relative", borderRadius: "1.25rem", overflow: "hidden", background: "linear-gradient(135deg, #0e2a7a 0%, #0a5c82 38%, #02665e 100%)", boxShadow: "0 28px 65px -15px rgba(2,102,94,0.45), 0 8px 22px -8px rgba(14,42,122,0.50)", padding: "2rem 2rem 1.75rem", maxWidth: "100%", boxSizing: "border-box" }}>
-        <svg style={{ position: "absolute", inset: 0, width: "100%", height: "100%", opacity: 0.13, pointerEvents: "none" }} viewBox="0 0 900 160" preserveAspectRatio="xMidYMid slice">
-          <circle cx="820" cy="30" r="90" fill="none" stroke="white" strokeWidth="1.2" />
-          <circle cx="820" cy="30" r="55" fill="none" stroke="white" strokeWidth="0.7" />
-          <circle cx="60" cy="140" r="70" fill="none" stroke="white" strokeWidth="1.0" />
-          <line x1="0" y1="40" x2="900" y2="40" stroke="white" strokeWidth="0.4" />
-          <line x1="0" y1="80" x2="900" y2="80" stroke="white" strokeWidth="0.4" />
-          <line x1="0" y1="120" x2="900" y2="120" stroke="white" strokeWidth="0.4" />
-          <polyline points="0,135 100,115 200,100 320,88 440,72 540,90 640,62 740,46 840,55 900,42" fill="none" stroke="white" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
-          <polygon points="0,135 100,115 200,100 320,88 440,72 540,90 640,62 740,46 840,55 900,42 900,160 0,160" fill="white" opacity={0.06} />
-          <polyline points="0,148 100,138 200,128 320,135 440,118 540,130 640,108 740,118 840,100 900,88" fill="none" stroke="white" strokeWidth="1.2" strokeDasharray="6 4" opacity={0.5} />
-          <circle cx="540" cy="90" r="5" fill="white" opacity={0.75} />
-          <circle cx="740" cy="46" r="5" fill="white" opacity={0.75} />
-          <circle cx="900" cy="42" r="5" fill="white" opacity={0.75} />
-          <defs><radialGradient id="refBannerGlow" cx="50%" cy="50%" r="50%"><stop offset="0%" stopColor="white" stopOpacity="0.12" /><stop offset="100%" stopColor="white" stopOpacity="0" /></radialGradient></defs>
-          <ellipse cx="450" cy="95" rx="200" ry="70" fill="url(#refBannerGlow)" />
-        </svg>
-        <div style={{ position: "relative", zIndex: 1, display: "flex", alignItems: "center", gap: "1rem", marginBottom: "1.5rem" }}>
-          <div style={{ width: 46, height: 46, borderRadius: "50%", background: "rgba(255,255,255,0.10)", border: "1.5px solid rgba(255,255,255,0.18)", boxShadow: "0 0 0 8px rgba(255,255,255,0.05)", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
-            <UserPlus style={{ width: 22, height: 22, color: "white" }} />
-          </div>
-          <div>
-            <h1 style={{ fontSize: "1.35rem", fontWeight: 800, color: "white", margin: 0, letterSpacing: "-0.01em" }}>Driver Referrals</h1>
-            <p style={{ fontSize: "0.78rem", color: "rgba(255,255,255,0.62)", margin: "2px 0 0" }}>Referral programs · credit earnings · driver network growth tracking</p>
-          </div>
-        </div>
-        <div style={{ position: "relative", zIndex: 1, display: "flex", flexWrap: "wrap", gap: "0.75rem" }}>
-          <div style={{ background: "rgba(255,255,255,0.10)", border: "1px solid rgba(255,255,255,0.20)", borderRadius: "0.85rem", padding: "0.6rem 1rem", minWidth: 100 }}>
-            <div style={{ fontSize: "0.63rem", fontWeight: 700, color: "rgba(255,255,255,0.70)", letterSpacing: "0.08em", textTransform: "uppercase" }}>Total Drivers</div>
-            {loading ? (
-              <div style={{ height: 28, background: "rgba(255,255,255,0.12)", borderRadius: "0.4rem", marginTop: 4, width: 60 }} />
-            ) : (
-              <div style={{ fontSize: "1.3rem", fontWeight: 900, color: "white", fontVariantNumeric: "tabular-nums", lineHeight: 1.2 }}>{drivers.length.toLocaleString()}</div>
-            )}
-          </div>
-          <div style={{ background: "rgba(16,185,129,0.16)", border: "1px solid rgba(16,185,129,0.35)", borderRadius: "0.85rem", padding: "0.6rem 1rem", minWidth: 100 }}>
-            <div style={{ fontSize: "0.63rem", fontWeight: 700, color: "rgba(110,231,183,0.85)", letterSpacing: "0.08em", textTransform: "uppercase" }}>Active</div>
-            {loading ? (
-              <div style={{ height: 28, background: "rgba(255,255,255,0.12)", borderRadius: "0.4rem", marginTop: 4, width: 60 }} />
-            ) : (
-              <div style={{ fontSize: "1.3rem", fontWeight: 900, color: "#6ee7b7", fontVariantNumeric: "tabular-nums", lineHeight: 1.2 }}>{drivers.filter(d => !d.suspendedAt).length.toLocaleString()}</div>
-            )}
-          </div>
-          <div style={{ background: "rgba(239,68,68,0.14)", border: "1px solid rgba(239,68,68,0.32)", borderRadius: "0.85rem", padding: "0.6rem 1rem", minWidth: 110 }}>
-            <div style={{ fontSize: "0.63rem", fontWeight: 700, color: "rgba(252,165,165,0.85)", letterSpacing: "0.08em", textTransform: "uppercase" }}>Suspended</div>
-            {loading ? (
-              <div style={{ height: 28, background: "rgba(255,255,255,0.12)", borderRadius: "0.4rem", marginTop: 4, width: 60 }} />
-            ) : (
-              <div style={{ fontSize: "1.3rem", fontWeight: 900, color: "#fca5a5", fontVariantNumeric: "tabular-nums", lineHeight: 1.2 }}>{drivers.filter(d => !!d.suspendedAt).length.toLocaleString()}</div>
-            )}
-          </div>
-          <div style={{ background: "rgba(14,165,233,0.14)", border: "1px solid rgba(14,165,233,0.32)", borderRadius: "0.85rem", padding: "0.6rem 1rem", minWidth: 120 }}>
-            <div style={{ fontSize: "0.63rem", fontWeight: 700, color: "rgba(125,211,252,0.85)", letterSpacing: "0.08em", textTransform: "uppercase" }}>Showing Results</div>
-            {loading ? (
-              <div style={{ height: 28, background: "rgba(255,255,255,0.12)", borderRadius: "0.4rem", marginTop: 4, width: 60 }} />
-            ) : (
-              <div style={{ fontSize: "1.3rem", fontWeight: 900, color: "#7dd3fc", fontVariantNumeric: "tabular-nums", lineHeight: 1.2 }}>{filteredDrivers.length.toLocaleString()}</div>
-            )}
-          </div>
-        </div>
-      </div>
+    <div className="drv w-full min-w-0 space-y-4">
+      <style>{DRIVER_MOTION_CSS}</style>
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 lg:gap-6 w-full" style={{ maxWidth: '100%', boxSizing: 'border-box' }}>
-        <div className="lg:col-span-1 w-full" style={{ minWidth: 0, maxWidth: '100%', overflow: 'hidden' }}>
-          <div style={{ borderRadius: "1rem", border: "1px solid rgba(255,255,255,0.08)", boxShadow: "0 8px 32px rgba(0,0,0,0.45), inset 0 1px 0 rgba(255,255,255,0.06)", background: "linear-gradient(135deg, #0a1a19 0%, #0d2320 60%, #0a1f2e 100%)", overflow: "hidden" }} className="flex flex-col h-full max-h-[calc(100vh-200px)] w-full">
-            {/* Search & Filters Section */}
-            <div style={{ borderBottom: "1px solid rgba(255,255,255,0.07)", flexShrink: 0, padding: "1rem", boxSizing: "border-box", overflow: "hidden" }} className="w-full">
-              {/* Search Bar */}
-              <div className="relative w-full mb-4 group" style={{ maxWidth: '100%', boxSizing: 'border-box' }}>
-                <div className="absolute inset-y-0 left-0 flex items-center pl-3 pointer-events-none z-10">
-                  <Search className="h-4 w-4 transition-colors duration-200" style={{ color: 'rgba(255,255,255,0.38)' }} />
-                </div>
-                <input
-                  type="text"
-                  placeholder="Search by name, email, or phone..."
-                  value={search}
-                  onChange={(e) => handleSearchChange(e.target.value)}
-                  maxLength={100}
-                  className="w-full pl-10 pr-10 py-2.5 text-sm rounded-xl outline-none transition-all duration-200 placeholder:text-white/30"
-                  style={{ 
-                    boxSizing: 'border-box',
-                    maxWidth: '100%',
-                    background: 'rgba(255,255,255,0.07)',
-                    border: '1px solid rgba(255,255,255,0.12)',
-                    color: 'rgba(255,255,255,0.88)',
-                  }}
-                />
-                {search && (
-                  <button
-                    onClick={() => setSearch("")}
-                    aria-label="Clear search"
-                    className="absolute inset-y-0 right-0 flex items-center pr-3 active:scale-95 transition-all duration-200"
-                    style={{ color: 'rgba(255,255,255,0.40)' }}
-                  >
-                    <X className="h-4 w-4" />
-                  </button>
-                )}
-              </div>
+      <DriversHeader
+        kicker="Rewards"
+        title="Driver referrals"
+        subtitle="People who joined NoLSAF through a driver's link, and the credits it earned that driver."
+        loading={loading}
+        onRefresh={() => void load()}
+        activeHref="/admin/drivers/referrals"
+        tabs={REWARD_TABS}
+        figures={[
+          { label: "People referred", value: peopleTotal, hint: scanning ? `Counting, ${loaded} of ${drivers.length} drivers` : undefined },
+          { label: "Drivers referring", value: referrers, visual: <FigureBar pct={drivers.length ? (referrers / drivers.length) * 100 : 0} />, hint: `of ${drivers.length} drivers` },
+          { label: "Credits earned", value: tzs(creditsTotal) },
+          { label: "Not paid yet", value: tzs(pendingTotal), warn: pendingTotal > 0 },
+        ]}
+      />
 
-              {/* Filter Chips */}
-              <div className="flex flex-wrap gap-2 mb-4">
-                {(["all", "active", "suspended", "recent"] as FilterType[]).map((filterType) => (
-                  <button
-                    key={filterType}
-                    onClick={() => setFilter(filterType)}
-                    style={filter === filterType ? { background: 'rgba(16,185,129,0.28)', border: '1px solid rgba(16,185,129,0.55)', color: '#6ee7b7', borderRadius: '9999px', padding: '0.4rem 0.9rem', fontSize: '0.75rem', fontWeight: 600, cursor: 'pointer', transition: 'all 0.2s' } : { background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.12)', color: 'rgba(255,255,255,0.60)', borderRadius: '9999px', padding: '0.4rem 0.9rem', fontSize: '0.75rem', fontWeight: 500, cursor: 'pointer', transition: 'all 0.2s' }}
-                  >
-                    {filterType === "all" && "All"}
-                    {filterType === "active" && "Active"}
-                    {filterType === "suspended" && "Suspended"}
-                    {filterType === "recent" && "Recent"}
-                  </button>
-                ))}
-              </div>
+      {error ? (
+        <div className="flex items-center gap-2 rounded-lg border border-solid border-rose-200 bg-rose-50 px-4 py-2.5 text-[13px] text-rose-700"><AlertTriangle className="h-4 w-4" aria-hidden />{error}</div>
+      ) : null}
 
-              {/* Sort Dropdown */}
-              <div className="relative group mb-3">
-                <select
-                  value={sort}
-                  onChange={(e) => setSort(e.target.value as SortType)}
-                  aria-label="Sort drivers"
-                  className="w-full px-3 py-2 text-xs font-medium rounded-xl outline-none cursor-pointer"
-                  style={{ 
-                    boxSizing: 'border-box',
-                    background: 'rgba(255,255,255,0.07)',
-                    border: '1px solid rgba(255,255,255,0.12)',
-                    color: 'rgba(255,255,255,0.80)',
-                  }}
-                >
-                  <option value="name_asc">Name (A-Z)</option>
-                  <option value="name_desc">Name (Z-A)</option>
-                  <option value="newest">Newest First</option>
-                  <option value="oldest">Oldest First</option>
-                </select>
-              </div>
-
-              {/* Results Count */}
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0.4rem 0.6rem', background: 'rgba(255,255,255,0.05)', borderRadius: '0.5rem', border: '1px solid rgba(255,255,255,0.08)' }}>
-                <span style={{ fontSize: '0.72rem', fontWeight: 500, color: 'rgba(255,255,255,0.55)' }}>
-                  <span style={{ color: '#6ee7b7', fontWeight: 700 }}>{filteredDrivers.length}</span>{" "}
-                  driver{filteredDrivers.length !== 1 ? 's' : ''} found
-                </span>
-                {(search || filter !== "all" || sort !== "name_asc") && (
-                  <button
-                    onClick={() => {
-                      setSearch("");
-                      setFilter("all");
-                      setSort("name_asc");
-                    }}
-                    style={{ fontSize: '0.72rem', color: '#6ee7b7', fontWeight: 600, background: 'none', border: 'none', cursor: 'pointer' }}
-                  >
-                    Reset
-                  </button>
-                )}
-              </div>
-            </div>
-            <div className="overflow-y-auto flex-1 min-h-0 w-full max-w-full scrollbar-thin" style={{ scrollbarColor: 'rgba(255,255,255,0.15) transparent' }}>
-              {loading ? (
-                <div className="flex flex-col items-center justify-center py-12 px-4">
-                  <Loader2 className="h-8 w-8 text-emerald-400 animate-spin mb-4" />
-                  <p className="text-sm font-medium" style={{ color: 'rgba(255,255,255,0.65)' }}>Loading drivers...</p>
-                </div>
-              ) : error ? (
-                <div className="flex flex-col items-center justify-center py-12 px-4">
-                  <AlertCircle className="h-12 w-12 text-red-400 mb-4" />
-                  <p className="text-sm font-medium mb-2" style={{ color: 'rgba(255,255,255,0.80)' }}>Failed to load drivers</p>
-                  <p className="text-xs text-center mb-4" style={{ color: 'rgba(255,255,255,0.45)' }}>{error}</p>
-                  <button
-                    onClick={loadDrivers}
-                    className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-emerald-600 rounded-lg hover:bg-emerald-700 transition-colors"
-                  >
-                    <RefreshCw className="h-4 w-4" />
-                    Retry
-                  </button>
-                </div>
-              ) : filteredDrivers.length > 0 ? (
-                filteredDrivers.map((driver, index) => (
-                  <div
-                    key={driver.id}
-                    onClick={() => {
-                      if (isValidDriverId(driver.id)) {
-                        loadDriverReferrals(driver.id);
-                      }
-                    }}
-                    className="group p-3 sm:p-4 cursor-pointer transition-all duration-300 w-full max-w-full box-border"
-                    style={{ borderLeft: selectedDriver === driver.id ? '4px solid #059669' : '4px solid transparent', background: selectedDriver === driver.id ? 'rgba(16,185,129,0.15)' : undefined, borderBottom: '1px solid rgba(255,255,255,0.05)', animationDelay: `${index * 20}ms` }}
-                  >
-                    <div className="flex items-center gap-2 sm:gap-3 min-w-0">
-                      <div className={`h-10 w-10 sm:h-12 sm:w-12 rounded-full flex items-center justify-center flex-shrink-0 transition-all duration-300 ${
-                        selectedDriver === driver.id
-                          ? "bg-gradient-to-br from-emerald-500 to-emerald-600 shadow-lg shadow-emerald-500/30 scale-110"
-                          : ""
-                      }`} style={selectedDriver !== driver.id ? { background: 'rgba(16,185,129,0.18)', border: '1px solid rgba(16,185,129,0.25)' } : {}}>
-                        <Truck className={`h-5 w-5 sm:h-6 sm:w-6 transition-colors duration-300 ${
-                          selectedDriver === driver.id ? "text-white" : "text-emerald-400"
-                        }`} />
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-2">
-                          <p className="font-semibold text-sm sm:text-base truncate" style={{ color: 'rgba(255,255,255,0.90)' }}>
-                            {driver.name}
-                          </p>
-                          {driver.suspendedAt && (
-                            <span className="px-1.5 py-0.5 text-xs font-medium bg-red-100 text-red-700 rounded-full animate-pulse">
-                              Suspended
-                            </span>
-                          )}
-                        </div>
-                        <p className="text-xs truncate mt-0.5" style={{ color: 'rgba(255,255,255,0.45)' }}>{driver.email}</p>
-                      </div>
-                      {selectedDriver === driver.id && (
-                        <div className="flex-shrink-0">
-                          <div className="h-2 w-2 rounded-full bg-emerald-600 animate-pulse"></div>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                ))
-              ) : (
-                <div className="flex flex-col items-center justify-center py-12 px-4">
-                  <div className="h-16 w-16 rounded-full flex items-center justify-center mb-4" style={{ background: 'rgba(255,255,255,0.07)' }}>
-                    <Search className="h-8 w-8" style={{ color: 'rgba(255,255,255,0.35)' }} />
-                  </div>
-                  <p className="text-sm font-medium mb-1" style={{ color: 'rgba(255,255,255,0.65)' }}>No drivers found</p>
-                  <p className="text-xs text-center" style={{ color: 'rgba(255,255,255,0.38)' }}>Try adjusting your search or filters</p>
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-
-        <div className="lg:col-span-2 w-full max-w-full min-w-0">
-          {loadingReferrals ? (
-            <div className="bg-white rounded-lg border border-gray-200 shadow-sm p-4 lg:p-6">
-              <div className="flex flex-col items-center justify-center py-12">
-                <Loader2 className="h-8 w-8 text-emerald-600 animate-spin mb-4" />
-                <p className="text-sm font-medium text-gray-700">Loading referral data...</p>
-              </div>
-            </div>
-          ) : referralsError ? (
-            <div className="bg-white rounded-lg border border-gray-200 shadow-sm p-4 lg:p-6">
-              <div className="flex flex-col items-center justify-center py-12">
-                <AlertCircle className="h-12 w-12 text-red-500 mb-4" />
-                <p className="text-sm font-medium text-gray-700 mb-2">Failed to load referral data</p>
-                <p className="text-xs text-gray-500 text-center mb-4">{referralsError}</p>
-                {selectedDriver && (
-                  <button
-                    onClick={() => loadDriverReferrals(selectedDriver)}
-                    className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-emerald-600 rounded-lg hover:bg-emerald-700 transition-colors"
-                  >
-                    <RefreshCw className="h-4 w-4" />
-                    Retry
-                  </button>
-                )}
-              </div>
-            </div>
-          ) : referralData ? (
-            <div className="bg-white rounded-lg border border-gray-200 shadow-sm p-4 lg:p-6 overflow-hidden w-full max-w-full min-w-0 box-border">
-              <div className="mb-4 lg:mb-6">
-                <h2 className="text-lg lg:text-xl font-bold text-gray-900 mb-2 break-words">{referralData.driver.name}</h2>
-                <p className="text-xs lg:text-sm text-gray-500 break-words">{referralData.driver.email}</p>
-              </div>
-
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5 lg:gap-3.5 mb-4 lg:mb-6">
-                <div className="bg-blue-50 rounded-lg p-3 md:p-3.5 border border-blue-100">
-                  <p className="text-xl font-bold text-blue-600 leading-tight">{referralData.totalReferrals}</p>
-                  <p className="text-xs md:text-sm text-gray-600 mt-1">Total Referrals</p>
-                </div>
-                <div className="bg-emerald-50 rounded-lg p-3 md:p-3.5 border border-emerald-100">
-                  <p className="text-xl font-bold text-emerald-600 leading-tight">{referralData.activeReferrals}</p>
-                  <p className="text-xs md:text-sm text-gray-600 mt-1">Active</p>
-                </div>
-                {referralData.totalCredits > 0 ? (
-                  <Link
-                    href={`/admin/driver/referral${selectedDriver ? `?driverId=${selectedDriver}` : ""}`}
-                    className="bg-amber-50 rounded-lg p-3 md:p-3.5 border border-amber-100 hover:border-amber-200 hover:shadow-md transition-all duration-200 transform hover:-translate-y-0.5 block no-underline"
-                  >
-                    <p className="text-xl font-bold text-amber-600 leading-tight">{referralData.totalCredits}</p>
-                    <p className="text-xs md:text-sm text-gray-600 mt-1">Total Credits</p>
-                    <span className="text-[11px] font-semibold text-emerald-700 inline-flex items-center gap-1 mt-2">
-                      Manage credits <ExternalLink className="h-3 w-3" />
-                    </span>
-                  </Link>
-                ) : (
-                  <div className="bg-amber-50 rounded-lg p-3 md:p-3.5 border border-amber-100 text-gray-400">
-                    <p className="text-xl font-bold leading-tight text-amber-400">0</p>
-                    <p className="text-xs md:text-sm text-gray-500 mt-1">Total Credits</p>
-                    <span className="text-[11px] font-semibold text-gray-400 inline-flex items-center gap-1 mt-2">
-                      Manage credits
-                    </span>
-                  </div>
-                )}
-                <div className="bg-purple-50 rounded-lg p-3 md:p-3.5 border border-purple-100">
-                  <p className="text-xl font-bold text-purple-600 leading-tight">{referralData.totalReferrals - referralData.activeReferrals}</p>
-                  <p className="text-xs md:text-sm text-gray-600 mt-1">Inactive</p>
-                </div>
-              </div>
-
-              <div className="mb-4 lg:mb-6 p-3 lg:p-4 bg-gray-50 rounded-lg overflow-hidden">
-                <p className="text-xs lg:text-sm font-medium text-gray-700 mb-2">Referral Code</p>
-                <p className="text-base lg:text-lg font-mono text-gray-900 break-all">{referralData.referralCode}</p>
-                <a
-                  href={referralData.referralLink}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-xs lg:text-sm text-emerald-600 hover:underline flex items-center gap-1 mt-2 break-all"
-                >
-                  <span className="truncate">{referralData.referralLink}</span>
-                  <ExternalLink className="h-3 w-3 flex-shrink-0" />
-                </a>
-              </div>
-
-              <div className="overflow-hidden">
-                <h3 className="text-base lg:text-lg font-semibold text-gray-900 mb-3 lg:mb-4">Referred Users</h3>
-                <div className="border border-gray-200 rounded-lg overflow-hidden shadow-sm">
-                  <div className="overflow-x-auto max-h-[400px] lg:max-h-[500px] overflow-y-auto">
-                    <table className="w-full min-w-[800px]">
-                      <thead className="bg-gradient-to-r from-gray-50 to-gray-100 sticky top-0 z-10 border-b border-gray-200">
-                        <tr>
-                          <th className="px-3 py-3 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">Name</th>
-                          <th className="px-3 py-3 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">Location</th>
-                          <th className="px-3 py-3 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">Link Shared</th>
-                          <th className="px-3 py-3 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">Registered</th>
-                          <th className="px-3 py-3 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">Registered As</th>
-                          <th className="px-3 py-3 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">Status</th>
-                          <th className="px-3 py-3 text-right text-xs font-semibold text-gray-700 uppercase tracking-wider">Spend</th>
-                          <th className="px-3 py-3 text-right text-xs font-semibold text-gray-700 uppercase tracking-wider">Credits</th>
-                          <th className="px-3 py-3 text-center text-xs font-semibold text-gray-700 uppercase tracking-wider">Action</th>
-                        </tr>
-                      </thead>
-                      <tbody className="bg-white divide-y divide-gray-100">
-                        {referralData.referrals.length > 0 ? (
-                          referralData.referrals.map((ref) => (
-                            <TableRow key={ref.id} className="transition-all duration-150">
-                              <td className="px-3 py-3">
-                                <div className="min-w-[150px]">
-                                  <p className="text-sm font-medium text-gray-900">{ref.name}</p>
-                                  <p className="text-xs text-gray-500 truncate">{ref.email}</p>
-                                </div>
-                              </td>
-                              <td className="px-3 py-3">
-                                {(ref.region || ref.district) ? (
-                                  <div className="flex items-center gap-1 text-xs text-gray-600 min-w-[120px]">
-                                    <MapPin className="h-3 w-3 flex-shrink-0" />
-                                    <span className="truncate">{ref.district && ref.region ? `${ref.district}, ${ref.region}` : ref.region || ref.district || "N/A"}</span>
-                                  </div>
-                                ) : (
-                                  <span className="text-xs text-gray-400">N/A</span>
-                                )}
-                              </td>
-                              <td className="px-3 py-3 text-xs text-gray-600 whitespace-nowrap">
-                                <div>
-                                  <p className="font-medium">{new Date(ref.linkSharedAt).toLocaleDateString("en-US", {
-                                    month: "short",
-                                    day: "numeric",
-                                    year: "numeric",
-                                  })}</p>
-                                  <p className="text-gray-500">{new Date(ref.linkSharedAt).toLocaleTimeString("en-US", {
-                                    hour: "2-digit",
-                                    minute: "2-digit",
-                                  })}</p>
-                                </div>
-                              </td>
-                              <td className="px-3 py-3 text-xs text-gray-600 whitespace-nowrap">
-                                <div>
-                                  <p className="font-medium">{new Date(ref.registeredAt).toLocaleDateString("en-US", {
-                                    month: "short",
-                                    day: "numeric",
-                                    year: "numeric",
-                                  })}</p>
-                                  <p className="text-gray-500">{new Date(ref.registeredAt).toLocaleTimeString("en-US", {
-                                    hour: "2-digit",
-                                    minute: "2-digit",
-                                  })}</p>
-                                </div>
-                              </td>
-                              <td className="px-3 py-3 whitespace-nowrap">
-                                <span
-                                  className={`inline-flex px-2.5 py-1 rounded-full text-xs font-medium ${
-                                    ref.registeredAs === "OWNER"
-                                      ? "bg-purple-100 text-purple-700"
-                                      : ref.registeredAs === "DRIVER"
-                                      ? "bg-blue-100 text-blue-700"
-                                      : "bg-emerald-100 text-emerald-700"
-                                  }`}
-                                >
-                                  {ref.registeredAs === "OWNER" ? "Owner" : ref.registeredAs === "DRIVER" ? "Driver" : "Traveller"}
-                                </span>
-                              </td>
-                              <td className="px-3 py-3 whitespace-nowrap">
-                                <span
-                                  className={`inline-flex px-2.5 py-1 rounded-full text-xs font-medium ${
-                                    ref.status === "completed"
-                                      ? "bg-emerald-100 text-emerald-700"
-                                      : "bg-blue-100 text-blue-700"
-                                  }`}
-                                >
-                                  {ref.status}
-                                </span>
-                              </td>
-                              <td className="px-3 py-3 text-right text-sm font-medium text-gray-900 whitespace-nowrap">
-                                {(ref.spend ?? 0).toLocaleString()} TZS
-                              </td>
-                              <td className="px-3 py-3 text-right text-sm font-semibold text-gray-900 whitespace-nowrap">
-                                {ref.creditsEarned.toLocaleString()} TZS
-                              </td>
-                              <td className="px-3 py-3 text-center whitespace-nowrap">
-                                <button
-                                  onClick={() => setViewingReferral(ref)}
-                                  className="inline-flex items-center justify-center p-1.5 text-emerald-600 hover:text-emerald-700 transition-all duration-200 hover:scale-110 active:scale-95"
-                                  title="View details"
-                                >
-                                  <Eye className="h-4 w-4" />
-                                </button>
-                              </td>
-                            </TableRow>
-                          ))
-                        ) : (
-                          <tr>
-                            <td colSpan={9} className="px-4 py-8 text-center text-gray-500">
-                              No referrals yet
-                            </td>
-                          </tr>
-                        )}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              </div>
-            </div>
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
+        <DriverPanel title="Top referrers" meta="By people referred">
+          {top.length === 0 ? (
+            <p className="m-0 p-4 text-[13px] text-neutral-500">{loading || scanning ? "Counting referrals..." : "No driver has referred anyone yet."}</p>
           ) : (
-            <div className="bg-white rounded-lg border border-gray-200 shadow-sm p-4 lg:p-6">
-              {/* Skeleton Preview */}
-              <div className="mb-4 lg:mb-6">
-                <div className="h-7 w-48 bg-gray-200 rounded-lg mb-2 animate-pulse"></div>
-                <div className="h-4 w-64 bg-gray-200 rounded-lg animate-pulse"></div>
-              </div>
-
-              {/* Stats Cards Skeleton */}
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-3 lg:gap-4 mb-4 lg:mb-6">
-                {[1, 2, 3, 4].map((i) => (
-                  <div key={i} className="bg-gradient-to-br from-gray-50 to-gray-100 rounded-lg p-4 border border-gray-200">
-                    <div className="h-8 w-16 bg-gray-300 rounded-lg mb-2 animate-pulse"></div>
-                    <div className="h-4 w-24 bg-gray-300 rounded-lg animate-pulse"></div>
-                  </div>
-                ))}
-              </div>
-
-              {/* Referral Code Skeleton */}
-              <div className="mb-4 lg:mb-6 p-3 lg:p-4 bg-gray-50 rounded-lg border border-gray-200">
-                <div className="h-4 w-28 bg-gray-300 rounded-lg mb-2 animate-pulse"></div>
-                <div className="h-6 w-48 bg-gray-300 rounded-lg mb-3 animate-pulse"></div>
-                <div className="h-4 w-64 bg-gray-300 rounded-lg animate-pulse"></div>
-              </div>
-
-              {/* Referred Users Skeleton */}
-              <div>
-                <div className="h-6 w-32 bg-gray-300 rounded-lg mb-3 lg:mb-4 animate-pulse"></div>
-                <div className="border border-gray-200 rounded-lg overflow-hidden shadow-sm">
-                  <div className="overflow-x-auto max-h-[400px] lg:max-h-[500px] overflow-y-auto">
-                    <table className="w-full min-w-[800px]">
-                      <thead className="bg-gradient-to-r from-gray-50 to-gray-100 sticky top-0 z-10 border-b border-gray-200">
-                        <tr>
-                          <th className="px-3 py-3 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">Name</th>
-                          <th className="px-3 py-3 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">Location</th>
-                          <th className="px-3 py-3 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">Link Shared</th>
-                          <th className="px-3 py-3 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">Registered</th>
-                          <th className="px-3 py-3 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">Registered As</th>
-                          <th className="px-3 py-3 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">Status</th>
-                          <th className="px-3 py-3 text-right text-xs font-semibold text-gray-700 uppercase tracking-wider">Spend</th>
-                          <th className="px-3 py-3 text-right text-xs font-semibold text-gray-700 uppercase tracking-wider">Credits</th>
-                          <th className="px-3 py-3 text-center text-xs font-semibold text-gray-700 uppercase tracking-wider">Action</th>
-                        </tr>
-                      </thead>
-                      <tbody className="bg-white divide-y divide-gray-100">
-                        {[1, 2, 3].map((i) => (
-                          <tr key={i} className="animate-pulse">
-                            <td className="px-3 py-3">
-                              <div className="h-4 w-32 bg-gray-300 rounded mb-1"></div>
-                              <div className="h-3 w-48 bg-gray-200 rounded"></div>
-                            </td>
-                            <td className="px-3 py-3">
-                              <div className="h-3 w-24 bg-gray-300 rounded"></div>
-                            </td>
-                            <td className="px-3 py-3">
-                              <div className="h-3 w-28 bg-gray-300 rounded mb-1"></div>
-                              <div className="h-2 w-20 bg-gray-200 rounded"></div>
-                            </td>
-                            <td className="px-3 py-3">
-                              <div className="h-3 w-28 bg-gray-300 rounded mb-1"></div>
-                              <div className="h-2 w-20 bg-gray-200 rounded"></div>
-                            </td>
-                            <td className="px-3 py-3">
-                              <div className="h-6 w-20 bg-gray-300 rounded-full"></div>
-                            </td>
-                            <td className="px-3 py-3">
-                              <div className="h-6 w-16 bg-gray-300 rounded-full"></div>
-                            </td>
-                            <td className="px-3 py-3">
-                              <div className="h-4 w-24 bg-gray-300 rounded ml-auto"></div>
-                            </td>
-                            <td className="px-3 py-3">
-                              <div className="h-4 w-20 bg-gray-300 rounded ml-auto"></div>
-                            </td>
-                            <td className="px-3 py-3">
-                              <div className="h-8 w-8 bg-gray-300 rounded-lg mx-auto"></div>
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              </div>
-
-              {/* Helper Text */}
-              <div className="mt-6 pt-6 border-t border-gray-200 text-center">
-                <UserPlus className="h-10 w-10 text-gray-300 mx-auto mb-3 animate-pulse" />
-                <p className="text-sm text-gray-400 font-medium">Select a driver to view their referrals</p>
-                <p className="text-xs text-gray-400 mt-1">This preview shows how the data will be displayed</p>
-              </div>
-            </div>
+            <ul className="m-0 list-none divide-y divide-neutral-100 p-0">
+              {top.map(({ d, x }, i) => (
+                <li key={d.id}>
+                  <button type="button" onClick={() => setOpenId(d.id)} className="flex w-full cursor-pointer items-center gap-3 border-0 bg-transparent px-4 py-2.5 text-left [font-family:inherit] hover:bg-neutral-50">
+                    <span className="w-4 text-[12px] font-semibold tabular-nums text-neutral-400">{i + 1}</span>
+                    <span className="inline-flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full bg-[#02665e]/10 text-[11px] font-semibold text-[#02665e]" aria-hidden>{initials(d.name)}</span>
+                    <span className="min-w-0 flex-1">
+                      <span className="flex items-center justify-between gap-2">
+                        <span className="truncate text-[13px] font-medium text-neutral-900">{titleCase(d.name)}</span>
+                        <span className="text-[12px] tabular-nums text-neutral-500"><span className="font-semibold text-neutral-900">{x!.totalReferrals}</span> people · {tzs(x!.totalCredits)}</span>
+                      </span>
+                      <span className="mt-1 block h-1.5 overflow-hidden rounded-full bg-neutral-100" aria-hidden><span className="drv-seg block h-full rounded-full bg-[#02665e]" style={{ width: `${(x!.totalReferrals / topMax) * 100}%` }} /></span>
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
           )}
-        </div>
+        </DriverPanel>
+
+        <DriverPanel title="Who joined" meta={mixTotal ? `${mixTotal} people` : undefined}>
+          <div className="p-4">
+            <div className="flex h-3 overflow-hidden rounded-full bg-neutral-100" aria-hidden>
+              {mix.map((m) => <span key={m.k} className={`drv-seg block h-full ${m.tone}`} style={{ width: `${mixTotal ? (m.n / mixTotal) * 100 : 0}%` }} />)}
+            </div>
+            <ul className="m-0 mt-4 list-none space-y-2.5 p-0">
+              {mix.map((m) => (
+                <li key={m.k} className="flex items-center gap-2 text-[13px]">
+                  <span className={`h-2.5 w-2.5 rounded-full ${m.tone}`} aria-hidden />
+                  <span className="flex-1 text-neutral-700">{m.k}s</span>
+                  <span className="text-[12px] tabular-nums text-neutral-400">{mixTotal ? Math.round((m.n / mixTotal) * 100) : 0}%</span>
+                  <span className="w-8 text-right font-semibold tabular-nums text-neutral-900">{m.n}</span>
+                </li>
+              ))}
+            </ul>
+            <p className="m-0 mt-4 text-[11.5px] leading-4 text-neutral-500">Only travellers who complete bookings earn the driver credits. Owners and drivers count toward levels and bonuses.</p>
+          </div>
+        </DriverPanel>
       </div>
 
-      {/* Referral Details Modal */}
-      {viewingReferral && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4" onClick={() => setViewingReferral(null)}>
-          <div className="bg-white rounded-2xl shadow-2xl max-w-2xl w-full max-h-[90vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
-            <div
-              className="sticky top-0 z-10 px-6 py-5 flex items-center justify-between rounded-t-2xl"
-              style={{ background: "linear-gradient(135deg, #0e2a7a 0%, #02665e 100%)" }}
-            >
-              <div className="flex items-center gap-3">
-                <div className="h-10 w-10 rounded-full bg-white/20 flex items-center justify-center shrink-0">
-                  <span className="text-white font-bold text-sm">
-                    {(viewingReferral.name || "?").slice(0, 2).toUpperCase()}
-                  </span>
-                </div>
-                <div>
-                  <h2 className="text-lg font-bold text-white leading-tight">Referral Details</h2>
-                  <p className="text-xs text-white/70 leading-tight">{viewingReferral.name}</p>
-                </div>
-              </div>
-              <button
-                onClick={() => setViewingReferral(null)}
-                aria-label="Close modal"
-                className="p-2 text-white/70 hover:text-white hover:bg-white/20 rounded-full transition-colors"
-              >
-                <X className="h-5 w-5" />
+      <section className="drv-rise rounded-lg border border-solid border-neutral-200 bg-white">
+        <div className="flex flex-wrap items-end gap-3 border-0 border-b border-solid border-neutral-100 px-3 pt-2">
+          <nav className="flex gap-5" aria-label="Referral filters">
+            {([["all", "All drivers"], ["with", "Referring"], ["none", "No referrals yet"], ["suspended", "Suspended"]] as const).map(([k, label]) => (
+              <button key={k} type="button" onClick={() => setTab(k)} aria-current={tab === k ? "page" : undefined}
+                className={`-mb-px inline-flex cursor-pointer items-center gap-1.5 border-0 border-b-2 border-solid bg-transparent px-0 py-2.5 text-[13px] font-medium [font-family:inherit] ${tab === k ? "border-[#02665e] text-neutral-900" : "border-transparent text-neutral-500 hover:text-neutral-800"}`}>
+                {label}<span className="rounded bg-neutral-100 px-1.5 text-[11px] font-semibold tabular-nums text-neutral-600">{counts[k]}</span>
               </button>
+            ))}
+          </nav>
+          <label className="relative mb-2 ml-auto min-w-[240px]">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-neutral-400" aria-hidden />
+            <input value={search} onChange={(e) => setSearch(e.target.value.replace(/[<>]/g, ""))} maxLength={100} placeholder="Search driver, phone or code"
+              className="h-9 w-full rounded-md border border-solid border-neutral-200 bg-white pl-9 pr-3 text-[13px] outline-none focus:border-[#02665e]" />
+          </label>
+        </div>
+
+        {loading ? (
+          <div className="flex items-center justify-center gap-2 p-12 text-[13px] text-neutral-500"><Loader2 className="h-4 w-4 animate-spin" aria-hidden />Loading drivers...</div>
+        ) : rows.length === 0 ? (
+          <div className="p-12 text-center text-[13px] text-neutral-500">No drivers here.</div>
+        ) : (
+          <>
+            <div className="overflow-x-auto p-3">
+              <table className="w-full min-w-[1080px] table-fixed border-collapse text-[13px]">
+                <colgroup>
+                  <col className="w-[52px]" /><col /><col className="w-[190px]" /><col className="w-[110px]" /><col className="w-[90px]" />
+                  <col className="w-[130px]" /><col className="w-[130px]" /><col className="w-[130px]" /><col className="w-[64px]" />
+                </colgroup>
+                <thead>
+                  <tr>
+                    <th scope="col" className={`${REG_TH} text-center`}>S/N</th>
+                    <Sortable k="driver" label="Driver" sortBy={sortBy} sortDir={sortDir} onSort={onSort} />
+                    <th scope="col" className={`${REG_TH} text-left`}>Referral code</th>
+                    <Sortable k="referred" label="Referred" sortBy={sortBy} sortDir={sortDir} onSort={onSort} align="right" />
+                    <Sortable k="active" label="Active" sortBy={sortBy} sortDir={sortDir} onSort={onSort} align="right" />
+                    <Sortable k="credits" label="Credits" sortBy={sortBy} sortDir={sortDir} onSort={onSort} align="right" />
+                    <Sortable k="pending" label="Not paid" sortBy={sortBy} sortDir={sortDir} onSort={onSort} align="right" />
+                    <Sortable k="last" label="Last joined" sortBy={sortBy} sortDir={sortDir} onSort={onSort} />
+                    <th scope="col" className={`${REG_TH} text-center`}>Open</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {paged.map((d, idx) => {
+                    const raw = byDriver[d.id];
+                    const x = raw && raw !== "error" ? raw : undefined;
+                    const pending = raw === undefined;
+                    const dash = pending ? <span className="inline-block h-3 w-8 animate-pulse rounded bg-neutral-100 align-middle" /> : raw === "error" ? <span className="text-[12px] text-rose-600">Failed</span> : null;
+                    const activePct = x && x.totalReferrals ? (x.activeReferrals / x.totalReferrals) * 100 : 0;
+                    return (
+                      <tr key={d.id} onDoubleClick={() => setOpenId(d.id)} className={`cursor-pointer transition-colors hover:bg-[#02665e]/[0.04] ${idx % 2 ? "bg-neutral-50/70" : "bg-white"}`}>
+                        <td className={`${REG_TD} text-center text-[12.5px] font-medium tabular-nums text-neutral-500`}>{start + idx + 1}</td>
+                        <td className={REG_TD}>
+                          <span className="flex min-w-0 items-center gap-2.5">
+                            <span className="inline-flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-full bg-[#02665e]/10 text-[11px] font-semibold text-[#02665e]" aria-hidden>{initials(d.name)}</span>
+                            <span className="min-w-0 flex-1">
+                              <span className="block truncate font-medium text-neutral-900">{titleCase(d.name)}</span>
+                              <span className="block truncate text-[11.5px] text-neutral-500">{d.phone || d.email}</span>
+                            </span>
+                            {d.suspendedAt ? <span className="rounded bg-rose-50 px-1.5 text-[11px] font-semibold text-rose-700">Suspended</span> : null}
+                          </span>
+                        </td>
+                        <td className={REG_TD}>
+                          {x?.referralCode ? (
+                            <span className="flex items-center gap-1.5"><span className="truncate font-mono text-[12.5px] font-semibold tracking-wide text-neutral-800">{x.referralCode}</span><CopyBtn k={`c${d.id}`} text={x.referralCode} label="Copy code" /></span>
+                          ) : dash ?? <span className="text-[12px] text-neutral-400">None</span>}
+                        </td>
+                        <td className={`${REG_TD} text-right`}>{x ? <span className={`font-semibold tabular-nums ${x.totalReferrals ? "text-neutral-900" : "text-neutral-400"}`}>{x.totalReferrals}</span> : dash}</td>
+                        <td className={`${REG_TD} text-right`}>
+                          {x ? (
+                            <span className="block">
+                              <span className="block tabular-nums text-neutral-800">{x.activeReferrals}</span>
+                              {x.totalReferrals ? <span className="mt-0.5 block h-1 overflow-hidden rounded-full bg-neutral-100" aria-hidden><span className="block h-full rounded-full bg-sky-500" style={{ width: `${activePct}%` }} /></span> : null}
+                            </span>
+                          ) : dash}
+                        </td>
+                        <td className={`${REG_TD} text-right tabular-nums`}>{x ? <span className={x.totalCredits ? "font-semibold text-neutral-900" : "text-neutral-400"}>{tzs(x.totalCredits)}</span> : dash}</td>
+                        <td className={`${REG_TD} text-right tabular-nums`}>{x ? <span className={x.pendingCredits ? "font-semibold text-amber-700" : "text-neutral-400"}>{tzs(x.pendingCredits)}</span> : dash}</td>
+                        <td className={`${REG_TD} whitespace-nowrap text-[12.5px] text-neutral-600`}>{x ? (lastJoin(x) ? eatDay(lastJoin(x)) : <span className="text-neutral-400">Never</span>) : dash}</td>
+                        <td className={`${REG_TD} text-center`}>
+                          <button type="button" onClick={() => setOpenId(d.id)} aria-label={`Open ${titleCase(d.name)}`}
+                            className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md border border-solid border-neutral-200 bg-white text-neutral-600 hover:border-[#02665e] hover:text-[#02665e]"><ChevronRight className="h-4 w-4" aria-hidden /></button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
             </div>
-            <div className="p-6 space-y-5">
-              {/* Personal Information */}
-              <div className="bg-gray-50 rounded-xl p-4">
-                <p className="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-3">Personal Information</p>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                  <div>
-                    <p className="text-xs text-gray-500 mb-0.5">Full Name</p>
-                    <p className="text-sm font-semibold text-gray-900">{viewingReferral.name}</p>
-                  </div>
-                  <div>
-                    <p className="text-xs text-gray-500 mb-0.5">Phone Number</p>
-                    <p className="text-sm font-semibold text-gray-900">{viewingReferral.phone || "N/A"}</p>
-                  </div>
-                  <div>
-                    <p className="text-xs text-gray-500 mb-0.5">Email</p>
-                    <p className="text-sm font-semibold text-gray-900 truncate">{viewingReferral.email || "N/A"}</p>
-                  </div>
-                  <div>
-                    <p className="text-xs text-gray-500 mb-0.5">Registered As</p>
-                    <span
-                      className={`inline-flex px-2.5 py-0.5 rounded-full text-xs font-semibold ring-1 ${
-                        viewingReferral.registeredAs === "OWNER"
-                          ? "bg-purple-50 text-purple-700 ring-purple-200"
-                          : viewingReferral.registeredAs === "DRIVER"
-                          ? "bg-blue-50 text-blue-700 ring-blue-200"
-                          : "bg-emerald-50 text-emerald-700 ring-emerald-200"
-                      }`}
-                    >
-                      {viewingReferral.registeredAs === "OWNER" ? "Owner" : viewingReferral.registeredAs === "DRIVER" ? "Driver" : "Traveller"}
-                    </span>
-                  </div>
-                  <div>
-                    <p className="text-xs text-gray-500 mb-0.5">Region</p>
-                    <p className="text-sm font-semibold text-gray-900">{viewingReferral.region || "N/A"}</p>
-                  </div>
-                  <div>
-                    <p className="text-xs text-gray-500 mb-0.5">District</p>
-                    <p className="text-sm font-semibold text-gray-900">{viewingReferral.district || "N/A"}</p>
-                  </div>
-                </div>
+            <div className="flex items-center justify-between border-0 border-t border-solid border-neutral-100 px-4 py-2.5">
+              <p className="m-0 text-[12.5px] text-neutral-500">{start + 1} to {Math.min(start + PAGE_SIZE, rows.length)} of {rows.length} drivers{scanning ? `, counting referrals ${loaded} of ${drivers.length}` : ""}</p>
+              <div className="flex items-center gap-2">
+                <button type="button" onClick={() => setPage((p) => Math.max(1, p - 1))} disabled={safePage <= 1}
+                  className="h-8 cursor-pointer rounded-md border border-solid border-neutral-200 bg-white px-3 text-[12.5px] font-medium text-neutral-700 [font-family:inherit] hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-50">Previous</button>
+                <span className="text-[12.5px] tabular-nums text-neutral-600">{safePage} of {pages}</span>
+                <button type="button" onClick={() => setPage((p) => Math.min(pages, p + 1))} disabled={safePage >= pages}
+                  className="h-8 cursor-pointer rounded-md border border-solid border-neutral-200 bg-white px-3 text-[12.5px] font-medium text-neutral-700 [font-family:inherit] hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-50">Next</button>
               </div>
+            </div>
+          </>
+        )}
+      </section>
 
-              {/* Referral Timeline */}
-              <div className="bg-gray-50 rounded-xl p-4">
-                <p className="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-4">Referral Timeline</p>
-                <div className="relative pl-5">
-                  <div className="absolute left-[7px] top-3 bottom-3 w-px bg-gradient-to-b from-blue-400 to-emerald-400" />
-                  <div className="space-y-5">
-                    <div className="flex items-start gap-3">
-                      <div className="relative z-10 h-3.5 w-3.5 rounded-full bg-blue-500 ring-2 ring-white shrink-0 mt-0.5" />
-                      <div>
-                        <p className="text-xs font-semibold text-blue-700 mb-0.5">Link Shared</p>
-                        <p className="text-sm font-medium text-gray-800">
-                          {new Date(viewingReferral.linkSharedAt).toLocaleString("en-US", {
-                            month: "long",
-                            day: "numeric",
-                            year: "numeric",
-                            hour: "2-digit",
-                            minute: "2-digit",
-                          })}
-                        </p>
+      {/* Driver referrals popup */}
+      {open ? (() => {
+        const x = openData && openData !== "error" ? openData : undefined;
+        const completed = x ? x.referrals.filter((r) => r.status === "completed").length : 0;
+        const funnel = x ? [
+          { label: "Joined with the link", n: x.totalReferrals, tone: "bg-neutral-400" },
+          { label: "Active", n: x.activeReferrals, tone: "bg-sky-500" },
+          { label: "Completed", n: completed, tone: "bg-[#02665e]" },
+        ] : [];
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-neutral-950/50 p-4" role="dialog" aria-modal="true" onMouseDown={(e) => { if (e.target === e.currentTarget) setOpenId(null); }}>
+            <div className="drv drv-rise flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-lg border border-solid border-neutral-200 bg-white shadow-2xl">
+              <header className="bg-[#0b2420] px-5 pb-4 pt-4 text-white">
+                <div className="flex items-start gap-3">
+                  <span className="inline-flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-full bg-white/10 text-[14px] font-semibold" aria-hidden>{initials(open.name)}</span>
+                  <div className="min-w-0 flex-1">
+                    <p className="m-0 text-[12px] font-semibold text-emerald-300/90">Driver referrals</p>
+                    <h2 className="m-0 mt-0.5 truncate text-[18px] font-semibold">{titleCase(open.name)}</h2>
+                    <p className="m-0 mt-0.5 truncate text-[12px] text-white/55">{[open.phone || open.email, x ? place(x.driver) : ""].filter(Boolean).join(" · ")}</p>
+                  </div>
+                  <button type="button" onClick={() => setOpenId(null)} aria-label="Close" className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-md border border-solid border-white/15 bg-transparent text-white/70 hover:bg-white/10 hover:text-white"><X className="h-4 w-4" /></button>
+                </div>
+                {x ? (
+                  <dl className="m-0 mt-4 grid grid-cols-2 gap-x-6 gap-y-3 sm:grid-cols-4">
+                    {[["People referred", x.totalReferrals.toLocaleString()], ["Active now", x.activeReferrals.toLocaleString()], ["Credits earned", tzs(x.totalCredits)], ["Not paid yet", tzs(x.pendingCredits)]].map(([k, v], i) => (
+                      <div key={k}>
+                        <dt className="text-[11.5px] text-white/50">{k}</dt>
+                        <dd className={`m-0 mt-0.5 text-[20px] font-semibold tabular-nums leading-none ${i === 3 && x.pendingCredits > 0 ? "text-amber-300" : "text-white"}`}>{v}</dd>
                       </div>
-                    </div>
-                    <div className="flex items-start gap-3">
-                      <div className="relative z-10 h-3.5 w-3.5 rounded-full bg-emerald-500 ring-2 ring-white shrink-0 mt-0.5" />
-                      <div>
-                        <p className="text-xs font-semibold text-emerald-700 mb-0.5">Registration Completed</p>
-                        <p className="text-sm font-medium text-gray-800">
-                          {new Date(viewingReferral.registeredAt).toLocaleString("en-US", {
-                            month: "long",
-                            day: "numeric",
-                            year: "numeric",
-                            hour: "2-digit",
-                            minute: "2-digit",
-                          })}
-                        </p>
+                    ))}
+                  </dl>
+                ) : null}
+              </header>
+
+              <div className="min-h-0 flex-1 overflow-y-auto">
+                {openData === undefined ? (
+                  <div className="flex items-center justify-center gap-2 p-12 text-[13px] text-neutral-500"><Loader2 className="h-4 w-4 animate-spin" aria-hidden />Loading referrals...</div>
+                ) : openData === "error" ? (
+                  <div className="p-12 text-center text-[13px] text-rose-700">This driver&apos;s referrals could not be loaded. Refresh the page to try again.</div>
+                ) : x ? (
+                  <div className="space-y-4 p-5">
+                    <section className="grid grid-cols-1 gap-3 md:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
+                      <div className="rounded-md border border-solid border-neutral-200 p-3">
+                        <p className="m-0 text-[12px] font-semibold text-neutral-500">Referral link</p>
+                        <div className="mt-2 flex items-center gap-2">
+                          <span className="rounded bg-neutral-100 px-2 py-1 font-mono text-[13px] font-semibold tracking-wide text-neutral-900">{x.referralCode || "None"}</span>
+                          {x.referralCode ? <CopyBtn k="pc" text={x.referralCode} label="Copy code" /> : null}
+                        </div>
+                        {x.referralLink ? (
+                          <div className="mt-2 flex items-center gap-2">
+                            <a href={x.referralLink} target="_blank" rel="noopener noreferrer" className="flex min-w-0 flex-1 items-center gap-1 text-[12.5px] text-[#02665e] no-underline hover:underline"><Link2 className="h-3.5 w-3.5 flex-shrink-0" aria-hidden /><span className="truncate">{x.referralLink}</span></a>
+                            <CopyBtn k="pl" text={x.referralLink} label="Copy link" />
+                          </div>
+                        ) : null}
                       </div>
-                    </div>
+                      <div className="rounded-md border border-solid border-neutral-200 p-3">
+                        <p className="m-0 text-[12px] font-semibold text-neutral-500">How far they got</p>
+                        <ul className="m-0 mt-2 list-none space-y-2 p-0">
+                          {funnel.map((f) => (
+                            <li key={f.label}>
+                              <span className="flex items-center justify-between text-[12px]"><span className="text-neutral-600">{f.label}</span><span className="font-semibold tabular-nums text-neutral-900">{f.n}</span></span>
+                              <span className="mt-1 block h-1.5 overflow-hidden rounded-full bg-neutral-100" aria-hidden><span className={`drv-seg block h-full rounded-full ${f.tone}`} style={{ width: `${x.totalReferrals ? (f.n / x.totalReferrals) * 100 : 0}%` }} /></span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    </section>
+
+                    {openRefs.length === 0 ? (
+                      <div className="flex flex-col items-center rounded-md border border-dashed border-neutral-300 p-10 text-center text-[13px] text-neutral-500"><Users className="mb-2 h-7 w-7 text-neutral-300" aria-hidden />Nobody has joined through this driver&apos;s link yet.</div>
+                    ) : (
+                      <div className="overflow-x-auto">
+                        <table className="w-full min-w-[820px] table-fixed border-collapse text-[13px]">
+                          <colgroup>
+                            <col className="w-[52px]" /><col /><col className="w-[150px]" /><col className="w-[120px]" /><col className="w-[100px]" />
+                            <col className="w-[100px]" /><col className="w-[120px]" /><col className="w-[120px]" />
+                          </colgroup>
+                          <thead>
+                            <tr>
+                              <th scope="col" className={`${REG_TH} text-center`}>S/N</th>
+                              <Sortable k="name" label="Person" sortBy={refSort} sortDir={refDir} onSort={onRefSort} />
+                              <th scope="col" className={`${REG_TH} text-left`}>Area</th>
+                              <Sortable k="registered" label="Joined" sortBy={refSort} sortDir={refDir} onSort={onRefSort} />
+                              <Sortable k="as" label="Joined as" sortBy={refSort} sortDir={refDir} onSort={onRefSort} />
+                              <Sortable k="status" label="Status" sortBy={refSort} sortDir={refDir} onSort={onRefSort} />
+                              <Sortable k="spend" label="Spent" sortBy={refSort} sortDir={refDir} onSort={onRefSort} align="right" />
+                              <Sortable k="credits" label="Credits" sortBy={refSort} sortDir={refDir} onSort={onRefSort} align="right" />
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {openRefs.map((r, idx) => {
+                              const role = ROLE(r.registeredAs);
+                              return (
+                                <tr key={r.id} onClick={() => setViewing(r)} className={`cursor-pointer transition-colors hover:bg-[#02665e]/[0.04] ${idx % 2 ? "bg-neutral-50/70" : "bg-white"}`}>
+                                  <td className={`${REG_TD} text-center text-[12.5px] font-medium tabular-nums text-neutral-500`}>{idx + 1}</td>
+                                  <td className={REG_TD}>
+                                    <span className="block truncate font-medium text-neutral-900">{titleCase(r.name)}</span>
+                                    <span className="block truncate text-[11.5px] text-neutral-500">{r.phone || r.email}</span>
+                                  </td>
+                                  <td className={REG_TD}>{place(r) ? <span className="flex items-center gap-1 truncate text-neutral-700"><MapPin className="h-3 w-3 flex-shrink-0 text-neutral-400" aria-hidden />{place(r)}</span> : <span className="text-[12px] text-neutral-400">Not recorded</span>}</td>
+                                  <td className={`${REG_TD} whitespace-nowrap text-[12.5px] tabular-nums text-neutral-700`}>{eatDay(r.registeredAt)}</td>
+                                  <td className={REG_TD}><span className={`rounded px-1.5 py-0.5 text-[12px] font-semibold ring-1 ring-inset ${role.chip}`}>{role.label}</span></td>
+                                  <td className={REG_TD}><span className={`inline-flex items-center gap-1.5 text-[12.5px] font-medium ${r.status === "completed" ? "text-emerald-700" : "text-sky-700"}`}><span className={`h-1.5 w-1.5 rounded-full ${r.status === "completed" ? "bg-emerald-500" : "bg-sky-500"}`} aria-hidden />{r.status === "completed" ? "Completed" : "Active"}</span></td>
+                                  <td className={`${REG_TD} text-right tabular-nums text-neutral-900`}>{tzs(r.spend)}</td>
+                                  <td className={`${REG_TD} text-right font-semibold tabular-nums text-neutral-900`}>{tzs(r.creditsEarned)}</td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
                   </div>
-                </div>
+                ) : null}
               </div>
 
-              {/* Status, Spend & Credits */}
-              <div className="grid grid-cols-3 gap-3">
-                <div className={`rounded-xl p-4 flex flex-col gap-1 ${viewingReferral.status === "completed" ? "bg-emerald-50 ring-1 ring-emerald-100" : "bg-blue-50 ring-1 ring-blue-100"}`}>
-                  <p className="text-xs text-gray-500">Status</p>
-                  <span
-                    className={`inline-flex w-fit px-2.5 py-0.5 rounded-full text-xs font-semibold ${
-                      viewingReferral.status === "completed"
-                        ? "bg-emerald-100 text-emerald-700"
-                        : "bg-blue-100 text-blue-700"
-                    }`}
-                  >
-                    {viewingReferral.status}
-                  </span>
-                </div>
-                <div className="bg-indigo-50 ring-1 ring-indigo-100 rounded-xl p-4 flex flex-col gap-1">
-                  <p className="text-xs text-gray-500">Total Spend</p>
-                  <p className="text-base font-bold text-indigo-700">{(viewingReferral.spend ?? 0).toLocaleString()}<span className="text-xs font-normal ml-1">TZS</span></p>
-                </div>
-                <div className="bg-amber-50 ring-1 ring-amber-100 rounded-xl p-4 flex flex-col gap-1">
-                  <p className="text-xs text-gray-500">Credits Earned</p>
-                  <p className="text-base font-bold text-amber-700">{viewingReferral.creditsEarned.toLocaleString()}<span className="text-xs font-normal ml-1">TZS</span></p>
-                </div>
-              </div>
-
-              {/* Admin actions */}
-              {viewingReferral.creditsEarned > 0 && (
-                <div className="pt-1">
-                  <Link
-                    href={`/admin/driver/referral${selectedDriver ? `?driverId=${selectedDriver}` : ""}`}
-                    className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-gradient-to-r from-[#0e2a7a] to-[#02665e] rounded-xl hover:opacity-90 transition"
-                  >
-                    Manage Credits
-                    <ExternalLink className="w-4 h-4" />
-                  </Link>
-                </div>
-              )}
+              <footer className="flex items-center justify-between gap-2 border-0 border-t border-solid border-neutral-100 px-5 py-3">
+                {x && x.totalCredits > 0 ? (
+                  <Link href="/admin/driver/referral" className="inline-flex items-center gap-1 text-[12.5px] font-semibold text-[#02665e] no-underline hover:underline">Manage referral credits<ExternalLink className="h-3.5 w-3.5" aria-hidden /></Link>
+                ) : <span />}
+                <Link href={recordHref("driver", open.id)} className="inline-flex h-9 items-center gap-1.5 rounded-md bg-[#02665e] px-4 text-[13px] font-semibold text-white no-underline hover:bg-[#015049]">Driver file<ChevronRight className="h-4 w-4" aria-hidden /></Link>
+              </footer>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })() : null}
+
+      {/* Referred person */}
+      {viewing ? (() => {
+        const role = ROLE(viewing.registeredAs);
+        const steps = [
+          { label: "Link shared", at: viewing.linkSharedAt, done: true },
+          { label: "Joined NoLSAF", at: viewing.registeredAt, done: true },
+          { label: viewing.status === "completed" ? "Completed" : "Active", at: null as string | null, done: viewing.status === "completed" },
+        ];
+        return (
+          <div className="fixed inset-0 z-[60] flex items-center justify-center bg-neutral-950/40 p-4" role="dialog" aria-modal="true" onMouseDown={(e) => { if (e.target === e.currentTarget) setViewing(null); }}>
+            <div className="drv drv-rise w-full max-w-md overflow-hidden rounded-lg border border-solid border-neutral-200 bg-white shadow-2xl">
+              <header className="flex items-start gap-3 border-0 border-b border-solid border-neutral-100 px-5 py-4">
+                <span className="inline-flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-full bg-neutral-100 text-[13px] font-semibold text-neutral-600" aria-hidden>{initials(viewing.name)}</span>
+                <div className="min-w-0 flex-1">
+                  <h3 className="m-0 truncate text-[15px] font-semibold text-neutral-900">{titleCase(viewing.name)}</h3>
+                  <p className="m-0 mt-0.5 text-[12px] text-neutral-500"><span className={`mr-1.5 rounded px-1.5 py-px text-[11px] font-semibold ring-1 ring-inset ${role.chip}`}>{role.label}</span>{place(viewing)}</p>
+                </div>
+                <button type="button" onClick={() => setViewing(null)} aria-label="Close" className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-md border border-solid border-neutral-200 bg-white text-neutral-500 hover:text-neutral-900"><X className="h-4 w-4" /></button>
+              </header>
+              <div className="space-y-4 p-5">
+                <ol className="m-0 list-none p-0">
+                  {steps.map((s, i) => (
+                    <li key={s.label} className="relative flex gap-3 pb-3 last:pb-0">
+                      {i < steps.length - 1 ? <span className="absolute left-[9px] top-5 h-[calc(100%-12px)] w-0.5 bg-neutral-200" aria-hidden /> : null}
+                      <span className={`relative inline-flex h-5 w-5 flex-shrink-0 items-center justify-center rounded-full ${s.done ? "bg-[#02665e] text-white" : "bg-white ring-2 ring-sky-500"}`}>{s.done ? <Check className="h-3 w-3" aria-hidden /> : null}</span>
+                      <span>
+                        <span className="block text-[13px] font-medium text-neutral-900">{s.label}</span>
+                        <span className="block text-[11.5px] text-neutral-500">{s.at ? eatStamp(s.at) : s.done ? "Done" : "Still using NoLSAF"}</span>
+                      </span>
+                    </li>
+                  ))}
+                </ol>
+                <dl className="m-0 grid grid-cols-3 gap-3">
+                  {[["Spent", tzs(viewing.spend)], ["Credits", tzs(viewing.creditsEarned)], ["Contact", viewing.phone || viewing.email || "None"]].map(([k, v]) => (
+                    <div key={k} className="min-w-0 rounded-md bg-neutral-50 p-3">
+                      <dt className="text-[11.5px] text-neutral-500">{k}</dt>
+                      <dd className="m-0 mt-0.5 truncate text-[13px] font-semibold tabular-nums text-neutral-900" title={v}>{v}</dd>
+                    </div>
+                  ))}
+                </dl>
+              </div>
+            </div>
+          </div>
+        );
+      })() : null}
     </div>
   );
 }
-

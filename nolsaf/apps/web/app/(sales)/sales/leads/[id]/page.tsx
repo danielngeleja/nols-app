@@ -7,16 +7,21 @@ import {
   Activity,
   AlertTriangle,
   ArrowLeft,
+  ArrowRight,
   BedDouble,
   Building2,
   CalendarClock,
+  Check,
   CheckCircle2,
+  ChevronDown,
   Clock3,
+  ClipboardCheck,
   FileText,
   Mail,
   MapPin,
   MessageSquare,
   Pencil,
+  PauseCircle,
   Phone,
   Save,
   Send,
@@ -30,6 +35,9 @@ import SalesShell, { statusTone } from "@/components/SalesShell";
 import SalesLeadForm, { toSalesLeadPayload, type SalesLeadFormValue } from "@/components/sales/SalesLeadForm";
 import SalesDateTimeField from "@/components/sales/SalesDateTimeField";
 import SalesPageHeader from "@/components/sales/SalesPageHeader";
+import VisitCheckIn from "@/components/sales/VisitCheckIn";
+import AssistedListingCard, { type AssistedListingSummary } from "@/components/sales/AssistedListingCard";
+import { inspectionDate } from "@/lib/salesInspection";
 
 type ActivityRecord = {
   id: number;
@@ -64,8 +72,47 @@ type Lead = {
   conversionRequestedAt: string | null;
   createdAt: string;
   updatedAt: string;
+  homeInspection?: HomeInspection | null;
   activities: ActivityRecord[];
 };
+
+type HomeInspection = {
+  status: "REQUESTED" | "ASSIGNED" | "SUBMITTED" | "PASSED" | "FAILED";
+  dueBy: string | null;
+  submittedAt: string | null;
+  reviewedAt: string | null;
+  validUntil: string | null;
+  current: boolean;
+};
+
+function HomeInspectionStatus({ inspection }: { inspection: HomeInspection }) {
+  const expired = inspection.status === "PASSED" && Boolean(inspection.validUntil) && !inspection.current;
+  const validUntil = inspection.validUntil && new Date(inspection.validUntil).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "Africa/Dar_es_Salaam" });
+  const details = {
+    REQUESTED: { label: "Awaiting an inspector", detail: "NoLSAF will assign a partner to visit the home." },
+    ASSIGNED: {
+      label: inspection.reviewedAt ? "Return visit requested" : "Partner assigned",
+      detail: inspection.dueBy ? `Report due ${inspectionDate(inspection.dueBy)}.` : "The assigned partner will arrange the home visit.",
+    },
+    SUBMITTED: { label: "With NoLSAF for review", detail: inspection.submittedAt ? `Report received ${inspectionDate(inspection.submittedAt)}.` : "NoLSAF is reviewing the partner’s report." },
+    PASSED: {
+      label: expired ? "Expired" : "Passed",
+      detail: validUntil ? `${expired ? "Validity ended" : "Valid through"} ${validUntil}.` : "NoLSAF approved the inspection.",
+    },
+    FAILED: { label: "Did not pass", detail: inspection.reviewedAt ? `NoLSAF reviewed the report on ${inspectionDate(inspection.reviewedAt)}.` : "NoLSAF completed its review." },
+  }[inspection.status];
+
+  return (
+    <section className="mt-5 flex flex-wrap items-start gap-3 rounded-lg border border-solid border-slate-200 bg-white px-4 py-4" aria-labelledby="lead-home-inspection">
+      <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-[#02665e]/10 text-[#02665e]"><ClipboardCheck className="h-4 w-4" aria-hidden /></span>
+      <div className="min-w-0 flex-1">
+        <h2 id="lead-home-inspection" className="m-0 text-sm font-bold text-slate-900">Long-stay home inspection</h2>
+        <p className="m-0 mt-1 text-xs text-slate-600">{details.detail}</p>
+      </div>
+      <span className={`rounded-md px-2.5 py-1 text-xs font-semibold ${inspection.status === "FAILED" || expired ? "bg-rose-50 text-rose-800" : "bg-emerald-50 text-emerald-800"}`}>{details.label}</span>
+    </section>
+  );
+}
 
 function localDateTime(value: string | null): string {
   if (!value) return "";
@@ -96,11 +143,29 @@ function activityIcon(type: string) {
   if (type === "CALL") return Phone;
   if (type === "EMAIL") return Mail;
   if (type === "MEETING") return UserRound;
+  if (type === "VISIT") return MapPin;
   if (type === "FOLLOW_UP") return CalendarClock;
   if (type === "DOCUMENT_RECEIVED") return FileText;
   if (type === "PROPOSAL_SENT") return Send;
   if (type === "STATUS_CHANGED") return Activity;
   return MessageSquare;
+}
+
+const CONTACT_TYPES = ["VISIT", "CALL", "MEETING", "EMAIL"];
+
+type NextAction = { label: string; primary?: boolean; href?: string; onClick?: () => void; Icon?: typeof Target; hint?: string };
+type NextStep = { tone: "go" | "wait" | "warn" | "done" | "closed"; title: string; text: string; actions: NextAction[] };
+
+const NEXT_TONE: Record<NextStep["tone"], { box: string; icon: string; Icon: typeof Target }> = {
+  go: { box: "border-emerald-200 bg-emerald-50/60", icon: "bg-[#073c35] text-white", Icon: Target },
+  wait: { box: "border-sky-200 bg-sky-50/60", icon: "bg-sky-600 text-white", Icon: Clock3 },
+  warn: { box: "border-amber-200 bg-amber-50/70", icon: "bg-amber-500 text-white", Icon: AlertTriangle },
+  done: { box: "border-emerald-200 bg-emerald-50/60", icon: "bg-emerald-600 text-white", Icon: CheckCircle2 },
+  closed: { box: "border-slate-200 bg-slate-50", icon: "bg-slate-400 text-white", Icon: PauseCircle },
+};
+
+function scrollToId(elementId: string) {
+  document.getElementById(elementId)?.scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
 function LeadDetailSkeleton() {
@@ -133,7 +198,8 @@ function LeadDetailSkeleton() {
 
 export default function SalesLeadDetailPage() {
   const params = useParams<{ id: string }>();
-  const id = Number(params.id);
+  // An opaque lead reference (sl_…), never a row id.
+  const id = String(params.id || "");
   const [lead, setLead] = useState<Lead | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -147,6 +213,8 @@ export default function SalesLeadDetailPage() {
   const [conversionConfirm, setConversionConfirm] = useState(false);
   const [statusEdit, setStatusEdit] = useState("NEW");
   const [lostReason, setLostReason] = useState("");
+  const [assisted, setAssisted] = useState<AssistedListingSummary | null>(null);
+  const [activityOpen, setActivityOpen] = useState(false);
 
   const load = useCallback(async () => {
     setError("");
@@ -166,7 +234,8 @@ export default function SalesLeadDetailPage() {
   }, [id]);
 
   useEffect(() => {
-    if (Number.isInteger(id) && id > 0) void load();
+    if (/^sl_[A-Za-z0-9_-]{22}$/.test(id)) void load();
+    else setLoading(false);
   }, [id, load]);
 
   const save = async (value: SalesLeadFormValue) => {
@@ -238,10 +307,65 @@ export default function SalesLeadDetailPage() {
     }
   };
 
-  const canRequestConversion = lead
-    ? !["CONVERSION_REQUESTED", "CONVERTED", "LOST", "CANCELLED"].includes(lead.status)
-    : false;
-  const canChangeStatus = lead ? !["CONVERSION_REQUESTED", "CONVERTED"].includes(lead.status) : false;
+
+  const hasContact = Boolean(lead?.activities.some((activity) => CONTACT_TYPES.includes(activity.type)));
+  const hasVisit = Boolean(lead?.activities.some((activity) => activity.type === "VISIT")) || Boolean(assisted?.hasVerifiedVisit);
+  const listing = assisted?.listingStatus && assisted.listingStatus !== "CANCELLED" ? assisted.listingStatus : null;
+  const sentToNolsaf = Boolean(lead && (["CONVERSION_REQUESTED", "CONVERTED"].includes(lead.status) || (listing && listing !== "DRAFTING")));
+  const openActivity = () => {
+    setActivityOpen(true);
+    window.setTimeout(() => { scrollToId("lead-record-activity"); document.getElementById("lead-activity-description")?.focus(); }, 50);
+  };
+
+  const nextStep: NextStep | null = !lead ? null
+    : ["LOST", "CANCELLED"].includes(lead.status)
+      ? { tone: "closed", title: `This lead is ${lead.status === "LOST" ? "lost" : "cancelled"}`, text: lead.lostReason || "If the owner comes back, change its status in Lead details to reopen it.", actions: [] }
+    : lead.status === "CONVERTED"
+      ? { tone: "done", title: "Converted", text: "NoLSAF verified this property for you. Earnings start once the attribution is active.", actions: [{ label: "Open my properties", href: "/sales/properties", primary: true }] }
+    : listing === "DRAFTING"
+      ? { tone: "go", title: "Finish the listing for the owner", text: "Complete the listing steps and submit. The owner has already been told by SMS.", actions: [{ label: "Continue the listing", href: `/sales/leads/${id}/listing`, primary: true }] }
+    : listing === "RETURNED"
+      ? { tone: "warn", title: "NoLSAF asked for changes", text: assisted?.returnReasons || "Open the listing, fix what was asked and submit again.", actions: [{ label: "Fix and resubmit", href: `/sales/leads/${id}/listing`, primary: true }] }
+    : listing === "SUBMITTED"
+      ? { tone: "wait", title: "With NoLSAF for review", text: "The listing is locked while NoLSAF checks it. You get a notification when it is approved or returned.", actions: [] }
+    : listing === "PAUSED_OBJECTION"
+      ? { tone: "warn", title: "Paused: the owner queried it", text: "The owner said they were not expecting this listing. NoLSAF will call them, then resume or cancel it.", actions: [] }
+    : listing === "APPROVED"
+      ? { tone: "wait", title: "Live on NoLSAF", text: "The owner has been told by SMS. Your attribution is now checked in the conversion review.", actions: [] }
+    : lead.status === "CONVERSION_REQUESTED"
+      ? { tone: "wait", title: "Waiting for NoLSAF to verify", text: "NoLSAF checks the property and your attribution. You get a notification when it is decided.", actions: [] }
+    : !hasContact
+      ? { tone: "go", title: "Log your first contact", text: "Record a call, meeting or email with the owner, or check in at the property.", actions: [
+          { label: "Record activity", onClick: openActivity, primary: true },
+          { label: "Check in here", onClick: () => scrollToId("visit-mode") },
+        ] }
+    : { tone: "go", title: "Owner agreed? Send it to NoLSAF", text: assisted?.granted
+          ? "If the owner has no time, list it for them. If they list it themselves, ask NoLSAF to verify it."
+          : "When the owner has listed the property on NoLSAF, ask NoLSAF to verify it for you.",
+        actions: [
+          ...(assisted?.granted && !assisted.paused ? [{ label: "Start the listing", onClick: () => { scrollToId("assisted-listing"); window.setTimeout(() => document.getElementById("assisted-owner-name")?.focus({ preventScroll: true }), 400); }, primary: true }] : []),
+          { label: "Request verification", Icon: ShieldCheck, hint: "The owner listed it themselves: ask NoLSAF to verify it", onClick: () => setConversionConfirm(true), primary: !(assisted?.granted && !assisted.paused) },
+        ] };
+
+  const progress = [
+    { label: "Contacted", done: hasContact },
+    { label: "Visited", done: hasVisit, optional: true },
+    { label: "Sent to NoLSAF", done: sentToNolsaf },
+    { label: "Verified", done: lead?.status === "CONVERTED" },
+  ];
+  // Mirrors conversionEvidenceMissing in the API, which has the final say.
+  const conversionMissing: string[] = [];
+  if (lead) {
+    if (!lead.contactPhone?.trim() && !lead.contactEmail?.trim()) conversionMissing.push("Add the owner's phone or email.");
+    if (!lead.activities.some((activity) => ["VISIT", "CALL", "MEETING", "EMAIL"].includes(activity.type))) {
+      conversionMissing.push("Log at least one call, meeting, email or visit with the owner.");
+    }
+    if (Date.now() - new Date(lead.createdAt).getTime() < 24 * 60 * 60 * 1000) {
+      conversionMissing.push("Wait until the lead is 24 hours old.");
+    }
+  }
+  const canChangeStatus = lead ?!["CONVERSION_REQUESTED", "CONVERTED"].includes(lead.status) : false;
+  const statusSaveDisabled = !lead || saving || statusEdit === lead.status || (statusEdit === "LOST" && lostReason.trim().length < 2);
 
   return (
     <SalesShell>
@@ -297,19 +421,50 @@ export default function SalesLeadDetailPage() {
                     {editing ? <X className="h-4 w-4" /> : <Pencil className="h-4 w-4" />}
                     {editing ? "Close editor" : "Edit lead"}
                   </button>
-                  {canRequestConversion ? (
-                    <button
-                      type="button"
-                      onClick={() => setConversionConfirm(true)}
-                      className="inline-flex min-h-10 shrink-0 items-center gap-2 whitespace-nowrap rounded-xl bg-[#073c35] px-4 text-sm font-bold text-white transition hover:bg-emerald-800"
-                    >
-                      <Send className="h-4 w-4" />
-                      Request conversion
-                    </button>
-                  ) : null}
                 </div>
               )}
             />
+
+            {lead.homeInspection ? <HomeInspectionStatus inspection={lead.homeInspection} /> : null}
+
+            {nextStep ? (() => {
+              const tone = NEXT_TONE[nextStep.tone];
+              return (
+                <section id="lead-next-step" className={`mt-5 rounded-xl border border-solid p-4 sm:p-5 ${tone.box}`}>
+                  <div className="flex flex-wrap items-start gap-4">
+                    <span className={`grid h-10 w-10 shrink-0 place-items-center rounded-lg ${tone.icon}`}><tone.Icon className="h-5 w-5" /></span>
+                    <div className="min-w-0 flex-1">
+                      <p className="m-0 text-[10px] font-bold uppercase tracking-[0.08em] text-slate-500">Next step</p>
+                      <h2 className="m-0 mt-0.5 text-base font-black text-slate-900">{nextStep.title}</h2>
+                      <p className="mb-0 mt-1 text-sm leading-6 text-slate-600">{nextStep.text}</p>
+                    </div>
+                    {nextStep.actions.length ? (
+                      <div className="flex w-full flex-wrap gap-2 sm:w-auto">
+                        {nextStep.actions.map((action) => {
+                          const cls = `inline-flex min-h-10 items-center gap-2 rounded-md px-4 text-sm font-bold no-underline transition hover:no-underline ${action.primary ? "bg-[#073c35] text-white hover:opacity-90" : "border border-solid border-slate-300 bg-white text-slate-700 hover:border-emerald-300 hover:text-emerald-800"}`;
+                          return action.href
+                            ? <Link key={action.label} href={action.href} className={cls}>{action.label}<ArrowRight className="h-4 w-4" /></Link>
+                            : <button key={action.label} type="button" title={action.hint} onClick={action.onClick} className={`${cls} cursor-pointer border-0`}>{action.Icon ? <action.Icon className="h-4 w-4" /> : null}{action.label}</button>;
+                        })}
+                      </div>
+                    ) : null}
+                  </div>
+                  <ol className="m-0 mt-4 flex list-none flex-wrap items-center gap-x-2 gap-y-1.5 border-0 border-t border-solid border-black/5 p-0 pt-3" aria-label="Lead progress">
+                    {progress.map((step, index) => (
+                      <li key={step.label} className="flex items-center gap-2">
+                        <span className={`grid h-5 w-5 place-items-center rounded-full text-[10px] font-bold ${step.done ? "bg-[#073c35] text-white" : "border border-solid border-slate-300 bg-white text-slate-400"}`}>
+                          {step.done ? <Check className="h-3 w-3" /> : index + 1}
+                        </span>
+                        <span className={`text-xs font-semibold ${step.done ? "text-slate-800" : "text-slate-400"}`}>
+                          {step.label}{step.optional ? <span className="font-normal text-slate-400"> (optional)</span> : null}
+                        </span>
+                        {index < progress.length - 1 ? <span className="mx-1 h-px w-6 bg-slate-300" aria-hidden /> : null}
+                      </li>
+                    ))}
+                  </ol>
+                </section>
+              );
+            })() : null}
 
             {conversionConfirm ? (
               <section className="mt-5 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-amber-200 bg-amber-50 px-5 py-4">
@@ -322,6 +477,11 @@ export default function SalesLeadDetailPage() {
                     <p className="mb-0 mt-1 text-xs leading-5 text-amber-900/75">
                       An administrator will verify the property and attribution. This does not approve earnings.
                     </p>
+                    {conversionMissing.length ? (
+                      <ul className="mb-0 mt-2 list-disc space-y-0.5 pl-4 text-xs font-semibold text-amber-950">
+                        {conversionMissing.map((item) => <li key={item}>{item}</li>)}
+                      </ul>
+                    ) : null}
                   </div>
                 </div>
                 <div className="flex items-center gap-2">
@@ -334,7 +494,7 @@ export default function SalesLeadDetailPage() {
                   </button>
                   <button
                     type="button"
-                    disabled={saving}
+                    disabled={saving || conversionMissing.length > 0}
                     onClick={requestConversion}
                     className="min-h-10 rounded-xl bg-[#073c35] px-4 text-sm font-bold text-white disabled:opacity-50"
                   >
@@ -347,16 +507,19 @@ export default function SalesLeadDetailPage() {
             {editing ? (
               <section className="mt-5 rounded-2xl border border-slate-200 bg-white p-5 shadow-[0_16px_40px_-34px_rgba(15,23,42,0.45)]">
                 <div className="mb-5 flex items-center gap-2">
-                  <span className="grid h-9 w-9 place-items-center rounded-xl bg-emerald-50 text-emerald-700">
-                    <Pencil className="h-4 w-4" />
-                  </span>
-                  <div>
-                    <h2 className="m-0 text-sm font-black text-slate-900">Edit prospect details</h2>
-                    <p className="mb-0 mt-1 text-[10px] text-slate-400">Keep identity, property and follow-up information accurate.</p>
+                  <div className="flex items-center gap-2">
+                    <span className="grid h-9 w-9 place-items-center rounded-xl bg-emerald-50 text-emerald-700">
+                      <Pencil className="h-4 w-4" />
+                    </span>
+                    <div>
+                      <h2 className="m-0 text-sm font-black text-slate-900">Edit prospect details</h2>
+                      <p className="mb-0 mt-1 text-[10px] text-slate-400">Keep identity, property and follow-up information accurate.</p>
+                    </div>
                   </div>
                 </div>
                 <SalesLeadForm
                   key={lead.updatedAt}
+                  checkRef={String(id)}
                   initial={{
                     propertyName: lead.propertyName,
                     contactPerson: lead.contactPerson || "",
@@ -374,91 +537,24 @@ export default function SalesLeadDetailPage() {
                     nextFollowUpAt: localDateTime(lead.nextFollowUpAt),
                     notes: lead.notes || "",
                   }}
-                  submitLabel="Save changes"
+                  submitLabel="Save lead changes"
+                  showTopSubmit
                   submitting={saving}
                   onSubmit={save}
                 />
               </section>
-            ) : (
+            ) : null}
+
+            <div className="mt-5 grid items-start gap-5 xl:grid-cols-[minmax(0,1.65fr)_360px]">
+              {/* Main column: what to act on, then the history */}
+              <div className="min-w-0 [&>*:first-child]:!mt-0">
+                <AssistedListingCard leadRef={id} onChanged={() => void load()} onState={setAssisted} />
+                <VisitCheckIn
+                  leadRef={id}
+                  closed={["CONVERTED", "LOST", "CANCELLED"].includes(lead.status)}
+                  onRecorded={() => void load()}
+                />
               <section className="mt-5 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-[0_16px_40px_-34px_rgba(15,23,42,0.45)]">
-                <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
-                  <div>
-                    <h2 className="m-0 text-sm font-black text-slate-900">Lead overview</h2>
-                    <p className="mb-0 mt-1 text-[10px] text-slate-400">Contact, property and follow-up information</p>
-                  </div>
-
-                  {canChangeStatus ? (
-                    <div className="flex flex-wrap items-end justify-end gap-2">
-                      <label>
-                        <span className="mb-1 block text-[10px] font-bold text-slate-500">Pipeline status</span>
-                        <select
-                          value={statusEdit}
-                          onChange={(event) => setStatusEdit(event.target.value)}
-                          className="min-h-10 min-w-48 rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 outline-none focus:border-emerald-400 focus:ring-2 focus:ring-emerald-100"
-                        >
-                          <option value="NEW">New</option>
-                          <option value="CONTACTED">Contacted</option>
-                          <option value="MEETING_SCHEDULED">Meeting scheduled</option>
-                          <option value="PROPOSAL_SENT">Proposal sent</option>
-                          <option value="DOCUMENTS_PENDING">Documents pending</option>
-                          <option value="TRIAL_STARTED">Trial started</option>
-                          <option value="LOST">Lost</option>
-                          <option value="CANCELLED">Cancelled</option>
-                        </select>
-                      </label>
-                      {statusEdit === "LOST" ? (
-                        <label>
-                          <span className="mb-1 block text-[10px] font-bold text-slate-500">Lost reason</span>
-                          <input
-                            value={lostReason}
-                            onChange={(event) => setLostReason(event.target.value)}
-                            className="min-h-10 min-w-64 rounded-xl border border-slate-200 px-3 text-xs outline-none focus:border-emerald-400 focus:ring-2 focus:ring-emerald-100"
-                            maxLength={300}
-                          />
-                        </label>
-                      ) : null}
-                      <button
-                        type="button"
-                        onClick={saveStatus}
-                        disabled={saving || statusEdit === lead.status || (statusEdit === "LOST" && lostReason.trim().length < 2)}
-                        className="inline-flex min-h-10 items-center gap-2 rounded-xl bg-[#073c35] px-3 text-xs font-bold text-white transition hover:bg-emerald-800 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-500"
-                      >
-                        <Save className="h-3.5 w-3.5" />
-                        Save status
-                      </button>
-                    </div>
-                  ) : null}
-                </div>
-
-                <dl className="m-0 grid gap-px border-t border-slate-200 bg-slate-200 sm:grid-cols-2 xl:grid-cols-4">
-                  {[
-                    { label: "Contact", value: lead.contactPerson || "Not recorded", Icon: UserRound },
-                    { label: "Phone", value: lead.contactPhone || "Not recorded", Icon: Phone },
-                    { label: "Email", value: lead.contactEmail || "Not recorded", Icon: Mail },
-                    { label: "Property type", value: lead.propertyType ? formatLabel(lead.propertyType) : "Not recorded", Icon: Building2 },
-                    { label: "Region", value: lead.region ? formatLabel(lead.region) : "Not recorded", Icon: MapPin },
-                    { label: "District", value: lead.district ? formatLabel(lead.district) : "Not recorded", Icon: MapPin },
-                    { label: "Ward", value: lead.ward ? formatLabel(lead.ward) : "Not recorded", Icon: MapPin },
-                    { label: "Street or landmark", value: lead.location || "Not recorded", Icon: MapPin },
-                    { label: "Estimated rooms", value: lead.estimatedRooms ? String(lead.estimatedRooms) : "Not recorded", Icon: BedDouble },
-                    { label: "Registration number", value: lead.registrationNumber || "Not recorded", Icon: FileText },
-                    { label: "Next follow-up", value: displayDate(lead.nextFollowUpAt), Icon: CalendarClock },
-                    { label: "Protection expires", value: displayDate(lead.protectionExpiresAt), Icon: ShieldCheck },
-                  ].map(({ label, value, Icon }) => (
-                    <div key={label} className="min-w-0 bg-white px-5 py-4">
-                      <dt className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-[0.08em] text-slate-400">
-                        <Icon className="h-3.5 w-3.5 text-emerald-600" />
-                        {label}
-                      </dt>
-                      <dd className="m-0 mt-2 break-words text-sm font-bold leading-5 text-slate-800">{value}</dd>
-                    </div>
-                  ))}
-                </dl>
-              </section>
-            )}
-
-            <div className="mt-5 grid items-start gap-4 xl:grid-cols-[minmax(0,1.65fr)_360px]">
-              <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-[0_16px_40px_-34px_rgba(15,23,42,0.45)]">
                 <div className="flex items-center justify-between gap-3 border-b border-slate-100 px-5 py-4">
                   <div className="flex items-center gap-2">
                     <span className="grid h-9 w-9 place-items-center rounded-xl bg-violet-50 text-violet-700">
@@ -523,19 +619,103 @@ export default function SalesLeadDetailPage() {
                   </div>
                 )}
               </section>
+              </div>
 
-              <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-[0_16px_40px_-34px_rgba(15,23,42,0.45)] xl:sticky xl:top-5">
-                <div className="flex items-center gap-2">
+              {/* Side panel: the facts, and recording a new interaction */}
+              <aside className="min-w-0 space-y-4 xl:sticky xl:top-5">
+              {!editing ? (
+                <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-[0_16px_40px_-34px_rgba(15,23,42,0.45)]">
+                  <div className="flex items-center justify-between gap-3 border-0 border-b border-solid border-slate-100 px-5 py-3.5">
+                    <h2 className="m-0 text-sm font-black text-slate-900">Lead details</h2>
+                    <button type="button" onClick={() => setEditing(true)} className="inline-flex items-center gap-1 border-0 bg-transparent p-0 text-xs font-bold text-emerald-700 hover:underline">
+                      <Pencil className="h-3.5 w-3.5" />Edit
+                    </button>
+                  </div>
+                  {canChangeStatus ? (
+                    <div className="flex flex-wrap items-end gap-2 border-0 border-b border-solid border-slate-100 px-5 py-4">
+                      <label className="min-w-0 flex-1">
+                        <span className="mb-1 block text-[10px] font-bold text-slate-500">Pipeline status</span>
+                        <select
+                          value={statusEdit}
+                          onChange={(event) => setStatusEdit(event.target.value)}
+                          className="min-h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 outline-none focus:border-emerald-400 focus:ring-2 focus:ring-emerald-100"
+                        >
+                          <option value="NEW">New</option>
+                          <option value="CONTACTED">Contacted</option>
+                          <option value="MEETING_SCHEDULED">Meeting scheduled</option>
+                          <option value="PROPOSAL_SENT">Proposal sent</option>
+                          <option value="DOCUMENTS_PENDING">Documents pending</option>
+                          <option value="TRIAL_STARTED">Trial started</option>
+                          <option value="LOST">Lost</option>
+                          <option value="CANCELLED">Cancelled</option>
+                        </select>
+                      </label>
+                      {statusEdit === "LOST" ? (
+                        <label className="w-full">
+                          <span className="mb-1 block text-[10px] font-bold text-slate-500">Lost reason</span>
+                          <input
+                            value={lostReason}
+                            onChange={(event) => setLostReason(event.target.value)}
+                            className="min-h-10 w-full rounded-xl border border-slate-200 px-3 text-xs outline-none focus:border-emerald-400 focus:ring-2 focus:ring-emerald-100"
+                            maxLength={300}
+                          />
+                        </label>
+                      ) : null}
+                      <button
+                        type="button"
+                        onClick={saveStatus}
+                        disabled={statusSaveDisabled}
+                        className="inline-flex min-h-10 shrink-0 items-center justify-center gap-2 rounded-xl border px-4 text-xs font-bold shadow-sm transition hover:opacity-90 disabled:cursor-not-allowed"
+                        style={{
+                          backgroundColor: statusSaveDisabled ? "#e2e8f0" : "#073c35",
+                          borderColor: statusSaveDisabled ? "#cbd5e1" : "#073c35",
+                          color: statusSaveDisabled ? "#475569" : "#ffffff",
+                        }}
+                      >
+                        <Save className="h-3.5 w-3.5" />
+                        Save status
+                      </button>
+                    </div>
+                  ) : null}
+                  <dl className="m-0">
+                    {[
+                      { label: "Contact", value: lead.contactPerson, Icon: UserRound },
+                      { label: "Phone", value: lead.contactPhone, Icon: Phone },
+                      { label: "Email", value: lead.contactEmail, Icon: Mail },
+                      { label: "Type", value: lead.propertyType ? formatLabel(lead.propertyType) : null, Icon: Building2 },
+                      { label: "Where", value: [lead.location, lead.ward, lead.district, lead.region].filter(Boolean).map((part) => formatLabel(String(part))).join(", ") || null, Icon: MapPin },
+                      { label: "Rooms", value: lead.estimatedRooms ? String(lead.estimatedRooms) : null, Icon: BedDouble },
+                      { label: "Registration", value: lead.registrationNumber, Icon: FileText },
+                      { label: "Follow up", value: lead.nextFollowUpAt ? displayDate(lead.nextFollowUpAt) : null, Icon: CalendarClock },
+                      { label: "Protected until", value: lead.protectionExpiresAt ? displayDate(lead.protectionExpiresAt) : null, Icon: ShieldCheck },
+                    ].map(({ label, value, Icon }) => (
+                      <div key={label} className="grid grid-cols-[112px_minmax(0,1fr)] items-start gap-2 border-0 border-t border-solid border-slate-100 px-5 py-2.5 first:border-t-0">
+                        <dt className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-500"><Icon className="h-3.5 w-3.5 text-emerald-600" />{label}</dt>
+                        <dd className={`m-0 break-words text-[13px] font-semibold leading-5 ${value ? "text-slate-800" : "text-slate-300"}`}>{value || "Not recorded"}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                </section>
+              ) : null}
+              <section id="lead-record-activity" className="rounded-2xl border border-slate-200 bg-white shadow-[0_16px_40px_-34px_rgba(15,23,42,0.45)]">
+                <button
+                  type="button"
+                  onClick={() => setActivityOpen((value) => !value)}
+                  aria-expanded={activityOpen || !lead.activities.length}
+                  className="flex w-full cursor-pointer items-center gap-2 border-0 bg-transparent px-5 py-4 text-left"
+                >
                   <span className="grid h-9 w-9 place-items-center rounded-xl bg-emerald-50 text-emerald-700">
                     <Activity className="h-4 w-4" />
                   </span>
-                  <div>
-                    <h2 className="m-0 text-sm font-black text-slate-900">Record activity</h2>
-                    <p className="mb-0 mt-1 text-[10px] text-slate-400">Add a traceable sales interaction</p>
-                  </div>
-                </div>
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-sm font-black text-slate-900">Record activity</span>
+                    <span className="mt-0.5 block text-[10px] text-slate-400">A call, meeting, email or note</span>
+                  </span>
+                  <ChevronDown className={`h-4 w-4 text-slate-400 transition-transform ${activityOpen || !lead.activities.length ? "rotate-180" : ""}`} />
+                </button>
+                {activityOpen || !lead.activities.length ? <div className="px-5 pb-5">
 
-                <label className="mt-5 block">
+                <label className="block">
                   <span className="mb-1.5 block text-[11px] font-bold text-slate-600">Activity type</span>
                   <select
                     value={activityType}
@@ -555,6 +735,7 @@ export default function SalesLeadDetailPage() {
                 <label className="mt-4 block">
                   <span className="mb-1.5 block text-[11px] font-bold text-slate-600">Description</span>
                   <textarea
+                    id="lead-activity-description"
                     value={activityDescription}
                     onChange={(event) => setActivityDescription(event.target.value)}
                     className="min-h-28 w-full resize-y rounded-xl border border-slate-200 px-3 py-2.5 text-sm text-slate-800 outline-none placeholder:text-slate-400 focus:border-emerald-400 focus:ring-2 focus:ring-emerald-100"
@@ -593,7 +774,9 @@ export default function SalesLeadDetailPage() {
                   <Save className="h-4 w-4" />
                   {saving ? "Saving activity" : "Record activity"}
                 </button>
+                </div> : null}
               </section>
+              </aside>
             </div>
           </>
         ) : null}

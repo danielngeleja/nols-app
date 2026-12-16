@@ -4,6 +4,7 @@ import { prisma } from "@nolsaf/prisma";
 import { requireAuth, requireRole } from "../middleware/auth.js";
 import {
   deadlineFrom,
+  isActionableOwnerPayout,
   isActionOverdue,
   normalizeSeverity,
   paginateActionItems,
@@ -15,6 +16,7 @@ import {
 import { serializeAdminWorkItem, synchronizeAdminWorkItems } from "../lib/adminSlaWorkItems.js";
 import { retentionClassForActionCenter, retentionFields } from "../lib/auditRetention.js";
 import { adminRecordReferenceOrNull as recordRef } from "../lib/adminRecordReference.js";
+import { bookingPaymentCaseReference } from "../lib/bookingPaymentCaseReference.js";
 
 const router = Router();
 router.use(requireAuth as unknown as RequestHandler, requireRole("ADMIN") as unknown as RequestHandler);
@@ -52,17 +54,26 @@ router.get("/", async (req, res) => {
       channelAlerts,
       stopSellRequests,
       guestCodeRequests,
+      paymentCases,
     ] = await Promise.all([
       prisma.invoice.findMany({
-        where: { status: { in: ["APPROVED", "PROCESSING"] } },
+        // INV-* PROCESSING is a guest checkout attempt, not money owed to an
+        // owner. Only OINV-* rows represent owner payout claims.
+        where: {
+          invoiceNumber: { startsWith: "OINV-" },
+          status: { in: ["APPROVED", "PROCESSING"] },
+          // A still-NEW checkout is not an owner-payable stay, even if a
+          // provider payment event exists and needs separate reconciliation.
+          booking: { is: { status: { not: "NEW" } } },
+        },
         orderBy: { updatedAt: "asc" },
-        take: 50,
+        take: 150,
         select: {
           id: true,
+          invoiceNumber: true,
           status: true,
-          total: true,
           netPayable: true,
-          issuedAt: true,
+          approvedAt: true,
           updatedAt: true,
           owner: { select: { name: true, fullName: true, email: true } },
           booking: { select: { id: true, property: { select: { title: true } } } },
@@ -182,13 +193,43 @@ router.get("/", async (req, res) => {
           booking: { select: { guestName: true, property: { select: { title: true } } } },
         },
       }).catch(() => [] as any[]),
+      prisma.bookingPaymentCase.findMany({
+        where: { status: { not: "RESOLVED" } },
+        orderBy: { createdAt: "asc" },
+        take: 100,
+        select: { id: true, status: true, createdAt: true, booking: { select: { guestName: true, property: { select: { title: true } } } } },
+      }).catch(() => []),
     ]);
 
     const items: ActionCenterItem[] = [];
 
+    // Match the payout eligibility gate: successful provider events on the
+    // customer INV-* invoice are the evidence of collected money. Invoice
+    // status alone is not proof, even for an admin-approved owner claim.
+    const bookingIds = [...new Set(invoices.map((invoice) => invoice.booking.id))];
+    const confirmedCheckoutPayments = bookingIds.length ? await prisma.paymentEvent.findMany({
+      where: {
+        status: "SUCCESS",
+        invoice: { is: { bookingId: { in: bookingIds }, invoiceNumber: { startsWith: "INV-" } } },
+      },
+      select: { amount: true, currency: true, invoice: { select: { bookingId: true } } },
+    }) : [];
+    const confirmedByBooking = new Map<number, { confirmedTzs: number; hasOtherCurrency: boolean }>();
+    for (const payment of confirmedCheckoutPayments) {
+      const bookingId = payment.invoice?.bookingId;
+      if (bookingId == null) continue;
+      const confirmed = confirmedByBooking.get(bookingId) ?? { confirmedTzs: 0, hasOtherCurrency: false };
+      if (payment.currency.trim().toUpperCase() === "TZS") confirmed.confirmedTzs += number(payment.amount);
+      else confirmed.hasOtherCurrency = true;
+      confirmedByBooking.set(bookingId, confirmed);
+    }
+
+    let payoutActionCount = 0;
     for (const invoice of invoices) {
+      if (!isActionableOwnerPayout(invoice, confirmedByBooking.get(invoice.booking.id))) continue;
       const processing = upper(invoice.status) === "PROCESSING";
-      const dueAt = deadlineFrom(invoice.updatedAt, processing ? 6 : 24);
+      const openedAt = invoice.approvedAt ?? invoice.updatedAt;
+      const dueAt = deadlineFrom(processing ? invoice.updatedAt : openedAt, processing ? 6 : 24);
       const owner = invoice.owner.fullName || invoice.owner.name || invoice.owner.email || `Owner #${invoice.id}`;
       items.push({
         id: `PAYOUT-${invoice.id}`,
@@ -199,13 +240,15 @@ router.get("/", async (req, res) => {
         subject: owner,
         sourceType: "INVOICE",
         sourceId: String(invoice.id),
-        createdAt: iso(invoice.issuedAt),
+        createdAt: iso(openedAt),
         dueAt: iso(dueAt),
         detailHref: "/admin/payments",
         actionLabel: "Review payout",
-        exposure: { amount: number(invoice.netPayable ?? invoice.total), currency: "TZS" },
-        metadata: { status: invoice.status, bookingId: invoice.booking.id },
+        exposure: { amount: number(invoice.netPayable), currency: "TZS" },
+        metadata: { status: invoice.status, bookingId: invoice.booking.id, payoutVerified: true },
       });
+      payoutActionCount += 1;
+      if (payoutActionCount >= 50) break;
     }
 
     for (const trip of transports) {
@@ -385,6 +428,27 @@ router.get("/", async (req, res) => {
         dueAt: iso(dueAt),
         detailHref: "/admin/bookings/code-requests",
         actionLabel: "Handle request",
+        exposure: null,
+      });
+    }
+
+    for (const paymentCase of paymentCases) {
+      const unverified = paymentCase.status === "UNVERIFIED_REPORT";
+      const dueAt = new Date(paymentCase.createdAt.getTime() + (unverified ? 48 : 2) * 60 * 60 * 1000);
+      const reference = bookingPaymentCaseReference(paymentCase.id);
+      items.push({
+        id: `PAYMENT-CASE-${reference}`,
+        category: "BOOKINGS",
+        severity: elevateWhenOverdue(paymentCase.status === "INVENTORY_CONFLICT" ? "CRITICAL" : unverified ? "LOW" : "HIGH", dueAt, now),
+        title: paymentCase.status === "INVENTORY_CONFLICT" ? "Paid booking needs an availability resolution" : unverified ? "Payment claim needs initial evidence" : "Traveller reported payment without a code",
+        summary: `${paymentCase.booking.guestName || "A traveller"} at ${paymentCase.booking.property?.title || "a property"}. ${paymentCase.status.replace(/_/g, " ").toLowerCase()}.`,
+        subject: paymentCase.booking.property?.title || "Booking",
+        sourceType: "BOOKING_PAYMENT_CASE",
+        sourceId: reference,
+        createdAt: iso(paymentCase.createdAt),
+        dueAt: iso(dueAt),
+        detailHref: `/admin/payment-cases/${reference}`,
+        actionLabel: unverified ? "Review claim" : "Reconcile payment",
         exposure: null,
       });
     }

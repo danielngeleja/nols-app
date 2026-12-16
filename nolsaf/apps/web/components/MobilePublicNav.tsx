@@ -88,13 +88,14 @@ export default function MobilePublicNav() {
   const avatar = user?.profileImage || user?.avatarUrl || "";
   const initials = displayName.trim().split(/\s+/).slice(0, 2).map((p) => p.charAt(0).toUpperCase()).join("");
 
-  const tabClass = "relative flex h-full flex-1 select-none flex-col items-center justify-center gap-0.5 border-0 bg-transparent p-0 pt-1 no-underline outline-none";
+  // [font-family:inherit]: the Account tab is a <button>, which would otherwise draw in the system font.
+  const tabClass = "relative flex h-full flex-1 select-none flex-col items-center justify-center gap-0.5 border-0 bg-transparent p-0 pt-1 no-underline outline-none [font-family:inherit]";
 
   const TabBody = ({ slot, label, icon }: { slot: Slot; label: string; icon: React.ReactNode }) => {
     const on = active[slot];
     return (
       <>
-        <span className={`flex h-6 items-center justify-center transition-colors ${on ? "text-[#02665e]" : "text-slate-400"}`}>
+        <span className={`flex h-6 items-center justify-center transition-colors ${on ? "text-[#02665e]" : "text-slate-500"}`}>
           {icon}
         </span>
         <span className={`text-[10.5px] leading-none transition-colors ${on ? "font-semibold text-[#02665e]" : "font-medium text-slate-500"}`}>
@@ -146,8 +147,8 @@ export default function MobilePublicNav() {
                 icon={
                   authed && initials ? (
                     <span
-                      className={`flex h-[22px] w-[22px] items-center justify-center rounded-full text-[9.5px] font-bold ring-[1.5px] ${
-                        active.account ? "bg-[#02665e] text-white ring-[#02665e]" : "bg-slate-100 text-slate-600 ring-slate-300"
+                      className={`box-border flex h-5 w-5 items-center justify-center rounded-full border-[1.75px] border-solid text-[8.5px] font-bold leading-none tracking-tight ${
+                        active.account ? "border-[#02665e] bg-[#02665e] text-white" : "border-current bg-transparent text-slate-500"
                       }`}
                     >
                       {initials}

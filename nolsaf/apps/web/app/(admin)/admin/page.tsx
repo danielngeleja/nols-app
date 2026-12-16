@@ -1,16 +1,16 @@
 "use client";
 import Link from "next/link";
-import {
-  ArrowUpRight,
-  Building2,
+import {
+  ArrowUpRight,
+  Building2,
   Eye,
   EyeOff,
-  Landmark,
+  HandCoins,
+  Landmark,
   ReceiptText,
   RefreshCw,
-  ScanLine,
+  ScanLine,
   Users,
-  WalletCards,
 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { io, Socket } from "socket.io-client";
@@ -23,6 +23,7 @@ const API = "";
 type Overview = {
   ownersCount?: number;
   propertiesCount?: number;
+  roomsDeclared?: number;
   totalPayment?: number;
   companyRevenue?: number;
   companyRevenueTour?: number;
@@ -55,9 +56,9 @@ const PAYOUT_ROWS: Array<{ keys: string[]; label: string; bar: string; attention
 const SHORTCUTS: Array<{ href: string; label: string; detail: string; icon: typeof Users }> = [
   { href: "/admin/properties/previews", label: "Property previews", detail: "Review and approve listings", icon: Building2 },
   { href: "/admin/owners", label: "Owners", detail: "Accounts, KYC and statements", icon: Users },
+  { href: "/admin/revenue", label: "Accommodation revenue", detail: "Verify and approve owner claims", icon: HandCoins },
   { href: "/admin/management/invoices", label: "Invoices", detail: "Payout claims and receipts", icon: ReceiptText },
   { href: "/admin/disbursements", label: "Disbursements", detail: "Batches and transfers", icon: Landmark },
-  { href: "/admin/finance", label: "Finance overview", detail: "Revenue across all streams", icon: WalletCards },
 ];
 
 const MASK = "••••••";
@@ -207,7 +208,7 @@ export default function AdminHome() {
   const tourRevenue = Number(overview?.companyRevenueTour ?? 0);
   const facts = [
     { label: "Active owners", value: loadingKpis ? "..." : fmt(Number(overview?.ownersCount ?? 0)), detail: "verified, with a live property", tone: "text-white" },
-    { label: "Live properties", value: loadingKpis ? "..." : fmt(Number(overview?.propertiesCount ?? 0)), detail: "approved listings", tone: "text-white" },
+    { label: "Live properties", value: loadingKpis ? "..." : fmt(Number(overview?.propertiesCount ?? 0)), detail: overview?.roomsDeclared ? `approved listings · ${fmt(Number(overview.roomsDeclared))} rooms` : "approved listings", tone: "text-white" },
     { label: "Guest bookings", value: loadingKpis ? "..." : money(overview?.totalPayment), detail: "confirmed stays, all time", tone: "text-white" },
     {
       label: "Owed to payees",

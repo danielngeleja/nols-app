@@ -137,13 +137,12 @@ All three routes sit under `/api/owner/payouts` and are guarded by `blockImperso
 
 1. Inside one transaction: load the challenge, check it is not used, not expired and under 5 attempts, and verify the hash (increment attempts on a mismatch). Mark it used **in the same transaction** so two concurrent confirms cannot both spend it (the same pattern as `services/payouts/releaseChallenge.ts`).
 2. Recompute the fingerprint from live data. If it doesn't match, reject; the owner starts again. This catches an account change or new hold between challenge and confirm.
-3. Move the releases to WITHDRAWING.
-4. For each release, outside the OTP transaction and idempotent:
-   1. Invoice REQUESTED to APPROVED via a shared `approveOwnerInvoice(id, actor)` extracted from `admin.invoices.ts` line 443 (the same conditional claim; actor `SYSTEM`, reason `OWNER_WITHDRAWAL_OTP`).
-   2. `requestDisbursement({ sourceType: "OWNER_INVOICE", ... })` (existing).
-   3. **Lane decision** (section 6). AUTO calls `approveDisbursement(id, SYSTEM)` and sets `releaseLane = AUTO`; MANUAL leaves the disbursement REQUESTED with `releaseLane = MANUAL` and a reason the admin can see.
-   4. The release becomes RELEASED, linked to the disbursement.
-5. Respond with per-item results ("Sending now" or "Under review, usually within 24h").
+3. In that transaction, move releases to WITHDRAWING **and create one `PayoutWithdrawalJob` per release**. Each job stores the confirmed payout account fingerprint, gross amount and planned recovery deduction. If any job cannot be written, the transaction rolls back the used OTP and the release claims together.
+4. Respond that the request was received; do not claim delivery or lane assignment yet.
+5. The leader worker processes jobs in owner/release order. It rechecks the account and amount, applies only the planned recovery deduction, then puts each claim in the manual queue or creates/approves an automatic disbursement. It marks the release RELEASED after the queue handoff succeeds.
+6. After a crash, the worker resumes the durable job. Existing recovery applications, invoice state and active disbursement are checked before any step repeats. A partial recovery application is extended inside a transaction, never inserted twice. The handoff worker never submits money to AzamPay. Changed destinations, failed or mismatched disbursements, an uncollectible confirmed deduction, and repeated transient errors go to `REVIEW_REQUIRED` with owner and finance notifications; no blind payout retry occurs.
+7. Unclaimed automatic withdrawals use the same durable jobs. Pre-migration WITHDRAWING releases without a job are alerted to finance for manual reconciliation because their original account snapshot was not saved.
+8. A finance admin with a fresh grant and a written note can retry a reviewed job after investigation. The admin can return it to AVAILABLE for a new OTP only if the invoice is still DRAFT and **no** recovery application or disbursement exists. The old job stays as CANCELLED evidence; the next confirmation creates a new job. A reset unclaimed automatic withdrawal starts a new unclaimed timer and requires a new reminder, so an old reminder cannot trigger an immediate resend.
 
 ### 5.4 Automatic batching (no change to the "every payout goes through a batch" rule)
 
@@ -288,7 +287,7 @@ Behaviour in shadow mode:
 | UI: Withdraw button, code entry, resend after 60s, cancel | `OwnerPayoutReleasesCard.tsx` on `/owner/revenue` |
 | Tests | `services/payouts/withdrawal.test.ts` (16 tests); full API suite green (1957 passed) |
 
-How it behaves:
+Historical version 1 behavior (existing codes remain confirmable; new requests use the amount flow below):
 
 - **Withdraw covers everything ready.** One code covers every AVAILABLE payout; each one is re-checked at that moment.
 - **The code is bound to the withdrawal.** It is tied to the release ids, total and live destination (fingerprint), lasts 5 minutes, allows 5 attempts and is single use (spent in the same transaction that claims the releases).
@@ -364,3 +363,13 @@ Scope note: a recovery is only created when the owner was **PAID** for the stay.
 - The lock does not affect account sign-in or access to support.
 - While locked, unclaimed automatic payout submission is paused as well; no new disbursement is initiated from this withdrawal path until support unlocks it.
 - Support verifies the owner using account and payout details through a trusted contact path, never by asking for the OTP. The admin records the verification method and case note, unlocks with a fresh finance grant, and tells the owner to request a new code. A lock does not authorize a manual payout workaround.
+
+## Amount withdrawals and owner daily limit (local implementation, 2026-10-23)
+
+- `SystemSetting.ownerWithdrawalDailyLimitTzs` is the **hard per-owner limit**, initially TZS 10,000,000. Admins can change it in Management settings; raising it requires a fresh finance grant. It is separate from the AUTO batch cap. A missing/invalid setting blocks owner withdrawals.
+- The owner enters a whole TZS amount, up to the lower of their ready cash balance and their remaining limit for the Tanzania calendar day (00:00–00:00 EAT). A single OTP binds that amount, the exact booking portions, recovery deductions and verified payout account.
+- Each confirmed amount reserves immutable portions of one or more booking claims. A TZS 12,000,000 claim can be paid TZS 10,000,000 on one day and TZS 2,000,000 on another. The owner and admin payout views show the ready remainder and amounts already reserved or paid.
+- OTP confirmation locks the owner row, rechecks the limit and each booking's unreserved balance, then spends the OTP and writes allocations in one transaction. The durable handoff creates **one** `OWNER_WITHDRAWAL` disbursement for the cash amount. Finance approval and the existing provider status reconciliation still control actual payment. The provider submission boundary locks the owner row and checks the cap again against all owner transfers submitted that EAT day.
+- Existing whole-invoice and unclaimed payout paths refuse a booking with an active amount allocation. After a partial withdrawal, the **remaining portion stays available for the owner to withdraw**; it is excluded from the old whole-invoice unclaimed auto sender to avoid sending the full claim twice. Finance reviews failed amount handoffs with the itemized booking plan and transfer ledger. A reset is allowed only when no transfer exists and no recovery was applied.
+- A provider-confirmed `FAILED` amount transfer remains reserved for finance reconciliation. The disbursement queue supports a new request for the same `OWNER_WITHDRAWAL` source after finance confirms the failure; the provider submission guard checks the original account fingerprint and today's limit again. Unknown provider outcomes stay in review and must never be blindly resent.
+- Database migrations: `20261023100000_owner_withdrawal_daily_limit` and `20261023110000_owner_withdrawal_allocation_cancel`. Both were applied to the local database on 2026-10-23. The second migration's first attempt stopped after adding `cancelledAt` because its generated index name exceeded MySQL's limit; the empty column was removed, the failed attempt was marked rolled back, and the corrected short index migration was deployed and verified. Other databases still need both migrations. The payout release feature remains off until local end-to-end verification and finance approval of rollout. Do not enable or deploy from a UI test alone.

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import apiClient from "@/lib/apiClient";
 import Image from "next/image";
 import { TZ_MOBILE_PREFIXES } from "@/lib/tzMobileNetworks";
 import {
@@ -25,24 +26,29 @@ export type PayoutPreferenceValue = {
   bankBranch?: string | null;
   mobileMoneyProvider?: string | null;
   mobileMoneyNumber?: string | null;
+  mobileMoneyAccountName?: string | null;
 };
 
 type Props = {
   value: PayoutPreferenceValue;
   onChange: (patch: Partial<PayoutPreferenceValue>) => void;
   onSave?: () => void;
+  verifiedAccountName?: string;
   disabled?: boolean;
   saving?: boolean;
   saveDisabled?: boolean;
   saveError?: string | null;
   saveSuccess?: string | null;
   className?: string;
+  purpose?: "payout" | "refund";
   /**
    * False where bank payouts cannot actually be paid (AzamPay has not enabled
    * bank rails): the bank option is shown as not available instead of a
    * selectable "lookup only" choice that reads like a working payout method.
    */
   bankPayoutsAvailable?: boolean;
+  bankTransfersEnabled?: boolean;
+  securityWaitingHours?: number;
 };
 
 const inputClass =
@@ -76,19 +82,68 @@ function canonicalPayoutProvider(value: unknown): string {
   return key;
 }
 
-const payoutBanks = [
-  { value: "CRDB", label: "CRDB Bank" },
-  { value: "NBC", label: "NBC Bank" },
-  { value: "NMB", label: "NMB Bank" },
-] as const;
-
 function clean(value: unknown): string {
   return String(value ?? "").trim();
 }
 
-function normalizeBankCode(value: unknown): string {
-  const normalized = clean(value).toUpperCase().replace(/[^A-Z]/g, "");
-  return payoutBanks.find((bank) => normalized === bank.value || normalized === `${bank.value}BANK`)?.value ?? "";
+export function canVerifyPayoutDestination(value: PayoutPreferenceValue): boolean {
+  const method = clean(value.payoutPreferred).toUpperCase();
+  if (method === "BANK") return Boolean(clean(value.bankName) && /^[A-Za-z0-9]{4,40}$/.test(clean(value.bankAccountNumber)));
+  return method === "MOBILE_MONEY" && Boolean(clean(value.mobileMoneyProvider) && tanzaniaWalletSubscriberDigits(value.mobileMoneyNumber).length === 9);
+}
+
+function RegisteredNameField({ name }: { name?: string }) {
+  return (
+    <Field icon={name ? <BadgeCheck /> : <User />} label="Account holder name">
+      <input className={`${inputClass} read-only:bg-slate-50`} value={name ?? ""} placeholder="Filled after verification" readOnly />
+      {name && <span role="status" className="mt-1 block text-xs text-emerald-700">Verified by AzamPay</span>}
+    </Field>
+  );
+}
+
+export function PayoutBankFields({ value, onChange, disabled, verifiedAccountName }: Pick<Props, "value" | "onChange" | "disabled" | "verifiedAccountName">) {
+  const [payoutBanks, setBanks] = useState<string[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [attempt, setAttempt] = useState(0);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setFailed(false);
+    apiClient.get<{ banks: string[] }>("/api/account/payouts/banks")
+      .then(({ data }) => { if (active) setBanks(data.banks); })
+      .catch(() => { if (active) setFailed(true); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [attempt]);
+  return <>
+    {failed && <p role="status">The bank list is unavailable. <button type="button" onClick={() => setAttempt(attempt + 1)}>Retry</button></p>}
+    {!loading && !failed && !payoutBanks.length && <p role="status">No supported banks are currently listed.</p>}
+    <Field icon={<Building2 />} label="Bank name">
+      <div className="relative min-w-0">
+        <select
+          className={`${inputClass} appearance-none pr-10`}
+          value={value.bankName || ""}
+          onChange={(event) => onChange({ bankName: event.target.value })}
+          disabled={disabled}
+          aria-label="Bank name"
+        >
+          <option value="" disabled>{loading ? "Loading banks…" : "Select bank"}</option>
+          {payoutBanks.map((bank) => (
+            <option key={bank} value={bank}>{bank}</option>
+          ))}
+        </select>
+        <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" aria-hidden />
+      </div>
+    </Field>
+    <Field icon={<CreditCard />} label="Account number">
+      <input className={inputClass} value={value.bankAccountNumber || ""} onChange={(event) => onChange({ bankAccountNumber: event.target.value.replace(/[^A-Za-z0-9]/g, "").slice(0, 40) })} maxLength={40} autoComplete="off" spellCheck={false} disabled={disabled} />
+    </Field>
+    <RegisteredNameField name={verifiedAccountName} />
+    <Field icon={<Building2 />} label="Branch (optional)">
+      <input className={inputClass} value={value.bankBranch || ""} onChange={(event) => onChange({ bankBranch: event.target.value })} maxLength={100} autoComplete="off" disabled={disabled} />
+    </Field>
+  </>;
 }
 
 function maskDestination(value: unknown): string {
@@ -126,7 +181,7 @@ function walletPrefixCheck(providerValue: unknown, subscriber: string): WalletPr
   if (!detectedProvider) {
     return {
       kind: "mismatch",
-      message: `Prefix ${localPrefix} is not assigned to one of the enabled payout networks. Check the provider and number.`,
+      message: `Prefix ${localPrefix} is not assigned to one of the supported mobile money networks. Check the provider and number.`,
     };
   }
 
@@ -140,7 +195,7 @@ function walletPrefixCheck(providerValue: unknown, subscriber: string): WalletPr
 
   return {
     kind: "match",
-    message: `Prefix ${localPrefix} matches ${selectedLabel}. AzamPay will confirm the registered wallet before saving.`,
+      message: `Prefix ${localPrefix} matches ${selectedLabel}.`,
   };
 }
 
@@ -148,14 +203,20 @@ export default function SecurePayoutPreferenceCard({
   value,
   onChange,
   onSave,
+  verifiedAccountName,
   disabled = false,
   saving = false,
   saveDisabled = false,
   saveError,
   saveSuccess,
   className = "",
+  purpose = "payout",
   bankPayoutsAvailable = true,
+  bankTransfersEnabled = false,
+  securityWaitingHours = 72,
 }: Props) {
+  const forRefunds = purpose === "refund";
+  const walletHint = forRefunds ? "Receive approved refunds in your verified mobile wallet." : "Receive earnings in your verified mobile wallet.";
   const preferred = clean(value.payoutPreferred).toUpperCase();
   const walletSubscriber = tanzaniaWalletSubscriberDigits(value.mobileMoneyNumber);
   const walletNetworkCheck = walletPrefixCheck(value.mobileMoneyProvider, walletSubscriber);
@@ -179,7 +240,7 @@ export default function SecurePayoutPreferenceCard({
     if (disabled) return;
     setEditing(true);
     if (method === "BANK") {
-      onChange({ payoutPreferred: method, mobileMoneyProvider: "", mobileMoneyNumber: "" });
+      onChange({ payoutPreferred: method, mobileMoneyProvider: "", mobileMoneyNumber: "", mobileMoneyAccountName: "" });
     } else {
       onChange({
         payoutPreferred: method,
@@ -192,7 +253,7 @@ export default function SecurePayoutPreferenceCard({
   };
 
   // Changing a working payout account is never pushed: it is a quiet link,
-  // confirmed first (a new account waits 72 hours before it is paid), and the
+  // confirmed first (a new account has a security wait before it is paid), and the
   // form can always be left with the saved account restored exactly.
   const [confirmingChange, setConfirmingChange] = useState(false);
   const [savedBeforeChange, setSavedBeforeChange] = useState<PayoutPreferenceValue | null>(null);
@@ -219,11 +280,11 @@ export default function SecurePayoutPreferenceCard({
   };
 
   return (
-    <section className={`box-border min-w-0 overflow-visible rounded-2xl border border-solid border-slate-300 bg-white ${className}`}>
+    <section className={`box-border min-w-0 overflow-visible rounded-lg border border-solid border-slate-300 bg-white ${className}`}>
       <div className="box-border flex min-w-0 flex-col gap-2 border-0 border-b border-solid border-slate-200 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
         <div className="min-w-0">
-          <h2 className="m-0 text-[15px] font-semibold text-slate-900">Payout destination</h2>
-          <p className="m-0 mt-0.5 text-[13px] text-slate-500">Where your verified earnings are paid.</p>
+          <h2 className="m-0 text-[15px] font-semibold text-slate-900">{forRefunds ? "Refund destination" : "Payout destination"}</h2>
+          <p className="m-0 mt-0.5 text-[13px] text-slate-500">{forRefunds ? "Where NoLSAF sends approved event refunds." : "Where your verified earnings are paid."}</p>
         </div>
         <span className="inline-flex w-fit shrink-0 items-center gap-1.5 text-xs font-medium text-slate-500">
           <LockKeyhole className="h-3.5 w-3.5 text-[#02665e]" aria-hidden /> Protected by AzamPay
@@ -233,7 +294,7 @@ export default function SecurePayoutPreferenceCard({
       <div className="box-border min-w-0 space-y-4 p-5">
         {!editing && configured ? (
           <div className="space-y-3">
-          <div className="flex flex-col gap-4 rounded-xl border border-solid border-slate-300 p-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex flex-col gap-4 rounded-md border border-solid border-slate-300 p-4 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex min-w-0 items-center gap-4">
               <span className="flex h-12 w-16 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-solid border-slate-300 bg-white">
                 {preferred === "BANK" || !savedProvider
@@ -243,16 +304,16 @@ export default function SecurePayoutPreferenceCard({
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
                   <p className="m-0 truncate text-sm font-semibold text-slate-900">
-                    {preferred === "BANK" ? payoutBanks.find((b) => b.value === normalizeBankCode(value.bankName))?.label || value.bankName || "Bank account" : savedProvider?.label || value.mobileMoneyProvider || "Mobile money"}
+                    {preferred === "BANK" ? value.bankName || "Bank account" : savedProvider?.label || value.mobileMoneyProvider || "Mobile money"}
                   </p>
                   <span className="inline-flex items-center gap-1 rounded-md bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700">
-                    <CheckCircle2 className="h-3 w-3" aria-hidden />Active
+                    <CheckCircle2 className="h-3 w-3" aria-hidden />Saved
                   </span>
                 </div>
                 <p className="m-0 mt-1 truncate text-[13px] text-slate-500">
                   {preferred === "BANK"
                     ? [value.bankAccountName, `Account ${maskDestination(value.bankAccountNumber)}`, value.bankBranch].filter(Boolean).join(" · ")
-                    : `Wallet ${maskDestination(value.mobileMoneyNumber)} · TZS`}
+                    : [value.mobileMoneyAccountName, `Wallet ${maskDestination(value.mobileMoneyNumber)}`, "TZS"].filter(Boolean).join(" · ")}
                 </p>
               </div>
             </div>
@@ -268,10 +329,10 @@ export default function SecurePayoutPreferenceCard({
             )}
           </div>
           {confirmingChange && (
-            <div className="flex flex-col gap-3 rounded-xl border border-solid border-amber-200 bg-amber-50/60 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex flex-col gap-3 rounded-md border border-solid border-amber-200 bg-amber-50/60 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
               <p className="m-0 text-[13px] leading-5 text-amber-900">
-                Your current account keeps working until you save a new one. A new account is checked with the provider, and payouts to it
-                start 72 hours after you save it.
+                Your current account stays on file until you save a new one. The provider checks the new account, and {forRefunds ? "refunds" : "payouts"} to it
+                can start after the {securityWaitingHours}-hour security wait.
               </p>
               <div className="flex shrink-0 gap-2">
                 <button
@@ -294,78 +355,53 @@ export default function SecurePayoutPreferenceCard({
           </div>
         ) : (
           <>
-            <div className="grid min-w-0 gap-2.5 sm:grid-cols-2">
-              <MethodButton
-                active={preferred === "BANK" && bankPayoutsAvailable}
-                disabled={disabled || !bankPayoutsAvailable}
-                icon={<Building2 className="h-5 w-5" />}
-                label={bankPayoutsAvailable ? "Bank account" : "Bank account · not available yet"}
-                hint={
-                  bankPayoutsAvailable
-                    ? "Verify and save bank details for supported non-automated payout workflows."
-                    : "Bank payouts are not available yet. All payouts go to mobile money."
-                }
-                onClick={() => choose("BANK")}
-              />
-              <MethodButton
-                active={preferred === "MOBILE_MONEY"}
-                disabled={disabled}
-                icon={<Phone className="h-5 w-5" />}
-                label="Mobile money"
-                hint="Receive earnings in your verified mobile wallet."
-                onClick={() => choose("MOBILE_MONEY")}
-              />
-            </div>
+            {bankPayoutsAvailable ? (
+              <div className="grid min-w-0 gap-2.5 sm:grid-cols-2">
+                <MethodButton
+                  active={preferred === "BANK"}
+                  disabled={disabled}
+                  icon={<Building2 className="h-5 w-5" />}
+                  label="Bank account"
+                  hint={bankTransfersEnabled ? "Receive TZS in a verified bank account." : "Verify your bank account details."}
+                  onClick={() => choose("BANK")}
+                />
+                <MethodButton
+                  active={preferred === "MOBILE_MONEY"}
+                  disabled={disabled}
+                  icon={<Phone className="h-5 w-5" />}
+                  label="Mobile money"
+                  hint={walletHint}
+                  onClick={() => choose("MOBILE_MONEY")}
+                />
+              </div>
+            ) : (
+              /* Only one way to be paid today: show it, and say once that banks come later,
+                 instead of a disabled choice that takes half the space. */
+              <div className="min-w-0 space-y-2">
+                <MethodButton
+                  active={preferred === "MOBILE_MONEY"}
+                  disabled={disabled}
+                  icon={<Phone className="h-5 w-5" />}
+                  label="Mobile money"
+                  hint={walletHint}
+                  onClick={() => choose("MOBILE_MONEY")}
+                />
+                <p className="m-0 flex items-center gap-1.5 px-1 text-xs text-slate-500">
+                  <Building2 className="h-3.5 w-3.5 flex-none text-slate-400" aria-hidden />
+                  {forRefunds ? "Mobile money is currently available for refunds." : "Bank payouts are not available yet, so all payouts go to mobile money."}
+                </p>
+              </div>
+            )}
 
             {preferred === "BANK" && bankPayoutsAvailable && (
-              <div className="grid min-w-0 gap-3 rounded-xl border border-solid border-slate-300 p-4 sm:grid-cols-2">
-                <div className="flex items-start gap-3 rounded-lg border border-solid border-amber-200 bg-amber-50/80 px-3.5 py-3 text-amber-950 shadow-[inset_3px_0_0_#f59e0b] sm:col-span-2 sm:px-4">
-                  <span className="mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-full bg-amber-100 text-amber-700 ring-1 ring-amber-200">
-                    <AlertTriangle className="h-4 w-4" aria-hidden />
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <p className="m-0 text-xs font-semibold text-amber-950">Bank verification only</p>
-                      <span className="rounded-full border border-amber-300 bg-white/80 px-2 py-0.5 text-[9px] font-bold uppercase tracking-[0.1em] text-amber-700">
-                        Lookup only
-                      </span>
-                    </div>
-                    <p className="mb-0 mt-1 text-[11px] leading-5 text-amber-800">
-                      We can verify and save the account holder’s name. For automated payouts, choose mobile money.
-                    </p>
-                  </div>
-                </div>
-                <Field icon={<Building2 />} label="Bank name">
-                  <div className="relative min-w-0">
-                    <select
-                      className={`${inputClass} appearance-none pr-10`}
-                      value={normalizeBankCode(value.bankName)}
-                      onChange={(event) => onChange({ bankName: event.target.value })}
-                      disabled={disabled}
-                      aria-label="Bank name"
-                    >
-                      <option value="" disabled>Select bank</option>
-                      {payoutBanks.map((bank) => (
-                        <option key={bank.value} value={bank.value}>{bank.label}</option>
-                      ))}
-                    </select>
-                    <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" aria-hidden />
-                  </div>
-                </Field>
-                <Field icon={<User />} label="Account holder name">
-                  <input className={inputClass} value={value.bankAccountName || ""} onChange={(event) => onChange({ bankAccountName: event.target.value })} maxLength={160} autoComplete="name" disabled={disabled} />
-                </Field>
-                <Field icon={<CreditCard />} label="Account number">
-                  <input className={inputClass} value={value.bankAccountNumber || ""} onChange={(event) => onChange({ bankAccountNumber: event.target.value.replace(/[^A-Za-z0-9]/g, "").slice(0, 40) })} maxLength={40} autoComplete="off" spellCheck={false} disabled={disabled} />
-                </Field>
-                <Field icon={<Building2 />} label="Branch (optional)">
-                  <input className={inputClass} value={value.bankBranch || ""} onChange={(event) => onChange({ bankBranch: event.target.value })} maxLength={100} autoComplete="off" disabled={disabled} />
-                </Field>
+              <div className="grid min-w-0 gap-3 rounded-md border border-solid border-slate-300 p-4 sm:grid-cols-2">
+                {!bankTransfersEnabled && <p className="text-xs sm:col-span-2">Bank details can be saved for verification.</p>}
+                <PayoutBankFields value={value} onChange={onChange} disabled={disabled} verifiedAccountName={verifiedAccountName} />
               </div>
             )}
 
             {preferred === "MOBILE_MONEY" && (
-              <div className="grid min-w-0 gap-3 rounded-xl border border-solid border-slate-300 p-4 sm:grid-cols-2">
+              <div className="grid min-w-0 gap-3 rounded-md border border-solid border-slate-300 p-4 sm:grid-cols-2">
                 <div className="min-w-0">
                   <div className="mb-1.5 flex items-center gap-2 text-xs font-medium text-slate-700">
                     <Phone className="h-4 w-4 text-[#02665e]" />Mobile money provider
@@ -424,12 +460,13 @@ export default function SecurePayoutPreferenceCard({
                     {walletNetworkCheck?.message ?? "Enter the wallet number to check it against the selected provider."}
                   </span>
                 </div>
+                <RegisteredNameField name={verifiedAccountName} />
               </div>
             )}
 
             {!preferred && (
               <div className="flex items-start gap-2 rounded-lg border border-solid border-amber-200 bg-amber-50 px-3 py-2.5 text-xs leading-5 text-amber-800">
-                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" /> Select the destination that should receive your earnings.
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" /> {forRefunds ? "Choose a bank account or mobile wallet for approved refunds." : "Select the destination that should receive your earnings."}
               </div>
             )}
           </>
@@ -438,7 +475,7 @@ export default function SecurePayoutPreferenceCard({
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-slate-500">
           <SecurityPoint icon={<BadgeCheck />} text="Name matched by AzamPay" />
           <SecurityPoint icon={<LockKeyhole />} text="Encrypted and masked" />
-          <SecurityPoint icon={<ShieldCheck />} text="Risk-reviewed before payouts" />
+          <SecurityPoint icon={<ShieldCheck />} text={forRefunds ? "Security checks before refunds" : "Risk-reviewed before payouts"} />
         </div>
 
         {onSave && (editing || !configured || saveError || saveSuccess) && (
@@ -450,9 +487,7 @@ export default function SecurePayoutPreferenceCard({
                 <span className="inline-flex items-center gap-1.5 text-emerald-700"><CheckCircle2 className="h-3.5 w-3.5" />{saveSuccess}</span>
               ) : (
                 <span className="text-slate-500">
-                  {preferred === "BANK"
-                    ? "Verify the bank account holder for profile use; this does not enable automated bank payout."
-                    : "Complete the destination, then verify its registered name."}
+                  {verifiedAccountName ? "Check the registered name before saving." : "Verify the destination to retrieve its registered name."}
                 </span>
               )}
             </div>
@@ -466,16 +501,18 @@ export default function SecurePayoutPreferenceCard({
                 Keep current account
               </button>
             )}
-            <button
-              type="button"
-              onClick={onSave}
-              disabled={disabled || saving || saveDisabled}
-              className="inline-flex h-9 shrink-0 cursor-pointer items-center justify-center gap-2 rounded-lg border-0 bg-[#02665e] px-4 text-xs font-semibold text-white transition-colors hover:bg-[#01564f] disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-400"
-            >
-              {saving
-                ? <><span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-white/30 border-t-white" aria-hidden />Verifying...</>
-                : <><ShieldCheck className="h-3.5 w-3.5" />{preferred === "BANK" ? "Verify bank name" : "Verify destination"}</>}
-            </button>
+            {(editing || !configured) && (
+              <button
+                type="button"
+                onClick={onSave}
+                disabled={disabled || saving || saveDisabled || !canVerifyPayoutDestination(value) || (preferred === "BANK" && !bankPayoutsAvailable)}
+                className="inline-flex h-9 shrink-0 cursor-pointer items-center justify-center gap-2 rounded-lg border-0 bg-[#02665e] px-4 text-xs font-semibold text-white transition-colors hover:bg-[#01564f] disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-400"
+              >
+                {saving
+                  ? <><span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-white/30 border-t-white" aria-hidden />{verifiedAccountName ? "Saving…" : "Verifying…"}</>
+                  : <><ShieldCheck className="h-3.5 w-3.5" />{verifiedAccountName ? "Confirm and save" : "Verify destination"}</>}
+              </button>
+            )}
           </div>
         )}
       </div>
@@ -485,7 +522,7 @@ export default function SecurePayoutPreferenceCard({
 
 function MethodButton({ active, disabled, icon, label, hint, onClick }: { active: boolean; disabled: boolean; icon: React.ReactNode; label: string; hint: string; onClick: () => void }) {
   return (
-    <button type="button" onClick={onClick} disabled={disabled} aria-pressed={active} className={`box-border min-h-[64px] min-w-0 cursor-pointer rounded-xl border border-solid px-3.5 py-3 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${active ? "border-[#02665e] bg-[#02665e]/[0.035]" : "border-slate-200 bg-white hover:border-slate-300"}`}>
+    <button type="button" onClick={onClick} disabled={disabled} aria-pressed={active} className={`box-border min-h-[64px] min-w-0 cursor-pointer rounded-md border border-solid px-3.5 py-3 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${active ? "border-[#02665e] bg-[#02665e]/[0.035]" : "border-slate-200 bg-white hover:border-slate-300"}`}>
       <span className="flex min-w-0 items-center gap-3">
         <span className={`grid h-8 w-8 shrink-0 place-items-center rounded-md [&>svg]:h-4 [&>svg]:w-4 ${active ? "bg-[#02665e] text-white" : "bg-slate-100 text-slate-600"}`}>{icon}</span>
         <span className="min-w-0 flex-1">
@@ -572,7 +609,7 @@ function ProviderPicker({ value, disabled, onChange }: { value: string; disabled
                 </span>
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-sm font-medium">{provider.label}</span>
-                  {unavailable && <span className="block text-[10px] text-slate-400">Unavailable for AzamPay payouts</span>}
+                  {unavailable && <span className="block text-[10px] text-slate-400">Unavailable through AzamPay</span>}
                 </span>
                 {isSelected && <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden />}
               </button>

@@ -1,12 +1,31 @@
 import { Router } from "express";
 import { prisma } from "@nolsaf/prisma";
 import { requireAuth, requireRole } from "../middleware/auth.js";
-import { audit } from "../lib/audit.js";
 import { resolveTierLadder, defaultTierLadderConfig, validateTierLadder } from "../lib/agentLevel.js";
 import { invalidateSessionPolicyCache } from "../lib/securitySettings.js";
 import { enforceSocketSessionPolicy } from "../middleware/socketAuth.js";
 import { PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH_FLOOR } from "../lib/security.js";
 import { hasFinanceGrant } from "../lib/financeGrantStore.js";
+import {
+  adminClientIp,
+  invalidateAdminAllowlistCache,
+  ipInAllowlist,
+  parseAllowlist,
+} from "../middleware/adminAllowlist.js";
+import {
+  OWNER_FIRST_PAYOUT_AUTO_CEILING_TZS,
+  OWNER_WITHDRAWAL_REVIEW_ALERT_DEFAULT_HOURS,
+  OWNER_WITHDRAWAL_REVIEW_ALERT_MAX_HOURS,
+  OWNER_WITHDRAWAL_REVIEW_ALERT_MIN_HOURS,
+} from "../services/payouts/autoLane.js";
+import {
+  ADVANCE_EXPOSURE_LIMIT_MAX_TZS,
+  ADVANCE_EXPOSURE_LIMIT_MIN_TZS,
+  ADVANCE_EXPOSURE_TIERS,
+  DEFAULT_ADVANCE_EXPOSURE_LIMITS_TZS,
+  normalizeExposureLimits,
+  openAdvanceLimitEffectiveFrom,
+} from "../lib/tourPayoutControls.js";
 
 /** Convert a resolved tier-spec list back to the editable {TIER:{thresholds}} config. */
 function tierLadderToConfig(raw: unknown) {
@@ -156,11 +175,78 @@ async function hasAutoPayoutColumns(): Promise<boolean> {
   }
 }
 
+let ownerWithdrawalLimitColumnAvailable: boolean | null = null;
+async function hasOwnerWithdrawalLimitColumn(): Promise<boolean> {
+  if (ownerWithdrawalLimitColumnAvailable === true) return true;
+  try {
+    await prisma.systemSetting.findUnique({
+      where: { id: 1 },
+      select: { ownerWithdrawalDailyLimitTzs: true },
+    });
+    ownerWithdrawalLimitColumnAvailable = true;
+    return true;
+  } catch (err: any) {
+    if (err?.code === "P2022" || String(err?.message || "").includes("ColumnNotFound") ||
+      String(err?.message || "").includes("Unknown field")) return false;
+    throw err;
+  }
+}
+
+let salesAutoPayoutColumnsAvailable: boolean | null = null;
+async function hasSalesAutoPayoutColumns(): Promise<boolean> {
+  // Positive result only: migration 20261108090000 may be applied while running.
+  if (salesAutoPayoutColumnsAvailable === true) return true;
+  try {
+    await prisma.systemSetting.findUnique({ where: { id: 1 }, select: { salesAutoPayoutEnabled: true, salesAutoPayoutMaxTzs: true } as any });
+    salesAutoPayoutColumnsAvailable = true;
+    return true;
+  } catch (err: any) {
+    if (err?.code === "P2022" || String(err?.message || "").includes("ColumnNotFound") ||
+      String(err?.message || "").includes("Unknown field")) return false;
+    throw err;
+  }
+}
+const SALES_AUTO_PAYOUT_MAX_DEFAULT_TZS = 500_000;
+
+let tourPayoutControlColumnsAvailable: boolean | null = null;
+async function hasTourPayoutControlColumns(): Promise<boolean> {
+  // Positive result only: migration 20261118100000 may be applied while running.
+  if (tourPayoutControlColumnsAvailable === true) return true;
+  try {
+    await prisma.systemSetting.findUnique({ where: { id: 1 }, select: { tourAdvanceExposureLimits: true, tourPayoutSeparateApprover: true } as any });
+    tourPayoutControlColumnsAvailable = true;
+    return true;
+  } catch (err: any) {
+    if (err?.code === "P2022" || String(err?.message || "").includes("ColumnNotFound") ||
+      String(err?.message || "").includes("Unknown field")) return false;
+    throw err;
+  }
+}
+
+let ownerPayoutPolicyColumnsAvailable: boolean | null = null;
+async function hasOwnerPayoutPolicyColumns(): Promise<boolean> {
+  // Positive result only: migration 20261125100000 may be applied while running.
+  if (ownerPayoutPolicyColumnsAvailable === true) return true;
+  try {
+    await prisma.systemSetting.findUnique({
+      where: { id: 1 },
+      select: { ownerFirstPayoutAutoMaxTzs: true, ownerWithdrawalReviewAlertHours: true } as any,
+    });
+    ownerPayoutPolicyColumnsAvailable = true;
+    return true;
+  } catch (err: any) {
+    if (err?.code === "P2022" || String(err?.message || "").includes("ColumnNotFound") ||
+      String(err?.message || "").includes("Unknown field")) return false;
+    throw err;
+  }
+}
+
 const UNCLAIMED_AUTO_DAYS_MIN = 3;
 const UNCLAIMED_AUTO_DAYS_MAX = 90;
 
 const PAYOUT_LIMIT_MIN_TZS = 1_000;
 const PAYOUT_LIMIT_MAX_TZS = 2_000_000_000; // INT column ceiling, with headroom
+const OWNER_WITHDRAWAL_DAILY_LIMIT_DEFAULT_TZS = 10_000_000;
 const PAYOUT_RECENT_CHANGE_DEFAULT_HOURS = 72;
 
 let tierLadderColumnAvailable: boolean | null = null;
@@ -197,6 +283,10 @@ router.get("/", async (_req, res) => {
   const tierCol = await hasTierLadderColumn();
   const payoutCols = await hasPayoutSafeguardColumns();
   const autoCols = await hasAutoPayoutColumns();
+  const ownerWithdrawalLimitCol = await hasOwnerWithdrawalLimitColumn();
+  const salesAutoCols = await hasSalesAutoPayoutColumns();
+  const tourCtlCols = await hasTourPayoutControlColumns();
+  const ownerPolicyCols = await hasOwnerPayoutPolicyColumns();
   const s =
     (await prisma.systemSetting.findUnique({
       where: { id: 1 },
@@ -239,6 +329,10 @@ router.get("/", async (_req, res) => {
         ...(supportAddrCol ? { supportAddress: true } : {}),
         ...(payoutCols ? { payoutReviewThresholdTzs: true, payoutDailyCapPerPayeeTzs: true, payoutRecentChangeHours: true } : {}),
         ...(autoCols ? { autoPayoutEnabled: true, autoPayoutDailyCapTzs: true, payoutUnclaimedAutoDays: true } : {}),
+        ...(ownerWithdrawalLimitCol ? { ownerWithdrawalDailyLimitTzs: true } : {}),
+        ...(salesAutoCols ? { salesAutoPayoutEnabled: true, salesAutoPayoutMaxTzs: true } : {}),
+        ...(tourCtlCols ? { tourAdvanceExposureLimits: true, tourPayoutSeparateApprover: true } : {}),
+        ...(ownerPolicyCols ? { ownerFirstPayoutAutoMaxTzs: true, ownerWithdrawalReviewAlertHours: true } : {}),
         ...(roleCols
           ? {
               sessionMaxMinutesAdmin: true,
@@ -280,6 +374,26 @@ router.get("/", async (_req, res) => {
   out.autoPayoutDailyCapTzs = out.autoPayoutDailyCapTzs ?? null;
   out.payoutUnclaimedAutoDays = out.payoutUnclaimedAutoDays ?? null;
   out.autoPayoutAvailable = autoCols;
+  out.ownerFirstPayoutAutoMaxTzs = ownerPolicyCols ? (out.ownerFirstPayoutAutoMaxTzs ?? null) : null;
+  out.ownerWithdrawalReviewAlertHours = ownerPolicyCols
+    ? (out.ownerWithdrawalReviewAlertHours ?? OWNER_WITHDRAWAL_REVIEW_ALERT_DEFAULT_HOURS)
+    : OWNER_WITHDRAWAL_REVIEW_ALERT_DEFAULT_HOURS;
+  out.ownerFirstPayoutAutoCeilingTzs = OWNER_FIRST_PAYOUT_AUTO_CEILING_TZS;
+  out.ownerPayoutPolicyAvailable = ownerPolicyCols;
+  out.ownerWithdrawalDailyLimitTzs = ownerWithdrawalLimitCol
+    ? (out.ownerWithdrawalDailyLimitTzs ?? OWNER_WITHDRAWAL_DAILY_LIMIT_DEFAULT_TZS)
+    : null;
+  out.ownerWithdrawalLimitAvailable = ownerWithdrawalLimitCol;
+  out.salesAutoPayoutEnabled = Boolean(out.salesAutoPayoutEnabled);
+  out.salesAutoPayoutMaxTzs = out.salesAutoPayoutMaxTzs ?? SALES_AUTO_PAYOUT_MAX_DEFAULT_TZS;
+  out.salesAutoPayoutAvailable = salesAutoCols;
+  // Tour payout controls: effective values (defaults apply until the migration runs).
+  out.tourAdvanceExposureLimits = normalizeExposureLimits(tourCtlCols ? out.tourAdvanceExposureLimits : null);
+  out.tourAdvanceExposureDefaults = { ...DEFAULT_ADVANCE_EXPOSURE_LIMITS_TZS };
+  out.tourPayoutSeparateApprover = tourCtlCols ? out.tourPayoutSeparateApprover !== false : true;
+  out.tourPayoutControlsAvailable = tourCtlCols;
+  // The limit is published policy (section 3.7): it starts on its version's effective date.
+  out.tourAdvanceLimitFrom = openAdvanceLimitEffectiveFrom();
   // Ensure new commission fields always appear in the response with safe defaults.
   out.driverCommissionPercent = out.driverCommissionPercent ?? 10;
   out.agentCommissionPercent = out.agentCommissionPercent ?? 15;
@@ -328,6 +442,27 @@ router.get("/audit/session-policy", async (_req, res) => {
   );
 });
 
+/**
+ * The address the admin allowlist sees for this admin, and whether the saved
+ * list admits it. Shown on the allowlist pages so nobody saves themselves out,
+ * and so a proxy address (wrong trust proxy hop count) is visible before
+ * enforcement is switched on.
+ */
+router.get("/my-ip", async (req, res) => {
+  const s = await prisma.systemSetting.findUnique({
+    where: { id: 1 },
+    select: { ipAllowlist: true, enableIpAllowlist: true },
+  });
+  const ip = adminClientIp(req);
+  const list = parseAllowlist(s?.ipAllowlist);
+  res.json({
+    ip: ip || null,
+    switchOn: Boolean(s?.enableIpAllowlist),
+    enforced: Boolean(s?.enableIpAllowlist) && list.length > 0,
+    listed: ipInAllowlist(list, ip),
+  });
+});
+
 /** PUT update settings */
 router.put("/", async (req, res) => {
   const roleCols = await hasRoleTtlColumns();
@@ -337,6 +472,10 @@ router.put("/", async (req, res) => {
   const tierCol = await hasTierLadderColumn();
   const payoutCols = await hasPayoutSafeguardColumns();
   const autoCols = await hasAutoPayoutColumns();
+  const ownerWithdrawalLimitCol = await hasOwnerWithdrawalLimitColumn();
+  const salesAutoCols = await hasSalesAutoPayoutColumns();
+  const tourCtlCols = await hasTourPayoutControlColumns();
+  const ownerPolicyCols = await hasOwnerPayoutPolicyColumns();
   // Fetch full record so the audit diff covers ALL changed fields, not just session ones.
   const before = await prisma.systemSetting.findUnique({ where: { id: 1 } });
 
@@ -402,6 +541,13 @@ router.put("/", async (req, res) => {
   delete (sanitizedUpdate as any).agentTierLadderDefaults;
   delete (sanitizedUpdate as any).payoutSafeguardsAvailable;
   delete (sanitizedUpdate as any).autoPayoutAvailable;
+  delete (sanitizedUpdate as any).ownerWithdrawalLimitAvailable;
+  delete (sanitizedUpdate as any).salesAutoPayoutAvailable;
+  delete (sanitizedUpdate as any).tourAdvanceExposureDefaults;
+  delete (sanitizedUpdate as any).tourPayoutControlsAvailable;
+  delete (sanitizedUpdate as any).tourAdvanceLimitFrom;
+  delete (sanitizedUpdate as any).ownerFirstPayoutAutoCeilingTzs;
+  delete (sanitizedUpdate as any).ownerPayoutPolicyAvailable;
 
   // Payout safeguards. Validated explicitly because the body is otherwise
   // copied into the update as-is. Tightening needs nothing extra; loosening
@@ -451,6 +597,21 @@ router.put("/", async (req, res) => {
       if (parsed !== null && (previous === null || parsed > previous)) loosensPayoutSafeguards = true;
     }
   }
+  if (body.ownerWithdrawalDailyLimitTzs !== undefined) {
+    if (!ownerWithdrawalLimitCol) {
+      errors.push({ field: "ownerWithdrawalDailyLimitTzs", message: "Apply the owner withdrawal limit database update before changing this limit." });
+    } else {
+      const raw = body.ownerWithdrawalDailyLimitTzs;
+      const parsed = typeof raw === "number" || (typeof raw === "string" && raw.trim() !== "") ? Number(raw) : NaN;
+      if (!Number.isSafeInteger(parsed) || parsed < PAYOUT_LIMIT_MIN_TZS || parsed > PAYOUT_LIMIT_MAX_TZS) {
+        errors.push({ field: "ownerWithdrawalDailyLimitTzs", message: `Must be a whole TZS amount from ${PAYOUT_LIMIT_MIN_TZS.toLocaleString("en-US")} to ${PAYOUT_LIMIT_MAX_TZS.toLocaleString("en-US")}. This hard limit cannot be blank.` });
+      } else {
+        sanitizedUpdate.ownerWithdrawalDailyLimitTzs = parsed;
+        const previous = Number((before as any)?.ownerWithdrawalDailyLimitTzs ?? OWNER_WITHDRAWAL_DAILY_LIMIT_DEFAULT_TZS);
+        if (parsed > previous) loosensPayoutSafeguards = true;
+      }
+    }
+  }
   if (body.payoutUnclaimedAutoDays !== undefined) {
     const parsed = toIntOrNull(body.payoutUnclaimedAutoDays) ?? null;
     if (parsed !== null && (!Number.isFinite(parsed) || parsed < UNCLAIMED_AUTO_DAYS_MIN || parsed > UNCLAIMED_AUTO_DAYS_MAX)) {
@@ -459,6 +620,88 @@ router.put("/", async (req, res) => {
       sanitizedUpdate.payoutUnclaimedAutoDays = parsed;
       const previous = (before as any)?.payoutUnclaimedAutoDays ?? null;
       if (parsed !== null && (previous === null || parsed < previous)) loosensPayoutSafeguards = true;
+    }
+  }
+  // Owner first-payout policy. Setting or raising the automatic first-payout
+  // limit lets a new owner's money move without a person, and alerting later
+  // leaves a waiting owner unseen longer: both need the finance code.
+  // Before the migration the columns do not exist: the values are dropped
+  // below (the page shows them read-only), never treated as an error.
+  if (ownerPolicyCols && body.ownerFirstPayoutAutoMaxTzs !== undefined) {
+    const parsed = toIntOrNull(body.ownerFirstPayoutAutoMaxTzs) ?? null;
+    if (parsed !== null && (!Number.isSafeInteger(parsed) || parsed < PAYOUT_LIMIT_MIN_TZS || parsed > OWNER_FIRST_PAYOUT_AUTO_CEILING_TZS)) {
+      errors.push({ field: "ownerFirstPayoutAutoMaxTzs", message: `Must be a whole TZS amount from ${PAYOUT_LIMIT_MIN_TZS.toLocaleString("en-US")} to ${OWNER_FIRST_PAYOUT_AUTO_CEILING_TZS.toLocaleString("en-US")}, or blank so every first payout is checked by a person.` });
+    } else {
+      sanitizedUpdate.ownerFirstPayoutAutoMaxTzs = parsed;
+      const previous = (before as any)?.ownerFirstPayoutAutoMaxTzs ?? null;
+      if (parsed !== null && (previous === null || parsed > previous)) loosensPayoutSafeguards = true;
+    }
+  }
+  if (ownerPolicyCols && body.ownerWithdrawalReviewAlertHours !== undefined) {
+    const raw = toIntOrNull(body.ownerWithdrawalReviewAlertHours) ?? null;
+    const parsed = raw === null ? OWNER_WITHDRAWAL_REVIEW_ALERT_DEFAULT_HOURS : raw;
+    if (!Number.isSafeInteger(parsed) || parsed < OWNER_WITHDRAWAL_REVIEW_ALERT_MIN_HOURS || parsed > OWNER_WITHDRAWAL_REVIEW_ALERT_MAX_HOURS) {
+      errors.push({ field: "ownerWithdrawalReviewAlertHours", message: `Must be between ${OWNER_WITHDRAWAL_REVIEW_ALERT_MIN_HOURS} and ${OWNER_WITHDRAWAL_REVIEW_ALERT_MAX_HOURS} hours.` });
+    } else {
+      sanitizedUpdate.ownerWithdrawalReviewAlertHours = parsed;
+      const previous = (before as any)?.ownerWithdrawalReviewAlertHours ?? OWNER_WITHDRAWAL_REVIEW_ALERT_DEFAULT_HOURS;
+      if (parsed > previous) loosensPayoutSafeguards = true;
+    }
+  }
+
+  // Automatic sales withdrawals: turning on or raising the limit lets more
+  // money move without a person, so it needs the finance code too.
+  if (body.salesAutoPayoutEnabled !== undefined) {
+    const enabled = body.salesAutoPayoutEnabled === true || body.salesAutoPayoutEnabled === "true";
+    sanitizedUpdate.salesAutoPayoutEnabled = enabled;
+    if (enabled && !(before as any)?.salesAutoPayoutEnabled) loosensPayoutSafeguards = true;
+  }
+  if (body.salesAutoPayoutMaxTzs !== undefined) {
+    const raw = body.salesAutoPayoutMaxTzs;
+    const parsed = typeof raw === "number" || (typeof raw === "string" && raw.trim() !== "") ? Number(raw) : NaN;
+    if (!Number.isSafeInteger(parsed) || parsed < PAYOUT_LIMIT_MIN_TZS || parsed > PAYOUT_LIMIT_MAX_TZS) {
+      errors.push({ field: "salesAutoPayoutMaxTzs", message: `Must be a whole TZS amount from ${PAYOUT_LIMIT_MIN_TZS.toLocaleString("en-US")} to ${PAYOUT_LIMIT_MAX_TZS.toLocaleString("en-US")}.` });
+    } else {
+      sanitizedUpdate.salesAutoPayoutMaxTzs = parsed;
+      const previous = Number((before as any)?.salesAutoPayoutMaxTzs ?? SALES_AUTO_PAYOUT_MAX_DEFAULT_TZS);
+      if (parsed > previous) loosensPayoutSafeguards = true;
+    }
+  }
+
+  // Tour operator payout controls (lib/tourPayoutControls.ts). Raising or
+  // removing a tier's advance limit, or letting one admin verify and approve
+  // the same payout, loosens a safeguard and needs the finance code.
+  if (body.tourAdvanceExposureLimits !== undefined) {
+    const raw = body.tourAdvanceExposureLimits;
+    if (!tourCtlCols) {
+      // Not migrated yet: the code defaults apply and the page shows them read-only.
+      delete (sanitizedUpdate as any).tourAdvanceExposureLimits;
+    } else if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+      errors.push({ field: "tourAdvanceExposureLimits", message: "Send a limit for each tier." });
+    } else {
+      const previous = normalizeExposureLimits((before as any)?.tourAdvanceExposureLimits);
+      const next: Record<string, number | null> = {};
+      for (const tier of ADVANCE_EXPOSURE_TIERS) {
+        const v = (raw as Record<string, unknown>)[tier];
+        const parsed = v === undefined ? previous[tier] : (toIntOrNull(v) ?? null);
+        if (parsed !== null && (!Number.isFinite(parsed) || parsed < ADVANCE_EXPOSURE_LIMIT_MIN_TZS || parsed > ADVANCE_EXPOSURE_LIMIT_MAX_TZS)) {
+          errors.push({ field: `tourAdvanceExposureLimits.${tier}`, message: `Must be a whole TZS amount from ${ADVANCE_EXPOSURE_LIMIT_MIN_TZS.toLocaleString("en-US")} to ${ADVANCE_EXPOSURE_LIMIT_MAX_TZS.toLocaleString("en-US")}, or blank for no limit.` });
+          continue;
+        }
+        next[tier] = parsed;
+        const prev = previous[tier];
+        if (prev !== null && (parsed === null || (parsed as number) > prev)) loosensPayoutSafeguards = true;
+      }
+      sanitizedUpdate.tourAdvanceExposureLimits = next;
+    }
+  }
+  if (body.tourPayoutSeparateApprover !== undefined) {
+    if (!tourCtlCols) {
+      delete (sanitizedUpdate as any).tourPayoutSeparateApprover;
+    } else {
+      const on = !(body.tourPayoutSeparateApprover === false || body.tourPayoutSeparateApprover === "false");
+      sanitizedUpdate.tourPayoutSeparateApprover = on;
+      if (!on && (before as any)?.tourPayoutSeparateApprover !== false) loosensPayoutSafeguards = true;
     }
   }
 
@@ -476,6 +719,18 @@ router.put("/", async (req, res) => {
         });
       }
       sanitizedUpdate.agentTierLadder = result.ladder as any;
+      // The tier decides who may take tour advances (SILVER and above) and
+      // how large their open-advance limit is. Every threshold is a minimum,
+      // so lowering any of them promotes operators into money they could not
+      // reach before: that loosens a payout safeguard and needs the finance code.
+      const previous = tierLadderToConfig((before as any)?.agentTierLadder ?? null);
+      for (const [tier, next] of Object.entries(result.ladder)) {
+        const prev = previous[tier];
+        if (!prev) continue;
+        for (const key of ["minTours", "minRevenue", "minRating", "minReviews"] as const) {
+          if (Number(next[key]) < Number(prev[key])) loosensPayoutSafeguards = true;
+        }
+      }
     }
   }
 
@@ -560,6 +815,30 @@ router.put("/", async (req, res) => {
     });
   }
 
+  // Lockout guard: refuse a save that would leave enforcement on with a list
+  // that does not admit the admin making the change. Uses the same address
+  // the allowlist middleware checks, so what passes here passes there.
+  if (body.ipAllowlist !== undefined || body.enableIpAllowlist !== undefined) {
+    const nextList = parseAllowlist(
+      body.ipAllowlist !== undefined ? (body.ipAllowlist as string | null) : before?.ipAllowlist,
+    );
+    const nextEnabled = body.enableIpAllowlist !== undefined
+      ? Boolean(body.enableIpAllowlist)
+      : Boolean(before?.enableIpAllowlist);
+    const ip = adminClientIp(req);
+    if (nextEnabled && nextList.length > 0 && !ipInAllowlist(nextList, ip)) {
+      const message = ip
+        ? `Your current address ${ip} is not on the list. Add it before saving, or you would lose admin access.`
+        : "Your current address could not be determined, so this list could lock you out. Save was refused.";
+      return res.status(409).json({
+        error: "ALLOWLIST_EXCLUDES_YOU",
+        message,
+        ip: ip || null,
+        details: [{ field: "ipAllowlist", message }],
+      });
+    }
+  }
+
   if (loosensPayoutSafeguards && !(await hasFinanceGrant(req))) {
     return res.status(403).json({
       error: "OTP required",
@@ -577,6 +856,14 @@ router.put("/", async (req, res) => {
     delete (sanitizedUpdate as any).autoPayoutEnabled;
     delete (sanitizedUpdate as any).autoPayoutDailyCapTzs;
     delete (sanitizedUpdate as any).payoutUnclaimedAutoDays;
+  }
+  if (!ownerPolicyCols) {
+    delete (sanitizedUpdate as any).ownerFirstPayoutAutoMaxTzs;
+    delete (sanitizedUpdate as any).ownerWithdrawalReviewAlertHours;
+  }
+  if (!salesAutoCols) {
+    delete (sanitizedUpdate as any).salesAutoPayoutEnabled;
+    delete (sanitizedUpdate as any).salesAutoPayoutMaxTzs;
   }
 
   // If the DB isn't migrated yet, drop per-role TTL keys so the update doesn't fail.
@@ -610,6 +897,9 @@ router.put("/", async (req, res) => {
     update: sanitizedUpdate,
     create: { id: 1, ...sanitizedUpdate },
   });
+  if (sanitizedUpdate.ipAllowlist !== undefined || sanitizedUpdate.enableIpAllowlist !== undefined) {
+    invalidateAdminAllowlistCache();
+  }
 
   // Audit with an explicit diff over every field that was submitted.
   const changes: Record<string, { from: any; to: any }> = {};
@@ -703,29 +993,11 @@ router.get("/users", async (req, res) => {
   }
 });
 
-router.post("/users/:id/role", async (req, res) => {
-  const id = Number(req.params.id);
-  if (!id) return res.status(400).json({ error: "Invalid user id" });
-
-  // Only allow non-privileged role changes via settings. ADMIN promotion
-  // must go through the dedicated /admin/users/:id/promote-admin endpoint
-  // which requires { confirm: true } and emits notifications + full audit.
-  const ALLOWED_ROLES = ["OWNER", "CUSTOMER", "DRIVER"] as const;
-  const role = String(req.body?.role ?? "").trim().toUpperCase();
-  if (!ALLOWED_ROLES.includes(role as any)) {
-    return res.status(403).json({
-      error: "role_not_allowed",
-      message: "Setting role to ADMIN via this endpoint is not permitted. Use POST /admin/users/:id/promote-admin instead.",
-      allowed: ALLOWED_ROLES,
-    });
-  }
-
-  const before = await prisma.user.findUnique({ where: { id }, select: { role: true } });
-  if (!before) return res.status(404).json({ error: "User not found" });
-
-  const u = await prisma.user.update({ where: { id }, data: { role: role as any } });
-  await audit(req as any, "ADMIN_USER_ROLE_CHANGE", `user:${id}`, before, { role });
-  res.json({ ok: true });
+router.post("/users/:id/role", (_req, res) => {
+  return res.status(410).json({
+    error: 'direct_role_change_closed',
+    message: 'Use the reviewed account lifecycle action in Admin Users. New partner roles require their onboarding workflow.',
+  });
 });
 
 /** Security toggles (subset handled by main PUT) */

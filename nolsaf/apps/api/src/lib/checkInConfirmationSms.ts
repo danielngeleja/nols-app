@@ -5,6 +5,8 @@ import { sendSms } from "./sms.js";
 import { sendMail } from "./mailer.js";
 import { getSupportContact } from "./tripSafety.js";
 import { retentionFields } from "./auditRetention.js";
+import { proDetailRows, proDivider, proEmail } from "./emailBase.js";
+import { eatDate, esc, mutedPara, para, signOff } from "./proEmailParts.js";
 
 export const CHECKIN_ALERT_ACTION = "GUEST_CHECKIN_CONFIRMATION_ACCEPTED";
 const TITLE_MAX = 40;
@@ -19,7 +21,7 @@ function formatEat(date: Date): string {
 export function checkInConfirmationText(input: { propertyTitle: string | null; usedAt: Date; supportPhone: string }): string {
   const raw = String(input.propertyTitle || "your stay").trim();
   const title = raw.length > TITLE_MAX ? `${raw.slice(0, TITLE_MAX - 1).trimEnd()}.` : raw;
-  return `NoLSAF: Check-in confirmed at ${title} on ${formatEat(input.usedAt)}. ` +
+  return `Check-in confirmed at ${title} on ${formatEat(input.usedAt)}. ` +
     `If you have not checked in, call NoLSAF now on ${input.supportPhone}.`;
 }
 
@@ -35,9 +37,10 @@ export async function ensureGuestCheckInConfirmation(bookingId: number): Promise
   if (await guestCheckInAlertAccepted(bookingId)) return true;
   const booking = await prisma.booking.findUnique({
     where: { id: bookingId },
+    // Booking has no guestEmail column: selecting it threw on every call, which
+    // stopped every payout release from being evaluated (first prod payout, 2026-11-25).
     select: {
       guestPhone: true,
-      guestEmail: true,
       user: { select: { phone: true, email: true } },
       property: { select: { title: true } },
       code: { select: { status: true, usedAt: true } },
@@ -63,13 +66,22 @@ export async function ensureGuestCheckInConfirmation(bookingId: number): Promise
       console.warn("[checkin-alert] SMS not accepted", { bookingId, message: err?.message });
     }
   }
-  const email = booking.guestEmail || booking.user?.email;
+  const email = booking.user?.email;
   if (!accepted && email) {
     try {
       const result = await sendMail(
         email,
         "Your NoLSAF check-in was confirmed",
-        `<p>${message}</p>`, undefined,
+        proEmail("You are checked in", `
+          ${para(esc(message))}
+          ${proDetailRows("", [
+            ["Property", esc(booking.property?.title || "Your stay")],
+            ["Checked in", esc(eatDate(booking.code.usedAt, true))],
+          ])}
+          ${proDivider()}
+          ${mutedPara(`If this was not you, contact NoLSAF right away${support.phone ? ` on <strong>${esc(support.phone)}</strong>` : ""}.`)}
+          ${signOff()}
+        `), undefined,
         { bypassEligibilityCheck: true, sensitiveContent: true },
       );
       if (result.success && !["suppressed", "console"].includes(result.provider)) {

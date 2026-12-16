@@ -1,11 +1,13 @@
 "use client";
 import { useEffect, useRef, useState, useMemo, useCallback } from "react";
-import { ArrowDown, ArrowUp, ArrowUpDown, BadgeCheck, Car, CreditCard, Eye, MapPinned, Star, TrendingUp, Search, X, Calendar, Clock, PieChart, BarChart3, } from "lucide-react";
+import Link from "next/link";
+import { ArrowDown, ArrowUp, ArrowUpDown, BarChart3, Calendar, Car, Eye, Search, Star, TrendingDown, TrendingUp, X } from "lucide-react";
 import DatePicker from "@/components/ui/DatePicker";
 import apiClient from "@/lib/apiClient";
 import Chart from "@/components/Chart";
-import TableRow from "@/components/TableRow";
 import type { ChartData } from "chart.js";
+import DriversHeader, { DRIVER_MOTION_CSS, DriverPanel, FigureBar, PAYOUT_TABS, Sparkline, initials, titleCase, vehicleLabel } from "@/components/admin/drivers/DriversHeader";
+import { useAdminHref } from "@/lib/adminRecordRefs";
 
 // Use same-origin for HTTP calls so Next.js rewrites proxy to the API
 const api = apiClient;
@@ -107,76 +109,36 @@ type RevenueSortKey = "driver" | "areaRegistered" | "vehicleType" | "registratio
 type TripDetailSortKey = "tripCode" | "route" | "areaRegistered" | "vehicleType" | "grossRevenue" | "commissionAmount" | "netRevenue" | "customerRating" | "paidAt";
 type SortDir = "asc" | "desc";
 
-const revenueDateFormatter = new Intl.DateTimeFormat("en-GB", {
-  day: "2-digit",
-  month: "2-digit",
-  year: "numeric",
-});
-
-const revenueTimeFormatter = new Intl.DateTimeFormat("en-US", {
-  hour: "2-digit",
-  minute: "2-digit",
-});
-
-function formatRevenueDateTime(value: string | null | undefined) {
-  if (!value) return null;
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) return null;
-  return {
-    date: revenueDateFormatter.format(parsed),
-    time: revenueTimeFormatter.format(parsed),
-  };
-}
-
-function formatRevenueMoney(value: number | null | undefined) {
-  return `${Math.round(Number(value || 0)).toLocaleString()} TZS`;
-}
-
-function formatRevenueRating(value: number | null | undefined) {
-  return value == null ? "N/A" : `${Number(value).toFixed(1)}/5`;
-}
-
 function formatDriverPayout(value: RevenueDriverDetails["driver"] extends null ? never : NonNullable<RevenueDriverDetails["driver"]>["payout"]) {
   if (!value) return "N/A";
   if (typeof value === "string") return value;
   return [value.payoutPreferred, value.mobileMoneyProvider, value.mobileMoneyNumber].filter(Boolean).join(" · ") || "N/A";
 }
 
-function profileFact(label: string, value: string | null | undefined) {
-  return (
-    <div className="border-b border-slate-100 py-3 last:border-b-0">
-      <div className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-500">{label}</div>
-      <div className="mt-1 text-[15px] leading-6 text-slate-950">{value || "N/A"}</div>
-    </div>
-  );
-}
-
-function profileMetric(
-  label: string,
-  value: string | number,
-  tone: "black" | "emerald" | "amber" | "white",
-  icon?: React.ReactNode,
-) {
-  const toneClass = {
-    black: "bg-black text-white border-black",
-    emerald: "bg-emerald-50 text-emerald-800 border-emerald-100",
-    amber: "bg-amber-50 text-amber-800 border-amber-100",
-    white: "bg-white text-slate-950 border-slate-200",
-  }[tone];
-  const labelClass = tone === "black" ? "text-white/60" : "text-slate-500";
-
-  return (
-    <div className={`border p-4 shadow-sm ${toneClass}`}>
-      <div className={`flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.14em] ${labelClass}`}>
-        {icon}
-        {label}
-      </div>
-      <div className="mt-3 text-lg font-semibold leading-7">{value}</div>
-    </div>
-  );
+/* Register table, same as Driver trips. */
+const REG_TH = "whitespace-nowrap border border-solid border-neutral-200 bg-neutral-100 px-3 py-2.5 text-[13px] font-semibold text-neutral-700";
+const REG_TD = "h-11 border border-solid border-neutral-200 px-3 py-1.5 align-middle";
+const PERIOD_LABEL: Record<string, string> = { "7d": "Last 7 days", "30d": "Last 30 days", month: "This month", year: "This year" };
+const PERIOD_SHORT: Record<string, string> = { "7d": "7 days", "30d": "30 days", month: "Month", year: "Year" };
+const EAT_TZ = "Africa/Dar_es_Salaam";
+const eatStamp = (iso: string | null | undefined) => {
+  const d = new Date(String(iso ?? ""));
+  return iso && Number.isFinite(d.getTime()) ? `${d.toLocaleString("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", hour12: false, timeZone: EAT_TZ })} EAT` : "Not recorded";
+};
+const eatDay = (iso: string) => {
+  const d = new Date(iso);
+  return Number.isFinite(d.getTime()) ? d.toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric", timeZone: EAT_TZ }) : "-";
+};
+/** First part of an address. */
+function placeShort(address?: string | null) {
+  const a = String(address ?? "").trim();
+  if (!a || a === "N/A") return "Not recorded";
+  const first = a.split(/\s+-\s+|,/)[0]?.trim() || a;
+  return first.split(/\s+/).map((w) => (w.length > 3 && w === w.toUpperCase() ? w.charAt(0) + w.slice(1).toLowerCase() : w)).join(" ");
 }
 
 export default function AdminDriversRevenuesPage() {
+  const recordHref = useAdminHref();
   const [date, setDate] = useState<string | string[]>("");
   const [q, setQ] = useState("");
   const [list, setList] = useState<RevenueRow[]>([]);
@@ -187,7 +149,6 @@ export default function AdminDriversRevenuesPage() {
   const [total, setTotal] = useState(0);
   const pageSize = 30;
   const searchRef = useRef<HTMLInputElement | null>(null);
-  const [pickerAnim, setPickerAnim] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
   
   // Stats state
@@ -343,26 +304,6 @@ export default function AdminDriversRevenuesPage() {
     });
   }, []);
 
-  const renderTripDetailSortIcon = (key: TripDetailSortKey) => {
-    if (tripDetailSortKey !== key) return <ArrowUpDown className="h-3.5 w-3.5 text-slate-400" />;
-    return tripDetailSortDir === "asc" ? (
-      <ArrowUp className="h-3.5 w-3.5 text-emerald-600" />
-    ) : (
-      <ArrowDown className="h-3.5 w-3.5 text-emerald-600" />
-    );
-  };
-
-  const renderTripDetailSortHeader = (key: TripDetailSortKey, label: string) => (
-    <button
-      type="button"
-      onClick={() => handleTripDetailSort(key)}
-      className="inline-flex appearance-none items-center gap-2 whitespace-nowrap border-0 bg-transparent p-0 text-xs font-bold uppercase tracking-wide text-slate-500 transition hover:text-slate-950"
-    >
-      <span>{label}</span>
-      {renderTripDetailSortIcon(key)}
-    </button>
-  );
-
   const tripDetailPages = Math.max(1, Math.ceil(sortedDetailTrips.length / tripDetailPageSize));
   const pagedDetailTrips = useMemo(
     () => sortedDetailTrips.slice((tripDetailPage - 1) * tripDetailPageSize, tripDetailPage * tripDetailPageSize),
@@ -418,933 +359,467 @@ export default function AdminDriversRevenuesPage() {
     });
   }, []);
 
-  const renderSortIcon = (key: RevenueSortKey) => {
-    if (sortKey !== key) return <ArrowUpDown className="h-3.5 w-3.5 text-slate-400" />;
-    return sortDir === "asc" ? (
-      <ArrowUp className="h-3.5 w-3.5 text-sky-600" />
-    ) : (
-      <ArrowDown className="h-3.5 w-3.5 text-sky-600" />
+  const SortTh = ({ k, label, align = "center" }: { k: RevenueSortKey; label: string; align?: "left" | "center" | "right" }) => {
+    const on = sortKey === k;
+    return (
+      <th scope="col" className={`${REG_TH} ${align === "left" ? "text-left" : align === "right" ? "text-right" : "text-center"}`} aria-sort={on ? (sortDir === "asc" ? "ascending" : "descending") : undefined}>
+        <button type="button" onClick={() => handleSort(k)}
+          className={`inline-flex cursor-pointer items-center gap-1 border-0 bg-transparent p-0 text-[13px] font-semibold [font-family:inherit] ${on ? "text-[#02665e]" : "text-neutral-700 hover:text-neutral-950"} ${align === "right" ? "w-full justify-end" : align === "center" ? "w-full justify-center" : ""}`}>
+          {label}
+          {on ? (sortDir === "asc" ? <ArrowUp className="h-3.5 w-3.5" /> : <ArrowDown className="h-3.5 w-3.5" />) : <ArrowUpDown className="h-3.5 w-3.5 text-neutral-400" />}
+        </button>
+      </th>
     );
   };
 
-  const renderSortHeader = (key: RevenueSortKey, label: string) => (
-    <button
-      type="button"
-      onClick={() => handleSort(key)}
-      className="inline-flex appearance-none items-center gap-2 whitespace-nowrap border-0 bg-transparent p-0 text-xs font-medium uppercase tracking-wider text-gray-500 transition hover:text-slate-900"
-    >
-      <span>{label}</span>
-      {renderSortIcon(key)}
-    </button>
-  );
+  const TripSortTh = ({ k, label, align = "center" }: { k: TripDetailSortKey; label: string; align?: "left" | "center" | "right" }) => {
+    const on = tripDetailSortKey === k;
+    return (
+      <th scope="col" className={`${REG_TH} ${align === "left" ? "text-left" : align === "right" ? "text-right" : "text-center"}`}>
+        <button type="button" onClick={() => handleTripDetailSort(k)}
+          className={`inline-flex cursor-pointer items-center gap-1 border-0 bg-transparent p-0 text-[12.5px] font-semibold [font-family:inherit] ${on ? "text-[#02665e]" : "text-neutral-700 hover:text-neutral-950"} ${align === "right" ? "w-full justify-end" : align === "center" ? "w-full justify-center" : ""}`}>
+          {label}
+          {on ? (tripDetailSortDir === "asc" ? <ArrowUp className="h-3 w-3" /> : <ArrowDown className="h-3 w-3" />) : <ArrowUpDown className="h-3 w-3 text-neutral-400" />}
+        </button>
+      </th>
+    );
+  };
 
-  // Prepare area chart data for revenue trends
   const revenueChartData = useMemo<ChartData<"line">>(() => {
-    if (!statsData || statsData.stats.length === 0) {
-      return {
-        labels: [],
-        datasets: [],
-      };
-    }
-
-    const labels = statsData.stats.map((s) => {
-      const d = new Date(s.date);
-      return statsPeriod === "year" 
-        ? d.toLocaleDateString("en-US", { month: "short" })
-        : d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
-    });
-    
+    const stats = statsData?.stats ?? [];
     return {
-      labels,
+      labels: stats.map((s) => new Date(s.date).toLocaleDateString("en-GB", statsPeriod === "year" ? { month: "short" } : { day: "numeric", month: "short" })),
       datasets: [
-        {
-          label: "Gross Revenue",
-          data: statsData.stats.map((s) => s.grossRevenue),
-          fill: true,
-          backgroundColor: "rgba(59, 130, 246, 0.1)",
-          borderColor: "rgba(59, 130, 246, 1)",
-          borderWidth: 2,
-          tension: 0.4,
-          pointBackgroundColor: "rgba(59, 130, 246, 1)",
-          pointBorderColor: "#fff",
-          pointHoverBackgroundColor: "#fff",
-          pointHoverBorderColor: "rgba(59, 130, 246, 1)",
-          pointRadius: 4,
-          pointHoverRadius: 6,
-        },
-        {
-          label: "Net Revenue",
-          data: statsData.stats.map((s) => s.netRevenue),
-          fill: true,
-          backgroundColor: "rgba(16, 185, 129, 0.1)",
-          borderColor: "rgba(16, 185, 129, 1)",
-          borderWidth: 2,
-          tension: 0.4,
-          pointBackgroundColor: "rgba(16, 185, 129, 1)",
-          pointBorderColor: "#fff",
-          pointHoverBackgroundColor: "#fff",
-          pointHoverBorderColor: "rgba(16, 185, 129, 1)",
-          pointRadius: 4,
-          pointHoverRadius: 6,
-        },
+        { label: "Trip fares", data: stats.map((s) => s.grossRevenue), fill: true, backgroundColor: "rgba(2,102,94,0.08)", borderColor: "#02665e", borderWidth: 2, tension: 0.35, pointRadius: 0, pointHoverRadius: 4 },
+        { label: "NoLSAF commission", data: stats.map((s) => s.commissionAmount), fill: true, backgroundColor: "rgba(245,158,11,0.10)", borderColor: "#f59e0b", borderWidth: 2, tension: 0.35, pointRadius: 0, pointHoverRadius: 4 },
       ],
     };
   }, [statsData, statsPeriod]);
 
-  // Prepare bar chart data for top drivers
-  const topDriversChartData = useMemo<ChartData<"bar">>(() => {
-    if (!statsData || !statsData.topDrivers || statsData.topDrivers.length === 0) {
-      return {
-        labels: [],
-        datasets: [],
-      };
-    }
-
-    const top5 = statsData.topDrivers.slice(0, 5);
-    const labels = top5.map((d) => {
-      const cleaned = d.driverName.replace(/^Smoke\s+/i, "").trim();
-      return cleaned || d.driverName || "Driver";
-    });
-    const colors = [
-      "rgba(59, 130, 246, 0.8)",
-      "rgba(16, 185, 129, 0.8)",
-      "rgba(245, 158, 11, 0.8)",
-      "rgba(139, 92, 246, 0.8)",
-      "rgba(236, 72, 153, 0.8)",
-    ];
-
-    return {
-      labels,
-      datasets: [
-        {
-          label: "Revenue",
-          data: top5.map((d) => d.totalRevenue),
-          backgroundColor: colors.slice(0, top5.length),
-          borderColor: colors.slice(0, top5.length).map(c => c.replace("0.8", "1")),
-          borderWidth: 2,
-          borderRadius: 6,
-        },
-      ],
+  const sum = statsData?.summary;
+  const commissionSpark = (statsData?.stats ?? []).map((s) => s.commissionAmount);
+  const takeRate = sum && sum.totalGrossRevenue > 0 ? Math.round((sum.totalCommission / sum.totalGrossRevenue) * 100) : 0;
+  const growth = sum ? Number(sum.growthRate || 0) : 0;
+  const top = (statsData?.topDrivers ?? []).slice(0, 5);
+  const topMax = Math.max(1, ...top.map((d) => d.totalRevenue));
+  const dateLabel = (() => {
+    const day = (v: string) => {
+      const d = new Date(`${v}T00:00:00`);
+      return Number.isFinite(d.getTime()) ? d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }) : v;
     };
-  }, [statsData]);
+    if (!date || (Array.isArray(date) && date.length === 0)) return "";
+    if (Array.isArray(date)) return date[1] && date[1] !== date[0] ? `${day(date[0])} to ${day(date[1])}` : day(date[0]);
+    return day(date);
+  })();
 
-  // Prepare donut chart data for revenue breakdown
-  const revenueBreakdownData = useMemo<ChartData<"doughnut">>(() => {
-    if (!statsData || !statsData.summary) {
-      return {
-        labels: [],
-        datasets: [],
-      };
-    }
-
-    const { totalCommission, totalNetRevenue } = statsData.summary;
-    
-    return {
-      labels: ["Net Revenue", "Commission"],
-      datasets: [
-        {
-          data: [totalNetRevenue, totalCommission],
-          backgroundColor: [
-            "rgba(16, 185, 129, 0.8)",
-            "rgba(245, 158, 11, 0.8)",
-          ],
-          borderColor: "#fff",
-          borderWidth: 3,
-          hoverOffset: 8,
-        },
-      ],
-    };
-  }, [statsData]);
+  const periodSwitch = (
+    <div className="inline-flex h-8 items-center rounded-md border border-solid border-neutral-200 bg-neutral-50 p-0.5" role="group" aria-label="Period">
+      {(["7d", "30d", "month", "year"] as const).map((p) => (
+        <button key={p} type="button" aria-pressed={statsPeriod === p} onClick={() => setStatsPeriod(p)}
+          className={`h-full cursor-pointer rounded border-0 px-2.5 text-[12px] font-medium [font-family:inherit] ${statsPeriod === p ? "bg-white text-neutral-900 shadow-sm" : "bg-transparent text-neutral-500 hover:text-neutral-800"}`}>
+          {PERIOD_SHORT[p]}
+        </button>
+      ))}
+    </div>
+  );
 
   return (
-    <div className="space-y-6 w-full min-w-0">
-      {/* Premium Banner */}
-      <div style={{ position: "relative", borderRadius: "1.25rem", overflow: "hidden", background: "linear-gradient(135deg, #0e2a7a 0%, #0a5c82 38%, #02665e 100%)", boxShadow: "0 28px 65px -15px rgba(2,102,94,0.45), 0 8px 22px -8px rgba(14,42,122,0.50)", padding: "2rem 2rem 1.75rem" }}>
-        <svg style={{ position: "absolute", inset: 0, width: "100%", height: "100%", opacity: 0.13, pointerEvents: "none" }} viewBox="0 0 900 160" preserveAspectRatio="xMidYMid slice">
-          <circle cx="820" cy="30" r="90" fill="none" stroke="white" strokeWidth="1.2" />
-          <circle cx="820" cy="30" r="55" fill="none" stroke="white" strokeWidth="0.7" />
-          <circle cx="60" cy="140" r="70" fill="none" stroke="white" strokeWidth="1.0" />
-          <line x1="0" y1="40" x2="900" y2="40" stroke="white" strokeWidth="0.4" />
-          <line x1="0" y1="72" x2="900" y2="72" stroke="white" strokeWidth="0.4" />
-          <line x1="0" y1="104" x2="900" y2="104" stroke="white" strokeWidth="0.4" />
-          <line x1="0" y1="136" x2="900" y2="136" stroke="white" strokeWidth="0.4" />
-          <polyline points="0,130 90,110 180,95 270,80 360,65 450,90 540,55 630,70 720,40 810,52 900,35" fill="none" stroke="white" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
-          <polygon points="0,130 90,110 180,95 270,80 360,65 450,90 540,55 630,70 720,40 810,52 900,35 900,160 0,160" fill="white" opacity={0.06} />
-          <polyline points="0,145 90,132 180,118 270,128 360,108 450,122 540,98 630,112 720,88 810,102 900,78" fill="none" stroke="white" strokeWidth="1.2" strokeDasharray="6 4" opacity={0.5} />
-          <circle cx="540" cy="55" r="5" fill="white" opacity={0.75} />
-          <circle cx="720" cy="40" r="5" fill="white" opacity={0.75} />
-          <circle cx="900" cy="35" r="5" fill="white" opacity={0.75} />
-          <defs><radialGradient id="revBannerGlow" cx="50%" cy="50%" r="50%"><stop offset="0%" stopColor="white" stopOpacity="0.12" /><stop offset="100%" stopColor="white" stopOpacity="0" /></radialGradient></defs>
-          <ellipse cx="450" cy="90" rx="200" ry="70" fill="url(#revBannerGlow)" />
-        </svg>
-        <div style={{ position: "relative", zIndex: 1, display: "flex", alignItems: "center", gap: "1rem", marginBottom: "1.5rem" }}>
-          <div style={{ width: 46, height: 46, borderRadius: "50%", background: "rgba(255,255,255,0.10)", border: "1.5px solid rgba(255,255,255,0.18)", boxShadow: "0 0 0 8px rgba(255,255,255,0.05)", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
-            <TrendingUp style={{ width: 22, height: 22, color: "white" }} />
-          </div>
-          <div>
-            <h1 style={{ fontSize: "1.35rem", fontWeight: 800, color: "white", margin: 0, letterSpacing: "-0.01em" }}>Driver Revenues</h1>
-            <p style={{ fontSize: "0.78rem", color: "rgba(255,255,255,0.62)", margin: "2px 0 0" }}>Gross &amp; net earnings · commissions · per-driver revenue analytics</p>
-          </div>
-        </div>
-        <div style={{ position: "relative", zIndex: 1, display: "flex", flexWrap: "wrap", gap: "0.75rem" }}>
-          <div style={{ background: "rgba(14,165,233,0.16)", border: "1px solid rgba(14,165,233,0.35)", borderRadius: "0.85rem", padding: "0.6rem 1rem", minWidth: 130 }}>
-            <div style={{ fontSize: "0.63rem", fontWeight: 700, color: "rgba(125,211,252,0.85)", letterSpacing: "0.08em", textTransform: "uppercase" }}>Gross Revenue</div>
-            {statsLoading ? (
-              <div style={{ height: 28, background: "rgba(255,255,255,0.12)", borderRadius: "0.4rem", marginTop: 4, width: 110 }} />
+    <div className="drv w-full min-w-0 space-y-4">
+      <style>{DRIVER_MOTION_CSS}</style>
+
+      <DriversHeader
+        kicker="Driver payouts"
+        title="NoLSAF earnings"
+        subtitle="What driver trips earned NoLSAF: the fares, our commission and what went to drivers."
+        tabs={PAYOUT_TABS}
+        activeHref="/admin/drivers/revenues"
+        loading={statsLoading && !statsData}
+        onRefresh={() => { void load(); void loadStats(); }}
+        figures={[
+          {
+            label: "Commission earned",
+            icon: <TrendingUp className="h-3.5 w-3.5 text-emerald-300/80" aria-hidden />,
+            value: `TZS ${Math.round(sum?.totalCommission ?? 0).toLocaleString()}`,
+            visual: commissionSpark.length > 1 ? <Sparkline values={commissionSpark} /> : undefined,
+            hint: PERIOD_LABEL[statsPeriod],
+          },
+          {
+            label: "Trip fares",
+            icon: <Car className="h-3.5 w-3.5 text-emerald-300/80" aria-hidden />,
+            value: `TZS ${Math.round(sum?.totalGrossRevenue ?? 0).toLocaleString()}`,
+            visual: <FigureBar pct={takeRate} tone="bg-amber-300" />,
+            hint: `NoLSAF keeps ${takeRate}%`,
+          },
+          {
+            label: "Paid trips",
+            icon: <BarChart3 className="h-3.5 w-3.5 text-emerald-300/80" aria-hidden />,
+            value: sum?.totalTrips ?? 0,
+            hint: sum && sum.totalTrips > 0 ? `TZS ${Math.round(sum.averageRevenue).toLocaleString()} fare on average` : "None in this period",
+          },
+          {
+            label: "Change",
+            icon: growth < 0 ? <TrendingDown className="h-3.5 w-3.5 text-amber-300" aria-hidden /> : <TrendingUp className="h-3.5 w-3.5 text-emerald-300/80" aria-hidden />,
+            value: `${growth > 0 ? "+" : ""}${growth.toFixed(1)}%`,
+            warn: growth < 0,
+            hint: "Against the period before",
+          },
+        ]}
+      />
+
+      <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
+        <DriverPanel title="Fares and commission over time" meta={PERIOD_LABEL[statsPeriod]} action={periodSwitch}>
+          <div className="px-4 py-4">
+            {statsLoading && !statsData ? (
+              <div className="h-56 animate-pulse rounded bg-neutral-100" />
+            ) : statsData && statsData.stats.length > 0 ? (
+              <div className="h-56 w-full">
+                <Chart type="line" data={revenueChartData}
+                  options={{
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    interaction: { mode: "index", intersect: false },
+                    plugins: {
+                      legend: { display: true, position: "top", align: "end", labels: { boxWidth: 10, boxHeight: 10, usePointStyle: true, font: { size: 12 } } },
+                      tooltip: { callbacks: { label: (c: any) => `${c.dataset.label}: TZS ${Number(c.parsed.y || 0).toLocaleString()}` } },
+                    },
+                    scales: {
+                      y: { beginAtZero: true, ticks: { font: { size: 11 }, callback: (v: any) => Number(v).toLocaleString() }, grid: { color: "rgba(0,0,0,0.06)" } },
+                      x: { grid: { display: false }, ticks: { font: { size: 11 }, maxRotation: 0, autoSkip: true } },
+                    },
+                  }} />
+              </div>
             ) : (
-              <div style={{ fontSize: "1.3rem", fontWeight: 900, color: "#7dd3fc", fontVariantNumeric: "tabular-nums", lineHeight: 1.2 }}>
-                {statsData?.summary ? new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 }).format(statsData.summary.totalGrossRevenue) : "--"} <span style={{ fontSize: "0.68rem", opacity: 0.7 }}>TZS</span>
-              </div>
-            )}
-            {statsData?.summary && !statsLoading && statsData.summary.growthRate !== 0 && (
-              <div style={{ fontSize: "0.63rem", color: statsData.summary.growthRate > 0 ? "#6ee7b7" : "#fca5a5", marginTop: 2 }}>
-                {statsData.summary.growthRate > 0 ? "+" : ""}{statsData.summary.growthRate.toFixed(1)}% growth
-              </div>
+              <p className="m-0 py-10 text-center text-[12.5px] text-neutral-500">No paid trips in this period.</p>
             )}
           </div>
-          <div style={{ background: "rgba(16,185,129,0.16)", border: "1px solid rgba(16,185,129,0.35)", borderRadius: "0.85rem", padding: "0.6rem 1rem", minWidth: 130 }}>
-            <div style={{ fontSize: "0.63rem", fontWeight: 700, color: "rgba(110,231,183,0.85)", letterSpacing: "0.08em", textTransform: "uppercase" }}>Net Revenue</div>
-            {statsLoading ? (
-              <div style={{ height: 28, background: "rgba(255,255,255,0.12)", borderRadius: "0.4rem", marginTop: 4, width: 110 }} />
+        </DriverPanel>
+
+        <DriverPanel title="Top drivers by fares" meta={PERIOD_LABEL[statsPeriod]}>
+          <div className="px-4 py-3">
+            {top.length === 0 ? (
+              <p className="m-0 py-8 text-center text-[12.5px] text-neutral-500">No drivers earned in this period.</p>
             ) : (
-              <div style={{ fontSize: "1.3rem", fontWeight: 900, color: "#6ee7b7", fontVariantNumeric: "tabular-nums", lineHeight: 1.2 }}>
-                {statsData?.summary ? new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 }).format(statsData.summary.totalNetRevenue) : "--"} <span style={{ fontSize: "0.68rem", opacity: 0.7 }}>TZS</span>
-              </div>
+              <ol className="m-0 list-none space-y-3 p-0">
+                {top.map((d, i) => (
+                  <li key={d.driverId}>
+                    <div className="flex items-center gap-2.5 text-[12.5px]">
+                      <span className="w-4 text-center font-semibold tabular-nums text-neutral-400">{i + 1}</span>
+                      <span className="inline-flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-full bg-[#02665e]/10 text-[10px] font-semibold text-[#02665e]" aria-hidden>{initials(d.driverName)}</span>
+                      <span className="min-w-0 flex-1 truncate text-neutral-900">{titleCase(d.driverName) || "Driver"}</span>
+                      <span className="font-semibold tabular-nums text-neutral-900">{Math.round(d.totalRevenue).toLocaleString()}</span>
+                    </div>
+                    <div className="ml-[3.25rem] mt-1 flex items-center gap-2">
+                      <span className="h-1.5 flex-1 overflow-hidden rounded-full bg-neutral-100" aria-hidden>
+                        <span className={`drv-seg block h-full rounded-full ${i === 0 ? "bg-[#02665e]" : "bg-emerald-300"}`} style={{ width: `${(d.totalRevenue / topMax) * 100}%` }} />
+                      </span>
+                      <span className="text-[11px] tabular-nums text-neutral-400">{d.tripCount} trip{d.tripCount === 1 ? "" : "s"}</span>
+                    </div>
+                  </li>
+                ))}
+              </ol>
             )}
           </div>
-          <div style={{ background: "rgba(245,158,11,0.16)", border: "1px solid rgba(245,158,11,0.35)", borderRadius: "0.85rem", padding: "0.6rem 1rem", minWidth: 130 }}>
-            <div style={{ fontSize: "0.63rem", fontWeight: 700, color: "rgba(252,211,77,0.85)", letterSpacing: "0.08em", textTransform: "uppercase" }}>Commission</div>
-            {statsLoading ? (
-              <div style={{ height: 28, background: "rgba(255,255,255,0.12)", borderRadius: "0.4rem", marginTop: 4, width: 110 }} />
-            ) : (
-              <div style={{ fontSize: "1.3rem", fontWeight: 900, color: "#fcd34d", fontVariantNumeric: "tabular-nums", lineHeight: 1.2 }}>
-                {statsData?.summary ? new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 }).format(statsData.summary.totalCommission) : "--"} <span style={{ fontSize: "0.68rem", opacity: 0.7 }}>TZS</span>
-              </div>
-            )}
-          </div>
-          <div style={{ background: "rgba(139,92,246,0.16)", border: "1px solid rgba(139,92,246,0.35)", borderRadius: "0.85rem", padding: "0.6rem 1rem", minWidth: 110 }}>
-            <div style={{ fontSize: "0.63rem", fontWeight: 700, color: "rgba(196,181,253,0.85)", letterSpacing: "0.08em", textTransform: "uppercase" }}>Total Trips</div>
-            {statsLoading ? (
-              <div style={{ height: 28, background: "rgba(255,255,255,0.12)", borderRadius: "0.4rem", marginTop: 4, width: 80 }} />
-            ) : (
-              <div style={{ fontSize: "1.3rem", fontWeight: 900, color: "#c4b5fd", fontVariantNumeric: "tabular-nums", lineHeight: 1.2 }}>
-                {statsData?.summary?.totalTrips?.toLocaleString() ?? "--"}
-              </div>
-            )}
-            {statsData?.summary && !statsLoading && (
-              <div style={{ fontSize: "0.63rem", color: "rgba(255,255,255,0.45)", marginTop: 2 }}>
-                Avg {new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 }).format(statsData.summary.averageRevenue)} TZS
-              </div>
-            )}
-          </div>
-          <div style={{ background: "rgba(20,184,166,0.16)", border: "1px solid rgba(20,184,166,0.35)", borderRadius: "0.85rem", padding: "0.6rem 1rem", minWidth: 100 }}>
-            <div style={{ fontSize: "0.63rem", fontWeight: 700, color: "rgba(94,234,212,0.85)", letterSpacing: "0.08em", textTransform: "uppercase" }}>Invoices</div>
-            {statsLoading ? (
-              <div style={{ height: 28, background: "rgba(255,255,255,0.12)", borderRadius: "0.4rem", marginTop: 4, width: 80 }} />
-            ) : (
-              <div style={{ fontSize: "1.3rem", fontWeight: 900, color: "#5eead4", fontVariantNumeric: "tabular-nums", lineHeight: 1.2 }}>
-                {statsData?.summary?.totalInvoices?.toLocaleString() ?? total.toLocaleString()}
-              </div>
-            )}
-          </div>
-        </div>
+        </DriverPanel>
       </div>
 
-      {/* Charts Section */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Revenue Trends - Area Chart */}
-        <div className="lg:col-span-2 bg-white rounded-lg border border-gray-200 p-6 shadow-sm transition-all duration-300 hover:shadow-lg hover:border-blue-300 hover:-translate-y-1 group">
-          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 mb-6">
-            <div>
-              <h3 className="text-lg font-semibold text-gray-900 flex items-center gap-2 group-hover:text-blue-600 transition-colors duration-300">
-                <TrendingUp className="h-5 w-5 text-blue-600 group-hover:scale-110 transition-transform duration-300" />
-                Revenue Trends
-              </h3>
-              <p className="text-sm text-gray-500 mt-1">Gross and net revenue over time</p>
-            </div>
-            
-            {/* Period Filter */}
-            <div className="flex gap-2 flex-wrap">
-              {[
-                { label: "7 Days", value: "7d" },
-                { label: "30 Days", value: "30d" },
-                { label: "This Month", value: "month" },
-                { label: "This Year", value: "year" },
-              ].map((p) => (
-                <button
-                  key={p.value}
-                  type="button"
-                  onClick={() => setStatsPeriod(p.value)}
-                  className={`px-3 py-1.5 rounded-lg border text-sm font-medium transition-all duration-300 whitespace-nowrap ${
-                    statsPeriod === p.value
-                      ? "bg-blue-50 border-blue-300 text-blue-700 scale-105 shadow-md"
-                      : "bg-white border-gray-300 text-gray-700 hover:bg-gray-50 hover:scale-105 hover:shadow-sm"
-                  }`}
-                >
-                  {p.label}
-                </button>
-              ))}
-            </div>
+      <section className="drv-rise min-w-0 overflow-hidden rounded-lg border border-solid border-neutral-200 bg-white">
+        <div className="flex flex-col gap-2.5 border-0 border-b border-solid border-neutral-200 px-4 py-3.5 sm:flex-row sm:items-center">
+          <p className="m-0 text-[14px] font-semibold text-neutral-900 sm:mr-2">Earnings by driver</p>
+          <div className="relative min-w-0 flex-1">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-neutral-400" aria-hidden />
+            <input ref={searchRef} type="text" value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }}
+              placeholder="Search driver, area or plate" aria-label="Search drivers"
+              className="h-9 w-full rounded-md border border-solid border-neutral-200 bg-white pl-9 pr-9 text-[13px] text-neutral-900 outline-none [font-family:inherit] placeholder:text-neutral-400 focus:border-[#02665e] focus:ring-2 focus:ring-[#02665e]/15" />
+            {q ? (
+              <button type="button" onClick={() => { setQ(""); setPage(1); }} aria-label="Clear search"
+                className="absolute right-2 top-1/2 inline-flex h-6 w-6 -translate-y-1/2 cursor-pointer items-center justify-center rounded border-0 bg-transparent text-neutral-400 hover:text-neutral-700"><X className="h-3.5 w-3.5" /></button>
+            ) : null}
           </div>
-
-          {statsLoading ? (
-            <div className="h-64 flex items-center justify-center">
-              <div className="inline-block animate-spin rounded-full h-6 w-6 border-2 border-gray-300 border-t-blue-600"></div>
-            </div>
-          ) : statsData && statsData.stats.length > 0 ? (
-            <div className="h-64 w-full transform transition-all duration-500 group-hover:scale-[1.02]">
-              <Chart
-                type="line"
-                data={revenueChartData}
-                options={{
-                  responsive: true,
-                  maintainAspectRatio: false,
-                  plugins: {
-                    legend: {
-                      display: true,
-                      position: "top",
-                      labels: {
-                        padding: 15,
-                        font: {
-                          size: 12,
-                        },
-                        usePointStyle: true,
-                      },
-                    },
-                    tooltip: {
-                      callbacks: {
-                        label: (context: any) => {
-                          const label = context.dataset.label || "";
-                          const value = context.parsed.y || 0;
-                          return `${label}: ${value.toLocaleString()} TZS`;
-                        },
-                      },
-                    },
-                  },
-                  scales: {
-                    y: {
-                      beginAtZero: true,
-                      ticks: {
-                        callback: (value: any) => {
-                          return `${(value / 1000).toFixed(0)}K TZS`;
-                        },
-                        font: {
-                          size: 11,
-                        },
-                      },
-                      grid: {
-                        color: "rgba(0, 0, 0, 0.1)",
-                      },
-                      title: {
-                        display: true,
-                        text: "Amount (TZS)",
-                        font: {
-                          size: 12,
-                        },
-                      },
-                    },
-                    x: {
-                      grid: {
-                        display: false,
-                      },
-                      ticks: {
-                        font: {
-                          size: 11,
-                        },
-                        maxRotation: 45,
-                        minRotation: 45,
-                      },
-                    },
-                  },
-                }}
-              />
-            </div>
-          ) : (
-            <div className="h-64 w-full flex flex-col justify-end p-4">
-              {/* Skeleton Area Chart */}
-              <div className="relative h-full w-full">
-                <div className="absolute left-0 top-0 bottom-8 w-8 flex flex-col justify-between">
-                  {[...Array(5)].map((_, i) => (
-                    <div key={i} className="h-4 bg-gray-200 rounded animate-pulse"></div>
-                  ))}
-                </div>
-                <div className="ml-10 h-full relative">
-                  <div className="absolute inset-0 flex flex-col justify-between">
-                    {[...Array(5)].map((_, i) => (
-                      <div key={i} className="h-px bg-gray-200"></div>
-                    ))}
-                  </div>
-                  <svg className="w-full h-full" viewBox="0 0 400 300" preserveAspectRatio="none">
-                    <path
-                      d="M 0 250 Q 80 200, 160 180 T 320 150 T 400 100"
-                      fill="rgba(59, 130, 246, 0.1)"
-                      stroke="rgba(59, 130, 246, 0.3)"
-                      strokeWidth="2"
-                      className="animate-pulse"
-                    />
-                  </svg>
-                </div>
-              </div>
-            </div>
-          )}
-        </div>
-
-        {/* Revenue Breakdown - Donut Chart */}
-        <div className="bg-white rounded-lg border border-gray-200 p-6 shadow-sm transition-all duration-300 hover:shadow-lg hover:border-purple-300 hover:-translate-y-1 group">
-          <div className="flex items-center gap-2 mb-6">
-            <PieChart className="h-5 w-5 text-purple-600 group-hover:scale-110 group-hover:rotate-12 transition-all duration-300" />
-            <h3 className="text-lg font-semibold text-gray-900 group-hover:text-purple-600 transition-colors duration-300">Revenue Breakdown</h3>
-          </div>
-
-          {statsLoading ? (
-            <div className="h-64 flex items-center justify-center">
-              <div className="inline-block animate-spin rounded-full h-6 w-6 border-2 border-gray-300 border-t-purple-600"></div>
-            </div>
-          ) : statsData && statsData.summary ? (
-            <div className="h-64 w-full transform transition-all duration-500 group-hover:scale-[1.02]">
-              <Chart
-                type="doughnut"
-                data={revenueBreakdownData}
-                options={{
-                  responsive: true,
-                  maintainAspectRatio: false,
-                  plugins: {
-                    legend: {
-                      display: true,
-                      position: "bottom",
-                      labels: {
-                        padding: 15,
-                        font: {
-                          size: 11,
-                        },
-                        usePointStyle: true,
-                      },
-                    },
-                    tooltip: {
-                      callbacks: {
-                        label: (context: any) => {
-                          const label = context.label || "";
-                          const value = context.parsed || 0;
-                          const total = context.dataset.data.reduce((a: number, b: number) => a + b, 0);
-                          const percentage = ((value / total) * 100).toFixed(1);
-                          return `${label}: ${value.toLocaleString()} TZS (${percentage}%)`;
-                        },
-                      },
-                    },
-                  },
-                }}
-              />
-            </div>
-          ) : (
-            <div className="h-64 flex items-center justify-center">
-              <div className="text-center">
-                <PieChart className="h-12 w-12 text-gray-300 mx-auto mb-3" />
-                <p className="text-sm text-gray-500">No revenue data available</p>
-              </div>
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* Top Drivers Chart */}
-      {statsData && statsData.topDrivers && statsData.topDrivers.length > 0 && (
-        <div className="bg-white rounded-lg border border-gray-200 p-6 shadow-sm transition-all duration-300 hover:shadow-lg hover:border-emerald-300 hover:-translate-y-1 group">
-          <div className="flex items-center gap-2 mb-6">
-            <BarChart3 className="h-5 w-5 text-emerald-600 group-hover:scale-110 transition-transform duration-300" />
-            <h3 className="text-lg font-semibold text-gray-900 group-hover:text-emerald-600 transition-colors duration-300">Top Earning Drivers</h3>
-          </div>
-
-          <div className="h-64 w-full transform transition-all duration-500 group-hover:scale-[1.02]">
-            <Chart
-              type="bar"
-              data={topDriversChartData}
-              options={{
-                responsive: true,
-                maintainAspectRatio: false,
-                indexAxis: 'y',
-                plugins: {
-                  legend: {
-                    display: false,
-                  },
-                  tooltip: {
-                    callbacks: {
-                      label: (context: any) => {
-                        const value = context.parsed.x || 0;
-                        const driver = statsData.topDrivers.slice(0, 5)[context.dataIndex];
-                        return `${driver.driverName}: ${value.toLocaleString()} TZS (${driver.tripCount} trips)`;
-                      },
-                    },
-                  },
-                },
-                scales: {
-                  x: {
-                    beginAtZero: true,
-                    ticks: {
-                      callback: (value: any) => {
-                        return `${(value / 1000).toFixed(0)}K TZS`;
-                      },
-                      font: {
-                        size: 11,
-                      },
-                    },
-                    grid: {
-                      color: "rgba(0, 0, 0, 0.1)",
-                    },
-                    title: {
-                      display: true,
-                      text: "Revenue (TZS)",
-                      font: {
-                        size: 12,
-                      },
-                    },
-                  },
-                  y: {
-                    grid: {
-                      display: false,
-                    },
-                    ticks: {
-                      font: {
-                        size: 11,
-                      },
-                    },
-                  },
-                },
-              }}
-            />
-          </div>
-        </div>
-      )}
-
-      {/* Search and Filters */}
-      <div className="bg-white rounded-lg border border-gray-200 p-4 shadow-sm overflow-hidden">
-        <div className="flex flex-col gap-4 w-full box-border">
-          {/* Top Row: Search and Date Picker */}
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 w-full">
-            {/* Search Box */}
-            <div className="relative w-full sm:flex-1 min-w-0">
-              <div className="relative w-full">
-                <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400 z-10" />
-                <input
-                  ref={searchRef}
-                  type="text"
-                  className="w-full box-border pl-10 pr-10 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none text-sm"
-                  placeholder="Search by driver name or email..."
-                  value={q}
-                  onChange={(e) => setQ(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      e.preventDefault();
-                      setPage(1);
-                      load();
-                    }
-                  }}
-                  style={{ width: '100%', maxWidth: '100%' }}
-                />
-                {q && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setQ("");
-                      setPage(1);
-                      load();
-                    }}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 transition-colors z-10"
-                    aria-label="Clear search"
-                  >
-                    <X className="h-4 w-4" />
-                  </button>
-                )}
-              </div>
-            </div>
-
-            {/* Date Picker */}
-            <div className="relative w-full sm:w-auto sm:flex-shrink-0">
-              <button
-                type="button"
-                onClick={() => {
-                  setPickerAnim(true);
-                  setTimeout(() => setPickerAnim(false), 350);
-                  setPickerOpen((v) => !v);
-                }}
-                className={`w-full box-border px-3 py-2 rounded-lg border border-gray-300 text-sm flex items-center justify-center gap-2 text-gray-700 bg-white transition-all ${
-                  pickerAnim ? "ring-2 ring-blue-100" : "hover:bg-gray-50"
-                }`}
-                style={{ width: '100%', maxWidth: '100%' }}
-              >
-                <Calendar className="h-4 w-4" />
-                <span>Date</span>
+          <div className="relative flex-shrink-0">
+            <div className="inline-flex h-9 items-center rounded-md border border-solid border-neutral-200 bg-white">
+              <button type="button" onClick={() => setPickerOpen((v) => !v)}
+                className={`inline-flex h-full cursor-pointer items-center gap-2 rounded-md border-0 bg-transparent px-3 text-[12.5px] font-medium [font-family:inherit] ${dateLabel ? "text-[#02665e]" : "text-neutral-600 hover:text-neutral-900"}`}>
+                <Calendar className="h-4 w-4" aria-hidden />{dateLabel || "Any date"}
               </button>
-              {pickerOpen && (
-                <>
-                  <div className="fixed inset-0 z-40" onClick={() => setPickerOpen(false)} />
-                  <div className="fixed z-50 top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2">
-                    <DatePicker
-                      selected={date || undefined}
-                      onSelectAction={(s) => {
-                        setDate(s as string | string[]);
-                        setPage(1);
-                      }}
-                      onCloseAction={() => setPickerOpen(false)}
-                    />
-                  </div>
-                </>
-              )}
+              {dateLabel ? (
+                <button type="button" onClick={() => { setDate(""); setPage(1); }} aria-label="Clear date"
+                  className="mr-1 inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded border-0 bg-transparent text-neutral-400 hover:text-neutral-700"><X className="h-3.5 w-3.5" /></button>
+              ) : null}
             </div>
+            {pickerOpen ? (
+              <>
+                <div className="fixed inset-0 z-40" onClick={() => setPickerOpen(false)} />
+                <div className="fixed left-1/2 top-1/2 z-50 -translate-x-1/2 -translate-y-1/2">
+                  <DatePicker selected={date || undefined} onSelectAction={(s) => { setDate(s as string | string[]); setPage(1); }} onCloseAction={() => setPickerOpen(false)} />
+                </div>
+              </>
+            ) : null}
           </div>
         </div>
-      </div>
 
-      {/* Table */}
-      <div className="bg-white rounded-lg border border-gray-200 shadow-sm overflow-hidden">
-        {loading ? (
-          <div className="px-6 py-12 text-center">
-            <div className="inline-block animate-spin rounded-full h-6 w-6 border-2 border-gray-300 border-t-blue-600"></div>
-            <p className="mt-3 text-sm text-gray-500">Loading revenues...</p>
-          </div>
+        {loading && list.length === 0 ? (
+          <div className="space-y-px py-2">{[0, 1, 2, 3, 4].map((i) => <div key={i} className="mx-4 my-3 h-9 animate-pulse rounded bg-neutral-100" />)}</div>
         ) : list.length === 0 ? (
-          <div className="px-6 py-12 text-center">
-            <TrendingUp className="h-12 w-12 text-gray-300 mx-auto mb-3" />
-            <p className="text-sm text-gray-500">No revenue data found.</p>
-            <p className="text-xs text-gray-400 mt-1">Try adjusting your filters or search query.</p>
+          <div className="flex flex-col items-center gap-2 px-6 py-14 text-center">
+            <TrendingUp className="h-7 w-7 text-neutral-300" aria-hidden />
+            <p className="m-0 text-[13px] font-semibold text-neutral-700">No driver earnings match</p>
+            <p className="m-0 text-[12px] text-neutral-500">Try another date or search.</p>
           </div>
         ) : (
-          <>
-            {/* Desktop Table */}
-            <div className="hidden md:block overflow-x-auto">
-              <table className="w-full">
-                <thead className="bg-gray-50 border-b border-gray-200">
+          <div className={loading ? "opacity-60 transition-opacity" : "transition-opacity"}>
+            <div className="hidden overflow-x-auto md:block">
+              <table className="w-full min-w-[1240px] table-fixed border-collapse text-[13px] text-neutral-800">
+                <colgroup>
+                  <col className="w-[60px]" />
+                  <col />
+                  <col className="w-[140px]" />
+                  <col className="w-[104px]" />
+                  <col className="w-[112px]" />
+                  <col className="w-[72px]" />
+                  <col className="w-[122px]" />
+                  <col className="w-[150px]" />
+                  <col className="w-[128px]" />
+                  <col className="w-[118px]" />
+                  <col className="w-[96px]" />
+                </colgroup>
+                <thead>
                   <tr>
-                    <th className="px-6 py-3 text-left text-xs font-medium uppercase tracking-wider text-gray-500 whitespace-nowrap">S/N</th>
-                    <th className="px-6 py-3 text-left">{renderSortHeader("driver", "Driver")}</th>
-                    <th className="px-6 py-3 text-left">{renderSortHeader("areaRegistered", "Area Registered")}</th>
-                    <th className="px-6 py-3 text-left">{renderSortHeader("vehicleType", "Vehicle Type")}</th>
-                    <th className="px-6 py-3 text-left">{renderSortHeader("registrationNumber", "Reg No")}</th>
-                    <th className="px-6 py-3 text-left">{renderSortHeader("grossRevenue", "Gross Revenue")}</th>
-                    <th className="px-6 py-3 text-left">{renderSortHeader("commissionAmount", "Commission")}</th>
-                    <th className="px-6 py-3 text-left">{renderSortHeader("netRevenue", "Net Revenue")}</th>
-                    <th className="px-6 py-3 text-left">{renderSortHeader("tripCount", "Trips")}</th>
-                    <th className="px-6 py-3 text-left">{renderSortHeader("invoiceCount", "Invoices")}</th>
-                    <th className="px-6 py-3 text-left">{renderSortHeader("lastPaymentDate", "Last Payment")}</th>
-                    <th className="px-6 py-3 text-left text-xs font-medium uppercase tracking-wider text-gray-500">Action</th>
+                    <th scope="col" className={`${REG_TH} text-center leading-tight`}>S/N</th>
+                    <SortTh k="driver" label="Driver" />
+                    <SortTh k="areaRegistered" label="Area" />
+                    <SortTh k="vehicleType" label="Vehicle" />
+                    <SortTh k="registrationNumber" label="Plate" />
+                    <SortTh k="tripCount" label="Trips" />
+                    <SortTh k="grossRevenue" label="Trip Fares" align="right" />
+                    <SortTh k="commissionAmount" label="NoLSAF Commission" align="right" />
+                    <SortTh k="netRevenue" label="Paid To Driver" align="right" />
+                    <SortTh k="lastPaymentDate" label="Last Paid" />
+                    <th scope="col" className={`${REG_TH} text-center`}>Action</th>
                   </tr>
                 </thead>
-                <tbody className="bg-white divide-y divide-gray-200">
-                  {sortedRevenues.map((revenue, index) => (
-                    <TableRow key={revenue.id} className="transition-colors">
-                      <td className="px-6 py-4 whitespace-nowrap text-sm font-bold text-gray-500">
-                        {(page - 1) * pageSize + index + 1}
-                      </td>
-                      <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
-                        {revenue.driver ? (
-                          <div>
-                            <div className="font-medium">{revenue.driver.name}</div>
-                            <div className="text-xs text-gray-500">{revenue.driver.email}</div>
-                          </div>
-                        ) : (
-                          <span className="text-gray-400">Unassigned</span>
-                        )}
-                      </td>
-                      <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
-                        {revenue.areaRegistered || <span className="text-gray-400">N/A</span>}
-                      </td>
-                      <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
-                        {revenue.vehicleType || <span className="text-gray-400">N/A</span>}
-                      </td>
-                      <td className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">
-                        {revenue.registrationNumber || <span className="font-normal text-gray-400">N/A</span>}
-                      </td>
-                      <td className="px-6 py-4 whitespace-nowrap text-sm font-semibold text-gray-900">
-                        {revenue.grossRevenue.toLocaleString()} TZS
-                      </td>
-                      <td className="px-6 py-4 whitespace-nowrap text-sm text-amber-600">
-                        -{revenue.commissionAmount.toLocaleString()} TZS
-                      </td>
-                      <td className="px-6 py-4 whitespace-nowrap text-sm font-semibold text-emerald-600">
-                        {revenue.netRevenue.toLocaleString()} TZS
-                      </td>
-                      <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
-                        {revenue.tripCount}
-                      </td>
-                      <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
-                        {revenue.invoiceCount}
-                      </td>
-                      <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
-                        {revenue.lastPaymentDate ? (
-                          <div className="flex items-center gap-2">
-                            <Clock className="h-4 w-4 text-gray-400 flex-shrink-0" />
-                            <div className="leading-5">
-                              <div>{formatRevenueDateTime(revenue.lastPaymentDate)?.date}</div>
-                              <div className="text-xs text-gray-500">{formatRevenueDateTime(revenue.lastPaymentDate)?.time}</div>
-                            </div>
-                          </div>
-                        ) : (
-                          <span className="text-gray-400">N/A</span>
-                        )}
-                      </td>
-                      <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
-                        <button
-                          type="button"
-                          onClick={() => openDriverDetails(revenue)}
-                          disabled={!revenue.driver?.id}
-                          className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-slate-950 text-white transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-40"
-                          aria-label={`View revenue details for ${revenue.driver?.name || "driver"}`}
-                        >
-                          <Eye className="h-4 w-4" />
-                        </button>
-                      </td>
-                    </TableRow>
-                  ))}
+                <tbody>
+                  {sortedRevenues.map((row, idx) => {
+                    const rate = row.grossRevenue > 0 ? Math.round((row.commissionAmount / row.grossRevenue) * 100) : 0;
+                    return (
+                      <tr key={row.id} onDoubleClick={() => void openDriverDetails(row)} title="Double-click to open"
+                        className={`cursor-pointer transition-colors hover:bg-[#02665e]/[0.05] ${idx % 2 ? "bg-neutral-50/70" : "bg-white"}`}>
+                        <td className={`${REG_TD} text-center tabular-nums text-neutral-500`}>{((page - 1) * pageSize + idx + 1).toLocaleString()}</td>
+                        <td className={REG_TD}>
+                          {row.driver ? (
+                            <span className="flex min-w-0 items-center gap-2" title={row.driver.phone || row.driver.email}>
+                              <span className="inline-flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-full bg-[#02665e]/10 text-[10px] font-semibold text-[#02665e]" aria-hidden>{initials(row.driver.name)}</span>
+                              <span className="truncate text-neutral-900">{titleCase(row.driver.name)}</span>
+                            </span>
+                          ) : <span className="text-neutral-400">Unknown driver</span>}
+                        </td>
+                        <td className={`${REG_TD} truncate text-center text-neutral-700`}>{row.areaRegistered ? titleCase(row.areaRegistered) : <span className="text-neutral-400">Not set</span>}</td>
+                        <td className={`${REG_TD} truncate text-center text-neutral-700`}>{titleCase(vehicleLabel(row.vehicleType)) || <span className="text-neutral-400">Not set</span>}</td>
+                        <td className={`${REG_TD} truncate text-center font-mono text-[12px] text-neutral-700`}>{row.registrationNumber || <span className="font-sans text-neutral-400">Not set</span>}</td>
+                        <td className={`${REG_TD} text-center tabular-nums text-neutral-900`}>{row.tripCount}</td>
+                        <td className={`${REG_TD} whitespace-nowrap text-right tabular-nums text-neutral-700`}>{Math.round(row.grossRevenue).toLocaleString()}</td>
+                        <td className={`${REG_TD} whitespace-nowrap text-right`}>
+                          <span className="font-semibold tabular-nums text-amber-700">{Math.round(row.commissionAmount).toLocaleString()}</span>
+                          <span className="ml-1.5 text-[11px] tabular-nums text-neutral-400">{rate}%</span>
+                        </td>
+                        <td className={`${REG_TD} whitespace-nowrap text-right font-semibold tabular-nums text-neutral-950`}>{Math.round(row.netRevenue).toLocaleString()}</td>
+                        <td className={`${REG_TD} whitespace-nowrap text-center tabular-nums text-neutral-700`} title={eatStamp(row.lastPaymentDate)}>{row.lastPaymentDate ? eatDay(row.lastPaymentDate) : <span className="text-neutral-400">Never</span>}</td>
+                        <td className={`${REG_TD} whitespace-nowrap text-center`}>
+                          <button type="button" onClick={() => void openDriverDetails(row)} disabled={!row.driver?.id}
+                            className="inline-flex h-7 cursor-pointer items-center gap-1 rounded border-0 bg-sky-500 px-2.5 text-[12px] font-semibold text-white [font-family:inherit] hover:bg-sky-600 disabled:opacity-40">
+                            <Eye className="h-3.5 w-3.5" aria-hidden />Open
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
 
-            {/* Mobile Cards */}
-            <div className="md:hidden space-y-2 p-4">
-              {sortedRevenues.map((revenue) => (
-                <div key={revenue.id} className="border rounded-lg p-3 bg-white">
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="flex-1">
-                      <div className="font-medium text-gray-900">
-                        {revenue.driver?.name || "Unassigned"}
-                      </div>
-                      <div className="text-sm text-gray-500 mt-1">
-                        {revenue.driver?.email}
-                      </div>
+            <ul className="m-0 list-none divide-y divide-neutral-100 p-0 md:hidden">
+              {sortedRevenues.map((row) => (
+                <li key={row.id}>
+                  <button type="button" onClick={() => void openDriverDetails(row)} className="block w-full cursor-pointer border-0 bg-transparent px-4 py-3.5 text-left text-[13px] [font-family:inherit]">
+                    <span className="flex items-start justify-between gap-3">
+                      <span className="min-w-0">
+                        <span className="block truncate font-semibold text-neutral-900">{row.driver?.name ? titleCase(row.driver.name) : "Unknown driver"}</span>
+                        <span className="block truncate text-[12px] text-neutral-500">{row.tripCount} trips{row.areaRegistered ? `, ${titleCase(row.areaRegistered)}` : ""}</span>
+                      </span>
+                      <span className="flex-shrink-0 text-right">
+                        <span className="block font-semibold tabular-nums text-amber-700">TZS {Math.round(row.commissionAmount).toLocaleString()}</span>
+                        <span className="text-[12px] text-neutral-500">of {Math.round(row.grossRevenue).toLocaleString()} fares</span>
+                      </span>
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+
+            {pages > 1 ? (
+              <div className="flex flex-col items-center justify-between gap-3 border-0 border-t border-solid border-neutral-200 px-4 py-3 sm:flex-row">
+                <p className="m-0 text-[12.5px] text-neutral-500">{((page - 1) * pageSize + 1).toLocaleString()} to {Math.min(page * pageSize, total).toLocaleString()} of {total.toLocaleString()} drivers</p>
+                <div className="flex gap-2">
+                  <button type="button" onClick={() => setPage((v) => Math.max(1, v - 1))} disabled={page === 1}
+                    className="inline-flex h-8 cursor-pointer items-center rounded-md border border-solid border-neutral-200 bg-white px-3 text-[12.5px] font-medium text-neutral-700 [font-family:inherit] hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-40">Previous</button>
+                  <button type="button" onClick={() => setPage((v) => Math.min(pages, v + 1))} disabled={page === pages}
+                    className="inline-flex h-8 cursor-pointer items-center rounded-md border border-solid border-neutral-200 bg-white px-3 text-[12.5px] font-medium text-neutral-700 [font-family:inherit] hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-40">Next</button>
+                </div>
+              </div>
+            ) : null}
+          </div>
+        )}
+      </section>
+
+      {/* Driver earnings popup */}
+      {detailsOpen ? (() => {
+        const d = detailsData?.driver ?? null;
+        const s = detailsData?.summary ?? null;
+        const share = s && s.grossRevenue > 0 ? Math.max(0, Math.min(100, Math.round((s.commissionAmount / s.grossRevenue) * 100))) : null;
+        return (
+          <div className="drv fixed inset-0 z-[70]" role="dialog" aria-modal="true" aria-label="Driver earnings">
+            <div className="absolute inset-0 bg-neutral-950/55" onClick={closeDriverDetails} />
+            <div className="pointer-events-none absolute inset-0 flex items-end justify-center sm:items-center sm:p-6">
+              <div className="drv-rise pointer-events-auto flex w-full max-w-[1040px] flex-col overflow-hidden rounded-t-xl bg-white shadow-2xl sm:rounded-xl" style={{ maxHeight: "min(94svh, 920px)" }}>
+                <header className="flex-shrink-0 bg-[#0b2420] px-5 pb-4 pt-4 text-white">
+                  <div className="flex items-start gap-3">
+                    <span className="inline-flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-full bg-emerald-400/15 text-[13px] font-semibold text-emerald-200" aria-hidden>{d ? initials(d.name) : ""}</span>
+                    <div className="min-w-0 flex-1">
+                      <p className="m-0 text-[12px] font-semibold text-emerald-300">Driver earnings{dateLabel ? `, ${dateLabel}` : ""}</p>
+                      <h2 className="m-0 mt-0.5 truncate text-[18px] font-bold tracking-tight">{d ? titleCase(d.name) : "Loading driver"}</h2>
+                      {d ? <p className="m-0 mt-1 truncate text-[12px] text-white/50">{[titleCase(vehicleLabel(d.vehicleType)), d.registrationNumber, d.phone].filter(Boolean).join(" · ")}</p> : null}
                     </div>
-                    <div className="flex flex-col items-end">
-                      <div className="text-sm font-semibold text-emerald-600">
-                        {revenue.netRevenue.toLocaleString()} TZS
-                      </div>
-                      <div className="text-xs text-gray-500 mt-1">
-                        {revenue.tripCount} trips
-                      </div>
-                    </div>
+                    {d ? (
+                      <Link href={recordHref("driver", d.id)} className="hidden h-8 flex-shrink-0 items-center rounded-md border border-solid border-white/15 px-3 text-[12.5px] font-medium text-white/80 no-underline hover:bg-white/10 hover:text-white sm:inline-flex">Driver file</Link>
+                    ) : null}
+                    <button type="button" onClick={closeDriverDetails} aria-label="Close"
+                      className="inline-flex h-8 w-8 flex-shrink-0 cursor-pointer items-center justify-center rounded-md border border-solid border-white/15 bg-transparent text-white/70 hover:bg-white/10 hover:text-white"><X className="h-4 w-4" /></button>
                   </div>
-                  <div className="mt-2 pt-2 border-t border-gray-100 flex justify-between text-xs">
-                    <span className="text-gray-500">Gross: {revenue.grossRevenue.toLocaleString()} TZS</span>
-                    <span className="text-amber-600">Commission: -{revenue.commissionAmount.toLocaleString()} TZS</span>
-                  </div>
-                  <div className="mt-2 grid grid-cols-3 gap-2 border-t border-gray-100 pt-2 text-xs">
-                    <div>
-                      <div className="text-gray-400">Area</div>
-                      <div className="mt-0.5 font-medium text-gray-700">{revenue.areaRegistered || "N/A"}</div>
+                  {s ? (
+                    <dl className="m-0 mt-4 grid grid-cols-2 gap-x-6 gap-y-3 sm:grid-cols-5">
+                      {[
+                        { l: "Trip fares", v: `TZS ${Math.round(s.grossRevenue).toLocaleString()}` },
+                        { l: "NoLSAF commission", v: `TZS ${Math.round(s.commissionAmount).toLocaleString()}`, tone: "text-amber-300" },
+                        { l: "Paid to driver", v: `TZS ${Math.round(s.netRevenue).toLocaleString()}` },
+                        { l: "Paid trips", v: String(s.tripCount) },
+                        { l: "Customer rating", v: s.averageCustomerRating != null ? `${Number(s.averageCustomerRating).toFixed(1)} / 5` : "Not rated" },
+                      ].map((x) => (
+                        <div key={x.l} className="min-w-0">
+                          <dt className="text-[11.5px] text-white/50">{x.l}</dt>
+                          <dd className={`m-0 mt-0.5 truncate text-[16px] font-semibold tabular-nums ${x.tone ?? "text-white"}`}>{x.v}</dd>
+                        </div>
+                      ))}
+                    </dl>
+                  ) : null}
+                  {share != null ? (
+                    <div className="mt-3">
+                      <div className="flex h-1.5 overflow-hidden rounded-full bg-white/10" aria-hidden>
+                        <span className="drv-seg h-full bg-amber-300" style={{ width: `${share}%` }} />
+                        <span className="h-full bg-emerald-400/70" style={{ width: `${100 - share}%` }} />
+                      </div>
+                      <p className="m-0 mt-1 text-[11px] text-white/45">NoLSAF kept {share}% of this driver's fares, the driver {100 - share}%.</p>
                     </div>
-                    <div>
-                      <div className="text-gray-400">Vehicle</div>
-                      <div className="mt-0.5 font-medium text-gray-700">{revenue.vehicleType || "N/A"}</div>
-                    </div>
-                    <div>
-                      <div className="text-gray-400">Reg No</div>
-                      <div className="mt-0.5 font-medium text-gray-700">{revenue.registrationNumber || "N/A"}</div>
-                    </div>
-                  </div>
-                  {revenue.lastPaymentDate && (
-                    <div className="mt-2 text-xs text-gray-400">
-                      Last payment: {formatRevenueDateTime(revenue.lastPaymentDate)?.date} {formatRevenueDateTime(revenue.lastPaymentDate)?.time}
+                  ) : null}
+                </header>
+
+                <div className="min-h-0 flex-1 overflow-y-auto bg-neutral-50 p-4 sm:p-5">
+                  {detailsLoading ? (
+                    <div className="space-y-3">{[0, 1, 2].map((i) => <div key={i} className="h-16 animate-pulse rounded-lg bg-neutral-100" />)}</div>
+                  ) : detailsError || !detailsData ? (
+                    <p className="m-0 py-12 text-center text-[13px] font-semibold text-neutral-700">{detailsError || "This driver did not load"}</p>
+                  ) : (
+                    <div className="space-y-3">
+                      {d ? (
+                        <section className="grid gap-x-6 gap-y-2 rounded-lg border border-solid border-neutral-200 bg-white px-4 py-3 text-[12.5px] sm:grid-cols-4">
+                          <div><p className="m-0 text-[11.5px] text-neutral-500">Paid by</p><p className="m-0 mt-0.5 text-neutral-900">{formatDriverPayout(d.payout)}</p></div>
+                          <div><p className="m-0 text-[11.5px] text-neutral-500">Payment phone</p><p className="m-0 mt-0.5 text-neutral-900">{d.paymentPhone || "Not set"}</p></div>
+                          <div><p className="m-0 text-[11.5px] text-neutral-500">Review</p><p className="m-0 mt-0.5 text-neutral-900">{d.kycStatus ? titleCase(d.kycStatus.replace(/_KYC$/, "").replace(/_/g, " ")) : "Not submitted"}</p></div>
+                          <div><p className="m-0 text-[11.5px] text-neutral-500">Last paid</p><p className="m-0 mt-0.5 text-neutral-900">{s?.lastPaymentDate ? eatStamp(s.lastPaymentDate) : "Never"}</p></div>
+                        </section>
+                      ) : null}
+
+                      <section className="overflow-hidden rounded-lg border border-solid border-neutral-200 bg-white">
+                        <header className="flex items-center gap-3 border-0 border-b border-solid border-neutral-100 px-4 py-2.5">
+                          <h3 className="m-0 flex-1 text-[13.5px] font-semibold text-neutral-900">Paid trips</h3>
+                          <span className="text-[12px] tabular-nums text-neutral-500">{sortedDetailTrips.length}</span>
+                        </header>
+                        {sortedDetailTrips.length === 0 ? (
+                          <p className="m-0 px-4 py-8 text-center text-[12.5px] text-neutral-500">No paid trips in this period.</p>
+                        ) : (
+                          <div className="overflow-x-auto">
+                            <table className="w-full min-w-[900px] table-fixed border-collapse text-[12.5px] text-neutral-800">
+                              <colgroup>
+                                <col className="w-[118px]" />
+                                <col className="w-[120px]" />
+                                <col />
+                                <col className="w-[104px]" />
+                                <col className="w-[104px]" />
+                                <col className="w-[110px]" />
+                                <col className="w-[96px]" />
+                              </colgroup>
+                              <thead>
+                                <tr>
+                                  <TripSortTh k="paidAt" label="Paid On" />
+                                  <TripSortTh k="tripCode" label="Trip Code" />
+                                  <TripSortTh k="route" label="Route" />
+                                  <TripSortTh k="grossRevenue" label="Fare" align="right" />
+                                  <TripSortTh k="commissionAmount" label="Commission" align="right" />
+                                  <TripSortTh k="netRevenue" label="Driver Got" align="right" />
+                                  <TripSortTh k="customerRating" label="Rating" />
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {pagedDetailTrips.map((t, i) => (
+                                  <tr key={t.payoutId} className={i % 2 ? "bg-neutral-50/70" : "bg-white"}>
+                                    <td className={`${REG_TD} whitespace-nowrap text-center tabular-nums`} title={eatStamp(t.paidAt)}>{t.paidAt ? eatDay(t.paidAt) : "-"}</td>
+                                    <td className={`${REG_TD} truncate text-center font-mono text-[11.5px] text-neutral-600`} title={t.tripCode}>{t.tripCode ? t.tripCode.split("-").slice(0, 2).join("-") : "-"}</td>
+                                    <td className={REG_TD} title={`${t.pickup} to ${t.dropoff}`}>
+                                      <span className="flex min-w-0 items-center gap-1.5">
+                                        <span className="h-2 w-2 flex-shrink-0 rounded-full bg-emerald-500" aria-hidden />
+                                        <span className="min-w-0 truncate">{placeShort(t.pickup)}</span>
+                                        <span className="flex-shrink-0 text-neutral-300">to</span>
+                                        <span className="h-2 w-2 flex-shrink-0 rounded-[2px] bg-orange-500" aria-hidden />
+                                        <span className="min-w-0 truncate">{placeShort(t.dropoff)}</span>
+                                      </span>
+                                    </td>
+                                    <td className={`${REG_TD} text-right tabular-nums`}>{Math.round(t.grossRevenue).toLocaleString()}</td>
+                                    <td className={`${REG_TD} text-right tabular-nums text-amber-700`}>{Math.round(t.commissionAmount).toLocaleString()}</td>
+                                    <td className={`${REG_TD} text-right font-semibold tabular-nums text-neutral-950`}>{Math.round(t.netRevenue).toLocaleString()}</td>
+                                    <td className={`${REG_TD} text-center`}>
+                                      {t.customerRating != null ? (
+                                        <span className="inline-flex items-center gap-1 tabular-nums"><Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400" aria-hidden />{Number(t.customerRating).toFixed(1)}</span>
+                                      ) : <span className="text-neutral-400">None</span>}
+                                    </td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        )}
+                        {tripDetailPages > 1 ? (
+                          <div className="flex items-center justify-between gap-3 border-0 border-t border-solid border-neutral-100 px-4 py-2.5 text-[12px] text-neutral-500">
+                            <span>Page {tripDetailPage} of {tripDetailPages}</span>
+                            <span className="flex gap-2">
+                              <button type="button" onClick={() => setTripDetailPage((v) => Math.max(1, v - 1))} disabled={tripDetailPage === 1}
+                                className="inline-flex h-7 cursor-pointer items-center rounded-md border border-solid border-neutral-200 bg-white px-2.5 text-[12px] font-medium text-neutral-700 [font-family:inherit] hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-40">Previous</button>
+                              <button type="button" onClick={() => setTripDetailPage((v) => Math.min(tripDetailPages, v + 1))} disabled={tripDetailPage === tripDetailPages}
+                                className="inline-flex h-7 cursor-pointer items-center rounded-md border border-solid border-neutral-200 bg-white px-2.5 text-[12px] font-medium text-neutral-700 [font-family:inherit] hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-40">Next</button>
+                            </span>
+                          </div>
+                        ) : null}
+                      </section>
                     </div>
                   )}
-                  <button
-                    type="button"
-                    onClick={() => openDriverDetails(revenue)}
-                    disabled={!revenue.driver?.id}
-                    className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-lg bg-slate-950 px-3 py-2 text-sm font-semibold text-white transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-40"
-                  >
-                    <Eye className="h-4 w-4" />
-                    View Details
-                  </button>
                 </div>
-              ))}
-            </div>
 
-            {/* Pagination */}
-            <div className="px-4 sm:px-6 py-4 border-t border-gray-200 flex flex-col sm:flex-row items-center justify-end gap-3">
-              <div className="text-sm text-gray-500 text-center sm:text-right">
-                Showing {(page - 1) * pageSize + 1} to {Math.min(page * pageSize, total)} of {total} drivers
+                <footer className="flex flex-shrink-0 items-center justify-end gap-2 border-0 border-t border-solid border-neutral-200 bg-white px-4 py-3 pb-[calc(env(safe-area-inset-bottom)+0.75rem)] sm:pb-3">
+                  {d ? <Link href={recordHref("driver", d.id)} className="inline-flex h-9 items-center rounded-md border border-solid border-neutral-200 bg-white px-3.5 text-[13px] font-medium text-neutral-700 no-underline hover:bg-neutral-50 sm:hidden">Driver file</Link> : null}
+                  <button type="button" onClick={closeDriverDetails} className="inline-flex h-9 cursor-pointer items-center rounded-md border border-solid border-neutral-200 bg-white px-4 text-[13px] font-medium text-neutral-700 [font-family:inherit] hover:bg-neutral-50">Close</button>
+                </footer>
               </div>
-              <div className="flex items-center gap-2">
-                <span className="text-xs font-medium text-gray-400">Page {page} of {pages}</span>
-                <button
-                  type="button"
-                  onClick={() => setPage((p) => Math.max(1, p - 1))}
-                  disabled={page === 1}
-                  className="px-3 py-1.5 border border-gray-300 rounded-lg text-sm font-medium text-gray-700 bg-white hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-                >
-                  Previous
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPage((p) => Math.min(pages, p + 1))}
-                  disabled={page === pages}
-                  className="px-3 py-1.5 border border-gray-300 rounded-lg text-sm font-medium text-gray-700 bg-white hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-                >
-                  Next
-                </button>
-              </div>
-            </div>
-          </>
-        )}
-      </div>
-
-      {detailsOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-3 sm:p-5">
-          <button type="button" className="absolute inset-0 cursor-default" onClick={closeDriverDetails} aria-label="Close driver revenue details" />
-          <div className="relative z-10 flex max-h-[calc(100dvh-1.5rem)] w-full max-w-6xl flex-col overflow-hidden bg-white shadow-2xl">
-            <div className="flex flex-shrink-0 items-start justify-between gap-4 bg-gradient-to-r from-black via-slate-950 to-emerald-900 px-5 py-4 text-white">
-              <div className="min-w-0">
-                <div className="text-xs font-bold uppercase tracking-[0.28em] text-emerald-300">Driver Revenue Profile</div>
-                <h2 className="mt-1 truncate text-xl font-black">{detailsData?.driver?.name || "Driver Details"}</h2>
-                <p className="mt-1 text-sm text-white/65">{detailsData?.driver?.email || "Revenue, trips, ratings, and payout profile"}</p>
-              </div>
-              <button
-                type="button"
-                onClick={closeDriverDetails}
-                className="border border-white/15 bg-white/10 p-2 text-white transition hover:bg-white/20"
-                aria-label="Close driver revenue details"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-
-            <div className="flex-1 overflow-y-auto bg-slate-50 p-4 sm:p-6">
-              {detailsLoading ? (
-                <div className="flex min-h-[340px] items-center justify-center">
-                  <div className="inline-block h-8 w-8 animate-spin rounded-full border-2 border-slate-300 border-t-emerald-600" />
-                </div>
-              ) : detailsError ? (
-                <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-5 text-sm text-rose-700">{detailsError}</div>
-              ) : detailsData ? (
-                <div className="space-y-5">
-                  <div className="grid gap-4 lg:grid-cols-[1.05fr_1.2fr]">
-                    <div className="border border-slate-200 bg-white p-5 shadow-sm">
-                      <div className="flex items-start gap-3">
-                        <div className="flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-full bg-black text-base font-semibold text-white">
-                          {(detailsData.driver?.name || "D").slice(0, 1).toUpperCase()}
-                        </div>
-                        <div className="min-w-0">
-                          <div className="truncate text-[17px] font-semibold leading-6 text-slate-950">{detailsData.driver?.name || "Unknown Driver"}</div>
-                          <div className="mt-1 truncate text-[15px] leading-6 text-slate-500">{detailsData.driver?.phone || detailsData.driver?.email || "No contact recorded"}</div>
-                        </div>
-                      </div>
-                      <div className="mt-5 grid gap-x-8 gap-y-0 sm:grid-cols-2">
-                        {profileFact("Vehicle", detailsData.driver?.vehicleType || "N/A")}
-                        {profileFact("Reg No", detailsData.driver?.registrationNumber || "N/A")}
-                        {profileFact("Payout Method", formatDriverPayout(detailsData.driver?.payout ?? null))}
-                        {profileFact("KYC", detailsData.driver?.kycStatus || "N/A")}
-                      </div>
-                    </div>
-
-                    <div className="grid gap-3 sm:grid-cols-3">
-                      {profileMetric("Gross", formatRevenueMoney(detailsData.summary.grossRevenue), "black", <TrendingUp className="h-4 w-4 text-emerald-300" />)}
-                      {profileMetric("Driver Net", formatRevenueMoney(detailsData.summary.netRevenue), "emerald", <CreditCard className="h-4 w-4" />)}
-                      {profileMetric("NoLSAF Revenue", formatRevenueMoney(detailsData.summary.commissionAmount), "amber", <BadgeCheck className="h-4 w-4" />)}
-                      {profileMetric("Trips", detailsData.summary.tripCount, "white")}
-                      {profileMetric("Rating", formatRevenueRating(detailsData.summary.averageCustomerRating), "white", <Star className="h-4 w-4 text-amber-500" />)}
-                      {profileMetric(
-                        "Last Payment",
-                        `${formatRevenueDateTime(detailsData.summary.lastPaymentDate)?.date || "N/A"}${formatRevenueDateTime(detailsData.summary.lastPaymentDate)?.time ? ` · ${formatRevenueDateTime(detailsData.summary.lastPaymentDate)?.time}` : ""}`,
-                        "white",
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-                    <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
-                      <div>
-                        <h3 className="text-base font-black text-slate-950">Accomplished Trips</h3>
-                        <p className="text-sm text-slate-500">Completed payout trips connected to this driver revenue record.</p>
-                      </div>
-                      <div className="rounded-full bg-emerald-50 px-3 py-1 text-xs font-bold text-emerald-700">
-                        {detailsData.trips.length} trips
-                      </div>
-                    </div>
-                    <div className="max-h-[360px] overflow-y-auto">
-                      <table className="w-full min-w-[1080px]">
-                        <thead className="bg-slate-50">
-                          <tr>
-                            <th className="px-4 py-3 text-left text-xs font-bold uppercase tracking-wide text-slate-500 whitespace-nowrap">S/N</th>
-                            <th className="px-4 py-3 text-left">{renderTripDetailSortHeader("tripCode", "Trip")}</th>
-                            <th className="px-4 py-3 text-left">{renderTripDetailSortHeader("route", "Route")}</th>
-                            <th className="px-4 py-3 text-left">{renderTripDetailSortHeader("areaRegistered", "Area")}</th>
-                            <th className="px-4 py-3 text-left">{renderTripDetailSortHeader("vehicleType", "Vehicle")}</th>
-                            <th className="px-4 py-3 text-left">{renderTripDetailSortHeader("grossRevenue", "Gross")}</th>
-                            <th className="px-4 py-3 text-left">{renderTripDetailSortHeader("commissionAmount", "NoLSAF")}</th>
-                            <th className="px-4 py-3 text-left">{renderTripDetailSortHeader("netRevenue", "Driver Net")}</th>
-                            <th className="px-4 py-3 text-left">{renderTripDetailSortHeader("customerRating", "Rating")}</th>
-                            <th className="px-4 py-3 text-left">{renderTripDetailSortHeader("paidAt", "Paid")}</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-slate-100">
-                          {pagedDetailTrips.map((trip, index) => (
-                            <TableRow key={trip.payoutId} className="align-top">
-                              <td className="px-4 py-3 text-sm font-bold text-slate-500">{(tripDetailPage - 1) * tripDetailPageSize + index + 1}</td>
-                              <td className="px-4 py-3 text-sm">
-                                <div className="line-clamp-2 max-w-[150px] break-all font-bold leading-5 text-slate-950">{trip.tripCode}</div>
-                                <div className="text-xs text-slate-500">{trip.status}</div>
-                              </td>
-                              <td className="px-4 py-3 text-sm text-slate-700">
-                                <div className="flex gap-2">
-                                  <MapPinned className="mt-0.5 h-4 w-4 flex-shrink-0 text-sky-600" />
-                                  <div>
-                                    <div className="line-clamp-1">{trip.pickup}</div>
-                                    <div className="line-clamp-1 text-slate-500">{trip.dropoff}</div>
-                                  </div>
-                                </div>
-                              </td>
-                              <td className="px-4 py-3 text-sm text-slate-700">{trip.areaRegistered || "N/A"}</td>
-                              <td className="px-4 py-3 text-sm text-slate-700">
-                                <div className="flex items-center gap-2">
-                                  <Car className="h-4 w-4 text-slate-400" />
-                                  <span>{trip.vehicleType || "N/A"}</span>
-                                </div>
-                                <div className="text-xs text-slate-500">{trip.registrationNumber || "No reg"}</div>
-                              </td>
-                              <td className="px-4 py-3 text-sm font-semibold text-slate-950">{formatRevenueMoney(trip.grossRevenue)}</td>
-                              <td className="px-4 py-3 text-sm font-semibold text-amber-600">-{formatRevenueMoney(trip.commissionAmount)}</td>
-                              <td className="px-4 py-3 text-sm font-semibold text-emerald-700">{formatRevenueMoney(trip.netRevenue)}</td>
-                              <td className="px-4 py-3 text-sm text-slate-700">{formatRevenueRating(trip.customerRating)}</td>
-                              <td className="px-4 py-3 text-sm text-slate-700">
-                                <div>{formatRevenueDateTime(trip.paidAt)?.date || "N/A"}</div>
-                                <div className="text-xs text-slate-500">{formatRevenueDateTime(trip.paidAt)?.time || trip.paymentMethod || ""}</div>
-                              </td>
-                            </TableRow>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                    <div className="flex flex-col items-center justify-end gap-3 border-t border-slate-100 px-4 py-3 text-sm sm:flex-row">
-                      <div className="text-slate-500">
-                        Showing {(tripDetailPage - 1) * tripDetailPageSize + 1} to {Math.min(tripDetailPage * tripDetailPageSize, sortedDetailTrips.length)} of {sortedDetailTrips.length} trips
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <span className="text-xs font-medium text-slate-400">Page {tripDetailPage} of {tripDetailPages}</span>
-                        <button
-                          type="button"
-                          onClick={() => setTripDetailPage((current) => Math.max(1, current - 1))}
-                          disabled={tripDetailPage === 1}
-                          className="border border-slate-300 bg-white px-3 py-1.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
-                        >
-                          Previous
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setTripDetailPage((current) => Math.min(tripDetailPages, current + 1))}
-                          disabled={tripDetailPage === tripDetailPages}
-                          className="border border-slate-300 bg-white px-3 py-1.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
-                        >
-                          Next
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              ) : (
-                <div className="rounded-xl border border-slate-200 bg-white px-4 py-5 text-sm text-slate-600">No driver revenue details available.</div>
-              )}
             </div>
           </div>
-        </div>
-      )}
+        );
+      })() : null}
     </div>
   );
 }
-

@@ -36,6 +36,52 @@ export function normalizeLoginAppContext(input: unknown): LoginAppContext {
   return null;
 }
 
+/** Switch: approved drivers use the Driver app only, not the website. Off unless set. */
+export function isDriverAppOnlyLoginOn(): boolean {
+  return ['1', 'true', 'on', 'yes'].includes(String(process.env.DRIVER_APP_ONLY_LOGIN ?? '').trim().toLowerCase());
+}
+
+/**
+ * A sign-in counts as the website only when it names no app and carries no
+ * native client header. Every native app sends X-NoLSAF-Client on each request.
+ */
+export function isWebSignIn(loginAppInput: unknown, clientHeader: unknown): boolean {
+  if (normalizeLoginAppContext(loginAppInput)) return false;
+  const client = String(Array.isArray(clientHeader) ? clientHeader[0] : clientHeader ?? '').trim().toUpperCase();
+  return !client || client === 'WEB';
+}
+
+export function isApprovedActiveDriver(user: { role?: unknown; kycStatus?: unknown; suspendedAt?: unknown; isDisabled?: unknown }): boolean {
+  return normalizeAccountRole(user.role) === 'DRIVER' &&
+    String(user.kycStatus ?? '').toUpperCase() === 'APPROVED_KYC' &&
+    !user.suspendedAt && !user.isDisabled;
+}
+
+/**
+ * Approved drivers who sign in on the website get pointed at the Driver app
+ * instead of a session. Call it only once the person has fully proven who they
+ * are (password, code or passkey, plus any second step), so it reveals nothing
+ * to someone who only knows an email. Everyone else, including drivers still in
+ * review, with changes requested, rejected or revoked, keeps the website.
+ */
+export function getDriverWebAppGate(
+  user: { role?: unknown; kycStatus?: unknown; suspendedAt?: unknown; isDisabled?: unknown; name?: unknown; fullName?: unknown },
+  loginAppInput: unknown,
+  clientHeader: unknown,
+): (LoginAppRoleError & { firstName: string | null }) | null {
+  if (!isDriverAppOnlyLoginOn()) return null;
+  if (!isWebSignIn(loginAppInput, clientHeader)) return null;
+  if (!isApprovedActiveDriver(user)) return null;
+  const firstName = String(user.fullName ?? user.name ?? '').trim().split(/\s+/)[0] || null;
+  return {
+    error: 'driver_app_only',
+    code: 'DRIVER_APP_ONLY',
+    message: 'You are approved to drive. Sign in with the NoLSAF Driver app using the same email and password.',
+    action: 'use_driver_app',
+    firstName,
+  };
+}
+
 export function getLoginAppRoleError(
   accountRoleInput: unknown,
   loginAppInput: unknown,

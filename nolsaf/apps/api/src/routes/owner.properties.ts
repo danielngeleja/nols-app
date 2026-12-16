@@ -1,6 +1,7 @@
 // apps/api/src/routes/owner.properties.ts
 import { Router, RequestHandler } from "express";
 import { prisma } from "@nolsaf/prisma";
+import { isEventHireAvailable } from "../lib/eventHire.js";
 import { AuthedRequest, requireAuth, requireRole } from "../middleware/auth.js";
 import { cleanHtml } from "../lib/sanitize";
 import { Prisma } from "@prisma/client";
@@ -8,11 +9,30 @@ import { z } from "zod";
 import { auditLog } from "../lib/audit.js";
 
 // ✅ ADD THIS IMPORT NEAR THE TOP
-import { shouldRegeneratePropertyLayout } from "../lib/propertyLayoutChange.js";
 import { regenerateAndSaveLayout } from "../lib/autoLayout.js";
 import { ensureRoomsSpecCodes } from "../lib/roomSelectionCode.js";
 import { invalidateCache, cacheKeys } from "../lib/performance.js";
+import { LARGE_CHANGE_PERCENT, checkPriceChange } from "../lib/priceGuardrails.js";
+import { notifyAdmins } from "../lib/notifications.js";
+import { publicInspectionReport, requestInspection } from "../lib/longStay/inspection.js";
 import { customerRecordReference } from "../lib/customerBookingReference.js";
+import { longStayPhotoAreaRefusal, sanitizePhotoAreas } from "../lib/photoAreas.js";
+import { withCleanElectricity } from "../lib/electricityRule.js";
+import { bookingStickerSelect, buildBookingSticker, stickerUnavailableReason } from "../lib/propertyBookingSticker.js";
+import {
+  LongStayListingError,
+  RENTAL_MODES,
+  assistedLongStayDraftRefusal,
+  landlordGate,
+  longStaySubmitRefusal,
+  longStayTypeRefusal,
+  publicLongStayView,
+  rowToTerms,
+  todayInEat,
+  validateRentalMode,
+  writeRentalMode,
+  type RentalModeChange,
+} from "../lib/longStay/listing.js";
 
 // ---------- Schemas & Helpers ----------
 // Minimal Zod schema for property body used by create/update
@@ -48,12 +68,28 @@ const baseBodySchema = z.object({
 
   // media
   photos: z.array(z.string()).default([]),
+  // { [photoUrl]: area key }; unknown keys/photos are dropped by sanitizePhotoAreas
+  photoAreas: z.record(z.string(), z.string()).optional().nullable(),
 
   // hotel-specific
   hotelStar: z.number().int().min(1).max(5).optional().nullable(),
 
   // room & services
-  roomsSpec: z.array(z.any()).default([]),
+  roomsSpec: z.array(z.any()).superRefine((rooms, ctx) => {
+    rooms.forEach((room, index) => {
+      if (!room || typeof room !== "object" || room.maxGuestsPerUnit == null) return;
+      const capacity = Number(room.maxGuestsPerUnit);
+      const included = Number(room.includedGuests);
+      const fee = Number(room.extraGuestFee);
+      const hasPricingRule = room.includedGuests != null || room.extraGuestFee != null;
+      if (!Number.isInteger(capacity) || capacity < 1 || (hasPricingRule && (!Number.isInteger(included) || included < 1 || included > capacity || !Number.isFinite(fee) || fee < 0 || (fee > 0 && included >= capacity)))) {
+        ctx.addIssue({ code: "custom", path: [index], message: "Room guest capacity and extra-guest pricing are invalid" });
+      }
+      if (Array.isArray(room.bedrooms) && room.bedrooms.some((bedroom: any) => bedroom?.sleeps != null && (!Number.isInteger(Number(bedroom.sleeps)) || Number(bedroom.sleeps) < 1 || Number(bedroom.sleeps) > 99))) {
+        ctx.addIssue({ code: "custom", path: [index, "bedrooms"], message: "Bedroom guest capacity must be between 1 and 99" });
+      }
+    });
+  }).default([]),
   // services can be array of strings (legacy) or object with tags and nearbyFacilities
   services: z.union([
     z.array(z.string()),
@@ -72,8 +108,19 @@ const baseBodySchema = z.object({
   // tourism / park placement
   tourismSiteId: z.number().int().positive().optional().nullable(),
   parkPlacement: z.enum(["INSIDE", "NEARBY"]).optional().nullable(),
-  
+
+  // long stay (docs/LONG_STAY_RENTALS.md): omitted means "leave as it is".
+  // Terms are validated in lib/longStay/listing.ts, never here.
+  rentalMode: z.enum(RENTAL_MODES).optional(),
+  longStay: z.unknown().optional(),
 });
+
+/** A long-stay refusal answers with its own status and message. */
+function sendLongStayError(res: any, error: unknown): boolean {
+  if (!(error instanceof LongStayListingError)) return false;
+  res.status(error.status).json({ error: error.message, code: "LONG_STAY" });
+  return true;
+}
 
 function normalizeHotelStar(v: unknown): string | null {
   // DB schema stores hotelStar as string label (basic/simple/moderate/high/luxury)
@@ -124,10 +171,10 @@ function cleanServices(services: unknown): any {
     
     // Preserve all service properties (parking, restaurant, bar, pool, etc.)
     const serviceProperties = [
-      'parking', 'parkingPrice', 'breakfastIncluded', 'breakfastAvailable',
-      'restaurant', 'bar', 'pool', 'sauna', 'laundry', 'roomService',
+      'parking', 'parkingPrice', 'parkingPeriod', 'parkingSpaces', 'parkingCovered', 'breakfastIncluded', 'breakfastAvailable',
+      'restaurant', 'bar', 'pool', 'sauna', 'laundry', 'roomService', 'privateChef',
       'security24', 'firstAid', 'fireExtinguisher', 'onSiteShop', 'nearbyMall',
-      'socialHall', 'sportsGames', 'gym', 'wifi', 'ac',
+      'socialHall', 'sportsGames', 'gym', 'wifi', 'ac', 'playground', 'cleaningService',
       'acceptGroupBookings', 'freeCancellation',
       // Persist house rules inside services JSON for admin/owner previews
       'houseRules'
@@ -283,6 +330,27 @@ router.use(
   requireRole("OWNER") as unknown as import("express").RequestHandler
 );
 
+/**
+ * Who the listing handlers act for. Normally the signed-in owner. A sales
+ * partner's assisted listing (routes/sales.assistedListing.ts) runs the same
+ * GET, PUT and submit handlers with `req.listingScope` set to the owner it
+ * lists for, so the listing rules live in one place. The audit actor is always
+ * the signed-in user, so a partner's edits are recorded as the partner's.
+ */
+export type ListingScope = {
+  ownerId: number;
+  /** Runs after a successful submit (PENDING), e.g. to move the assisted listing on. */
+  onSubmitted?: (propertyId: number) => Promise<void>;
+};
+
+function listingScopeOf(req: AuthedRequest): ListingScope | undefined {
+  return (req as any).listingScope as ListingScope | undefined;
+}
+
+function listingOwnerId(req: AuthedRequest): number {
+  return listingScopeOf(req)?.ownerId ?? req.user!.id;
+}
+
 function isSchemaMismatchError(err: any) {
   return err instanceof Prisma.PrismaClientKnownRequestError && (err.code === "P2021" || err.code === "P2022");
 }
@@ -317,6 +385,7 @@ async function findOwnerPropertyById(ownerId: number, id: number) {
     services: true,
     basePrice: true,
     currency: true,
+    rentalMode: true,
     rejectionReasons: true,
     lastSubmittedAt: true,
     createdAt: true,
@@ -345,6 +414,7 @@ async function findOwnerPropertyById(ownerId: number, id: number) {
         ...baseSelect,
         tourismSiteId: true,
         parkPlacement: true,
+        photoAreas: true,
       },
     });
   } catch (err: any) {
@@ -434,6 +504,8 @@ router.get("/mine", (async (req: AuthedRequest, res) => {
     // Keep drift-safe: if the DB is behind on these columns/tables, fall back.
     const listSelectWithStructureAndTourism: any = {
       ...listSelectWithStructure,
+      rentalMode: true,
+      longStayListing: { select: { monthlyRent: true, currency: true, minTermMonths: true } },
       tourismSiteId: true,
       parkPlacement: true,
       tourismSite: {
@@ -535,6 +607,25 @@ router.get("/mine", (async (req: AuthedRequest, res) => {
       sanitizePropertyJsonFields(item, `GET /mine property ${item?.id ?? "unknown"}`);
     }
 
+    // Read only the event approval needed for the card badge, in one query.
+    // A missing optional event table must not hide the owner's properties.
+    const approvedEventPropertyIds = new Set<number>();
+    if (items.length) {
+      try {
+        const eventHires = await (prisma as any).propertyEventHire.findMany({
+          where: { propertyId: { in: items.map((item) => item.id) }, status: "APPROVED" },
+          select: { propertyId: true },
+        });
+        for (const eventHire of eventHires) approvedEventPropertyIds.add(eventHire.propertyId);
+      } catch (error) {
+        if (!isSchemaMismatchError(error)) console.error("Could not load event hire badges:", error);
+      }
+    }
+    for (const item of items) {
+      item.offersEventHire = approvedEventPropertyIds.has(item.id)
+        && isEventHireAvailable({ status: "APPROVED" }, item);
+    }
+
     // Batch-fetch suspension reasons for all SUSPENDED properties in one query
     // (avoids N+1 sequential awaits that were stalling the response)
     const suspendedIds = items
@@ -593,7 +684,12 @@ router.get("/mine", (async (req: AuthedRequest, res) => {
     // Prisma select returns plain objects - no custom serializer needed.
     // Attach suspension reason where applicable.
     const processedItems = items.map((item) => {
-      const out = { ...item };
+      const { longStayListing, ...out } = item;
+      if (item.rentalMode === "LONG_STAY") out.longStay = longStayListing ? {
+        monthlyRent: Number(longStayListing.monthlyRent),
+        currency: longStayListing.currency,
+        minTermMonths: longStayListing.minTermMonths,
+      } : null;
       if (item.status === "SUSPENDED" && item.id) {
         out.suspensionReason = suspensionReasonMap.get(item.id) ?? null;
         out.suspensionReference = suspensionReferenceMap.get(item.id) ?? null;
@@ -635,14 +731,36 @@ router.get("/mine", (async (req: AuthedRequest, res) => {
 }) as RequestHandler);
 
 // ---------- GET BY ID ----------
-router.get("/:id", (async (req: AuthedRequest, res) => {
+export const getListingProperty = (async (req: AuthedRequest, res) => {
   try {
-    const ownerId = req.user!.id;
+    const ownerId = listingOwnerId(req);
     const id = Number(req.params.id);
     if (!Number.isFinite(id)) return res.status(400).json({ error: "Invalid id" });
 
     const property = await findOwnerPropertyById(ownerId, id);
     if (!property) return res.status(404).json({ error: "Property not found" });
+    // A partner listing for an owner never sees the owner's account contact details.
+    if (listingScopeOf(req)) delete (property as any).owner;
+    if ((property as any).rentalMode === "LONG_STAY") {
+      const row = await prisma.longStayListing.findUnique({ where: { propertyId: id } });
+      (property as any).longStay = rowToTerms(row);
+      if (!listingScopeOf(req) && property.status === "APPROVED") {
+        const today = todayInEat();
+        const [inspection, tenancies] = await Promise.all([
+          publicInspectionReport(prisma, id, today, true),
+          prisma.tenancy.findMany({ where: { propertyId: id }, select: { status: true, endDate: true } }),
+        ]);
+        const availability = publicLongStayView(row, tenancies, today);
+        Object.assign(property, {
+          longStayInspection: inspection.report,
+          longStayAvailability: availability && {
+            availableFrom: availability.availableFrom,
+            availableNow: availability.availableNow,
+            reserved: availability.reserved,
+          },
+        });
+      }
+    }
 
     const sanitized = sanitizePropertyJsonFields(property as any, `GET /:id property ${id}`);
     if (sanitized.hasRepairForDb && Object.keys(sanitized.updateData).length > 0) {
@@ -672,6 +790,11 @@ router.get("/:id", (async (req: AuthedRequest, res) => {
         
         if (value instanceof Date) {
           result[key] = value.toISOString();
+        } else if (Prisma.Decimal.isDecimal(value)) {
+          // Decimal columns (latitude, longitude, basePrice) must reach the client
+          // as numbers. Walking them as plain objects sent { s, e, d }, which made
+          // a set map pin read as missing and the editor lose it on reopen.
+          result[key] = Number(value.toString());
         } else if (typeof value === 'bigint') {
           result[key] = value.toString();
         } else if (value === null || value === undefined) {
@@ -708,6 +831,28 @@ router.get("/:id", (async (req: AuthedRequest, res) => {
     console.error("Error in GET /api/owner/properties/:id:", err);
     return res.status(500).json({ error: "Internal Server Error", message: err?.message || "Failed to fetch property" });
   }
+}) as RequestHandler;
+router.get("/:id", getListingProperty);
+
+/**
+ * GET /api/owner/properties/:id/booking-sticker
+ * The printable "Book this place on NoLSAF" sticker for the owner's own
+ * approved property (lib/propertyBookingSticker.ts).
+ */
+router.get("/:id/booking-sticker", (async (req: AuthedRequest, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: "Invalid property" });
+  try {
+    const property = await prisma.property.findFirst({ where: { id, ownerId: req.user!.id }, select: bookingStickerSelect });
+    if (!property) return res.status(404).json({ error: "Property not found" });
+    const reason = stickerUnavailableReason(property);
+    if (reason) return res.status(409).json({ error: reason });
+    res.setHeader("Cache-Control", "no-store");
+    return res.json({ sticker: await buildBookingSticker(property) });
+  } catch (err: any) {
+    console.error("Error in GET /api/owner/properties/:id/booking-sticker:", err?.message || err);
+    return res.status(500).json({ error: "Could not prepare the sticker. Please try again." });
+  }
 }) as RequestHandler);
 
 // ---------- CREATE ----------
@@ -715,6 +860,17 @@ router.post("/", (async (req: AuthedRequest, res) => {
   try {
     const ownerId = req.user!.id;
     const parsed = baseBodySchema.parse(req.body);
+
+    // Long stay is checked before anything is written.
+    let rentalChange: RentalModeChange | null = null;
+    if (parsed.rentalMode === "LONG_STAY") {
+      try {
+        rentalChange = await validateRentalMode(prisma, { propertyId: null, ownerId, propertyType: parsed.type, rentalMode: "LONG_STAY", terms: parsed.longStay, assisted: false });
+      } catch (error) {
+        if (sendLongStayError(res, error)) return;
+        throw error;
+      }
+    }
 
     // Normalize tourism / park placement fields
     const normalizedTourismSiteId = parsed.tourismSiteId ?? null;
@@ -733,7 +889,7 @@ router.post("/", (async (req: AuthedRequest, res) => {
         servicesForSave = { tags: servicesForSave };
       }
       if (servicesForSave && typeof servicesForSave === "object" && !Array.isArray(servicesForSave)) {
-        servicesForSave.houseRules = parsed.houseRules;
+        servicesForSave.houseRules = withCleanElectricity(parsed.houseRules);
       }
     }
 
@@ -764,6 +920,7 @@ router.post("/", (async (req: AuthedRequest, res) => {
         maxGuests: parsed.maxGuests,
         // media …
         photos: parsed.photos,
+        photoAreas: sanitizePhotoAreas(parsed.photoAreas, parsed.photos) ?? Prisma.DbNull,
         // hotel …
         hotelStar: normalizeHotelStar(parsed.hotelStar),
         // room & services …
@@ -817,6 +974,8 @@ router.post("/", (async (req: AuthedRequest, res) => {
       // don't fail the request on image persistence issues
       console.log("property image persist failed", e);
     }
+    if (rentalChange) await writeRentalMode(prisma, created.id, rentalChange);
+
     // ✅ AFTER CREATE — AUTO GENERATE LAYOUT IF WE HAVE ROOMS
     if (Array.isArray(created.roomsSpec) && created.roomsSpec.length > 0) {
       try { await regenerateAndSaveLayout(created.id); } catch {}
@@ -834,7 +993,7 @@ router.post("/", (async (req: AuthedRequest, res) => {
       meta: e?.meta,
       stack: e?.stack,
     });
-    res.status(400).json({ error: e?.issues ?? e?.errors ?? e?.message ?? "Invalid payload" });
+    res.status(400).json({ error: e?.errors ?? e?.message ?? "Invalid payload" });
   }
 }) as RequestHandler);
 
@@ -894,21 +1053,105 @@ router.patch("/:id/room-price", (async (req: AuthedRequest, res) => {
       roomIndex: z.number().int().min(0),
       pricePerNight: z.number().positive().max(100_000_000),
       discountPercent: z.number().min(0).max(90).nullable().optional(),
+      // Pricing control: a large change is confirmed by the owner with a reason.
+      confirmLargeChange: z.boolean().optional(),
+      reason: z.string().trim().max(300).optional().nullable(),
     }).safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ error: "Enter a price above zero and a discount between 0 and 90%" });
 
-    const exists = await prisma.property.findFirst({ where: { id, ownerId }, select: { id: true, roomsSpec: true } });
+    const exists = await prisma.property.findFirst({ where: { id, ownerId }, select: { id: true, title: true, currency: true, roomsSpec: true } });
     if (!exists) return res.status(404).json({ error: "Property not found" });
     const spec = typeof exists.roomsSpec === "string" ? JSON.parse(exists.roomsSpec as any) : exists.roomsSpec;
     if (!Array.isArray(spec) || parsed.data.roomIndex >= spec.length) return res.status(400).json({ error: "Room not found" });
 
     const before = spec[parsed.data.roomIndex];
     const discount = parsed.data.discountPercent && parsed.data.discountPercent > 0 ? parsed.data.discountPercent : null;
+    const priceBefore = Number(before?.pricePerNight ?? before?.price);
+    const priceBeforeOk = Number.isFinite(priceBefore) && priceBefore > 0 ? priceBefore : null;
+    const discountBefore = Number(before?.discountPercent) > 0 ? Number(before.discountPercent) : null;
+    const roomKey = String(before?.code || before?.roomCode || before?.roomType || `room-${parsed.data.roomIndex}`).slice(0, 120);
+    const reason = parsed.data.reason ? String(parsed.data.reason).trim() || null : null;
+
+    // History drives the discount cooldown and the repeated-swing check. If the
+    // price history table is not migrated yet, both are skipped and the other
+    // guardrails still apply.
+    const history = (prisma as any).propertyPriceChange;
+    let recentLargeChanges = 0;
+    let lastRaisedAt: Date | null = null;
+    let historyReady = true;
+    try {
+      const dayAgo = new Date(Date.now() - 86_400_000);
+      const [recent, raised] = await Promise.all([
+        history.findMany({ where: { propertyId: id, createdAt: { gte: dayAgo } }, select: { changePercent: true } }),
+        history.findFirst({ where: { propertyId: id, roomKey, changePercent: { gt: 0 } }, orderBy: { createdAt: "desc" }, select: { createdAt: true } }),
+      ]);
+      recentLargeChanges = recent.filter((r: any) => Math.abs(Number(r.changePercent ?? 0)) > LARGE_CHANGE_PERCENT).length;
+      lastRaisedAt = raised?.createdAt ?? null;
+    } catch {
+      historyReady = false;
+    }
+
+    const verdict = checkPriceChange({
+      before: priceBeforeOk,
+      after: parsed.data.pricePerNight,
+      discountBefore,
+      discountAfter: discount,
+      confirmLargeChange: parsed.data.confirmLargeChange,
+      reason,
+      recentLargeChanges,
+      lastRaisedAt,
+    });
+    if (!verdict.ok) {
+      return res.status(verdict.code === "CONFIRM_REQUIRED" ? 409 : 400).json({
+        error: verdict.error,
+        code: verdict.code,
+        changePercent: verdict.changePercent,
+        ...(verdict.code === "DISCOUNT_COOLDOWN" && verdict.allowDiscountFrom ? { allowDiscountFrom: verdict.allowDiscountFrom.toISOString() } : {}),
+      });
+    }
+
     const nextSpec = spec.map((room: any, index: number) =>
       index === parsed.data.roomIndex ? { ...room, pricePerNight: parsed.data.pricePerNight, price: parsed.data.pricePerNight, discountPercent: discount } : room,
     );
     await prisma.property.update({ where: { id }, data: { roomsSpec: ensureRoomsSpecCodes(nextSpec) as any } });
     await invalidateCache(cacheKeys.property(id)).catch(() => {});
+
+    const priceChanged = priceBeforeOk !== parsed.data.pricePerNight || discountBefore !== discount;
+    if (historyReady && priceChanged) {
+      await history
+        .create({
+          data: {
+            propertyId: id,
+            roomKey,
+            roomType: before?.roomType ? String(before.roomType).slice(0, 160) : null,
+            currency: String(exists.currency || "TZS").slice(0, 3),
+            priceBefore: priceBeforeOk,
+            priceAfter: parsed.data.pricePerNight,
+            discountBefore,
+            discountAfter: discount,
+            changePercent: verdict.changePercent,
+            reason,
+            flagged: verdict.flagged,
+            flagReason: verdict.flagReason,
+            changedById: ownerId,
+          },
+        })
+        .catch(() => undefined);
+    }
+    if (verdict.flagged) {
+      void notifyAdmins("property_price_watch", {
+        propertyId: id,
+        propertyTitle: exists.title,
+        roomType: before?.roomType ?? null,
+        priceBefore: priceBeforeOk != null ? Math.round(priceBeforeOk).toLocaleString("en-US") : null,
+        priceAfter: Math.round(parsed.data.pricePerNight).toLocaleString("en-US"),
+        currency: exists.currency || "TZS",
+        flagReason: verdict.flagReason,
+        reason,
+        href: "/admin/properties",
+      }).catch(() => undefined);
+    }
+
     await auditLog({
       actorId: ownerId,
       actorRole: req.user!.role,
@@ -916,26 +1159,26 @@ router.patch("/:id/room-price", (async (req: AuthedRequest, res) => {
       entity: "PROPERTY",
       entityId: id,
       before: { room: before?.roomType ?? null, pricePerNight: before?.pricePerNight ?? null, discountPercent: before?.discountPercent ?? null },
-      after: { room: before?.roomType ?? null, pricePerNight: parsed.data.pricePerNight, discountPercent: discount },
+      after: { room: before?.roomType ?? null, pricePerNight: parsed.data.pricePerNight, discountPercent: discount, changePercent: verdict.changePercent, reason, flagged: verdict.flagged },
       ip: req.ip,
       ua: req.headers["user-agent"] as string,
     });
-    res.json({ ok: true, roomIndex: parsed.data.roomIndex, pricePerNight: parsed.data.pricePerNight, discountPercent: discount });
+    res.json({ ok: true, roomIndex: parsed.data.roomIndex, pricePerNight: parsed.data.pricePerNight, discountPercent: discount, changePercent: verdict.changePercent, flagged: verdict.flagged });
   } catch (e: any) {
     res.status(400).json({ error: e?.message ?? "Failed to update the room price" });
   }
 }) as RequestHandler);
 
 // ---------- UPDATE ----------
-router.put("/:id", (async (req: AuthedRequest, res) => {
+export const updateListingProperty = (async (req: AuthedRequest, res) => {
   try {
-    const ownerId = req.user!.id;
+    const ownerId = listingOwnerId(req);
     const id = Number(req.params.id);
     if (!Number.isFinite(id)) return res.status(400).json({ error: "Invalid id" });
 
     const exists = await prisma.property.findFirst({
       where: { id, ownerId },
-      select: { id: true, tourismSiteId: true, parkPlacement: true, status: true },
+      select: { id: true, tourismSiteId: true, parkPlacement: true, status: true, rentalMode: true },
     });
     if (!exists) return res.status(404).json({ error: "Property not found" });
 
@@ -944,6 +1187,28 @@ router.put("/:id", (async (req: AuthedRequest, res) => {
     });
 
     const parsed = baseBodySchema.parse(req.body);
+
+    // Long stay is checked before anything is written, so a refusal leaves the
+    // listing untouched.
+    let rentalChange: RentalModeChange | null = null;
+    try {
+      if (parsed.rentalMode !== undefined) {
+        rentalChange = await validateRentalMode(prisma, {
+          propertyId: id,
+          ownerId,
+          propertyType: parsed.type,
+          rentalMode: parsed.rentalMode,
+          terms: parsed.longStay,
+          assisted: Boolean(listingScopeOf(req)),
+        });
+      } else {
+        const typeRefusal = longStayTypeRefusal(exists.rentalMode, parsed.type);
+        if (typeRefusal) throw new LongStayListingError(typeRefusal);
+      }
+    } catch (error) {
+      if (sendLongStayError(res, error)) return;
+      throw error;
+    }
 
     // Normalize tourism / park placement fields
     const incomingTourismSiteId = typeof parsed.tourismSiteId === "undefined" ? undefined : (parsed.tourismSiteId ?? null);
@@ -972,7 +1237,7 @@ router.put("/:id", (async (req: AuthedRequest, res) => {
         servicesForSave = { tags: servicesForSave };
       }
       if (servicesForSave && typeof servicesForSave === "object" && !Array.isArray(servicesForSave)) {
-        servicesForSave.houseRules = parsed.houseRules;
+        servicesForSave.houseRules = withCleanElectricity(parsed.houseRules);
       }
     }
 
@@ -1001,6 +1266,8 @@ router.put("/:id", (async (req: AuthedRequest, res) => {
         maxGuests: parsed.maxGuests,
         // media …
         photos: parsed.photos,
+        // Omitted by an older client: keep what is stored.
+        photoAreas: parsed.photoAreas === undefined ? undefined : (sanitizePhotoAreas(parsed.photoAreas, parsed.photos) ?? Prisma.DbNull),
         // hotel …
         hotelStar: typeof parsed.hotelStar === "undefined" ? undefined : normalizeHotelStar(parsed.hotelStar),
         // room & services …
@@ -1040,6 +1307,11 @@ router.put("/:id", (async (req: AuthedRequest, res) => {
       }
     }
 
+    if (rentalChange) {
+      await writeRentalMode(prisma, id, rentalChange);
+      updated.rentalMode = rentalChange.rentalMode;
+    }
+
     // Persist PropertyImage records for any photos provided
     try {
       const photos: string[] = Array.isArray(parsed.photos) ? parsed.photos : [];
@@ -1063,7 +1335,7 @@ router.put("/:id", (async (req: AuthedRequest, res) => {
     }
     // ✅ AFTER UPDATE — OPTIONAL ?regen=1 OR WHEN ROOMS EXIST
     const regen = String(req.query.regen ?? "") === "1";
-    if (shouldRegeneratePropertyLayout(beforeForAudit?.roomsSpec, parsed.roomsSpec, regen)) {
+    if (regen || (Array.isArray(parsed.roomsSpec) && parsed.roomsSpec.length > 0)) {
       try { await regenerateAndSaveLayout(id); } catch {}
     }
 
@@ -1074,7 +1346,7 @@ router.put("/:id", (async (req: AuthedRequest, res) => {
     ]).catch(() => {}); // Don't fail the request if cache invalidation fails
 
     await auditLog({
-      actorId: ownerId,
+      actorId: req.user!.id,
       actorRole: req.user!.role,
       action: "PROPERTY_UPDATE",
       entity: "PROPERTY",
@@ -1094,14 +1366,15 @@ router.put("/:id", (async (req: AuthedRequest, res) => {
       meta: e?.meta,
       stack: e?.stack,
     });
-    res.status(400).json({ error: e?.issues ?? e?.errors ?? e?.message ?? "Update failed" });
+    res.status(400).json({ error: e?.errors ?? e?.message ?? "Update failed" });
   }
-}) as RequestHandler);
+}) as RequestHandler;
+router.put("/:id", updateListingProperty);
 
 // ---------- SUBMIT ----------
-router.post("/:id/submit", (async (req: AuthedRequest, res) => {
+export const submitListingProperty = (async (req: AuthedRequest, res) => {
   try {
-    const ownerId = req.user!.id;
+    const ownerId = listingOwnerId(req);
     const id = Number(req.params.id);
     if (!Number.isFinite(id)) return res.status(400).json({ error: "Invalid id" });
 
@@ -1112,6 +1385,8 @@ router.post("/:id/submit", (async (req: AuthedRequest, res) => {
         ownerId: true,
         status: true,
         title: true,
+        type: true,
+        rentalMode: true,
         regionId: true,
         regionName: true,
         district: true,
@@ -1120,6 +1395,7 @@ router.post("/:id/submit", (async (req: AuthedRequest, res) => {
         latitude: true,
         longitude: true,
         photos: true,
+        photoAreas: true,
         roomsSpec: true,
         _count: { select: { images: true } },
       },
@@ -1152,6 +1428,28 @@ router.post("/:id/submit", (async (req: AuthedRequest, res) => {
     if (!complete) {
       console.error(`Property ${id} incomplete. Title: ${p.title?.length}, regionId: ${!!p.regionId}, district: ${!!p.district}, lat: ${p.latitude} (${latNum}), lng: ${p.longitude} (${lngNum}), hasPin: ${hasPin}, photos: ${photoCount} (json:${jsonPhotoCount} images:${imageRecordCount}), rooms: ${Array.isArray(p.roomsSpec) ? p.roomsSpec.length : 0}`);
       return res.status(400).json({ error: "Incomplete property. Please complete required fields (name, exact location pin, ≥3 photos, ≥1 room type)." });
+    }
+
+    let longStayRefusal = await longStaySubmitRefusal(prisma, p);
+    // A partner submitting for the owner gets the partner's wording: the switch
+    // comes from their "Request long stay", not from the owner asking.
+    if (longStayRefusal && listingScopeOf(req) && p.rentalMode === "LONG_STAY") {
+      const gate = await landlordGate(prisma, p.ownerId);
+      if (!gate.granted) {
+        const waiting = !(await assistedLongStayDraftRefusal(prisma, p.id, p.ownerId));
+        longStayRefusal = waiting
+          ? "NoLSAF has not approved long stay for this owner yet. You can submit once it is approved."
+          : "Long stay is not switched on for this owner. Use \"Request long stay\" on this listing first.";
+      }
+    }
+    if (longStayRefusal) return res.status(400).json({ error: longStayRefusal, code: "LONG_STAY" });
+    if (p.rentalMode === "LONG_STAY") {
+      const photoRefusal = longStayPhotoAreaRefusal(p.photos, p.photoAreas);
+      if (photoRefusal) return res.status(400).json({ error: photoRefusal, code: "PHOTO_AREAS" });
+    }
+    if (p.rentalMode === "LONG_STAY") {
+      const opened = await requestInspection(prisma, id, "FIRST").catch(() => null);
+      if (opened?.created) await notifyAdmins("long_stay_inspection_needed", { inspectionId: opened.inspection.id, inspectionRef: opened.inspection.publicRef, propertyTitle: p.title });
     }
 
     // The owner-placed map pin is the authoritative coordinate. We intentionally
@@ -1207,7 +1505,7 @@ router.post("/:id/submit", (async (req: AuthedRequest, res) => {
     }
 
     await auditLog({
-      actorId: ownerId,
+      actorId: req.user!.id,
       actorRole: req.user!.role,
       action: "PROPERTY_SUBMIT",
       entity: "PROPERTY",
@@ -1217,6 +1515,9 @@ router.post("/:id/submit", (async (req: AuthedRequest, res) => {
       ip: req.ip,
       ua: req.headers["user-agent"] as string,
     });
+
+    const onSubmitted = listingScopeOf(req)?.onSubmitted;
+    if (onSubmitted) await onSubmitted(id);
 
     res.json({ ok: true, id: updated.id, status: updated.status });
   } catch (error: any) {
@@ -1231,7 +1532,8 @@ router.post("/:id/submit", (async (req: AuthedRequest, res) => {
       message: error?.message || "Failed to submit property"
     });
   }
-}) as RequestHandler);
+}) as RequestHandler;
+router.post("/:id/submit", submitListingProperty);
 
 // ---------- DELETE ----------
 router.delete("/:id", (async (req: AuthedRequest, res) => {

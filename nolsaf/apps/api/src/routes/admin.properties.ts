@@ -27,6 +27,11 @@ import {
   sendRestrictionOpenedEmail,
   sendRestrictionResolvedEmail,
 } from "../lib/restrictionCases.js";
+import { confirmOwnerRentByAdmin, onAssistedPropertyApproved, onAssistedPropertyRejected, ownerRentState, resendOwnerRentConfirmation } from "../lib/salesAssistedListing.js";
+import { longStaySubmitRefusal } from "../lib/longStay/listing.js";
+import { longStayOpen } from "../lib/longStay/fees.js";
+import { longStayInspectionRequiredForApproval, prepareInspectionForApproval } from "../lib/longStay/inspection.js";
+import { todayInEat } from "../lib/longStay/listing.js";
 
 export const router = Router();
 router.use(requireAuth as RequestHandler, requireAdmin as RequestHandler);
@@ -264,6 +269,9 @@ function buildAdminPropertyWhere(query: Record<string, unknown>, opts: { ignoreS
   const type = String(query.type || "").trim().toUpperCase();
   if (type) and.push({ type });
 
+  const rentalMode = String(query.rentalMode ?? "").trim().toUpperCase();
+  if (rentalMode === "NIGHTLY" || rentalMode === "LONG_STAY") and.push({ rentalMode });
+
   const ownerIdNum = Number(query.ownerId);
   if (query.ownerId && Number.isFinite(ownerIdNum)) and.push({ ownerId: ownerIdNum });
 
@@ -286,7 +294,7 @@ function buildAdminPropertyWhere(query: Record<string, unknown>, opts: { ignoreS
   return and.length ? { AND: and } : {};
 }
 
-/** GET /admin/properties?status=&q=&region=&type=&ownerId=&page=&pageSize= */
+/** GET /admin/properties?status=&q=&region=&type=&rentalMode=&ownerId=&page=&pageSize= */
 router.get("/", (async (req: AuthedRequest, res) => {
   try {
     // Explicitly set Content-Type to JSON
@@ -312,6 +320,8 @@ router.get("/", (async (req: AuthedRequest, res) => {
             title: true,
             status: true,
             type: true,
+            rentalMode: true,
+            longStayListing: { select: { monthlyRent: true, currency: true } },
             owner: { select: { id: true, name: true, email: true } },
             regionName: true,
             district: true,
@@ -374,6 +384,8 @@ router.get("/", (async (req: AuthedRequest, res) => {
       title: string;
       status: string;
       type: string | null;
+      rentalMode?: string | null;
+      longStayListing?: { monthlyRent: unknown; currency: string } | null;
       owner: AdminPropertyOwner | null;
       regionName?: string | null;
       district?: string | null;
@@ -390,6 +402,8 @@ router.get("/", (async (req: AuthedRequest, res) => {
       title: string;
       status: string;
       type: string | null;
+      rentalMode: string;
+      longStay: { monthlyRent: number; currency: string } | null;
       owner: AdminPropertyOwner | null;
       regionName?: string | null;
       district?: string | null;
@@ -476,6 +490,12 @@ router.get("/", (async (req: AuthedRequest, res) => {
     // Serialize items safely
     const serializedItems: AdminPropertyListItem[] = [];
     for (const p of items as AdminPropertyRow[]) {
+      const rentalMode = p?.rentalMode ?? "NIGHTLY";
+      const monthlyTerms = p?.longStayListing;
+      const monthlyRent = Number(monthlyTerms?.monthlyRent);
+      const longStay = rentalMode === "LONG_STAY" && monthlyTerms && Number.isFinite(monthlyRent) && monthlyRent > 0
+        ? { monthlyRent, currency: monthlyTerms.currency }
+        : null;
       try {
         // Manually construct the item to ensure proper serialization
         // Handle owner object safely
@@ -526,6 +546,8 @@ router.get("/", (async (req: AuthedRequest, res) => {
           title: String(p.title || ''),
           status: String(p.status || 'DRAFT'),
           type: p.type ? String(p.type) : null,
+          rentalMode,
+          longStay,
           owner: ownerObj,
           regionName: p.regionName ? String(p.regionName) : null,
           district: p.district ? String(p.district) : null,
@@ -556,6 +578,8 @@ router.get("/", (async (req: AuthedRequest, res) => {
             title: p?.title || '',
             status: p?.status || 'DRAFT',
             type: p?.type || null,
+            rentalMode,
+            longStay,
             owner: p?.owner ? {
               id: p.owner.id,
               name: p.owner.name,
@@ -575,6 +599,26 @@ router.get("/", (async (req: AuthedRequest, res) => {
           // Skip this item entirely if even minimal serialization fails
         }
       }
+    }
+
+    // Listings a sales partner made for an owner carry a badge so the reviewer
+    // checks them a little more closely (lib/salesAssistedListing.ts). A
+    // separate, failure-tolerant lookup, so the list never depends on it.
+    try {
+      const ids = serializedItems.map((item) => item.id);
+      if (ids.length) {
+        const assisted = await (prisma as any).salesAssistedListing.findMany({
+          where: { propertyId: { in: ids } },
+          select: { propertyId: true, status: true, salesPartner: { select: { agentCode: true } } },
+        });
+        const byProperty = new Map<number, any>(assisted.map((row: any) => [row.propertyId, row]));
+        for (const item of serializedItems as any[]) {
+          const row = byProperty.get(item.id);
+          item.assistedListing = row ? { status: row.status, partnerCode: row.salesPartner?.agentCode ?? null } : null;
+        }
+      }
+    } catch {
+      // Not migrated yet, or unavailable: the list shows without badges.
     }
 
     const response: AdminPropertyListResponse = {
@@ -1267,6 +1311,33 @@ router.post("/images/:imageId/process", (async (req: AuthedRequest, res) => {
 }) as RequestHandler);
 
 /** POST /admin/properties/:id/approve */
+/**
+ * POST /api/admin/properties/:id/owner-rent/resend
+ * Assisted long stay: text the owner a fresh link to confirm the rent.
+ */
+router.post("/:id/owner-rent/resend", (async (req: AuthedRequest, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isFinite(id)) { res.status(400).json({ error: "Invalid id" }); return; }
+  const before = await ownerRentState(id);
+  if (!before) { res.status(404).json({ error: "This is not a partner-listed long stay." }); return; }
+  if (before.confirmed) { res.json({ ok: true, alreadyConfirmed: true }); return; }
+  const outcome = await resendOwnerRentConfirmation(id);
+  const after = await ownerRentState(id);
+  await auditLog({
+    actorId: req.user!.id,
+    actorRole: req.user!.role,
+    action: "PROPERTY_OWNER_RENT_LINK_RESENT",
+    entity: "PROPERTY",
+    entityId: id,
+    before: { sentAt: before.sentAt },
+    after: { outcome, sentAt: after?.sentAt ?? null },
+    ip: req.ip,
+    ua: req.headers["user-agent"] as string,
+  });
+  if (outcome !== "SENT") { res.status(502).json({ error: "The SMS could not be sent. Call the owner instead." }); return; }
+  res.json({ ok: true, sentAt: after?.sentAt ?? null, openedAt: after?.openedAt ?? null });
+}) as RequestHandler);
+
 router.post("/:id/approve", (async (req: AuthedRequest, res) => {
   const id = Number(req.params.id);
   const parse = ApprovePropertyInput.safeParse(req.body);
@@ -1274,9 +1345,30 @@ router.post("/:id/approve", (async (req: AuthedRequest, res) => {
 
   const before = await prisma.property.findFirst({
     where: { id },
-    select: { status: true, ownerId: true, title: true, tourismSiteId: true, parkPlacement: true },
+    select: { status: true, ownerId: true, title: true, type: true, rentalMode: true, tourismSiteId: true, parkPlacement: true },
   });
   if (!before) { res.status(404).json({ error: "Not found" }); return; }
+  // Long stay (docs/LONG_STAY_RENTALS.md): the landlord's switch, the home type
+  // and the terms are checked again here, since any of them may have changed
+  // since submit. Long-stay listings stay off sale until tenants can book them
+  // (milestone 4), so approval is refused until then.
+  if (before.rentalMode === "LONG_STAY") {
+    const refusal = await longStaySubmitRefusal(prisma, { id, ownerId: before.ownerId, type: before.type, rentalMode: before.rentalMode });
+    if (refusal) { res.status(409).json({ error: refusal }); return; }
+    if (!longStayOpen()) {
+      res.status(409).json({ error: "Long-stay listings cannot go live yet: tenant booking opens in a later release. Review the terms and keep it pending." });
+      return;
+    }
+    const { refusal: notInspected, opened } = await prepareInspectionForApproval(prisma, id, todayInEat());
+    if (opened) {
+      const { notifyAdmins } = await import("../lib/notifications.js");
+      await notifyAdmins("long_stay_inspection_needed", { inspectionId: opened.id, inspectionRef: opened.publicRef, propertyTitle: before.title });
+    }
+    if (notInspected) {
+      res.status(409).json({ error: `${notInspected} Assign a partner in Long stays, Inspections.` });
+      return;
+    }
+  }
   if ((before.parkPlacement === "INSIDE" || before.parkPlacement === "NEARBY") && !before.tourismSiteId) {
     res.status(400).json({ error: "tourismSiteId_required_when_parkPlacement_set" });
     return;
@@ -1286,6 +1378,50 @@ router.post("/:id/approve", (async (req: AuthedRequest, res) => {
     if (!site) {
       res.status(400).json({ error: "invalid_tourismSiteId" });
       return;
+    }
+  }
+  // A listing a sales partner made for an owner cannot go live while the owner
+  // has queried it, or after it was withdrawn (lib/salesAssistedListing.ts).
+  const assisted = await (prisma as any).salesAssistedListing.findUnique({ where: { propertyId: id }, select: { status: true } }).catch(() => null);
+  if (assisted && ["PAUSED_OBJECTION", "CANCELLED"].includes(assisted.status)) {
+    res.status(409).json({ error: assisted.status === "PAUSED_OBJECTION"
+      ? "The owner queried this assisted listing. Resolve it in Sales, Assisted listings first."
+      : "This assisted listing was cancelled and cannot be approved." });
+    return;
+  }
+  // Long stay listed by a partner: the owner must agree the rent first, by
+  // their SMS link or by phone with an admin (docs/LONG_STAY_RENTALS.md 15.1).
+  if (assisted && before.rentalMode === "LONG_STAY") {
+    const rent = await ownerRentState(id);
+    if (rent && !rent.confirmed) {
+      if (!parse.data.ownerRentConfirmedByPhone) {
+        res.status(409).json({
+          error: `The owner has not confirmed the rent yet: ${rent.summary}.${rent.sentAt ? " They were sent a link by SMS." : " The SMS could not be sent; call them."}`,
+          code: "OWNER_RENT_UNCONFIRMED",
+          rentSummary: rent.summary,
+          ownerRent: {
+            lines: rent.lines,
+            sentAt: rent.sentAt,
+            openedAt: rent.openedAt,
+            ownerName: rent.ownerName,
+            ownerPhone: rent.ownerPhone,
+            partnerName: rent.partnerName,
+          },
+        });
+        return;
+      }
+      await confirmOwnerRentByAdmin(id);
+      await auditLog({
+        actorId: req.user!.id,
+        actorRole: req.user!.role,
+        action: "PROPERTY_OWNER_RENT_CONFIRMED_BY_PHONE",
+        entity: "PROPERTY",
+        entityId: id,
+        before: { rentConfirmed: false },
+        after: { rentConfirmed: true, via: "ADMIN_CALL", rentSummary: rent.summary, version: rent.fingerprint },
+        ip: req.ip,
+        ua: req.headers["user-agent"] as string,
+      });
     }
   }
   // Approve can only be used for initial approval (PENDING) or re-approval after rejection (REJECTED)
@@ -1313,7 +1449,9 @@ router.post("/:id/approve", (async (req: AuthedRequest, res) => {
     await upsertPropertyVerification(tx as any, id, {
       status: "VERIFIED",
       adminId: req.user!.id,
-      method: DEFAULT_PROPERTY_VERIFICATION_METHOD,
+      method: before.rentalMode === "LONG_STAY" && !longStayInspectionRequiredForApproval()
+        ? "Listing review"
+        : DEFAULT_PROPERTY_VERIFICATION_METHOD,
     });
 
     return property;
@@ -1408,6 +1546,8 @@ router.post("/:id/approve", (async (req: AuthedRequest, res) => {
       ua: req.headers["user-agent"] as string,
     }),
   ]);
+
+  await onAssistedPropertyApproved(id);
 
   broadcastStatus(req, payload);
   res.json({ ok: true, id: updated.id, status: updated.status });
@@ -1506,6 +1646,8 @@ router.post("/:id/reject", (async (req: AuthedRequest, res) => {
       ua: req.headers["user-agent"] as string,
     }),
   ]);
+
+  await onAssistedPropertyRejected(id, parse.data.reasons, parse.data.note ?? null);
 
   broadcastStatus(req, payload);
   res.json({ ok: true, id: updated.id, status: updated.status });
@@ -1641,6 +1783,15 @@ router.post("/:id/unsuspend", (async (req: AuthedRequest, res) => {
   if (!parse.success) {
     const errors = parse.error.issues.map(e => `${e.path.join('.')}: ${e.message}`).join(', ');
     return res.status(400).json({ error: `Validation failed: ${errors}` });
+  }
+
+  // An assisted listing paused by the owner's query, or withdrawn, is restored
+  // only through Sales, Assisted listings, never by unsuspending it here.
+  const assistedRow = await (prisma as any).salesAssistedListing.findUnique({ where: { propertyId: id }, select: { status: true } }).catch(() => null);
+  if (assistedRow && ["PAUSED_OBJECTION", "CANCELLED"].includes(assistedRow.status)) {
+    return res.status(409).json({ error: assistedRow.status === "PAUSED_OBJECTION"
+      ? "The owner queried this assisted listing. Resolve it in Sales, Assisted listings."
+      : "This assisted listing was cancelled and cannot be put back on sale." });
   }
 
   const before = await prisma.property.findFirst({

@@ -13,8 +13,13 @@ import { sendMail } from "../lib/mailer.js";
 import { sendSms } from "../lib/sms.js";
 import { generateOwnerDisbursementPdf } from "../lib/pdfDocuments.js";
 import { getOwnerDisbursementEmail } from "../lib/bookingEmailTemplates.js";
+import { proButton, proDivider, proEmail, proNoteCard } from "../lib/emailBase.js";
+import { AMBER, gap, mailLink, mutedPara, para, signOff } from "../lib/proEmailParts.js";
 import { accrueMarketplaceSalesCommission } from "../lib/salesCommission.js";
 import { BASE_CURRENCY, getFxRates } from "../lib/fx.js";
+import { moneyStageOf } from "../lib/invoiceMoneyStage.js";
+import { GUEST_MONEY_IN, loadOwnerInvoiceDisbursements } from "../lib/invoiceMoneyStageIndex.js";
+import { recognizeInvoiceRevenue, REVENUE_TX_OPTIONS } from "../lib/revenueRecognition.js";
 import {
   customerBookingReference,
   isOwnerInvoiceReference,
@@ -194,9 +199,11 @@ function normalizeOwnerPayout(payoutRaw: unknown): {
   bankAccountName: string | null;
   bankName: string | null;
   bankAccountNumber: string | null;
+  bankAccountUnreadable: boolean;
   bankBranch: string | null;
   mobileMoneyProvider: string | null;
   mobileMoneyNumber: string | null;
+  mobileMoneyUnreadable: boolean;
 } {
   const payout = payoutRaw && typeof payoutRaw === "object" ? (payoutRaw as any) : {};
 
@@ -206,15 +213,20 @@ function normalizeOwnerPayout(payoutRaw: unknown): {
     return s ? s : null;
   };
 
-  const maybeDecrypt = (v: any) => {
+  const readNumber = (v: unknown, kind: "bank" | "mobile") => {
     const s = safeStr(v);
     if (!s) return null;
+    const validate = (value: string) => {
+      const compact = /^[+\d\s()-]+$/.test(value) ? value.replace(/[\s()-]/g, "") : value;
+      return (kind === "bank" ? /^[A-Za-z0-9]{4,40}$/ : /^\+?\d{9,15}$/).test(compact) ? compact : null;
+    };
+    if (/^[+\d\s()-]+$/.test(s)) return validate(s);
     try {
-      const dec = decrypt(s, { log: false });
-      const out = String(dec ?? "").trim();
-      return out ? out : s;
+      return validate(decrypt(s, { log: false }).trim()) ?? validate(s);
     } catch {
-      return s;
+      // Old records can contain a plain bank identifier. Ciphertext is longer
+      // than the accepted account format or contains characters outside it.
+      return validate(s);
     }
   };
 
@@ -226,14 +238,18 @@ function normalizeOwnerPayout(payoutRaw: unknown): {
     return null;
   })();
 
+  const bankAccountNumber = readNumber(payout.bankAccountNumber, "bank");
+  const mobileMoneyNumber = readNumber(payout.mobileMoneyNumber, "mobile");
   return {
     payoutPreferred: pref,
     bankAccountName: safeStr(payout.bankAccountName),
     bankName: safeStr(payout.bankName),
-    bankAccountNumber: maybeDecrypt(payout.bankAccountNumber),
+    bankAccountNumber,
+    bankAccountUnreadable: Boolean(safeStr(payout.bankAccountNumber) && !bankAccountNumber),
     bankBranch: safeStr(payout.bankBranch),
     mobileMoneyProvider: safeStr(payout.mobileMoneyProvider),
-    mobileMoneyNumber: maybeDecrypt(payout.mobileMoneyNumber),
+    mobileMoneyNumber,
+    mobileMoneyUnreadable: Boolean(safeStr(payout.mobileMoneyNumber) && !mobileMoneyNumber),
   };
 }
 
@@ -267,7 +283,21 @@ router.get("/invoices", async (req, res) => {
       .map((s) => s.trim().toUpperCase())
       .filter(Boolean)
       .slice(0, 8);
-    if (statusList.length === 1) where.status = statusList[0];
+    if (statusList.length === 1 && statusList[0] === "PAYOUT_FAILED") {
+      // Not an invoice status: a failed transfer returns the claim to APPROVED,
+      // so these hid under "Approved". An unpaid owner claim whose latest
+      // transfer (direct or amount withdrawal) failed, with none paid.
+      const claims = await prisma.invoice.findMany({
+        where: { invoiceNumber: { startsWith: "OINV-" }, status: { notIn: ["PAID", "REJECTED"] } },
+        select: { id: true },
+      });
+      const transfers = await loadOwnerInvoiceDisbursements(claims.map((c) => c.id));
+      const failedIds = claims.map((c) => c.id).filter((id) => {
+        const list = transfers.get(id) ?? [];
+        return String(list[0]?.status ?? "").toUpperCase() === "FAILED" && !list.some((d) => String(d.status).toUpperCase() === "PAID");
+      });
+      where.id = { in: failedIds };
+    } else if (statusList.length === 1) where.status = statusList[0];
     else if (statusList.length > 1) where.status = { in: statusList };
     if (ownerId) where.ownerId = Number(ownerId);
     if (from || to) {
@@ -539,10 +569,13 @@ async function getAdminRevenueInvoice(req: express.Request, res: express.Respons
       // Non-fatal; UI will fall back to stored fields.
     }
 
-    // Attach owner payout details (for admin payout processing / UI autofill)
+    // The invoice view needs a recognizable suffix. The payout workflows read
+    // the validated destination independently on the server.
     try {
       const owner = await prisma.user.findUnique({ where: { id: (inv as any).ownerId }, select: { payout: true } });
-      response.ownerPayout = normalizeOwnerPayout(owner?.payout);
+      const payout = normalizeOwnerPayout(owner?.payout);
+      const masked = (value: string | null) => value ? `****${value.slice(-Math.min(4, value.length - 1))}` : null;
+      response.ownerPayout = { ...payout, bankAccountNumber: masked(payout.bankAccountNumber), mobileMoneyNumber: masked(payout.mobileMoneyNumber) };
     } catch {
       response.ownerPayout = null;
     }
@@ -803,10 +836,17 @@ router.post("/invoices/:id/remind-payout", async (req, res) => {
         delivery = await sendMail(
           destination,
           "Action needed: complete your NoLSAF payout details",
-          `<p>Your owner payout claim is waiting for payout details.</p><p>${instruction}</p>${profileUrl ? `<p><a href="${profileUrl}">Open Owner Profile</a></p>` : ""}<p>Once saved, NoLSAF can continue processing your claim.</p>`,
+          proEmail("Add your payout details", `
+            ${para("A payout is waiting for you, but we cannot send it until your payout details are complete.")}
+            ${proNoteCard(AMBER, "What to do", "Sign in to NoLSAF, open your owner profile, and add your payout method (bank or mobile money) with the full account details.", "#fffaf3")}
+            ${profileUrl ? `${gap(22)}${proButton(profileUrl, "Open owner profile")}` : ""}
+            ${proDivider()}
+            ${mutedPara(`Once your details are saved, NoLSAF continues processing your payout. Questions? Write to ${mailLink("support@nolsaf.com")}.`)}
+            ${signOff()}
+          `),
         );
       } else {
-        delivery = await sendSms(destination, `NoLSAF: Your owner payout claim is waiting. ${instruction}${profileUrl ? ` ${profileUrl}` : ""}`);
+        delivery = await sendSms(destination, `Your owner payout claim is waiting. ${instruction}${profileUrl ? ` ${profileUrl}` : ""}`);
       }
     } catch (error) {
       console.error("Owner payout reminder delivery failed", { invoiceId: id, channel, error });
@@ -1103,20 +1143,26 @@ router.post("/invoices/:id/mark-paid", async (req, res) => {
     });
     const { png, payload: qrPayload } = await makeQR(payload);
 
-    const updated = await prisma.invoice.update({
-      where: { id },
-      data: {
-        status: "PAID",
-        paidBy: adminId,
-        paidAt: new Date(),
-        paymentMethod: method,
-        paymentRef: nextPaymentRef,
-        receiptNumber,
-        receiptQrPayload: qrPayload,
-        receiptQrPng: png,
-      },
-      include: { booking: true },
-    });
+    // The PAID write and the revenue record commit together (lib/revenueRecognition).
+    // priorStatus keeps an owner-claim settlement from counting as new revenue.
+    const updated = await prisma.$transaction(async (tx: any) => {
+      const paid = await tx.invoice.update({
+        where: { id },
+        data: {
+          status: "PAID",
+          paidBy: adminId,
+          paidAt: new Date(),
+          paymentMethod: method,
+          paymentRef: nextPaymentRef,
+          receiptNumber,
+          receiptQrPayload: qrPayload,
+          receiptQrPng: png,
+        },
+        include: { booking: true },
+      });
+      await recognizeInvoiceRevenue(tx, id, { priorStatus: inv.status });
+      return paid;
+    }, REVENUE_TX_OPTIONS);
     await prisma.$transaction((tx: any) => accrueMarketplaceSalesCommission(tx, updated.id)).catch((error: any) => {
       console.warn("[sales commission] Admin revenue accrual deferred:", error?.message || String(error));
     });
@@ -1541,18 +1587,49 @@ function revenueAmountInTzs(amount: unknown, currency: unknown, rates: Record<st
   return Number.isFinite(rate) && rate > 0 ? value * rate : value;
 }
 
+/**
+ * Accommodation commission NoLSAF has earned, one row per booking invoice, by
+ * the same rule as lib/platformMargin.accommodationTake (Finance overview and
+ * the admin dashboard): booking invoices only (an OINV- owner claim restates
+ * one), counted once the guest has paid, dated by when they paid.
+ *
+ * Invoice status cannot stand in for this. A paid booking invoice moves on
+ * through REQUESTED and VERIFIED as the owner claims it, and PAID also marks
+ * owner payouts, so a status filter both drops earned commission and can
+ * count a booking twice.
+ */
+async function earnedCommissionRows(range?: { gte: Date; lte: Date }) {
+  const bookingInvoice = { OR: [{ invoiceNumber: null }, { NOT: { invoiceNumber: { startsWith: "OINV-" } } }] };
+  const rows = await prisma.invoice.findMany({
+    where: (range ? { AND: [bookingInvoice, { OR: [{ paidAt: range }, { paidAt: null, issuedAt: range }] }] } : bookingInvoice) as any,
+    select: {
+      id: true, status: true, invoiceNumber: true, commissionAmount: true, paidAt: true, issuedAt: true,
+      booking: { select: { property: { select: { id: true, title: true } } } },
+    },
+  });
+  const disbursements = await loadOwnerInvoiceDisbursements(range ? rows.map((r) => r.id) : undefined);
+  return rows
+    .filter((row) => GUEST_MONEY_IN.has(moneyStageOf(row as any, disbursements.get(row.id) ?? []).stage))
+    .map((row) => ({
+      commission: Number(row.commissionAmount ?? 0),
+      earnedAt: (row.paidAt ?? row.issuedAt) as Date,
+      propertyId: row.booking?.property?.id ?? null,
+      propertyTitle: row.booking?.property?.title ?? "",
+    }));
+}
+
+/** EAT bucket label matching the SQL DATE_FORMAT labels used for subscriptions. */
+function eatBucketLabel(at: Date, interval: string): string {
+  const iso = new Date(at.getTime() + 3 * 60 * 60 * 1000).toISOString();
+  if (interval === "hour") return `${iso.slice(0, 10)} ${iso.slice(11, 13)}:00`;
+  if (interval === "month") return iso.slice(0, 7);
+  return iso.slice(0, 10);
+}
+
 router.get('/properties', async (req, res) => {
   try {
     const top = Math.max(1, Math.min(200, Number(req.query.top ?? 10)));
-    const [commissionRows, subscriptionRows, fx] = await Promise.all([prisma.$queryRaw<Array<any>>`
-      SELECT p.id AS id, p.title AS name,
-        COALESCE(SUM(i.commissionAmount), 0) AS commission_total
-      FROM invoice i
-      JOIN booking b ON i.bookingId = b.id
-      JOIN property p ON b.propertyId = p.id
-      WHERE i.status IN ('APPROVED', 'PAID')
-      GROUP BY p.id, p.title
-    `, prisma.$queryRaw<Array<any>>`
+    const [earned, subscriptionRows, fx] = await Promise.all([earnedCommissionRows(), prisma.$queryRaw<Array<any>>`
       SELECT p.id AS id, p.title AS name, pay.currency AS currency,
         COALESCE(SUM(pay.amount), 0) AS subscription_total
       FROM nrms_service_payment pay
@@ -1565,10 +1642,12 @@ router.get('/properties', async (req, res) => {
     `, getFxRates()]);
 
     const byProperty = new Map<number, { id: number; name: string; total: number; commission: number; subscription: number }>();
-    for (const row of commissionRows) {
-      const id = Number(row.id);
-      const commission = Number(row.commission_total ?? 0);
-      byProperty.set(id, { id, name: String(row.name ?? ''), total: commission, commission, subscription: 0 });
+    for (const row of earned) {
+      if (row.propertyId == null) continue;
+      const current = byProperty.get(row.propertyId) ?? { id: row.propertyId, name: row.propertyTitle, total: 0, commission: 0, subscription: 0 };
+      current.commission += row.commission;
+      current.total = current.commission + current.subscription;
+      byProperty.set(row.propertyId, current);
     }
     for (const row of subscriptionRows) {
       const id = Number(row.id);
@@ -1602,14 +1681,7 @@ router.get('/series', async (req, res) => {
     if (interval === 'hour') fmt = '%Y-%m-%d %H:00';
     if (interval === 'month') fmt = '%Y-%m';
 
-    const [commissionRows, subscriptionRows, fx] = await Promise.all([prisma.$queryRaw<Array<any>>`
-      SELECT DATE_FORMAT(CONVERT_TZ(i.issuedAt, '+00:00', '+03:00'), ${fmt}) AS label,
-        COALESCE(SUM(i.commissionAmount),0) AS commission_total
-      FROM invoice i
-      WHERE i.status IN ('APPROVED','PAID') AND i.issuedAt BETWEEN ${sqlFromIso} AND ${sqlToIso}
-      GROUP BY label
-      ORDER BY label
-    `, prisma.$queryRaw<Array<any>>`
+    const [earned, subscriptionRows, fx] = await Promise.all([earnedCommissionRows({ gte: fromDate, lte: toDate }), prisma.$queryRaw<Array<any>>`
       SELECT DATE_FORMAT(CONVERT_TZ(pay.verifiedAt, '+00:00', '+03:00'), ${fmt}) AS label,
         pay.currency AS currency, COALESCE(SUM(pay.amount), 0) AS subscription_total
       FROM nrms_service_payment pay
@@ -1619,10 +1691,11 @@ router.get('/series', async (req, res) => {
     `, getFxRates()]);
 
     const byLabel = new Map<string, { label: string; commission: number; subscription: number }>();
-    for (const row of commissionRows) {
-      if (row.label == null) continue;
-      const label = String(row.label);
-      byLabel.set(label, { label, commission: Number(row.commission_total ?? 0), subscription: 0 });
+    for (const row of earned) {
+      const label = eatBucketLabel(row.earnedAt, String(interval));
+      const current = byLabel.get(label) ?? { label, commission: 0, subscription: 0 };
+      current.commission += row.commission;
+      byLabel.set(label, current);
     }
     for (const row of subscriptionRows) {
       if (row.label == null) continue;

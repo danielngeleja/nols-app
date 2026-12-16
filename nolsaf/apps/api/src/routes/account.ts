@@ -5,12 +5,15 @@ import { createHash, randomBytes } from "node:crypto";
 import { z } from "zod";
 import { prisma } from "@nolsaf/prisma";
 import { AuthedRequest, requireAuth, blockImpersonated } from "../middleware/auth.js";
-import { audit } from "../lib/audit.js";
+import { audit, auditOrThrow } from "../lib/audit.js";
+import { currentLoginDeviceTag, listRecognisedDevices, LOGIN_DEVICE_FORGOTTEN, userAgentsForDevice } from "../lib/loginDevice.js";
+import { requireOwnerStrongSession } from "../lib/ownerMfaPolicy.js";
 import { customerBookingReference, customerRecordReference } from "../lib/customerBookingReference.js";
 import { mergeNotificationPrefs } from "../lib/notificationPrefs.js";
 import { referralCodeFor, referralKindForRole } from "../lib/referralCode.js";
 import { hashPassword, verifyPassword, encrypt, decrypt, hashCode, verifyCode } from "../lib/crypto.js";
-import { hashCode as hashOtpCode } from "../lib/otp.js";
+import { generate6 } from "../lib/otp.js";
+import { otpAuditDestinationFields, otpAuditEntity } from "../lib/otpAudit.js";
 import { PASSWORD_MAX_LENGTH, validatePasswordStrength, isPasswordReused, addPasswordToHistory, getPasswordChangeCooldownRemaining, recordPasswordChangeSuccess } from "../lib/security.js";
 import { validatePasswordWithSettings } from "../lib/securitySettings.js";
 import { authenticator } from "otplib";
@@ -20,10 +23,12 @@ import { rateLimitWithRedis as rateLimit } from "../lib/redisRateLimitStore.js";
 import { limitContactChangeOtp, limitContactChangeConfirm, limitDataExportCode } from "../middleware/rateLimit.js";
 import { cancelDataExportChallenge, DATA_EXPORT_REASON_LABEL, DATA_EXPORT_LOCKED_ACTION, DATA_EXPORT_MAX_ATTEMPTS, dataExportLockState, dataExportRequestInput, maskDestination, readDataExportGrant, startDataExportChallenge, verifyDataExportCode } from "../lib/dataExportVerification.js";
 import { notifyAdmins } from "../lib/notifications.js";
+import { notifyOwnerAccountChange } from "../lib/ownerAccountNotifications.js";
 
 const DATA_EXPORT_LOCKED_MESSAGE = "Data downloads are locked on your account after too many wrong codes. Contact NoLSAF support at support@nolsaf.com to unlock them.";
 import { sendSms } from "../lib/sms.js";
 import { sendMail, SECURITY_EMAIL_FROM } from "../lib/mailer.js";
+import { BRAND_TEAL, proDetailRows, proDivider, proEmail, proNoteCard } from "../lib/emailBase.js";
 import { getDataExportAlertEmail, getVerificationCodeEmail } from "../lib/authEmailTemplates.js";
 import {
   generateOtp as generateContactChangeOtp,
@@ -38,6 +43,7 @@ import { getRedis } from "../lib/redis.js";
 import { invalidateAuthSessionCacheForUser } from "../lib/authSessionCache.js";
 import { accountMfaBinding, requiresAccountMfa } from "../lib/accountMfaPolicy.js";
 import { clearAuthCookie, setAuthCookie, signUserJwt } from "../lib/sessionManager.js";
+import { getDriverWebAppGate } from "../lib/loginAppRolePolicy.js";
 import { getWebAuthnRp } from "../lib/webauthnRp.js";
 import {
   generateRegistrationOptions,
@@ -45,25 +51,16 @@ import {
   generateAuthenticationOptions,
   verifyAuthenticationResponse,
 } from "@simplewebauthn/server";
-import { azamPayNameLookup } from "../services/azampay/disbursement/client.js";
-import { AzamPayDisburseConfigurationError, AzamPayDisburseError } from "../services/azampay/disbursement/errors.js";
+import { azamPayBankNames, azamPayNameLookup } from "../services/azampay/disbursement/client.js";
+import { AzamPayDisburseAuthError, AzamPayDisburseConfigurationError, AzamPayDisburseError } from "../services/azampay/disbursement/errors.js";
 import { azamPayProvidersMatch, canonicalAzamPayProvider } from "../services/azampay/disbursement/providers.js";
 import { getRegistrationStatus } from "../lib/registrationLifecycle.js";
+import { loadPayoutSafeguards } from "../services/payouts/riskScoring.js";
 import { buildDriverVerificationCode } from "../lib/driverVerificationCode.js";
 import { isTravellerDocumentPublicId, signedTravellerDocumentUrl } from "../lib/travellerDocuments.js";
 
 export const router = Router();
 router.use(requireAuth as unknown as RequestHandler);
-
-function maskOtp(code: string): string {
-  const s = String(code || "");
-  if (s.length <= 2) return "••••••";
-  return `••••${s.slice(-2)}`;
-}
-
-function otpEntityKey(destinationType: "PHONE" | "EMAIL", destination: string, codeHash: string): string {
-  return `OTP:${destinationType}:${destination}:${codeHash}`;
-}
 
 // Constants
 const BACKUP_CODES_COUNT = 10;
@@ -179,18 +176,6 @@ const confirmContactChangeSchema = z.object({
   otp: z.string().trim().regex(/^\d{6}$/),
 }).strict();
 
-const PAYOUT_BANK_CODES = ["CRDB", "NBC", "NMB"] as const;
-
-function canonicalPayoutBank(value: unknown): (typeof PAYOUT_BANK_CODES)[number] | null {
-  const normalized = String(value ?? "").trim().toUpperCase().replace(/[^A-Z]/g, "");
-  return PAYOUT_BANK_CODES.find((bank) => normalized === bank || normalized === `${bank}BANK`) ?? null;
-}
-
-const payoutBankSchema = z.preprocess(
-  (value) => canonicalPayoutBank(value) ?? value,
-  z.enum(["CRDB", "NBC", "NMB"], { message: "Select CRDB, NBC, or NMB" })
-);
-
 const payoutMobileProviderSchema = z.preprocess(
   (value) => canonicalAzamPayProvider(String(value ?? "")) ?? value,
   z.enum(["yas", "vodacom", "airtel", "halotel", "azampesa"], {
@@ -202,8 +187,8 @@ const updatePayoutsSchema = z.discriminatedUnion("payoutPreferred", [
   z
     .object({
       payoutPreferred: z.literal("BANK"),
-      bankAccountName: z.string().trim().min(2).max(160),
-      bankName: payoutBankSchema,
+      bankAccountName: z.string().trim().max(160).optional(), // Legacy clients may still send this. AzamPay supplies the saved name.
+      bankName: z.string().trim().min(1).max(160),
       bankAccountNumber: z.string().trim().regex(/^[A-Za-z0-9]{4,40}$/, "Enter a valid bank account number"),
       bankBranch: z.string().trim().max(100).optional().default(""),
     })
@@ -219,7 +204,7 @@ const updatePayoutsSchema = z.discriminatedUnion("payoutPreferred", [
 
 /** How a destination reads on sales payout requests and receipts, e.g. "M-Pesa" or "CRDB Bank". */
 function payoutMethodLabel(isBank: boolean, provider: string): string {
-  if (isBank) return `${provider} Bank`;
+  if (isBank) return provider;
   switch (canonicalAzamPayProvider(provider)) {
     case "vodacom": return "M-Pesa";
     case "yas": return "Mixx by Yas";
@@ -507,6 +492,7 @@ router.get("/session", getSession as unknown as RequestHandler);
 
 /** GET /account/me */
 const getMe: RequestHandler = async (req, res) => {
+  res.setHeader("Cache-Control", "private, no-store");
   let stage = 'start';
   try {
     stage = 'get_user_id';
@@ -865,6 +851,9 @@ const getMe: RequestHandler = async (req, res) => {
       (user as any).payoutPreferred = null;
     }
 
+    // An approved driver still holding a website session is shown the Driver app screen.
+    (user as any).driverAppOnly = Boolean(getDriverWebAppGate(user as any, undefined, req.headers["x-nolsaf-client"]));
+
     // `user` is already a safe select (no passwordHash/totpSecretEnc/etc)
     sendSuccess(res, user);
   } catch (error: any) {
@@ -957,6 +946,33 @@ const upsertMyDocument: RequestHandler = async (req, res) => {
     ? candidates.find((candidate: any) => String(candidate?.metadata?.bookingId || "").trim() === bookingId) || null
     : candidates[0] || null;
 
+  // While a driver change request is open, documents the team did not flag stay as reviewed.
+  const docReviewKey: Record<string, string> = {
+    DRIVER_LICENSE: "drivingLicense",
+    NATIONAL_ID: "nationalId",
+    VEHICLE_REGISTRATION: "latra",
+    INSURANCE: "insurance",
+  };
+  if (role === "DRIVER" && docReviewKey[type] && existing?.url) {
+    try {
+      const reviewed: any = await prisma.user.findUnique({
+        where: { id: userId },
+        select: { kycNote: true, kycFieldApprovals: true } as any,
+      });
+      const approvals = (reviewed?.kycFieldApprovals && typeof reviewed.kycFieldApprovals === "object"
+        ? reviewed.kycFieldApprovals
+        : {}) as Record<string, string>;
+      const fixRound = Boolean(String(reviewed?.kycNote ?? "").trim()) &&
+        Object.values(approvals).some((v) => v === "flagged");
+      const key = docReviewKey[type];
+      if (fixRound && approvals[key] !== "flagged") {
+        return sendError(res, 409, "This document passed review and cannot be replaced right now. Update only the items marked Update required.");
+      }
+    } catch {
+      // Review state unavailable: fall through and save as before.
+    }
+  }
+
   const doc = existing
     ? await prisma.userDocument.update({
         where: { id: existing.id },
@@ -975,6 +991,34 @@ const upsertMyDocument: RequestHandler = async (req, res) => {
     // ignore audit errors
   }
 
+  await notifyOwnerAccountChange((req as AuthedRequest).user?.role, userId, "documentUpdated");
+
+  // An approved driver replacing a document (a renewed licence, say) waits on a check:
+  // tell the admins. Drivers still in review are covered by their application alert.
+  if (role === "DRIVER" && docReviewKey[type]) {
+    try {
+      const driver: any = await prisma.user.findUnique({
+        where: { id: userId },
+        select: { name: true, kycStatus: true } as any,
+      });
+      if (String(driver?.kycStatus ?? "").toUpperCase() === "APPROVED_KYC") {
+        const labels: Record<string, string> = {
+          DRIVER_LICENSE: "driving licence",
+          NATIONAL_ID: "National ID",
+          VEHICLE_REGISTRATION: "LATRA certificate",
+          INSURANCE: "insurance certificate",
+        };
+        void notifyAdmins("driver_document_updated", {
+          driverName: driver?.name || null,
+          documentLabel: labels[type] ?? type.toLowerCase(),
+          expiresOn: typeof (metadata as any)?.expiresOn === "string" ? (metadata as any).expiresOn : null,
+          href: "/admin/drivers/vetting",
+        }).catch(() => undefined);
+      }
+    } catch {
+      // the upload is saved; the alert is best effort
+    }
+  }
   return sendSuccess(res, { doc });
 };
 router.put("/documents", upsertMyDocument as unknown as RequestHandler);
@@ -1157,6 +1201,10 @@ const updateProfile: RequestHandler = async (req, res) => {
       // Best-effort audit
     }
     
+    const hasProfileChange = Object.keys(data).some((field) =>
+      Object.prototype.hasOwnProperty.call(updated, field) && updated[field] !== (user as any)[field],
+    );
+    if (hasProfileChange) await notifyOwnerAccountChange(user.role, userId, "profileUpdated");
     sendSuccess(res, null, "Profile updated successfully");
   } catch (error: any) {
     console.error('account.profile.update failed', error);
@@ -1240,24 +1288,71 @@ async function sendContactChangedAlerts(
   await Promise.allSettled(tasks);
 }
 
-async function sendPayoutDestinationChangedAlerts(
+type PayoutDestinationAction = "added" | "changed" | "reverified";
+
+function hasSavedPayoutDestination(payout: unknown): boolean {
+  if (!payout || typeof payout !== "object" || Array.isArray(payout)) return false;
+  const saved = payout as Record<string, unknown>;
+  return [saved.mobileMoneyNumber, saved.bankAccountNumber].some(
+    (value) => typeof value === "string" && value.trim().length > 0,
+  );
+}
+
+async function sendPayoutDestinationSecurityAlerts(
   user: { email: string | null; phone: string | null },
   provider: string,
   accountNumber: string,
+  action: PayoutDestinationAction,
+  savedAt: Date,
+  isBank: boolean,
 ): Promise<void> {
-  const maskedDestination = maskSensitiveDestination(accountNumber);
+  const lastFour = maskSensitiveDestination(accountNumber).slice(-4);
+  const savedAtEat = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Africa/Dar_es_Salaam", day: "2-digit", month: "short", year: "numeric",
+    hour: "2-digit", minute: "2-digit", hour12: false,
+  }).format(savedAt);
+  const actionText = action === "added" ? "added" : action === "changed" ? "changed" : "reverified";
+  const waitingHours = (await loadPayoutSafeguards()).recentChangeHours;
+  const waitingNote = action === "changed"
+      ? `A ${waitingHours}-hour security waiting period applies before this account can be used for payouts. Additional eligibility and approval checks still apply.`
+      : action === "added"
+        ? "This account can receive payouts once a stay is ready. Your first payout is checked by our team before it is sent."
+        : "Re-verifying the same account did not start a new security waiting period. Additional eligibility and approval checks still apply.";
+  const noPayoutNote = "Saving this account did not approve or send a payout.";
+  const details = `${provider} ending in ${lastFour}`;
   const tasks: Array<Promise<unknown>> = [];
   if (user.email) {
+    const verb = action === "added" ? "add" : action === "changed" ? "change" : "reverify";
+    const RED = "#b42318";
+    const RED_BG = "#fdf3f2";
+    const html = proEmail(`Payout account ${actionText}`, `
+    <p style="margin:0;color:#4b5563;">Your NoLSAF payout account was ${actionText}: <strong style="color:#1a1a1a;">${escapeContactHtml(details)}</strong> on ${escapeContactHtml(savedAtEat)} EAT.</p>
+    ${proDivider()}
+    ${proDetailRows("Account details", [
+      ["Provider", escapeContactHtml(provider)],
+      ["Account", `Ending in ${escapeContactHtml(lastFour)}`],
+      ["Change", actionText.charAt(0).toUpperCase() + actionText.slice(1)],
+      ["When", `${escapeContactHtml(savedAtEat)} EAT`],
+    ])}
+    ${proDivider()}
+    ${proNoteCard(BRAND_TEAL, isBank ? "Bank payouts" : action === "changed" ? "Security waiting period" : "Payouts", `${escapeContactHtml(waitingNote)} ${noPayoutNote}`)}
+    <div style="height:16px;font-size:0;line-height:0;">&nbsp;</div>
+    ${proNoteCard(RED, "If this wasn't you", `If you did not ${verb} this account, contact <a href="mailto:support@nolsaf.com" style="color:${RED};font-weight:bold;text-decoration:none;">support@nolsaf.com</a> immediately so we can stop any payout.`, RED_BG)}
+    ${proDivider()}
+    <p style="margin:0;color:#4b5563;font-size:14px;">If this was you, no action is needed.</p>
+    <p style="margin:18px 0 0;color:#1a1a1a;">Kind regards,<br><strong>The NoLSAF Team</strong></p>
+  `);
     tasks.push(sendMail(
       user.email,
-      "Security alert: payout destination changed",
-      `<p>Your NoLSAF payout destination was changed to <strong>${escapeContactHtml(provider)}</strong> ending in <strong>${escapeContactHtml(maskedDestination.slice(-4))}</strong>.</p><p>If you did not make this change, contact <a href="mailto:support@nolsaf.com">support@nolsaf.com</a> immediately.</p>`,
+      `Security alert: payout account ${actionText}`,
+      html,
       undefined,
       { bypassEligibilityCheck: true, from: SECURITY_EMAIL_FROM, replyTo: "support@nolsaf.com" },
     ));
   }
   if (user.phone) {
-    tasks.push(sendSms(user.phone, `NoLSAF security alert: your payout destination changed to ${provider} ending ${maskedDestination.slice(-4)}. If this was not you, contact support immediately.`));
+    const smsPolicy = action === "changed" ? `${waitingHours}h security hold applies.` : "No security hold started.";
+    tasks.push(sendSms(user.phone, `NoLSAF security: payout account ${actionText}: ${details}, ${savedAtEat} EAT. ${smsPolicy} Saving it did not approve or send a payout. If not you, contact support@nolsaf.com.`));
   }
   await Promise.allSettled(tasks);
 }
@@ -1495,7 +1590,17 @@ const confirmContactChange: RequestHandler = async (req, res) => {
     const changedAtField = field === "email" ? "emailChangedAt" : "phoneChangedAt";
     const oldValue = field === "email" ? before.email : before.phone;
     const actualChange = String(oldValue ?? "").toLowerCase() !== entry.value.toLowerCase();
-    const changedAt = actualChange ? new Date() : null;
+    // Adding a phone or email for the first time during onboarding is not a
+    // takeover signal, so it does not start the payout cooling period. Once a
+    // payout destination exists, any new contact (first-time or not) does,
+    // because the withdrawal code could then be steered to it.
+    const firstContact = !String(oldValue ?? "").trim();
+    const hasPayoutDestination = firstContact
+      ? (await prisma.payoutAccount.count({ where: { userId } })) > 0 ||
+        hasSavedPayoutDestination((await prisma.user.findUnique({ where: { id: userId }, select: { payout: true } }))?.payout)
+      : true;
+    const startsCooldown = actualChange && (!firstContact || hasPayoutDestination);
+    const changedAt = startsCooldown ? new Date() : null;
     const resultingIdentity = {
       name: before.name,
       fullName: before.fullName,
@@ -1508,7 +1613,7 @@ const confirmContactChange: RequestHandler = async (req, res) => {
       data: {
         [field]: entry.value,
         [verifiedAtField]: new Date(),
-        ...(actualChange ? { [changedAtField]: changedAt } : {}),
+        ...(startsCooldown ? { [changedAtField]: changedAt } : {}),
         registrationStatus,
         ...(registrationStatus === 'COMPLETE' && !before.profileCompletedAt
           ? { profileCompletedAt: new Date() }
@@ -1552,9 +1657,12 @@ const confirmContactChange: RequestHandler = async (req, res) => {
       // best-effort audit
     }
 
+    if (actualChange) {
+      await notifyOwnerAccountChange((req as AuthedRequest).user?.role, userId, field === "email" ? "emailChanged" : "phoneChanged");
+    }
     sendSuccess(res, {
       user: updated,
-      securityCooldownUntil: actualChange ? new Date(Date.now() + CONTACT_SECURITY_COOLDOWN_MS).toISOString() : null,
+      securityCooldownUntil: startsCooldown ? new Date(Date.now() + CONTACT_SECURITY_COOLDOWN_MS).toISOString() : null,
     }, `Your ${FIELD_LABEL[field]} has been updated securely.`);
   } catch (error) {
     console.error("account.contact.confirmChange failed", error);
@@ -1620,7 +1728,24 @@ function sendPayoutProviderError(req: Request, res: Response, error: unknown): b
   return false;
 }
 
-/** Resolves the account holder through AzamPay without changing stored payout details. */
+function logBankDirectoryFailure(req: Request, error: unknown) {
+  const details = error instanceof AzamPayDisburseConfigurationError
+    ? { stage: "configuration", operation: error.operation, missingKeys: error.missingKeys }
+    : error instanceof AzamPayDisburseAuthError
+      ? { stage: "authentication", upstreamStatus: error.httpStatus }
+      : error instanceof AzamPayDisburseError
+        ? { stage: "directory_http", upstreamStatus: error.httpStatus }
+        : error instanceof z.ZodError || error instanceof SyntaxError
+          ? { stage: "directory_response" }
+          : { stage: "directory_request" };
+  console.error(JSON.stringify({
+    level: "error",
+    event: "payout_bank_directory_failed",
+    requestId: String((req as Request & { requestId?: string }).requestId ?? ""),
+    ...details,
+  }));
+}
+
 // Shared masked destination read for native/operator clients. Same verified payee gate as claims.
 router.get("/payouts/destination", sensitive as unknown as RequestHandler, (async (req, res) => {
   try {
@@ -1636,6 +1761,16 @@ router.get("/payouts/destination", sensitive as unknown as RequestHandler, (asyn
   }
 }) as RequestHandler);
 
+router.get("/payouts/banks", payoutLookupLimit, async (req, res) => {
+  try {
+    res.json({ banks: await azamPayBankNames() });
+  } catch (error) {
+    logBankDirectoryFailure(req, error);
+    res.status(503).json({ error: "The payout bank directory is temporarily unavailable." });
+  }
+});
+
+/** Resolves the account holder through AzamPay without changing stored payout details. */
 const verifyPayoutDestination: RequestHandler = async (req, res) => {
   try {
     const userId = getUserId(req as AuthedRequest);
@@ -1665,6 +1800,15 @@ const verifyPayoutDestination: RequestHandler = async (req, res) => {
       });
     }
 
+    if (isBank) {
+      let banks: string[];
+      try { banks = await azamPayBankNames(); }
+      catch (error) {
+        logBankDirectoryFailure(req, error);
+        return sendError(res, 503, "The payout bank directory is temporarily unavailable.");
+      }
+      if (!banks.includes(provider)) return sendError(res, 400, "Select a bank from the current payout directory.");
+    }
     const lookup = await azamPayNameLookup({ bankName: provider, accountNumber });
     const resolvedName = String(lookup.name || "").trim();
     const returnedNumber = String(lookup.accountNumber || accountNumber).replace(/[^A-Za-z0-9]/g, "").toLowerCase();
@@ -1673,7 +1817,7 @@ const verifyPayoutDestination: RequestHandler = async (req, res) => {
     }
     const returnedProvider = String(lookup.bankName || "").trim();
     const providerMatches = isBank
-      ? canonicalPayoutBank(returnedProvider) === provider
+      ? returnedProvider.toLowerCase() === provider.toLowerCase()
       : azamPayProvidersMatch(provider, returnedProvider);
     if (!providerMatches) {
       await audit(req as AuthedRequest, "USER_PAYOUT_LOOKUP_MISMATCH", `user:${userId}`, null, {
@@ -1699,6 +1843,10 @@ const verifyPayoutDestination: RequestHandler = async (req, res) => {
       return sendError(res, 409, "AzamPay returned a different account number. No payout details were changed.");
     }
 
+    // Banks are paid out for owners, operators and sales partners.
+    const azamPayDisbursementEnabled = !isBank
+      || ["OWNER", "AGENT"].includes(String((req as AuthedRequest).user?.role).toUpperCase())
+      || Boolean(await prisma.salesPartnerProfile.findFirst({ where: { userId }, select: { id: true } }).catch(() => null));
     const challenge = await createPayoutVerificationChallenge({
       userId,
       destination: data,
@@ -1708,7 +1856,7 @@ const verifyPayoutDestination: RequestHandler = async (req, res) => {
     await audit(req as AuthedRequest, "USER_PAYOUT_DESTINATION_LOOKED_UP", `user:${userId}`, null, {
       payoutPreferred: data.payoutPreferred,
       provider,
-      azamPayDisbursementEnabled: !isBank,
+      azamPayDisbursementEnabled,
       accountName: resolvedName,
       accountNumber: maskSensitiveDestination(accountNumber),
       expiresAt: new Date(challenge.expiresAt).toISOString(),
@@ -1728,12 +1876,10 @@ const verifyPayoutDestination: RequestHandler = async (req, res) => {
         },
         capabilities: {
           nameLookupVerified: true,
-          azamPayDisbursementEnabled: !isBank,
+          azamPayDisbursementEnabled,
         },
       },
-      isBank
-        ? "Bank account name verified. Automated AzamPay bank disbursement remains disabled."
-        : "Payout destination verified. Confirm the account holder to save it."
+      "Payout destination verified. Confirm the account holder to save it."
     );
   } catch (error: unknown) {
     if (sendPayoutProviderError(req, res, error)) return;
@@ -1744,6 +1890,7 @@ const verifyPayoutDestination: RequestHandler = async (req, res) => {
 router.post(
   "/payouts/verify",
   blockImpersonated as unknown as RequestHandler,
+  requireOwnerStrongSession,
   payoutLookupLimit,
   verifyPayoutDestination as unknown as RequestHandler
 );
@@ -1784,6 +1931,7 @@ const updatePayouts: RequestHandler = async (req, res) => {
       });
     }
     const before = currentUser.payout || null;
+    const ownerChange = (req as AuthedRequest).user?.role === "OWNER";
 
     const now = new Date();
     const payoutData = isBank
@@ -1801,7 +1949,15 @@ const updatePayouts: RequestHandler = async (req, res) => {
           mobileMoneyAccountName: resolvedName,
         };
 
-    const account = await prisma.$transaction(async (tx) => {
+    const { account, action, auditDetails } = await prisma.$transaction(async (tx) => {
+      const previous = await tx.payoutAccount.findFirst({
+        where: { userId, isActive: true },
+        orderBy: { isDefault: "desc" },
+        select: { provider: true, accountNumber: true },
+      });
+      const action: PayoutDestinationAction = previous
+        ? previous.provider === provider && previous.accountNumber === accountNumber ? "reverified" : "changed"
+        : hasSavedPayoutDestination(before) ? "changed" : "added";
       const existing = await tx.payoutAccount.findUnique({
         where: { userId_provider_accountNumber: { userId, provider, accountNumber } },
       });
@@ -1814,7 +1970,9 @@ const updatePayouts: RequestHandler = async (req, res) => {
               isVerified: true,
               verifiedAt: existing.verifiedAt ?? now,
               lastVerifiedAt: now,
-              destinationChangedAt: now,
+              // Re-verifying the destination already in use is not a change;
+              // moving it would restart the payout cooling period for nothing.
+              destinationChangedAt: action === "reverified" ? existing.destinationChangedAt ?? existing.createdAt : now,
               isDefault: true,
               isActive: true,
             },
@@ -1851,22 +2009,30 @@ const updatePayouts: RequestHandler = async (req, res) => {
         where: { userId },
         data: {
           payoutName: resolvedName,
-          payoutMethod: payoutMethodLabel(isBank, provider),
+          payoutMethod: isBank && provider.length > 40 ? "Bank transfer" : payoutMethodLabel(isBank, provider),
           payoutAccount: accountNumber,
         },
       });
-      return verified;
+      const auditDetails = {
+        change: action,
+        payoutPreferred: data.payoutPreferred,
+        provider,
+        accountNumber: maskSensitiveDestination(accountNumber),
+        previousAccountNumber: previous ? maskSensitiveDestination(previous.accountNumber) : null,
+        payoutAccountId: verified.id,
+        destinationChangedAt: now.toISOString(),
+      };
+      if (ownerChange) {
+        await auditOrThrow(tx, req, "USER_PAYOUT_DESTINATION_VERIFIED", `user:${userId}`, null, auditDetails, userId);
+      }
+      return { account: verified, action, auditDetails };
     });
 
-    await audit(req as AuthedRequest, "USER_PAYOUT_DESTINATION_VERIFIED", `user:${userId}`, before, {
-      payoutPreferred: data.payoutPreferred,
-      provider,
-      accountName: resolvedName,
-      accountNumber: maskSensitiveDestination(accountNumber),
-      payoutAccountId: account.id,
-      destinationChangedAt: account.destinationChangedAt,
-    });
-    await sendPayoutDestinationChangedAlerts(currentUser, provider, accountNumber);
+    if (!ownerChange) await audit(req, "USER_PAYOUT_DESTINATION_VERIFIED", `user:${userId}`, null, auditDetails, userId);
+    if (action !== "reverified") {
+      await notifyOwnerAccountChange((req as AuthedRequest).user?.role, userId, action === "added" ? "payoutAdded" : "payoutChanged");
+    }
+    await sendPayoutDestinationSecurityAlerts(currentUser, payoutMethodLabel(isBank, provider), accountNumber, action, now, isBank);
 
     sendSuccess(
       res,
@@ -1889,7 +2055,7 @@ const updatePayouts: RequestHandler = async (req, res) => {
     sendError(res, 500, "Failed to update payout information");
   }
 };
-router.put("/payouts", blockImpersonated as unknown as RequestHandler, payoutUpdateLimit, updatePayouts as unknown as RequestHandler);
+router.put("/payouts", blockImpersonated as unknown as RequestHandler, requireOwnerStrongSession, payoutUpdateLimit, updatePayouts as unknown as RequestHandler);
 
 /** POST /account/password/change */
 const changePassword: RequestHandler = async (req, res) => {
@@ -1947,6 +2113,7 @@ const changePassword: RequestHandler = async (req, res) => {
       // Track failure
       attempt.failures += 1;
       attempt.lastFailure = now;
+      if (user.role === "OWNER") await audit(req, "USER_PASSWORD_CHANGE_FAILED", `user:${userId}`, null, null, userId);
       
       // Lock after 3 consecutive failures for 5 minutes
       if (attempt.failures >= 3) {
@@ -1991,7 +2158,15 @@ const changePassword: RequestHandler = async (req, res) => {
 
     // Update password
     const newHash = await hashPassword(newPassword);
-    await prisma.user.update({ where: { id: user.id }, data: { passwordHash: newHash } });
+    if (user.role === "OWNER") {
+      await prisma.$transaction(async (tx) => {
+        await tx.user.update({ where: { id: user.id }, data: { passwordHash: newHash } });
+        await auditOrThrow(tx, req, "USER_PASSWORD_CHANGE", `user:${user.id}`, null, null, user.id);
+      });
+    } else {
+      await prisma.user.update({ where: { id: user.id }, data: { passwordHash: newHash } });
+    }
+    await notifyOwnerAccountChange(user.role, user.id, "passwordChanged");
     
     // Record the new hash in password history (best-effort)
     try {
@@ -2017,7 +2192,7 @@ const changePassword: RequestHandler = async (req, res) => {
       clearAuthCookie(res);
     }
 
-    await audit(req as AuthedRequest, "USER_PASSWORD_CHANGE", `user:${user.id}`);
+    if (user.role !== "OWNER") await audit(req, "USER_PASSWORD_CHANGE", `user:${user.id}`);
     sendSuccess(res, { forceLogout, cooldownUntil: now + (30 * 60 * 1000) }, "Password changed successfully");
   } catch (error: any) {
     console.error('account.password.change failed', error);
@@ -2121,6 +2296,7 @@ const verifyTotp: RequestHandler = async (req, res) => {
     });
     
     await audit(req as AuthedRequest, "USER_2FA_ENABLED", `user:${user.id}`);
+    await notifyOwnerAccountChange((req as AuthedRequest).user?.role, user.id, "twoFactorEnabled");
     const token = await issueAccountMfaSession(res as Response, user.id);
 
     // Return plaintext codes ONCE
@@ -2239,6 +2415,7 @@ const postSecurity2fa: RequestHandler = async (req, res) => {
       } catch {
         // ignore
       }
+      await notifyOwnerAccountChange((req as AuthedRequest).user?.role, user.id, "twoFactorDisabled");
       return res.json({ ok: true });
     }
 
@@ -2275,6 +2452,7 @@ const postSecurity2fa: RequestHandler = async (req, res) => {
     } catch {
       // ignore
     }
+    await notifyOwnerAccountChange((req as AuthedRequest).user?.role, fresh.id, "twoFactorEnabled");
     const token = await issueAccountMfaSession(res as Response, (fresh as any).id);
 
     return res.json({ ok: true, backupCodes: plainCodes, ...(token ? { token } : {}) });
@@ -2494,27 +2672,34 @@ const postAccountPasskeysVerify: RequestHandler = async (req, res) => {
     const publicKey = toBase64Url(registeredCredential.publicKey);
     const signCount = typeof registeredCredential.counter === "number" ? registeredCredential.counter : 0;
 
-    if ((prisma as any).passkey) {
-      try {
-        const rec = await (prisma as any).passkey.create({
-          data: {
-            userId,
-            credentialId,
-            publicKey,
-            signCount,
-          },
-        });
-        return res.json({ ok: true, item: { id: credentialId, name: name ?? "passkey", createdAt: rec.createdAt } });
-      } catch {
-        // fallthrough to memory
-      }
-    }
+    // Transports (internal, hybrid, usb...) let later prompts offer the right
+    // route, e.g. "use a phone" for a passkey that lives on the owner's phone.
+    const rawTransports = credential?.response?.transports;
+    const transports = Array.isArray(rawTransports)
+      ? rawTransports.filter((t: unknown): t is string => typeof t === "string" && t.length > 0 && t.length <= 32).slice(0, 8)
+      : [];
 
-    const item = { id: credentialId, name: name ?? "passkey", createdAt: new Date().toISOString(), publicKey, signCount };
-    const list = accountPasskeyStore.get(String(userId)) || [];
-    list.unshift(item);
-    accountPasskeyStore.set(String(userId), list);
-    return res.json({ ok: true, item });
+    // The passkey must be in the database: sign-in and the owner security
+    // policy only read it from there. Never report success on a copy kept in
+    // process memory, which no sign-in can use and a restart wipes.
+    try {
+      const rec = await prisma.passkey.create({
+        data: {
+          userId,
+          credentialId,
+          publicKey,
+          signCount,
+          ...(transports.length ? { transports } : {}),
+        },
+      });
+      return res.json({ ok: true, item: { id: credentialId, name: name ?? "passkey", createdAt: rec.createdAt } });
+    } catch (e: any) {
+      if (e?.code === "P2002") {
+        return res.status(409).json({ error: "passkey_exists", message: "This passkey is already saved on an account." });
+      }
+      console.error("[account.passkeys.verify] could not save passkey", { userId, error: String(e?.message ?? e) });
+      return res.status(503).json({ error: "passkey_not_saved", message: "We could not save your passkey. Please try again." });
+    }
   } catch {
     return res.status(500).json({ error: "failed" });
   }
@@ -2816,6 +3001,7 @@ const disable2FA: RequestHandler = async (req, res) => {
     });
     
     await audit(req as AuthedRequest, "USER_2FA_DISABLED", `user:${user.id}`);
+    await notifyOwnerAccountChange((req as AuthedRequest).user?.role, user.id, "twoFactorDisabled");
     sendSuccess(res, null, "2FA disabled successfully");
   } catch (error: any) {
     console.error('account.2fa.disable failed', error);
@@ -2851,6 +3037,7 @@ const regenCodes: RequestHandler = async (req, res) => {
     });
     
     await audit(req as AuthedRequest, "USER_2FA_CODES_REGEN", `user:${user.id}`);
+    await notifyOwnerAccountChange((req as AuthedRequest).user?.role, user.id, "backupCodesReplaced");
     sendSuccess(res, { backupCodes: plainCodes }, "Backup codes regenerated successfully");
   } catch (error: any) {
     console.error('account.2fa.codes.regenerate failed', error);
@@ -2948,6 +3135,23 @@ const deleteAccount: RequestHandler = async (req, res) => {
   try {
     const result = await prisma.$transaction(tx => closeReviewedAccount(tx, userId, parsed.data.confirmationName), { isolationLevel: "Serializable" });
     if (!result.closed) return res.status(409).json({ code: "ACCOUNT_DELETION_BLOCKED", error: "Complete or transfer the outstanding responsibilities before closing your account.", review: result.review });
+    try {
+      (global as any).io?.to("admin").emit("admin:notification:new", {
+        id: result.notification.id,
+        title: result.notification.title,
+        body: result.notification.body,
+        type: result.notification.type,
+        template: "account_self_closed",
+        priority: "normal",
+        severity: "info",
+        category: "privacy",
+        requiresAction: false,
+        createdAt: result.notification.createdAt,
+        meta: result.notification.meta
+      });
+    } catch {
+      // The saved inbox row remains authoritative when live delivery is unavailable.
+    }
     await invalidateAuthSessionCacheForUser(userId).catch(() => {});
     clearAuthCookie(res);
     await audit(req as AuthedRequest, "USER_ACCOUNT_DELETE", `user:${userId}`, null, { retainedRecords: true }).catch(() => {});
@@ -3298,6 +3502,43 @@ const revokeSession: RequestHandler = async (req, res) => {
   }
 };
 router.post("/sessions/revoke", sensitive as unknown as RequestHandler, revokeSession as unknown as RequestHandler);
+
+/**
+ * GET /account/security/recognised-devices
+ * Devices that sign in without a new sign-in alert (lib/loginDevice.ts).
+ * Under /security/ so admin support sessions cannot read it.
+ */
+router.get("/security/recognised-devices", (async (req, res) => {
+  try {
+    const userId = getUserId(req as AuthedRequest);
+    const devices = await listRecognisedDevices(userId, currentLoginDeviceTag(req.headers.cookie));
+    sendSuccess(res, { devices });
+  } catch (error: any) {
+    console.error("account.recognised-devices.list failed", error);
+    sendError(res, 500, "Your devices could not be loaded");
+  }
+}) as RequestHandler);
+
+/**
+ * POST /account/security/recognised-devices/forget { id }
+ * Stop recognising a device: its next sign-in alerts again. Existing sessions
+ * are untouched; signing a device out is the Active Sessions list's job.
+ */
+router.post("/security/recognised-devices/forget", sensitive as unknown as RequestHandler, (async (req, res) => {
+  try {
+    const userId = getUserId(req as AuthedRequest);
+    const id = String(req.body?.id || "");
+    if (!/^[a-f0-9]{24}$/.test(id)) return sendError(res, 400, "Invalid device");
+    const known = await listRecognisedDevices(userId, null);
+    if (!known.some((device) => device.id === id)) return sendError(res, 404, "Device not found");
+    const userAgents = await userAgentsForDevice(userId, id);
+    await audit(req as AuthedRequest, LOGIN_DEVICE_FORGOTTEN, `user:${userId}`, null, { deviceTag: id, userAgents, via: "account" });
+    sendSuccess(res, null, "Device removed");
+  } catch (error: any) {
+    console.error("account.recognised-devices.forget failed", error);
+    sendError(res, 500, "The device could not be removed");
+  }
+}) as RequestHandler);
 
 /** POST /account/sessions/revoke-others - revoke all other sessions */
 const revokeOtherSessions: RequestHandler = async (req, res) => {

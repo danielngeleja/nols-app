@@ -105,6 +105,31 @@ function BrandMark({ src, alt }: { src: string; alt: string }) {
   );
 }
 
+/** The real booking reference as a barcode, drawn in the browser. Renders nothing if it cannot be drawn. */
+function ReferenceBarcode({ value }: { value: string }) {
+  const ref = useRef<SVGSVGElement | null>(null);
+  const [ok, setOk] = useState(true);
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const JsBarcode: any = await import("jsbarcode");
+        const render: any = JsBarcode?.default ?? JsBarcode;
+        if (!cancelled && ref.current && typeof render === "function") {
+          render(ref.current, value, { format: "CODE128", width: 1.4, height: 34, displayValue: false, margin: 0, background: "transparent", lineColor: "#0f1a17" });
+        }
+      } catch {
+        if (!cancelled) setOk(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [value]);
+  if (!ok) return null;
+  return <svg ref={ref} className="block h-[34px] w-full" preserveAspectRatio="none" aria-hidden />;
+}
+
 function isPaymentCooldownMessage(msg: string | null): boolean {
   return !!msg && msg.toLowerCase().includes("wait");
 }
@@ -608,73 +633,84 @@ export default function TourPaymentPage() {
   const currency     = booking?.currency || "TZS";
   const isTZS        = currency === "TZS";
 
-  const bookingSummaryCard = booking ? (
-    <div className="rounded-2xl overflow-hidden shadow-sm border border-solid border-[#02665e]/10">
-      <div
-        className="px-5 pt-5 pb-4"
-        style={{ background: "linear-gradient(135deg, #02665e 0%, #028570 55%, #3ab8af 100%)" }}
-      >
-        <span className="inline-flex items-center gap-1.5 bg-white/20 backdrop-blur-sm text-white/90 text-[10px] font-bold uppercase tracking-widest px-2.5 py-1 rounded-full mb-3">
-          Booking Summary
-        </span>
-        {booking.title && (
-          <h2 className="text-xl font-extrabold text-white leading-snug">{booking.title}</h2>
-        )}
-        <div className="flex flex-wrap items-center gap-2 mt-2.5">
-          {booking.destination && (
-            <span className="flex items-center gap-1 text-white/85 text-xs bg-white/15 px-2.5 py-1 rounded-full">
-              <MapPin className="w-3 h-3 flex-shrink-0" />{booking.destination}
+  // The booking as a ticket, matching the details step: tour on top, tear line, then the receipt.
+  const tinyLabel = "m-0 text-[10.5px] font-semibold uppercase tracking-[0.08em] text-slate-400";
+  const bookingSummaryCard = booking ? (() => {
+    const fee = Number(booking.commissionAmount || 0);
+    const pax = Math.max(1, Number(booking.travelerCount) || 1);
+    const tourPart = Math.max(0, amount - fee);
+    return (
+      <div className="relative rounded-2xl bg-white shadow-[0_1px_2px_rgba(15,23,42,0.06),0_18px_40px_-24px_rgba(15,23,42,0.35)]">
+        <div className="px-5 pb-5 pt-5">
+          <div className="flex items-start gap-3">
+            <span className="inline-flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-xl bg-[#02665e] text-white">
+              <Ticket className="h-5 w-5" aria-hidden />
             </span>
-          )}
-          {booking.bookingCode && (
-            <span className="text-white/85 text-xs bg-white/15 px-2.5 py-1 rounded-full font-mono">
-              {booking.bookingCode}
-            </span>
-          )}
-        </div>
-      </div>
-      <div className="bg-white px-5 py-4 space-y-2">
-        {(() => {
-          const fee = Number(booking.commissionAmount || 0);
-          const pax = Math.max(1, Number(booking.travelerCount) || 1);
-          const tourPart = Math.max(0, amount - fee);
-          return (
-            <>
-              <div className="flex justify-between gap-3 text-sm">
-                <span className="text-gray-500">
-                  Tour <span className="text-gray-400">· {pax} traveller{pax === 1 ? "" : "s"}</span>
-                </span>
-                <span className="font-medium tabular-nums text-gray-900">{fmt(tourPart, currency)}</span>
-              </div>
-              {fee > 0 ? (
-                <div className="flex justify-between gap-3 text-sm">
-                  <span className="text-gray-500">NoLSAF service fee</span>
-                  <span className="font-medium tabular-nums text-gray-900">{fmt(fee, currency)}</span>
-                </div>
-              ) : null}
-            </>
-          );
-        })()}
-        <div className="flex items-end justify-between border-0 border-t border-dashed border-gray-200 pt-3">
-          <div className="leading-tight">
-            <span className="block text-sm font-semibold text-gray-800">Total due</span>
-            <span className="block text-[11px] text-gray-400">Nothing added at checkout</span>
+            <div className="min-w-0 flex-1">
+              <h2 className="m-0 text-[17px] font-bold leading-snug tracking-tight text-slate-900">{booking.title || "Tour booking"}</h2>
+              <p className="m-0 mt-1 inline-flex items-center gap-1 text-[12.5px] text-slate-500">
+                {booking.destination ? <><MapPin className="h-3.5 w-3.5 text-slate-400" aria-hidden />{booking.destination} · </> : null}
+                {pax} traveller{pax === 1 ? "" : "s"}
+              </p>
+            </div>
           </div>
-          <span className="text-2xl font-black tabular-nums text-[#02665e]">{fmt(amount, currency)}</span>
+          <p className="m-0 mt-3 inline-flex items-center gap-1.5 rounded-full bg-[#02665e]/[0.07] px-2.5 py-1 text-[11.5px] text-[#024d47]">
+            <ShieldCheck className="h-3.5 w-3.5 text-[#02665e]" aria-hidden />
+            By <span className="font-semibold">{operatorName}</span>
+          </p>
+
+          {booking.bookingCode ? (
+            <div className="mt-4 rounded-xl bg-slate-50 px-3.5 py-3">
+              <div className="flex items-baseline justify-between gap-3">
+                <p className={tinyLabel}>Booking reference</p>
+                <p className="m-0 font-mono text-[12px] font-bold tracking-wide text-slate-900">{booking.bookingCode}</p>
+              </div>
+              <div className="mt-2.5 opacity-90">
+                <ReferenceBarcode value={String(booking.bookingCode)} />
+              </div>
+            </div>
+          ) : null}
+        </div>
+
+        {/* Tear line with notches cut into both edges */}
+        <div className="relative h-0" aria-hidden>
+          <span className="absolute -left-2.5 top-1/2 h-5 w-5 -translate-y-1/2 rounded-full bg-[#f6f8f7] shadow-[inset_-2px_0_3px_-2px_rgba(15,23,42,0.18)]" />
+          <span className="absolute inset-x-4 top-0 border-0 border-t-2 border-dashed border-slate-200" />
+          <span className="absolute -right-2.5 top-1/2 h-5 w-5 -translate-y-1/2 rounded-full bg-[#f6f8f7] shadow-[inset_2px_0_3px_-2px_rgba(15,23,42,0.18)]" />
+        </div>
+
+        <div className="space-y-2 px-5 pb-5 pt-5 text-[13px]">
+          <div className="flex justify-between gap-3">
+            <span className="text-slate-600">Tour · {pax} traveller{pax === 1 ? "" : "s"}</span>
+            <span className="tabular-nums text-slate-900">{fmt(tourPart, currency)}</span>
+          </div>
+          {fee > 0 ? (
+            <div className="flex justify-between gap-3">
+              <span className="text-slate-600">NoLSAF service fee</span>
+              <span className="tabular-nums text-slate-900">{fmt(fee, currency)}</span>
+            </div>
+          ) : null}
+          <div className="flex items-end justify-between gap-3 pt-3">
+            <div>
+              <p className={tinyLabel}>Total due</p>
+              <p className="m-0 mt-1 text-[11.5px] text-slate-500">Nothing added at checkout</p>
+            </div>
+            <span className="text-[26px] font-bold leading-none tracking-tight tabular-nums text-[#02665e]">{fmt(amount, currency)}</span>
+          </div>
         </div>
       </div>
-    </div>
-  ) : null;
+    );
+  })() : null;
 
   const isDisabled = submitting || paymentCooldownSeconds > 0;
   const bankInstruction = selectedBankCode ? BANK_OTP_INSTRUCTIONS[selectedBankCode] : null;
   const bankReady = Boolean(selectedBankCode && bankAccountNumber.trim() && bankMobileNumber.trim() && bankOtp.trim());
 
   return (
-    <div className="min-h-screen bg-[#f5faf9] overflow-x-hidden">
+    <div className="min-h-screen bg-[#f6f8f7] overflow-x-hidden">
       {/* Top bar */}
-      <div className="sticky top-0 z-30 bg-white/95 backdrop-blur-sm border-0 border-b border-solid border-gray-100 shadow-sm">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-14 flex items-center gap-3">
+      <div className="sticky top-0 z-30 bg-white/95 backdrop-blur-sm border-0 border-b border-solid border-slate-200/80">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center gap-3">
           {paymentStatus === "idle" || paymentStatus === "failed" ? (
             <button
               type="button"
@@ -685,13 +721,23 @@ export default function TourPaymentPage() {
               <ChevronLeft className="w-5 h-5 text-gray-700" />
             </button>
           ) : null}
-          <div className="flex-1 min-w-0">
-            <p className="text-sm font-bold text-gray-900 leading-tight truncate">Secure Payment</p>
-            <p className="text-xs text-gray-400 truncate">{operatorName}</p>
+          <div className="flex-1 min-w-0 leading-tight">
+            <p className="m-0 truncate text-[15px] font-semibold text-slate-900">Secure payment</p>
+            <p className="m-0 mt-0.5 truncate text-[12px] text-slate-500">{operatorName}</p>
           </div>
-          <span className="flex-shrink-0 text-[10px] font-bold text-[#02665e] bg-[#02665e]/10 px-2.5 py-1 rounded-full tracking-wide">
-            STEP 2 OF 2
-          </span>
+          <ol className="m-0 flex flex-shrink-0 list-none items-center gap-2 p-0" aria-label="Booking steps">
+            <li className="inline-flex items-center gap-1.5 text-[12.5px] font-medium text-slate-500">
+              <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-[#02665e]/10 text-[#02665e]">
+                <CheckCircle2 className="h-3.5 w-3.5" aria-hidden />
+              </span>
+              <span className="hidden sm:inline">Details</span>
+            </li>
+            <li aria-hidden className="h-px w-6 bg-[#02665e]/40 sm:w-10" />
+            <li className="inline-flex items-center gap-1.5 text-[12.5px] font-semibold text-[#02665e]" aria-current="step">
+              <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-[#02665e] text-[11px] text-white">2</span>
+              <span className="hidden sm:inline">Payment</span>
+            </li>
+          </ol>
         </div>
       </div>
 
@@ -876,19 +922,19 @@ export default function TourPaymentPage() {
                       <span>Change payment method</span>
                     </button>
                   ) : (
-                    <>
-                      <ShieldCheck className="w-4 h-4 text-[#02665e]" />
-                      <h3 className="text-sm font-bold text-gray-800 tracking-wide uppercase">
-                        Choose How to Pay
-                      </h3>
-                    </>
+                    <div className="leading-tight">
+                      <h2 className="m-0 text-[18px] font-bold tracking-tight text-slate-900">Choose how to pay</h2>
+                      <p className="m-0 mt-1 text-[13px] text-slate-500">
+                        Pick a method, then confirm {fmt(amount, currency)}.
+                      </p>
+                    </div>
                   )}
                 </div>
 
                 {/* USD-only notice */}
                 {!isTZS && !paymentChannel && (
-                  <div className="flex items-start gap-3 rounded-2xl border border-solid border-sky-100 bg-sky-50/70 px-4 py-3">
-                    <span className="mt-0.5 inline-flex h-7 min-w-[2.5rem] flex-shrink-0 items-center justify-center rounded-lg bg-white px-1.5 text-[11px] font-black tracking-wide text-sky-700 ring-1 ring-sky-100">USD</span>
+                  <div className="flex items-center gap-3 rounded-xl border border-solid border-slate-200 bg-white px-4 py-3">
+                    <span className="inline-flex h-8 min-w-[2.75rem] flex-shrink-0 items-center justify-center rounded-lg bg-slate-900 px-1.5 text-[11px] font-bold tracking-wide text-white">USD</span>
                     <p className="m-0 text-[12.5px] leading-relaxed text-slate-600">
                       <span className="font-semibold text-slate-900">Priced in US dollars, paid by card.</span> Any Visa or Mastercard works, and your bank converts the amount for you.
                     </p>
@@ -903,10 +949,10 @@ export default function TourPaymentPage() {
                     <button
                       type="button"
                       onClick={() => toggleChannel("MNO")}
-                      className={`group w-full flex items-center gap-4 px-5 py-4 rounded-2xl border-2 border-solid text-left cursor-pointer transition-all duration-200 ${
+                      className={`group w-full flex items-center gap-4 px-5 py-4 rounded-2xl border-[1.5px] border-solid text-left cursor-pointer transition-all duration-200 ${
                         paymentChannel === "MNO"
-                          ? "border-red-300 bg-red-50 shadow-lg shadow-red-100"
-                          : "border-slate-100 bg-white shadow-sm hover:border-slate-200 hover:shadow-md"
+                          ? "border-[#02665e] bg-white shadow-[0_0_0_4px_rgba(2,102,94,0.08),0_14px_30px_-20px_rgba(2,102,94,0.6)]"
+                          : "border-slate-200 bg-white hover:border-slate-300 hover:shadow-[0_10px_24px_-18px_rgba(15,23,42,0.45)]"
                       }`}
                     >
                       <div className={`p-2.5 rounded-xl flex-shrink-0 transition-colors ${
@@ -915,7 +961,7 @@ export default function TourPaymentPage() {
                         <Smartphone className={`w-5 h-5 transition-colors ${paymentChannel === "MNO" ? "text-red-600" : "text-red-500"}`} />
                       </div>
                       <div className="flex-1 min-w-0">
-                        <div className={`font-bold text-[15px] transition-colors ${paymentChannel === "MNO" ? "text-red-900" : "text-gray-900"}`}>
+                        <div className={`font-bold text-[15px] transition-colors ${"text-slate-900"}`}>
                           Mobile Money
                         </div>
                         <div className="text-xs text-slate-400 mt-0.5 font-medium">Approve on your phone</div>
@@ -924,7 +970,7 @@ export default function TourPaymentPage() {
                         {PAYMENT_METHODS.map((m) => <BrandMark key={m.id} src={m.icon} alt={m.name} />)}
                       </span>
                       <div className={`w-5 h-5 rounded-full border-2 border-solid flex items-center justify-center flex-shrink-0 transition-all ${
-                        paymentChannel === "MNO" ? "border-red-500 bg-red-500" : "border-gray-300"
+                        paymentChannel === "MNO" ? "border-[#02665e] bg-[#02665e]" : "border-gray-300"
                       }`}>
                         {paymentChannel === "MNO" && <div className="w-2 h-2 rounded-full bg-white" />}
                       </div>
@@ -936,10 +982,10 @@ export default function TourPaymentPage() {
                     <button
                       type="button"
                       onClick={() => toggleChannel("BANK")}
-                      className={`group w-full flex items-center gap-4 px-5 py-4 rounded-2xl border-2 border-solid text-left cursor-pointer transition-all duration-200 ${
+                      className={`group w-full flex items-center gap-4 px-5 py-4 rounded-2xl border-[1.5px] border-solid text-left cursor-pointer transition-all duration-200 ${
                         paymentChannel === "BANK"
-                          ? "border-green-300 bg-green-50 shadow-lg shadow-green-100"
-                          : "border-slate-100 bg-white shadow-sm hover:border-slate-200 hover:shadow-md"
+                          ? "border-[#02665e] bg-white shadow-[0_0_0_4px_rgba(2,102,94,0.08),0_14px_30px_-20px_rgba(2,102,94,0.6)]"
+                          : "border-slate-200 bg-white hover:border-slate-300 hover:shadow-[0_10px_24px_-18px_rgba(15,23,42,0.45)]"
                       }`}
                     >
                       <div className={`p-2.5 rounded-xl flex-shrink-0 transition-colors ${
@@ -948,7 +994,7 @@ export default function TourPaymentPage() {
                         <Building2 className={`w-5 h-5 transition-colors ${paymentChannel === "BANK" ? "text-green-700" : "text-green-600"}`} />
                       </div>
                       <div className="flex-1 min-w-0">
-                        <div className={`font-bold text-[15px] transition-colors ${paymentChannel === "BANK" ? "text-green-900" : "text-gray-900"}`}>
+                        <div className={`font-bold text-[15px] transition-colors ${"text-slate-900"}`}>
                           Bank Transfer
                         </div>
                         <div className="text-xs text-slate-400 mt-0.5 font-medium">OTP checkout</div>
@@ -957,7 +1003,7 @@ export default function TourPaymentPage() {
                         {BANK_PROVIDERS.map((b) => <BrandMark key={b.code} src={b.logo} alt={b.name} />)}
                       </span>
                       <div className={`w-5 h-5 rounded-full border-2 border-solid flex items-center justify-center flex-shrink-0 transition-all ${
-                        paymentChannel === "BANK" ? "border-green-600 bg-green-600" : "border-gray-300"
+                        paymentChannel === "BANK" ? "border-[#02665e] bg-[#02665e]" : "border-gray-300"
                       }`}>
                         {paymentChannel === "BANK" && <div className="w-2 h-2 rounded-full bg-white" />}
                       </div>
@@ -969,10 +1015,10 @@ export default function TourPaymentPage() {
                     <button
                       type="button"
                       onClick={() => toggleChannel("CARD")}
-                      className={`group w-full flex items-center gap-4 px-5 py-4 rounded-2xl border-2 border-solid text-left cursor-pointer transition-all duration-200 ${
+                      className={`group w-full flex items-center gap-4 px-5 py-4 rounded-2xl border-[1.5px] border-solid text-left cursor-pointer transition-all duration-200 ${
                         paymentChannel === "CARD"
-                          ? "border-violet-300 bg-violet-50 shadow-lg shadow-violet-100"
-                          : "border-slate-100 bg-white shadow-sm hover:border-slate-200 hover:shadow-md"
+                          ? "border-[#02665e] bg-white shadow-[0_0_0_4px_rgba(2,102,94,0.08),0_14px_30px_-20px_rgba(2,102,94,0.6)]"
+                          : "border-slate-200 bg-white hover:border-slate-300 hover:shadow-[0_10px_24px_-18px_rgba(15,23,42,0.45)]"
                       }`}
                     >
                       <div className={`p-2.5 rounded-xl flex-shrink-0 transition-colors ${
@@ -981,7 +1027,7 @@ export default function TourPaymentPage() {
                         <CreditCard className={`w-5 h-5 transition-colors ${paymentChannel === "CARD" ? "text-violet-700" : "text-violet-600"}`} />
                       </div>
                       <div className="flex-1 min-w-0">
-                        <div className={`font-bold text-[15px] transition-colors ${paymentChannel === "CARD" ? "text-violet-900" : "text-gray-900"}`}>
+                        <div className={`font-bold text-[15px] transition-colors ${"text-slate-900"}`}>
                           Debit / Credit Card
                         </div>
                         <div className="text-xs text-slate-400 mt-0.5 font-medium">Secure checkout, any bank</div>
@@ -991,7 +1037,7 @@ export default function TourPaymentPage() {
                         <BrandMark src="/assets/Mastercard_Logo.png" alt="Mastercard" />
                       </span>
                       <div className={`w-5 h-5 rounded-full border-2 border-solid flex items-center justify-center flex-shrink-0 transition-all ${
-                        paymentChannel === "CARD" ? "border-violet-600 bg-violet-600" : "border-gray-300"
+                        paymentChannel === "CARD" ? "border-[#02665e] bg-[#02665e]" : "border-gray-300"
                       }`}>
                         {paymentChannel === "CARD" && <div className="w-2 h-2 rounded-full bg-white" />}
                       </div>

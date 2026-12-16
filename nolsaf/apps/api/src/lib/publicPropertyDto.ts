@@ -1,5 +1,7 @@
 import type { PropertyImage } from "@prisma/client";
 import { APPROX_LOCATION_RADIUS_M, approximateCoordinates, hasPublicExactLocation } from "./propertyLocationPrivacy.js";
+import { discountedNightlyNet, roomDiscountPercent } from "./roomDiscount.js";
+import { isPhotoArea } from "./photoAreas.js";
 
 const DEFAULT_PROPERTY_VERIFICATION_METHOD = "Site visit and listing review";
 
@@ -19,6 +21,8 @@ export type PublicPropertyCard = {
   services: string[];
   basePrice: number | null;
   currency: string | null;
+  rentalMode: "NIGHTLY" | "LONG_STAY";
+  longStay: { monthlyRent: number; currency: string; inspected: boolean } | null;
   maxGuests: number | null;
   totalBedrooms: number | null;
   totalBathrooms: number | null;
@@ -46,6 +50,8 @@ export type PublicPropertyDetail = {
   /** Radius of the area to draw when the location is approximate. */
   locationRadiusMeters: number | null;
   images: string[];
+  /** Area of the home per public image URL (keys match `images`), for the photo tour. */
+  photoAreas?: Record<string, string> | null;
   basePrice: number | null;
   currency: string | null;
   maxGuests: number | null;
@@ -105,9 +111,10 @@ function normalizeRoomsSpecInput(roomsSpec: any): any[] {
   return [];
 }
 
+/** Public pages name the team, never the staff member who did the review. */
 function publicVerifierName(actor: any): string | null {
   if (!actor || typeof actor !== "object") return null;
-  return safeString(actor.fullName) || safeString(actor.name) || "NoLSAF Admin";
+  return "NoLSAF Verification Team";
 }
 
 function buildPhysicalVerification(p: any): PublicPropertyDetail["physicalVerification"] | undefined {
@@ -141,6 +148,71 @@ function buildPhysicalVerification(p: any): PublicPropertyDetail["physicalVerifi
   };
 }
 
+/** Owner form flags in Property.services and the tag each one stands for (owner add-property servicesToArray). */
+const SERVICE_FLAG_TAGS: Record<string, string> = {
+  breakfastIncluded: "Breakfast included",
+  breakfastAvailable: "Breakfast available",
+  restaurant: "Restaurant",
+  bar: "Bar",
+  pool: "Pool",
+  sauna: "Sauna",
+  laundry: "Laundry",
+  roomService: "Room service",
+  privateChef: "Private chef",
+  security24: "24h security",
+  firstAid: "First aid",
+  fireExtinguisher: "Fire extinguisher",
+  onSiteShop: "On-site shop",
+  nearbyMall: "Nearby mall",
+  socialHall: "Social hall",
+  sportsGames: "Sports & games",
+  gym: "Gym",
+  acceptGroupBookings: "Group stay",
+  freeCancellation: "Free cancellation",
+};
+
+/**
+ * Every service tag a property carries, lower-cased, whatever shape
+ * Property.services was saved in: a legacy array of tags, or the current
+ * object with a `tags` list plus yes/no flags (older objects may have flags
+ * and no tags). The public amenities filter matches against this set.
+ */
+export function serviceTagSet(services: unknown): Set<string> {
+  let value: unknown = services;
+  if (typeof value === "string") {
+    try { value = JSON.parse(value); } catch { return new Set(); }
+  }
+  const tags = new Set<string>();
+  const add = (t: unknown) => { if (typeof t === "string" && t.trim()) tags.add(t.trim().toLowerCase()); };
+  if (Array.isArray(value)) {
+    value.forEach(add);
+  } else if (value && typeof value === "object") {
+    const obj = value as Record<string, unknown>;
+    if (Array.isArray(obj.tags)) obj.tags.forEach(add);
+    for (const [flag, tag] of Object.entries(SERVICE_FLAG_TAGS)) if (obj[flag] === true) add(tag);
+    if (obj.parking === "free") add("Free parking");
+  }
+  return tags;
+}
+
+/**
+ * Every nightly price a guest can book at this property: the base price and
+ * each room option's price. The public price filter matches against these, so
+ * a stay priced only through its rooms (no basePrice) is still found, and a
+ * stay whose cheapest room is below the range but has a room inside it counts.
+ */
+export function nightlyPriceOptions(p: any): number[] {
+  const out: number[] = [];
+  const basePrice = p?.basePrice != null ? Number(p.basePrice) : NaN;
+  if (Number.isFinite(basePrice) && basePrice > 0) out.push(basePrice);
+  for (const room of normalizeRoomsSpecInput(p?.roomsSpec)) {
+    const value = Number((room as any)?.pricePerNight ?? (room as any)?.price ?? NaN);
+    // Filter on what the guest actually pays: the room's discount applies.
+    if (Number.isFinite(value) && value > 0) out.push(discountedNightlyNet(value, roomDiscountPercent(room)));
+  }
+  return out;
+}
+
 function extractEffectiveBasePrice(p: any): number | null {
   const basePrice = p?.basePrice != null ? Number(p.basePrice) : NaN;
   if (Number.isFinite(basePrice) && basePrice > 0) return basePrice;
@@ -150,7 +222,8 @@ function extractEffectiveBasePrice(p: any): number | null {
     .map((room: any) => {
       const raw = room?.pricePerNight ?? room?.price ?? null;
       const value = Number(raw);
-      return Number.isFinite(value) && value > 0 ? value : null;
+      // The "from" price is the lowest a guest pays, discount included.
+      return Number.isFinite(value) && value > 0 ? discountedNightlyNet(value, roomDiscountPercent(room)) : null;
     })
     .filter((value: number | null): value is number => value != null);
 
@@ -271,7 +344,11 @@ export function formatLocation(p: {
 export function toPublicCard(p: any): PublicPropertyCard {
   const id = Number(p.id);
   const slug = buildPropertySlug(String(p.title || ""), String(p.nrmsBookingKey || ""));
-  const effectiveBasePrice = extractEffectiveBasePrice(p);
+  const rentalMode = p.rentalMode === "LONG_STAY" ? "LONG_STAY" : "NIGHTLY";
+  const monthlyRent = Number(p.longStayListing?.monthlyRent);
+  const longStay = rentalMode === "LONG_STAY" && Number.isFinite(monthlyRent) && monthlyRent > 0
+    ? { monthlyRent, currency: p.longStayListing.currency ?? "TZS", inspected: p.longStayInspected === true }
+    : null;
   // If primaryImage is pre-extracted (e.g. from a raw SQL query using JSON_EXTRACT or
   // batchResolvePrimaryImages), use it directly — but still validate it's a renderable URL
   // so base64 data URIs from the legacy photos JSON field can never reach the browser.
@@ -309,12 +386,44 @@ export function toPublicCard(p: any): PublicPropertyCard {
     parkPlacement: p.parkPlacement === "INSIDE" || p.parkPlacement === "NEARBY" ? p.parkPlacement : null,
     primaryImage,
     services: p.services ?? null, // Preserve full services object (may contain commissionPercent, discountRules)
-    basePrice: effectiveBasePrice,
+    basePrice: rentalMode === "NIGHTLY" ? extractEffectiveBasePrice(p) : null,
     currency: p.currency ?? null,
+    rentalMode,
+    longStay,
     maxGuests: typeof p.maxGuests === "number" ? p.maxGuests : (p.maxGuests != null ? Number(p.maxGuests) : null),
     totalBedrooms: typeof p.totalBedrooms === "number" ? p.totalBedrooms : (p.totalBedrooms != null ? Number(p.totalBedrooms) : null),
     totalBathrooms: typeof p.totalBathrooms === "number" ? p.totalBathrooms : (p.totalBathrooms != null ? Number(p.totalBathrooms) : null),
   };
+}
+
+/**
+ * Re-keys the owner's { originalUrl: area } map to the public URLs that
+ * pickImages produces (thumbnail or resized original), so the page can match
+ * them. Only known area keys pass (lib/photoAreas.ts).
+ */
+export function publicPhotoAreas(p: any): Record<string, string> | null {
+  let raw = p?.photoAreas;
+  if (typeof raw === "string") {
+    try { raw = JSON.parse(raw); } catch { raw = null; }
+  }
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const rowByUrl = new Map<string, any>();
+  for (const row of Array.isArray(p?.images) ? p.images : []) {
+    const u = safeString(row?.url);
+    if (u) rowByUrl.set(u, row);
+  }
+  const out: Record<string, string> = {};
+  for (const [url, area] of Object.entries(raw as Record<string, unknown>)) {
+    if (!isPhotoArea(area)) continue;
+    const u = String(url || "").trim();
+    if (!u) continue;
+    const row = rowByUrl.get(u);
+    const thumb = row ? safeString(row.thumbnailUrl) : null;
+    for (const pub of [toPublicImageUrl(thumb || u, thumb ? 900 : 1600), toPublicImageUrl(u, 1600)]) {
+      if (pub) out[pub] = area;
+    }
+  }
+  return Object.keys(out).length ? out : null;
 }
 
 export function toPublicDetail(p: any): PublicPropertyDetail {
@@ -357,6 +466,7 @@ export function toPublicDetail(p: any): PublicPropertyDetail {
     locationPrecision: exactLocation ? "EXACT" : "APPROXIMATE",
     locationRadiusMeters: exactLocation ? null : APPROX_LOCATION_RADIUS_M,
     images,
+    photoAreas: publicPhotoAreas(p),
     basePrice: effectiveBasePrice,
     currency: p.currency ?? null,
     maxGuests: typeof p.maxGuests === "number" ? p.maxGuests : (p.maxGuests != null ? Number(p.maxGuests) : null),

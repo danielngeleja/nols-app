@@ -23,6 +23,7 @@ vi.mock("../services/azampay/disbursement/checksumInput.js", () => ({
 }));
 
 import {
+  azamPayBankNames,
   azamPayDisburse,
   azamPayNameLookup,
   azamPayTransactionStatus,
@@ -70,6 +71,20 @@ describe("AzamPay disbursement HTTP contract", () => {
   afterEach(() => {
     vi.unstubAllEnvs();
     vi.unstubAllGlobals();
+  });
+
+  it("reads the directory with bearer auth and fetches a fresh list at submission", async () => {
+    vi.stubEnv("AZAMPAY_DISBURSE_API_URL", "https://directory.example");
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ data: ["Example Bank"] }))
+      .mockResolvedValueOnce(jsonResponse([]));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(azamPayBankNames(true)).resolves.toEqual(["Example Bank"]);
+    await expect(azamPayBankNames()).resolves.toEqual(["Example Bank"]);
+    await expect(azamPayBankNames(true)).resolves.toEqual([]);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenCalledWith("https://directory.example/api/v1/azampay/BankNames",
+      expect.objectContaining({ headers: { Authorization: "Bearer token-1" } }));
   });
 
   it("sends name lookup with bearer auth and the calculated checksum", async () => {
@@ -292,6 +307,24 @@ describe("AzamPay callback correlation", () => {
     ).toBeNull();
   });
 
+  it("accepts our funding provider on success and failure", () => {
+    vi.stubEnv("AZAMPAY_DISBURSE_SOURCE_PROVIDER", "azampesa");
+    const vodacomPayout = { ...stored, bankName: "vodacom" };
+    // First production payout: failed in our funding wallet, reported as Azampesa.
+    expect(
+      validateDisbursementCallbackCorrelation(vodacomPayout, {
+        ...callback, status: "failure", operator: "azampesa", message: "Balance can not be negative",
+      })
+    ).toBeNull();
+    expect(
+      validateDisbursementCallbackCorrelation(vodacomPayout, { ...callback, status: "success", operator: "azampesa" })
+    ).toBeNull();
+    // A failure naming some other network is still a mismatch.
+    expect(
+      validateDisbursementCallbackCorrelation(vodacomPayout, { ...callback, status: "failure", operator: "Airtel" })
+    ).toMatchObject({ code: "operator_mismatch" });
+  });
+
   it("detects pgReferenceId, amount, and operator mismatches", () => {
     expect(
       validateDisbursementCallbackCorrelation(stored, { ...callback, pgReferenceId: "PG-OTHER" })
@@ -305,6 +338,27 @@ describe("AzamPay callback correlation", () => {
     expect(
       validateDisbursementCallbackCorrelation(stored, { ...callback, pgReferenceId: "" })
     ).toMatchObject({ code: "pg_reference_mismatch" });
+  });
+
+  it.each([
+    [{ initiatorReferenceId: "OTHER" }, "initiator_reference_mismatch"],
+    [{ pgReferenceId: "PG-OTHER" }, "pg_reference_mismatch"],
+    [{ amount: "150001" }, "amount_mismatch"],
+  ])("checks payout identity and amount when the operator is the funding provider (%j)", (overrides, code) => {
+    vi.stubEnv("AZAMPAY_DISBURSE_SOURCE_PROVIDER", "azampesa");
+    expect(validateDisbursementCallbackCorrelation(
+      { ...stored, bankName: "vodacom" },
+      { ...callback, operator: "azampesa", ...overrides }
+    )).toMatchObject({ code });
+  });
+
+  it("uses the configured funding provider when accepting successful callbacks", () => {
+    vi.stubEnv("AZAMPAY_DISBURSE_SOURCE_PROVIDER", "airtel");
+    const vodacomPayout = { ...stored, bankName: "vodacom" };
+    expect(validateDisbursementCallbackCorrelation(vodacomPayout, callback)).toBeNull();
+    expect(validateDisbursementCallbackCorrelation(
+      vodacomPayout, { ...callback, operator: "azampesa" }
+    )).toMatchObject({ code: "operator_mismatch" });
   });
 });
 

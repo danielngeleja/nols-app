@@ -6,10 +6,12 @@ import { decrypt, verifyCode } from "../lib/crypto.js";
 import { getRedis } from "../lib/redis.js";
 import { audit } from "../lib/audit.js";
 import { signUserJwt, setAuthCookie } from "../lib/sessionManager.js";
+import { recordSuccessfulSignIn } from "../lib/newSignInAlert.js";
 import { accountMfaBinding, requiresAccountMfa } from "../lib/accountMfaPolicy.js";
 import { sendSms } from "../lib/sms.js";
 import { generate6, hashCode as smsHash } from "../lib/otp.js";
 import { limitOtpVerify } from "../middleware/rateLimit.js";
+import { getDriverWebAppGate } from "../lib/loginAppRolePolicy.js";
 
 const TTL = 300_000;
 const PREFIX = "auth:account-mfa:";
@@ -182,11 +184,13 @@ accountMfaRouter.post("/mfa/verify", limitOtpVerify, async (req, res) => {
       return res.status(403).json({ code: "MFA_ACCOUNT_CHANGED", message: "Your account changed. Please sign in again." });
     }
     const method = sms ? "sms" : backup ? "backup_code" : "totp";
+    // Second step passed: an approved driver on the website is sent to the Driver app.
+    const driverAppGate = getDriverWebAppGate(fresh, undefined, req.headers["x-nolsaf-client"]);
+    if (driverAppGate) return res.status(403).json(driverAppGate);
     const token = await signUserJwt({ id: fresh.id, role: fresh.role, email: fresh.email },
       { accountMfa: { method, binding: accountMfaBinding(fresh) } });
     await setAuthCookie(res, token, fresh.role);
-    (req as any).user = fresh;
-    await audit(req, "USER_LOGIN", `user:${fresh.id}`, null, { success: true, mfa: true, loginMethod: method });
+    await recordSuccessfulSignIn(req, res, fresh, { method, token, mfa: true });
     return res.json({ ok: true, token, user: { id: fresh.id, role: fresh.role, email: fresh.email } });
   } catch {
     return res.status(503).json({ code: "MFA_UNAVAILABLE", message: "Verification is temporarily unavailable. Please sign in again." });

@@ -8,8 +8,10 @@
  */
 import { CODE128_PATTERNS, code128BValues } from "./code128.js";
 import PDFDocument from "pdfkit";
+import { stayCountRow, type StayBookingStyle } from "./stayBookingStyle.js";
 import { randomInt } from "node:crypto";
 import { existsSync } from "node:fs";
+import type { publicLongStayPrice, publicLongStayView } from "./longStay/listing.js";
 
 // ─── Brand constants ──────────────────────────────────────────
 const TEAL        = "#02665e";
@@ -136,8 +138,9 @@ export function drawCode128Barcode(
   y: number,
   width: number,
   height: number,
+  options?: { preserveCase?: boolean },
 ): void {
-  const values = code128BValues(value);
+  const values = code128BValues(value, options);
   const quietZoneModules = 10;
   const symbolModules = values.reduce(
     (sum, code) => sum + Array.from(CODE128_PATTERNS[code], Number).reduce((a, b) => a + b, 0),
@@ -228,7 +231,7 @@ function drawSectionLabel(doc: PDFKit.PDFDocument, label: string) {
   const y = doc.y;
   doc.rect(MARGIN, y, COL_W, 20).fill(LIGHT_TEAL);
   doc.font("Helvetica-Bold").fontSize(8).fillColor(DARK)
-    .text(label.toUpperCase(), MARGIN + 8, y + 6);
+    .text(label.toUpperCase().replace(/\bNOLSAF\b/g, "NoLSAF"), MARGIN + 8, y + 6);
   doc.y = y + 26;
 }
 
@@ -250,7 +253,7 @@ function drawDivider(doc: PDFKit.PDFDocument) {
   doc.moveDown(0.3);
 }
 
-function drawFooter(doc: PDFKit.PDFDocument) {
+function drawFooter(doc: PDFKit.PDFDocument, font = "Helvetica") {
   const footerY = doc.page.height - 45;
   // The footer sits below the bottom margin; zero it while drawing so pdfkit
   // does not auto-add a blank page for each text line.
@@ -258,7 +261,7 @@ function drawFooter(doc: PDFKit.PDFDocument) {
   doc.page.margins.bottom = 0;
   doc.strokeColor(BORDER).lineWidth(0.5)
     .moveTo(MARGIN, footerY).lineTo(MARGIN + COL_W, footerY).stroke();
-  doc.font("Helvetica").fontSize(7.5).fillColor(TEXT_MUTED)
+  doc.font(font).fontSize(7.5).fillColor(TEXT_MUTED)
     .text(
       `NoLSAF · Dar es Salaam, Tanzania · support@nolsaf.com · nolsaf.com`,
       MARGIN, footerY + 8, { align: "center", width: COL_W }
@@ -268,6 +271,144 @@ function drawFooter(doc: PDFKit.PDFDocument) {
       MARGIN, footerY + 20, { align: "center", width: COL_W }
     );
   doc.page.margins.bottom = bottomMargin;
+}
+
+type PublicLongStayTerms = NonNullable<ReturnType<typeof publicLongStayView>>;
+const longStayBillLabels = {
+  electricity: "Electricity",
+  water: "Water",
+  internet: "Internet",
+  security: "Security",
+  serviceCharge: "Property service charge",
+} satisfies Record<keyof PublicLongStayTerms["utilities"], string>;
+
+export function generateLongStayPaymentGuidePdf(input: {
+  homeTitle: string;
+  area: string;
+  currency: string;
+  termMonths: number;
+  deposit: number;
+  utilities: PublicLongStayTerms["utilities"];
+  billEstimates: PublicLongStayTerms["billEstimates"];
+  price: NonNullable<ReturnType<typeof publicLongStayPrice>>;
+}): Promise<Buffer> {
+  const { price, deposit, termMonths, currency } = input;
+  const money = (amount: number) => fmtMoney(amount, currency);
+  const landlordTotal = price.balanceDue + deposit;
+  const laterMonths = termMonths - price.upfrontMonths;
+  const rentMonths = (count: number) => `${count} ${count === 1 ? "month" : "months"}`;
+  const billKeys = Object.keys(longStayBillLabels) as (keyof typeof longStayBillLabels)[];
+  const included = billKeys.filter((key) => input.utilities?.[key] === "INCLUDED");
+  const separate = billKeys.filter((key) => input.utilities?.[key] === "TENANT");
+  const gutter = 22;
+  const column = (COL_W - gutter) / 2;
+  const right = MARGIN + column + gutter;
+  return buildBuffer((doc) => {
+    const fonts = registerNrmsFonts(doc);
+    const copy = (text: string, x = MARGIN, width = COL_W) => {
+      doc.font(fonts.regular).fontSize(9.5).fillColor(TEXT_MUTED).text(text, x, doc.y, { width, lineGap: 2 });
+    };
+    const label = (text: string, x = MARGIN, width = COL_W) => {
+      doc.font(fonts.bold).fontSize(10).fillColor(DARK).text(text, x, doc.y, { width });
+      doc.y += 4;
+    };
+    const section = (text: string) => {
+      doc.y += 14;
+      const y = doc.y;
+      doc.moveTo(MARGIN, y).lineTo(MARGIN + COL_W, y).strokeColor(BORDER).lineWidth(0.7).stroke();
+      doc.y += 9;
+      doc.font(fonts.bold).fontSize(12).fillColor(TEXT_MAIN).text(text, MARGIN, doc.y, { width: COL_W });
+      doc.y += 8;
+    };
+    const amount = (value: number, x: number, width: number) => {
+      doc.font(fonts.bold).fontSize(19).fillColor(TEAL).text(money(value), x, doc.y, { width });
+      doc.y += 4;
+    };
+    const row = (name: string, value: string, x: number, width: number, valueWidth = 86) => {
+      const y = doc.y;
+      doc.font(fonts.regular).fontSize(9.5).fillColor(TEXT_MAIN).text(name, x, y, { width: width - valueWidth - 6 });
+      const leftEnd = doc.y;
+      doc.font(fonts.bold).text(value, x + width - valueWidth, y, { width: valueWidth, align: "right" });
+      doc.y = Math.max(leftEnd, doc.y) + 4;
+    };
+    const columns = (left: () => void, other: () => void) => {
+      const start = doc.y;
+      left();
+      const leftEnd = doc.y;
+      doc.y = start;
+      other();
+      doc.y = Math.max(leftEnd, doc.y);
+    };
+
+    doc.font(fonts.bold).fontSize(19).fillColor(TEAL).text("NoLSAF", MARGIN, 39);
+    doc.font(fonts.regular).fontSize(9).fillColor(TEXT_MUTED)
+      .text("LONG-STAY RENTALS", MARGIN, 46, { width: COL_W, align: "right" });
+    doc.strokeColor(TEAL).lineWidth(1.3).moveTo(MARGIN, 68).lineTo(PAGE_W - MARGIN, 68).stroke();
+    doc.font(fonts.bold).fontSize(24).fillColor(TEXT_MAIN).text("Long-stay payment guide", MARGIN, 81);
+    doc.font(fonts.bold).fontSize(11).fillColor(TEAL)
+      .text(input.homeTitle.trim().replace(/\s+/g, " "), MARGIN, doc.y + 4, { width: COL_W, height: 28, ellipsis: true });
+    copy([`${rentMonths(termMonths)} minimum lease`, input.area].filter(Boolean).join("  |  "));
+    const summaryY = doc.y + 12;
+    doc.roundedRect(MARGIN, summaryY, COL_W, 66, 5).fill(LIGHT_TEAL);
+    doc.y = summaryY + 10;
+    columns(() => {
+      label("Total through move-in", MARGIN + 12, column);
+      amount(price.bookingAmount + landlordTotal, MARGIN + 12, column);
+    }, () => {
+      label("Rent at this lease term", right, column - 12);
+      copy(`${money(price.monthlyRent)} per month`, right, column - 12);
+      copy(`${rentMonths(price.upfrontMonths)} paid upfront`, right, column - 12);
+    });
+    doc.y = summaryY + 66;
+
+    section("Payment schedule");
+    columns(() => {
+      label("1. Booking payment to NoLSAF", MARGIN, column);
+      amount(price.bookingAmount, MARGIN, column);
+      row("First month’s rent", money(price.monthlyRent), MARGIN, column);
+      row("One-time service fee", money(price.tenantFee), MARGIN, column);
+      copy("Pay by card within 48 hours after both parties sign. NoLSAF holds the booking payment until move-in is confirmed and deducts the landlord’s commission from the landlord’s payout.", MARGIN, column);
+    }, () => {
+      label("2. Pay the landlord at move-in", right, column);
+      amount(landlordTotal, right, column);
+      row("Remaining upfront rent", money(price.balanceDue), right, column);
+      row(deposit > 0 ? "Refundable security deposit" : "Security deposit", deposit > 0 ? money(deposit) : "None required", right, column);
+      copy(landlordTotal > 0
+        ? "Walk through the home first. Pay the landlord using the method in the lease and record the handover in the app. The landlord holds any security deposit."
+        : "There is no additional upfront rent or security deposit to pay at handover.", right, column);
+    });
+
+    section("Utilities and costs outside the move-in total");
+    columns(() => {
+      label("Included in rent", MARGIN, column);
+      copy(included.length ? included.map((key) => longStayBillLabels[key]).join(", ") : "No included bills are listed.", MARGIN, column);
+    }, () => {
+      label("Paid separately", right, column);
+      if (!separate.length) copy("No separate utility bills are listed.", right, column);
+      for (const key of separate) {
+        const estimate = input.billEstimates?.[key];
+        row(longStayBillLabels[key], estimate != null && estimate > 0 ? `${money(estimate)} / mo` : "No estimate listed", right, column, 108);
+      }
+    });
+    doc.y += 4;
+    if (separate.length) copy("Listed monthly amounts are estimates. Actual bills depend on the provider and your usage.");
+    if (laterMonths > 0) copy(`After the prepaid period, ${rentMonths(laterMonths)} of rent are due monthly under the lease.`);
+    copy("Any stamp duty or registration fee that applies is handled separately under the lease.");
+
+    section("Deposit and the condition of the home");
+    columns(() => {
+      label(deposit > 0 ? "When the deposit is returned" : "No security deposit on this listing", MARGIN, column);
+      copy(deposit > 0
+        ? "The landlord returns the deposit within 14 days after you hand back the home, less reasonable repair costs for documented damage beyond normal wear and tear. The landlord provides a written breakdown of any deductions."
+        : "No deposit is included in the move-in total. Record the condition of the home at both handovers so both parties have a clear record.", MARGIN, column);
+    }, () => {
+      label("Keep a record at both handovers", right, column);
+      copy("Walk through the home together and capture dated photos of the same areas at move-in and move-out. If you disagree about damage, report it in NoLSAF before the stay is closed and keep the photos and written claim in the app.", right, column);
+    });
+    doc.y += 12;
+    copy("This guide uses current rates for the minimum lease. Your signed lease sets the final payment terms.");
+    drawFooter(doc, fonts.regular);
+  }, { info: { Title: "NoLSAF Long-stay payment guide", Author: "NoLSAF" } });
 }
 
 // ─── Receipt-style helpers (used by the owner Payout Receipt) ─────────────────
@@ -320,6 +461,8 @@ export interface BookingTicketData {
   checkIn: Date | string;
   checkOut: Date | string;
   rooms: number;
+  /** How the stay is sold, so the count reads "Rooms", "Units" or "Entire place". Defaults to rooms. */
+  bookingStyle?: StayBookingStyle;
   totalAmount: number | string;
   currency?: string;
   includeTransport?: boolean;
@@ -361,7 +504,7 @@ export async function generateBookingTicketPdf(data: BookingTicketData): Promise
       (new Date(data.checkOut).getTime() - new Date(data.checkIn).getTime()) / 86400000
     ));
     drawRow(doc, "Duration", `${nights} night${nights !== 1 ? "s" : ""}`);
-    drawRow(doc, "Rooms", String(data.rooms));
+    drawRow(doc, ...stayCountRow(data.bookingStyle, data.rooms));
     drawRow(doc, "Total Amount", fmtMoney(data.totalAmount, data.currency), true);
     drawDivider(doc);
 
@@ -416,6 +559,11 @@ export interface CustomerBookingReceiptData {
     balanceDue?: number;
     confirmationTitle?: string;
     confirmationCopy?: string;
+    referenceLabel?: string;
+    hideBalance?: boolean;
+    watermark?: string;
+    showBarcode?: boolean;
+    qrLabel?: string;
   };
 }
 
@@ -438,12 +586,21 @@ export async function generateCustomerBookingReceiptPdf(data: CustomerBookingRec
 
   return buildBuffer((doc) => {
     const fonts = registerNrmsFonts(doc);
+    const d = data.document ?? {};
     let y = M;
+
+    if (d.watermark) {
+      const center = { x: A5_W / 2, y: A5_H * 0.72 };
+      doc.save()
+        .rotate(-12, { origin: [center.x, center.y] })
+        .font(fonts.bold).fontSize(40).fillColor(TEAL).fillOpacity(0.11)
+        .text(d.watermark, M, center.y - 24, { width: W, align: "center", lineBreak: false });
+      doc.restore();
+    }
 
     doc.font(fonts.bold).fontSize(15).fillColor(TEXT_MAIN).text("NoLSAF", M, y, { lineBreak: false });
     doc.font(fonts.regular).fontSize(7).fillColor(TEXT_MUTED)
       .text("Quality Stay for Every Wallet", M, y + 19, { lineBreak: false });
-    const d = data.document ?? {};
     const balanceDue = Math.max(0, Number(d.balanceDue || 0));
     doc.font(fonts.bold).fontSize(17).fillColor(TEAL)
       .text(d.title || "BOOKING RECEIPT", M, y, { width: W, align: "right", lineBreak: false });
@@ -471,7 +628,7 @@ export async function generateCustomerBookingReceiptPdf(data: CustomerBookingRec
     }
     const reservationMeta = [
       data.propertyLocation,
-      `Code ${data.bookingCode}`,
+      `${d.referenceLabel || "Code"} ${data.bookingCode}`,
       data.invoiceNumber ? `Invoice ${data.invoiceNumber}` : null,
     ].filter(Boolean).join(" | ");
     doc.font(fonts.regular).fontSize(7.2).fillColor(TEXT_MUTED)
@@ -508,13 +665,15 @@ export async function generateCustomerBookingReceiptPdf(data: CustomerBookingRec
       .text("Amount received", totalsX, y, { width: 98, lineBreak: false });
     doc.font(fonts.bold).fontSize(8.5).fillColor(TEXT_MAIN)
       .text(fmtMoney(data.totalAmount, currency), totalsX + 98, y, { width: totalsW - 98, align: "right", lineBreak: false });
-    y += 17;
-    doc.strokeColor(BORDER).lineWidth(0.7).moveTo(totalsX, y).lineTo(M + W, y).stroke();
-    y += 8;
-    doc.font(fonts.bold).fontSize(8.5).fillColor(TEXT_MAIN)
-      .text("BALANCE", totalsX, y, { width: 98, lineBreak: false });
-    doc.font(fonts.bold).fontSize(9).fillColor(TEAL)
-      .text(fmtMoney(balanceDue, currency), totalsX + 98, y, { width: totalsW - 98, align: "right", lineBreak: false });
+    if (!d.hideBalance) {
+      y += 17;
+      doc.strokeColor(BORDER).lineWidth(0.7).moveTo(totalsX, y).lineTo(M + W, y).stroke();
+      y += 8;
+      doc.font(fonts.bold).fontSize(8.5).fillColor(TEXT_MAIN)
+        .text("BALANCE", totalsX, y, { width: 98, lineBreak: false });
+      doc.font(fonts.bold).fontSize(9).fillColor(TEAL)
+        .text(fmtMoney(balanceDue, currency), totalsX + 98, y, { width: totalsW - 98, align: "right", lineBreak: false });
+    }
     y += 34;
 
     doc.strokeColor(TEAL).lineWidth(0.8).moveTo(M, y).lineTo(M + W, y).stroke();
@@ -527,8 +686,15 @@ export async function generateCustomerBookingReceiptPdf(data: CustomerBookingRec
       try {
         doc.image(data.qrPng, M + W - 68, y - 2, { fit: [62, 62] });
         doc.font(fonts.bold).fontSize(5.5).fillColor(TEXT_MUTED)
-          .text("VERIFY", M + W - 68, y + 62, { width: 62, align: "center", lineBreak: false });
+          .text(d.qrLabel || "VERIFY", M + W - 68, y + 62, { width: 62, align: "center", lineBreak: false });
       } catch { /* QR remains optional. */ }
+    }
+
+    if (d.showBarcode) {
+      const barcodeY = A5_H - 107;
+      drawCode128Barcode(doc, data.receiptNumber, (A5_W - 218) / 2, barcodeY, 218, 24, { preserveCase: true });
+      doc.font("Courier-Bold").fontSize(7).fillColor(TEXT_MAIN)
+        .text(data.receiptNumber, M, barcodeY + 29, { width: W, align: "center", lineBreak: false });
     }
 
     doc.page.margins.bottom = 0;
@@ -1062,6 +1228,145 @@ export async function generateOwnerDisbursementPdf(data: OwnerDisbursementData):
     doc.strokeColor(BORDER).lineWidth(0.5).moveTo(margin, pageHeight - 31).lineTo(margin + width, pageHeight - 31).stroke();
     doc.font(fonts.regular).fontSize(7).fillColor(TEXT_MUTED)
       .text("NoLSAF  |  payments@nolsaf.com  |  nolsaf.com", margin, pageHeight - 24, { width, align: "center", lineBreak: false });
+    doc.page.margins.bottom = margin;
+  }, { size: "A5", margin });
+}
+
+// ─── 3a. Sales partner payout receipt ─────────────────────────────────────────
+
+export interface SalesPayoutReceiptData {
+  receiptNumber: string;
+  withdrawalReference: string;
+  partnerName: string;
+  agentCode: string;
+  earningsCount: number;
+  grossAmount: number;
+  deductionAmount: number;
+  withholdingTaxRate: number | null;
+  withholdingTaxAmount: number;
+  netPaid: number;
+  currency?: string;
+  paymentMethod?: string | null;
+  providerReference?: string | null;
+  nolsafReference?: string | null;
+  maskedDestination?: string | null;
+  paidAt: Date | string | null;
+  timeZone?: string;
+  disclaimer?: string;
+  /** Verification QR PNG bytes */
+  qrPng?: Buffer | null;
+}
+
+/**
+ * Sales partner payout receipt, in the same A5 family as the owner payout
+ * receipt (generateOwnerDisbursementPdf): masthead, teal rule, amount card with
+ * the verification QR, labelled fact cards, watermark and the footer zone with
+ * the statement line, barcode, reference and contact line.
+ */
+export async function generateSalesPayoutReceiptPdf(data: SalesPayoutReceiptData): Promise<Buffer> {
+  const pageWidth = 419.53;
+  const pageHeight = 595.28;
+  const margin = 34;
+  const width = pageWidth - margin * 2;
+  const cur = data.currency || "TZS";
+  const timeZone = data.timeZone || "Africa/Dar_es_Salaam";
+  const money = (value: number) => `${cur} ${Number(value || 0).toLocaleString("en-US", { maximumFractionDigits: 2 })}`;
+
+  return buildBuffer((doc) => {
+    const fonts = registerNrmsFonts(doc);
+    let y = margin;
+
+    doc.font(fonts.bold).fontSize(17).fillColor(TEXT_MAIN).text("NoLSAF", margin, y, { width: 150, lineBreak: false });
+    doc.font(fonts.regular).fontSize(8).fillColor(TEXT_MAIN).text("NoLS Africa Co LTD", margin, y + 22, { lineBreak: false });
+    doc.font(fonts.regular).fontSize(7.5).fillColor(TEXT_MUTED).text("Quality Stay For Every Wallet", margin, y + 35, { lineBreak: false });
+    doc.font(fonts.bold).fontSize(16).fillColor(TEAL).text("PAYOUT RECEIPT", margin, y, { width, align: "right", lineBreak: false });
+    doc.font("Courier-Bold").fontSize(8).fillColor(TEXT_MAIN).text(data.receiptNumber, margin, y + 24, { width, align: "right", lineBreak: false });
+    y += 58;
+    doc.strokeColor(TEAL).lineWidth(1.5).moveTo(margin, y).lineTo(margin + width, y).stroke();
+    y += 14;
+
+    const cardH = 76;
+    const hasQr = Boolean(data.qrPng && data.qrPng.length > 0);
+    doc.roundedRect(margin, y, width, cardH, 6).fillAndStroke("#f7fbfa", BORDER);
+    doc.font(fonts.bold).fontSize(7).fillColor(TEAL).text("SALES PARTNER PAYOUT", margin + 12, y + 11, { characterSpacing: 0.8, lineBreak: false });
+    doc.font(fonts.bold).fontSize(22).fillColor(TEXT_MAIN).text(money(data.netPaid), margin + 12, y + 27, { width: width - 100, lineBreak: false });
+    doc.roundedRect(margin + 12, y + 54, 40, 15, 4).fill("#dcfce7");
+    doc.font(fonts.bold).fontSize(7.5).fillColor("#166534").text("PAID", margin + 12, y + 58, { width: 40, align: "center", lineBreak: false });
+    doc.font(fonts.regular).fontSize(7.5).fillColor(TEXT_MUTED).text(fmtDateTime(data.paidAt, timeZone), margin + 58, y + 58, { width: width - 160, lineBreak: false });
+    if (hasQr) {
+      try {
+        doc.image(data.qrPng as Buffer, margin + width - 70, y + 6, { fit: [56, 56] });
+        doc.font(fonts.bold).fontSize(5.5).fillColor(TEXT_MUTED).text("SCAN TO VERIFY", margin + width - 76, y + 64, { width: 68, align: "center", lineBreak: false });
+      } catch { /* QR is decorative */ }
+    }
+    y += cardH + 16;
+
+    const section = (title: string) => {
+      doc.font(fonts.bold).fontSize(8).fillColor(TEAL).text(title, margin, y, { characterSpacing: 0.8, lineBreak: false });
+      y += 16;
+    };
+    type Fact = { label: string; value: string | null | undefined; mono?: boolean };
+    const ROW_H = 34;
+    const PAD = 12;
+    const factCard = (rows: Array<[Fact, Fact?]>) => {
+      const cardHeight = rows.length * ROW_H;
+      const half = width / 2;
+      doc.roundedRect(margin, y, width, cardHeight, 6).fillAndStroke(RCPT_BG, BORDER);
+      rows.forEach(([leftFact, rightFact], index) => {
+        const rowY = y + index * ROW_H;
+        if (index > 0) doc.strokeColor(RCPT_BORDER).lineWidth(0.6).moveTo(margin + PAD, rowY).lineTo(margin + width - PAD, rowY).stroke();
+        if (rightFact) doc.strokeColor(RCPT_BORDER).lineWidth(0.6).moveTo(margin + half, rowY + 7).lineTo(margin + half, rowY + ROW_H - 7).stroke();
+        const draw = (fact: Fact, x: number, cellW: number) => {
+          doc.font(fonts.bold).fontSize(6.2).fillColor(RCPT_LABEL).text(fact.label.toUpperCase(), x, rowY + 8, { width: cellW, characterSpacing: 0.8, lineBreak: false });
+          if (!fact.value || fact.value === "Not recorded") {
+            doc.font(fonts.regular).fontSize(8.5).fillColor(TEXT_MUTED).text("Not recorded", x, rowY + 18, { width: cellW, lineBreak: false });
+          } else {
+            doc.font(fact.mono ? "Courier" : fonts.bold).fontSize(fact.mono ? 8 : 9).fillColor(RCPT_VALUE)
+              .text(String(fact.value), x, rowY + 18, { width: cellW, height: 12, ellipsis: true });
+          }
+        };
+        draw(leftFact, margin + PAD, rightFact ? half - PAD * 2 : width - PAD * 2);
+        if (rightFact) draw(rightFact, margin + half + PAD, half - PAD * 2);
+      });
+      y += cardHeight;
+    };
+
+    section("PAYOUT INFORMATION");
+    factCard([
+      [{ label: "Paid to", value: data.partnerName }, { label: "Account", value: data.maskedDestination }],
+      [{ label: "Method", value: data.paymentMethod }, { label: "Provider reference", value: data.providerReference, mono: true }],
+      [{ label: "NoLSAF reference", value: data.nolsafReference || data.receiptNumber, mono: true }],
+    ]);
+    y += 14;
+    section("EARNINGS");
+    factCard([
+      [{ label: "Withdrawal", value: data.withdrawalReference, mono: true }, { label: "Partner ID", value: data.agentCode, mono: true }],
+      [{ label: "Earnings", value: `${data.earningsCount} commission entr${data.earningsCount === 1 ? "y" : "ies"}` }, { label: "Gross", value: money(data.grossAmount) }],
+      [
+        { label: data.withholdingTaxRate ? `Withholding tax (${data.withholdingTaxRate}%)` : "Withholding tax", value: data.withholdingTaxAmount ? `- ${money(data.withholdingTaxAmount)}` : "None" },
+        { label: "Deductions", value: data.deductionAmount ? `- ${money(data.deductionAmount)}` : "None" },
+      ],
+    ]);
+
+    doc.save();
+    doc.opacity(0.04).fillColor(TEAL).font(fonts.bold).fontSize(54);
+    doc.rotate(-32, { origin: [pageWidth / 2, pageHeight / 2] });
+    doc.text("NoLSAF", 40, pageHeight / 2 - 40, { width: pageWidth - 80, align: "center", lineBreak: false });
+    doc.fontSize(13).text("SALES PAYOUT", 40, pageHeight / 2 + 18, { width: pageWidth - 80, align: "center", characterSpacing: 2.4, lineBreak: false });
+    doc.restore();
+
+    doc.page.margins.bottom = 0;
+    const noteY = Math.max(y + 14, pageHeight - 112);
+    doc.font(fonts.regular).fontSize(7.5).fillColor(TEXT_MAIN).text(
+      data.disclaimer ||
+        "Confirms NoLSAF sent this sales partner payout to the account shown. Not an AzamPay, bank or mobile network receipt, and not a fiscal tax receipt.",
+      margin, noteY, { width, align: "center" },
+    );
+    const barcodeY = pageHeight - 71;
+    drawCode128Barcode(doc, data.receiptNumber, margin + 91, barcodeY, width - 182, 23);
+    doc.font("Courier-Bold").fontSize(7).fillColor(TEXT_MAIN).text(data.receiptNumber, margin, barcodeY + 27, { width, align: "center", lineBreak: false });
+    doc.strokeColor(BORDER).lineWidth(0.5).moveTo(margin, pageHeight - 31).lineTo(margin + width, pageHeight - 31).stroke();
+    doc.font(fonts.regular).fontSize(7).fillColor(TEXT_MUTED).text("NoLSAF  |  payments@nolsaf.com  |  nolsaf.com", margin, pageHeight - 24, { width, align: "center", lineBreak: false });
     doc.page.margins.bottom = margin;
   }, { size: "A5", margin });
 }

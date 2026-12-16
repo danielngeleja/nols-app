@@ -1,5 +1,6 @@
 "use client";
 
+import { OperatorSupportContext, type OperatorSupportDetails } from "@/components/admin/OperatorSupportContext";
 import { useEffect, useState, useCallback, useRef, useMemo } from "react";
 import {
   MessageSquare,
@@ -130,6 +131,7 @@ type Conversation = {
 };
 
 type FullConversation = Conversation & {
+  supportContext?: OperatorSupportDetails | null;
   messages: Array<{
     id: number;
     role: "user" | "assistant" | "agent";
@@ -155,7 +157,10 @@ export default function AIAgentsPage() {
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
   const pageSize = 10;
+  const listGeneration=useRef(0);
+  const detailGeneration=useRef(0),detailTarget=useRef<number|null>(null);
   const [viewingConversation, setViewingConversation] = useState<FullConversation | null>(null);
+  const [operatorOnly,setOperatorOnly]=useState(false);
   const [filter, setFilter] = useState<"all" | "needsFollowUp" | "followedUp">("needsFollowUp");
   const [searchQuery, setSearchQuery] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
@@ -193,6 +198,7 @@ export default function AIAgentsPage() {
   }, [timeRange]);
 
   const loadConversations = useCallback(async () => {
+    const current=++listGeneration.current;
     setLoading(true);
     setError(null);
     try {
@@ -202,6 +208,7 @@ export default function AIAgentsPage() {
         pageSize,
         sortBy: "updatedAt",
         sortOrder: "desc",
+        ...(operatorOnly?{source:"operator"}:{}),
       };
       // "needsFollowUp" is the Open view and "followedUp" the Resolved view.
       if (filter === "needsFollowUp") {
@@ -218,19 +225,20 @@ export default function AIAgentsPage() {
         pageSize: number;
       }>("/api/admin/chatbot/conversations", { params });
 
-      if (response.data.success) {
+      if (current===listGeneration.current && response.data.success) {
         setConversations(response.data.conversations || []);
         setTotal(response.data.total || 0);
       }
     } catch (err: any) {
+      if(current!==listGeneration.current)return;
       console.error("Failed to load conversations", err);
       const errorMessage = err?.response?.data?.error || err?.message || "Failed to load conversations";
       setError(errorMessage);
       showToast("error", "Failed to Load Conversations", errorMessage);
     } finally {
-      setLoading(false);
+      if(current===listGeneration.current)setLoading(false);
     }
-  }, [page, filter]);
+  }, [page, filter, operatorOnly]);
 
   // Debounce search input
   useEffect(() => {
@@ -259,6 +267,8 @@ export default function AIAgentsPage() {
       return;
     }
 
+    if(detailTarget.current!==id){detailTarget.current=id;setAgentReply("");setFollowUpNotes("");}
+    const current=++detailGeneration.current;
     setLoadingConversationDetails(true);
     setConversationDetailsError(null);
     try {
@@ -268,16 +278,18 @@ export default function AIAgentsPage() {
         conversation: FullConversation;
       }>(`/api/admin/chatbot/conversations/${id}`);
 
-      if (response.data.success) {
+      if(current!==detailGeneration.current)return;
+      if (response.data.success && response.data.conversation?.id===id) {
         setViewingConversation(response.data.conversation);
       }
     } catch (err: any) {
+      if(current!==detailGeneration.current)return;
       console.error("Failed to load conversation details", err);
       const errorMessage = err?.response?.data?.error || err?.message || "Failed to load conversation details";
       setConversationDetailsError(errorMessage);
       showToast("error", "Failed to Load Conversation", errorMessage);
     } finally {
-      setLoadingConversationDetails(false);
+      if(current===detailGeneration.current)setLoadingConversationDetails(false);
     }
   }, []);
 
@@ -293,6 +305,7 @@ export default function AIAgentsPage() {
       return;
     }
 
+    if(viewingConversation?.supportContext && sanitizedNotes.length<5){showToast("warning","Close-out note required","Explain how this support request was handled before resolving it.");return;}
     setMarkingFollowUp(true);
     try {
       authify();
@@ -438,8 +451,17 @@ export default function AIAgentsPage() {
    * not need a Suspense boundary.
    * ──────────────────────────────────────────────────────────────────────── */
 
+  const supportOpenRef = useRef<{ requestId: number; promise: Promise<{ data: { ok: boolean; conversationId: number } }> } | null>(null);
   useEffect(() => {
-    const id = Number(new URLSearchParams(window.location.search).get("conversation"));
+    const params=new URLSearchParams(window.location.search),requestId=Number(params.get("supportRequest"));
+    if(Number.isSafeInteger(requestId)&&requestId>0){
+      let active=true;setOperatorOnly(true);
+      // React development effect replays share the same opening request.
+      if(supportOpenRef.current?.requestId!==requestId)supportOpenRef.current={requestId,promise:api.post<{ok:boolean;conversationId:number}>(`/api/admin/support/operator-requests/${requestId}/open`)};
+      void supportOpenRef.current.promise.then(result=>{if(!active)return;if(!result.data.ok)throw new Error("Support request could not open.");return loadConversationDetails(result.data.conversationId);}).catch(failure=>{if(active)showToast("error","Support request unavailable",failure?.response?.data?.error||"Refresh to retry opening the existing support record.");});
+      return()=>{active=false;};
+    }
+    const id = Number(params.get("conversation"));
     if (Number.isInteger(id) && id > 0) void loadConversationDetails(id);
     // Only on arrival; later navigation within the page is handled by clicks.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -468,10 +490,12 @@ export default function AIAgentsPage() {
   /* ── conversation drawer ──────────────────────────────────────────────── */
 
   const closeDetails = useCallback(() => {
+    if(sendingReply||markingFollowUp)return;
+    ++detailGeneration.current;detailTarget.current=null;
     setViewingConversation(null);
     setFollowUpNotes("");
     setAgentReply("");
-  }, []);
+  }, [sendingReply,markingFollowUp]);
 
   const transcriptRef = useRef<HTMLDivElement>(null);
 
@@ -859,6 +883,7 @@ export default function AIAgentsPage() {
             )}
           </div>
 
+          <button type="button" aria-pressed={operatorOnly} onClick={()=>{setOperatorOnly(value=>!value);setPage(1);}} className={`rounded-md border border-solid px-3 py-2 text-xs font-semibold ${operatorOnly?"border-emerald-700 bg-emerald-50 text-emerald-900":"border-slate-200 text-slate-600"}`}>Operator support</button>
           <div className="inline-flex items-center gap-0.5 rounded-lg bg-neutral-100 p-0.5">
             {[
               { key: "needsFollowUp" as const, label: "Open", count: openCount },
@@ -1272,7 +1297,7 @@ export default function AIAgentsPage() {
                             />
                             <div className="flex items-center justify-between gap-3 px-3 pb-2">
                               <span className="text-[11px] text-neutral-400">
-                                Shows in their chat as NoLSAF Support · Ctrl + Enter to send
+                                {conv.supportContext ? "Sent to the operator’s app inbox · Ctrl + Enter to send" : "Shows in their chat as NoLSAF Support · Ctrl + Enter to send"}
                               </span>
                               <button
                                 type="button"
@@ -1294,6 +1319,7 @@ export default function AIAgentsPage() {
 
                   {/* ── Right: facts + internal close-out ── */}
                   <aside className="flex min-h-0 w-full flex-shrink-0 flex-col overflow-y-auto border-0 border-t border-solid border-neutral-200 bg-white md:w-[300px] md:border-l md:border-t-0">
+                    {conv.supportContext ? <OperatorSupportContext key={conv.id} context={conv.supportContext} conversationId={conv.id} onChanged={()=>{void loadConversationDetails(conv.id);void loadConversations();}}/> : null}
                     <div className="px-5 py-4">
                       <p className="text-[10px] font-bold uppercase tracking-[0.1em] text-neutral-500">Details</p>
                       <dl className="mt-2.5 space-y-2">

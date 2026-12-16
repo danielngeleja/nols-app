@@ -1,3 +1,5 @@
+import { openOperatorSupport } from "../lib/operatorSupport.js";
+import { blockImpersonated } from "../middleware/auth.js";
 import { Router } from "express";
 import type { RequestHandler } from "express";
 import { prisma } from "@nolsaf/prisma";
@@ -71,4 +73,9 @@ router.get("/overview", async (_req, res) => {
   }
 });
 
+router.post("/operator-requests/:id/open",blockImpersonated as unknown as RequestHandler,async(req,res)=>{
+  const id=Number(req.params.id);if(!Number.isSafeInteger(id)||id<=0)return res.status(400).json({error:"Invalid support request"});
+  try{const conversation=await openOperatorSupport(prisma,req,id);return res.json({ok:true,conversationId:conversation.id});}
+  catch(error:any){return res.status(error.status|| (error.code==="P2034"?409:503)).json({error:error.status?error.message:error.code==="P2034"?"Another admin opened this request. Retry to load the existing thread.":"Support request could not open."});}
+});
 export default router;

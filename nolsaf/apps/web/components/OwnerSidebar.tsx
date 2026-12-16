@@ -6,7 +6,9 @@ import {
   Calendar, Wallet, FileText, PlusSquare, LayoutDashboard,
   ChevronDown, ChevronLeft, ChevronRight, Users, HandHeart, CalendarDays,
   CheckCircle2, Building2, BadgeCheck, LogIn, LogOut, BarChart3, BedDouble,
-  LayoutGrid, Clock, Receipt, Archive, Bell,
+  LayoutGrid, Clock, Receipt, Archive, Bell, ShieldCheck, Star,
+  CalendarRange,
+  PartyPopper,
 } from "lucide-react";
 import apiClient from "@/lib/apiClient";
 
@@ -21,7 +23,7 @@ function CollapseBtn({
   const sty = active
     ? { background: "rgba(255,255,255,0.18)", boxShadow: "0 2px 8px rgba(0,0,0,0.25)" }
     : { background: "rgba(255,255,255,0.06)" };
-  const cls = "group relative flex items-center justify-center w-10 h-10 rounded-xl transition-all duration-200 no-underline";
+  const cls = "group relative flex items-center justify-center w-10 h-10 rounded-md transition-all duration-200 no-underline";
   const inner = (
     <>
       <Icon className="w-5 h-5" style={{ color: active ? "#ffffff" : "rgba(255,255,255,0.65)" }} aria-hidden />
@@ -89,7 +91,7 @@ function SubItem({
       </span>
       {count !== undefined && count > 0 ? (
         <span
-          className="shrink-0 rounded-full px-[7px] py-px text-[10px] font-bold leading-[1.4] tabular-nums"
+          className="shrink-0 rounded-md px-[7px] py-px text-[10px] font-bold leading-[1.4] tabular-nums"
           style={tone === "alert"
             ? { background: "rgba(251,191,36,0.22)", color: "#fde68a" }
             : { background: "rgba(94,234,212,0.16)", color: "#5eead4" }}
@@ -120,10 +122,10 @@ function Section({
         type="button"
         onClick={onClick}
         aria-expanded={isOpen}
-        className="w-full group flex appearance-none items-center gap-3 rounded-2xl border-0 bg-transparent px-2 py-2.5 transition-colors duration-200 hover:bg-white/[0.05]"
+        className="w-full group flex appearance-none items-center gap-3 rounded-lg border-0 bg-transparent px-2 py-1.5 transition-colors duration-200 hover:bg-white/[0.05]"
       >
         <span
-          className="flex-shrink-0 w-8 h-8 rounded-xl flex items-center justify-center transition-all duration-200"
+          className="flex-shrink-0 w-8 h-8 rounded-md flex items-center justify-center transition-all duration-200"
           style={active
             ? { background: "rgba(94,234,212,0.16)" }
             : { background: "rgba(255,255,255,0.07)" }
@@ -163,12 +165,12 @@ function TopItem({
   return (
     <Link
       href={href}
-      className="group no-underline flex items-center gap-3 px-2 py-2.5 rounded-2xl transition-colors duration-200 hover:bg-white/[0.05]"
+      className="group no-underline flex items-center gap-3 px-2 py-1.5 rounded-lg transition-colors duration-200 hover:bg-white/[0.05]"
       aria-current={active ? "page" : undefined}
       style={active ? { background: "rgba(255,255,255,0.10)" } : { background: "transparent" }}
     >
       <span
-        className="flex-shrink-0 w-8 h-8 rounded-xl flex items-center justify-center transition-all duration-200"
+        className="flex-shrink-0 w-8 h-8 rounded-md flex items-center justify-center transition-all duration-200"
         style={active ? { background: "rgba(94,234,212,0.16)" } : { background: "rgba(255,255,255,0.07)" }}
       >
         <Icon className="w-[17px] h-[17px]" style={{ color: active ? "#5eead4" : "rgba(255,255,255,0.6)" }} aria-hidden />
@@ -177,7 +179,7 @@ function TopItem({
         style={{ color: active ? "#ffffff" : "rgba(255,255,255,0.82)" }}>
         {label}
       </span>
-      {count !== undefined && count > 0 && <span className="ml-auto rounded-full bg-rose-500 px-1.5 py-0.5 text-[10px] font-bold text-white">{count > 99 ? "99+" : count}</span>}
+      {count !== undefined && count > 0 && <span className="ml-auto rounded-md bg-rose-500 px-1.5 py-0.5 text-[10px] font-bold text-white">{count > 99 ? "99+" : count}</span>}
     </Link>
   );
 }
@@ -193,6 +195,7 @@ function Divider() {
 function isFrontDeskPath(path: string) {
   return (
     path === "/owner/bookings" ||
+    path === "/owner/event-requests" ||
     path.startsWith("/owner/bookings/") ||
     path === "/owner/properties/availability" ||
     /^\/owner\/properties\/[^/]+\/(availability|layout)(\/|$)/.test(path)
@@ -216,6 +219,23 @@ export default function OwnerSidebar({ collapsed = false, unreadCount = 0 }: { c
   const [groupStaysOpen, setGroupStaysOpen] = useState(startIn === "groupStays");
   const [checkedInCount, setCheckedInCount] = useState<number>(0);
   const [checkoutDueCount, setCheckoutDueCount] = useState<number>(0);
+  const [hasApprovedEventHire, setHasApprovedEventHire] = useState(false);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const load = async () => {
+      try {
+        const { data } = await api.get("/api/owner/event-hire/approved", { signal: controller.signal, timeout: 10000 });
+        if (!controller.signal.aborted) setHasApprovedEventHire((Array.isArray(data?.items) && data.items.length > 0) || data?.hasBookings === true);
+      } catch {
+        if (!controller.signal.aborted) setHasApprovedEventHire(false);
+      }
+    };
+    void load();
+    const onFocus = () => { if (document.visibilityState === "visible") void load(); };
+    window.addEventListener("focus", onFocus);
+    return () => { controller.abort(); window.removeEventListener("focus", onFocus); };
+  }, [initialPath]);
 
   useEffect(() => {
     let mounted = true;
@@ -265,8 +285,77 @@ export default function OwnerSidebar({ collapsed = false, unreadCount = 0 }: { c
     };
   }, []);
 
+  // Partner confirmations: shown once an owner has ever been asked, with the
+  // number still waiting for their answer.
+  const [partnerConfirmations, setPartnerConfirmations] = useState<{ pending: number; answered: number }>({ pending: 0, answered: 0 });
+  useEffect(() => {
+    let mounted = true;
+    let stopped = false;
+    const fetchConfirmations = async () => {
+      if (!mounted || stopped) return;
+      try {
+        const { data } = await api.get("/api/owner/sales-confirmations/count", { timeout: 10000 });
+        if (mounted) setPartnerConfirmations({ pending: Number(data?.pending ?? 0), answered: Number(data?.answered ?? 0) });
+      } catch (err: any) {
+        const status = err?.response?.status;
+        if (status === 401 || status === 403) stopped = true;
+      }
+    };
+    void fetchConfirmations();
+    const intervalId = setInterval(() => {
+      if (document.visibilityState === "visible") void fetchConfirmations();
+    }, 5 * 60_000);
+    const onChanged = () => void fetchConfirmations();
+    window.addEventListener("nols:partner-confirmations-changed", onChanged);
+    return () => {
+      mounted = false;
+      clearInterval(intervalId);
+      window.removeEventListener("nols:partner-confirmations-changed", onChanged);
+    };
+  }, []);
+
+  // Long stays (docs/LONG_STAY_RENTALS.md): shown only to owners NoLSAF switched on.
+  const [longStaysOn, setLongStaysOn] = useState(false);
+  useEffect(() => {
+    let mounted = true;
+    api.get("/api/owner/long-stay/eligibility", { timeout: 10000 })
+      .then(({ data }) => { if (mounted) setLongStaysOn(Boolean(data?.granted)); })
+      .catch(() => undefined);
+    return () => { mounted = false; };
+  }, []);
+
+  // Guest reviews still waiting for the owner's public reply.
+  const [unansweredReviews, setUnansweredReviews] = useState(0);
+  useEffect(() => {
+    let mounted = true;
+    let stopped = false;
+    const fetchReviews = async () => {
+      if (!mounted || stopped) return;
+      try {
+        const { data } = await api.get("/api/owner/reviews/count", { timeout: 10000 });
+        if (mounted) setUnansweredReviews(Number(data?.unanswered ?? 0));
+      } catch (err: any) {
+        const status = err?.response?.status;
+        if (status === 401 || status === 403) stopped = true;
+      }
+    };
+    void fetchReviews();
+    const intervalId = setInterval(() => {
+      if (document.visibilityState === "visible") void fetchReviews();
+    }, 5 * 60_000);
+    const onChanged = () => void fetchReviews();
+    window.addEventListener("nols:owner-reviews-changed", onChanged);
+    return () => {
+      mounted = false;
+      clearInterval(intervalId);
+      window.removeEventListener("nols:owner-reviews-changed", onChanged);
+    };
+  }, []);
+
   const path = usePathname() || "";
   const frontDesk = isFrontDeskPath(path);
+  const onPartnerConfirmations = path === "/owner/partner-confirmations";
+  const showPartnerConfirmations = onPartnerConfirmations || partnerConfirmations.pending > 0 || partnerConfirmations.answered > 0;
   const sectionActive = {
     properties: !frontDesk && (path === "/owner/properties" || path.startsWith("/owner/properties/")),
     bookings: frontDesk,
@@ -278,7 +367,7 @@ export default function OwnerSidebar({ collapsed = false, unreadCount = 0 }: { c
   if (collapsed) {
     return (
       <div
-        className="flex h-full min-h-0 flex-col items-center gap-1.5 rounded-2xl p-2"
+        className="flex h-full min-h-0 flex-col items-center gap-1.5 rounded-lg p-2"
         style={{
           background: "#012a26",
           boxShadow: "0 8px 30px -12px rgba(1,42,38,0.6), inset 0 0 0 1px rgba(255,255,255,0.05)",
@@ -286,17 +375,23 @@ export default function OwnerSidebar({ collapsed = false, unreadCount = 0 }: { c
       >
         <CollapseBtn href="/owner" label="Dashboard" Icon={LayoutDashboard} active={path === "/owner"} />
         <CollapseBtn href="/owner/notifications" label="Inbox" Icon={Bell} active={path.startsWith("/owner/notifications")} count={unreadCount} />
-        <CollapseBtn href="/owner/nrms" label="NRMS WORKSPACE" Icon={BedDouble} active={path === "/owner/nrms" || path.startsWith("/owner/nrms/")} />
+        <CollapseBtn href="/owner/reviews" label="Guest reviews" Icon={Star} active={path === "/owner/reviews"} count={unansweredReviews || undefined} />
+        {showPartnerConfirmations && (
+          <CollapseBtn href="/owner/partner-confirmations" label="Partner confirmations" Icon={ShieldCheck} active={onPartnerConfirmations} count={partnerConfirmations.pending || undefined} />
+        )}
+        <CollapseBtn href="/owner/nrms" label="NRMS workspace" Icon={BedDouble} active={path === "/owner/nrms" || path.startsWith("/owner/nrms/")} />
         <div className="w-6 h-px my-0.5" style={{ background: "rgba(255,255,255,0.09)" }} />
         <CollapseBtn href="/owner/bookings/checked-in" label="Front desk" Icon={Calendar} active={sectionActive.bookings} count={checkoutDueCount || undefined} />
         <CollapseBtn href="/owner/properties/approved" label="Properties" Icon={Building2} active={sectionActive.properties} />
         <CollapseBtn href="/owner/group-stays" label="Group stays" Icon={Users} active={sectionActive.groupStays} />
+        {longStaysOn && <CollapseBtn href="/owner/long-stays" label="Long stays" Icon={CalendarRange} active={path.startsWith("/owner/long-stays")} />}
         <CollapseBtn href="/owner/payouts" label="My Payouts" Icon={Wallet} active={sectionActive.revenue} />
-        <div className="mt-auto w-full border-0 border-t border-solid border-white/10 pt-2">
+        {/* Sidebar buttons use `color: inherit !important` (globals.css), so the icon colour is set here. */}
+        <div className="mt-auto w-full border-0 border-t border-solid border-white/10 pt-2 text-white">
           <button
             type="button"
             onClick={() => window.dispatchEvent(new Event("toggle-owner-sidebar"))}
-            className="flex min-h-9 w-full appearance-none items-center justify-center rounded-lg border border-white/[0.06] bg-white/[0.05] text-emerald-100/60 transition hover:bg-white/10 hover:text-white"
+            className="flex min-h-9 w-full appearance-none items-center justify-center rounded-lg border border-solid border-white/[0.06] bg-white/[0.05] text-emerald-100/60 transition hover:bg-white/10 hover:text-white"
             aria-label="Expand owner sidebar"
             title="Expand sidebar"
           >
@@ -310,7 +405,7 @@ export default function OwnerSidebar({ collapsed = false, unreadCount = 0 }: { c
   /*  EXPANDED  */
   return (
     <div
-      className="flex h-full min-h-0 flex-col overflow-hidden rounded-2xl select-none"
+      className="flex h-full min-h-0 flex-col overflow-hidden rounded-lg select-none"
       style={{
         background: "radial-gradient(120% 40% at 0% 0%, rgba(94,234,212,0.08) 0%, rgba(94,234,212,0) 60%), #012a26",
         boxShadow: "0 8px 30px -12px rgba(1,42,38,0.6), inset 0 0 0 1px rgba(255,255,255,0.05)",
@@ -319,7 +414,7 @@ export default function OwnerSidebar({ collapsed = false, unreadCount = 0 }: { c
       {/* Logo strip */}
       <div className="flex shrink-0 items-center gap-2.5 border-0 border-b border-solid px-4 pb-3.5 pt-4" style={{ borderColor: "rgba(255,255,255,0.06)" }}>
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src="/assets/NoLS2025-04.png" alt="NoLSAF" className="w-7 h-7 rounded-xl object-contain flex-shrink-0" />
+        <img src="/assets/NoLS2025-04.png" alt="NoLSAF" className="w-7 h-7 rounded-md object-contain flex-shrink-0" />
         <div className="min-w-0">
           <p className="text-[13px] font-black tracking-wide text-white leading-none">NoLSAF</p>
           <p className="text-[9.5px] font-medium mt-[3px] leading-none" style={{ color: "rgba(255,255,255,0.38)" }}>Owner Portal</p>
@@ -327,11 +422,16 @@ export default function OwnerSidebar({ collapsed = false, unreadCount = 0 }: { c
       </div>
 
       {/* Nav */}
-      <div className="sidebar-scroll min-h-0 flex-1 space-y-1 overflow-y-auto px-2.5 py-3">
+      <div className="sidebar-scroll min-h-0 flex-1 space-y-0.5 overflow-y-auto px-2.5 py-3">
 
         <TopItem href="/owner" label="Dashboard" Icon={LayoutDashboard} />
         <TopItem href="/owner/notifications" label="Inbox" Icon={Bell} count={unreadCount} />
-        <TopItem href="/owner/nrms" label="NRMS WORKSPACE" Icon={BedDouble} />
+        <TopItem href="/owner/reviews" label="Guest reviews" Icon={Star} count={unansweredReviews} />
+        {showPartnerConfirmations && (
+          <TopItem href="/owner/partner-confirmations" label="Partner confirmations" Icon={ShieldCheck} count={partnerConfirmations.pending} />
+        )}
+        <TopItem href="/owner/nrms" label="NRMS workspace" Icon={BedDouble} />
+        {longStaysOn && <TopItem href="/owner/long-stays" label="Long stays" Icon={CalendarRange} />}
         <Divider />
 
         <Section label="Front desk" Icon={Calendar} isOpen={bookOpen} active={sectionActive.bookings} onClick={() => setBookOpen(v => !v)}>
@@ -339,12 +439,14 @@ export default function OwnerSidebar({ collapsed = false, unreadCount = 0 }: { c
           <SubItem href="/owner/bookings/checked-in" label="Guests in house" Icon={CheckCircle2} count={checkedInCount} />
           <SubItem href="/owner/bookings/check-out" label="Departures" Icon={LogOut} count={checkoutDueCount} tone="alert" />
           <SubItem href="/owner/properties/availability" label="Room availability" Icon={CalendarDays} match={(p) => /^\/owner\/properties\/[^/]+\/(availability|layout)(\/|$)/.test(p)} />
+          {process.env.NEXT_PUBLIC_EVENT_HIRE_REQUESTS_ENABLED === "true" && <SubItem href="/owner/event-requests" label="Event requests" Icon={CalendarRange} />}
           <SubItem href="/owner/bookings" label="All bookings" Icon={BadgeCheck} exact />
           <SubItem href="/owner/bookings/checked-out" label="Check-out history" Icon={Archive} />
         </Section>
 
         <Section label="Properties" Icon={Building2} isOpen={propOpen} active={sectionActive.properties} onClick={() => setPropOpen(v => !v)}>
           <SubItem href="/owner/properties/approved" label="My properties" Icon={Building2} />
+          {hasApprovedEventHire && <SubItem href="/owner/properties/events" label="Hired events" Icon={PartyPopper} />}
           <SubItem href="/owner/properties/pending" label="Awaiting approval" Icon={FileText} />
           <SubItem href="/owner/properties/add" label="Add a property" Icon={PlusSquare} />
         </Section>
@@ -366,11 +468,12 @@ export default function OwnerSidebar({ collapsed = false, unreadCount = 0 }: { c
 
       </div>
 
-      <div className="shrink-0 border-0 border-t border-solid border-white/10 bg-black/5 p-2.5">
+      {/* Sidebar buttons use `color: inherit !important` (globals.css), so the label colour is set here. */}
+      <div className="shrink-0 border-0 border-t border-solid border-white/10 bg-black/5 p-2.5 text-white">
         <button
           type="button"
           onClick={() => window.dispatchEvent(new Event("toggle-owner-sidebar"))}
-          className="flex min-h-8 w-full appearance-none items-center justify-between rounded-lg border border-white/[0.06] bg-white/[0.05] px-2.5 text-[11px] font-semibold text-emerald-100/60 transition hover:bg-white/10 hover:text-white"
+          className="flex min-h-8 w-full appearance-none items-center justify-between rounded-lg border border-solid border-white/[0.06] bg-white/[0.05] px-2.5 text-[11px] font-semibold text-emerald-100/60 transition hover:bg-white/10 hover:text-white"
           aria-label="Collapse owner sidebar"
         >
           Collapse sidebar

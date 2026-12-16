@@ -3,7 +3,7 @@
 import Link from "@/components/PolicyLink";
 import { TermsSection } from "./Terms";
 
-export const PROPERTY_OWNER_DISBURSEMENT_POLICY_LAST_UPDATED = "7 October 2026";
+export const PROPERTY_OWNER_DISBURSEMENT_POLICY_LAST_UPDATED = "2 December 2026";
 
 export const PROPERTY_OWNER_DISBURSEMENT_POLICY_SECTIONS: TermsSection[] = [
   {
@@ -236,7 +236,16 @@ export const PROPERTY_OWNER_DISBURSEMENT_POLICY_SECTIONS: TermsSection[] = [
           <strong>5.1.2.3</strong> My Payouts shows whether the payout is ready, waiting for a required check, on hold, being sent or paid, together with the reason for any wait or hold. Confirmation of eligibility makes the payout ready to withdraw; it does not mean the payment provider has already sent money.
         </p>
         <p>
-          <strong>5.1.3 Withdrawal Confirmed by One-Time Code:</strong> To withdraw, the Property Owner selects Withdraw in My Payouts. NoLSAF then sends a one-time code by SMS to the verified phone number on the account, or to the verified email address if the SMS cannot be delivered. The message states the amount and the masked payout account. The code is valid for 5 minutes, can be used once, and works only for that withdrawal: if the payout account or any included payout changes before the code is entered, the code stops working and the Property Owner starts again. Three wrong withdrawal codes across requests lock withdrawal verification and new code requests until NoLSAF support verifies the Property Owner&apos;s identity and restores access. This does not lock ordinary sign-in. NoLSAF staff will never ask for the code.
+          <strong>5.1.3 Withdrawal Confirmation:</strong> To withdraw, the Property Owner selects Withdraw in My Payouts and confirms the withdrawal in one of the two ways below. Which way applies depends on the account, not on the Property Owner&apos;s choice at the time of withdrawal.
+        </p>
+        <p>
+          <strong>5.1.3.1 Passkey:</strong> If the Property Owner has registered a passkey on their NoLSAF account, every withdrawal is confirmed with that passkey, using the fingerprint, face recognition or screen lock PIN of their device. No code is sent. Before confirming, My Payouts shows the amount and the masked payout account. The passkey approves only that withdrawal: the confirmation covers that exact amount, the included payouts and the payout account, and cannot be used for any other withdrawal. While a passkey is registered, a one-time code is not accepted for withdrawals. A Property Owner who cannot use their passkey may add a passkey on another device from their account security settings, or contact NoLSAF support.
+        </p>
+        <p>
+          <strong>5.1.3.2 One-Time Code:</strong> If no passkey is registered, NoLSAF sends a one-time code by SMS to the verified phone number on the account, or to the verified email address if the SMS cannot be delivered. The message states the amount and the masked payout account. NoLSAF staff will never ask for the code.
+        </p>
+        <p>
+          <strong>5.1.3.3 Rules for Both Methods:</strong> A withdrawal confirmation is valid for 5 minutes, can be used once, and works only for that withdrawal: if the payout account or any included payout changes before it is confirmed, the confirmation stops working and the Property Owner starts again. Three failed withdrawal confirmations across requests, whether wrong codes or passkey confirmations that cannot be verified, lock withdrawal verification and new requests until NoLSAF support verifies the Property Owner&apos;s identity and restores access. Cancelling a passkey prompt on the device does not count as a failed confirmation. This lock does not affect ordinary sign-in.
         </p>
         <p>
           <strong>5.1.4 Automatic Sending:</strong> After a withdrawal is confirmed, eligible payouts are sent automatically to the verified payout account, normally within minutes. A payout is instead reviewed by NoLSAF before it is sent, normally within 24 hours, when it is the Property Owner's first payout, when NoLSAF's security checks flag it, or when it exceeds the limits NoLSAF sets for automatic payouts. Card payment by itself does not create a routine wait until checkout; an individual card payout can still require review when its amount, stay or provider information raises a specific risk. Payouts beyond the daily limit for automatic payouts are sent on a following day.
@@ -246,7 +255,7 @@ export const PROPERTY_OWNER_DISBURSEMENT_POLICY_SECTIONS: TermsSection[] = [
           To prevent earnings from accumulating unpaid, NoLSAF sends payouts that are not withdrawn within a set period.
         </p>
         <p>
-          <strong>5.2.1 Maximum Unclaimed Period:</strong> A payout that has been ready to withdraw for 14 days without being withdrawn is sent automatically to the Property Owner's verified payout account, unless the account was added or changed within the previous 72 hours or withdrawal verification is locked under section 5.1.3. An OTP lock prevents automatic sending until NoLSAF support verifies and restores access.
+          <strong>5.2.1 Maximum Unclaimed Period:</strong> A payout that has been ready to withdraw for 14 days without being withdrawn is sent automatically to the Property Owner's verified payout account, unless the account was added or changed within the previous 72 hours or withdrawal verification is locked under section 5.1.3.3. A withdrawal verification lock prevents automatic sending until NoLSAF support verifies and restores access.
         </p>
         <p>
           <strong>5.2.2 Reminder Before Automatic Sending:</strong> At least 48 hours before an unclaimed payout is sent, NoLSAF notifies the Property Owner in the dashboard and by SMS, stating the amount, the masked payout account and the date it will be sent. No unclaimed payout is sent without this reminder. The reminder never contains a code.
@@ -971,13 +980,16 @@ export const PROPERTY_OWNER_DISBURSEMENT_POLICY_SECTIONS: TermsSection[] = [
           <strong>NoLSAF:</strong> The platform and service provider that facilitates bookings, payments, and disbursements between Users, Property Owners, and Drivers.
         </p>
         <p>
-          <strong>OTP (One-Time Password):</strong> A temporary security code sent by NoLSAF via SMS or email to verify payment method information and to confirm each withdrawal. OTP verification is required during registration, for payment method changes and for withdrawals.
+          <strong>OTP (One-Time Password):</strong> A temporary security code sent by NoLSAF via SMS or email to verify payment method information, and to confirm withdrawals for accounts without a passkey (section 5.1.3.2). OTP verification is required during registration and for payment method changes.
+        </p>
+        <p>
+          <strong>Passkey:</strong> A sign-in and confirmation method stored on the Property Owner&apos;s own device and unlocked with its fingerprint, face recognition or screen lock PIN. It works only on NoLSAF, cannot be read or forwarded like a code, and when registered is used to confirm every withdrawal (section 5.1.3.1).
         </p>
         <p>
           <strong>Payout Readiness:</strong> The point at which a validated stay&apos;s payout becomes ready to withdraw after all checks in section 5.1.2 pass, without a routine time delay.
         </p>
         <p>
-          <strong>Withdrawal:</strong> The Property Owner's request, confirmed with a one-time code, to send the payouts that are ready in My Payouts to their verified payout account.
+          <strong>Withdrawal:</strong> The Property Owner's request, confirmed with their passkey or a one-time code (section 5.1.3), to send the payouts that are ready in My Payouts to their verified payout account.
         </p>
         <p>
           <strong>Payout Hold:</strong> A pause on a payout while one of the conditions in section 5.7 applies. No money is sent while a payout is on hold.

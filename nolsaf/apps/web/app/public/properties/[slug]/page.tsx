@@ -1,5 +1,10 @@
 "use client";
 
+import LongStayRequestCard, { type PublicLongStay } from "./LongStayRequestCard";
+import LongStayInspectionReport from "./LongStayInspectionReport";
+import LongStayHomeLayout, { bedroomBedsLabel } from "./LongStayHomeLayout";
+import PropertyOfferings, { isParkingAmenity } from "./PropertyOfferings";
+import ShortStayServices from "./ShortStayServices";
 import "mapbox-gl/dist/mapbox-gl.css";
 
 import Image from "next/image";
@@ -19,6 +24,7 @@ import type { ComponentType } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { fetchAccountSession } from "@/lib/accountSession";
 import { captureShareToken, createShareLink } from "@/lib/propertyShareToken";
+import { goBackFromProperty, propertyShareFallbackUrl } from "@/lib/propertyNavigation";
 
 import {
   MapPin,
@@ -32,25 +38,17 @@ import {
   FileText,
   Tag,
   Car,
-  Coffee,
   UtensilsCrossed,
-  Beer,
-  Waves,
+  Coffee,
   Thermometer,
-  WashingMachine,
-  ConciergeBell,
+  Waves,
   Shield,
-  Bandage,
-  FireExtinguisher,
-  ShoppingBag,
   Store,
-  PartyPopper,
-  Gamepad2,
-  Dumbbell,
   CreditCard,
   Banknote,
   Building2,
   BadgeCheck,
+  Sparkles,
   UsersRound,
   Fuel,
   Bus,
@@ -99,15 +97,20 @@ import {
   Landmark,
   PawPrint,
   Cigarette,
+  Zap,
 } from "lucide-react";
+import { electricityEstimate, electricityHeadline, guestPaysElectricity, readElectricityRule } from "@/lib/electricityRule";
 
 import LogoSpinner from "@/components/LogoSpinner";
 
 import DatePicker from "../../../../components/ui/DatePicker";
 
 import { PropertyVisualizationPreview } from "@/app/(owner)/owner/properties/add/_components/PropertyVisualizationPreview";
+import { discountedNightlyNet, roomDiscountPercent } from "@/lib/roomDiscount";
+import { photoAreaLabel, photoAreaOrder, readPhotoAreas } from "@/lib/photoAreas";
 import "@/styles/photo-tour.css";
 import { parseFloorUses } from "@/app/(owner)/owner/properties/add/_components/floorUses";
+import FloorSwitcherMobile from "./_components/FloorSwitcherMobile";
 
 import { 
 
@@ -120,103 +123,17 @@ import {
 import { BATHROOM_ICONS, OTHER_AMENITIES_ICONS } from "../../../../lib/amenityIcons";
 import { PriceDisplay } from "@/components/PriceDisplay";
 
-function isCloudinaryImage(src: string) {
-  try {
-    return new URL(src).hostname === "res.cloudinary.com";
-  } catch {
-    return src.includes("res.cloudinary.com");
-  }
-}
-
-function cloudinaryPreviewUrl(src: string, sizes: string, className: string) {
-  if (!isCloudinaryImage(src)) return src;
-  const uploadMarker = "/image/upload/";
-  const uploadIndex = src.indexOf(uploadMarker);
-  if (uploadIndex === -1) return src;
-
-  const beforeUpload = src.slice(0, uploadIndex + uploadMarker.length);
-  const afterUpload = src.slice(uploadIndex + uploadMarker.length);
-  const firstSegment = afterUpload.split("/")[0] || "";
-  const alreadyTransformed = /^(c_|f_|g_|h_|q_|w_|ar_|e_)/.test(firstSegment) || firstSegment.includes(",");
-  if (alreadyTransformed) return src;
-
-  const isThumbnail = sizes.includes("120px") || sizes.includes("260px");
-  const isSideGalleryTile = sizes.includes("22vw") || sizes.includes("50vw");
-  const isCoverTile = className.includes("object-cover");
-  const transform = isThumbnail
-    ? "f_auto,q_auto,w_360,c_fill,g_auto"
-    : isSideGalleryTile
-      ? "f_auto,q_auto,w_600,c_fill,g_auto"
-    : isCoverTile
-      ? "f_auto,q_auto,w_900,c_fill,g_auto"
-      : "f_auto,q_auto,w_1400";
-
-  return `${beforeUpload}${transform}/${afterUpload}`;
-}
-
-function PropertyGalleryImage({
-  src,
-  alt,
-  sizes,
-  priority = false,
-  className = "object-cover",
-}: {
-  src: string;
-  alt: string;
-  sizes: string;
-  priority?: boolean;
-  className?: string;
-}) {
-  // Keep a neutral background while the file arrives, but never hide the real
-  // image behind a full-load gate. Remote property images load directly so the
-  // visitor does not wait for a second server-side optimization request.
-  const [loaded, setLoaded] = useState(false);
-  const [failed, setFailed] = useState(false);
-  useEffect(() => {
-    setLoaded(false);
-    setFailed(false);
-  }, [src]);
-
-  if (/^data:image\//i.test(src)) {
-    // eslint-disable-next-line @next/next/no-img-element
-    return <img src={src} alt={alt} className={`h-full w-full ${className}`} loading={priority ? "eager" : "lazy"} />;
-  }
-
-  const imageSrc = cloudinaryPreviewUrl(src, sizes, className);
-  const bypassNextOptimizer =
-    /^https?:\/\//i.test(src) ||
-    src.startsWith("http://localhost") ||
-    src.startsWith("http://127.0.0.1");
-
-  return (
-    <>
-      {!loaded && !failed ? (
-        <span aria-hidden className="pv-skeleton absolute inset-0" />
-      ) : null}
-      {failed ? (
-        <span aria-hidden className="absolute inset-0 flex items-center justify-center bg-slate-100 text-slate-400">
-          <ImageIcon className="h-6 w-6" />
-        </span>
-      ) : null}
-      {!failed ? (
-        <Image
-          src={imageSrc}
-          alt={alt}
-          fill
-          className={`${className} opacity-100`}
-          sizes={sizes}
-          priority={priority}
-          unoptimized={bypassNextOptimizer}
-          onLoad={() => setLoaded(true)}
-          onError={() => setFailed(true)}
-        />
-      ) : null}
-    </>
-  );
-}
+import { PropertyGalleryImage, PropertyPhotoGrid } from "@/components/PropertyPhotoGrid";
+import EventHireOffer from "./EventHireOffer";
+import type { PublicEventHire } from "@/lib/publicEventVenue";
 
 type PublicPropertyDetail = {
   id: number;
+  /** NIGHTLY or LONG_STAY (docs/LONG_STAY_RENTALS.md). */
+  rentalMode?: "NIGHTLY" | "LONG_STAY";
+  longStay?: PublicLongStay | null;
+  /** Event hire on this stay, present only when NoLSAF approved it (nightly stays). */
+  eventHire?: PublicEventHire | null;
   slug: string;
   title: string;
   type: string;
@@ -264,6 +181,10 @@ type PublicPropertyDetail = {
     parties?: string;
     safetyMeasures?: string[];
     other?: string;
+    smokingPolicy?: string;
+    overnightGuests?: string;
+    overnightNights?: number;
+    quietHours?: string;
   } | null;
   faq?: Array<{ question?: string; answer?: string; q?: string; a?: string }> | null;
 
@@ -307,45 +228,27 @@ type RoomSpecRow = {
   roomCode?: string; // Room code from roomsSpec
   roomsCount: number | null;
   bedsSummary: string;
+  bookingMode: "ROOM" | "ENTIRE_UNIT";
+  /** "UNIT": one of several separate units of this type; null for rooms or the entire place. */
+  unitStyle: "UNIT" | null;
+  bedrooms: Array<{ name: string; bedsSummary: string; sleeps: number | null }>;
+  maxGuestsPerUnit: number | null;
+  includedGuests: number | null;
+  extraGuestFee: number | null;
   description: string;
   amenities: string[];
   bathItems: string[];
   bathPrivate?: string; // "yes" | "no" | undefined
   pricePerNight: number | null;
+  /** Guest price before the room's discount; only set when a discount applies. */
+  listPricePerNight: number | null;
   discountLabel: string | null;
   payActionLabel: string;
   policies: PolicyItem[];
 
 };
 
-function amenityMeta(label: string): { Icon: any; colorClass: string } {
-  const key = String(label || "").trim().toLowerCase();
-  const map: Record<string, { Icon: any; colorClass: string }> = {
-    "free parking": { Icon: Car, colorClass: "text-blue-600" },
-    "breakfast included": { Icon: Coffee, colorClass: "text-amber-600" },
-    "breakfast available": { Icon: Coffee, colorClass: "text-orange-600" },
-    restaurant: { Icon: UtensilsCrossed, colorClass: "text-rose-600" },
-    bar: { Icon: Beer, colorClass: "text-purple-600" },
-    pool: { Icon: Waves, colorClass: "text-cyan-600" },
-    sauna: { Icon: Thermometer, colorClass: "text-orange-600" },
-    laundry: { Icon: WashingMachine, colorClass: "text-indigo-600" },
-    "room service": { Icon: ConciergeBell, colorClass: "text-emerald-700" },
-    "24h security": { Icon: Shield, colorClass: "text-red-600" },
-    "first aid": { Icon: Bandage, colorClass: "text-green-700" },
-    "fire extinguisher": { Icon: FireExtinguisher, colorClass: "text-red-600" },
-    "on-site shop": { Icon: ShoppingBag, colorClass: "text-pink-600" },
-    "nearby mall": { Icon: Store, colorClass: "text-pink-600" },
-    "social hall": { Icon: PartyPopper, colorClass: "text-yellow-600" },
-    "sports & games": { Icon: Gamepad2, colorClass: "text-yellow-700" },
-    gym: { Icon: Dumbbell, colorClass: "text-slate-700" },
-    "free wi-fi": { Icon: Wifi, colorClass: "text-cyan-700" },
-    "air conditioning": { Icon: Thermometer, colorClass: "text-sky-700" },
-  };
-  return map[key] ?? { Icon: Tag, colorClass: "text-slate-500" };
-
-}
-
-function normalizeOwnerDeclaredServices(servicesObj: any, servicesArray: string[]) {
+function normalizeOwnerDeclaredServices(servicesObj: any, servicesArray: string[], longStay: boolean) {
   const normalizeBoolean = (value: any) =>
     value === true ||
     value === "true" ||
@@ -376,12 +279,23 @@ function normalizeOwnerDeclaredServices(servicesObj: any, servicesArray: string[
   };
 
   const parking = String(servicesObj?.parking || "").toLowerCase();
+  const monthlyParking = longStay || servicesObj?.parkingPeriod === "month";
+  const spaces = Number(servicesObj?.parkingSpaces);
+  const covered = servicesObj?.parkingCovered;
+  const parkingType = covered == null ? "Parking" : normalizeBoolean(covered) ? "Covered parking" : "Open parking";
+  const parkingKind = `${parkingType}${Number.isInteger(spaces) && spaces > 0 ? ` for ${spaces} car${spaces === 1 ? "" : "s"}` : ""}`;
   if (parking === "free") {
-    addAmenity("Free parking", true);
+    addAmenity(monthlyParking || parkingKind !== "Parking" ? parkingKind : "Free parking", true);
   } else if (parking === "paid") {
     const price = String(servicesObj?.parkingPrice || "").trim();
-    addAmenity(price ? `Paid parking (${price} TZS)` : "Paid parking");
+    const amount = Number(price);
+    const shown = Number.isFinite(amount) && amount > 0 ? `TZS ${amount.toLocaleString("en-US")}` : "";
+    addAmenity(monthlyParking ? `${parkingKind}${shown ? `, ${shown} a month` : ", extra each month"}` : price ? `Paid parking (${price} TZS)` : "Paid parking");
+  } else if (longStay && parking === "no") {
+    addAmenity("No parking");
   }
+  if (normalizeBoolean(servicesObj?.playground)) addAmenity("Children's play area");
+  if (normalizeBoolean(servicesObj?.cleaningService)) addAmenity("Cleaning service");
 
   if (normalizeBoolean(servicesObj?.breakfastIncluded)) addAmenity("Breakfast included", true);
   if (normalizeBoolean(servicesObj?.breakfastAvailable)) addAmenity("Breakfast available");
@@ -391,6 +305,7 @@ function normalizeOwnerDeclaredServices(servicesObj: any, servicesArray: string[
   if (normalizeBoolean(servicesObj?.sauna)) addAmenity("Sauna");
   if (normalizeBoolean(servicesObj?.laundry)) addAmenity("Laundry");
   if (normalizeBoolean(servicesObj?.roomService)) addAmenity("Room service");
+  if (normalizeBoolean(servicesObj?.privateChef)) addAmenity("Private chef");
   if (normalizeBoolean(servicesObj?.security24)) addAmenity("24h security");
   if (normalizeBoolean(servicesObj?.firstAid)) addAmenity("First aid");
   if (normalizeBoolean(servicesObj?.fireExtinguisher)) addAmenity("Fire extinguisher");
@@ -403,6 +318,7 @@ function normalizeOwnerDeclaredServices(servicesObj: any, servicesArray: string[
   if (normalizeBoolean(servicesObj?.ac)) addAmenity("Air conditioning", true);
 
   allRawLabels
+    .filter((service) => !/^(free|paid|no)$/.test(parking) || !isParkingAmenity(service))
     .filter((service) => !/^payment:\s*/i.test(service))
     .filter((service) => !/^(free cancellation|group stay)$/i.test(service))
     .filter((service) => !/^near\s+/i.test(service))
@@ -819,6 +735,17 @@ function getBedDimensions(bedsSummary: string): string | null {
 
 }
 
+/**
+ * How guests book this listing: by the room, the entire place, or one of
+ * several separate units (see web lib/propertyBookingMode.ts).
+ */
+function listingBookingStyle(roomsSpec: unknown): "ROOMS" | "ENTIRE" | "UNITS" {
+  const list = Array.isArray(roomsSpec) ? roomsSpec : [];
+  if (list.some((room: any) => room?.bookingMode === "ENTIRE_UNIT" && room?.unitStyle === "UNIT")) return "UNITS";
+  if (list.some((room: any) => room?.bookingMode === "ENTIRE_UNIT")) return "ENTIRE";
+  return "ROOMS";
+}
+
 function normalizeRoomSpec(
   r: any, 
 
@@ -835,6 +762,13 @@ function normalizeRoomSpec(
   const roomsCountRaw = r?.roomsCount ?? r?.count ?? r?.quantity ?? null;
   const roomsCount = roomsCountRaw == null ? null : (Number.isFinite(Number(roomsCountRaw)) ? Number(roomsCountRaw) : null);
   const bedsSummary = bedsToSummary(r?.beds);
+  const bookingMode = r?.bookingMode === "ENTIRE_UNIT" ? "ENTIRE_UNIT" : "ROOM";
+  const unitStyle = bookingMode === "ENTIRE_UNIT" && r?.unitStyle === "UNIT" ? "UNIT" as const : null;
+  const bedrooms = Array.isArray(r?.bedrooms) ? r.bedrooms.map((bedroom: any, index: number) => ({
+    name: String(bedroom?.name || `Bedroom ${index + 1}`),
+    bedsSummary: bedsToSummary(bedroom?.beds),
+    sleeps: Number(bedroom?.sleeps) > 0 ? Number(bedroom.sleeps) : null,
+  })) : [];
   const description = String(r?.roomDescription || r?.description || "").trim();
   const amenities = Array.from(
     new Set<string>([
@@ -843,25 +777,21 @@ function normalizeRoomSpec(
     ].map((x: any) => String(x || "").trim()).filter(Boolean))
   );
   const priceRaw = r?.pricePerNight ?? r?.price ?? null;
-  const originalPricePerNight = Number.isFinite(Number(priceRaw)) && Number(priceRaw) > 0 ? Number(priceRaw) : (fallbackBasePrice != null ? Number(fallbackBasePrice) : null);
-  
+  const roomHasOwnPrice = Number.isFinite(Number(priceRaw)) && Number(priceRaw) > 0;
+  const originalPricePerNight = roomHasOwnPrice ? Number(priceRaw) : (fallbackBasePrice != null ? Number(fallbackBasePrice) : null);
 
-  // Calculate final price with commission
+  // The room's discount is charged, exactly as the server prices the booking:
+  // it comes off the owner's net, then NoLSAF's commission is added.
+  const discountPercent = roomHasOwnPrice ? roomDiscountPercent(r) : null;
+  const commission = property ? getPropertyCommission(property, systemCommission) : 0;
   const pricePerNight = originalPricePerNight && property
-    ? calculatePriceWithCommission(originalPricePerNight, getPropertyCommission(property, systemCommission))
+    ? calculatePriceWithCommission(discountedNightlyNet(originalPricePerNight, discountPercent), commission)
     : originalPricePerNight;
-  // Discounts are not currently captured in owner form, but support common shapes.
-  const discountPercent = Number.isFinite(Number(r?.discountPercent)) ? Number(r.discountPercent) : null;
-  const discountAmount = Number.isFinite(Number(r?.discountAmount)) ? Number(r.discountAmount) : null;
-  const discountedPrice = Number.isFinite(Number(r?.discountedPrice)) ? Number(r.discountedPrice) : null;
-  const discountLabel =
-    discountPercent && discountPercent > 0
-      ? `${discountPercent}% off`
-      : discountAmount && discountAmount > 0
-        ? `${fmtMoney(discountAmount, currency)} off`
-        : discountedPrice && discountedPrice > 0 && pricePerNight && discountedPrice < pricePerNight
-          ? `Now ${fmtMoney(discountedPrice, currency)}`
-          : null;
+  // The undiscounted guest price, shown struck through next to the real one.
+  const listPricePerNight = discountPercent && originalPricePerNight && property
+    ? calculatePriceWithCommission(originalPricePerNight, commission)
+    : null;
+  const discountLabel = discountPercent ? `${discountPercent}% off` : null;
   const smoking = String(r?.smoking || "").toLowerCase();
   const bathPrivate = String(r?.bathPrivate || "").toLowerCase();
   const towelColor = String(r?.towelColor || "").trim();
@@ -881,11 +811,18 @@ function normalizeRoomSpec(
     roomCode: r?.code || r?.roomCode || undefined, // Extract room code
     roomsCount,
     bedsSummary,
+    bookingMode,
+    unitStyle,
+    bedrooms,
+    maxGuestsPerUnit: Number(r?.maxGuestsPerUnit) > 0 ? Number(r.maxGuestsPerUnit) : null,
+    includedGuests: Number(r?.includedGuests) > 0 ? Number(r.includedGuests) : null,
+    extraGuestFee: Number(r?.extraGuestFee) > 0 ? calculatePriceWithCommission(Number(r.extraGuestFee), property ? getPropertyCommission(property, systemCommission) : 0) : null,
     description,
     amenities,
     bathItems,
     bathPrivate,
     pricePerNight,
+    listPricePerNight,
     discountLabel,
     payActionLabel: "Pay now",
     policies: policies.length ? policies : [{ text: "-" }],
@@ -938,6 +875,34 @@ function getOrdinal(n: number): string {
   const v = n % 100;
   return s[(v - 20) % 10] || s[v] || s[0];
 
+}
+
+/**
+ * Owners often type names in capitals ("ALEGETA MOONLIGHT HOTEL"). Show those in
+ * normal capitalisation; a name with any lowercase is the owner's choice and is
+ * left alone. Short all-caps words such as "BnB" or "VIP" keep their capitals.
+ */
+function displayTitle(title: string | null | undefined): string {
+  const t = String(title || "").trim();
+  if (!t || t !== t.toUpperCase() || !/[A-Z]/.test(t)) return t;
+  const keep = new Set(["VIP", "BNB", "B&B", "CBD", "UN", "II", "III", "IV"]);
+  const small = new Set(["and", "of", "the", "at", "in", "on", "by", "na", "wa", "ya", "la"]);
+  return t
+    .toLowerCase()
+    .split(/(\s+|-)/)
+    .map((w, i) => {
+      if (/^\s+$|^-$/.test(w) || !w) return w;
+      if (keep.has(w.toUpperCase())) return w.toUpperCase();
+      if (i > 0 && small.has(w)) return w;
+      return w.charAt(0).toUpperCase() + w.slice(1);
+    })
+    .join("");
+}
+
+/** "GUEST_HOUSE" -> "Guest house"; falls back to "Place to stay". */
+function propertyTypeLabel(type: string | null | undefined): string {
+  const t = String(type || "").replace(/[_-]+/g, " ").trim().toLowerCase();
+  return t ? t.charAt(0).toUpperCase() + t.slice(1) : "Place to stay";
 }
 
 function getFloorName(floorNum: number): string {
@@ -1038,6 +1003,10 @@ function PropertyAvailabilityChecker({
   selectedRoomCode,
   onRoomTypeSelect,
   roomPrice,
+  roomInfo,
+  entireUnit = false,
+  unitsListing = false,
+  entireUnitLabel,
 
 }: {
   propertyId: number;
@@ -1054,6 +1023,12 @@ function PropertyAvailabilityChecker({
   onRoomTypeSelect?: (roomCode: string | null) => void;
   /** Guest-facing nightly price for a room type, shown on each room option. */
   roomPrice?: (roomCode: string) => number | null;
+  /** The name guests know (not the internal room code) and one short fact line. */
+  roomInfo?: (roomCode: string) => { title: string; detail: string | null } | null;
+  entireUnit?: boolean;
+  /** Separate units: guests choose one whole unit; wording says "unit", not "room". */
+  unitsListing?: boolean;
+  entireUnitLabel?: string;
 
 }) {
   const [checkIn, setCheckIn] = useState<string>("");
@@ -1212,7 +1187,10 @@ function PropertyAvailabilityChecker({
     const isChecking = Boolean(checkIn && checkOut && !availability && !error);
     // Free rooms first, ordered by price in the chosen direction; sold out last.
     const roomOptions = roomOptionsFrom(availability)
-      .map((o) => ({ ...o, price: roomPrice?.(o.code) ?? null }))
+      .map((o) => {
+        const info = roomInfo?.(o.code) ?? null;
+        return { ...o, label: entireUnit ? `Entire ${entireUnitLabel || "place"}` : info?.title || o.label, detail: info?.detail ?? null, price: roomPrice?.(o.code) ?? null };
+      })
       .sort((a, b) => {
         if ((a.free > 0) !== (b.free > 0)) return a.free > 0 ? -1 : 1;
         if (a.price == null || b.price == null) return a.price == null ? (b.price == null ? 0 : 1) : -1;
@@ -1342,7 +1320,7 @@ function PropertyAvailabilityChecker({
                     <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-emerald-100" aria-hidden>
                       <Check className="h-3 w-3 text-emerald-700" strokeWidth={3} />
                     </span>
-                    {rooms > 0 ? `${rooms} room${rooms === 1 ? "" : "s"} available` : "Available"}
+                    {rooms > 0 ? (entireUnit ? "Entire place available" : unitsListing ? `${rooms} unit${rooms === 1 ? "" : "s"} available` : `${rooms} room${rooms === 1 ? "" : "s"} available`) : "Available"}
                     {nights > 0 && <span className="font-normal text-slate-500">· {nights} night{nights === 1 ? "" : "s"}</span>}
                   </p>
                   {loading && (
@@ -1354,10 +1332,10 @@ function PropertyAvailabilityChecker({
                 </div>
 
                 {roomOptions.length > 0 && (
-                  <fieldset className="m-0 mt-3 border-0 p-0">
-                    <legend className="sr-only">Choose your room</legend>
+                  <fieldset className="m-0 mt-3 min-w-0 border-0 p-0">
+                    <legend className="sr-only">{entireUnit ? "Choose the entire place" : unitsListing ? "Choose your unit" : "Choose your room"}</legend>
                     <div className="mb-2 flex items-center justify-between gap-3">
-                      <span className="text-[11px] font-bold uppercase tracking-[0.08em] text-slate-500" aria-hidden>Choose your room</span>
+                      <span className="text-[11px] font-bold uppercase tracking-[0.08em] text-slate-500" aria-hidden>{entireUnit ? "Choose the entire place" : unitsListing ? "Choose your unit" : "Choose your room"}</span>
                       {canSortByPrice && (
                         <button
                           type="button"
@@ -1371,7 +1349,7 @@ function PropertyAvailabilityChecker({
                       )}
                     </div>
                     <div className="space-y-2" role="radiogroup">
-                      {roomOptions.map(({ code, label, free, price }) => {
+                      {roomOptions.map(({ code, label, detail, free, price }) => {
                         const selected = selectedRoomCode === code;
                         const soldOutType = free <= 0;
                         const isLowest = !soldOutType && price != null && lowestPrice != null && price === lowestPrice;
@@ -1409,11 +1387,12 @@ function PropertyAvailabilityChecker({
                                   </span>
                                 )}
                               </span>
-                              <span className="mt-0.5 block text-[12px]">
+                              <span className="mt-0.5 block truncate text-[12px]">
+                                {detail ? <span className={soldOutType ? "text-slate-400" : "text-slate-500"}>{detail} · </span> : null}
                                 {soldOutType ? (
                                   <span className="text-slate-400">Sold out for these dates</span>
                                 ) : free <= 3 ? (
-                                  <span className="font-semibold text-amber-700">Only {free} left</span>
+                                  <span className="font-semibold text-amber-700">{entireUnit ? "Available" : `Only ${free} left`}</span>
                                 ) : (
                                   <span className="text-slate-500">{free} available</span>
                                 )}
@@ -2083,6 +2062,7 @@ function RoomQuickViewModal({
 export default function PublicPropertyDetailPage() {
   const params = useParams();
   const router = useRouter();
+  const goBack = () => goBackFromProperty((href) => router.replace(href));
   const slug = String((params as any)?.slug ?? "");
 
   // A visitor arriving on ?s=<token> came through someone's shared link. Record
@@ -2149,8 +2129,6 @@ export default function PublicPropertyDetailPage() {
   });
   const [aboutExpanded, setAboutExpanded] = useState(false);
   const [verificationDetailsOpen, setVerificationDetailsOpen] = useState(false);
-  const [priceServicesOpen, setPriceServicesOpen] = useState(false);
-  const [roomAmenityHint, setRoomAmenityHint] = useState<string | null>(null);
   const [systemCommission, setSystemCommission] = useState<number>(0);
   const [isOwner, setIsOwner] = useState<boolean>(false);
   const [isFavorite, setIsFavorite] = useState(false);
@@ -2183,6 +2161,33 @@ export default function PublicPropertyDetailPage() {
   const [availabilityData, setAvailabilityData] = useState<any | null>(null);
   const [selectedRoomCode, setSelectedRoomCode] = useState<string | null>(null);
   const [datePickerSignal, setDatePickerSignal] = useState(0);
+
+  // The phone booking bar is fixed to the bottom; tell the Twiga launcher how
+  // far up its top edge is so the two never sit on each other.
+  const stickyBarCleanup = useRef<(() => void) | null>(null);
+  const liftChatAboveBar = useCallback((el: HTMLDivElement | null) => {
+    stickyBarCleanup.current?.();
+    stickyBarCleanup.current = null;
+    const root = document.documentElement;
+    if (!el) {
+      delete root.dataset.stickyBar;
+      root.style.removeProperty("--sticky-bar-lift");
+      return;
+    }
+    const measure = () => {
+      const top = el.getBoundingClientRect().top;
+      root.style.setProperty("--sticky-bar-lift", `${Math.max(0, Math.round(window.innerHeight - top))}px`);
+    };
+    root.dataset.stickyBar = "1";
+    measure();
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : null;
+    ro?.observe(el);
+    window.addEventListener("resize", measure);
+    stickyBarCleanup.current = () => {
+      ro?.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, []);
   const [, setAvailabilitySocket] = useState<Socket | null>(null);
   const [, setAvailabilityConnected] = useState(false);
   const [availabilityRefreshTick, setAvailabilityRefreshTick] = useState(0);
@@ -2419,22 +2424,41 @@ export default function PublicPropertyDetailPage() {
     return calculatePriceWithCommission(property.basePrice, commission);
   }, [property, systemCommission]);
 
+  const roomRows = useMemo(() => property
+    ? normalizeRoomsSpec(property.roomsSpec, property.currency, property.basePrice, property, systemCommission)
+    : [], [property, systemCommission]);
+
   // Guest-facing nightly price per room type, matched the same way the confirm
-  // page matches it (room code first, then room type name), so the estimate in
-  // the booking card is the price the guest will see at checkout.
+  // page matches it (room code first, then room type name), so the base stay
+  // price in the booking card uses the same nightly rate as checkout.
   const roomNightlyPrice = useMemo(() => {
-    const rows = property ? normalizeRoomsSpec(property.roomsSpec as any[], property.currency, property.basePrice, property, systemCommission) : [];
     return (code: string | null | undefined): number | null => {
       if (!code || code === "default") return null;
       const key = String(code).trim();
       const row =
-        rows.find((r) => r.roomCode === key || r.roomType === key) ??
-        rows.find((r) => String(r.roomCode ?? r.roomType).replace(/-\d+$/, "") === key.replace(/-\d+$/, ""));
+        roomRows.find((r) => r.roomCode === key || r.roomType === key) ??
+        roomRows.find((r) => String(r.roomCode ?? r.roomType).replace(/-\d+$/, "") === key.replace(/-\d+$/, ""));
       const price = Number(row?.pricePerNight);
       return Number.isFinite(price) && price > 0 ? price : null;
     };
-  }, [property, systemCommission]);
+  }, [roomRows]);
 
+
+  const roomOptionInfo = useMemo(() => {
+    return (code: string | null | undefined): { title: string; detail: string | null } | null => {
+      if (!code || code === "default") return null;
+      const key = String(code).trim();
+      const row =
+        roomRows.find((r) => r.roomCode === key || r.roomType === key) ??
+        roomRows.find((r) => String(r.roomCode ?? r.roomType).replace(/-\d+$/, "") === key.replace(/-\d+$/, ""));
+      if (!row) return null;
+      const parts: string[] = [];
+      if (row.bookingMode === "ENTIRE_UNIT" && row.bedrooms.length > 0) parts.push(`${row.bedrooms.length} bedroom${row.bedrooms.length === 1 ? "" : "s"}`);
+      else if (row.bedsSummary && row.bedsSummary !== "-") parts.push(row.bedsSummary);
+      if (row.maxGuestsPerUnit) parts.push(`sleeps ${row.maxGuestsPerUnit}`);
+      return { title: row.roomType, detail: parts.length ? parts.join(" · ") : null };
+    };
+  }, [roomRows]);
 
   const about = useMemo(() => {
     const fallback = "No description provided yet.";
@@ -2613,6 +2637,13 @@ export default function PublicPropertyDetailPage() {
       if (typeof hr.smokingNotAllowed === "boolean") out.smoking = hr.smokingNotAllowed;
       if (Array.isArray(hr.safetyMeasures)) out.safetyMeasures = hr.safetyMeasures;
       if (typeof hr.other === "string" && hr.other.trim()) out.other = hr.other.trim();
+      // Long-stay living rules (written into the lease as well).
+      if (typeof hr.smokingPolicy === "string" && hr.smokingPolicy) out.smokingPolicy = hr.smokingPolicy;
+      if (typeof hr.overnightGuests === "string" && hr.overnightGuests) out.overnightGuests = hr.overnightGuests;
+      if (Number(hr.overnightNights)) out.overnightNights = Number(hr.overnightNights);
+      if (typeof hr.quietHours === "string" && hr.quietHours.trim()) out.quietHours = hr.quietHours.trim();
+      // Nightly stays: who pays for electricity (lib/electricityRule.ts).
+      if (hr.electricity && typeof hr.electricity === "object") out.electricity = readElectricityRule(hr.electricity);
       return Object.keys(out).length ? out : null;
     };
     // Prefer direct `property.houseRules` if it exists (future-proof), otherwise fallback to `services.houseRules`
@@ -2636,9 +2667,9 @@ export default function PublicPropertyDetailPage() {
     const freeCancellation = servicesArray.some((s) => s.toLowerCase() === "free cancellation");
     const groupStay = servicesArray.some((s) => s.toLowerCase() === "group stay");
     const nearby = servicesArray.filter((s) => /^near\s+/i.test(s));
-    const { amenities, included, available } = normalizeOwnerDeclaredServices(servicesObj, servicesArray);
+    const { amenities, included, available } = normalizeOwnerDeclaredServices(servicesObj, servicesArray, property?.rentalMode === "LONG_STAY");
     return { paymentModes: finalPaymentModes, freeCancellation, groupStay, nearby, amenities, included, available };
-  }, [servicesArray, servicesObj]);
+  }, [servicesArray, servicesObj, property?.rentalMode]);
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [activeIdx, setActiveIdx] = useState(0);
   const [allPhotosOpen, setAllPhotosOpen] = useState(false);
@@ -2686,11 +2717,6 @@ export default function PublicPropertyDetailPage() {
     if (!lightboxOpen) return;
     document.getElementById(`lb-thumb-${activeIdx}`)?.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" });
   }, [activeIdx, lightboxOpen]);
-  useEffect(() => {
-    if (!roomAmenityHint) return;
-    const t = window.setTimeout(() => setRoomAmenityHint(null), 1200);
-    return () => window.clearTimeout(t);
-  }, [roomAmenityHint]);
   // Photo tour sections: room photos are matched to their room type through the
   // owner's room groups; everything else belongs to the property itself.
   const photoSections = useMemo(() => {
@@ -2711,9 +2737,22 @@ export default function PublicPropertyDetailPage() {
         rooms.set(label, [...(rooms.get(label) || []), i]);
       }
     }
-    const propertyIdx = lightboxImages.map((_, i) => i).filter((i) => !claimed.has(i));
+    // Areas the owner labelled (kitchen, bedroom, ...), in a fixed walk-through
+    // order. Photos without an area stay together under "The property".
+    const areaOf = readPhotoAreas((property as any)?.photoAreas);
+    const areas = new Map<string, number[]>();
+    const propertyIdx: number[] = [];
+    lightboxImages.forEach((u, i) => {
+      if (claimed.has(i)) return;
+      const area = areaOf[u];
+      if (area) areas.set(area, [...(areas.get(area) || []), i]);
+      else propertyIdx.push(i);
+    });
+    const areaSections = Array.from(areas, ([area, idxs]) => ({ key: `area-${area.toLowerCase()}`, label: photoAreaLabel(area), idxs }))
+      .sort((a, b) => photoAreaOrder(a.key.slice(5).toUpperCase()) - photoAreaOrder(b.key.slice(5).toUpperCase()));
+    const unlabelled = { key: "property", label: areaSections.length ? "More photos" : "The property", idxs: propertyIdx };
     return [
-      { key: "property", label: "The property", idxs: propertyIdx },
+      ...(areaSections.length ? [...areaSections, unlabelled] : [unlabelled]),
       ...Array.from(rooms, ([label, idxs], n) => ({ key: `room-${n}`, label, idxs })),
     ].filter((sec) => sec.idxs.length > 0);
   }, [lightboxImages, property]);
@@ -2721,7 +2760,9 @@ export default function PublicPropertyDetailPage() {
     setActiveTourKey(key);
     document.getElementById(`photo-tour-${key}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
-  const [activeTourKey, setActiveTourKey] = useState<string>("property");
+  const [activeTourKey, setActiveTourKey] = useState<string>("");
+  // Until the reader scrolls, the first section (not always "property") is active.
+  const shownTourKey = photoSections.some((s) => s.key === activeTourKey) ? activeTourKey : photoSections[0]?.key;
   // Highlight the section being viewed in the index as the tour scrolls
   useEffect(() => {
     if (!allPhotosOpen) return;
@@ -2886,7 +2927,7 @@ export default function PublicPropertyDetailPage() {
         <div className="public-container py-10">
           <button
             type="button"
-            onClick={() => router.back()}
+            onClick={goBack}
             className="inline-flex items-center gap-2 text-sm font-medium text-slate-700 hover:text-slate-900"
           >
             <ChevronLeft className="w-4 h-4" />
@@ -2905,11 +2946,12 @@ export default function PublicPropertyDetailPage() {
       </main>
     );
   }
+  const isLongStay = property.rentalMode === "LONG_STAY";
   return (
     <main className="min-h-screen bg-white text-slate-900 header-offset">
-      <div className="public-container py-8">
+      <div className="public-container pb-8 pt-3 sm:py-8">
         {/* Property header card */}
-        <div className="relative overflow-hidden rounded-2xl sm:rounded-3xl bg-white border border-solid border-slate-100 shadow-[0_4px_24px_rgba(2,102,94,0.10)]">
+        <div className="relative overflow-hidden rounded-xl bg-white border border-solid border-slate-200 shadow-[0_2px_12px_rgba(2,102,94,0.06)]">
           <div className="relative px-5 sm:px-8 pt-5 sm:pt-6 pb-6 sm:pb-7">
             {/* Subtle radial tint */}
             <div className="pointer-events-none absolute inset-0" style={{ background: 'radial-gradient(ellipse 80% 60% at 100% 0%,rgba(2,180,245,0.05),transparent 65%)' }} aria-hidden />
@@ -2918,8 +2960,8 @@ export default function PublicPropertyDetailPage() {
               <div className="flex items-center justify-between gap-3 mb-5">
                 <button
                   type="button"
-                  onClick={() => router.back()}
-                  className="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#02665e]/20"
+                  onClick={goBack}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-md px-3 text-xs font-semibold transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#02665e]/20"
                   style={{ color: '#02665e', background: 'rgba(2,102,94,0.07)', border: '1px solid rgba(2,102,94,0.15)' }}
                   onMouseEnter={(e) => (e.currentTarget.style.background = 'rgba(2,102,94,0.13)')}
                   onMouseLeave={(e) => (e.currentTarget.style.background = 'rgba(2,102,94,0.07)')}
@@ -2983,7 +3025,7 @@ export default function PublicPropertyDetailPage() {
                       }
                     }}
                     disabled={favoriteLoading}
-                    className="inline-flex items-center justify-center w-9 h-9 rounded-full transition-all duration-200 hover:scale-110 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#02665e]/20 disabled:opacity-50 disabled:cursor-not-allowed"
+                    className="inline-flex items-center justify-center w-9 h-9 rounded-md transition-colors duration-200 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#02665e]/20 disabled:opacity-50 disabled:cursor-not-allowed"
                     style={{
                       background: isFavorite ? 'rgba(244,63,94,0.10)' : 'rgba(2,102,94,0.07)',
                       border: isFavorite ? '1px solid rgba(244,63,94,0.25)' : '1px solid rgba(2,102,94,0.15)',
@@ -3001,7 +3043,7 @@ export default function PublicPropertyDetailPage() {
                     <button
                       type="button"
                       onClick={() => setShowShareMenu(!showShareMenu)}
-                      className="inline-flex items-center justify-center w-9 h-9 rounded-full transition-all duration-200 hover:scale-110 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#02665e]/20"
+                      className="inline-flex items-center justify-center w-9 h-9 rounded-md transition-colors duration-200 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#02665e]/20"
                       style={{
                         background: showShareMenu ? 'rgba(2,102,94,0.12)' : 'rgba(2,102,94,0.07)',
                         border: '1px solid rgba(2,102,94,0.15)',
@@ -3046,9 +3088,10 @@ export default function PublicPropertyDetailPage() {
                               <button
                                 type="button"
                                 onClick={async () => {
+                                  const fallback = propertyShareFallbackUrl(window.location.href);
                                   const url = property?.id
-                                    ? await createShareLink(property.id, "COPY_LINK", window.location.href)
-                                    : window.location.href;
+                                    ? await createShareLink(property.id, "COPY_LINK", fallback)
+                                    : fallback;
                                   navigator.clipboard.writeText(url).then(() => {
                                     setCopyLinkSuccess(true);
                                     setTimeout(() => setCopyLinkSuccess(false), 2000);
@@ -3106,9 +3149,10 @@ export default function PublicPropertyDetailPage() {
                                   type="button"
                                   onClick={async () => {
                                     setShowShareMenu(false);
+                                    const fallback = propertyShareFallbackUrl(window.location.href);
                                     const url = property?.id
-                                      ? await createShareLink(property.id, target.key, window.location.href)
-                                      : window.location.href;
+                                      ? await createShareLink(property.id, target.key, fallback)
+                                      : fallback;
                                     const destination = target.build(url);
                                     if (target.newTab) {
                                       window.open(destination, "_blank", "noopener,noreferrer");
@@ -3130,9 +3174,10 @@ export default function PublicPropertyDetailPage() {
                               <button
                                 type="button"
                                 onClick={async () => {
+                                  const fallback = propertyShareFallbackUrl(window.location.href);
                                   const url = property?.id
-                                    ? await createShareLink(property.id, "NATIVE", window.location.href)
-                                    : window.location.href;
+                                    ? await createShareLink(property.id, "NATIVE", fallback)
+                                    : fallback;
                                   try {
                                     await navigator.share({ title: property.title, url });
                                     setShowShareMenu(false);
@@ -3157,11 +3202,12 @@ export default function PublicPropertyDetailPage() {
               {/* Title + location */}
               <div className="mb-5 flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between lg:gap-8">
                 <div className="min-w-0">
-                  <p className="text-[10px] sm:text-xs font-bold tracking-[0.20em] uppercase mb-2" style={{ color: '#02665e' }}>
-                    Property
+                  <p className="m-0 mb-1.5 inline-flex items-center gap-1.5 text-[12px] font-semibold sm:mb-2 sm:text-xs" style={{ color: '#02665e' }}>
+                    <span className="h-1.5 w-1.5 rounded-full bg-[#02665e]" aria-hidden />
+                    {propertyTypeLabel(property.type)}
                   </p>
-                  <h1 className="text-3xl sm:text-4xl lg:text-[2.75rem] font-bold tracking-tight leading-[1.1] text-slate-900 break-words">
-                    {property.title}
+                  <h1 className="m-0 text-[26px] font-bold leading-[1.15] tracking-tight text-slate-900 [overflow-wrap:anywhere] [text-wrap:balance] sm:text-4xl sm:leading-[1.1] lg:text-[2.75rem]" title={property.title}>
+                    {displayTitle(property.title)}
                   </h1>
                   {(() => {
                     const avg = Number(reviewsData?.stats?.averageRating ?? 0);
@@ -3174,7 +3220,7 @@ export default function PublicPropertyDetailPage() {
                             <span className="font-medium text-slate-500 truncate">{location}</span>
                           </span>
                         )}
-                        {location && <span aria-hidden className="h-3.5 w-px bg-slate-200" />}
+                        {location && <span aria-hidden className="hidden h-3.5 w-px bg-slate-200 sm:block" />}
                         {count > 0 ? (
                           <span className="inline-flex items-center gap-1 text-slate-600">
                             <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400" aria-hidden />
@@ -3182,40 +3228,57 @@ export default function PublicPropertyDetailPage() {
                             <span>({count} review{count === 1 ? "" : "s"})</span>
                           </span>
                         ) : (
-                          <span className="inline-flex items-center gap-1 font-medium text-[#02665e]">
-                            <Star className="h-3.5 w-3.5" aria-hidden /> New on NoLSAF
+                          <span className="inline-flex items-center gap-1 rounded-full bg-[#02665e]/[0.07] px-2.5 py-0.5 text-[12.5px] font-semibold text-[#02665e]">
+                            <Sparkles className="h-3 w-3" aria-hidden /> New on NoLSAF
                           </span>
                         )}
+                        {isLongStay && roomRows.length > 0 ? (
+                          <a href="#roomsSection" className="inline-flex min-h-8 items-center gap-1.5 rounded-sm px-2 text-[13px] font-semibold text-[#28645a] underline underline-offset-4 hover:bg-[#edf6f3] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#39796d]">
+                            <LayoutGrid className="size-3.5" aria-hidden /> View home layout
+                          </a>
+                        ) : null}
                       </div>
                     );
                   })()}
                 </div>
 
-                {/* Verification seal: fills the right side and replaces the old full-width strip */}
-                <div className="relative box-border flex w-full flex-none items-center gap-3.5 overflow-hidden rounded-xl border border-solid border-[#02665e]/15 bg-white px-4 py-3 shadow-[0_10px_28px_-18px_rgba(2,40,36,0.45)] sm:w-auto lg:min-w-[340px]">
-                  <span className="relative flex h-11 w-11 flex-none items-center justify-center rounded-full bg-[#02665e]/[0.08] ring-1 ring-inset ring-[#02665e]/15">
-                    <ShieldCheck className="h-5 w-5 text-[#02665e]" aria-hidden />
-                    <span className="absolute -bottom-0.5 -right-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-emerald-500 ring-2 ring-white">
-                      <Check className="h-2.5 w-2.5 text-white" strokeWidth={3.5} aria-hidden />
+                {isLongStay ? (
+                  <a href="#long-stay-inspection" className="box-border flex w-full min-w-0 max-w-full flex-none items-center gap-3 rounded-[5px] border border-solid border-slate-200 bg-white px-4 py-3 text-slate-900 no-underline hover:border-[#02665e]/50 sm:w-auto">
+                    <ShieldCheck className="h-5 w-5 shrink-0 text-[#02665e]" aria-hidden />
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-sm font-semibold">{property.longStay?.inspected ? "Inspected by NoLSAF" : "On-site inspection"}</span>
+                      <span className="block text-xs text-slate-600">{property.longStay?.inspected ? "View the inspection report" : "View inspection status"}</span>
                     </span>
+                    <ChevronDown className="h-4 w-4 shrink-0 text-[#02665e]" aria-hidden />
+                  </a>
+                ) : (
+                /* Verified strip: one mark, the claim with its three checks, and the policy link
+                   as its own column so nothing floats. Wraps cleanly on phones. */
+                <div className="box-border flex w-full flex-none items-center gap-3 rounded-lg border border-solid border-slate-200 bg-white py-2.5 pl-3 pr-2 sm:w-auto lg:min-w-[360px]">
+                  <span className="grid h-9 w-9 flex-none place-items-center rounded-full bg-[#02665e] text-white shadow-[0_0_0_4px_rgba(2,102,94,0.1)]">
+                    <BadgeCheck className="h-[18px] w-[18px]" aria-hidden />
                   </span>
                   <div className="min-w-0 flex-1">
-                    <p className="m-0 flex items-center justify-between gap-3 text-[13.5px] font-bold leading-tight text-slate-900">
-                      Verified by NoLSAF
-                      <Link href="/verification-policy" className="text-[11.5px] font-semibold text-[#02665e] no-underline hover:underline">
-                        How we verify
-                      </Link>
-                    </p>
-                    <ul className="m-0 mt-1.5 flex list-none flex-wrap gap-x-3 gap-y-1 p-0 text-[11.5px] text-slate-600">
-                      {["Site visited", "Location checked", "Documents reviewed"].map((item) => (
-                        <li key={item} className="inline-flex items-center gap-1 whitespace-nowrap">
-                          <Check className="h-3 w-3 text-emerald-600" strokeWidth={3} aria-hidden />
+                    <p className="m-0 text-[13.5px] font-bold leading-tight text-slate-900">Verified by NoLSAF</p>
+                    <ul className="m-0 mt-1 flex list-none flex-wrap items-center gap-y-0.5 p-0 text-[11.5px] font-medium text-slate-500">
+                      {["Site visited", "Location checked", "Documents reviewed"].map((item, i) => (
+                        <li key={item} className="inline-flex items-center whitespace-nowrap">
+                          {i > 0 && <span className="mx-1.5 h-1 w-1 rounded-full bg-slate-300" aria-hidden />}
                           {item}
                         </li>
                       ))}
                     </ul>
                   </div>
+                  <Link
+                    href="/verification-policy"
+                    aria-label="How we verify properties"
+                    className="inline-flex h-8 flex-none items-center gap-0.5 self-center rounded-md pl-2 pr-1 text-[12px] font-semibold text-[#02665e] no-underline transition-colors hover:bg-[#02665e]/[0.06]"
+                  >
+                    <span className="hidden sm:inline">How we verify</span>
+                    <ChevronRight className="h-4 w-4" aria-hidden />
+                  </Link>
                 </div>
+                )}
               </div>
             </div>
           </div>
@@ -3223,78 +3286,13 @@ export default function PublicPropertyDetailPage() {
         {/* Gallery */}
         <div className="mt-6">
           {hero ? (
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3 rounded-2xl overflow-hidden border border-solid border-slate-200">
-              <button
-                type="button"
-                className={[
-                  "relative md:col-span-2 aspect-[16/10] bg-slate-100 cursor-pointer rounded-2xl overflow-hidden",
-                  "motion-safe:transition-transform motion-safe:duration-200 motion-safe:ease-out",
-                  "motion-safe:hover:scale-[1.01] motion-safe:active:scale-[0.98]",
-                  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#02665e]/30 focus-visible:ring-offset-2 focus-visible:ring-offset-white",
-                ].join(" ")}
-                onClick={() => openLightbox(0)}
-                aria-label="Open photo gallery"
-              >
-                <PropertyGalleryImage src={gallery[0]} alt={`${property.title} photo 1`} sizes="(min-width: 768px) 66vw, 100vw" priority />
-                <div className="absolute inset-0 bg-gradient-to-t from-black/55 via-black/0 to-black/0" />
-              </button>
-              <div className="grid grid-cols-2 md:grid-cols-1 gap-3 bg-white p-3">
-                {gallery[1] ? (
-                  <button
-                    type="button"
-                    className={[
-                      "relative aspect-[16/10] bg-slate-100 rounded-xl overflow-hidden cursor-pointer",
-                      "motion-safe:transition-transform motion-safe:duration-200 motion-safe:ease-out",
-                      "motion-safe:hover:scale-[1.01] motion-safe:active:scale-[0.98]",
-                      "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#02665e]/30 focus-visible:ring-offset-2 focus-visible:ring-offset-white",
-                    ].join(" ")}
-                    onClick={() => openLightbox(1)}
-                    aria-label="Open photo 2"
-                  >
-                    <PropertyGalleryImage src={gallery[1]} alt={`${property.title} photo 2`} sizes="(min-width: 768px) 22vw, 50vw" priority />
-                  </button>
-                ) : (
-                  <div className="relative aspect-[16/10] bg-slate-100 rounded-xl overflow-hidden">
-                    <div className="absolute inset-0 bg-[radial-gradient(circle_at_25%_25%,rgba(2,102,94,0.10),transparent_55%),linear-gradient(135deg,#f8fafc,#e2e8f0)]" />
-                    <div className="absolute inset-0 shadow-[inset_0_0_0_1px_rgba(15,23,42,0.06)]" />
-                    <div className="absolute inset-0 flex items-center justify-center">
-                      <ImageIcon className="w-6 h-6 text-slate-400" aria-hidden />
-                    </div>
-                  </div>
-                )}
-                {gallery[2] ? (
-                  <button
-                    type="button"
-                    className={[
-                      "relative aspect-[16/10] bg-slate-100 rounded-xl overflow-hidden cursor-pointer",
-                      "motion-safe:transition-transform motion-safe:duration-200 motion-safe:ease-out",
-                      "motion-safe:hover:scale-[1.01] motion-safe:active:scale-[0.98]",
-                      "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#02665e]/30 focus-visible:ring-offset-2 focus-visible:ring-offset-white",
-                    ].join(" ")}
-                    onClick={() => (hasMorePhotos ? openAllPhotos() : openLightbox(2))}
-                    aria-label={hasMorePhotos ? "View all photos" : "Open photo 3"}
-                  >
-                    <PropertyGalleryImage src={gallery[2]} alt={`${property.title} photo 3`} sizes="(min-width: 768px) 22vw, 50vw" priority />
-                    {hasMorePhotos ? (
-                      <div className="absolute right-3 bottom-3">
-                        <div className="inline-flex items-center gap-1.5 rounded-full bg-black/60 backdrop-blur-sm px-2.5 py-1.5 shadow-sm ring-1 ring-white/10">
-                          <Eye className="w-3.5 h-3.5 flex-shrink-0 text-white/90" aria-hidden />
-                          <span className="text-[11px] font-semibold text-white leading-none tabular-nums">{images.length}</span>
-                        </div>
-                      </div>
-                    ) : null}
-                  </button>
-                ) : (
-                  <div className="relative aspect-[16/10] bg-slate-100 rounded-xl overflow-hidden">
-                    <div className="absolute inset-0 bg-[radial-gradient(circle_at_25%_25%,rgba(2,102,94,0.10),transparent_55%),linear-gradient(135deg,#f8fafc,#e2e8f0)]" />
-                    <div className="absolute inset-0 shadow-[inset_0_0_0_1px_rgba(15,23,42,0.06)]" />
-                    <div className="absolute inset-0 flex items-center justify-center">
-                      <ImageIcon className="w-6 h-6 text-slate-400" aria-hidden />
-                    </div>
-                  </div>
-                )}
-              </div>
-            </div>
+            <PropertyPhotoGrid
+              photos={gallery}
+              total={images.length}
+              title={property.title}
+              onOpenPhoto={openLightbox}
+              onShowAll={openAllPhotos}
+            />
           ) : (
             <div>
               {/* Photo layout preview (until Cloudinary / approved photos are available) */}
@@ -3358,16 +3356,32 @@ export default function PublicPropertyDetailPage() {
         <div className="mt-6 grid grid-cols-1 lg:grid-cols-3 gap-6">
           {/* Main */}
           <div className="lg:col-span-2 space-y-6">
+            {isLongStay && roomRows.length > 0 ? (
+              <LongStayHomeLayout
+                homes={roomRows}
+                totalBedrooms={property.totalBedrooms}
+                totalBathrooms={property.totalBathrooms}
+                maxOccupants={property.longStay?.residencyRules?.maxOccupants}
+              />
+            ) : null}
             {/* Key facts. A hotel is booked by the room, so building-wide guest and
                 bathroom totals mean nothing to a guest there: show rooms and room
                 types. A home is booked whole: show guests, bedrooms, bathrooms. */}
-            {(() => {
+            {(!isLongStay || roomRows.length === 0) && (() => {
               const roomTypeCount = Array.isArray(property.roomsSpec) ? property.roomsSpec.length : 0;
+              const style = listingBookingStyle(property.roomsSpec);
+              const entireUnit = style === "ENTIRE";
+              const unitsListing = style === "UNITS";
+              const totalUnits = unitsListing ? (property.roomsSpec as any[]).reduce((sum: number, room: any) => sum + (Number(room?.roomsCount) || 0), 0) : 0;
               const byTheRoom =
-                /^(HOTEL|LODGE|GUEST_HOUSE|RESORT|HOSTEL|MOTEL)$/i.test(String(property.type || "").replace(/[\s-]+/g, "_")) ||
-                roomTypeCount > 1;
+                !entireUnit && !unitsListing && (/^(HOTEL|LODGE|GUEST_HOUSE|RESORT|HOSTEL|MOTEL)$/i.test(String(property.type || "").replace(/[\s-]+/g, "_")) || roomTypeCount > 1);
               const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
-              const facts = (byTheRoom
+              const facts = (unitsListing
+                ? [
+                    totalUnits > 0 ? { Icon: DoorOpen, text: plural(totalUnits, "unit", "units") } : null,
+                    roomTypeCount > 0 ? { Icon: LayoutGrid, text: plural(roomTypeCount, "unit type", "unit types") } : null,
+                  ]
+                : byTheRoom
                 ? [
                     property.totalBedrooms ? { Icon: DoorOpen, text: plural(property.totalBedrooms, "room", "rooms") } : null,
                     roomTypeCount > 0 ? { Icon: LayoutGrid, text: plural(roomTypeCount, "room type", "room types") } : null,
@@ -3380,30 +3394,39 @@ export default function PublicPropertyDetailPage() {
               ).filter(Boolean) as Array<{ Icon: any; text: string }>;
               if (!facts.length) return null;
               return (
-                <div className="flex flex-wrap items-center gap-x-6 gap-y-2.5 rounded-2xl border border-solid border-slate-200 bg-white px-5 py-3.5">
-                  {facts.map(({ Icon, text }) => (
-                    <span key={text} className="inline-flex items-center gap-2 text-[14px] text-slate-700">
-                      <Icon className="h-[18px] w-[18px] flex-none text-brand" strokeWidth={1.8} aria-hidden />
-                      <span>
-                        <span className="font-semibold text-slate-900">{text.split(" ")[0]}</span> {text.split(" ").slice(1).join(" ")}
-                      </span>
-                    </span>
-                  ))}
-                </div>
+                <dl
+                  className="m-0 grid gap-px overflow-hidden rounded-lg border border-solid border-slate-200 bg-slate-200"
+                  style={{ gridTemplateColumns: `repeat(${facts.length}, minmax(0, 1fr))` }}
+                >
+                  {facts.map(({ Icon, text }) => {
+                    const [n, ...rest] = text.split(" ");
+                    return (
+                      <div key={text} className="flex min-w-0 items-center gap-2.5 bg-white px-3 py-3 sm:px-4">
+                        <span className="grid h-8 w-8 flex-none place-items-center rounded-md bg-[#02665e]/[0.07] text-[#02665e]">
+                          <Icon className="h-4 w-4" strokeWidth={1.9} aria-hidden />
+                        </span>
+                        <div className="flex min-w-0 flex-col">
+                          <dt className="order-2 m-0 mt-1 truncate text-[12px] text-slate-500">{rest.join(" ")}</dt>
+                          <dd className="order-1 m-0 text-[17px] font-bold leading-none tabular-nums text-slate-900">{n}</dd>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </dl>
               );
             })()}
             {/* Description */}
             <div className="overflow-hidden rounded-2xl border border-solid border-slate-200 bg-white shadow-sm">
-              <div className="border-b border-slate-100 bg-slate-50/70 px-5 py-4 sm:px-6">
-                <div className="flex items-start justify-between gap-4">
+              <div className="border-b border-slate-100 bg-slate-50/70 px-4 py-3 sm:px-5">
+                <div className="flex items-center justify-between gap-3">
                   <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <span className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-white text-[#02665e] shadow-sm ring-1 ring-[#02665e]/10">
-                        <FileText className="w-5 h-5" aria-hidden />
+                    <div className="flex items-center gap-3">
+                      <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-white text-[#02665e] shadow-sm ring-1 ring-[#02665e]/10">
+                        <FileText className="h-[18px] w-[18px]" aria-hidden />
                       </span>
                       <div>
-                        <div className="text-xs font-bold tracking-[0.08em] text-[#02665e]">Host overview</div>
-                        <h2 className="mt-1 text-lg font-semibold text-slate-950">About this place</h2>
+                        <div className="text-[11px] font-bold tracking-[0.08em] text-[#02665e]">Host overview</div>
+                        <h2 className="text-base font-semibold leading-5 text-slate-950">About this place</h2>
                       </div>
                     </div>
                   </div>
@@ -3420,18 +3443,15 @@ export default function PublicPropertyDetailPage() {
                 </div>
               </div>
 
-              <div className="p-5 sm:p-6">
-                <div className="relative rounded-xl border border-solid border-slate-100 bg-white px-4 py-4">
-                  <p className="text-[15px] leading-7 text-slate-700 whitespace-pre-wrap">
-                    {aboutExpanded ? about.text : about.collapsed}
-                  </p>
-                  {!aboutExpanded && about.hasMore ? (
-                    <div className="pointer-events-none absolute inset-x-0 bottom-0 h-12 rounded-b-xl bg-gradient-to-t from-white to-white/0" />
-                  ) : null}
-                </div>
+              <div className="px-4 py-4 sm:px-5">
+                <p className="whitespace-pre-wrap text-[15px] leading-6 text-slate-700">
+                  {aboutExpanded ? about.text : about.collapsed}
+                </p>
               </div>
             </div>
-            {/* Physical Verification - Our Competitive Advantage */}
+            {isLongStay ? (
+              <LongStayInspectionReport report={property.longStay?.inspectionReport} inspected={property.longStay?.inspected} />
+            ) : (
             <div className="overflow-hidden rounded-2xl border border-solid border-[#02665e]/15 bg-white shadow-sm">
               <div className="relative bg-[#02665e]/5 px-5 py-5 sm:px-6">
                 <div className="flex justify-center">
@@ -3447,13 +3467,13 @@ export default function PublicPropertyDetailPage() {
                           { label: "Reviewed", Icon: FileText },
                           { label: "Verified", Icon: ShieldCheck },
                           { label: "Approved", Icon: BadgeCheck },
-                        ].map(({ label, Icon }, idx) => (
+                        ].map(({ label, Icon }, idx, steps) => (
                           <div key={label} className="flex min-w-0 flex-shrink items-center gap-1 sm:gap-2">
                             <span className="inline-flex items-center gap-1 rounded-full bg-white px-2 py-1 text-[#02665e] ring-1 ring-[#02665e]/15 sm:gap-1.5 sm:px-2.5">
                               <Icon className="h-3.5 w-3.5" aria-hidden />
                               {label}
                             </span>
-                            {idx < 2 ? <span className="h-px w-3 bg-[#02665e]/30 sm:w-6" aria-hidden /> : null}
+                            {idx < steps.length - 1 ? <span className="h-px w-3 bg-[#02665e]/30 sm:w-6" aria-hidden /> : null}
                           </div>
                         ))}
                       </div>
@@ -3526,112 +3546,20 @@ export default function PublicPropertyDetailPage() {
                 {verificationDetailsOpen ? (
                   <div className="mt-5 flex items-start gap-2 border-t border-slate-100 pt-4 text-xs text-slate-600">
                     <CheckCircle2 className="h-4 w-4 text-emerald-600 flex-shrink-0 mt-0.5" />
-                    <span>Verification details are maintained by NoLSAF and refreshed when a property is inspected again.</span>
+                    <span>NoLSAF updates this record after reviewing the property.</span>
                   </div>
                 ) : null}
               </div>
             </div>
-            {/* What's included and the live menu: moved out of the booking card so it stays focused */}
-            {(servicesByCategory.included.length > 0 || servicesByCategory.available.length > 0 || property.nrmsMenuUrl) ? (
-              <div className="rounded-2xl border border-solid border-slate-200 bg-white p-4 sm:p-5">
-              {servicesByCategory.included.length > 0 || servicesByCategory.available.length > 0 ? (() => {
-                // Compact rows: a label, then chips that flow across the width.
-                // Safety features are never a paid extra, so they get their own quiet
-                // row instead of sitting under "May cost extra".
-                const SAFETY = /security|guard|first aid|fire|extinguisher|smoke|alarm|cctv|emergency|safe\b/i;
-                const safety = servicesByCategory.available.filter((item: string) => SAFETY.test(item));
-                const extras = servicesByCategory.available.filter((item: string) => !SAFETY.test(item));
-                const LIMIT = 8;
-                const shownExtras = priceServicesOpen ? extras : extras.slice(0, LIMIT);
-                const hiddenCount = extras.length - LIMIT;
-                return (
-                  <div>
-                    <h3 className="m-0 text-base font-bold text-slate-900">What this place offers</h3>
-                    <dl className="m-0 mt-3 space-y-2.5">
-                      {servicesByCategory.included.length > 0 && (
-                        <div className="flex flex-col gap-1.5 sm:flex-row sm:items-start sm:gap-4">
-                          <dt className="flex items-center gap-1.5 text-xs font-semibold text-emerald-700 sm:w-28 sm:flex-none sm:pt-1.5">
-                            <CheckCircle2 className="h-3.5 w-3.5 flex-none" aria-hidden />
-                            In your price
-                          </dt>
-                          <dd className="m-0 flex flex-wrap gap-1.5">
-                            {servicesByCategory.included.map((item: string) => {
-                              const meta = amenityMeta(item);
-                              // The row already says "in your price", so "Free parking"
-                              // reads as "Parking" and "Breakfast included" as "Breakfast".
-                              const short = item
-                                .replace(/\b(free|included|inclusive|complimentary)\b/gi, "")
-                                .replace(/\s{2,}/g, " ")
-                                .trim();
-                              const label = short ? short.charAt(0).toUpperCase() + short.slice(1) : item;
-                              return (
-                                <span
-                                  key={item}
-                                  title={item}
-                                  className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-1 text-[12.5px] font-semibold text-emerald-900 ring-1 ring-inset ring-emerald-200"
-                                >
-                                  <meta.Icon className="h-3.5 w-3.5 flex-none text-emerald-700" aria-hidden />
-                                  {label}
-                                </span>
-                              );
-                            })}
-                          </dd>
-                        </div>
-                      )}
-                      {extras.length > 0 && (
-                        <div className="flex flex-col gap-1.5 sm:flex-row sm:items-start sm:gap-4">
-                          <dt className="text-xs font-semibold text-slate-500 sm:w-28 sm:flex-none sm:pt-1.5">
-                            Also on site
-                            <span className="block font-normal text-slate-400">May cost extra</span>
-                          </dt>
-                          <dd className="m-0 flex flex-wrap items-center gap-1.5">
-                            {shownExtras.map((item: string) => {
-                              const meta = amenityMeta(item);
-                              return (
-                                <span key={item} className="inline-flex items-center gap-1.5 rounded-full border border-solid border-slate-200 bg-white px-2.5 py-1 text-[12.5px] text-slate-700">
-                                  <meta.Icon className="h-3.5 w-3.5 flex-none text-slate-500" aria-hidden />
-                                  {item}
-                                </span>
-                              );
-                            })}
-                            {hiddenCount > 0 && (
-                              <button
-                                type="button"
-                                onClick={() => setPriceServicesOpen((v) => !v)}
-                                aria-expanded={priceServicesOpen}
-                                className="border-0 bg-transparent px-1.5 py-1 text-[12.5px] font-semibold text-brand underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/30 [font-family:inherit]"
-                              >
-                                {priceServicesOpen ? "Show less" : `+${hiddenCount} more`}
-                              </button>
-                            )}
-                          </dd>
-                        </div>
-                      )}
-                      {safety.length > 0 && (
-                        <div className="flex flex-col gap-1.5 sm:flex-row sm:items-start sm:gap-4">
-                          <dt className="flex items-center gap-1.5 text-xs font-semibold text-slate-500 sm:w-28 sm:flex-none sm:pt-0.5">
-                            <ShieldCheck className="h-3.5 w-3.5 flex-none" aria-hidden />
-                            Safety
-                          </dt>
-                          <dd className="m-0 flex flex-wrap items-center gap-x-4 gap-y-1.5">
-                            {safety.map((item: string) => {
-                              const meta = amenityMeta(item);
-                              return (
-                                <span key={item} className="inline-flex items-center gap-1.5 text-[12.5px] text-slate-600">
-                                  <meta.Icon className="h-3.5 w-3.5 flex-none text-slate-400" aria-hidden />
-                                  {item}
-                                </span>
-                              );
-                            })}
-                          </dd>
-                        </div>
-                      )}
-                    </dl>
-                  </div>
-                );
-              })() : null}
+            )}
+            {isLongStay ? (
+              <PropertyOfferings included={servicesByCategory.included} available={servicesByCategory.available} units={roomRows} />
+            ) : (
+              <ShortStayServices included={servicesByCategory.included} available={servicesByCategory.available} />
+            )}
+            {!isLongStay && property.eventHire ? <EventHireOffer offer={property.eventHire} slug={property.slug} /> : null}
 
-              {property.nrmsMenuUrl ? (
+            {property.nrmsMenuUrl ? (
                 <Link
                   href={property.nrmsMenuUrl}
                   className="group mt-3 flex items-center gap-3 rounded-2xl p-3.5 no-underline shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md"
@@ -3654,8 +3582,6 @@ export default function PublicPropertyDetailPage() {
                     <ChevronRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" aria-hidden />
                   </span>
                 </Link>
-              ) : null}
-              </div>
             ) : null}
             {/* Payment Methods (mobile/tablet only; on large screens it sits in the right column) */}
             <div className="lg:hidden rounded-2xl border border-solid border-slate-200 bg-white p-5">
@@ -3681,7 +3607,9 @@ export default function PublicPropertyDetailPage() {
           {/* Side / CTA */}
           <aside className="lg:sticky lg:top-24 h-fit space-y-6">
             {/* Booking card: price, dates, live availability and the next step, in reading order */}
-            {(() => {
+            {property.rentalMode === "LONG_STAY" && property.longStay ? (
+              <LongStayRequestCard propertySlug={property.slug} propertyTitle={displayTitle(property.title)} longStay={property.longStay} />
+            ) : (() => {
               const { checkIn: ci, checkOut: co } = selectedDates;
               const hasDates = Boolean(ci && co);
               const nights = hasDates
@@ -3691,8 +3619,12 @@ export default function PublicPropertyDetailPage() {
               const checkingAvailability = hasDates && availabilityData == null;
               const hasRoomSelection = Boolean(selectedRoomCode);
               const canRequestBooking = hasDates && availabilityData?.available === true && hasRoomSelection;
-              const bookingActionLabel = !hasDates ? "Check availability" : checkingAvailability ? "Checking availability" : soldOut ? "Not available" : !hasRoomSelection ? "Choose a room to continue" : "Request booking";
-              // Once a room is chosen the estimate follows that room's own rate.
+              const bookingStyle = listingBookingStyle(property.roomsSpec);
+              const entireUnit = bookingStyle === "ENTIRE";
+              const unitsListing = bookingStyle === "UNITS";
+              const bookingActionLabel = !hasDates ? "Check availability" : checkingAvailability ? "Checking availability" : soldOut ? "Not available" : !hasRoomSelection ? (entireUnit ? "Choose the whole unit" : unitsListing ? "Choose a unit to continue" : "Choose a room to continue") : (entireUnit ? "Request entire place" : "Request booking");
+              // A selected room gives an exact base rate; guest-dependent charges
+              // are added after the guest count is entered at checkout.
               const selectedNightly = roomNightlyPrice(selectedRoomCode);
               const nightly = selectedNightly ?? finalBasePrice;
               return (
@@ -3717,6 +3649,10 @@ export default function PublicPropertyDetailPage() {
                       selectedRoomCode={selectedRoomCode}
                       onRoomTypeSelect={setSelectedRoomCode}
                       roomPrice={roomNightlyPrice}
+                      roomInfo={roomOptionInfo}
+                      entireUnit={entireUnit}
+                      unitsListing={unitsListing}
+                      entireUnitLabel={String((property.roomsSpec as any[])?.find((room: any) => room?.bookingMode === "ENTIRE_UNIT")?.roomType || property.type || "place")}
                     />
                   </div>
 
@@ -3738,27 +3674,12 @@ export default function PublicPropertyDetailPage() {
                     {(!hasDates || canRequestBooking) && <ChevronRight className="h-4 w-4" aria-hidden />}
                   </button>
 
-                  {hasDates && nights > 0 && nightly != null && (
-                    <div className="mt-4 space-y-1.5 border-0 border-t border-solid border-slate-100 pt-3 text-[13px]">
-                      <div className="flex items-center justify-between gap-3 text-slate-600">
-                        <span className="inline-flex items-baseline gap-1">
-                          <PriceDisplay amountTzs={nightly} showNote={false} /> × {nights} night{nights === 1 ? "" : "s"}
-                        </span>
-                        <span className="tabular-nums">
-                          <PriceDisplay amountTzs={nightly * nights} showNote={false} />
-                        </span>
+                  {hasDates && nights > 0 && selectedNightly != null && (
+                    <div className="mt-4 border-0 border-t border-solid border-slate-100 pt-3 text-[13px]">
+                      <div className="flex items-center justify-between gap-3">
+                        <div className="min-w-0"><span className="font-semibold text-slate-900">Base stay price</span><span className="mt-0.5 block text-[11.5px] text-slate-500"><PriceDisplay amountTzs={selectedNightly} showNote={false} /> × {nights} night{nights === 1 ? "" : "s"}</span></div>
+                        <span className="flex-none font-bold tabular-nums text-slate-900"><PriceDisplay amountTzs={selectedNightly * nights} showNote={false} /></span>
                       </div>
-                      <div className="flex items-center justify-between gap-3 font-semibold text-slate-900">
-                        <span>Estimated total</span>
-                        <span className="tabular-nums">
-                          <PriceDisplay amountTzs={nightly * nights} showNote={false} />
-                        </span>
-                      </div>
-                      <p className="m-0 text-[11.5px] text-slate-500">
-                        {selectedNightly != null && selectedRoomCode
-                          ? `Rate for ${selectedRoomCode}. Final amount confirmed at checkout.`
-                          : "Choose a room to see its exact price."}
-                      </p>
                     </div>
                   )}
 
@@ -3770,7 +3691,7 @@ export default function PublicPropertyDetailPage() {
                   {/* Phones and tablets: the booking card sits far down, so keep price and the next step one tap away */}
                   {typeof document !== "undefined" &&
                     createPortal(
-                      <div className="fixed inset-x-0 bottom-[calc(60px+env(safe-area-inset-bottom,0px))] z-40 border-0 border-t border-solid border-slate-200 bg-white/95 px-4 py-2.5 shadow-[0_-8px_24px_-12px_rgba(15,23,42,0.18)] backdrop-blur md:bottom-0 lg:hidden">
+                      <div ref={liftChatAboveBar} className="fixed inset-x-0 bottom-[calc(60px+env(safe-area-inset-bottom,0px))] z-40 border-0 border-t border-solid border-slate-200 bg-white/95 px-4 py-2.5 shadow-[0_-8px_24px_-12px_rgba(15,23,42,0.18)] backdrop-blur md:bottom-0 lg:hidden">
                         <div className="mx-auto flex max-w-3xl items-center gap-3">
                           <div className="min-w-0 flex-1">
                             <p className="m-0 flex items-baseline gap-1 text-[15px] font-bold text-slate-900">
@@ -3830,7 +3751,7 @@ export default function PublicPropertyDetailPage() {
           </aside>
         </div>
         {/* Building visualization (owner-declared) */}
-        {property.roomsSpec && property.roomsSpec.length > 0 && (
+        {property.roomsSpec && property.roomsSpec.length > 0 && !property.roomsSpec.some((room: any) => room?.bookingMode === "ENTIRE_UNIT") && (
           <div className="mt-6 rounded-2xl border border-solid border-slate-200 bg-white shadow-sm overflow-hidden">
             {/* Content (the component draws the section header with live totals) */}
             <div className="p-4 sm:p-5">
@@ -3858,12 +3779,42 @@ export default function PublicPropertyDetailPage() {
                 const effectiveBuildingType =
                   (property.buildingType && String(property.buildingType).trim()) ||
                   (effectiveTotalFloors > 1 ? "multi_storey" : "single_storey");
+                const vizRooms = roomsSpec.map((r: any) => {
+                  let floorDist: Record<number, number> | undefined = undefined;
+                  const dist = r?.floorDistribution;
+                  if (typeof dist === "string") {
+                    try {
+                      const parsed = JSON.parse(dist);
+                      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) floorDist = parsed;
+                    } catch {}
+                  } else if (dist && typeof dist === "object" && !Array.isArray(dist)) {
+                    floorDist = dist;
+                  }
+                  return {
+                    roomType: String(r?.roomType || r?.name || r?.label || "Room"),
+                    roomsCount: Number(r?.roomsCount ?? r?.count ?? r?.quantity ?? 0) || 0,
+                    floorDistribution: floorDist,
+                  };
+                });
+                const vizFloorUses = parseFloorUses((property as any).services);
                 return (
+                  <>
+                  {/* Phones: a floor switcher over a plain room list, no building diagram */}
+                  <div className="md:hidden">
+                    <FloorSwitcherMobile
+                      rooms={vizRooms}
+                      totalFloors={effectiveTotalFloors}
+                      buildingType={effectiveBuildingType}
+                      floorUses={vizFloorUses}
+                      onRoomTypeClick={({ roomType, floor }) => setRoomQuickView({ roomType, floor })}
+                    />
+                  </div>
+                  <div className="hidden min-w-0 md:block">
                   <PropertyVisualizationPreview
                     title={property.title || "Property"}
                     buildingType={effectiveBuildingType}
                     totalFloors={effectiveTotalFloors}
-                    floorUses={parseFloorUses((property as any).services)}
+                    floorUses={vizFloorUses}
                     showHeader={false}
                     sectionEyebrow="Property structure"
                     sectionTitle="Building layout"
@@ -3876,30 +3827,11 @@ export default function PublicPropertyDetailPage() {
                         Owner-declared
                       </span>
                     }
-                    rooms={roomsSpec.map((r: any) => {
-                      // floorDistribution may arrive as JSON string or object
-                      let floorDist: Record<number, number> | undefined = undefined;
-                      const dist = r?.floorDistribution;
-                      if (dist) {
-                        if (typeof dist === "string") {
-                          try {
-                            const parsed = JSON.parse(dist);
-                            if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-                              floorDist = parsed;
-                            }
-                          } catch {}
-                        } else if (typeof dist === "object" && dist !== null && !Array.isArray(dist)) {
-                          floorDist = dist;
-                        }
-                      }
-                      return {
-                        roomType: String(r?.roomType || r?.name || r?.label || "Room"),
-                        roomsCount: Number(r?.roomsCount ?? r?.count ?? r?.quantity ?? 0) || 0,
-                        floorDistribution: floorDist,
-                      };
-                    })}
+                    rooms={vizRooms}
                     onRoomTypeClick={({ roomType, floor }) => setRoomQuickView({ roomType, floor })}
                   />
+                  </div>
+                  </>
                 );
               })()}
             </div>
@@ -3917,27 +3849,27 @@ export default function PublicPropertyDetailPage() {
             router={router}
           />
         )}
-        {/* Rooms (full-width on large screens; no horizontal scroll) */}
+        {!isLongStay && (
         <div id="roomsSection" className="mt-6 rounded-2xl border border-solid border-slate-200 bg-white p-5">
           <div className="flex items-center gap-2">
             <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-[#02665e]/10 text-[#02665e]">
               <DoorClosed className="w-5 h-5" aria-hidden />
             </span>
-            <h2 className="text-lg font-semibold text-slate-900">Rooms</h2>
+            <h2 className="text-lg font-semibold text-slate-900">{listingBookingStyle(property.roomsSpec) === "UNITS" ? "Units" : listingBookingStyle(property.roomsSpec) === "ENTIRE" ? "The entire place" : "Rooms"}</h2>
           </div>
           {(() => {
-            const rows = normalizeRoomsSpec(property.roomsSpec, property.currency, property.basePrice, property, systemCommission);
+            const rows = roomRows;
             if (!rows.length) return <p className="mt-2 text-sm text-slate-600">Room details coming soon.</p>;
             return (
               <div className="mt-5 space-y-4">
                 {rows.map((r, idx) => {
                   const descOpen = openRoomDesc.has(idx);
                   const amenOpen = openRoomAmen.has(idx);
-                  const bath = r.bathItems || [];
+                  const bath = r.bathItems;
                   const allAmenities = r.amenities.length + bath.length;
                   const TOP = 5;
                   const dims = getBedDimensions(r.bedsSummary);
-                  const iconOf = (label: string) => (BATHROOM_ICONS as any)[label] || (OTHER_AMENITIES_ICONS as any)[label] || Tags;
+                  const iconOf = (label: string) => BATHROOM_ICONS[label] || OTHER_AMENITIES_ICONS[label] || Tags;
                   // Policies arrive as short phrases ("Towels: White", "No smoking"); turn them into label and value
                   const specOf = (text: string) => {
                     const t = String(text || "").trim();
@@ -3949,7 +3881,11 @@ export default function PublicPropertyDetailPage() {
                     return { label: "Note", value: t };
                   };
                   const specs: Array<{ key: string; label: string; value: string; Icon: any }> = [];
-                  if (r.bedsSummary) specs.push({ key: "bed", label: "Bed", value: dims ? `${r.bedsSummary} · ${dims.replace(/^[^:]*:\s*/, "").replace(/^.*\((.*)\)$/, "$1")}` : r.bedsSummary, Icon: BedDouble });
+                  if (r.bookingMode === "ENTIRE_UNIT") {
+                    specs.push({ key: "bedrooms", label: "Bedrooms", value: String(r.bedrooms.length), Icon: BedDouble });
+                  }
+                  else if (r.bedsSummary && r.bedsSummary !== "-") specs.push({ key: "bed", label: "Bed", value: dims ? `${r.bedsSummary} · ${dims.replace(/^[^:]*:\s*/, "").replace(/^.*\((.*)\)$/, "$1")}` : r.bedsSummary, Icon: BedDouble });
+                  if (r.maxGuestsPerUnit) specs.push({ key: "guests", label: "Sleeps", value: String(r.maxGuestsPerUnit), Icon: Users });
                   if (r.bathPrivate === "yes" || r.bathPrivate === "no") specs.push({ key: "bath", label: "Bathroom", value: r.bathPrivate === "yes" ? "Private" : "Shared", Icon: Bath });
                   r.policies.slice(0, 2).forEach((pol, i) => {
                     const sp = specOf(pol.text);
@@ -3969,28 +3905,35 @@ export default function PublicPropertyDetailPage() {
                     <motion.div
                       key={r.roomType + "-" + idx}
                       transition={{ duration: 0.42, delay: idx * 0.07, ease: [0.2, 0.8, 0.2, 1] }}
-                      className="flex flex-col overflow-hidden rounded-2xl border border-solid border-slate-200 bg-white shadow-sm transition-shadow duration-300 hover:shadow-md md:flex-row"
+                      className="flex flex-col overflow-hidden rounded-lg border border-solid border-slate-200 bg-white shadow-sm transition-shadow duration-300 hover:shadow-md sm:rounded-2xl md:flex-row"
                     >
-                      {/* Details */}
-                      <div className="min-w-0 flex-1 p-4 sm:p-5">
+                      {/* Details: phones get one card with flat sections inside, not boxes in boxes */}
+                      <div className="min-w-0 flex-1 p-3.5 sm:p-5">
                         {/* Header */}
                         <div className="flex items-center gap-3">
                           <span className="inline-flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full bg-[#02665e] text-[13px] font-bold tabular-nums text-white">
                             {idx + 1}
                           </span>
                           <div className="min-w-0">
-                            <h3 className="m-0 truncate text-[17px] font-bold leading-tight text-slate-900">{r.roomType}</h3>
+                            <h3 className="m-0 truncate text-[17px] font-bold leading-tight text-slate-900">{r.bookingMode === "ENTIRE_UNIT" && r.unitStyle !== "UNIT" ? `Entire ${r.roomType}` : r.roomType}</h3>
                             {typeof r.roomsCount === "number" && r.roomsCount > 0 ? (
                               <div className="text-[12px] text-slate-500">
-                                {r.roomsCount} {r.roomsCount === 1 ? "room" : "rooms"} of this type
+                                {r.unitStyle === "UNIT" ? `${r.roomsCount} ${r.roomsCount === 1 ? "unit" : "units"} of this type · every bedroom included` : r.bookingMode === "ENTIRE_UNIT" ? "All bedrooms are included in one booking" : `${r.roomsCount} ${r.roomsCount === 1 ? "room" : "rooms"} of this type`}
                               </div>
                             ) : null}
                           </div>
                         </div>
 
+                        {houseRules?.electricity && guestPaysElectricity(houseRules.electricity) ? (
+                          <p className="m-0 mt-2.5 inline-flex items-center gap-1.5 rounded-md bg-amber-50 px-2 py-1 text-[12px] font-semibold text-amber-800">
+                            <Zap className="h-3.5 w-3.5" aria-hidden />
+                            {electricityHeadline(houseRules.electricity)}{electricityEstimate(houseRules.electricity) ? ` · ${electricityEstimate(houseRules.electricity)!.replace(/^About/, "about")}` : ""}
+                          </p>
+                        ) : null}
+
                         {/* Spec strip */}
                         {specs.length ? (
-                          <div className="mt-3.5 grid grid-cols-2 overflow-hidden rounded-xl border border-solid border-slate-200 sm:grid-cols-4">
+                          <div className="mt-3.5 grid grid-cols-2 overflow-hidden rounded-md border border-solid border-slate-200 sm:grid-cols-4 sm:rounded-xl">
                             {specs.map(({ key, label, value, Icon }, i) => (
                               <div
                                 key={key}
@@ -4029,6 +3972,16 @@ export default function PublicPropertyDetailPage() {
                           </p>
                         ) : null}
 
+                        {/* Phones: a heading and one divided list, full width. Larger screens: the boxed two-column version. */}
+                        {r.bookingMode === "ENTIRE_UNIT" && r.bedrooms.length > 0 && <section className="mt-3.5 sm:rounded-xl sm:border sm:border-solid sm:border-slate-200 sm:bg-white sm:p-4" aria-label="Sleeping arrangements">
+                          <div className="mb-2 flex items-center gap-2 sm:mb-3"><BedDouble className="h-4 w-4 text-[#02665e]" aria-hidden /><h4 className="m-0 text-[13px] font-bold text-slate-900">Sleeping arrangements</h4></div>
+                          <div className="overflow-hidden rounded-md border border-solid border-slate-200 sm:grid sm:grid-cols-2 sm:gap-2 sm:overflow-visible sm:rounded-none sm:border-0">{r.bedrooms.map((bedroom, bedroomIndex) => <div key={bedroomIndex} className={`flex min-w-0 items-center gap-2.5 px-3 py-2.5 sm:rounded-lg sm:border sm:border-solid sm:border-slate-200 sm:bg-slate-50 ${bedroomIndex > 0 ? "border-0 border-t border-solid border-slate-200 sm:border-t" : ""}`}>
+                            <span className="inline-flex h-6 w-6 flex-none items-center justify-center rounded-full bg-[#02665e]/10 text-[11px] font-bold tabular-nums text-[#02665e] sm:h-7 sm:w-7">{bedroomIndex + 1}</span>
+                            <div className="min-w-0 flex-1"><div className="truncate text-[13px] font-semibold text-slate-900" title={bedroom.name}>{bedroom.name}</div><div className="truncate text-[12px] text-slate-600" title={bedroomBedsLabel(bedroom.bedsSummary)}>{bedroomBedsLabel(bedroom.bedsSummary)}</div></div>
+                            {bedroom.sleeps ? <span className="inline-flex flex-none items-center gap-1 whitespace-nowrap text-[11.5px] font-semibold text-[#02665e] sm:rounded-full sm:border sm:border-solid sm:border-[#02665e]/15 sm:bg-[#02665e]/5 sm:px-2 sm:py-1 sm:text-[11px]" title={`Sleeps ${bedroom.sleeps} ${bedroom.sleeps === 1 ? "guest" : "guests"}`}><Users className="h-3 w-3" aria-hidden />{bedroom.sleeps} {bedroom.sleeps === 1 ? "guest" : "guests"}</span> : null}
+                          </div>)}</div>
+                        </section>}
+
                         {/* Amenities: the highlights in one line, everything on request */}
                         {allAmenities ? (
                           <div className="mt-3.5 border-0 border-t border-solid border-slate-100 pt-3">
@@ -4064,6 +4017,7 @@ export default function PublicPropertyDetailPage() {
                                   };
                                   type Group = { title: string; Icon: any; items: string[]; t: ReturnType<typeof tone> };
                                   const ROOM_GROUPS: Group[] = [
+                                    { title: "Kitchen and dining", Icon: UtensilsCrossed, t: tone("#059669"), items: ["Private kitchen", "Kitchenette", "Shared kitchen", "Cooking allowed", "Stove", "Oven", "Refrigerator", "Cookware", "Dishes and cutlery", "Dining table", "Microwave", "Electric kettle"] },
                                     { title: "Tech & entertainment", Icon: Wifi, t: tone("#4f46e5"), items: ["Free Wi-Fi", "TV", "Flat Screen TV", "PS Station", "Phone"] },
                                     { title: "Comfort & climate", Icon: Thermometer, t: tone("#d97706"), items: ["Air Conditioning", "Heating", "Blackout Curtains", "Bedside Lamps", "Couches"] },
                                     { title: "Work & refreshments", Icon: Coffee, t: tone("#02665e"), items: ["Table", "Desk", "Chair", "Coffee Maker", "Mini Fridge"] },
@@ -4087,11 +4041,11 @@ export default function PublicPropertyDetailPage() {
                                     if (rest.length) out.push({ title: otherTitle, Icon: Tags, items: rest, t: OTHER_TONE });
                                     return out;
                                   };
-                                  const groups = [...group(r.amenities, ROOM_GROUPS, "Other in the room"), ...group(bath, BATH_GROUPS, "Other in the bathroom")];
+                                  const groups = [...group(r.amenities, ROOM_GROUPS, r.bookingMode === "ENTIRE_UNIT" ? "Other in the unit" : "Other in the room"), ...group(bath, BATH_GROUPS, "Other in the bathroom")];
                                   return (
                                     <>
                                       <div className="mb-2.5 flex items-center justify-between gap-3">
-                                        <span className="text-[12px] font-semibold text-slate-500">{allAmenities} amenities in this room</span>
+                                        <span className="text-[12px] font-semibold text-slate-500">{allAmenities} amenities in this {r.unitStyle === "UNIT" ? "unit" : r.bookingMode === "ENTIRE_UNIT" ? "place" : "room"}</span>
                                         <button
                                           type="button"
                                           onClick={() => setOpenRoomAmen((prev) => toggleInSet(prev, idx))}
@@ -4122,7 +4076,9 @@ export default function PublicPropertyDetailPage() {
                                                     className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[12px] text-slate-700"
                                                     style={{ backgroundColor: g.t.soft, boxShadow: `inset 0 0 0 1px ${g.t.ring}` }}
                                                   >
-                                                    <A className="h-3.5 w-3.5" style={{ color: g.t.accent }} aria-hidden />
+                                                    <span className="inline-flex" style={{ color: g.t.accent }} aria-hidden>
+                                                      <A className="h-3.5 w-3.5" />
+                                                    </span>
                                                     {a}
                                                   </span>
                                                 );
@@ -4140,15 +4096,20 @@ export default function PublicPropertyDetailPage() {
                         ) : null}
                       </div>
 
-                      {/* Price and action */}
                       <div className="flex flex-shrink-0 items-center justify-between gap-3 border-0 border-t border-solid border-slate-100 px-4 py-3.5 md:w-56 md:flex-col md:items-stretch md:justify-center md:border-l md:border-t-0 md:px-5 md:py-5">
                         <div className="min-w-0">
+                          {r.listPricePerNight ? (
+                            <div className="text-xs tabular-nums text-slate-400 line-through" aria-label="Price before discount">
+                              {fmtMoney(r.listPricePerNight, property?.currency || "TZS")}
+                            </div>
+                          ) : null}
                           <PriceDisplay
                             amountTzs={r.pricePerNight}
                             className="text-[22px] font-black leading-tight text-slate-900 tabular-nums"
                             noteClassName="text-xs font-normal text-slate-500 mt-0.5"
                           />
-                          <div className="text-xs text-slate-500">per night, per room</div>
+                          <div className="text-xs text-slate-500">per night, {r.unitStyle === "UNIT" ? "whole unit" : r.bookingMode === "ENTIRE_UNIT" ? "entire place" : "per room"}</div>
+                          {r.extraGuestFee && r.includedGuests && <div className="mt-1 text-[11px] text-slate-600">Includes {r.includedGuests} guest{r.includedGuests === 1 ? "" : "s"}; +{fmtMoney(r.extraGuestFee, property?.currency || "TZS")} per extra guest per night.</div>}
                           {r.discountLabel ? (
                             <div className="mt-1.5 inline-flex items-center gap-1 rounded-full bg-[#02665e]/10 px-2 py-0.5 text-[11px] font-semibold text-[#02665e]">
                               <Tags className="h-2.5 w-2.5" aria-hidden />
@@ -4162,7 +4123,7 @@ export default function PublicPropertyDetailPage() {
                             onClick={reserve}
                             className="inline-flex h-11 cursor-pointer items-center justify-center rounded-xl border-0 bg-[#02665e] px-6 text-sm font-bold text-white shadow-sm transition-colors hover:bg-[#014e47] active:scale-[0.98] md:w-full"
                           >
-                            Pay now
+                            {r.unitStyle === "UNIT" ? "Book this unit" : r.bookingMode === "ENTIRE_UNIT" ? "Book entire place" : "Pay now"}
                           </button>
                           <span className="inline-flex items-center gap-1 text-[10.5px] text-slate-400">
                             <Lock className="h-2.5 w-2.5" aria-hidden />
@@ -4177,6 +4138,7 @@ export default function PublicPropertyDetailPage() {
             );
           })()}
         </div>
+        )}
         {/* Guest reviews: the verdict on the left, the voices on the right */}
         <div className="mt-6 overflow-hidden rounded-2xl border border-solid border-slate-200 bg-white">
           <div className="flex items-center justify-between gap-3 border-0 border-b border-solid border-slate-100 px-5 py-4 sm:px-6">
@@ -4281,11 +4243,11 @@ export default function PublicPropertyDetailPage() {
                 {/* The voices */}
                 <div className="min-w-0 p-5 sm:p-6">
                   {reviewFormOpen && !isOwner ? (
-                    <div className="mb-5 rounded-2xl border border-solid border-[#02665e]/25 bg-[#02665e]/[0.03] p-4 sm:p-5">
+                    <div className="mb-5 rounded-2xl border border-solid border-slate-300 bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.05),0_10px_28px_-22px_rgba(15,23,42,0.35)] sm:p-5">
                       <div className="flex items-center justify-between gap-3">
                         <div>
                           <div className="text-[15px] font-bold text-slate-900">Share your stay</div>
-                          <div className="mt-0.5 text-xs text-slate-500">If you are not logged in, we will ask you to log in first.</div>
+                          <div className="mt-0.5 text-xs text-slate-500">Reviews come from guests who stayed here through NoLSAF. Sign in and rate it after your check-out.</div>
                         </div>
                       </div>
 
@@ -4306,7 +4268,7 @@ export default function PublicPropertyDetailPage() {
                           onChange={(e) => setReviewTitle(e.target.value)}
                           placeholder="Title (optional), e.g. Great location, friendly staff"
                           aria-label="Review title"
-                          className="box-border h-11 w-full rounded-lg border border-solid border-slate-200 bg-white px-3 text-sm focus:border-[#02665e] focus:outline-none focus:ring-2 focus:ring-[#02665e]/20"
+                          className="box-border h-11 w-full rounded-lg border border-solid border-slate-300 bg-white px-3 text-sm text-slate-900 transition-colors placeholder:text-slate-400 hover:border-slate-400 focus:border-[#02665e] focus:outline-none focus:ring-2 focus:ring-[#02665e]/20"
                         />
                         <div>
                           <textarea
@@ -4315,14 +4277,14 @@ export default function PublicPropertyDetailPage() {
                             placeholder="What did you enjoy, and what could be better?"
                             aria-label="Your review"
                             rows={4}
-                            className="box-border w-full resize-y rounded-lg border border-solid border-slate-200 bg-white px-3 py-2.5 text-sm leading-relaxed focus:border-[#02665e] focus:outline-none focus:ring-2 focus:ring-[#02665e]/20"
+                            className="box-border w-full resize-y rounded-lg border border-solid border-slate-300 bg-white px-3 py-2.5 text-sm leading-relaxed text-slate-900 transition-colors placeholder:text-slate-400 hover:border-slate-400 focus:border-[#02665e] focus:outline-none focus:ring-2 focus:ring-[#02665e]/20"
                             style={{ fontFamily: "inherit" }}
                           />
                           <div className="mt-1 text-right text-[11px] tabular-nums text-slate-400">{reviewComment.length} characters</div>
                         </div>
                       </div>
 
-                      <div className="mt-3 border-0 border-t border-solid border-slate-200/70 pt-3">
+                      <div className="mt-3 border-0 border-t border-solid border-slate-200 pt-3">
                         <div className="mb-2 text-[10.5px] font-bold uppercase tracking-[0.08em] text-slate-400">Rate by category, optional</div>
                         <div className="grid grid-cols-1 gap-x-6 gap-y-2 sm:grid-cols-2">
                           {[
@@ -4443,7 +4405,7 @@ export default function PublicPropertyDetailPage() {
                   ) : (
                     <div className={`grid grid-cols-1 gap-3 ${list.length > 1 ? "lg:grid-cols-2" : ""}`}>
                       {list.slice(0, 20).map((r) => (
-                        <ReviewCard key={r.id} review={r} />
+                        <ReviewCard key={r.id} review={r} hostName={property.title} />
                       ))}
                     </div>
                   )}
@@ -4494,7 +4456,12 @@ export default function PublicPropertyDetailPage() {
             const smokingKnown = houseRules.smoking !== undefined;
             const petsOk = houseRules.pets === true;
             const smokingOk = houseRules.smoking === false; // smoking === true means not allowed
+            const living = [
+              houseRules.overnightGuests === "none" ? "No overnight visitors" : houseRules.overnightGuests === "limited" ? `Overnight visitors up to ${houseRules.overnightNights || 7} nights a month` : houseRules.overnightGuests === "allowed" ? "Overnight visitors welcome, within the occupant limit" : "",
+              houseRules.quietHours ? `Quiet hours ${houseRules.quietHours}` : "",
+            ].filter(Boolean);
             const safety = [
+              ...living,
               "Keep the property clean and tidy",
               "Return all keys and access cards at check-out",
               "Report any incident or damage straight away",
@@ -4624,11 +4591,27 @@ export default function PublicPropertyDetailPage() {
                       known={smokingKnown}
                       ok={smokingOk}
                       okText="Smoking is permitted"
-                      noText="A smoke-free property"
+                      noText={houseRules.smokingPolicy === "outside" ? "No smoking inside; outside is fine" : "A smoke-free property"}
                       Icon={smokingOk ? Cigarette : CigaretteOff}
                     />
                   </div>
                 </div>
+
+                {/* Electricity: shown when the guest pays for some or all of it */}
+                {houseRules.electricity && guestPaysElectricity(houseRules.electricity) ? (
+                  <div className="flex items-start gap-3 border-0 border-t border-solid border-slate-100 bg-amber-50/60 px-5 py-4 sm:px-6">
+                    <span className="inline-flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-full bg-amber-100 text-amber-700">
+                      <Zap className="h-5 w-5" aria-hidden />
+                    </span>
+                    <div className="min-w-0">
+                      <div className="text-[10.5px] font-bold uppercase tracking-[0.08em] text-amber-700">Electricity</div>
+                      <div className="mt-0.5 text-[15px] font-bold leading-tight text-slate-900">{electricityHeadline(houseRules.electricity)}</div>
+                      <div className="mt-0.5 text-xs text-slate-600">
+                        {[electricityEstimate(houseRules.electricity), "The property has a prepaid LUKU meter. You will be asked to confirm this before paying."].filter(Boolean).join(". ")}
+                      </div>
+                    </div>
+                  </div>
+                ) : null}
 
                 {/* Row two: the host's own words when there are any, then the house basics */}
                 <div className="border-0 border-t border-solid border-slate-100">
@@ -4679,7 +4662,7 @@ export default function PublicPropertyDetailPage() {
           const approximateLocation = property.locationPrecision === "APPROXIMATE";
           const approximateRadiusM = approximateLocation ? Number(property.locationRadiusMeters) || 500 : null;
 
-          type Place = { name: string; type: string; ownership?: string; distanceKm: number | null; reachableBy: string[]; url?: string };
+          type Place = { name: string; type: string; ownership?: string; distanceKm: number | null; distanceKind?: string; reachableBy: string[]; url?: string };
           const places: Place[] = nearbyFacilities
             .filter((f: any) => f && typeof f !== "string" && f.name)
             .map((f: any) => ({
@@ -4687,6 +4670,7 @@ export default function PublicPropertyDetailPage() {
               type: String(f.type || "Place"),
               ownership: f.ownership ? String(f.ownership) : undefined,
               distanceKm: typeof f.distanceKm === "number" && Number.isFinite(f.distanceKm) ? f.distanceKm : null,
+              distanceKind: f.distanceKind === "straight_line" ? "straight_line" : undefined,
               reachableBy: Array.isArray(f.reachableBy) ? f.reachableBy.map(String) : [],
               url: typeof f.url === "string" && /^https?:\/\//i.test(f.url) ? f.url : undefined,
             }))
@@ -4710,11 +4694,13 @@ export default function PublicPropertyDetailPage() {
             if (v.includes("police")) return Shield;
             if (v.includes("conference")) return Landmark;
             if (v.includes("stadium")) return Building2;
+            if (v.includes("mall")) return Store;
             return MapPin;
           };
           const modeIcon: Record<string, any> = { Walking: Footprints, Boda: Bike, "Public Transport": Bus, "Car/Taxi": Car };
           // A rough travel time from the modes the host listed, so distance means something
           const travel = (p: Place) => {
+            if (p.distanceKind === "straight_line") return null;
             const d = p.distanceKm;
             if (d === null || d <= 0) return null;
             const has = (m: string) => p.reachableBy.includes(m);
@@ -4800,7 +4786,7 @@ export default function PublicPropertyDetailPage() {
                   const far = Math.max(1, ...places.map((x) => x.distanceKm ?? 0));
                   return (
                     <div className="p-4 pt-0 lg:pl-0 lg:pt-4">
-                    <div className="relative flex flex-col overflow-hidden rounded-xl border border-solid border-white/10 bg-[#0a1110] p-4 text-white shadow-[0_18px_40px_-24px_rgba(0,0,0,0.6)] lg:h-[340px]" style={{ isolation: "isolate" }}>
+                    <div className="relative flex flex-col overflow-hidden rounded-md border border-solid border-white/10 bg-[#0a1110] p-4 text-white shadow-[0_18px_40px_-24px_rgba(0,0,0,0.6)] lg:h-[340px]" style={{ isolation: "isolate" }}>
                       <div
                         aria-hidden
                         className="pointer-events-none absolute -right-24 -top-24 -z-10 h-72 w-72 rounded-full"
@@ -4842,7 +4828,7 @@ export default function PublicPropertyDetailPage() {
                                   aria-selected={on}
                                   onClick={() => setNearbyKind(k.key)}
                                   className={[
-                                    "min-w-0 cursor-pointer rounded-xl border border-solid px-2.5 py-2 text-left transition-colors",
+                                    "min-w-0 cursor-pointer rounded-sm border border-solid px-2.5 py-2 text-left transition-colors",
                                     on ? "border-[#02665e] bg-[#02665e]/35" : "border-white/10 bg-white/[0.05] hover:bg-white/[0.09]",
                                   ].join(" ")}
                                 >
@@ -4880,7 +4866,7 @@ export default function PublicPropertyDetailPage() {
                                       <span className={`relative z-[1] inline-flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full ring-4 ring-[#0a1110] ${i === 0 ? "bg-[#02665e] text-white" : "bg-[#132422] text-[#5ec8bb]"}`}>
                                         <Icon className="h-4 w-4" aria-hidden />
                                       </span>
-                                      <div className="min-w-0 flex-1 rounded-xl border border-solid border-white/[0.08] bg-white/[0.04] px-3 py-2 transition-colors hover:bg-white/[0.07]">
+                                      <div className="min-w-0 flex-1 rounded-sm border border-solid border-white/[0.08] bg-white/[0.04] px-3 py-2 transition-colors hover:bg-white/[0.07]">
                                         <div className="flex items-start justify-between gap-3">
                                           <div className="min-w-0">
                                             <div className="flex min-w-0 items-center gap-1.5">
@@ -4901,6 +4887,7 @@ export default function PublicPropertyDetailPage() {
                                                 {p.distanceKm}<span className="ml-0.5 text-[10.5px] font-semibold text-white/55">km</span>
                                               </div>
                                             ) : null}
+                                            {p.distanceKind === "straight_line" ? <div className="text-[10px] text-white/50">straight line</div> : null}
                                             {eta ? <div className="mt-0.5 text-[10.5px] text-[#5ec8bb]">{eta}</div> : null}
                                           </div>
                                         </div>
@@ -5130,7 +5117,7 @@ export default function PublicPropertyDetailPage() {
                       key={sec.key}
                       type="button"
                       onClick={() => scrollToPhotoSection(sec.key)}
-                      className={`pt-chip${activeTourKey === sec.key ? " is-active" : ""}`}
+                      className={`pt-chip${shownTourKey === sec.key ? " is-active" : ""}`}
                     >
                       {sec.label} · {sec.idxs.length}
                     </button>
@@ -5147,8 +5134,8 @@ export default function PublicPropertyDetailPage() {
                         key={sec.key}
                         type="button"
                         onClick={() => scrollToPhotoSection(sec.key)}
-                        className={`pt-index-item${activeTourKey === sec.key ? " is-active" : ""}`}
-                        aria-current={activeTourKey === sec.key ? "true" : undefined}
+                        className={`pt-index-item${shownTourKey === sec.key ? " is-active" : ""}`}
+                        aria-current={shownTourKey === sec.key ? "true" : undefined}
                       >
                         <span className="pt-index-thumb">
                           <PropertyGalleryImage src={lightboxImages[sec.idxs[0]]} alt="" sizes="56px" className="object-cover" />
@@ -5227,20 +5214,52 @@ export default function PublicPropertyDetailPage() {
 
 }
 
-function ReviewCard({ review }: { review: PropertyReview }) {
+/**
+ * True while the clamped element hides text, measured on the real layout
+ * (not by character count), so "Read more" only shows when it reveals something.
+ */
+function useClampOverflow<T extends HTMLElement>(clamped: boolean, text: string) {
+  const ref = useRef<T | null>(null);
+  const [overflows, setOverflows] = useState(false);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || !clamped) return;
+    const measure = () => setOverflows(el.scrollHeight - el.clientHeight > 1);
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [clamped, text]);
+  // A pair, not { ref, overflows }: an object holding a ref is treated as a ref,
+  // so reading .overflows during render trips react-hooks "refs during render".
+  return [ref, overflows] as const;
+}
+
+function reviewDate(value: string | null | undefined) {
+  if (!value) return "";
+  const date = new Date(value);
+  return isNaN(date.getTime()) ? "" : date.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "Africa/Dar_es_Salaam" });
+}
+
+function ReviewCard({ review, hostName }: { review: PropertyReview; hostName: string }) {
   const [isExpanded, setIsExpanded] = useState(false);
+  const [replyExpanded, setReplyExpanded] = useState(false);
   const [showModal, setShowModal] = useState(false);
   const comment = review.comment || "";
-  const isLong = comment.length > 260;
+  const reply = review.ownerResponse || "";
+  const [commentRef, commentOverflows] = useClampOverflow<HTMLParagraphElement>(!isExpanded, comment);
+  const [replyRef, replyOverflows] = useClampOverflow<HTMLParagraphElement>(!replyExpanded, reply);
   const name = review.user?.name || "Guest";
   const initials = name
+    .replace(/\./g, "")
     .split(/\s+/)
     .filter(Boolean)
     .slice(0, 2)
     .map((w) => w[0]!.toUpperCase())
     .join("");
-  const date = new Date(review.createdAt);
-  const dateLabel = isNaN(date.getTime()) ? "" : date.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+  const dateLabel = reviewDate(review.createdAt);
+  const replyDate = reviewDate(review.ownerResponseAt);
   return (
     <>
       <article className="flex flex-col rounded-2xl border border-solid border-slate-200 bg-white p-4 transition-shadow hover:shadow-md sm:p-5">
@@ -5270,12 +5289,13 @@ function ReviewCard({ review }: { review: PropertyReview }) {
         {comment ? (
           <div className="mt-1.5">
             <p
+              ref={commentRef}
               className="m-0 whitespace-pre-wrap text-[13.5px] leading-relaxed text-slate-700"
               style={isExpanded ? undefined : { display: "-webkit-box", WebkitLineClamp: 4, WebkitBoxOrient: "vertical", overflow: "hidden" }}
             >
               {comment}
             </p>
-            {isLong ? (
+            {isExpanded || commentOverflows ? (
               <button
                 type="button"
                 onClick={() => (comment.length > 900 ? setShowModal(true) : setIsExpanded((v) => !v))}
@@ -5288,25 +5308,42 @@ function ReviewCard({ review }: { review: PropertyReview }) {
           </div>
         ) : null}
 
-        {review.ownerResponse ? (
-          <div className="mt-3 rounded-xl border-0 border-l-[3px] border-solid border-[#02665e] bg-[#02665e]/[0.04] px-3 py-2.5">
-            <div className="mb-1 flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.06em] text-[#02665e]">
-              <MessageSquare className="h-3.5 w-3.5" aria-hidden />
-              Reply from the host
+        {reply ? (
+          <div className="mt-3.5 rounded-xl bg-slate-50 px-3.5 py-3 sm:ml-[52px]">
+            <div className="flex min-w-0 items-center gap-2">
+              <span className="inline-flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-full bg-[#02665e]/10 text-[#02665e]" aria-hidden>
+                <MessageSquare className="h-3.5 w-3.5" />
+              </span>
+              <span className="min-w-0 truncate text-[12.5px] font-bold text-slate-900">Response from {hostName || "the host"}</span>
+              {replyDate ? <span className="flex-shrink-0 text-[11.5px] text-slate-500">· {replyDate}</span> : null}
             </div>
-            <p className="m-0 whitespace-pre-wrap text-[13px] leading-relaxed text-slate-700" style={{ display: "-webkit-box", WebkitLineClamp: 3, WebkitBoxOrient: "vertical", overflow: "hidden" }}>
-              {review.ownerResponse}
+            <p
+              ref={replyRef}
+              className="m-0 mt-1.5 whitespace-pre-wrap text-[13px] leading-relaxed text-slate-700"
+              style={replyExpanded ? undefined : { display: "-webkit-box", WebkitLineClamp: 3, WebkitBoxOrient: "vertical", overflow: "hidden" }}
+            >
+              {reply}
             </p>
+            {replyExpanded || replyOverflows ? (
+              <button
+                type="button"
+                onClick={() => setReplyExpanded((v) => !v)}
+                className="mt-1 inline-flex cursor-pointer items-center gap-1 border-0 bg-transparent p-0 text-[12.5px] font-semibold text-[#02665e] hover:underline"
+              >
+                {replyExpanded ? "Show less" : "Read more"}
+                {replyExpanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+              </button>
+            ) : null}
           </div>
         ) : null}
       </article>
-      {showModal && <ReviewModal review={review} onClose={() => setShowModal(false)} />}
+      {showModal && <ReviewModal review={review} hostName={hostName} onClose={() => setShowModal(false)} />}
     </>
   );
 
 }
 
-function ReviewModal({ review, onClose }: { review: PropertyReview; onClose: () => void }) {
+function ReviewModal({ review, hostName, onClose }: { review: PropertyReview; hostName: string; onClose: () => void }) {
   useEffect(() => {
     // Prevent body scroll when modal is open
     document.body.style.overflow = "hidden";
@@ -5380,7 +5417,10 @@ function ReviewModal({ review, onClose }: { review: PropertyReview; onClose: () 
                   <MessageSquare className="w-6 h-6 text-[#02665e]" />
                 </div>
                 <div className="flex-1 min-w-0">
-                  <div className="text-sm font-bold text-slate-900 mb-2">Owner response</div>
+                  <div className="text-sm font-bold text-slate-900 mb-2">
+                    Response from {hostName || "the host"}
+                    {reviewDate(review.ownerResponseAt) ? <span className="font-normal text-slate-500"> · {reviewDate(review.ownerResponseAt)}</span> : null}
+                  </div>
                   <div className="text-base text-slate-700 leading-relaxed whitespace-pre-wrap">
                     {review.ownerResponse}
                   </div>
@@ -5428,9 +5468,8 @@ function StarPicker({ value, onChange }: { value: number; onChange: (n: number) 
             type="button"
             onClick={() => onChange(n)}
             className={[
-              "h-8 w-8 rounded-full border flex items-center justify-center",
-              active ? "bg-amber-50 border-amber-200 text-amber-600" : "bg-white border-slate-200 text-slate-400",
-              "hover:bg-slate-50",
+              "h-8 w-8 cursor-pointer rounded-full border border-solid flex items-center justify-center p-0 transition-colors",
+              active ? "bg-amber-50 border-amber-300 text-amber-500" : "bg-white border-slate-300 text-slate-400 hover:border-slate-400 hover:bg-slate-50",
             ].join(" ")}
             aria-label={`${n} star`}
             aria-pressed={active}
@@ -5439,14 +5478,16 @@ function StarPicker({ value, onChange }: { value: number; onChange: (n: number) 
           </button>
         );
       })}
-      <button
-        type="button"
-        onClick={() => onChange(0)}
-        className="ml-2 text-xs font-semibold text-slate-600 hover:underline"
-        aria-label="Clear rating"
-      >
-        Clear
-      </button>
+      {v > 0 ? (
+        <button
+          type="button"
+          onClick={() => onChange(0)}
+          className="ml-2 cursor-pointer border-0 bg-transparent p-0 text-xs font-semibold text-slate-500 hover:text-slate-800 hover:underline"
+          aria-label="Clear rating"
+        >
+          Clear
+        </button>
+      ) : null}
     </div>
   );
 }

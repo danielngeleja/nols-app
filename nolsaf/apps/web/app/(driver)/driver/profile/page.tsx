@@ -1,4 +1,5 @@
 ﻿"use client";
+import AccountClosure from "@/components/security/AccountClosure";
 import { useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import Link from "next/link";
 import axios from "axios";import apiClient from "@/lib/apiClient";
@@ -9,7 +10,7 @@ import {
   Truck, Upload, User, UserCircle, X, AlertCircle, Calendar,
 } from "lucide-react";
 import DatePickerField from "@/components/DatePickerField";
-import SecurePayoutPreferenceCard from "@/components/SecurePayoutPreferenceCard";
+import SecurePayoutPreferenceCard, { canVerifyPayoutDestination } from "@/components/SecurePayoutPreferenceCard";
 
 // --- Driver document types --------------------------------------------------
 const DRIVER_DOC_TYPES = [
@@ -120,6 +121,10 @@ export default function DriverProfile() {
   const [me, setMe] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [payoutBusy, setPayoutBusy] = useState(false);
+  const [payoutError, setPayoutError] = useState<string | null>(null);
+  const [payoutSuccess, setPayoutSuccess] = useState<string | null>(null);
+  const [payoutPreview, setPayoutPreview] = useState<{ challengeToken: string; destination: { accountName: string } } | null>(null);
   const [paymentMethods, setPaymentMethods] = useState<any[] | null>(null);
   const [loadingPaymentMethods, setLoadingPaymentMethods] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -141,7 +146,6 @@ export default function DriverProfile() {
   const [insuranceExpiresOn, setInsuranceExpiresOn] = useState("");
   const [inlineExpiryType, setInlineExpiryType] = useState<string | null>(null);
   const [deleteStep, setDeleteStep] = useState<null | 'confirm' | 'verify'>(null);
-  const [deleteNameInput, setDeleteNameInput] = useState("");
   const [deleting, setDeleting] = useState(false);
   const [showIdCard, setShowIdCard] = useState(false);
   const [idCardFlipped, setIdCardFlipped] = useState(false);
@@ -205,7 +209,11 @@ export default function DriverProfile() {
         const r = await api.get("/api/account/me");
         if (!mounted) return;
         const d = r.data?.data ?? r.data;
-        const norm = { ...(d ?? {}), fullName: (d as any)?.fullName ?? (d as any)?.name ?? "" };
+        const norm = {
+          ...(d ?? {}),
+          fullName: d?.fullName ?? d?.name ?? "",
+          mobileMoneyAccountName: d?.payout?.mobileMoneyAccountName ?? null,
+        };
         setForm(norm); setMe(norm);
         try { (window as any).ME = norm; } catch { /* ignore */ }
         try {
@@ -271,47 +279,9 @@ export default function DriverProfile() {
       if (typeof form.gender !== "undefined") payload.gender = form.gender;
       await api.put("/api/driver/profile", payload);
       setForm((p: any) => ({ ...p, avatarUrl }));
-      const preferred = String(form.payoutPreferred || "").trim().toUpperCase();
-      const payoutKeys = ["payoutPreferred", "bankName", "bankAccountName", "bankAccountNumber", "bankBranch", "mobileMoneyProvider", "mobileMoneyNumber"];
-      const payoutChanged = payoutKeys.some((key) => String(form[key] || "").trim() !== String(me?.[key] || "").trim());
-      let payoutDraft: Record<string, string> | null = null;
-      if (payoutChanged && preferred === "BANK") {
-        payoutDraft = {
-          payoutPreferred: "BANK",
-          bankName: String(form.bankName || "").trim(),
-          bankAccountName: String(form.bankAccountName || "").trim(),
-          bankAccountNumber: String(form.bankAccountNumber || "").trim(),
-          bankBranch: String(form.bankBranch || "").trim(),
-        };
-      } else if (payoutChanged && preferred === "MOBILE_MONEY") {
-        payoutDraft = {
-          payoutPreferred: "MOBILE_MONEY",
-          mobileMoneyProvider: String(form.mobileMoneyProvider || "").trim(),
-          mobileMoneyNumber: String(form.mobileMoneyNumber || "").trim(),
-        };
-      }
-      if (payoutDraft) {
-        // Keep the driver flow compatible with the server's single-use,
-        // name-verified confirmation contract. The owner profile presents the
-        // resolved holder interactively before consuming this challenge.
-        const verification = await api.post("/api/account/payouts/verify", payoutDraft);
-        const challengeToken = (verification as any)?.data?.data?.challengeToken;
-        if (!challengeToken) throw new Error("Payout verification did not return a confirmation token.");
-        await api.put("/api/account/payouts", { challengeToken });
-      }
       setSaveSuccess("Profile saved."); setSaveError(null);
       setTimeout(() => setSaveSuccess(null), 3000);
-      const updated = {
-        ...(me ?? {}),
-        ...payload,
-        payoutPreferred: form.payoutPreferred,
-        bankName: form.bankName,
-        bankAccountName: form.bankAccountName,
-        bankAccountNumber: form.bankAccountNumber,
-        bankBranch: form.bankBranch,
-        mobileMoneyProvider: form.mobileMoneyProvider,
-        mobileMoneyNumber: form.mobileMoneyNumber,
-      };
+      const updated = { ...(me ?? {}), ...payload };
       setMe(updated);
       try { (window as any).ME = updated; } catch { /* ignore */ }
     } catch (err: any) {
@@ -319,6 +289,55 @@ export default function DriverProfile() {
       setSaveError("Could not save: " + String(msg ?? err?.message ?? err));
       setSaveSuccess(null);
     } finally { setSaving(false); }
+  };
+
+  const savePayout = async () => {
+    if (payoutBusy || !canVerifyPayoutDestination(form)) return;
+    const isBank = String(form.payoutPreferred || "").trim().toUpperCase() === "BANK";
+    setPayoutBusy(true);
+    setPayoutError(null);
+    setPayoutSuccess(null);
+    try {
+      if (payoutPreview) {
+        await api.put("/api/account/payouts", { challengeToken: payoutPreview.challengeToken });
+        const saved = {
+          payoutPreferred: form.payoutPreferred,
+          bankName: isBank ? form.bankName : null,
+          bankAccountName: isBank ? payoutPreview.destination.accountName : null,
+          bankAccountNumber: isBank ? form.bankAccountNumber : null,
+          bankBranch: isBank ? form.bankBranch : null,
+          mobileMoneyProvider: isBank ? null : form.mobileMoneyProvider,
+          mobileMoneyNumber: isBank ? null : form.mobileMoneyNumber,
+          mobileMoneyAccountName: isBank ? null : payoutPreview.destination.accountName,
+        };
+        const updated = { ...me, ...saved };
+        setMe(updated);
+        setForm((current: any) => ({ ...current, ...saved }));
+        (window as any).ME = updated;
+        setPayoutPreview(null);
+        setPayoutSuccess("Payout destination verified and saved.");
+      } else {
+        const { data } = await api.post("/api/account/payouts/verify", isBank ? {
+          payoutPreferred: "BANK",
+          bankName: form.bankName,
+          bankAccountNumber: form.bankAccountNumber,
+          bankBranch: form.bankBranch || "",
+        } : {
+          payoutPreferred: "MOBILE_MONEY",
+          mobileMoneyProvider: form.mobileMoneyProvider,
+          mobileMoneyNumber: form.mobileMoneyNumber,
+        });
+        const verification = data?.data;
+        if (!verification?.challengeToken || !verification?.destination?.accountName) {
+          throw new Error("The provider did not verify the account holder.");
+        }
+        setPayoutPreview(verification);
+      }
+    } catch (err: any) {
+      const data = err?.response?.data;
+      if (data?.code === "PAYOUT_VERIFICATION_EXPIRED") setPayoutPreview(null);
+      setPayoutError(String(data?.error || err?.message || "Could not update the payout destination."));
+    } finally { setPayoutBusy(false); }
   };
 
   const onUploadAvatar = async (file: File | null) => {
@@ -533,8 +552,18 @@ export default function DriverProfile() {
         <SecurePayoutPreferenceCard
           className="lg:col-span-12"
           value={form}
-          disabled={saving}
-          onChange={(patch) => setForm((current: any) => ({ ...current, ...patch }))}
+          disabled={saving || payoutBusy || loadingPaymentMethods}
+          saving={payoutBusy}
+          saveError={payoutError}
+          saveSuccess={payoutSuccess}
+          verifiedAccountName={payoutPreview?.destination.accountName}
+          onSave={savePayout}
+          onChange={(patch) => {
+            setPayoutPreview(null);
+            setPayoutError(null);
+            setPayoutSuccess(null);
+            setForm((current: any) => ({ ...current, ...patch }));
+          }}
         />
 
         {/* -- Required documents ------------------------------------------ */}
@@ -753,7 +782,7 @@ export default function DriverProfile() {
             <div className="text-sm text-slate-600 mt-1">Save changes, security, and account management.</div>
           </div>
           <div className="p-5 sm:p-6 grid grid-cols-2 gap-3">
-            <button onClick={save} disabled={saving}
+            <button onClick={save} disabled={saving || payoutBusy}
               className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-[#02665e] text-white text-sm font-semibold hover:bg-[#02665e]/90 shadow-card transition-colors disabled:opacity-60 disabled:cursor-wait">
               <Save className="h-4 w-4" />{saving ? "Saving..." : "Save changes"}
             </button>
@@ -765,7 +794,7 @@ export default function DriverProfile() {
               className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl border border-slate-200 bg-white text-slate-700 text-sm font-semibold hover:bg-slate-50 shadow-card transition-colors">
               <LogOut className="h-4 w-4" />Logout
             </button>
-            <button onClick={() => { setDeleteStep('confirm'); setDeleteNameInput(""); }}
+            <button onClick={() => { setDeleteStep('confirm'); }}
               className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-rose-600 text-white text-sm font-semibold hover:bg-rose-700 shadow-card transition-colors">
               <Trash2 className="h-4 w-4" />Delete account
             </button>
@@ -775,106 +804,9 @@ export default function DriverProfile() {
       </div>
     </div>
 
-    {/* Delete account modal */}
-    {deleteStep !== null && (
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label="Delete account"
-        className="fixed inset-0 z-[9999] flex items-center justify-center p-5 pt-16 pb-20 md:p-8"
-        onClick={(e) => { if (e.target === e.currentTarget) { setDeleteStep(null); setDeleteNameInput(""); } }}
-      >
-        <div className="absolute inset-0 bg-black/50 backdrop-blur-sm" aria-hidden />
-        <div className="relative w-full max-w-md rounded-3xl bg-white shadow-[0_32px_80px_rgba(0,0,0,0.22)] overflow-hidden">
-          <div className="h-1.5 w-full bg-gradient-to-r from-rose-500 via-rose-600 to-rose-500" />
+    {/* Account closure uses the shared obligation checks. */}
+    {deleteStep && <div role="dialog" aria-modal="true" aria-label="Account closure" className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/50 p-4"><div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-lg bg-white shadow-xl"><AccountClosure onCancel={() => setDeleteStep(null)} onWorking={setDeleting} /></div></div>}
 
-          {deleteStep === 'confirm' && (
-            <div className="p-5">
-              <div className="mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-2xl bg-rose-50 border border-rose-100">
-                <Trash2 className="h-5 w-5 text-rose-600" />
-              </div>
-              <h2 className="text-center text-base font-bold text-slate-900">Delete your account?</h2>
-              <p className="mt-1.5 text-center text-xs text-slate-500">
-                This action is <span className="font-semibold text-rose-600">permanent and irreversible</span>. Before you continue, understand what will be lost:
-              </p>
-              <ul className="mt-4 space-y-2 rounded-2xl border border-rose-100 bg-rose-50/60 px-3.5 py-3">
-                {[
-                  "Your driver profile, ratings, and trip history will be permanently deleted.",
-                  "Pending payouts or outstanding balances may be forfeited.",
-                  "Any active bookings linked to your account will be cancelled.",
-                  "You will lose access immediately \u2014 no recovery is possible.",
-                ].map((item) => (
-                  <li key={item} className="flex items-start gap-2 text-xs text-rose-800">
-                    <AlertCircle className="mt-px h-3.5 w-3.5 flex-shrink-0 text-rose-500" />
-                    {item}
-                  </li>
-                ))}
-              </ul>
-              <div className="mt-4 flex gap-2.5">
-                <button
-                  onClick={() => { setDeleteStep(null); setDeleteNameInput(""); }}
-                  className="flex-1 rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 transition-colors" style={{padding:"0.5rem 1rem"}}>
-                  No, keep my account
-                </button>
-                <button
-                  onClick={() => setDeleteStep('verify')}
-                  className="flex-1 rounded-xl bg-rose-600 px-4 py-2 text-sm font-semibold text-white hover:bg-rose-700 transition-colors">
-                  Yes, continue
-                </button>
-              </div>
-            </div>
-          )}
-
-          {deleteStep === 'verify' && (
-            <div className="p-5">
-              <button
-                onClick={() => setDeleteStep('confirm')}
-                className="mb-4 flex items-center gap-1.5 text-xs font-semibold text-slate-500 hover:text-slate-700 transition-colors">
-                <ArrowLeft className="h-3.5 w-3.5" /> Back
-              </button>
-              <div className="mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-2xl bg-rose-50 border border-rose-100">
-                <Shield className="h-5 w-5 text-rose-600" />
-              </div>
-              <h2 className="text-center text-base font-bold text-slate-900">Final confirmation</h2>
-              <p className="mt-1.5 text-center text-xs text-slate-500">
-                Type your full name exactly as registered to confirm deletion.
-              </p>
-              <p className="mt-2.5 text-center text-xs font-mono font-semibold tracking-wide text-slate-700 bg-slate-100 rounded-lg py-1.5 px-3">
-                {form.fullName || "\u2014"}
-              </p>
-              <input
-                type="text"
-                autoFocus
-                autoComplete="off"
-                placeholder="Type your full name\u2026"
-                value={deleteNameInput}
-                onChange={(e) => setDeleteNameInput(e.target.value)}
-                className="mt-3 w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-rose-400 focus:outline-none focus:ring-2 focus:ring-rose-400/25"
-              />
-              <button
-                disabled={deleteNameInput.trim() !== (form.fullName ?? "").trim() || deleting}
-                onClick={async () => {
-                  setDeleting(true);
-                  try {
-                    await api.delete("/api/account");
-                    try { await fetch("/api/auth/logout", { method: "POST", credentials: "include" }); } catch {}
-                    window.location.href = "/";
-                  } catch (err: any) {
-                    setDeleting(false);
-                    setDeleteStep(null);
-                    setDeleteNameInput("");
-                    alert("Could not delete account: " + String(err?.message ?? err));
-                  }
-                }}
-                className="mt-3 w-full rounded-xl bg-rose-600 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-rose-700 disabled:cursor-not-allowed disabled:opacity-40">
-                {deleting ? "Deleting\u2026" : "Permanently delete my account"}
-              </button>
-              <p className="mt-3 text-center text-xs text-slate-400">This cannot be undone.</p>
-            </div>
-          )}
-        </div>
-      </div>
-    )}
     {/* Driver ID Card Modal */}
     {showIdCard && me && (
       <div
@@ -888,7 +820,7 @@ export default function DriverProfile() {
               <X className="h-5 w-5" />
             </button>
           </div>
-          <p className="text-center text-[10px] font-semibold uppercase tracking-widest text-white/40 mb-3">Your NoLSAF Driver ID</p>
+          <p className="text-center text-[10px] font-semibold text-white/40 mb-3">Your NoLSAF Driver ID</p>
           <div style={{ perspective: "1200px" }}>
             <div className="h-[240px]" style={{ position: "relative", transformStyle: "preserve-3d", transition: "transform 0.7s cubic-bezier(0.4,0,0.2,1)", transform: idCardFlipped ? "rotateY(180deg)" : "rotateY(0deg)" }}>
               {/* FRONT */}
@@ -927,7 +859,7 @@ export default function DriverProfile() {
                   <div className="flex-1 min-w-0 flex flex-col justify-between py-2 pr-4 pl-3">
                     <div className="flex items-start justify-between">
                       <div>
-                        <p className="text-[9px] font-black uppercase tracking-[0.3em] text-white/40">NoLSAF</p>
+                        <p className="text-[9px] font-black text-white/40">NoLSAF</p>
                         <p className="text-[10px] font-black text-white/55 tracking-widest">DRIVER ID CARD</p>
                       </div>
                       <button onClick={() => setIdCardFlipped(true)} className="h-6 w-6 rounded-full flex items-center justify-center" style={{ border: "1px solid rgba(255,255,255,0.15)", background: "transparent" }}>
@@ -936,7 +868,7 @@ export default function DriverProfile() {
                     </div>
                     <div>
                       <p className="font-black text-white uppercase" style={{ fontSize: "clamp(0.85rem,3.5vw,1.1rem)", textShadow: "0 2px 10px rgba(0,0,0,0.4)" }}>{form.fullName || me.name}</p>
-                      <p className="text-[8px] font-black uppercase tracking-[0.25em] text-emerald-400 mt-0.5">{(form.isVipDriver ?? me.isVipDriver) ? "✶ Premium Certified" : "NoLSAF Certified Driver"}</p>
+                      <p className="text-[8px] font-black text-emerald-400 mt-0.5">{(form.isVipDriver ?? me.isVipDriver) ? "✶ Premium Certified" : "NoLSAF Certified Driver"}</p>
                     </div>
                     <div className="grid grid-cols-2 gap-x-3 gap-y-0.5">
                       <div><p className="text-[7px] font-bold uppercase tracking-widest text-white/35">ID No.</p><p className="text-[10px] font-black text-white mt-0">{me.driverVerificationCode || "Not issued"}</p></div>
@@ -976,7 +908,7 @@ export default function DriverProfile() {
                     {/* Header */}
                     <div className="flex items-start justify-between">
                       <div className="min-w-0">
-                        <p className="text-[8px] font-black uppercase tracking-[0.28em]" style={{color:"rgba(255,255,255,0.35)"}}>NoLSAF \u00b7 Driver Profile</p>
+                        <p className="text-[8px] font-black" style={{color:"rgba(255,255,255,0.35)"}}>NoLSAF \u00b7 Driver Profile</p>
                         <p className="text-[13px] font-black text-white mt-0.5 leading-none truncate">{form.fullName||me.name||"\u2014"}</p>
                       </div>
                       <button onClick={() => setIdCardFlipped(false)} className="h-6 w-6 rounded-full flex items-center justify-center ml-2 flex-shrink-0" style={{ border: "1px solid rgba(255,255,255,0.15)", background: "transparent" }}>
@@ -1001,7 +933,7 @@ export default function DriverProfile() {
                     <div className="flex-1" />
                     <div className="pt-2 border-t" style={{borderColor:"rgba(255,255,255,0.08)"}}>
                       <div className="flex items-center gap-2">
-                        <p className="text-[7px] font-black uppercase tracking-widest flex-shrink-0" style={{color:"rgba(255,255,255,0.28)"}}>NoLSAF \u00a9 {new Date().getFullYear()}</p>
+                        <p className="text-[7px] font-black flex-shrink-0" style={{color:"rgba(255,255,255,0.28)"}}>NoLSAF \u00a9 {new Date().getFullYear()}</p>
                         <svg className="flex-1" height="16" viewBox="0 0 130 16" preserveAspectRatio="xMidYMid meet" aria-hidden style={{background:"rgba(255,255,255,0.12)",borderRadius:"2px"}}>
                           {(()=>{ const pat=[1,1,3,1,2,1,1,2,1,1,3,1,1,2,1,3,1,1,2,1,1,3,1,2,1,1,2,3,1,1,2,1,1,3,1,1,2,1,3,1,1,2,1,1,3,2,1,1,2,1,3]; const r:ReactElement[]=[]; let x=2; pat.forEach((w,i)=>{ if(i%2===0){ r.push(<rect key={i} x={x} y={0} width={w} height={16} fill="rgba(255,255,255,0.85)"/>); } x+=w; }); return r; })()}
                         </svg>

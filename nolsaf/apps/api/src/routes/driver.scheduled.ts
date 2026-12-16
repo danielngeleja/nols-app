@@ -8,6 +8,7 @@ import { limitDriverTripAction, limitDriverTripClaim, limitDriverTripsList } fro
 import { AUTO_DISPATCH_GRACE_MS, AUTO_DISPATCH_LOOKAHEAD_MS } from "../lib/transportPolicy.js";
 import { sendSms } from "../lib/sms.js";
 import { notifyAdmins } from "../lib/notifications.js";
+import { recognizeTransportRevenue, REVENUE_TX_OPTIONS } from "../lib/revenueRecognition.js";
 
 export const router = Router();
 
@@ -296,63 +297,6 @@ router.get("/", limitDriverTripsList, (async (req: AuthedRequest, res: Response)
   } catch (err) {
     console.warn("driver.trips: failed", String(err));
     return res.status(500).json({ error: "failed" });
-  }
-}) as RequestHandler);
-
-/** Recover live offers after a socket disconnect or app restart. */
-router.get("/offers", limitDriverTripsList, (async (req: AuthedRequest, res: Response) => {
-  try {
-    const offers = await prisma.transportBookingOffer.findMany({
-      where: {
-        driverId: req.user!.id,
-        status: "OFFERED",
-        expiresAt: { gt: new Date() },
-        booking: { is: { driverId: null, paymentStatus: "PAID", status: { in: ["PENDING_ASSIGNMENT", "PENDING"] } } },
-      },
-      select: {
-        bookingId: true,
-        expiresAt: true,
-        radiusKm: true,
-        booking: {
-          select: {
-            tripCode: true,
-            vehicleType: true,
-            scheduledDate: true,
-            fromAddress: true,
-            toAddress: true,
-            fromLatitude: true,
-            fromLongitude: true,
-            toLatitude: true,
-            toLongitude: true,
-            amount: true,
-            currency: true,
-          },
-        },
-      },
-      orderBy: { expiresAt: "asc" },
-      take: 10,
-    });
-
-    return res.json({
-      offers: offers.map(({ booking, ...offer }) => ({
-        bookingId: offer.bookingId,
-        tripCode: booking.tripCode,
-        vehicleType: booking.vehicleType,
-        scheduledDate: booking.scheduledDate?.toISOString() ?? null,
-        fromAddress: booking.fromAddress,
-        toAddress: booking.toAddress,
-        fromLatitude: booking.fromLatitude == null ? null : Number(booking.fromLatitude),
-        fromLongitude: booking.fromLongitude == null ? null : Number(booking.fromLongitude),
-        toLatitude: booking.toLatitude == null ? null : Number(booking.toLatitude),
-        toLongitude: booking.toLongitude == null ? null : Number(booking.toLongitude),
-        amount: booking.amount == null ? null : Number(booking.amount),
-        currency: booking.currency ?? "TZS",
-        offer: { expiresAt: offer.expiresAt.toISOString(), radiusKm: offer.radiusKm == null ? undefined : Number(offer.radiusKm) },
-      })),
-    });
-  } catch (error) {
-    console.error("GET /driver/trips/offers error:", error);
-    return res.status(500).json({ error: "Failed to fetch trip offers" });
   }
 }) as RequestHandler);
 
@@ -774,18 +718,23 @@ router.post("/:id/payout-claim", limitDriverTripAction, (async (req: AuthedReque
     const currency = booking.currency ?? "TZS";
 
     try {
-      const payout = await prisma.transportPayout.create({
-        data: {
-          transportBookingId: bookingId,
-          driverId: user.id,
-          currency,
-          grossAmount: grossAmount as any,
-          commissionPercent: commissionPercent as any,
-          commissionAmount: commissionAmount as any,
-          netPaid: netPaid as any,
-          status: "PENDING",
-        },
-      });
+      // The payout row fixes NoLSAF's commission, so revenue is recognized with it.
+      const payout = await prisma.$transaction(async (tx: any) => {
+        const created = await tx.transportPayout.create({
+          data: {
+            transportBookingId: bookingId,
+            driverId: user.id,
+            currency,
+            grossAmount: grossAmount as any,
+            commissionPercent: commissionPercent as any,
+            commissionAmount: commissionAmount as any,
+            netPaid: netPaid as any,
+            status: "PENDING",
+          },
+        });
+        await recognizeTransportRevenue(tx, bookingId);
+        return created;
+      }, REVENUE_TX_OPTIONS);
 
       // Notify admins that a driver submitted a payout claim to review.
       try {
@@ -1289,15 +1238,10 @@ router.post("/:id/accept", limitDriverTripAction, (async (req: AuthedRequest, re
         err.code = "UNAVAILABLE";
         throw err;
       }
-      if (booking.paymentStatus !== "PAID") {
-        const err: any = new Error("Trip payment is not confirmed");
-        err.code = "UNAVAILABLE";
-        throw err;
-      }
 
-      // Only a persisted, live offer authorizes an app acceptance.
-      {
-        const offer = await tx.transportBookingOffer.findFirst({
+      // Verify the driver has a valid, non-expired offer (when offer model is available).
+      if ((prisma as any).transportBookingOffer) {
+        const offer = await (tx as any).transportBookingOffer.findFirst({
           where: {
             bookingId: tripId,
             driverId: user.id,
@@ -1313,21 +1257,16 @@ router.post("/:id/accept", limitDriverTripAction, (async (req: AuthedRequest, re
         }
       }
 
-      // The booking must remain paid, offerable, and unassigned at write time.
+      // Concurrency-safe update: only succeeds if still unassigned.
       const updated = await (tx as any).transportBooking.update({
-        where: {
-          id: tripId,
-          driverId: null,
-          paymentStatus: "PAID",
-          status: { in: ["PENDING_ASSIGNMENT", "PENDING"] },
-        } as any,
+        where: { id: tripId, driverId: null } as any,
         data: { driverId: user.id, status: "CONFIRMED" },
         include: { user: { select: { id: true, name: true, phone: true, email: true } } },
       }).catch((e: any) => {
         // P2025 = record not found (another driver grabbed it first)
         if (e?.code === "P2025") {
-          const err: any = new Error("Trip is no longer available");
-          err.code = "UNAVAILABLE";
+          const err: any = new Error("Trip already accepted by another driver");
+          err.code = "ALREADY_ASSIGNED";
           throw err;
         }
         throw e;
@@ -1551,6 +1490,35 @@ router.post("/:id/cancel", limitDriverTripAction, (async (req: AuthedRequest, re
       }
     } catch {
       // ignore
+    }
+
+    // Admins hear about it: always when the customer had paid (their money needs
+    // handling), and when one driver cancels again and again in a week.
+    try {
+      const who = await prisma.user.findUnique({ where: { id: user.id }, select: { name: true } });
+      const driverName = who?.name || `Driver ${user.id}`;
+      const paid = String((existing as any).paymentStatus || "").toUpperCase() === "PAID";
+      const weekAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
+      const recent = await prisma.transportBooking.count({
+        where: { driverId: user.id, status: "CANCELED", updatedAt: { gte: weekAgo }, notes: { contains: "Driver cancelled" } },
+      });
+      if (paid) {
+        void notifyAdmins("driver_trip_cancelled_paid", {
+          driverName,
+          reason: reason || null,
+          cancellationsThisWeek: recent,
+          href: "/admin/drivers/trips",
+        }).catch(() => undefined);
+      } else if (recent === 3 || (recent > 3 && recent % 5 === 0)) {
+        void notifyAdmins("driver_cancellations_repeated", {
+          driverName,
+          cancellationsThisWeek: recent,
+          lastReason: reason || null,
+          href: "/admin/drivers/trips",
+        }).catch(() => undefined);
+      }
+    } catch (notifyErr) {
+      console.warn("driver.trip.cancel admin alert failed", notifyErr);
     }
 
     return res.json({ ok: true });

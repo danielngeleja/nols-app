@@ -566,7 +566,7 @@ function buildImpactProfile(
     case "OWNER":
       return { kind: "owner", href: `/admin/owners/${recordRef("owner", userId) ?? userId}`, label: "View owner" };
     case "DRIVER":
-      return { kind: "driver", href: `/admin/drivers/audit/${recordRef("driver", userId) ?? userId}`, label: "View driver" };
+      return { kind: "driver", href: `/admin/drivers/file/${recordRef("driver", userId) ?? userId}`, label: "View driver" };
     case "AGENT": {
       const agentId = agentIdByUserId.get(userId);
       return agentId

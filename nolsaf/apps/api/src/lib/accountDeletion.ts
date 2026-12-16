@@ -1,19 +1,11 @@
 import type { Prisma } from "@prisma/client";
 
 export type DeletionBlocker = { code: string; title: string; count: number; action: string; href: string };
-export type DeletionReview = { eligible: boolean; confirmationName: string; blockers: DeletionBlocker[]; checkedAt: string };
+export type DeletionReview = { eligible: boolean; confirmationName: string; accountRole: string; blockers: DeletionBlocker[]; checkedAt: string };
 type Db = Prisma.TransactionClient;
-type RequiredDeletionModel = "tenancy" | "tenancyClaim" | "eventHireTransfer" | "eventHireBooking" | "payoutWithdrawalJob";
-function requiredDeletionModel(db: Db, name: RequiredDeletionModel): { count: (input: { where: Record<string, unknown> }) => Promise<number> } {
-  const model = (db as unknown as Record<string, { count?: unknown }>)[name];
-  if (!model || typeof model.count !== "function") throw new Error(`The API schema cannot verify required account responsibilities: ${name}. Use the current API schema before allowing account closure.`);
-  return model as { count: (input: { where: Record<string, unknown> }) => Promise<number> };
-}
-
 
 /** No optional-table fallbacks: if obligations cannot be checked, closure must fail. */
 export async function reviewAccountDeletion(db: Db, userId: number, now = new Date()): Promise<DeletionReview> {
-  for (const model of ["tenancy", "tenancyClaim", "eventHireTransfer", "eventHireBooking", "payoutWithdrawalJob"] as const) requiredDeletionModel(db, model);
   const user = await db.user.findUnique({ where: { id: userId }, select: { id: true, role: true, fullName: true, name: true, deletedAt: true, isDisabled: true } });
   if (!user || user.deletedAt || user.isDisabled) throw new Error("Account is unavailable for deletion review.");
   const role = String(user.role).toUpperCase();
@@ -32,9 +24,9 @@ export async function reviewAccountDeletion(db: Db, userId: number, now = new Da
   check("BOOKINGS", "Accommodation bookings", "Complete the stay or resolve the booking through the normal cancellation process.", bookingsHref,
     db.booking.count({ where: { OR: [{ userId }, ...(owner ? [{ property: { ownerId: userId } }] : []), { driverId: userId }], status: { notIn: terminalBookings } } }));
   check("LONG_STAYS", "Long-stay reservations and leases", "Complete or formally close each reservation, lease, move-out or dispute.", owner ? "/owner/long-stays" : "/account/long-stays",
-    requiredDeletionModel(db, "tenancy").count({ where: { OR: [{ landlordId: userId }, { tenantId: userId }], status: { notIn: ["CANCELLED", "ENDED"] } } }));
+    db.tenancy.count({ where: { OR: [{ landlordId: userId }, { tenantId: userId }], status: { notIn: ["CANCELLED", "ENDED"] } } }));
   check("LEASE_CLAIMS", "Unsettled long-stay claims", "Settle or formally resolve the claim before closing your account.", owner ? "/owner/long-stays" : "/account/long-stays",
-    requiredDeletionModel(db, "tenancyClaim").count({ where: { OR: [{ landlordId: userId }, { tenantId: userId }], status: { notIn: ["SETTLED", "RECOVERED", "WAIVED"] } } }));
+    db.tenancyClaim.count({ where: { OR: [{ landlordId: userId }, { tenantId: userId }], status: { notIn: ["SETTLED", "RECOVERED", "WAIVED"] } } }));
   check("TRIPS", "Transport bookings or assigned trips", "Complete or formally reassign the trip; deleting an account does not cancel it.", role === "DRIVER" ? "/driver/trips" : bookingsHref,
     db.transportBooking.count({ where: { OR: [{ userId }, { driverId: userId }], status: { notIn: ["COMPLETED", "CANCELED", "CANCELLED", "REFUNDED", "EXPIRED", "REJECTED"] } } }));
   check("TOURS", operator ? "Assigned tours" : "Tour bookings", "Complete the tour or arrange a formal transfer or cancellation.", bookingsHref,
@@ -52,14 +44,14 @@ export async function reviewAccountDeletion(db: Db, userId: number, now = new Da
   check("TRANSFERS", "Unsettled payout transfers", "Wait for settlement or ask support to resolve the transfer.", payoutsHref,
     db.disbursement.count({ where: { payoutAccount: { userId }, status: { notIn: ["PAID", "CANCELLED", "CANCELED"] } } }));
   check("EVENT_TRANSFERS", "Unsettled event transfers", "Complete settlement or resolve the outstanding transfer.", payoutsHref,
-    requiredDeletionModel(db, "eventHireTransfer").count({ where: { payeeUserId: userId, status: { notIn: ["PAID", "CANCELLED", "CANCELED", "VOID"] } } }));
+    db.eventHireTransfer.count({ where: { payeeUserId: userId, status: { notIn: ["PAID", "CANCELLED", "CANCELED", "VOID"] } } }));
   if (owner) {
     check("ROOM_RESERVATIONS", "External and front-desk reservations", "Complete or formally close the reservation in Room availability.", "/owner/nrms/calendar",
       db.reservation.count({ where: { ownerId: userId, bookingId: null, status: { notIn: ["CHECKED_OUT", "CANCELLED", "NO_SHOW", "EXPIRED"] } } }));
     check("EXTERNAL_STAYS", "Upcoming external stays", "Complete or resolve each external stay in Room availability.", "/owner/nrms/calendar",
       db.propertyAvailabilityBlock.count({ where: { property: { ownerId: userId }, endDate: { gt: now }, migratedReservationId: null, OR: [{ guestName: { not: null } }, { kind: { in: ["EXTERNAL_LEGACY", "AMBIGUOUS", "CHANNEL_CALENDAR"] } }, { kind: null, source: { in: ["AIRBNB", "BOOKING_COM", "WALK_IN", "OTHER"] } }] } }));
     check("EVENT_BOOKINGS", "Venue bookings", "Complete or formally close each venue booking.", "/owner/properties/events",
-      requiredDeletionModel(db, "eventHireBooking").count({ where: { ownerId: userId, status: { notIn: ["COMPLETED", "CANCELLED", "CANCELED", "EXPIRED"] } } }));
+      db.eventHireBooking.count({ where: { ownerId: userId, status: { notIn: ["COMPLETED", "CANCELLED", "CANCELED", "EXPIRED"] } } }));
     check("INVOICES", "Unsettled owner invoices", "Complete payout processing or resolve the outstanding invoice.", payoutsHref,
       db.invoice.count({ where: { ownerId: userId, status: { notIn: ["PAID", "DISBURSED", "CANCELLED", "CANCELED", "VOID"] }, OR: [{ netPayable: { gt: 0 } }, { total: { gt: 0 } }] } }));
     check("PAYOUT_BALANCE", "Unsettled payout releases", "Withdraw available funds or resolve held and processing payouts.", payoutsHref,
@@ -67,9 +59,9 @@ export async function reviewAccountDeletion(db: Db, userId: number, now = new Da
     check("PAYOUT_RECOVERIES", "Outstanding refunds and recoveries", "Settle the refund or chargeback recovery with NoLSAF.", payoutsHref,
       db.ownerPayoutRecovery.count({ where: { ownerId: userId, status: { notIn: ["RECOVERED", "WAIVED"] } } }));
     check("WITHDRAWALS", "Pending withdrawals", "Wait for the withdrawal to finish or have it formally resolved.", payoutsHref,
-      requiredDeletionModel(db, "payoutWithdrawalJob").count({ where: { ownerId: userId, status: { notIn: ["DONE", "CANCELLED"] } } }));
+      db.payoutWithdrawalJob.count({ where: { ownerId: userId, status: { notIn: ["DONE", "CANCELLED"] } } }));
     check("LEASE_PAYOUTS", "Unsettled long-stay payments", "Finish the first-month release, refund or payment review.", "/owner/long-stays",
-      requiredDeletionModel(db, "tenancy").count({ where: { landlordId: userId, paidAt: { not: null }, payoutStatus: { notIn: ["RELEASED", "REFUNDED"] } } }));
+      db.tenancy.count({ where: { landlordId: userId, paidAt: { not: null }, payoutStatus: { notIn: ["RELEASED", "REFUNDED"] } } }));
   }
   if (operator) {
     check("PLAN_REQUESTS", "Assigned planning requests", "Complete the request or arrange reassignment with NoLSAF.", bookingsHref,
@@ -88,7 +80,7 @@ export async function reviewAccountDeletion(db: Db, userId: number, now = new Da
   if (!confirmationName) blockers.push({ code: "ACCOUNT_NAME", title: "Account identity needs attention", count: 1, action: "Save your full name in your profile before requesting closure.", href: owner ? "/owner/profile" : "/account/security" });
   if (role === "ADMIN") blockers.push({ code: "ADMIN_HANDOVER", title: "Administrator handover", count: 1, action: "Contact another administrator to transfer your responsibilities.", href: "/admin" });
   blockers.sort((a, b) => a.code.localeCompare(b.code));
-  return { eligible: blockers.length === 0, confirmationName, blockers, checkedAt: now.toISOString() };
+  return { eligible: blockers.length === 0, confirmationName, accountRole: role, blockers, checkedAt: now.toISOString() };
 }
 
 export async function closeReviewedAccount(db: Db, userId: number, confirmationName: string, now = new Date()) {
@@ -102,5 +94,25 @@ export async function closeReviewedAccount(db: Db, userId: number, confirmationN
   await db.tourPackage.updateMany({ where: { operator: { userId } }, data: { status: "ARCHIVED", archivedAt: now } });
   await db.session.updateMany({ where: { userId, revokedAt: null }, data: { revokedAt: now } });
   await db.user.update({ where: { id: userId }, data: { deletedAt: now, isDisabled: true, tokensValidAfter: now, name: "Deleted Account", fullName: null, email: `deleted_${userId}_${now.getTime()}@nolsaf.invalid`, phone: null, avatarUrl: null } });
-  return { closed: true as const, review };
+  // Persist the admin inbox event in the closure transaction. A failed inbox
+  // write must not silently leave a closed account with no operational record.
+  const notification = await db.notification.create({
+    data: {
+      userId: null,
+      ownerId: null,
+      type: "system",
+      title: "Account closed by its holder",
+      body: `${review.accountRole.charAt(0)}${review.accountRole.slice(1).toLowerCase()} account #${userId} was closed by its holder. Access and active sessions were revoked. Required booking and financial records remain under their retention rules.`,
+      unread: true,
+      requiresAction: false,
+      meta: {
+        notificationKind: "account_self_closed",
+        accountId: userId,
+        accountRole: review.accountRole,
+        closedAt: now.toISOString(),
+        href: `/admin/users/${userId}`
+      }
+    }
+  });
+  return { closed: true as const, review, notification };
 }
