@@ -1918,7 +1918,7 @@ export default function FloatingChatWidget({
       )}
 
       {/* Page-aware nudge: once per visit, small, dismissible */}
-      {!isOpen && nudge && !preview && unreadCount === 0 && (
+      {!isOpen && nudge && !pathname?.startsWith("/public/nolscope") && !preview && unreadCount === 0 && (
         <div className="twiga-preview animate-fadeIn fixed w-[min(calc(100vw-32px),280px)]" style={{ ...anchor, bottom: "84px" }}>
           <div className="relative rounded-lg border border-solid border-slate-200 bg-white shadow-[0_14px_36px_-12px_rgba(15,23,42,0.35)]">
             <button

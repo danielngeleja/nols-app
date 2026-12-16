@@ -13,25 +13,18 @@
 import { prisma } from "@nolsaf/prisma";
 import { notifyUser } from "../lib/notifications.js";
 import { groupStayHoldNotes } from "../lib/groupStayAvailabilityBlocks.js";
+import { groupStayCustomerStatus, recentGroupStayPayment, startOfEatDay, UNPAID_GROUP_STAY_STATUSES } from "../lib/groupStayExpiry.js";
+export { startOfEatDay } from "../lib/groupStayExpiry.js";
 
 const DEFAULT_INTERVAL_MS = 30 * 60 * 1000;
-const EAT_OFFSET_MS = 3 * 60 * 60 * 1000;
-/** A deposit checkout started this recently may still be confirming. Leave it alone. */
-export const PAYMENT_GRACE_MS = 2 * 60 * 60 * 1000;
-export const CLOSABLE_STATUSES = ["PENDING", "AWAITING_DEPOSIT"];
+const CLOSABLE_STATUSES = UNPAID_GROUP_STAY_STATUSES;
 export const CANCEL_REASON = "Closed automatically: the arrival date passed and the deposit was never paid.";
-
-/** Midnight East Africa Time of the day containing `now`, as a UTC instant. */
-export function startOfEatDay(now: Date): Date {
-  const shifted = new Date(now.getTime() + EAT_OFFSET_MS);
-  shifted.setUTCHours(0, 0, 0, 0);
-  return new Date(shifted.getTime() - EAT_OFFSET_MS);
-}
 
 type Candidate = {
   status: string;
   depositPaid: boolean;
   checkIn: Date | null;
+  depositDueAt?: Date | null;
   paymentRef: string | null;
   checkoutSessionId: string | null;
   updatedAt: Date;
@@ -40,11 +33,7 @@ type Candidate = {
 /** True when the stay's arrival day is over, nothing was paid and no payment is still confirming. */
 export function shouldCloseUnpaidStay(stay: Candidate, now: Date): boolean {
   if (!CLOSABLE_STATUSES.includes(String(stay.status).toUpperCase())) return false;
-  if (stay.depositPaid) return false;
-  if (!stay.checkIn || stay.checkIn.getTime() >= startOfEatDay(now).getTime()) return false;
-  const paymentStarted = Boolean(stay.paymentRef || stay.checkoutSessionId);
-  if (paymentStarted && now.getTime() - stay.updatedAt.getTime() < PAYMENT_GRACE_MS) return false;
-  return true;
+  return groupStayCustomerStatus(stay, now) === "CANCELED" && !recentGroupStayPayment(stay, now);
 }
 
 export async function closeUnpaidPastGroupStays(now = new Date()): Promise<number> {
@@ -53,12 +42,14 @@ export async function closeUnpaidPastGroupStays(now = new Date()): Promise<numbe
       status: { in: CLOSABLE_STATUSES },
       depositPaid: false,
       checkIn: { lt: startOfEatDay(now) },
+      OR: [{ status: "PENDING" }, { depositDueAt: null }, { depositDueAt: { gt: now } }],
     },
     select: {
       id: true,
       status: true,
       depositPaid: true,
       checkIn: true,
+      depositDueAt: true,
       paymentRef: true,
       checkoutSessionId: true,
       updatedAt: true,
@@ -75,24 +66,25 @@ export async function closeUnpaidPastGroupStays(now = new Date()): Promise<numbe
   for (const stay of candidates) {
     if (!shouldCloseUnpaidStay(stay, now)) continue;
     try {
-      // Guarded write: a deposit that lands between the read and here wins.
-      const result = await prisma.groupBooking.updateMany({
-        where: { id: stay.id, status: { in: CLOSABLE_STATUSES }, depositPaid: false },
-        data: { status: "CANCELED", cancelReason: CANCEL_REASON, canceledAt: now, isOpenForClaims: false },
+      const closedThisStay = await prisma.$transaction(async (tx) => {
+        const result = await tx.groupBooking.updateMany({
+          where: { id: stay.id, status: stay.status, depositPaid: false, updatedAt: stay.updatedAt },
+          data: { status: "CANCELED", cancelReason: CANCEL_REASON, canceledAt: now, isOpenForClaims: false },
+        });
+        if (!result.count) return false;
+        if (stay.confirmedPropertyId) {
+          await tx.propertyAvailabilityBlock.deleteMany({
+            where: { propertyId: stay.confirmedPropertyId, source: "GROUP_STAY", notes: groupStayHoldNotes(stay.id) },
+          });
+        }
+        await tx.groupBookingClaim.updateMany({
+          where: { groupBookingId: stay.id, status: { in: ["PENDING", "REVIEWING"] } },
+          data: { status: "REJECTED", reviewedAt: now },
+        });
+        return true;
       });
-      if (result.count !== 1) continue;
+      if (!closedThisStay) continue;
       closed += 1;
-
-      if (stay.confirmedPropertyId) {
-        await prisma.propertyAvailabilityBlock.deleteMany({
-          where: { propertyId: stay.confirmedPropertyId, source: "GROUP_STAY", notes: groupStayHoldNotes(stay.id) },
-        }).catch((err: any) => console.warn(`[closeUnpaidPastGroupStays] Could not free dates for #${stay.id}:`, err?.message));
-      }
-
-      await prisma.groupBookingClaim.updateMany({
-        where: { groupBookingId: stay.id, status: { in: ["PENDING", "REVIEWING"] } },
-        data: { status: "REJECTED", reviewedAt: now },
-      }).catch(() => {});
 
       await prisma.groupBookingMessage.create({
         data: {

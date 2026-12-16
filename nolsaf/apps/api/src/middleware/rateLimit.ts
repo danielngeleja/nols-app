@@ -1,3 +1,4 @@
+import { recordLoginProtection } from "../lib/loginProtectionAudit.js";
 import { rateLimitWithRedis as rateLimit } from "../lib/redisRateLimitStore.js";
 import { prisma } from "@nolsaf/prisma";
 import crypto from "node:crypto";
@@ -556,7 +557,20 @@ export const limitLoginAttempts = rateLimit({
   limit: 10, // 10 login attempts per IP per 15 minutes
   standardHeaders: true,
   legacyHeaders: false,
-  message: { error: "Too many login attempts. Please wait 15 minutes before trying again." },
+  message: (req: any) => {
+    const reset = req.rateLimit?.resetTime;
+    const until = reset instanceof Date ? reset.getTime() : NaN;
+    return {
+      error: "Too many login attempts. Please wait before trying again.",
+      code: "LOGIN_RATE_LIMITED",
+      ...(Number.isFinite(until) ? { cooldownUntil: until, retryAfterSeconds: Math.max(0, Math.ceil((until - Date.now()) / 1000)) } : {}),
+    };
+  },
+  handler: async (req: any, res: any) => {
+    const until=req.rateLimit?.resetTime instanceof Date?req.rateLimit.resetTime.getTime():Date.now()+15*60_000;
+    res.status(429).json({error:"Too many login attempts. Please wait before trying again.",code:"LOGIN_RATE_LIMITED",cooldownUntil:until,retryAfterSeconds:Math.max(0,Math.ceil((until-Date.now())/1000))});
+    await recordLoginProtection({identifier:typeof req.body?.email==="string"?req.body.email:"",ip:req.ip||req.socket?.remoteAddress||"unknown",userAgent:req.get?.("user-agent"),client:req.get?.("x-nolsaf-client"),requestId:req.requestId},{action:"LOGIN_RATE_LIMITED",until,limit:req.rateLimit?.limit});
+  },
   skipSuccessfulRequests: true, // Don't count successful logins
 });
 

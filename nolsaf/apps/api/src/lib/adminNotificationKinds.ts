@@ -30,6 +30,7 @@ const act = (severity: AdminSeverity, category: AdminCategory): AdminKind => ({ 
 const info = (category: AdminCategory): AdminKind => ({ severity: "info", category, requiresAction: false });
 
 export const ADMIN_NOTIFICATION_KINDS: Record<string, AdminKind> = {
+  operator_support_request: act("attention", "support"),
   // Money in
   payment_unmatched: act("critical", "money"),
   payment_amount_mismatch: act("critical", "money"),
@@ -146,6 +147,7 @@ export const ADMIN_NOTIFICATION_KINDS: Record<string, AdminKind> = {
   operator_contract_signed: info("people"),
 
   // Security and privacy
+  account_self_closed: info("privacy"),
   owner_account_security: info("security"),
   security_account_locked: act("critical", "security"),
   security_ip_burst: act("critical", "security"),
@@ -166,6 +168,7 @@ const UNKNOWN: AdminKind = act("attention", "system");
 
 export function adminKindKey(row: { type?: string | null; meta?: unknown }): string {
   const meta = row.meta && typeof row.meta === "object" && !Array.isArray(row.meta) ? (row.meta as Record<string, unknown>) : {};
+  if (meta.category === "partner_support") return "operator_support_request";
   const kind = meta.notificationKind ?? meta.kind;
   if (typeof kind === "string" && kind) return kind;
   return `type:${row.type ?? "unknown"}`;

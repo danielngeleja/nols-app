@@ -60,6 +60,7 @@ export function agentNotificationAction(rawMeta: unknown, type?: string | null):
   const meta: Record<string, any> = rawMeta && typeof rawMeta === "object" && !Array.isArray(rawMeta) ? (rawMeta as Record<string, any>) : {};
   const kind = String(meta.notificationKind ?? meta.kind ?? "").trim();
   const k = kind.toLowerCase();
+  if (/^agent_support_/.test(k) && Number.isSafeInteger(Number(meta.supportRequestId)) && Number(meta.supportRequestId)>0) return { topic:"updates", href:`/account/agent/support?request=${Number(meta.supportRequestId)}`, label:"Open support conversation", needsAction:false };
   const code = bookingCodeOf(meta);
 
   // Tour cancellation cases (tourCaseNotifications.ts). Opened by booking code.

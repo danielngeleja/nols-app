@@ -7,11 +7,13 @@ import {
   rentForTerm,
   longStayTypeRefusal,
   parseLongStayTerms,
+  publicLongStayPrice,
   publicLongStayView,
   termsToRow,
   validateRentalMode,
   writeRentalMode,
 } from "./listing.js";
+import { normalizeLongStayRates } from "./fees.js";
 
 const TODAY = "2026-11-21";
 const terms = {
@@ -42,6 +44,21 @@ describe("public reservation status", () => {
     ], TODAY)).toMatchObject({ reserved: false, availableFrom: "2027-01-01" });
     expect(publicLongStayView(termsToRow(terms as any), [{ status: "ACTIVE", endDate: new Date("2027-06-10") }], TODAY))
       .toMatchObject({ reserved: false, availableFrom: "2027-06-10" });
+  });
+});
+
+it("publishes the discounted minimum lease and its configured tenant fee without landlord commission", () => {
+  const listing = parseLongStayTerms({ ...terms, discounts: { m6: 10 } }, TODAY);
+  const publicTerms = publicLongStayView(termsToRow(listing), [], TODAY)!;
+  const rates = normalizeLongStayRates({ tenantPercent: 2 });
+
+  expect(publicTerms.depositAmount).toBe(1_350_000);
+  expect(publicLongStayPrice(publicTerms, rates)).toEqual({
+    monthlyRent: 1_350_000,
+    tenantFee: 162_000,
+    bookingAmount: 1_512_000,
+    balanceDue: 6_750_000,
+    upfrontMonths: 6,
   });
 });
 

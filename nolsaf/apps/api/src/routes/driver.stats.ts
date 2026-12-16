@@ -571,6 +571,30 @@ const getSafety: RequestHandler = async (req, res) => {
 };
 router.get('/safety', getSafety as unknown as RequestHandler);
 
+const getContract: RequestHandler = async (req, res) => {
+  try {
+    const driverId = (req as AuthedRequest).user!.id;
+    const document = await prisma.userDocument.findFirst({
+      where: { userId: driverId, type: { in: ['DRIVER_CONTRACT', 'DRIVER_AGREEMENT', 'CONTRACT'] } },
+      orderBy: { id: 'desc' },
+      select: { url: true, status: true, updatedAt: true }
+    });
+    const url = document?.status === 'APPROVED' && document.url && isTrustedUserDocumentUrl(document.url, 'DRIVER')
+      ? document.url
+      : null;
+    return res.json({
+      available: Boolean(url),
+      url,
+      status: document?.status || 'NOT_AVAILABLE',
+      updatedAt: document?.updatedAt || null
+    });
+  } catch (error) {
+    console.error('driver.contract failed', error);
+    return res.status(500).json({ error: 'Failed to load driver agreement' });
+  }
+};
+router.get('/contract', getContract as unknown as RequestHandler);
+
 /**
  * GET /driver/payouts?page=&pageSize=
  * Returns payouts for the authenticated driver. Best-effort:

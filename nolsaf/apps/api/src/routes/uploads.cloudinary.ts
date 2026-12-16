@@ -267,7 +267,7 @@ router.post("/upload", limitUploadPresign as any, parseCloudinaryUpload, async (
           folder,
           overwrite: true,
           resource_type: "auto",
-          ...(authenticatedTravellerDocument ? { type: "authenticated" as const, access_mode: "authenticated" as const } : {}),
+          ...(authenticatedTravellerDocument ? { type: "authenticated" as const, access_mode: "authenticated" as const, context: { uploadedByUserId: String((req as any).user?.id || "") } } : {}),
         },
         (error, result) => {
           if (error || !result?.secure_url || !result.public_id) {

@@ -1,7 +1,7 @@
 import { Router } from "express";
-import { publicLongStayView, todayInEat } from "../lib/longStay/listing.js";
+import { currentLongStayRates, publicLongStayPrice, publicLongStayView, todayInEat } from "../lib/longStay/listing.js";
 import { publicInspectionReport } from "../lib/longStay/inspection.js";
-import { longStayOpen } from "../lib/longStay/fees.js";
+import { isLongStayCurrency, LONG_STAY_MAX_TERM_MONTHS, LONG_STAY_TERM_MONTHS, longStayOpen } from "../lib/longStay/fees.js";
 import { extractPublicKeyFromSlug } from "../lib/publicPropertyKey.js";
 import type { RequestHandler } from "express";
 import { prisma } from "@nolsaf/prisma";
@@ -23,6 +23,8 @@ import {
 } from "../lib/propertyCertificate.js";
 import { buildMenuUrl } from "../lib/nrmsOrderPoints.js";
 import { rateLimitWithRedis } from "../lib/redisRateLimitStore.js";
+import { generateLongStayPaymentGuidePdf } from "../lib/pdfDocuments.js";
+import { asyncHandler } from "../middleware/errorHandler.js";
 
 /**
  * Certificate lookups are signature-gated, so this is about protecting the
@@ -35,6 +37,13 @@ const limitPropertyCertificate = rateLimitWithRedis({
   standardHeaders: "draft-7",
   legacyHeaders: false,
   message: { ok: false, error: "Too many requests" },
+});
+
+const limitPaymentGuide = rateLimitWithRedis({
+  windowMs: 60_000,
+  limit: 30,
+  standardHeaders: "draft-7",
+  legacyHeaders: false,
 });
 
 const router = Router();
@@ -391,6 +400,19 @@ const listPublicProperties: RequestHandler = async (req, res) => {
     : req.query.rental === "all" && !hasPriceRange && !priceDirection ? null : "NIGHTLY";
   const rentalClause = rental ? Prisma.sql` AND rentalMode = ${rental}` : Prisma.empty;
   const qualifiedRentalClause = rental ? Prisma.sql` AND p.rentalMode = ${rental}` : Prisma.empty;
+  const isLongStay = rental === "LONG_STAY";
+  const currencyParam = String(req.query.rentCurrency ?? "").trim().toUpperCase();
+  const rentCurrency = isLongStay && isLongStayCurrency(currencyParam) ? currencyParam : undefined;
+  const furnishingParam = String(req.query.furnishing ?? "");
+  const furnishing = isLongStay && ["FURNISHED", "SEMI", "UNFURNISHED"].includes(furnishingParam) ? furnishingParam : undefined;
+  const bedroomsParam = Number(req.query.minBedrooms);
+  const minBedrooms = isLongStay && Number.isInteger(bedroomsParam) && bedroomsParam > 0 ? bedroomsParam : undefined;
+  const monthsParam = Number(req.query.leaseMonths);
+  const leaseMonths = isLongStay && Number.isInteger(monthsParam)
+    && monthsParam >= LONG_STAY_TERM_MONTHS[0] && monthsParam <= LONG_STAY_MAX_TERM_MONTHS ? monthsParam : undefined;
+  const noDeposit = isLongStay && req.query.noDeposit === "true";
+  const inspectedOn = isLongStay && req.query.inspectedOnly === "true" ? todayInEat() : undefined;
+  const hasLongStayFilters = Boolean(rentCurrency || furnishing || minBedrooms || leaseMonths || noDeposit || inspectedOn);
 
   const where: any = {
     status: "APPROVED",
@@ -523,8 +545,23 @@ const listPublicProperties: RequestHandler = async (req, res) => {
   // Price filter: match the prices guests actually see and book. Many stays have
   // no basePrice and are priced per room in roomsSpec, so filtering the column
   // alone hid them even though their card showed a price inside the range.
-  if (hasPriceRange && rental === "LONG_STAY") {
-    where.longStayListing = { is: { currency: "TZS", monthlyRent: { gte: minPrice, lte: maxPrice } } };
+  if (isLongStay) {
+    if (rentCurrency || hasPriceRange || furnishing || leaseMonths || noDeposit) {
+      where.longStayListing = { is: {
+        ...(rentCurrency || hasPriceRange ? { currency: rentCurrency ?? "TZS" } : {}),
+        ...(hasPriceRange ? { monthlyRent: { gte: minPrice, lte: maxPrice } } : {}),
+        ...(furnishing ? { furnished: furnishing } : {}),
+        ...(leaseMonths ? {
+          minTermMonths: { lte: leaseMonths },
+          OR: [{ maxTermMonths: null }, { maxTermMonths: { gte: leaseMonths } }],
+        } : {}),
+        ...(noDeposit ? { securityDepositMonths: 0 } : {}),
+      } };
+    }
+    if (minBedrooms) where.totalBedrooms = { gte: minBedrooms };
+    if (inspectedOn) {
+      where.longStayInspections = { some: { status: "PASSED", validUntil: { gte: new Date(`${inspectedOn}T00:00:00Z`) } } };
+    }
   } else if (hasPriceRange) {
     const lo = minPrice ?? 0;
     const hi = maxPrice ?? Number.POSITIVE_INFINITY;
@@ -572,6 +609,7 @@ const listPublicProperties: RequestHandler = async (req, res) => {
       minPrice, maxPrice, guests,
       nearLat, nearLng, radiusKm,
       page, pageSize, sort, rental,
+      ...(hasLongStayFilters ? { rentCurrency, furnishing, minBedrooms, leaseMonths, noDeposit, inspectedOn } : {}),
     });
 
     const { result, duration } = await measureTime('public.properties.list', async () => {
@@ -583,6 +621,7 @@ const listPublicProperties: RequestHandler = async (req, res) => {
 
           try {
             const isParkBrowse =
+              !hasLongStayFilters &&
               !!tourismSiteSlug &&
               !q &&
               !region &&
@@ -600,6 +639,7 @@ const listPublicProperties: RequestHandler = async (req, res) => {
               sort !== "price_desc";
 
             const isSimpleBrowse =
+              !hasLongStayFilters &&
               !q &&
               !region &&
               !district &&
@@ -617,6 +657,7 @@ const listPublicProperties: RequestHandler = async (req, res) => {
               sort !== "price_desc";
 
             const isLatestApprovedTypeBrowse =
+              !hasLongStayFilters &&
               sort === "latest_approved" &&
               types.length > 0 &&
               !q &&
@@ -1121,13 +1162,16 @@ const getPublicProperty: RequestHandler = async (req, res) => {
           });
           // Long stay (docs/LONG_STAY_RENTALS.md): monthly terms instead of nights.
           if (p.rentalMode === "LONG_STAY") {
-            const [tenancies, inspection] = await Promise.all([
+            const [tenancies, inspection, rates] = await Promise.all([
               prisma.tenancy.findMany({ where: { propertyId: id }, select: { status: true, endDate: true } }),
               publicInspectionReport(prisma, id, todayInEat()),
+              currentLongStayRates(prisma),
             ]);
+            const terms = publicLongStayView(p.longStayListing, tenancies);
             (dto as any).rentalMode = "LONG_STAY";
             (dto as any).longStay = {
-              ...publicLongStayView(p.longStayListing, tenancies),
+              ...terms,
+              minimumLeasePrice: terms ? publicLongStayPrice(terms, rates) : null,
               inspected: inspection.inspected,
               inspectionReport: inspection.report,
               open: longStayOpen() && Boolean(inspection.inspected),
@@ -1853,6 +1897,32 @@ router.get("/:id/booking-count", (async (req, res) => {
   } catch (err: any) {
     return res.status(500).json({ error: "failed" });
   }
+}) as RequestHandler);
+
+router.get("/:idOrSlug/long-stay-payment-guide.pdf", limitPaymentGuide as RequestHandler, asyncHandler(async (req, res) => {
+  const publicKey = extractPublicKeyFromSlug(String(req.params.idOrSlug ?? ""));
+  if (!publicKey) return res.status(404).json({ error: "Property not found." });
+  const property = await prisma.property.findFirst({
+    where: { nrmsBookingKey: publicKey, status: "APPROVED", rentalMode: "LONG_STAY" },
+    select: { title: true, district: true, regionName: true, longStayListing: true },
+  });
+  const terms = property?.longStayListing ? publicLongStayView(property.longStayListing, []) : null;
+  if (!property || !terms) return res.status(404).json({ error: "Payment guide is unavailable for this property." });
+  const price = publicLongStayPrice(terms, await currentLongStayRates(prisma));
+  if (!price) return res.status(404).json({ error: "Payment guide is unavailable for this property." });
+  const pdf = await generateLongStayPaymentGuidePdf({
+    homeTitle: property.title,
+    area: [property.district, property.regionName].filter(Boolean).join(", "),
+    currency: terms.currency,
+    termMonths: terms.minTermMonths,
+    deposit: terms.depositAmount,
+    utilities: terms.utilities,
+    billEstimates: terms.billEstimates,
+    price,
+  });
+  res.setHeader("Cache-Control", "no-store");
+  res.setHeader("Content-Disposition", 'attachment; filename="NoLSAF-Longstay-Payment-Guide.pdf"');
+  return res.type("application/pdf").send(pdf);
 }) as RequestHandler);
 
 router.get("/:idOrSlug", getPublicProperty);

@@ -13,7 +13,7 @@
 
 import express from "express";
 import request from "supertest";
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   invoiceFindFirst: vi.fn(),
@@ -37,15 +37,31 @@ const mocks = vi.hoisted(() => ({
   reconcileNrmsPaymentAndAccrue: vi.fn(),
   releaseFailedBookingPayment: vi.fn(),
   notifyAdmins: vi.fn(),
+  tenancyFindFirst: vi.fn(),
+  tenancyFindUnique: vi.fn(),
+  tenancyUpdateMany: vi.fn(),
+  tenancyEventCreate: vi.fn(),
+  coralPost: vi.fn(),
+  parseInitiate: vi.fn(),
 }));
 
-vi.mock("../lib/notifications.js", () => ({ notifyAdmins: mocks.notifyAdmins }));
+vi.mock("../lib/notifications.js", () => ({
+  notifyAdmins: mocks.notifyAdmins,
+  notifyOwner: vi.fn(async () => undefined),
+  notifyUser: vi.fn(async () => undefined),
+}));
 
 vi.mock("@nolsaf/prisma", () => ({
   prisma: {
     invoice: { findFirst: mocks.invoiceFindFirst, findUnique: mocks.invoiceFindUnique, updateMany: vi.fn() },
     tourBooking: { findFirst: mocks.tourFindFirst, findUnique: mocks.tourFindUnique, update: vi.fn() },
     groupBooking: { findFirst: mocks.groupFindFirst, findUnique: mocks.groupFindUnique },
+    tenancy: { findFirst: mocks.tenancyFindFirst, findUnique: mocks.tenancyFindUnique, updateMany: mocks.tenancyUpdateMany },
+    tenancyEvent: { create: mocks.tenancyEventCreate },
+    longStayTenantProfile: { findUnique: vi.fn(async () => ({ status: "APPROVED", barredAt: null })) },
+    longStayLandlordGrant: { findUnique: vi.fn(async () => ({ enabledAt: new Date(), pausedAt: null })) },
+    user: { findUnique: vi.fn(async () => null) },
+    property: { findUnique: vi.fn(async () => ({ title: "Sample apartment" })) },
     booking: { update: vi.fn() },
     paymentEvent: {
       findUnique: mocks.paymentEventFindUnique,
@@ -66,6 +82,7 @@ vi.mock("../middleware/auth.js", () => ({
     next();
   },
   maybeAuth: (_req: any, _res: any, next: any) => next(),
+  blockImpersonated: (_req: any, _res: any, next: any) => next(),
   requireRole: () => (_req: any, _res: any, next: any) => next(),
 }));
 
@@ -86,10 +103,10 @@ vi.mock("../lib/azampay.helpers.js", () => ({
 
 vi.mock("../lib/coralcommerce.helpers.js", () => ({
   CORAL_UCF_API_URL: "https://example.invalid",
-  coralPostJson64: vi.fn(),
+  coralPostJson64: mocks.coralPost,
   makeCoralRateLimiter: vi.fn(() => (_req: any, _res: any, next: any) => next()),
   parseCoralEncryptedJson: mocks.parseCoralEncryptedJson,
-  parseCoralInitiateResponse: vi.fn(),
+  parseCoralInitiateResponse: mocks.parseInitiate,
 }));
 
 vi.mock("../routes/webhooks.payments.js", () => ({
@@ -179,6 +196,8 @@ beforeEach(() => {
   mocks.markGroupBookingDepositPaid.mockResolvedValue({ ok: true });
   mocks.reconcileNrmsPaymentAndAccrue.mockResolvedValue(undefined);
   mocks.releaseFailedBookingPayment.mockResolvedValue(true);
+  mocks.tenancyFindFirst.mockResolvedValue(null);
+  mocks.tenancyFindUnique.mockResolvedValue(null);
 });
 
 /** Posts the encrypted postback the way Coral does, with an optional query string. */
@@ -257,6 +276,128 @@ function expectNothingWritten() {
   expect(mocks.markNrmsPaymentFailed).not.toHaveBeenCalled();
   expect(mocks.releaseFailedBookingPayment).not.toHaveBeenCalled();
 }
+
+describe("Longstay Coral checkout", () => {
+  const tenancyRef = "tn_abcdefghijklmnopqrstuv";
+  const checkoutUrl = "https://example.invalid/hosted-card";
+  const initiate = (client?: "app") => request(app).post("/api/payments/coralcommerce/card/tenancy/initiate").send({ ref: tenancyRef, client });
+  let tenancy: Record<string, any>;
+  let events: Map<string, Record<string, any>>;
+
+  beforeEach(async () => {
+    for (const [key, value] of Object.entries({
+      LONG_STAY_OPEN: "1",
+      CORAL_UCF_USERNAME: "fixture-user",
+      CORAL_UCF_PASSWORD: "fixture-password",
+      CORAL_UCF_ALIAS: "fixture-alias",
+      CORAL_UCF_CALLBACK_URL: "https://example.invalid/callback",
+      CORAL_UCF_POSTBACK_SUCCESS_URL: "https://example.invalid/postback",
+    })) vi.stubEnv(key, value);
+    tenancy = {
+      id: 1, version: 1, publicRef: tenancyRef, tenantId: 9, landlordId: 4, propertyId: 5,
+      status: "AWAITING_PAYMENT", paymentRef: null, checkoutSessionId: null, paidAt: null,
+      tenantLeaseAcceptedAt: new Date(), landlordLeaseAcceptedAt: new Date(),
+      paymentDueAt: new Date(Date.now() + 60_000), bookingAmount: 1054000, currency: "TZS",
+    };
+    events = new Map();
+    const matches = (row: Record<string, any>, where: Record<string, any>) =>
+      Object.entries(where).every(([key, value]) => value?.in ? value.in.includes(row[key]) : row[key] === value);
+    mocks.tenancyFindFirst.mockImplementation(async ({ where }) => matches(tenancy, where) ? { ...tenancy } : null);
+    mocks.tenancyFindUnique.mockImplementation(async ({ where }) => matches(tenancy, where) ? { ...tenancy } : null);
+    mocks.tenancyUpdateMany.mockImplementation(async ({ where, data }) => {
+      if (!matches(tenancy, where)) return { count: 0 };
+      tenancy = { ...tenancy, ...data, version: tenancy.version + (data.version?.increment ?? 0) };
+      return { count: 1 };
+    });
+    mocks.paymentEventFindUnique.mockImplementation(async ({ where }) => events.get(where.eventId) ?? null);
+    mocks.paymentEventFindFirst.mockImplementation(async ({ where }) => where.eventId.in.map((id: string) => events.get(id)).find(Boolean) ?? null);
+    mocks.paymentEventCreate.mockImplementation(async ({ data }) => {
+      if (events.has(data.eventId)) throw Object.assign(new Error("Already exists"), { code: "P2002" });
+      const event = { checkoutUrl: null, updatedAt: new Date(), ...data };
+      events.set(data.eventId, event);
+      return event;
+    });
+    mocks.paymentEventUpdateMany.mockImplementation(async ({ where, data }) => {
+      const event = events.get(where.eventId);
+      if (!event || !matches(event, where)) return { count: 0 };
+      events.set(where.eventId, { ...event, ...data, updatedAt: new Date() });
+      return { count: 1 };
+    });
+    const { prisma } = await import("@nolsaf/prisma");
+    mocks.transaction.mockImplementation(async (execute) => execute(prisma));
+    mocks.coralPost.mockResolvedValue({ ok: true, body: "fixture" });
+    mocks.parseInitiate.mockReturnValue({ code: "000", redirectUrl: checkoutUrl });
+  });
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("reopens a pending session, replaces a declined one, and settles using the new reference", async () => {
+    const first = await initiate("app");
+    expect(first.status).toBe(200);
+    expect(first.body).toMatchObject({ checkoutUrl, returnClient: "app" });
+    const firstRef = first.body.paymentRef;
+    expect(mocks.coralPost.mock.calls[0][0].Transaction.UCF.PostBackSuccessUrl).toContain("client=app");
+
+    const reopen = await initiate("app");
+    expect(reopen.body).toMatchObject({ cached: true, paymentRef: firstRef });
+    expect(mocks.coralPost).toHaveBeenCalledTimes(1);
+
+    const decline = await callback(callbackNotice(firstRef, { Code: "051", ISOCode: "51", Status: "Failure" }));
+    expect(decline.body.status).toBe("FAILED");
+    expect(events.get(`${firstRef}-INIT`)?.status).toBe("FAILED");
+    mocks.parseCoralEncryptedJson.mockReturnValue({
+      Result: { Code: "051", ISOCode: "51", TransactionID: "TX-9", Identifier: firstRef },
+    });
+    const declineReturn = await request(app).post("/api/payments/coralcommerce/card/postback").field("UCFResponse", "encrypted-blob");
+    expect(declineReturn.headers.location).toMatch(/^nolsaf:\/\/long-stay-card-return\?/);
+    expect(declineReturn.headers.location).toContain("cardReturn=failed");
+    const retry = await initiate("app");
+    expect(retry.status).toBe(200);
+    expect(retry.body.paymentRef).not.toBe(firstRef);
+
+    await callback(callbackNotice(firstRef, { Code: "051", ISOCode: "51", Status: "Failure" }));
+    expect((await initiate("app")).body.paymentRef).toBe(retry.body.paymentRef);
+    expect(mocks.coralPost).toHaveBeenCalledTimes(2);
+
+    const settled = await callback(callbackNotice(retry.body.paymentRef, { TransactionID: "TX-NEW" }));
+    expect(settled.body.status).toBe("SUCCESS");
+    expect(tenancy).toMatchObject({ status: "RESERVED", paymentRef: firstRef, paidAmount: 1054000 });
+    const returned = await postback(retry.body.paymentRef);
+    expect(returned.headers.location).toMatch(/^nolsaf:\/\/long-stay-card-return\?/);
+    expect(returned.headers.location).toContain(`tenancyRef=${tenancyRef}`);
+    expect(returned.headers.location).toContain("cardReturn=success");
+  });
+
+  it("keeps the booking unpaid on a pending app return and settles a later callback", async () => {
+    vi.stubEnv("CORAL_POSTBACK_SETTLE", "off");
+    const first = await initiate("app");
+    expect(first.status).toBe(200);
+    const returned = await postback(first.body.paymentRef);
+    expect(returned.headers.location).toMatch(/^nolsaf:\/\/long-stay-card-return\?/);
+    expect(returned.headers.location).toContain("cardReturn=pending");
+    expect(tenancy).toMatchObject({ status: "AWAITING_PAYMENT", paidAt: null });
+    expect((await callback(callbackNotice(first.body.paymentRef))).body.status).toBe("SUCCESS");
+    expect(tenancy.status).toBe("RESERVED");
+  });
+
+  it("preserves existing web return behaviour for a web-started checkout", async () => {
+    const first = await initiate();
+    expect(first.body.returnClient).toBe("web");
+    expect((await initiate("app")).body).toMatchObject({ paymentRef: first.body.paymentRef, returnClient: "web" });
+    await callback(callbackNotice(first.body.paymentRef));
+    const returned = await postback(first.body.paymentRef);
+    expect(returned.headers.location).toContain(`${WEB}/account/long-stays/${tenancyRef}`);
+  });
+
+  it("releases an attempt that never supplied a checkout URL", async () => {
+    mocks.coralPost.mockRejectedValueOnce(new Error("fixture connection interrupted"));
+    expect((await initiate("app")).status).toBe(503);
+    const failedRef = tenancy.checkoutSessionId;
+    expect(events.get(`${failedRef}-INIT`)?.status).toBe("FAILED");
+    const retry = await initiate("app");
+    expect(retry.status).toBe(200);
+    expect(retry.body.paymentRef).not.toBe(failedRef);
+  });
+});
 
 describe("Coral card postback: app payers return to the app", () => {
   it("sends a booking payer back to the app when Coral echoes nothing", async () => {

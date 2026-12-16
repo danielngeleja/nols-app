@@ -99,9 +99,9 @@ describe("owner account activity", () => {
     const all = await request(app).get("/owners/44/account-activity").expect(200);
     const filtered = await request(app).get("/owners/44/account-activity").query({ category: "security", before: "71" }).expect(200);
     expect(all.body.behaviour).toMatchObject({ days: 30, score: 60, band: "ACTION" });
-    expect(filtered.body.behaviour).toEqual(all.body.behaviour);
+    expect(filtered.body.behaviour).toMatchObject({score:all.body.behaviour.score,band:all.body.behaviour.band,signals:all.body.behaviour.signals,protection:all.body.behaviour.protection});
     const [first, second] = mocks.counts.mock.calls.map(([query]) => query.where.AND);
-    expect(second[0]).toEqual({ ...first[0], createdAt: { gte: expect.any(Date) } });
+    expect(second[0]).toEqual({ ...first[0], createdAt: { gte: expect.any(Date), lte: expect.any(Date) } });
     expect(second[1]).toEqual(first[1]);
     expect(mocks.counts.mock.calls[0][0].where.AND[1].OR).toEqual(expect.arrayContaining([
       { action: "USER_PAYOUT_DESTINATION_VERIFIED", afterJson: { path: "$.change", equals: "changed" } },
@@ -163,4 +163,23 @@ describe("private owner notes", () => {
     await request(app).post("/owners/45/notes").send({ text: "Follow up" }).expect(404);
     expect(mocks.saveNote).toHaveBeenCalledOnce();
   });
+});
+
+describe("login protection activity and real score counts",()=>{
+ it("shows a distinct rate-limit event without leaking request data or blaming the owner",()=>{
+  const item=ownerActivityEvent({...row,actorId:null,actorRole:null,action:"LOGIN_RATE_LIMITED",afterJson:{scope:"ip",credentialChecked:false,client:"PARTNERS_APP",cooldownUntil:"2026-12-12T10:30:00Z",password:"NEVER_RETURN_THIS"}},44);
+  expect(item).toMatchObject({category:"sign-in",label:"IP sign-in rate limit reached",actor:"Account-targeted attempt",device:"Partners app (reported)"});expect(item?.detail).toContain("password was not checked");expect(JSON.stringify(item)).not.toContain("NEVER_RETURN_THIS");
+ });
+ it("does not count shared-IP blocks as extra password failures, while a real account lockout raises Watch",()=>{
+  expect(ownerBehaviourScore(new Map([["LOGIN_RATE_LIMITED",50]]),true,true)).toMatchObject({score:100,band:"CLEAN",protection:{ipRateLimits:50,accountLockouts:0}});
+  expect(ownerBehaviourScore(new Map([["USER_LOGIN",3],["LOGIN_ACCOUNT_LOCKED",1]]),true,true)).toMatchObject({score:92,band:"WATCH"});
+  expect(ownerBehaviourScore(new Map([["USER_LOGIN",5],["LOGIN_ACCOUNT_LOCKED",1],["LOGIN_RATE_LIMITED",100]]),true,true)).toMatchObject({score:92,band:"WATCH"});
+ });
+ it("includes protection events in both the timeline and the bounded live score window",async()=>{
+  mocks.counts.mockResolvedValue([{action:"USER_LOGIN",_count:{_all:5}},{action:"LOGIN_RATE_LIMITED",_count:{_all:1}}]);
+  const result=await request(app).get("/owners/44/account-activity").query({category:"sign-in",page:1}).expect(200);
+  expect(result.body.behaviour).toMatchObject({score:92,protection:{ipRateLimits:1}});expect(result.body.behaviour.calculatedAt).toBeTruthy();
+  const query=mocks.counts.mock.calls[0][0].where.AND;expect(query[0].createdAt).toEqual({gte:expect.any(Date),lte:expect.any(Date)});expect(query[0].createdAt.lte.toISOString()).toBe(result.body.behaviour.calculatedAt);
+  expect(mocks.total.mock.calls[0][0].where.action.in).toContain("LOGIN_RATE_LIMITED");expect(mocks.total.mock.calls[0][0].where.action.in).toContain("LOGIN_ACCOUNT_LOCKED");
+ });
 });

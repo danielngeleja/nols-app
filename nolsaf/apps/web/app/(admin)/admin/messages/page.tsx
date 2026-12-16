@@ -589,7 +589,8 @@ export default function Page() {
                           <Check className="h-3.5 w-3.5" /> <span className="hidden sm:inline">Mark read</span>
                         </button>
                       )}
-                      {m.requiresAction && m.state !== "resolved" && (
+                      {meta.category === "partner_support" && href ? <Link href={href} className="inline-flex h-8 items-center rounded-md border border-solid border-emerald-200 bg-white px-3 text-xs font-semibold text-emerald-800 no-underline">Open TWIGA</Link> : null}
+                      {meta.category !== "partner_support" && m.requiresAction && m.state !== "resolved" && (
                         <button
                           type="button"
                           onClick={() => void resolve(m)}

@@ -1621,6 +1621,8 @@ router.patch(
         const documentLabel = String((existing as any).type || "document").replace(/_/g, " ").toLowerCase();
         await notifyUser(agent.userId, status === "APPROVED" ? "agent_document_approved" : "agent_document_rejected", {
           documentLabel,
+          documentId: Number(docId),
+          documentType: String((existing as any).type || ""),
           reason: sanitizedReason || null,
         }).catch(() => undefined);
       }

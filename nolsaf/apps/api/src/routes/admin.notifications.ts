@@ -1,3 +1,4 @@
+import { isPartnerSupport, supportHref } from "../lib/operatorSupport.js";
 import { Router } from 'express';
 import { prisma } from '@nolsaf/prisma';
 import { Prisma } from '@prisma/client';
@@ -150,6 +151,7 @@ router.get('/', asyncHandler(async (req, res) => {
           : null,
       };
 
+      if (isPartnerSupport(i)) baseDto.meta = { ...baseDto.meta, href: Number.isSafeInteger((i.meta as any)?.supportConversationId) ? `/admin/agents/ai?conversation=${(i.meta as any).supportConversationId}` : supportHref(i.id) };
       const longStayHref = longStayAdminNotificationHref(kind.key, i.meta ?? {});
       if (longStayHref) baseDto.meta = { ...baseDto.meta, href: longStayHref };
 
@@ -264,6 +266,7 @@ router.post('/:id/resolve', asyncHandler(async (req: any, res) => {
     select: { id: true, unread: true, type: true, meta: true, requiresAction: true, readById: true, resolvedAt: true },
   });
   if (!row) return res.status(404).json({ ok: false, error: 'not_found' });
+  if (isPartnerSupport(row)) return res.status(409).json({ok:false,error:"Handle and resolve this support request in TWIGA.",href:Number.isSafeInteger((row.meta as any)?.supportConversationId)?`/admin/agents/ai?conversation=${(row.meta as any).supportConversationId}`:supportHref(id)});
   if (row.resolvedAt) return res.json({ ok: true, state: 'resolved', alreadyResolved: true });
   const adminId = Number(req.user.id);
   const now = new Date();

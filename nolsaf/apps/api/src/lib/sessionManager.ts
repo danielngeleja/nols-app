@@ -69,7 +69,7 @@ export async function signUserJwt(
     expiresInSeconds?: number;
     /** Required authentication method for a usable ADMIN session. */
     adminMfa?: "passkey" | "totp";
-    accountMfa?: { method: "totp" | "backup_code"; binding: string };
+    accountMfa?: { method: "totp" | "backup_code" | "sms"; binding: string };
     /**
      * Keep the original sign-in time when a token is re-minted for an existing
      * login (support return, print handoff) so the absolute session limit is

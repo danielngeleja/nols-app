@@ -16,7 +16,7 @@ function displayText(value: unknown, fallback: string): string {
   return fallback;
 }
 
-type UploadedDocument = { id?: number; url: string; uploadedAt: string; viewUrl?: string };
+type UploadedDocument = { id?: number; url: string; uploadedAt: string; viewUrl?: string; reviewStatus?: string; reviewNote?: string | null; correctionStatus?: string | null; revision?: number };
 
 type RequiredDoc = {
   type: string;
@@ -421,6 +421,11 @@ export default function TourPackageDocumentsPage() {
           };
         }
 
+        // Explicit booking attachments take precedence over account-level copies.
+        for (const doc of Array.isArray(metadata.travellerDocuments) ? metadata.travellerDocuments : []) {
+          if (!doc?.type || !doc?.url) continue;
+          nextUploaded[doc.type] = { url: doc.url, uploadedAt: doc.uploadedAt || "", reviewStatus: doc.reviewStatus, reviewNote: doc.reviewNote || null, correctionStatus: doc.correctionStatus, revision: doc.revision };
+        }
         if (Object.keys(nextUploaded).length > 0) {
           setUploadedByType(nextUploaded);
         }
@@ -578,6 +583,10 @@ export default function TourPackageDocumentsPage() {
         },
       });
 
+      if (!isCancellationEvidenceUpload) {
+        await api.put(`/api/customer/tour-bookings/${encodeURIComponent(bookingId)}/documents`, { type, label: docSpec.label, url, fileName: fileToUpload.name });
+      }
+
       if (isCancellationEvidenceUpload) {
         await api.post(`/api/customer/tour-bookings/${encodeURIComponent(bookingId)}/cases/${requestedEvidenceCaseId}/evidence`, {
           documents: [{
@@ -597,7 +606,7 @@ export default function TourPackageDocumentsPage() {
         [type]: {
           url,
           uploadedAt,
-          ...(Number.isInteger(savedId) && savedId > 0 ? { id: savedId, viewUrl: `/api/account/documents/${savedId}/view` } : null),
+          ...(isCancellationEvidenceUpload && Number.isInteger(savedId) && savedId > 0 ? { id: savedId, viewUrl: `/api/account/documents/${savedId}/view` } : null),
         },
       }));
       setSuccess(
@@ -655,6 +664,7 @@ export default function TourPackageDocumentsPage() {
               ) : null}
             </div>
             <p className="m-0 mt-0.5 hidden text-[12.5px] leading-relaxed text-slate-500 sm:block">{doc.description}</p>
+            {uploaded?.reviewStatus ? <p className={`m-0 mt-1 text-[12px] leading-relaxed ${uploaded.reviewStatus === "NEEDS_CORRECTION" ? "text-amber-700" : "text-teal-700"}`}><strong>{uploaded.correctionStatus === "RESUBMITTED" ? "Replacement received · awaiting review" : uploaded.reviewStatus === "ACCEPTED" ? "Accepted for processing" : uploaded.reviewStatus === "NEEDS_CORRECTION" ? "Needs correction" : "Awaiting operator review"}</strong>{uploaded.reviewNote ? ` · ${uploaded.reviewNote}` : ""}</p> : null}
             <p className="m-0 mt-0.5 truncate text-[11.5px] text-slate-400 sm:mt-1 sm:whitespace-normal">
               {meta}
               {done && uploadedWhen && !Number.isNaN(uploadedWhen.getTime()) ? ` · uploaded ${uploadedWhen.toLocaleDateString("en-US", { day: "numeric", month: "short", year: "numeric" })}` : ""}

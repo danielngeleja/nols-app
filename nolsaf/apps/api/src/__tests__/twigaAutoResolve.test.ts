@@ -44,7 +44,7 @@ describe("autoResolveQuietTwigaThreads", () => {
 
     await expect(autoResolveQuietTwigaThreads(now)).resolves.toBe(1);
     expect(mocks.updateMany).toHaveBeenCalledWith({
-      where: { id: { in: [4, 9] }, status: CONVERSATION_STATUS.AGENT_ACTIVE },
+      where: { id: { in: [4, 9] }, status: CONVERSATION_STATUS.AGENT_ACTIVE, NOT: { sessionId: { startsWith: "partner-support:" } } },
       data: { status: CONVERSATION_STATUS.RESOLVED, resolvedAt: now, needsFollowUp: false },
     });
   });

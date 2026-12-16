@@ -37,7 +37,7 @@ import { invalidateAuthSessionCacheForToken } from '../lib/authSessionCache.js';
 import { getDriverWebAppGate, getLoginAppRoleError, normalizeAccountRole } from '../lib/loginAppRolePolicy.js';
 import { beginAdminMfaChallenge } from './auth.adminMfa.js';
 import { accountMfaRouter, beginAccountMfaChallenge } from './auth.accountMfa.js';
-import { requiresAccountTotp } from '../lib/accountMfaPolicy.js';
+import { requiresAccountMfa } from '../lib/accountMfaPolicy.js';
 import { resolveRegistrationSource } from '../lib/registrationLifecycle.js';
 import { attributePropertyShare } from '../lib/propertyShareAttribution.js';
 import { referralCandidates, type ReferralKind } from '../lib/referralCode.js';
@@ -949,7 +949,7 @@ router.post('/verify-otp', limitOtpVerify, async (req, res) => {
         // ignore update failures; login can still proceed
       }
 
-      if (requiresAccountTotp(existing)) return await beginAccountMfaChallenge(req, res, existing.id);
+      if (requiresAccountMfa(existing)) return await beginAccountMfaChallenge(req, res, existing.id);
       const driverAppGate = getDriverWebAppGate(existing, loginApp, req.headers['x-nolsaf-client']);
       if (driverAppGate) return res.status(403).json(driverAppGate);
       if (await ownerWeakSignInGate(req, res, existing, channel === 'PHONE' ? 'sms_otp' : 'email_otp')) return;
@@ -1183,6 +1183,7 @@ router.post("/login-password", limitLoginAttempts, asyncHandler(async (req, res,
     const attemptContext = {
       requestId: String((req as any).requestId || ''),
       userAgent: String(req.get('user-agent') || ''),
+      client: String(req.get('x-nolsaf-client') || ''),
     };
     
     let user;
@@ -1352,7 +1353,7 @@ router.post("/login-password", limitLoginAttempts, asyncHandler(async (req, res,
     if (String(user.role || '').toUpperCase() === 'ADMIN') {
       return await beginAdminMfaChallenge(req, res, user as any);
     }
-    if (requiresAccountTotp(user)) return await beginAccountMfaChallenge(req, res, user.id);
+    if (requiresAccountMfa(user)) return await beginAccountMfaChallenge(req, res, user.id);
     const driverAppGate = getDriverWebAppGate(user, loginApp, req.headers['x-nolsaf-client']);
     if (driverAppGate) return res.status(403).json(driverAppGate);
     if (await ownerWeakSignInGate(req, res, user, 'password')) return;
@@ -2725,7 +2726,7 @@ router.post('/passkeys/verify', async (req, res) => {
     }
 
     const isAdmin = String((user as any).role || '').toUpperCase() === 'ADMIN';
-    if (requiresAccountTotp(user)) return await beginAccountMfaChallenge(req, res, (user as any).id);
+    if (requiresAccountMfa(user)) return await beginAccountMfaChallenge(req, res, (user as any).id);
     const driverAppGate = getDriverWebAppGate(user as any, loginApp, req.headers['x-nolsaf-client']);
     if (driverAppGate) return res.status(403).json(driverAppGate);
     const token = await signUserJwt(

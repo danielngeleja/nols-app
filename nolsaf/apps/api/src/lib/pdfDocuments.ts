@@ -11,6 +11,7 @@ import PDFDocument from "pdfkit";
 import { stayCountRow, type StayBookingStyle } from "./stayBookingStyle.js";
 import { randomInt } from "node:crypto";
 import { existsSync } from "node:fs";
+import type { publicLongStayPrice, publicLongStayView } from "./longStay/listing.js";
 
 // ─── Brand constants ──────────────────────────────────────────
 const TEAL        = "#02665e";
@@ -230,7 +231,7 @@ function drawSectionLabel(doc: PDFKit.PDFDocument, label: string) {
   const y = doc.y;
   doc.rect(MARGIN, y, COL_W, 20).fill(LIGHT_TEAL);
   doc.font("Helvetica-Bold").fontSize(8).fillColor(DARK)
-    .text(label.toUpperCase(), MARGIN + 8, y + 6);
+    .text(label.toUpperCase().replace(/\bNOLSAF\b/g, "NoLSAF"), MARGIN + 8, y + 6);
   doc.y = y + 26;
 }
 
@@ -252,7 +253,7 @@ function drawDivider(doc: PDFKit.PDFDocument) {
   doc.moveDown(0.3);
 }
 
-function drawFooter(doc: PDFKit.PDFDocument) {
+function drawFooter(doc: PDFKit.PDFDocument, font = "Helvetica") {
   const footerY = doc.page.height - 45;
   // The footer sits below the bottom margin; zero it while drawing so pdfkit
   // does not auto-add a blank page for each text line.
@@ -260,7 +261,7 @@ function drawFooter(doc: PDFKit.PDFDocument) {
   doc.page.margins.bottom = 0;
   doc.strokeColor(BORDER).lineWidth(0.5)
     .moveTo(MARGIN, footerY).lineTo(MARGIN + COL_W, footerY).stroke();
-  doc.font("Helvetica").fontSize(7.5).fillColor(TEXT_MUTED)
+  doc.font(font).fontSize(7.5).fillColor(TEXT_MUTED)
     .text(
       `NoLSAF · Dar es Salaam, Tanzania · support@nolsaf.com · nolsaf.com`,
       MARGIN, footerY + 8, { align: "center", width: COL_W }
@@ -270,6 +271,144 @@ function drawFooter(doc: PDFKit.PDFDocument) {
       MARGIN, footerY + 20, { align: "center", width: COL_W }
     );
   doc.page.margins.bottom = bottomMargin;
+}
+
+type PublicLongStayTerms = NonNullable<ReturnType<typeof publicLongStayView>>;
+const longStayBillLabels = {
+  electricity: "Electricity",
+  water: "Water",
+  internet: "Internet",
+  security: "Security",
+  serviceCharge: "Property service charge",
+} satisfies Record<keyof PublicLongStayTerms["utilities"], string>;
+
+export function generateLongStayPaymentGuidePdf(input: {
+  homeTitle: string;
+  area: string;
+  currency: string;
+  termMonths: number;
+  deposit: number;
+  utilities: PublicLongStayTerms["utilities"];
+  billEstimates: PublicLongStayTerms["billEstimates"];
+  price: NonNullable<ReturnType<typeof publicLongStayPrice>>;
+}): Promise<Buffer> {
+  const { price, deposit, termMonths, currency } = input;
+  const money = (amount: number) => fmtMoney(amount, currency);
+  const landlordTotal = price.balanceDue + deposit;
+  const laterMonths = termMonths - price.upfrontMonths;
+  const rentMonths = (count: number) => `${count} ${count === 1 ? "month" : "months"}`;
+  const billKeys = Object.keys(longStayBillLabels) as (keyof typeof longStayBillLabels)[];
+  const included = billKeys.filter((key) => input.utilities?.[key] === "INCLUDED");
+  const separate = billKeys.filter((key) => input.utilities?.[key] === "TENANT");
+  const gutter = 22;
+  const column = (COL_W - gutter) / 2;
+  const right = MARGIN + column + gutter;
+  return buildBuffer((doc) => {
+    const fonts = registerNrmsFonts(doc);
+    const copy = (text: string, x = MARGIN, width = COL_W) => {
+      doc.font(fonts.regular).fontSize(9.5).fillColor(TEXT_MUTED).text(text, x, doc.y, { width, lineGap: 2 });
+    };
+    const label = (text: string, x = MARGIN, width = COL_W) => {
+      doc.font(fonts.bold).fontSize(10).fillColor(DARK).text(text, x, doc.y, { width });
+      doc.y += 4;
+    };
+    const section = (text: string) => {
+      doc.y += 14;
+      const y = doc.y;
+      doc.moveTo(MARGIN, y).lineTo(MARGIN + COL_W, y).strokeColor(BORDER).lineWidth(0.7).stroke();
+      doc.y += 9;
+      doc.font(fonts.bold).fontSize(12).fillColor(TEXT_MAIN).text(text, MARGIN, doc.y, { width: COL_W });
+      doc.y += 8;
+    };
+    const amount = (value: number, x: number, width: number) => {
+      doc.font(fonts.bold).fontSize(19).fillColor(TEAL).text(money(value), x, doc.y, { width });
+      doc.y += 4;
+    };
+    const row = (name: string, value: string, x: number, width: number, valueWidth = 86) => {
+      const y = doc.y;
+      doc.font(fonts.regular).fontSize(9.5).fillColor(TEXT_MAIN).text(name, x, y, { width: width - valueWidth - 6 });
+      const leftEnd = doc.y;
+      doc.font(fonts.bold).text(value, x + width - valueWidth, y, { width: valueWidth, align: "right" });
+      doc.y = Math.max(leftEnd, doc.y) + 4;
+    };
+    const columns = (left: () => void, other: () => void) => {
+      const start = doc.y;
+      left();
+      const leftEnd = doc.y;
+      doc.y = start;
+      other();
+      doc.y = Math.max(leftEnd, doc.y);
+    };
+
+    doc.font(fonts.bold).fontSize(19).fillColor(TEAL).text("NoLSAF", MARGIN, 39);
+    doc.font(fonts.regular).fontSize(9).fillColor(TEXT_MUTED)
+      .text("LONG-STAY RENTALS", MARGIN, 46, { width: COL_W, align: "right" });
+    doc.strokeColor(TEAL).lineWidth(1.3).moveTo(MARGIN, 68).lineTo(PAGE_W - MARGIN, 68).stroke();
+    doc.font(fonts.bold).fontSize(24).fillColor(TEXT_MAIN).text("Long-stay payment guide", MARGIN, 81);
+    doc.font(fonts.bold).fontSize(11).fillColor(TEAL)
+      .text(input.homeTitle.trim().replace(/\s+/g, " "), MARGIN, doc.y + 4, { width: COL_W, height: 28, ellipsis: true });
+    copy([`${rentMonths(termMonths)} minimum lease`, input.area].filter(Boolean).join("  |  "));
+    const summaryY = doc.y + 12;
+    doc.roundedRect(MARGIN, summaryY, COL_W, 66, 5).fill(LIGHT_TEAL);
+    doc.y = summaryY + 10;
+    columns(() => {
+      label("Total through move-in", MARGIN + 12, column);
+      amount(price.bookingAmount + landlordTotal, MARGIN + 12, column);
+    }, () => {
+      label("Rent at this lease term", right, column - 12);
+      copy(`${money(price.monthlyRent)} per month`, right, column - 12);
+      copy(`${rentMonths(price.upfrontMonths)} paid upfront`, right, column - 12);
+    });
+    doc.y = summaryY + 66;
+
+    section("Payment schedule");
+    columns(() => {
+      label("1. Booking payment to NoLSAF", MARGIN, column);
+      amount(price.bookingAmount, MARGIN, column);
+      row("First month’s rent", money(price.monthlyRent), MARGIN, column);
+      row("One-time service fee", money(price.tenantFee), MARGIN, column);
+      copy("Pay by card within 48 hours after both parties sign. NoLSAF holds the booking payment until move-in is confirmed and deducts the landlord’s commission from the landlord’s payout.", MARGIN, column);
+    }, () => {
+      label("2. Pay the landlord at move-in", right, column);
+      amount(landlordTotal, right, column);
+      row("Remaining upfront rent", money(price.balanceDue), right, column);
+      row(deposit > 0 ? "Refundable security deposit" : "Security deposit", deposit > 0 ? money(deposit) : "None required", right, column);
+      copy(landlordTotal > 0
+        ? "Walk through the home first. Pay the landlord using the method in the lease and record the handover in the app. The landlord holds any security deposit."
+        : "There is no additional upfront rent or security deposit to pay at handover.", right, column);
+    });
+
+    section("Utilities and costs outside the move-in total");
+    columns(() => {
+      label("Included in rent", MARGIN, column);
+      copy(included.length ? included.map((key) => longStayBillLabels[key]).join(", ") : "No included bills are listed.", MARGIN, column);
+    }, () => {
+      label("Paid separately", right, column);
+      if (!separate.length) copy("No separate utility bills are listed.", right, column);
+      for (const key of separate) {
+        const estimate = input.billEstimates?.[key];
+        row(longStayBillLabels[key], estimate != null && estimate > 0 ? `${money(estimate)} / mo` : "No estimate listed", right, column, 108);
+      }
+    });
+    doc.y += 4;
+    if (separate.length) copy("Listed monthly amounts are estimates. Actual bills depend on the provider and your usage.");
+    if (laterMonths > 0) copy(`After the prepaid period, ${rentMonths(laterMonths)} of rent are due monthly under the lease.`);
+    copy("Any stamp duty or registration fee that applies is handled separately under the lease.");
+
+    section("Deposit and the condition of the home");
+    columns(() => {
+      label(deposit > 0 ? "When the deposit is returned" : "No security deposit on this listing", MARGIN, column);
+      copy(deposit > 0
+        ? "The landlord returns the deposit within 14 days after you hand back the home, less reasonable repair costs for documented damage beyond normal wear and tear. The landlord provides a written breakdown of any deductions."
+        : "No deposit is included in the move-in total. Record the condition of the home at both handovers so both parties have a clear record.", MARGIN, column);
+    }, () => {
+      label("Keep a record at both handovers", right, column);
+      copy("Walk through the home together and capture dated photos of the same areas at move-in and move-out. If you disagree about damage, report it in NoLSAF before the stay is closed and keep the photos and written claim in the app.", right, column);
+    });
+    doc.y += 12;
+    copy("This guide uses current rates for the minimum lease. Your signed lease sets the final payment terms.");
+    drawFooter(doc, fonts.regular);
+  }, { info: { Title: "NoLSAF Long-stay payment guide", Author: "NoLSAF" } });
 }
 
 // ─── Receipt-style helpers (used by the owner Payout Receipt) ─────────────────

@@ -44,3 +44,7 @@ describe("operator notification shortcuts", () => {
     expect(agentNotificationAction({ notificationKind: "admin_message", href: "javascript:alert(1)" }).href).toBeNull();
   });
 });
+
+it("opens an operator support reply on its exact authenticated web record",()=>{
+ expect(agentNotificationAction({notificationKind:"agent_support_reply",supportRequestId:11}).href).toBe("/account/agent/support?request=11");
+});

@@ -219,6 +219,30 @@ export function rentForTerm(terms: Pick<LongStayTerms, "monthlyRent" | "currency
   return applyDiscount(terms.monthlyRent, terms.currency, discountForTerm(terms, termMonths));
 }
 
+export function quoteLongStayTerm(
+  terms: Pick<LongStayTerms, "monthlyRent" | "currency" | "discounts" | "upfrontMonths">,
+  termMonths: number,
+  rates: Awaited<ReturnType<typeof currentLongStayRates>>,
+) {
+  return computeLongStayQuote({
+    monthlyRent: rentForTerm(terms, termMonths),
+    termMonths,
+    upfrontMonths: Math.min(terms.upfrontMonths, termMonths),
+    currency: terms.currency,
+    rates,
+  });
+}
+
+export function publicLongStayPrice(terms: NonNullable<ReturnType<typeof publicLongStayView>>, rates: Awaited<ReturnType<typeof currentLongStayRates>>) {
+  try {
+    const { monthlyRent, tenantFee, bookingAmount, balanceDue, upfrontMonths } = quoteLongStayTerm(terms, terms.minTermMonths, rates);
+    return { monthlyRent, tenantFee, bookingAmount, balanceDue, upfrontMonths };
+  } catch (error) {
+    if (error instanceof LongStayQuoteError) return null;
+    throw error;
+  }
+}
+
 /** A rent less a percent, rounded to the currency's smallest unit. */
 export function applyDiscount(monthlyRent: number, currency: string, percent: number): number {
   const scale = String(currency).toUpperCase() === "TZS" ? 1 : 100;

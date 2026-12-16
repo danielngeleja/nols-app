@@ -201,6 +201,34 @@ describe("long-stay receipts", () => {
 });
 
 describe("tenant submits an ID", () => {
+  it("returns the same submitted status to web and app for the traveller's account", async () => {
+    const path = "/api/customer/long-stay/identity";
+    h.db.longStayTenantProfile.upsert.mockImplementationOnce(async ({ create }) => {
+      const saved = { id: 1, ...create };
+      h.db.longStayTenantProfile.findUnique.mockResolvedValue(saved);
+      return saved;
+    });
+
+    const submitted = await request(app).put(path).set("X-NoLSAF-Client", "TRAVELLER_APP").send(body).expect(200);
+    const web = await request(app).get(path).expect(200).expect("Cache-Control", "private, no-store");
+    const mobile = await request(app).get(path).set("X-NoLSAF-Client", "TRAVELLER_APP").expect(200);
+
+    expect(web.body).toEqual(submitted.body);
+    expect(mobile.body).toEqual(web.body);
+    expect(web.body).toMatchObject({ status: "PENDING", idNumberLast4: "0112" });
+    expect(h.db.longStayTenantProfile.findUnique).toHaveBeenCalledWith({ where: { userId: 20 } });
+    expect(h.db.userDocument.create).toHaveBeenCalledTimes(3);
+  });
+
+  it("refuses to save an ID when a required detail or photo is missing", async () => {
+    for (const field of ["holderName", "expiresOn", "front", "back", "selfie"] as const) {
+      const incomplete = { ...body };
+      delete (incomplete as Partial<typeof body>)[field];
+      await request(app).put("/api/customer/long-stay/identity").send(incomplete).expect(400);
+    }
+    expect(h.db.userDocument.create).not.toHaveBeenCalled();
+  });
+
   it("stores a hash and last 4, never the number, and alerts admins", async () => {
     const res = await request(app).put("/api/customer/long-stay/identity").send(body);
     expect(res.status).toBe(200);

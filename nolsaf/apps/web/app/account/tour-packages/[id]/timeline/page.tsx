@@ -5,7 +5,6 @@ import { createPortal } from "react-dom";
 import { useParams } from "next/navigation";
 import Link from "next/link";
 import apiClient from "@/lib/apiClient";
-import { slugifyProfile } from "@/lib/profileSlug";
 import {
   ArrowLeft,
   CalendarDays,
@@ -221,7 +220,7 @@ function firstText(...values: unknown[]): string {
 
 function withMarketingSource(path: string): string {
   const separator = path.includes("?") ? "&" : "?";
-  return `${path}${separator}recommendedFrom=timeline`;
+  return `${path}${separator}utm_source=nolsaf_web&utm_medium=referral&utm_campaign=completed_tour`;
 }
 
 function absoluteUrl(path: string): string {
@@ -435,8 +434,8 @@ export default function TourPackageTimelinePage() {
   const shareMarketingViaWhatsApp = (url: string) => {
     const shareUrl = absoluteUrl(url);
     const text = item?.title
-      ? `I completed ${item.title} and recommend this tour operator on NoLSAF. Review their approved profile and book the same tour here: ${shareUrl}`
-      : `I recommend this tour operator on NoLSAF. Review their approved profile and book the same tour here: ${shareUrl}`;
+      ? `I completed ${item.title} on NoLSAF and would recommend it. Explore the tour here: ${shareUrl}`
+      : `Explore tours on NoLSAF: ${shareUrl}`;
     if (typeof window !== "undefined") {
       window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, "_blank", "noopener,noreferrer");
       setMarketingShareMessage("WhatsApp opened. Pick a contact to send the booking link.");
@@ -596,20 +595,14 @@ export default function TourPackageTimelinePage() {
     ""
   ).trim();
   const validatedAtText = validatedAtRaw ? new Date(validatedAtRaw).toLocaleString() : null;
-  const timelineCompletion = item?.timelineCompletion && typeof item.timelineCompletion === "object" ? item.timelineCompletion : null;
-  const timelineCompleted = Boolean(timelineCompletion?.isComplete || item?.timelineCompletionStatus === "COMPLETED_TIMELINE");
-  const operatorPublicKey = String(item?.operatorPublicKey || "").trim().toLowerCase();
+  const timelineCompleted = item?.dashboardBucket === "COMPLETED";
   const operatorName = firstText(
     (operatorSnapshot as any)?.companyName,
     (operatorSnapshot as any)?.name,
     (packageSnapshot as any)?.operatorName,
     "Approved Tour Operator"
   );
-  const marketingPath = /^[a-z0-9]{20,40}$/.test(operatorPublicKey)
-    ? withMarketingSource(
-        `/public/tour-packages/operators/${operatorPublicKey}/${slugifyProfile(operatorName)}`
-      )
-    : withMarketingSource("/public/tour-packages");
+  const marketingPath = withMarketingSource(item?.recommendationPath || "/public/tour-packages");
 
   if (loading) {
     return (
@@ -729,7 +722,6 @@ export default function TourPackageTimelinePage() {
         : { label: "Pending", sub: "Awaiting meetup", tone: "#b45309" };
   // Completion date for the seal: the recorded completion, else the last day.
   const completedOnRaw =
-    (timelineCompletion as any)?.completedAt ||
     (item as any)?.completedAt ||
     item?.endDate ||
     (tripStart != null && totalDays > 0 ? tripStart + (totalDays - 1) * 86_400_000 : null);

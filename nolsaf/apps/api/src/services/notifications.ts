@@ -136,7 +136,7 @@ export async function markNotificationRead(id: number | string, ownerId?: number
   }
 }
 
-export async function deleteReadNotification(id: number | string, ownerId?: number, userId?: number, opts?: { types?: string[] }) {
+export async function deleteReadNotification(id: number | string, ownerId?: number, userId?: number, opts?: { types?: string[], scope?: Prisma.NotificationWhereInput }) {
   try {
     const where: any = { id: Number(id), unread: false };
     if (userId) {
@@ -150,6 +150,7 @@ export async function deleteReadNotification(id: number | string, ownerId?: numb
       where.type = { in: types };
     }
 
+    if (opts?.scope) where.AND = [opts.scope];
     const r = await prisma.notification.deleteMany({ where });
     if (!r || (typeof r.count === 'number' && r.count === 0)) return { ok: false, error: 'not_found' };
     return { ok: true, deleted: r.count };
@@ -159,7 +160,7 @@ export async function deleteReadNotification(id: number | string, ownerId?: numb
   }
 }
 
-export async function deleteReadNotifications(opts: { ownerId?: number; userId?: number; types?: string[] }) {
+export async function deleteReadNotifications(opts: { ownerId?: number; userId?: number; types?: string[]; scope?: Prisma.NotificationWhereInput }) {
   try {
     const where: any = { unread: false };
     if (opts.userId) {
@@ -173,6 +174,7 @@ export async function deleteReadNotifications(opts: { ownerId?: number; userId?:
       where.type = { in: types };
     }
 
+    if (opts?.scope) where.AND = [opts.scope];
     const r = await prisma.notification.deleteMany({ where });
     return { ok: true, deleted: r.count };
   } catch (err: any) {

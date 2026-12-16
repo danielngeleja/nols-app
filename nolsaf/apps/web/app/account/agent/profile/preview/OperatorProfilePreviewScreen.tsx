@@ -255,6 +255,7 @@ export function OperatorProfilePreviewScreen({
   const publicAgentKey = String(publicAgentKeyProp || "").trim().toLowerCase();
   const isAdminPreview = Number.isFinite(adminAgentId) && adminAgentId > 0;
   const isPublicPreview = !isAdminPreview && /^[a-z0-9]{20,40}$/.test(publicAgentKey);
+  const recommendedTour = isPublicPreview ? searchParams.get("tour")?.trim().slice(0, 120) || null : null;
   const [resolvedPublicAgentId, setResolvedPublicAgentId] = useState(0);
   // Resolved agent ID used for booking links (public or admin preview)
   const effectiveAgentId = (isAdminPreview ? adminAgentId : resolvedPublicAgentId) || 0;
@@ -1121,6 +1122,7 @@ export function OperatorProfilePreviewScreen({
             it, and the admin reviewing it (under the review bar above). */}
         {p ? (
           <OperatorPublicProfile
+            key={recommendedTour ?? "operator"}
             profile={p as unknown as PublicOperatorProfileData}
             logoUrl={logoUrl}
             verified={isAdminPreview ? reviewStatus === "APPROVED" && agentStatus === "ACTIVE" : agentStatus === "ACTIVE"}
@@ -1130,6 +1132,7 @@ export function OperatorProfilePreviewScreen({
               verificationUrl: operatorVerification.verificationUrl,
             } : null}
             bookingKey={isPublicPreview && effectiveAgentId > 0 ? publicAgentKey : null}
+            recommendedTour={recommendedTour}
             displayPrice={(raw) => {
               const base = Number(raw);
               if (!Number.isFinite(base)) return NaN;
