@@ -1,11 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { ArrowRight, BarChart3, Check, Clipboard, ExternalLink, Globe2, Loader2, MessageCircle, RefreshCw, TrendingUp } from "lucide-react";
+import { ArrowRight, BarChart3, Globe2, Loader2, RefreshCw, TrendingUp } from "lucide-react";
 import SalesShell from "@/components/SalesShell";
 import SalesPageHeader from "@/components/sales/SalesPageHeader";
 import apiClient from "@/lib/apiClient";
+import SalesDistributionShare from "./SalesDistributionShare";
 
 type Outcomes = { completed: number; confirmed: number; unfinished: number; cancelled: number };
 type Reservations = { requested: number; active: number; closed: number; cancelled: number };
@@ -18,7 +19,6 @@ export default function SalesDistributionPage() {
   const [data, setData] = useState<Data | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [copied, setCopied] = useState(false);
   const load = useCallback(async () => {
     setLoading(true); setError("");
     try { const response = await apiClient.get<Data>("/api/sales/distribution", { params: { days } }); setData(response.data); }
@@ -27,16 +27,6 @@ export default function SalesDistributionPage() {
   }, [days]);
   useEffect(() => { void load(); }, [load]);
 
-  const links = useMemo(() => data ? {
-    main: data.url,
-    instagram: `${data.url}?channel=instagram`,
-    whatsapp: `${data.url}?channel=whatsapp`,
-    facebook: `${data.url}?channel=facebook`,
-  } : null, [data]);
-  const copy = async (value: string) => {
-    try { await navigator.clipboard.writeText(value); setCopied(true); window.setTimeout(() => setCopied(false), 2500); }
-    catch { setError("Could not copy. Select and copy the link shown below."); }
-  };
   const max = Math.max(1, data?.summary.portfolioOpens || 0);
   const funnel = data ? [
     { label: "Portfolio opens", value: data.summary.portfolioOpens, color: "bg-[#0d7668]" },
@@ -45,18 +35,12 @@ export default function SalesDistributionPage() {
     { label: "Completed stays", value: data.summary.completed, color: "bg-[#0b4c42]" },
   ] : [];
 
-  return <SalesShell><div className="w-full min-w-0 space-y-5">
+  return <SalesShell><div className="w-full min-w-0 space-y-4">
     <SalesPageHeader icon={Globe2} title="Distribution" description="Share one collection of your approved properties and see what visitors do next." actions={<button type="button" onClick={() => void load()} disabled={loading} className="inline-flex h-10 items-center gap-2 rounded-lg border border-solid border-slate-300 bg-white px-3 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"><RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} /> Refresh</button>} />
     {error ? <p role="alert" className="m-0 rounded-lg border border-solid border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">{error}</p> : null}
     {loading && !data ? <div className="grid min-h-64 place-items-center text-[#02665e]"><Loader2 className="h-6 w-6 animate-spin" /></div> : null}
-    {data && links ? <>
-      <section className="relative overflow-hidden rounded-xl bg-[#073d37] p-5 text-white sm:p-6">
-        <div className="pointer-events-none absolute -right-8 -top-24 h-64 w-64 rounded-full bg-emerald-300/10 blur-2xl" />
-        <div className="relative flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
-          <div className="min-w-0"><p className="m-0 text-[11px] font-bold uppercase tracking-[0.17em] text-emerald-200">Your public collection</p><h2 className="m-0 mt-2 text-xl font-bold tracking-tight sm:text-2xl">One link. Every approved property.</h2><p className="m-0 mt-2 max-w-xl text-sm leading-6 text-emerald-50/75">Visitors browse your NoLSAF collection and book directly with NoLSAF. Your link stays the same as your portfolio grows.</p><p className="m-0 mt-4 break-all rounded-md border border-white/15 bg-black/10 px-3 py-2 font-mono text-xs text-emerald-50/85">{links.main}</p></div>
-          <div className="flex shrink-0 flex-wrap gap-2"><button type="button" onClick={() => void copy(links.instagram)} className="inline-flex h-10 items-center gap-2 rounded-md border-0 bg-white px-4 text-sm font-bold text-[#073d37] hover:bg-emerald-50">{copied ? <Check className="h-4 w-4" /> : <Clipboard className="h-4 w-4" />}{copied ? "Copied" : "Copy for Instagram"}</button><a href={`https://wa.me/?text=${encodeURIComponent(`Explore these NoLSAF stays: ${links.whatsapp}`)}`} target="_blank" rel="noopener noreferrer" className="inline-flex h-10 items-center gap-2 rounded-md border border-solid border-white/30 bg-white/10 px-4 text-sm font-semibold text-white no-underline hover:bg-white/20"><MessageCircle className="h-4 w-4" /> WhatsApp</a><a href={links.main} target="_blank" rel="noopener noreferrer" className="inline-grid h-10 w-10 place-items-center rounded-md border border-solid border-white/30 text-white hover:bg-white/20" aria-label="Open public collection"><ExternalLink className="h-4 w-4" /></a></div>
-        </div>
-      </section>
+    {data ? <>
+      <SalesDistributionShare url={data.url} />
 
       <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="m-0 text-lg font-bold text-slate-950">Distribution performance</h2><p className="m-0 mt-0.5 text-xs text-slate-500">Anonymous visits and bookings from your portfolio link. Booking status changes update these totals.</p></div><div className="inline-flex rounded-lg border border-solid border-slate-200 bg-white p-1" role="group" aria-label="Reporting period">{([7, 30, 90] as const).map((n) => <button key={n} type="button" onClick={() => setDays(n)} aria-pressed={days === n} className={`h-8 rounded-md border-0 px-3 text-xs font-bold ${days === n ? "bg-[#02665e] text-white" : "bg-transparent text-slate-500 hover:text-slate-900"}`}>{n} days</button>)}</div></div>
       <section className="grid overflow-hidden rounded-xl border border-solid border-slate-200 bg-slate-200 sm:grid-cols-2 lg:grid-cols-4" aria-label="Distribution figures">
@@ -65,7 +49,7 @@ export default function SalesDistributionPage() {
           { label: "Property opens", value: data.summary.propertyOpens, note: "From your collection" },
           { label: "Bookings created", value: data.summary.referredBookings, note: "From your collection" },
           { label: "Completed stays", value: data.summary.completed, note: "Guests checked out" },
-        ].map((item) => <div key={item.label} className="min-w-0 bg-white p-4"><p className="m-0 text-xs font-medium text-slate-500">{item.label}</p><p className="m-0 mt-1 text-2xl font-bold tabular-nums text-slate-950">{number(item.value)}</p><p className="m-0 mt-1 text-xs text-slate-500">{item.note}</p></div>)}
+        ].map((item) => <div key={item.label} className="min-w-0 bg-white px-3 py-3"><p className="m-0 text-[11px] font-medium text-slate-500">{item.label}</p><p className="m-0 mt-0.5 text-xl font-bold tabular-nums text-slate-950">{number(item.value)}</p><p className="m-0 mt-0.5 text-[11px] text-slate-500">{item.note}</p></div>)}
       </section>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-xs"><span className="font-semibold text-slate-500">Opens by link:</span>{data.sources.length ? data.sources.map((item) => <span key={item.source} className="inline-flex items-center gap-1.5 rounded-md border border-solid border-slate-200 bg-white px-2.5 py-1 text-slate-700"><span className="capitalize">{item.source}</span><strong className="tabular-nums text-slate-950">{number(item.opens)}</strong></span>) : <span className="text-slate-500">No opens in this period</span>}</div>
       <section className="grid gap-4 lg:grid-cols-[minmax(0,1.4fr)_minmax(280px,1fr)]">
