@@ -113,7 +113,7 @@ export default function AdminSalesDistributionPage() {
           <h1 className="m-0 mt-1 text-xl font-bold tracking-tight text-white">Distribution</h1>
           <p className="m-0 mt-0.5 text-[13px] text-white/60">Every partner&apos;s collection link: who shares, where guests come from, and what it turns into. Days in EAT.</p>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 md:shrink-0 md:flex-nowrap">
           <div className="inline-flex h-9 items-stretch overflow-hidden rounded-md border border-solid border-white/15 bg-white/[0.04]" role="group" aria-label="Reporting period">
             {([7, 30, 90] as const).map((value) => <button key={value} type="button" onClick={() => setDays(value)} aria-pressed={days === value} className={`border-0 px-3 text-xs font-semibold [font-family:inherit] ${days === value ? "bg-white/15 text-white" : "bg-transparent text-white/65 hover:text-white"}`}>{value} days</button>)}
           </div>

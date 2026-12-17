@@ -9,6 +9,7 @@ const colors: Record<string, string> = { instagram: "#c05a91", whatsapp: "#159a7
 const radius = 51;
 const circumference = 2 * Math.PI * radius;
 const number = (value: number) => value.toLocaleString("en-US");
+const plural = (value: number, word: string) => `${number(value)} ${word}${value === 1 ? "" : "s"}`;
 
 export default function DistributionSources({ rows }: { rows: DistributionSource[] }) {
   const [selected, setSelected] = useState<string | null>(null);
@@ -32,11 +33,20 @@ export default function DistributionSources({ rows }: { rows: DistributionSource
         <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center"><strong className="text-2xl font-bold tabular-nums leading-none text-slate-950">{number(active?.opens ?? total)}</strong><span className="mt-1 max-w-[90px] text-[10px] leading-3 text-slate-500">{active ? names[active.source] || active.source : "collection opens"}</span>{active && total > 0 ? <span className="mt-1 text-[10px] font-bold text-[#0b7066]">{Math.round(active.opens / total * 100)}%</span> : null}</div>
       </div>
       <div className="min-w-0 divide-y divide-slate-100 border-y border-solid border-x-0 border-slate-100">
-        {rows.map((row) => <button key={row.source} type="button" onClick={() => setSelected(selected === row.source ? null : row.source)} aria-pressed={selected === row.source} className={`grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 border-0 bg-transparent px-1 py-2.5 text-left transition-colors hover:bg-slate-50 sm:grid-cols-[minmax(110px,1fr)_auto_minmax(165px,1.3fr)] ${selected === row.source ? "bg-slate-50" : ""}`}>
-          <span className="flex min-w-0 items-center gap-2"><span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: colors[row.source] || colors.other }} /><span className="truncate text-xs font-semibold text-slate-900">{names[row.source] || row.source}</span></span>
-          <span className="text-right text-xs font-bold tabular-nums text-slate-950">{number(row.opens)} <span className="font-normal text-slate-500">opens</span><span className="ml-1.5 text-[10px] font-medium text-slate-400">{total ? `${Math.round(row.opens / total * 100)}%` : "0%"}</span></span>
-          <span className="col-span-2 flex flex-wrap gap-x-3 gap-y-0.5 pl-[18px] text-[10px] text-slate-500 sm:col-span-1 sm:pl-0"><span>{number(row.propertyOpens)} property views</span><span>{number(row.bookings)} bookings</span><span>{number(row.reservations)} reservations</span></span>
-        </button>)}
+        {rows.map((row) => {
+          const color = colors[row.source] || colors.other;
+          const share = total ? Math.round(row.opens / total * 100) : 0;
+          return <button key={row.source} type="button" onClick={() => setSelected(selected === row.source ? null : row.source)} aria-pressed={selected === row.source} className={`box-border block w-full border-0 bg-transparent px-2 py-2.5 text-left [font-family:inherit] transition-colors hover:bg-slate-50 ${selected === row.source ? "bg-slate-50" : ""}`}>
+            <span className="flex items-center gap-2">
+              <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: color }} />
+              <span className="min-w-0 flex-1 truncate text-[13px] font-semibold text-slate-900">{names[row.source] || row.source}</span>
+              <span className="shrink-0 text-[13px] font-bold tabular-nums text-slate-950">{number(row.opens)}</span>
+              <span className="w-9 shrink-0 text-right text-[11px] font-medium tabular-nums text-slate-400">{share}%</span>
+            </span>
+            <span className="mt-1.5 ml-[18px] block h-1 overflow-hidden rounded-full bg-slate-100"><span className="block h-full rounded-full transition-[width] duration-300" style={{ width: `${share}%`, backgroundColor: color }} /></span>
+            <span className="mt-1 ml-[18px] block text-[11px] text-slate-500">{plural(row.propertyOpens, "property view")} · {plural(row.bookings, "booking")} · {plural(row.reservations, "reservation")}</span>
+          </button>;
+        })}
       </div>
     </div> : <p className="m-0 mt-3 rounded-md bg-slate-50 px-3 py-3 text-xs text-slate-500">Source figures will appear after someone opens a collection link.</p>}
     {rows.length ? <p className="m-0 mt-3 text-[11px] leading-4 text-slate-500">Based on each visitor&apos;s first collection source. Visits without a tagged link or usable referrer appear as Direct / unknown.</p> : null}
