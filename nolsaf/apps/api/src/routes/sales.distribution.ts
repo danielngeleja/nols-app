@@ -132,8 +132,9 @@ publicRouter.get("/:code", publicLimit, asyncHandler(async (req, res) => {
     if (card.rentalMode === "LONG_STAY") {
       const terms = property.longStayListing ? publicLongStayView(property.longStayListing, []) : null;
       const quote = terms ? publicLongStayPrice(terms, longStayRates) : null;
+      // Rent at the minimum term (same basis as the deposit); the first payment lives on the property page.
       return { ...card, cardPrice: quote && terms ? {
-        kind: "FIRST_PAYMENT", currency: terms.currency, amount: quote.bookingAmount,
+        kind: "MONTHLY", currency: terms.currency, amount: quote.monthlyRent,
         deposit: terms.depositAmount,
       } : null };
     }

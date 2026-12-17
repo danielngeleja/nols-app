@@ -5,11 +5,11 @@ import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import Image from "next/image";
 import { motion } from "framer-motion";
-import { ArrowRight, ArrowUpRight, Building2, CalendarCheck2, FileText, MapPin, Search, ShieldCheck, Star } from "lucide-react";
+import { ArrowRight, ArrowUpRight, Building2, CalendarCheck2, CircleCheck, FileText, MapPin, Search, ShieldCheck, Star } from "lucide-react";
 import apiClient from "@/lib/apiClient";
 import { readSalesPortfolioToken, saveSalesPortfolioToken } from "@/lib/salesPortfolioToken";
 
-type CardPrice = { kind: "NIGHT"; amount: number; currency: string } | { kind: "FIRST_PAYMENT"; amount: number; currency: string; deposit: number };
+type CardPrice = { kind: "NIGHT"; amount: number; currency: string } | { kind: "MONTHLY"; amount: number; currency: string; deposit: number };
 type Property = { pinned?: boolean; slug: string; title: string; type: string; location: string; city: string | null; regionName: string | null; district: string | null; ward: string | null; primaryImage: string | null; rentalMode: string; cardPrice: CardPrice | null; rating: { average: number; count: number } | null };
 type Portfolio = { partner: { name: string; note: string | null; verifyUrl: string | null }; properties: Property[]; total: number; pageSize: number };
 
@@ -34,11 +34,30 @@ function money(value: number, currency: string): string {
   return `${currency === "TZS" ? "TSh" : currency} ${value.toLocaleString("en-US", { maximumFractionDigits: currency === "TZS" ? 0 : 2 })}`;
 }
 
+/** Capitalise each word (including after a hyphen, slash or bracket), the way place and stay names are written. */
+function titleCase(value: string): string {
+  return value.toLocaleLowerCase().replace(/(^|[\s(/-])(\p{L})/gu, (_match, lead: string, letter: string) => lead + letter.toLocaleUpperCase());
+}
+
+/** Place names with their standard spelling, whatever case or hyphens they were saved with. */
+const PLACE_SPELLING: Array<[RegExp, string]> = [[/^dar[\s-]*es[\s-]*salaam$/i, "Dar es Salaam"]];
+function placeName(value: string): string {
+  const trimmed = value.trim().replace(/\s+/g, " ");
+  const known = PLACE_SPELLING.find(([pattern]) => pattern.test(trimmed));
+  return known ? known[1] : titleCase(trimmed);
+}
+
 function place(property: Property): string {
   const region = property.regionName?.trim() || property.city?.trim() || property.location.split(",")[0]?.trim() || "Tanzania";
   const area = property.ward?.trim() || property.district?.trim();
   const parts = area && area.toLocaleLowerCase() !== region.toLocaleLowerCase() ? [region, area] : [region];
-  return parts.map((part) => part.toLocaleLowerCase().replace(/\b\p{L}/gu, (letter) => letter.toLocaleUpperCase())).join(", ");
+  return parts.map(placeName).join(", ");
+}
+
+/** A name typed entirely in capitals reads as shouting; one with deliberate casing is left as the owner wrote it. */
+function stayName(title: string): string {
+  const letters = title.replace(/[^\p{L}]/gu, "");
+  return letters.length > 3 && letters === letters.toLocaleUpperCase() ? titleCase(title) : title;
 }
 
 /** A single-stay share link (?stay=slug) opens the collection, records the visit, then shows that stay. */
@@ -122,13 +141,15 @@ export default function SalesPartnerPublicPortfolio() {
             <Link href={`/public/properties/${encodeURIComponent(p.slug)}${token ? `?sdv=${token}` : ""}`} className="group grid h-full min-h-40 grid-cols-[minmax(0,1fr)_108px] overflow-hidden rounded-lg border border-solid border-stone-200 bg-white text-neutral-950 no-underline shadow-[0_5px_20px_rgba(38,35,28,0.04)] transition hover:-translate-y-0.5 hover:border-emerald-200 hover:shadow-[0_10px_28px_rgba(6,78,59,0.09)] sm:grid-cols-[minmax(0,1fr)_132px]">
               <div className="flex min-w-0 flex-col px-3 py-3 sm:px-4 sm:py-3.5">
                 <p className="m-0 flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.12em] text-emerald-700">{p.rentalMode === "LONG_STAY" ? "Monthly rental" : p.type || "Stay"}{p.pinned ? <span className="rounded bg-amber-50 px-1.5 py-0.5 text-[9px] normal-case tracking-normal text-amber-800">Recommended</span> : null}</p>
-                <h3 className="m-0 mt-1 line-clamp-2 text-[15px] font-bold leading-5 text-neutral-950">{p.title}</h3>
+                <h3 className="m-0 mt-1 line-clamp-2 text-[15px] font-bold leading-5 text-neutral-950">{stayName(p.title)}</h3>
                 <p className="m-0 mt-1 flex min-w-0 items-start gap-1 text-[12px] leading-4 text-neutral-500"><MapPin className="mt-0.5 h-3 w-3 shrink-0" /><span className="line-clamp-2 min-w-0">{place(p)}</span></p>
                 {p.rating?.count ? <p className="m-0 mt-1 flex items-center gap-1 text-[11px] text-neutral-600" aria-label={`Rated ${p.rating.average.toFixed(1)} out of 5 from ${p.rating.count} ${p.rating.count === 1 ? "review" : "reviews"}`}><Star className="h-3 w-3 fill-amber-400 text-amber-400" aria-hidden="true" /><strong className="tabular-nums text-neutral-900">{p.rating.average.toFixed(1)}</strong><span>({p.rating.count} {p.rating.count === 1 ? "review" : "reviews"})</span></p> : null}
                 <div className="mt-auto min-w-0 border-0 border-t border-solid border-stone-100 pt-2.5">
-                  {p.cardPrice?.kind === "FIRST_PAYMENT" ? <>
-                    <div className="flex items-end justify-between gap-2"><div className="min-w-0"><p className="m-0 text-[10px] font-medium text-neutral-500">First payment after confirmation</p><strong className="mt-0.5 block text-[16px] font-bold tabular-nums tracking-tight text-emerald-800">{money(p.cardPrice.amount, p.cardPrice.currency)}</strong></div><span className="grid h-7 w-7 shrink-0 place-items-center rounded-md bg-emerald-50 text-emerald-800 transition group-hover:bg-emerald-100" aria-hidden="true"><ArrowUpRight className="h-4 w-4" /></span></div>
-                    <p className="m-0 mt-1.5 flex items-center gap-1 text-[10px] leading-4 text-neutral-500"><ShieldCheck className="h-3 w-3 shrink-0 text-emerald-700" />{p.cardPrice.deposit > 0 ? `Plus ${money(p.cardPrice.deposit, p.cardPrice.currency)} security deposit to landlord at move-in` : "No security deposit at move-in"}</p>
+                  {p.cardPrice?.kind === "MONTHLY" ? <>
+                    <div className="flex items-end justify-between gap-2"><div className="min-w-0"><p className="m-0 text-[10px] font-medium text-neutral-500">Monthly rent</p><strong className="mt-0.5 block text-[16px] font-bold tabular-nums tracking-tight text-emerald-800">{money(p.cardPrice.amount, p.cardPrice.currency)} <span className="text-[10px] font-normal text-neutral-500">/ month</span></strong></div><span className="grid h-7 w-7 shrink-0 place-items-center rounded-md bg-emerald-50 text-emerald-800 transition group-hover:bg-emerald-100" aria-hidden="true"><ArrowUpRight className="h-4 w-4" /></span></div>
+                    {p.cardPrice.deposit > 0
+                      ? <span className="mt-1.5 inline-flex max-w-full items-center gap-1 rounded-md bg-amber-50 px-1.5 py-0.5 text-[10.5px] font-semibold leading-4 text-amber-800"><ShieldCheck className="h-3 w-3 shrink-0" aria-hidden="true" /><span className="truncate">Refundable deposit {money(p.cardPrice.deposit, p.cardPrice.currency)}</span></span>
+                      : <span className="mt-1.5 inline-flex items-center gap-1 rounded-md bg-emerald-50 px-1.5 py-0.5 text-[10.5px] font-semibold leading-4 text-emerald-800"><CircleCheck className="h-3 w-3 shrink-0" aria-hidden="true" />No deposit</span>}
                   </> : p.cardPrice?.kind === "NIGHT" ? <><div className="flex items-end justify-between gap-2"><div><p className="m-0 text-[10px] font-medium text-neutral-500">Nightly rate from</p><strong className="mt-0.5 block text-[16px] font-bold tabular-nums text-emerald-800">{money(p.cardPrice.amount, p.cardPrice.currency)} <span className="text-[10px] font-normal text-neutral-500">/ night</span></strong></div><span className="grid h-7 w-7 shrink-0 place-items-center rounded-md bg-emerald-50 text-emerald-800 transition group-hover:bg-emerald-100" aria-hidden="true"><ArrowUpRight className="h-4 w-4" /></span></div><p className="m-0 mt-1 text-[10px] leading-4 text-neutral-500">Choose dates for the stay total</p></> : <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-800">View price and availability <ArrowRight className="h-3.5 w-3.5" /></span>}
                 </div>
               </div>
