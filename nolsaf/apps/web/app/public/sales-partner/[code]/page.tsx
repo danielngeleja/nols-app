@@ -10,7 +10,7 @@ import apiClient from "@/lib/apiClient";
 import { readSalesPortfolioToken, saveSalesPortfolioToken } from "@/lib/salesPortfolioToken";
 
 type CardPrice = { kind: "NIGHT"; amount: number; currency: string } | { kind: "FIRST_PAYMENT"; amount: number; currency: string; deposit: number };
-type Property = { id: number; slug: string; title: string; type: string; location: string; city: string | null; regionName: string | null; primaryImage: string | null; rentalMode: string; cardPrice: CardPrice | null };
+type Property = { id: number; slug: string; title: string; type: string; location: string; city: string | null; regionName: string | null; district: string | null; ward: string | null; primaryImage: string | null; rentalMode: string; cardPrice: CardPrice | null };
 type Portfolio = { partner: { name: string; verifyUrl: string | null }; properties: Property[]; total: number; pageSize: number };
 
 function source(): string | undefined {
@@ -35,8 +35,10 @@ function money(value: number, currency: string): string {
 }
 
 function place(property: Property): string {
-  const value = property.city || property.regionName || property.location.split(",")[0] || "Tanzania";
-  return value.trim().toLowerCase().replace(/\b\p{L}/gu, (letter) => letter.toLocaleUpperCase());
+  const region = property.regionName?.trim() || property.city?.trim() || property.location.split(",")[0]?.trim() || "Tanzania";
+  const area = property.ward?.trim() || property.district?.trim();
+  const parts = area && area.toLocaleLowerCase() !== region.toLocaleLowerCase() ? [region, area] : [region];
+  return parts.map((part) => part.toLocaleLowerCase().replace(/\b\p{L}/gu, (letter) => letter.toLocaleUpperCase())).join(", ");
 }
 
 export default function SalesPartnerPublicPortfolio() {
@@ -104,7 +106,7 @@ export default function SalesPartnerPublicPortfolio() {
               <div className="flex min-w-0 flex-col px-3 py-3 sm:px-4 sm:py-3.5">
                 <p className="m-0 text-[10px] font-bold uppercase tracking-[0.12em] text-emerald-700">{p.rentalMode === "LONG_STAY" ? "Long stay" : p.type || "Stay"}</p>
                 <h3 className="m-0 mt-1 line-clamp-2 text-[15px] font-bold leading-5 text-neutral-950">{p.title}</h3>
-                <p className="m-0 mt-1 flex min-w-0 items-center gap-1 text-[12px] text-neutral-500"><MapPin className="h-3 w-3 shrink-0" /><span className="truncate">{place(p)}</span></p>
+                <p className="m-0 mt-1 flex min-w-0 items-start gap-1 text-[12px] leading-4 text-neutral-500"><MapPin className="mt-0.5 h-3 w-3 shrink-0" /><span className="line-clamp-2 min-w-0">{place(p)}</span></p>
                 <div className="mt-auto min-w-0 border-0 border-t border-solid border-stone-100 pt-2.5">
                   {p.cardPrice?.kind === "FIRST_PAYMENT" ? <>
                     <div className="flex items-end justify-between gap-2"><div className="min-w-0"><p className="m-0 text-[10px] font-medium text-neutral-500">First payment after confirmation</p><strong className="mt-0.5 block text-[16px] font-bold tabular-nums tracking-tight text-emerald-800">{money(p.cardPrice.amount, p.cardPrice.currency)}</strong></div><span className="grid h-7 w-7 shrink-0 place-items-center rounded-md bg-emerald-50 text-emerald-800 transition group-hover:bg-emerald-100" aria-hidden="true"><ArrowUpRight className="h-4 w-4" /></span></div>
