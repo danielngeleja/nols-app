@@ -6,8 +6,8 @@ internal agent number. It displays only
 approved properties with a verified or active attribution to a partner whose Sales Partner
 profile and contract are currently active. The partner's name and region are
 public; owner and guest details are never returned. Removing approval or
-attribution removes the property from the next uncached public collection response
-(the public response may be cached for up to 30 seconds).
+attribution removes the property from the next public collection response.
+The collection API is not cached, so a page refresh fetches current eligibility.
 
 The Sales workspace's **Distribution** page shares that URL and reports 7, 30
 or 90 days of activity. Tagged collection links support Instagram, Facebook,

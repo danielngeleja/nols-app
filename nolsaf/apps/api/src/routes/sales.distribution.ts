@@ -71,7 +71,7 @@ publicRouter.get("/:code", publicLimit, asyncHandler(async (req, res) => {
     currentLongStayRates(db),
     db.salesPartnerCard.findFirst({ where: { salesPartnerId: partner.id, status: "ACTIVE" }, orderBy: { issuedAt: "desc" }, select: { id: true, salt: true } }),
   ]);
-  res.setHeader("Cache-Control", "public, max-age=30");
+  res.setHeader("Cache-Control", "no-store");
   const systemCommission = Number(settings?.commissionPercent ?? 0);
   const cards = properties.map((property: any) => {
     const card = toPublicCard(property);
