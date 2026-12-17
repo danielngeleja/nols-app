@@ -21,6 +21,7 @@ import { sweepOwnerConfirmations } from "../lib/salesOwnerConfirmation.js";
 import { lapseUnadoptedNrmsClaims } from "../lib/salesNrmsAdoption.js";
 import { closeMonth, liveRankNotices, monthKey, shiftMonth } from "../lib/salesLeaderboard.js";
 import { notifyAdmins, notifyUser } from "../lib/notifications.js";
+import { sendEarningNotices } from "../lib/salesEarningNotices.js";
 import { teamHealthNotices } from "../lib/salesTeamHealth.js";
 import { resumeSalesAutoPayouts } from "../services/payouts/salesWithdrawal.js";
 
@@ -354,6 +355,11 @@ export async function runSalesCommissionLifecycle(now = new Date()): Promise<{
     }, COMMISSION_TRANSACTION_OPTIONS);
     if (changed) madeEligible += 1;
   }
+  // 3. Tell partners about new and reversed earnings (once each, every earning type).
+  await sendEarningNotices(db, notifyUser, now).catch((error: any) => {
+    console.error("[sales-commission] earning notices failed:", error?.message || error);
+  });
+
   return { nrmsAccrued, marketplaceAccrued, agencyAccrued, referralAccrued, longStayAccrued: longStay.accrued + regional.accrued, madeEligible, autoReversed, lockedInPayout };
 }
 

@@ -29,10 +29,10 @@ import {
   Mail,
   Globe,
   ChevronRight,
-  Zap,
 } from "lucide-react";
 import LogoSpinner from "@/components/LogoSpinner";
-import { electricityConsent, electricityEstimate, electricityHeadline, guestPaysElectricity, readElectricityRule } from "@/lib/electricityRule";
+import ElectricityAgreement from "@/components/booking/ElectricityAgreement";
+import { guestPaysElectricity, readElectricityRule } from "@/lib/electricityRule";
 import DatePicker from "../../../../components/ui/DatePicker";
 import LocationPickerModal from "../../../../components/ui/LocationPickerModal";
 import { TANZANIA_LOCATIONS } from "../../../../lib/tanzania-locations";
@@ -2942,23 +2942,11 @@ export default function BookingConfirmPage() {
                 </div>
 
                 {guestPaysElectricity(electricityRule) ? (
-                  <label className={`flex cursor-pointer items-start gap-3 rounded-xl px-4 py-3 ring-1 ring-inset ${electricityAccepted ? "bg-emerald-50/60 ring-emerald-200" : "bg-amber-50 ring-amber-200"}`}>
-                    <input
-                      type="checkbox"
-                      checked={electricityAccepted}
-                      onChange={(event) => { setElectricityAccepted(event.target.checked); setError(null); }}
-                      className="mt-0.5 h-4 w-4 flex-none accent-[#02665e]"
-                    />
-                    <span className="min-w-0">
-                      <span className="flex items-center gap-1.5 text-[13.5px] font-bold text-slate-900">
-                        <Zap className="h-4 w-4 text-amber-600" aria-hidden />
-                        {electricityHeadline(electricityRule)}
-                      </span>
-                      <span className="mt-0.5 block text-[12.5px] leading-5 text-slate-600">
-                        {electricityConsent(electricityRule)}{electricityEstimate(electricityRule) ? ` ${electricityEstimate(electricityRule)}.` : ""}
-                      </span>
-                    </span>
-                  </label>
+                  <ElectricityAgreement
+                    rule={electricityRule}
+                    accepted={electricityAccepted}
+                    onChange={(value) => { setElectricityAccepted(value); setError(null); }}
+                  />
                 ) : null}
 
                 {error && (

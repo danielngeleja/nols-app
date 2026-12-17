@@ -908,6 +908,17 @@ export async function notifyOwner(ownerId: number, template: string, data: any) 
 /**
  * Persist a user notification, optionally alongside the change that triggered it.
  */
+/**
+ * Every sales_* template is shown in the Sales workspace (type "sales"),
+ * except these, which go to people who are not (yet) partners: property owners
+ * asked to confirm a partner, and an applicant whose team request was declined.
+ */
+const SALES_TEMPLATES_NOT_FOR_PARTNERS = new Set([
+  "sales_owner_confirmation_requested",
+  "sales_owner_confirmation_reminder",
+  "sales_team_invite_declined",
+]);
+
 export async function createUserNotification(db: Pick<Prisma.TransactionClient, "notification">, userId: number, template: string, data: any) {
     const notificationTemplates: Record<string, { title: string; body: string }> = {
       nrms_agent_verification_decided: {
@@ -1336,6 +1347,14 @@ export async function createUserNotification(db: Pick<Prisma.TransactionClient, 
         title: "Team application not approved",
         body: `Your application to join ${data.teamName || "a NoLSAF sales team"} was not approved. Contact NoLSAF support if you have questions.`
       },
+      sales_partner_team_member_added: {
+        title: "New team member",
+        body: `NoLSAF added ${data.memberName || "a representative"} to ${data.teamName || "your team"}. Welcome them and help with their first leads.`
+      },
+      sales_partner_team_member_removed: {
+        title: "Team member left",
+        body: `${data.memberName || "A representative"} is no longer part of ${data.teamName || "your team"}.${data.reason ? ` ${data.reason}` : ""} Their leads stay with them.`
+      },
       sales_partner_team_left: {
         title: "Team change",
         body: `You are no longer part of ${data.teamName || "your team"}. Your leads and earnings are unchanged.`
@@ -1383,6 +1402,10 @@ export async function createUserNotification(db: Pick<Prisma.TransactionClient, 
       sales_partner_attribution_reassigned_away: {
         title: "Property attribution reassigned",
         body: `${data.propertyName || "A property"} was reassigned for ${data.productType || "the product"}. ${data.reason ? `Reason: ${data.reason}` : "Contact NoLSAF support for details."}`
+      },
+      sales_partner_commission_earned: {
+        title: `You earned ${data.currency || "TSh"} ${Number(data.amount || 0).toLocaleString("en-US")}`,
+        body: `${data.stream || "An earning"}${data.propertyName ? ` on "${data.propertyName}"` : ""} was recorded in your sales workspace. It becomes withdrawable once the stay or service is complete and NoLSAF approves it.`
       },
       sales_partner_commission_available: {
         title: "Earnings ready to withdraw",
@@ -1473,7 +1496,7 @@ export async function createUserNotification(db: Pick<Prisma.TransactionClient, 
         meta: { ...data, notificationKind: template },
         type: template.startsWith("agent_")
           ? "agent"
-          : template.startsWith("sales_partner_") || template.startsWith("long_stay_inspection_")
+          : (template.startsWith("sales_") && !SALES_TEMPLATES_NOT_FOR_PARTNERS.has(template)) || template.startsWith("long_stay_inspection_")
             ? "sales"
             : template.startsWith("cancellation")
               ? "cancellation"

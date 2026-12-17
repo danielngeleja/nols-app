@@ -20,7 +20,7 @@ import { notifyUser } from "../lib/notifications.js";
 import { networkReport } from "../lib/salesDistributionReport.js";
 import { autoReverseSalesCommission } from "../lib/salesCommission.js";
 import { DISTRIBUTION_REFERRAL_TYPE, eatMonthRange, livePickIds, referralSettings } from "../lib/salesDistributionReferral.js";
-import { propertyRef, resolveAmong } from "../lib/salesReference.js";
+import { earningRef, propertyRef, resolveAmong } from "../lib/salesReference.js";
 import { extractPublicKeyFromSlug } from "../lib/publicPropertyKey.js";
 import { buildPropertySlug } from "../lib/publicPropertyDto.js";
 
@@ -164,7 +164,7 @@ router.post("/distribution/referrals/release", limitSalesAdminWrite as any, asyn
   });
   if (changed.count !== 1) return res.status(409).json({ error: "This earning changed. Refresh and try again." });
   await audit(req as any, "SALES_DISTRIBUTION_REFERRAL_RELEASE", "SALES_COMMISSION", { heldForReviewAt: row.heldForReviewAt, heldReason: row.heldReason }, { released: true, amount: Number(row.commissionAmount) }, row.id);
-  if (row.salesPartner?.userId) await notifyUser(row.salesPartner.userId, "sales_referral_released", { amount: Number(row.commissionAmount), currency: row.currency }).catch(() => undefined);
+  if (row.salesPartner?.userId) await notifyUser(row.salesPartner.userId, "sales_referral_released", { commissionRef: earningRef(row.id), amount: Number(row.commissionAmount), currency: row.currency }).catch(() => undefined);
   return res.json({ ok: true });
 }));
 
@@ -176,7 +176,7 @@ router.post("/distribution/referrals/reject", limitSalesAdminWrite as any, async
   const outcome = await db.$transaction((tx: any) => autoReverseSalesCommission(tx, row.id, body.data.reason));
   if (outcome !== "REVERSED") return res.status(409).json({ error: "This earning changed. Refresh and try again." });
   await audit(req as any, "SALES_DISTRIBUTION_REFERRAL_REJECT", "SALES_COMMISSION", { heldReason: row.heldReason }, { reason: body.data.reason, amount: Number(row.commissionAmount) }, row.id);
-  if (row.salesPartner?.userId) await notifyUser(row.salesPartner.userId, "sales_referral_rejected", { amount: Number(row.commissionAmount), currency: row.currency, reason: body.data.reason }).catch(() => undefined);
+  if (row.salesPartner?.userId) await notifyUser(row.salesPartner.userId, "sales_referral_rejected", { commissionRef: earningRef(row.id), amount: Number(row.commissionAmount), currency: row.currency, reason: body.data.reason }).catch(() => undefined);
   return res.json({ ok: true });
 }));
 

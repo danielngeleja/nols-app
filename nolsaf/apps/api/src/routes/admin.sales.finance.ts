@@ -11,6 +11,7 @@ import { recommendationsFor } from "../lib/salesRegions.js";
 import { notifyUser } from "../lib/notifications.js";
 import { CANCELLED_BOOKING_STATUSES, SETTLED_CANCELLATION_STATUSES } from "../lib/salesCommission.js";
 import { sanitizeText } from "../lib/sanitize.js";
+import { earningRef } from "../lib/salesReference.js";
 import {
   calculateSalesPayoutApproval,
   canApproveCommission,
@@ -239,6 +240,8 @@ router.post("/commissions/:id/reverse", limitSalesAdminWrite, requireAdminFinanc
     return { current, adjustmentId };
   });
   await notifyUser(result.current.salesPartner.userId, "sales_partner_commission_reversed", {
+    // The earning reference stops the worker's sweep (lib/salesEarningNotices.ts) repeating this alert.
+    commissionRef: earningRef(id),
     amount: number(result.current.commissionAmount),
     currency: result.current.currency,
     reason: parsed.data!.reason,
