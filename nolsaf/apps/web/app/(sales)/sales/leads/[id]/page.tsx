@@ -70,6 +70,7 @@ type Lead = {
   lostReason: string | null;
   protectionExpiresAt: string | null;
   conversionRequestedAt: string | null;
+  convertedPropertyRef?: string | null;
   createdAt: string;
   updatedAt: string;
   homeInspection?: HomeInspection | null;
@@ -321,7 +322,7 @@ export default function SalesLeadDetailPage() {
     : ["LOST", "CANCELLED"].includes(lead.status)
       ? { tone: "closed", title: `This lead is ${lead.status === "LOST" ? "lost" : "cancelled"}`, text: lead.lostReason || "If the owner comes back, change its status in Lead details to reopen it.", actions: [] }
     : lead.status === "CONVERTED"
-      ? { tone: "done", title: "Converted", text: "NoLSAF verified this property for you. Earnings start once the attribution is active.", actions: [{ label: "Open my properties", href: "/sales/properties", primary: true }] }
+      ? { tone: "done", title: "Property verified", text: "This lead is converted. Open the property to follow its listing and earnings status.", actions: [{ label: "View property", href: lead.convertedPropertyRef ? `/sales/properties/${lead.convertedPropertyRef}` : "/sales/properties", primary: true }] }
     : listing === "DRAFTING"
       ? { tone: "go", title: "Finish the listing for the owner", text: "Complete the listing steps and submit. The owner has already been told by SMS.", actions: [{ label: "Continue the listing", href: `/sales/leads/${id}/listing`, primary: true }] }
     : listing === "RETURNED"
@@ -348,9 +349,8 @@ export default function SalesLeadDetailPage() {
         ] };
 
   const progress = [
-    { label: "Contacted", done: hasContact },
-    { label: "Visited", done: hasVisit, optional: true },
-    { label: "Sent to NoLSAF", done: sentToNolsaf },
+    { label: "Owner contacted", done: hasContact || lead?.status === "CONVERTED" },
+    { label: "Sent for review", done: sentToNolsaf },
     { label: "Verified", done: lead?.status === "CONVERTED" },
   ];
   // Mirrors conversionEvidenceMissing in the API, which has the final say.
@@ -396,9 +396,9 @@ export default function SalesLeadDetailPage() {
                 <div
                   role="toolbar"
                   aria-label="Lead actions"
-                  className="flex w-full min-w-0 flex-nowrap items-center gap-2 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:justify-end"
+                  className="flex w-full min-w-0 flex-wrap items-center gap-2 sm:justify-end"
                 >
-                  <span className={`inline-flex min-h-9 shrink-0 items-center whitespace-nowrap rounded-full px-3 text-[10px] font-black uppercase tracking-wide ${statusTone(lead.status)}`}>
+                  <span className={`inline-flex min-h-8 shrink-0 items-center whitespace-nowrap rounded-md px-2.5 text-[10px] font-bold uppercase tracking-wide ${statusTone(lead.status)}`}>
                     {formatLabel(lead.status)}
                   </span>
                   {lead.duplicateReviewStatus === "POSSIBLE_DUPLICATE" ? (
@@ -408,7 +408,7 @@ export default function SalesLeadDetailPage() {
                   ) : null}
                   <Link
                     href="/sales/leads"
-                    className="inline-flex min-h-10 shrink-0 items-center gap-2 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-3 text-sm font-bold text-slate-700 no-underline transition hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-800 hover:no-underline"
+                    className="inline-flex min-h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 no-underline transition hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-800 hover:no-underline"
                   >
                     <ArrowLeft className="h-4 w-4" />
                     Leads
@@ -416,7 +416,7 @@ export default function SalesLeadDetailPage() {
                   <button
                     type="button"
                     onClick={() => setEditing((value) => !value)}
-                    className="inline-flex min-h-10 shrink-0 items-center gap-2 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-3 text-sm font-bold text-slate-700 transition hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-800"
+                    className="inline-flex min-h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 transition hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-800"
                   >
                     {editing ? <X className="h-4 w-4" /> : <Pencil className="h-4 w-4" />}
                     {editing ? "Close editor" : "Edit lead"}
@@ -430,18 +430,18 @@ export default function SalesLeadDetailPage() {
             {nextStep ? (() => {
               const tone = NEXT_TONE[nextStep.tone];
               return (
-                <section id="lead-next-step" className={`mt-5 rounded-xl border border-solid p-4 sm:p-5 ${tone.box}`}>
-                  <div className="flex flex-wrap items-start gap-4">
-                    <span className={`grid h-10 w-10 shrink-0 place-items-center rounded-lg ${tone.icon}`}><tone.Icon className="h-5 w-5" /></span>
+                <section id="lead-next-step" className={`mt-4 rounded-lg border border-solid p-4 ${tone.box}`}>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <span className={`grid h-9 w-9 shrink-0 place-items-center rounded-md ${tone.icon}`}><tone.Icon className="h-4.5 w-4.5" /></span>
                     <div className="min-w-0 flex-1">
-                      <p className="m-0 text-[10px] font-bold uppercase tracking-[0.08em] text-slate-500">Next step</p>
-                      <h2 className="m-0 mt-0.5 text-base font-black text-slate-900">{nextStep.title}</h2>
-                      <p className="mb-0 mt-1 text-sm leading-6 text-slate-600">{nextStep.text}</p>
+                      <p className="m-0 text-[10px] font-bold uppercase tracking-[0.08em] text-slate-500">{lead.status === "CONVERTED" ? "Current status" : "Next step"}</p>
+                      <h2 className="m-0 mt-0.5 text-[15px] font-bold text-slate-900">{nextStep.title}</h2>
+                      <p className="mb-0 mt-0.5 text-xs leading-5 text-slate-600">{nextStep.text}</p>
                     </div>
                     {nextStep.actions.length ? (
                       <div className="flex w-full flex-wrap gap-2 sm:w-auto">
                         {nextStep.actions.map((action) => {
-                          const cls = `inline-flex min-h-10 items-center gap-2 rounded-md px-4 text-sm font-bold no-underline transition hover:no-underline ${action.primary ? "bg-[#073c35] text-white hover:opacity-90" : "border border-solid border-slate-300 bg-white text-slate-700 hover:border-emerald-300 hover:text-emerald-800"}`;
+                          const cls = `inline-flex min-h-9 items-center gap-2 rounded-md px-3 text-xs font-bold no-underline transition hover:no-underline ${action.primary ? "bg-[#073c35] text-white hover:opacity-90" : "border border-solid border-slate-300 bg-white text-slate-700 hover:border-emerald-300 hover:text-emerald-800"}`;
                           return action.href
                             ? <Link key={action.label} href={action.href} className={cls}>{action.label}<ArrowRight className="h-4 w-4" /></Link>
                             : <button key={action.label} type="button" title={action.hint} onClick={action.onClick} className={`${cls} cursor-pointer border-0`}>{action.Icon ? <action.Icon className="h-4 w-4" /> : null}{action.label}</button>;
@@ -449,19 +449,17 @@ export default function SalesLeadDetailPage() {
                       </div>
                     ) : null}
                   </div>
-                  <ol className="m-0 mt-4 flex list-none flex-wrap items-center gap-x-2 gap-y-1.5 border-0 border-t border-solid border-black/5 p-0 pt-3" aria-label="Lead progress">
+                  <ol className="relative m-0 mt-3 grid list-none grid-cols-3 gap-2 border-0 border-t border-solid border-black/5 p-0 pt-3 before:absolute before:left-[10%] before:right-[10%] before:top-[22px] before:h-px before:bg-slate-300" aria-label="Lead progress">
                     {progress.map((step, index) => (
-                      <li key={step.label} className="flex items-center gap-2">
-                        <span className={`grid h-5 w-5 place-items-center rounded-full text-[10px] font-bold ${step.done ? "bg-[#073c35] text-white" : "border border-solid border-slate-300 bg-white text-slate-400"}`}>
+                      <li key={step.label} className="relative flex min-w-0 items-center gap-1.5">
+                        <span className={`grid h-5 w-5 shrink-0 place-items-center rounded-full text-[10px] font-bold ${step.done ? "bg-[#073c35] text-white" : "border border-solid border-slate-300 bg-white text-slate-400"}`}>
                           {step.done ? <Check className="h-3 w-3" /> : index + 1}
                         </span>
-                        <span className={`text-xs font-semibold ${step.done ? "text-slate-800" : "text-slate-400"}`}>
-                          {step.label}{step.optional ? <span className="font-normal text-slate-400"> (optional)</span> : null}
-                        </span>
-                        {index < progress.length - 1 ? <span className="mx-1 h-px w-6 bg-slate-300" aria-hidden /> : null}
+                        <span className={`text-[10px] font-semibold leading-4 sm:text-xs ${step.done ? "text-slate-800" : "text-slate-400"}`}>{step.label}</span>
                       </li>
                     ))}
                   </ol>
+                  {hasVisit ? <p className="m-0 mt-2 text-[10px] text-slate-500">On-site visit recorded</p> : null}
                 </section>
               );
             })() : null}

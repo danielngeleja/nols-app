@@ -35,7 +35,7 @@ import { audit } from "../lib/audit.js";
 import { notifyAdmins } from "../lib/notifications.js";
 import { limitSalesLeadCheck, limitSalesLeadRead, limitSalesLeadWrite } from "../middleware/rateLimit.js";
 import { availabilityRefusal, loadLeadAvailability, type LeadAvailability } from "../lib/salesLeadAvailability.js";
-import { leadRef, resolvePartnerLead } from "../lib/salesReference.js";
+import { leadRef, propertyRef, resolvePartnerLead } from "../lib/salesReference.js";
 import { inspectionCurrent } from "../lib/longStay/inspection.js";
 import { todayInEat } from "../lib/longStay/listing.js";
 
@@ -528,7 +528,7 @@ router.get("/leads/:id", limitSalesLeadRead as any, asyncHandler(async (req: Sal
   }) : null;
   const homeInspection = inspection ? { ...inspection, current: inspectionCurrent(inspection, todayInEat()) } : null;
   res.setHeader("Cache-Control", "no-store");
-  return res.json({ lead: { ...publicLead(leadData), homeInspection } });
+  return res.json({ lead: { ...publicLead(leadData), homeInspection, convertedPropertyRef: propertyId ? propertyRef(propertyId) : null } });
 }));
 
 /** PATCH /api/sales/leads/:id */
