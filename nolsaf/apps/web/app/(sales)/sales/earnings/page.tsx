@@ -27,6 +27,7 @@ import {
 import apiClient from "@/lib/apiClient";
 import SalesShell, { statusTone } from "@/components/SalesShell";
 import SalesPageHeader from "@/components/sales/SalesPageHeader";
+import EarningHowPanel from "@/components/sales/EarningHowPanel";
 
 type Summary = {
   pending: number;
@@ -419,46 +420,18 @@ export default function SalesEarningsPage() {
                               onClick={() => setOpen(expanded ? null : item.ref)}
                               aria-expanded={expanded}
                               aria-label={`${expanded ? "Hide" : "Show"} the calculation for ${item.property?.title || item.source}`}
-                              className="inline-flex h-7 items-center gap-1 rounded-md border border-solid border-slate-200 bg-white px-2 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                              className={`inline-flex h-7 items-center gap-1 rounded-md border border-solid px-2 text-[11px] font-semibold transition-colors [font-family:inherit] ${expanded ? "border-[#04342C] bg-[#04342C] text-white" : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"}`}
                             >
-                              How <ChevronDown className={`h-3.5 w-3.5 transition-transform ${expanded ? "rotate-180" : ""}`} aria-hidden />
+                              How <ChevronDown className={`h-3.5 w-3.5 transition-transform duration-300 ${expanded ? "rotate-180" : ""}`} aria-hidden />
                             </button>
                           </td>
                         </tr>
-                        {expanded ? (
-                          <tr className="bg-slate-50/70">
-                            <td colSpan={7} className="px-4 pb-4 pt-1">
-                              <div className="grid gap-3 md:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
-                                <div className="rounded-md border border-solid border-slate-200 bg-white px-3 py-2.5">
-                                  <p className="m-0 text-[11px] font-semibold text-slate-500">How it was worked out</p>
-                                  <dl className="m-0 mt-1.5 space-y-1 text-[12px]">
-                                    {[
-                                      ["Gross NoLSAF revenue", money(item.grossAmount, item.currency)],
-                                      ["Tax", `- ${money(item.taxAmount, item.currency)}`],
-                                      ["Processing fees", `- ${money(item.processingFeeAmount, item.currency)}`],
-                                      ["Refunds and discounts", `- ${money(item.refundAmount + item.discountAmount, item.currency)}`],
-                                    ].map(([k, v]) => (
-                                      <div key={k} className="flex justify-between gap-4"><dt className="text-slate-500">{k}</dt><dd className="m-0 tabular-nums text-slate-700">{v}</dd></div>
-                                    ))}
-                                    <div className="flex justify-between gap-4 border-0 border-t border-solid border-slate-100 pt-1"><dt className="font-medium text-slate-700">Eligible revenue</dt><dd className="m-0 font-semibold tabular-nums text-slate-900">{money(item.eligibleNetRevenue, item.currency)}</dd></div>
-                                    <div className="flex justify-between gap-4 rounded bg-[#02665e]/10 px-2 py-1"><dt className="font-semibold text-[#02665e]">Your {item.commissionRate}%</dt><dd className="m-0 font-bold tabular-nums text-[#02665e]">{money(item.commissionAmount, item.currency)}</dd></div>
-                                  </dl>
-                                </div>
-                                <div className="rounded-md border border-solid border-slate-200 bg-white px-3 py-2.5">
-                                  <p className="m-0 text-[11px] font-semibold text-slate-500">Record</p>
-                                  <dl className="m-0 mt-1.5 space-y-1 text-[12px]">
-                                    <div className="flex justify-between gap-4"><dt className="text-slate-500">Source</dt><dd className="m-0 text-right text-slate-700">{item.source}</dd></div>
-                                    {item.contract?.contractNumber ? <div className="flex justify-between gap-4"><dt className="text-slate-500">Agreement</dt><dd className="m-0 font-mono text-[11px] text-slate-700">{item.contract.contractNumber}</dd></div> : null}
-                                    <div className="flex justify-between gap-4"><dt className="text-slate-500">Validation ends</dt><dd className="m-0 text-slate-700">{eatDate(item.eligibleAt)}</dd></div>
-                                    {item.availableAt ? <div className="flex justify-between gap-4"><dt className="text-slate-500">Available since</dt><dd className="m-0 text-slate-700">{eatDate(item.availableAt)}</dd></div> : null}
-                                    {item.reversedAt ? <div className="flex justify-between gap-4"><dt className="text-slate-500">Reversed</dt><dd className="m-0 text-rose-700">{eatDate(item.reversedAt)}</dd></div> : null}
-                                  </dl>
-                                  {item.description ? <p className="m-0 mt-2 border-0 border-t border-solid border-slate-100 pt-2 text-[12px] leading-5 text-slate-600">{item.description}</p> : null}
-                                </div>
-                              </div>
-                            </td>
-                          </tr>
-                        ) : null}
+                        {/* Always mounted so the panel can animate closed as well as open. */}
+                        <tr>
+                          <td colSpan={7} className="p-0">
+                            <EarningHowPanel item={item} open={expanded} />
+                          </td>
+                        </tr>
                       </Fragment>
                     );
                   })
