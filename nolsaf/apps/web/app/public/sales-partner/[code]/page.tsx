@@ -5,11 +5,12 @@ import { useParams } from "next/navigation";
 import Link from "next/link";
 import Image from "next/image";
 import { motion } from "framer-motion";
-import { ArrowRight, ArrowUpRight, Building2, MapPin, Search } from "lucide-react";
+import { ArrowRight, ArrowUpRight, Building2, CalendarCheck2, FileText, MapPin, Search, ShieldCheck } from "lucide-react";
 import apiClient from "@/lib/apiClient";
 import { readSalesPortfolioToken, saveSalesPortfolioToken } from "@/lib/salesPortfolioToken";
 
-type Property = { id: number; slug: string; title: string; type: string; location: string; city: string | null; regionName: string | null; primaryImage: string | null; basePrice: number | null; currency: string | null; rentalMode: string; longStay?: { monthlyRent: number; currency: string } | null };
+type CardPrice = { kind: "NIGHT"; amount: number; currency: string } | { kind: "MOVE_IN"; amount: number; currency: string; monthlyRent: number; upfrontMonths: number; deposit: number; serviceFee: number; termMonths: number };
+type Property = { id: number; slug: string; title: string; type: string; location: string; city: string | null; regionName: string | null; primaryImage: string | null; rentalMode: string; cardPrice: CardPrice | null };
 type Portfolio = { partner: { name: string }; properties: Property[]; total: number; pageSize: number };
 
 function source(): string | undefined {
@@ -29,12 +30,8 @@ function source(): string | undefined {
   } catch { return undefined; }
 }
 
-function price(property: Property): string | null {
-  const longStay = property.rentalMode === "LONG_STAY";
-  const value = longStay ? property.longStay?.monthlyRent : property.basePrice;
-  if (!value || value <= 0) return null;
-  const currency = longStay ? property.longStay?.currency : property.currency;
-  return `${currency === "TZS" ? "TSh" : currency || "TZS"} ${Math.round(value).toLocaleString("en-US")}`;
+function money(value: number, currency: string): string {
+  return `${currency === "TZS" ? "TSh" : currency} ${value.toLocaleString("en-US", { maximumFractionDigits: currency === "TZS" ? 0 : 2 })}`;
 }
 
 function place(property: Property): string {
@@ -90,9 +87,9 @@ export default function SalesPartnerPublicPortfolio() {
           <div className="relative flex items-center justify-between gap-3"><Link href="/public" className="inline-flex items-center gap-2 text-sm font-bold text-white no-underline"><Image src="/assets/NoLS2025-04.png" alt="" width={24} height={24} className="h-6 w-6 object-contain brightness-0 invert" />NoLSAF</Link><Link href="/public/properties" className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-100 no-underline hover:text-white">All stays <ArrowUpRight className="h-3.5 w-3.5" /></Link></div>
           <div className="relative mt-6 max-w-2xl"><p className="m-0 text-[11px] font-bold uppercase tracking-[0.18em] text-emerald-200/75">Shared by {data.partner.name}</p><h1 className="m-0 mt-1.5 text-2xl font-bold tracking-tight text-white sm:text-3xl">Explore your next stay</h1><p className="m-0 mt-2 text-sm leading-6 text-emerald-50/75">Browse these places, find the right fit, then book on NoLSAF.</p></div>
           <div className="relative mt-5 border-0 border-t border-solid border-white/15">
-            <span aria-hidden="true" className="pointer-events-none absolute left-[16.666%] right-[16.666%] top-[27px] h-px bg-gradient-to-r from-emerald-200/65 via-emerald-200/40 to-emerald-200/65" />
+            <span aria-hidden="true" className="pointer-events-none absolute left-[16.666%] right-[16.666%] top-[30px] h-px bg-gradient-to-r from-emerald-200/65 via-emerald-200/40 to-emerald-200/65" />
             <ol aria-label="How to book" className="relative m-0 grid list-none grid-cols-3 gap-0 p-0 pt-4">
-              {(["Browse stays", "View details", "Book your stay"] as const).map((label, index) => <li key={label} className="relative flex min-w-0 flex-col items-center gap-2 px-1 text-center"><span className="grid h-6 w-6 shrink-0 place-items-center rounded-full border border-solid border-emerald-200/60 bg-[#073f35] text-[10px] font-bold tabular-nums text-emerald-100 shadow-[0_0_0_4px_#073f35]">{index + 1}</span><span className="text-[11px] font-semibold leading-4 text-emerald-50/85">{label}</span></li>)}
+              {([["Browse stays", Search], ["View details", FileText], ["Book your stay", CalendarCheck2]] as const).map(([label, Icon]) => <li key={label} className="relative flex min-w-0 flex-col items-center gap-2 px-1 text-center"><span className="grid h-7 w-7 shrink-0 place-items-center rounded-full border border-solid border-emerald-200/60 bg-[#073f35] text-emerald-100 shadow-[0_0_0_4px_#073f35]"><Icon className="h-3.5 w-3.5" aria-hidden="true" /></span><span className="text-[11px] font-semibold leading-4 text-emerald-50/85">{label}</span></li>)}
             </ol>
           </div>
         </motion.section>
@@ -103,9 +100,22 @@ export default function SalesPartnerPublicPortfolio() {
         <div className="px-2 pt-5 sm:px-4"><p className="m-0 text-[11px] font-bold uppercase tracking-[0.12em] text-neutral-400">{shown.length} {shown.length === 1 ? "stay" : "stays"}</p>
         {shown.length ? <div className="mt-3 grid gap-3 md:grid-cols-2">
           {shown.map((p, index) => <motion.div key={p.id} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.22, delay: Math.min(index, 6) * 0.025 }}>
-            <Link href={`/public/properties/${encodeURIComponent(p.slug)}${token ? `?sdv=${token}` : ""}`} className="group grid h-full min-h-36 grid-cols-[minmax(0,1fr)_112px] overflow-hidden rounded-xl border border-solid border-stone-200 bg-white text-neutral-950 no-underline shadow-[0_8px_28px_rgba(38,35,28,0.05)] transition hover:-translate-y-0.5 hover:border-emerald-200 hover:shadow-[0_14px_35px_rgba(6,78,59,0.09)] sm:grid-cols-[minmax(0,1fr)_128px]">
-              <div className="flex min-w-0 flex-col p-3.5 sm:p-4"><p className="m-0 text-[10px] font-bold uppercase tracking-[0.12em] text-emerald-700">{p.rentalMode === "LONG_STAY" ? "Long stay" : p.type || "Stay"}</p><h3 className="m-0 mt-1 line-clamp-2 text-[15px] font-bold leading-5 text-neutral-950">{p.title}</h3><p className="m-0 mt-1 flex min-w-0 items-center gap-1 text-[12px] text-neutral-500"><MapPin className="h-3 w-3 shrink-0" /><span className="truncate">{place(p)}</span></p><div className="mt-auto flex flex-wrap items-end justify-between gap-2 pt-3"><span className="text-[14px] font-bold text-emerald-800">{price(p) || "See details"}{price(p) ? <span className="ml-1 text-[11px] font-normal text-neutral-500">/{p.rentalMode === "LONG_STAY" ? "month" : "night"}</span> : null}</span><span className="inline-flex h-8 items-center gap-1 rounded-full border border-solid border-emerald-200 bg-emerald-50 px-3 text-[11px] font-bold text-emerald-800 transition group-hover:bg-emerald-100">View stay <ArrowRight className="h-3.5 w-3.5" /></span></div></div>
-              <div className="relative m-2.5 ml-0 min-h-28 overflow-hidden rounded-[12px] bg-gradient-to-br from-emerald-50 to-stone-100">{p.primaryImage ? <Image src={p.primaryImage} alt={p.title} fill sizes="(min-width: 640px) 128px, 112px" unoptimized={!p.primaryImage.includes("res.cloudinary.com")} className="object-cover transition duration-500 group-hover:scale-[1.03]" /> : <Building2 className="absolute left-1/2 top-1/2 h-7 w-7 -translate-x-1/2 -translate-y-1/2 text-emerald-800/25" />}</div>
+            <Link href={`/public/properties/${encodeURIComponent(p.slug)}${token ? `?sdv=${token}` : ""}`} className="group grid h-full min-h-44 grid-cols-[minmax(0,1fr)_104px] overflow-hidden rounded-xl border border-solid border-stone-200 bg-white text-neutral-950 no-underline shadow-[0_8px_28px_rgba(38,35,28,0.05)] transition hover:-translate-y-0.5 hover:border-emerald-200 hover:shadow-[0_14px_35px_rgba(6,78,59,0.09)] sm:grid-cols-[minmax(0,1fr)_124px]">
+              <div className="flex min-w-0 flex-col p-3.5 sm:p-4">
+                <p className="m-0 text-[10px] font-bold uppercase tracking-[0.12em] text-emerald-700">{p.rentalMode === "LONG_STAY" ? "Long stay" : p.type || "Stay"}</p>
+                <h3 className="m-0 mt-1 line-clamp-2 text-[15px] font-bold leading-5 text-neutral-950">{p.title}</h3>
+                <p className="m-0 mt-1 flex min-w-0 items-center gap-1 text-[12px] text-neutral-500"><MapPin className="h-3 w-3 shrink-0" /><span className="truncate">{place(p)}</span></p>
+                <div className="mt-auto min-w-0 pt-3">
+                  {p.cardPrice?.kind === "MOVE_IN" ? <>
+                    <p className="m-0 text-[10px] font-medium text-neutral-500">To move in · {p.cardPrice.termMonths}-month lease</p>
+                    <strong className="mt-0.5 block text-[15px] font-bold tabular-nums text-emerald-800">{money(p.cardPrice.amount, p.cardPrice.currency)}</strong>
+                    <p className="m-0 mt-1 text-[10px] leading-4 text-neutral-500">{money(p.cardPrice.monthlyRent, p.cardPrice.currency)}/month · {p.cardPrice.upfrontMonths} {p.cardPrice.upfrontMonths === 1 ? "month" : "months"} upfront</p>
+                    <p className="m-0 flex flex-wrap items-center gap-x-1 text-[10px] leading-4 text-neutral-600"><ShieldCheck className="h-3 w-3 shrink-0 text-emerald-700" />{p.cardPrice.deposit > 0 ? `Security deposit ${money(p.cardPrice.deposit, p.cardPrice.currency)}` : "No security deposit"}{p.cardPrice.serviceFee > 0 ? ` · Fee ${money(p.cardPrice.serviceFee, p.cardPrice.currency)} included` : null}</p>
+                  </> : p.cardPrice?.kind === "NIGHT" ? <><p className="m-0 text-[10px] font-medium text-neutral-500">Nightly rate from</p><strong className="mt-0.5 block text-[15px] font-bold tabular-nums text-emerald-800">{money(p.cardPrice.amount, p.cardPrice.currency)} <span className="text-[10px] font-normal text-neutral-500">/ night</span></strong><p className="m-0 mt-1 text-[10px] leading-4 text-neutral-500">Choose dates to see your stay total.</p></> : <p className="m-0 text-xs font-medium text-neutral-500">View price and availability</p>}
+                  <span className="mt-2 inline-flex items-center gap-1 text-[11px] font-bold text-emerald-800 group-hover:underline">View stay <ArrowRight className="h-3.5 w-3.5" /></span>
+                </div>
+              </div>
+              <div className="relative m-2.5 ml-0 min-h-28 overflow-hidden rounded-[12px] bg-gradient-to-br from-emerald-50 to-stone-100">{p.primaryImage ? <Image src={p.primaryImage} alt={p.title} fill sizes="(min-width: 640px) 124px, 104px" unoptimized={!p.primaryImage.includes("res.cloudinary.com")} className="object-cover transition duration-500 group-hover:scale-[1.03]" /> : <Building2 className="absolute left-1/2 top-1/2 h-7 w-7 -translate-x-1/2 -translate-y-1/2 text-emerald-800/25" />}</div>
             </Link>
           </motion.div>)}
         </div> : <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-solid border-stone-200 bg-white px-4 py-5"><div><h3 className="m-0 text-sm font-bold">{query || mode !== "ALL" ? "No stays match your search" : "No stays in this collection yet"}</h3><p className="m-0 mt-1 text-xs text-neutral-500">{query || mode !== "ALL" ? "Try another search or stay type." : "You can explore all stays on NoLSAF."}</p></div>{query || mode !== "ALL" ? <button type="button" onClick={() => { setQuery(""); setMode("ALL"); }} className="cursor-pointer border-0 bg-transparent text-xs font-bold text-emerald-800 underline">Clear filters</button> : <Link href="/public/properties" className="inline-flex items-center gap-1 text-xs font-bold text-emerald-800">All stays <ArrowRight className="h-3.5 w-3.5" /></Link>}</div>}

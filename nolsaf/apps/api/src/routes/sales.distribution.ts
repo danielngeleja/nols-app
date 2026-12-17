@@ -7,7 +7,8 @@ import { requireAuth } from "../middleware/auth.js";
 import { partnerIdFor, requireActivePartnerContract, requireWorkspaceAccess, type SalesAuthedRequest } from "../middleware/salesWorkspace.js";
 import { rateLimitWithRedis } from "../lib/redisRateLimitStore.js";
 import { CONTRACT_EARNING_STATUSES } from "../lib/salesPartner.js";
-import { toPublicCard } from "../lib/publicPropertyDto.js";
+import { nightlyPriceOptions, toPublicCard } from "../lib/publicPropertyDto.js";
+import { currentLongStayRates, publicLongStayPrice, publicLongStayView } from "../lib/longStay/listing.js";
 import { extractPublicKeyFromSlug } from "../lib/publicPropertyKey.js";
 import { bookingOutcome, newPortfolioToken, PORTFOLIO_SOURCES, PORTFOLIO_TOKEN } from "../lib/salesDistribution.js";
 import { propertyRef } from "../lib/salesReference.js";
@@ -51,7 +52,7 @@ publicRouter.get("/:code", publicLimit, asyncHandler(async (req, res) => {
   const page = Math.max(1, Math.min(1000, Number(req.query.page) || 1));
   const pageSize = 24;
   const where = activeProperty(partner.id);
-  const [total, properties] = await Promise.all([
+  const [total, properties, settings, longStayRates] = await Promise.all([
     db.property.count({ where }),
     db.property.findMany({
       where, orderBy: { id: "desc" }, skip: (page - 1) * pageSize, take: pageSize,
@@ -62,12 +63,34 @@ publicRouter.get("/:code", publicLimit, asyncHandler(async (req, res) => {
         roomsSpec: true, maxGuests: true, totalBedrooms: true, totalBathrooms: true,
         photos: true,
         images: { select: { url: true, thumbnailUrl: true, status: true }, orderBy: { createdAt: "asc" } },
-        longStayListing: { select: { monthlyRent: true, currency: true } },
+        longStayListing: true,
       },
     }),
+    db.systemSetting.findUnique({ where: { id: 1 }, select: { commissionPercent: true } }),
+    currentLongStayRates(db),
   ]);
   res.setHeader("Cache-Control", "public, max-age=30");
-  return res.json({ partner: { name: partner.user?.fullName || partner.user?.name || "NoLSAF partner", region: partner.region }, properties: properties.map(toPublicCard), total, page, pageSize });
+  const systemCommission = Number(settings?.commissionPercent ?? 0);
+  const cards = properties.map((property: any) => {
+    const card = toPublicCard(property);
+    if (card.rentalMode === "LONG_STAY") {
+      const terms = property.longStayListing ? publicLongStayView(property.longStayListing, []) : null;
+      const quote = terms ? publicLongStayPrice(terms, longStayRates) : null;
+      return { ...card, cardPrice: quote && terms ? {
+        kind: "MOVE_IN", currency: terms.currency, amount: quote.bookingAmount + quote.balanceDue + terms.depositAmount,
+        monthlyRent: quote.monthlyRent, upfrontMonths: quote.upfrontMonths, deposit: terms.depositAmount,
+        serviceFee: quote.tenantFee, termMonths: terms.minTermMonths,
+      } : null };
+    }
+    const options = nightlyPriceOptions(property);
+    const ownerRate = options.length ? Math.min(...options) : null;
+    const configuredCommission = Number(property.services?.commissionPercent);
+    const commission = Number.isFinite(configuredCommission) && configuredCommission >= 0 && configuredCommission <= 100
+      ? configuredCommission : systemCommission;
+    const safeCommission = Number.isFinite(commission) ? Math.max(0, Math.min(100, commission)) : 0;
+    return { ...card, cardPrice: ownerRate && card.currency ? { kind: "NIGHT", currency: card.currency, amount: Math.round(ownerRate * (1 + safeCommission / 100) * 100) / 100 } : null };
+  });
+  return res.json({ partner: { name: partner.user?.fullName || partner.user?.name || "NoLSAF partner", region: partner.region }, properties: cards, total, page, pageSize });
 }));
 
 const openSchema = z.object({ token: z.string().regex(PORTFOLIO_TOKEN).nullish(), source: sourceSchema }).strict();
