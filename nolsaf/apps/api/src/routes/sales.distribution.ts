@@ -151,16 +151,32 @@ partnerRouter.get("/distribution", asyncHandler(async (req: SalesAuthedRequest, 
     const day = new Date(since.getTime() + index * 86_400_000).toISOString().slice(0, 10);
     return { day, collectionOpens: collectionDays.get(day) || 0, propertyOpens: propertyDays.get(day) || 0, bookings: bookingDays.get(day) || 0, reservations: tenancyDays.get(day) || 0 };
   });
-  const [visits, portfolioOpens, sources, opens, referred, allBookings, referredTenancies, allTenancies] = await Promise.all([
+  const [visits, portfolioOpens, opens, referred, allBookings, referredTenancies, allTenancies] = await Promise.all([
     db.salesPortfolioVisit.count({ where: { partnerId, firstOpenedAt: { gte: since } } }),
     db.salesPortfolioOpen.count({ where: { partnerId, openedAt: { gte: since } } }),
-    db.salesPortfolioOpen.groupBy({ by: ["source"], where: { partnerId, openedAt: { gte: since } }, _count: { id: true } }),
     db.salesPortfolioPropertyOpen.groupBy({ by: ["propertyId"], where: { partnerId, propertyId: { in: ids }, openedAt: { gte: since } }, _count: { id: true } }),
     db.salesPortfolioBooking.findMany({ where: { partnerId, propertyId: { in: ids }, createdAt: { gte: since } }, select: { bookingId: true, propertyId: true } }),
     ids.length ? db.booking.groupBy({ by: ["propertyId", "status"], where: { propertyId: { in: ids }, createdAt: { gte: since } }, _count: { id: true } }) : [],
     db.salesPortfolioTenancy.findMany({ where: { partnerId, propertyId: { in: ids }, createdAt: { gte: since } }, select: { tenancyId: true, propertyId: true } }),
     ids.length ? db.tenancy.groupBy({ by: ["propertyId"], where: { propertyId: { in: ids }, createdAt: { gte: since } }, _count: { id: true } }) : [],
   ]);
+  // First-touch source is fixed when the anonymous visit begins. Subsequent
+  // opens from another channel do not rewrite the source of a booking.
+  const sourceOpens = await db.$queryRaw`SELECT COALESCE(v.source, 'direct') AS source, COUNT(*) AS total FROM sales_portfolio_open o JOIN sales_portfolio_visit v ON v.id = o.visitId WHERE o.partnerId = ${partnerId} AND o.openedAt >= ${since} GROUP BY COALESCE(v.source, 'direct')`;
+  const [sourceProperties, sourceBookings, sourceReservations] = ids.length ? await Promise.all([
+    db.$queryRaw`SELECT COALESCE(v.source, 'direct') AS source, COUNT(*) AS total FROM sales_portfolio_property_open p JOIN sales_portfolio_visit v ON v.id = p.visitId WHERE p.partnerId = ${partnerId} AND p.propertyId IN (${Prisma.join(ids)}) AND p.openedAt >= ${since} GROUP BY COALESCE(v.source, 'direct')`,
+    db.$queryRaw`SELECT COALESCE(v.source, 'direct') AS source, COUNT(*) AS total FROM sales_portfolio_booking b JOIN sales_portfolio_visit v ON v.id = b.visitId WHERE b.partnerId = ${partnerId} AND b.propertyId IN (${Prisma.join(ids)}) AND b.createdAt >= ${since} GROUP BY COALESCE(v.source, 'direct')`,
+    db.$queryRaw`SELECT COALESCE(v.source, 'direct') AS source, COUNT(*) AS total FROM sales_portfolio_tenancy t JOIN sales_portfolio_visit v ON v.id = t.visitId WHERE t.partnerId = ${partnerId} AND t.propertyId IN (${Prisma.join(ids)}) AND t.createdAt >= ${since} GROUP BY COALESCE(v.source, 'direct')`,
+  ]) : [[], [], []];
+  const bySource = new Map<string, { source: string; opens: number; propertyOpens: number; bookings: number; reservations: number }>();
+  for (const [rows, key] of [[sourceOpens, "opens"], [sourceProperties, "propertyOpens"], [sourceBookings, "bookings"], [sourceReservations, "reservations"]] as const) {
+    for (const row of rows as any[]) {
+      const source = String(row.source || "direct");
+      const record = bySource.get(source) || { source, opens: 0, propertyOpens: 0, bookings: 0, reservations: 0 };
+      record[key] = Number(row.total);
+      bySource.set(source, record);
+    }
+  }
   const bookingRows = referred.length ? await db.booking.findMany({ where: { id: { in: referred.map((r: any) => r.bookingId) } }, select: { id: true, status: true } }) : [];
   const statusByBooking = new Map<number, string>(bookingRows.map((b: any) => [b.id, b.status]));
   const opensByProperty = new Map<number, any>(opens.map((row: any) => [row.propertyId, row]));
@@ -196,7 +212,7 @@ partnerRouter.get("/distribution", asyncHandler(async (req: SalesAuthedRequest, 
     url: `${publicOrigin()}/public/sales-partner/${encodeURIComponent(partner?.distributionCode || "")}`,
     days,
     summary: { properties: properties.length, portfolioOpens, visitorSessions: visits, propertyOpens: opens.reduce((n: number, row: any) => n + Number(row._count.id || 0), 0), referredBookings: referred.length, referredReservations: referredTenancies.length, ...totals, tenancy: tenancyTotals },
-    sources: sources.map((row: any) => ({ source: row.source || "direct", opens: Number(row._count.id || 0) })),
+    sources: [...bySource.values()].sort((a, b) => b.opens - a.opens || a.source.localeCompare(b.source)),
     trend,
     properties: properties.map((p: any) => ({
       id: p.id, ref: propertyRef(p.id), title: p.title, place: p.city || p.regionName || null,

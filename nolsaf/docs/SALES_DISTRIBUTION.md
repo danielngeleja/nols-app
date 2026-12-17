@@ -10,9 +10,13 @@ attribution removes the property from the next uncached public collection respon
 (the public response may be cached for up to 30 seconds).
 
 The Sales workspace's **Distribution** page shares that URL and reports 7, 30
-or 90 days of activity. `channel=instagram|facebook|whatsapp|copy|other` labels
-the link used to open the collection. The Instagram button copies a URL for a
-profile bio or message; it does not claim to publish to Instagram.
+or 90 days of activity. Tagged collection links support Instagram, Facebook,
+WhatsApp, TikTok, website, search, copy and other. An untagged first visit may
+be classified from a usable referrer; otherwise it is Direct / unknown.
+Referrers are often unavailable in social apps, so platform-specific copied
+links are the reliable way to label a channel. Only the category is stored,
+not a referrer URL. The share menu copies URLs for Instagram, TikTok and
+websites; it does not publish to those services.
 
 ## Metric definitions
 
@@ -28,6 +32,7 @@ profile bio or message; it does not claim to publish to Instagram.
 | Cancelled or expired | Link-attributed bookings with a terminal cancellation, no-show or expiry status. |
 | All property bookings | Aggregate bookings for the partner's currently approved properties with verified or active attribution, from every channel. It is displayed separately from link-attributed bookings. |
 | Long stay reservations | `SalesPortfolioTenancy` rows for a tenancy reservation created from the link, with current tenancy status grouped as in progress, active, closed or cancelled. These are separate from stay bookings. |
+| Source performance | Collection opens, property opens, stay bookings and long-stay reservations grouped by the source of the anonymous visitor's **first** collection open. Later reopens do not rewrite that source. |
 
 The active-days view groups recorded collection opens, plus activity for the
 partner's currently approved attributed properties, by UTC calendar day for the selected

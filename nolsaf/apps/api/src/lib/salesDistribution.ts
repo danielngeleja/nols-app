@@ -2,7 +2,7 @@ import { randomBytes } from "crypto";
 
 export const PORTFOLIO_TOKEN = /^[a-f0-9]{32}$/;
 export const PORTFOLIO_WINDOW_DAYS = 30;
-export const PORTFOLIO_SOURCES = ["instagram", "facebook", "whatsapp", "copy", "other"] as const;
+export const PORTFOLIO_SOURCES = ["instagram", "facebook", "whatsapp", "tiktok", "website", "search", "copy", "other"] as const;
 
 export function newPortfolioToken(): string {
   return randomBytes(16).toString("hex");

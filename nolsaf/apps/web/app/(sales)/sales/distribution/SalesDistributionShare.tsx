@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Check, ChevronDown, Copy, ExternalLink, Instagram, Link2, MessageCircle, Share2 } from "lucide-react";
+import { Check, ChevronDown, Copy, ExternalLink, Globe2, Instagram, Link2, MessageCircle, Share2 } from "lucide-react";
 
 export default function SalesDistributionShare({ url }: { url: string }) {
   const [open, setOpen] = useState(false);
@@ -32,6 +32,8 @@ export default function SalesDistributionShare({ url }: { url: string }) {
     <button type="button" onClick={() => setOpen((value) => !value)} aria-expanded={open} aria-haspopup="menu" className="inline-flex h-9 items-center gap-1.5 rounded-md border border-solid border-slate-200 bg-white px-3 text-xs font-bold text-slate-700 hover:bg-slate-50"><Share2 className="h-3.5 w-3.5" />Share<ChevronDown className="h-3 w-3" /></button>
     {open ? <div role="menu" aria-label="Share collection" className="absolute right-2 top-[calc(100%+6px)] z-30 w-52 rounded-lg border border-solid border-slate-200 bg-white p-1.5 shadow-xl">
       <button role="menuitem" type="button" onClick={() => { void copy("instagram"); setOpen(false); }} className="flex w-full items-center gap-2 rounded-md border-0 bg-white px-3 py-2 text-left text-xs font-semibold text-slate-700 hover:bg-slate-50"><Instagram className="h-4 w-4" />Copy for Instagram</button>
+      <button role="menuitem" type="button" onClick={() => { void copy("tiktok"); setOpen(false); }} className="flex w-full items-center gap-2 rounded-md border-0 bg-white px-3 py-2 text-left text-xs font-semibold text-slate-700 hover:bg-slate-50"><Share2 className="h-4 w-4" />Copy for TikTok</button>
+      <button role="menuitem" type="button" onClick={() => { void copy("website"); setOpen(false); }} className="flex w-full items-center gap-2 rounded-md border-0 bg-white px-3 py-2 text-left text-xs font-semibold text-slate-700 hover:bg-slate-50"><Globe2 className="h-4 w-4" />Copy for website</button>
       <a role="menuitem" href={`https://wa.me/?text=${encodeURIComponent(`Explore these NoLSAF stays: ${tracked("whatsapp")}`)}`} target="_blank" rel="noopener noreferrer" onClick={() => setOpen(false)} className="flex items-center gap-2 rounded-md px-3 py-2 text-xs font-semibold text-slate-700 no-underline hover:bg-slate-50"><MessageCircle className="h-4 w-4" />WhatsApp</a>
       <a role="menuitem" href={`https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(tracked("facebook"))}`} target="_blank" rel="noopener noreferrer" onClick={() => setOpen(false)} className="flex items-center gap-2 rounded-md px-3 py-2 text-xs font-semibold text-slate-700 no-underline hover:bg-slate-50"><Share2 className="h-4 w-4" />Facebook</a>
       <a role="menuitem" href={url} target="_blank" rel="noopener noreferrer" onClick={() => setOpen(false)} className="flex items-center gap-2 rounded-md border-0 border-t border-solid border-slate-100 px-3 py-2 text-xs font-semibold text-slate-700 no-underline hover:bg-slate-50"><ExternalLink className="h-4 w-4" />Preview page</a>

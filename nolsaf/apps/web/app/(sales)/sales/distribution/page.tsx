@@ -7,10 +7,11 @@ import apiClient from "@/lib/apiClient";
 import SalesDistributionShare from "./SalesDistributionShare";
 import DistributionTrend, { type DistributionDay } from "./DistributionTrend";
 import DistributionProperties, { type DistributionProperty } from "./DistributionProperties";
+import DistributionSources, { type DistributionSource } from "./DistributionSources";
 
 type Outcomes = { completed: number; confirmed: number; unfinished: number; cancelled: number };
 type Reservations = { requested: number; active: number; closed: number; cancelled: number };
-type Data = { url: string; days: number; summary: Outcomes & { properties: number; portfolioOpens: number; visitorSessions: number; propertyOpens: number; referredBookings: number; referredReservations: number; tenancy: Reservations }; sources: Array<{ source: string; opens: number }>; trend: DistributionDay[]; properties: DistributionProperty[] };
+type Data = { url: string; days: number; summary: Outcomes & { properties: number; portfolioOpens: number; visitorSessions: number; propertyOpens: number; referredBookings: number; referredReservations: number; tenancy: Reservations }; sources: DistributionSource[]; trend: DistributionDay[]; properties: DistributionProperty[] };
 const number = (value: number) => Number(value || 0).toLocaleString("en-US");
 
 export default function SalesDistributionPage() {
@@ -45,7 +46,7 @@ export default function SalesDistributionPage() {
           { label: "Completed stays", value: data.summary.completed, note: "Guests checked out" },
         ].map((item) => <div key={item.label} className="min-w-0 bg-white px-3 py-2.5"><p className="m-0 text-[11px] font-medium text-slate-500">{item.label}</p><p className="m-0 mt-0.5 text-xl font-bold tabular-nums text-slate-950">{number(item.value)}</p><p className="m-0 mt-0.5 text-[10px] leading-4 text-slate-500">{item.note}</p></div>)}
       </section>
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-xs"><span className="font-semibold text-slate-500">Opens by link:</span>{data.sources.length ? data.sources.map((item) => <span key={item.source} className="inline-flex items-center gap-1.5 rounded-md border border-solid border-slate-200 bg-white px-2.5 py-1 text-slate-700"><span className="capitalize">{item.source}</span><strong className="tabular-nums text-slate-950">{number(item.opens)}</strong></span>) : <span className="text-slate-500">No opens in this period</span>}</div>
+      <DistributionSources rows={data.sources} />
       <DistributionTrend days={data.days} trend={data.trend} bookings={data.summary} stays={data.summary.tenancy} />
       <DistributionProperties rows={data.properties} />
       <p className="m-0 text-xs leading-5 text-slate-500">Counts reflect recorded link visits. A booking or reservation is counted only when a visitor opens a verified or active property from this collection and creates it within 30 days. Reporting never changes commission or payment.</p>
