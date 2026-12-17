@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Loader2, Plus, Search, Sparkles } from "lucide-react";
+import { Info, Loader2, Plus, Search, Share2, Sparkles, Wallet, X } from "lucide-react";
 import apiClient from "@/lib/apiClient";
 import type { CollectionSettings } from "./DistributionSettings";
 
@@ -53,27 +53,53 @@ export default function DistributionPicks({ settings, onChanged }: { settings: C
     }
   };
 
+  const earning = referral.enabled && referral.rate != null;
+  const used = Math.min(100, (settings.picks / Math.max(1, settings.maxPicks)) * 100);
+  const steps = [
+    { icon: Plus, title: "Add a stay", text: "Pick approved stays no partner signed." },
+    { icon: Share2, title: "Guest books from your link", text: "Opened from your collection, booked within 30 days." },
+    { icon: Wallet, title: earning ? `You earn ${referral.rate}%` : "Counted in your report", text: earning ? "Of NoLSAF's net revenue, after the guest checks out." : "Referral earnings are not switched on yet." },
+  ];
+
   return <section className="rounded-lg border border-solid border-slate-200 bg-white">
-    <div className="flex flex-wrap items-start justify-between gap-3 px-4 py-4 sm:px-5">
-      <div className="flex min-w-0 gap-3">
-        <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-indigo-50 text-indigo-700"><Sparkles className="h-4.5 w-4.5" /></span>
-        <div className="min-w-0">
-          <h2 className="m-0 text-base font-bold text-slate-950">NoLSAF picks</h2>
-          <p className="m-0 mt-1 text-xs leading-5 text-slate-600">
-            Add approved stays that no partner signed, so your collection has more to offer.
-            {referral.enabled && referral.rate != null
-              ? ` When a guest opens one from your collection, books within 30 days and checks out, you earn ${referral.rate}% of NoLSAF's net revenue on that stay.`
-              : " Referral earnings on picks are not switched on yet. Bookings from them are still counted in your report."}
-          </p>
-          {referral.enabled ? <p className="m-0 mt-1 text-[11px] leading-4 text-slate-500">Referral earnings above {money(referral.monthlyCap)} in a month wait for NoLSAF review before they are released.</p> : null}
+    <div className="px-4 py-4 sm:px-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex min-w-0 items-center gap-3">
+          <span className="grid h-10 w-10 shrink-0 place-items-center rounded-lg bg-indigo-50 text-indigo-700"><Sparkles className="h-5 w-5" /></span>
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="m-0 text-base font-bold text-slate-950">NoLSAF picks</h2>
+              {earning
+                ? <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-bold text-emerald-800">Earn {referral.rate}%</span>
+                : <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-600">Earning not on yet</span>}
+            </div>
+            <p className="m-0 mt-0.5 text-xs text-slate-500">Give your collection more to offer with stays NoLSAF signed directly.</p>
+          </div>
+        </div>
+        <div className="flex shrink-0 items-center gap-3">
+          <div className="w-28">
+            <div className="flex items-baseline justify-between text-[11px] text-slate-500"><span>Picks</span><span className="font-bold tabular-nums text-slate-900">{settings.picks}/{settings.maxPicks}</span></div>
+            <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-slate-100"><div className={`h-full rounded-full transition-[width] duration-300 ${full ? "bg-amber-500" : "bg-indigo-500"}`} style={{ width: `${used}%` }} /></div>
+          </div>
+          <button type="button" onClick={() => setOpen((value) => !value)} className={`inline-flex h-9 items-center gap-1.5 rounded-md border border-solid px-3.5 text-xs font-bold [font-family:inherit] ${open ? "border-slate-200 bg-white text-slate-700 hover:bg-slate-50" : "border-[#02665e] bg-[#02665e] text-white hover:bg-[#014d47]"}`}>
+            {open ? <X className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}{open ? "Close" : "Add stays"}
+          </button>
         </div>
       </div>
-      <div className="flex items-center gap-2">
-        <span className="text-xs font-semibold tabular-nums text-slate-600">{settings.picks} of {settings.maxPicks} added</span>
-        <button type="button" onClick={() => setOpen((value) => !value)} className="inline-flex h-8 items-center gap-1 rounded-md border border-solid border-[#02665e] bg-[#02665e] px-3 text-xs font-bold text-white hover:bg-[#014d47]">
-          <Plus className="h-3.5 w-3.5" />{open ? "Close" : "Add stays"}
-        </button>
-      </div>
+
+      <ol className="m-0 mt-4 grid list-none gap-2 p-0 sm:grid-cols-3">
+        {steps.map((step, index) => <li key={step.title} className="flex items-start gap-2.5 rounded-lg border border-solid border-slate-100 bg-slate-50/70 px-3 py-2.5">
+          <span className={`grid h-7 w-7 shrink-0 place-items-center rounded-full text-[11px] font-bold ${index === 2 && earning ? "bg-emerald-100 text-emerald-800" : "bg-white text-indigo-700 ring-1 ring-indigo-100"}`}>
+            <step.icon className="h-3.5 w-3.5" />
+          </span>
+          <span className="min-w-0">
+            <span className="block text-xs font-bold text-slate-900">{index + 1}. {step.title}</span>
+            <span className="mt-0.5 block text-[11px] leading-4 text-slate-500">{step.text}</span>
+          </span>
+        </li>)}
+      </ol>
+
+      {earning ? <p className="m-0 mt-2.5 flex items-center gap-1.5 text-[11px] text-slate-500"><Info className="h-3.5 w-3.5 shrink-0 text-slate-400" />Above {money(referral.monthlyCap)} in a month, earnings wait for a NoLSAF review before release.</p> : null}
     </div>
     {open ? <div className="border-0 border-t border-solid border-slate-100 px-4 py-3 sm:px-5">
       <label className="relative block max-w-sm">
