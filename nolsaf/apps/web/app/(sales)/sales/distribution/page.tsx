@@ -9,6 +9,7 @@ import DistributionTrend, { type DistributionDay } from "./DistributionTrend";
 import DistributionProperties, { type DistributionProperty } from "./DistributionProperties";
 import DistributionSources, { type DistributionSource } from "./DistributionSources";
 import DistributionSettings, { type CollectionSettings } from "./DistributionSettings";
+import DistributionPicks from "./DistributionPicks";
 
 type Outcomes = { completed: number; confirmed: number; unfinished: number; cancelled: number };
 type Reservations = { requested: number; active: number; closed: number; cancelled: number };
@@ -38,6 +39,7 @@ export default function SalesDistributionPage() {
     {data ? <>
       <SalesDistributionShare url={data.url} />
       <DistributionSettings settings={data.collection} onChanged={() => void load()} />
+      <DistributionPicks settings={data.collection} onChanged={() => void load()} />
 
       <div><div className="flex items-center justify-between gap-2"><h2 className="m-0 min-w-0 text-[15px] font-bold text-slate-950 sm:text-lg">Distribution performance</h2><div className="inline-flex shrink-0 rounded-md border border-solid border-slate-200 bg-white p-0.5" role="group" aria-label="Reporting period">{([7, 30, 90] as const).map((n) => <button key={n} type="button" onClick={() => setDays(n)} aria-pressed={days === n} className={`h-7 rounded border-0 px-2 text-[11px] font-bold ${days === n ? "bg-[#02665e] text-white" : "bg-transparent text-slate-500 hover:text-slate-900"}`}>{n}d</button>)}</div></div><p className="m-0 mt-1 text-[11px] leading-4 text-slate-500">Link visits and booking activity for the selected period.</p></div>
       <section className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-solid border-slate-200 bg-slate-200 lg:grid-cols-4" aria-label="Distribution figures">
@@ -51,7 +53,7 @@ export default function SalesDistributionPage() {
       <DistributionSources rows={data.sources} />
       <DistributionTrend days={data.days} trend={data.trend} bookings={data.summary} stays={data.summary.tenancy} />
       <DistributionProperties rows={data.properties} url={data.url} maxPinned={data.collection.maxPinned} onChanged={() => void load()} />
-      <p className="m-0 text-xs leading-5 text-slate-500">Counts reflect recorded link visits. A booking or reservation is counted only when a visitor opens a verified or active property from this collection and creates it within 30 days. Reopening within 30 minutes, your own visits while signed in, and link previews are not counted. Days follow East Africa Time. Reporting never changes commission or payment.</p>
+      <p className="m-0 text-xs leading-5 text-slate-500">Counts reflect recorded link visits. A booking or reservation is counted only when a visitor opens a verified or active property, or one of your NoLSAF picks, from this collection and creates it within 30 days. Reopening within 30 minutes, your own visits while signed in, and link previews are not counted. Days follow East Africa Time. Reporting never changes the guest's price or payment.</p>
     </> : null}
   </div></SalesShell>;
 }

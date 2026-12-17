@@ -8679,6 +8679,10 @@ model SalesPartnerContract {
   /// each SalesCommission row. Never hard-code these in calculation code.
   nrmsCommissionRate     Decimal @db.Decimal(5, 2)
   marketplaceRevenueRate Decimal @db.Decimal(5, 2)
+  /// Collection referral (docs/SALES_DISTRIBUTION.md, Collection referrals): share of
+  /// NoLSAF's eligible net revenue on a stay at a property no partner signed,
+  /// booked through this partner's public collection.
+  distributionReferralRate Decimal @default(15.00) @db.Decimal(5, 2)
 
   territory       String? @db.VarChar(200)
   contractFileUrl String? @db.VarChar(500)
@@ -9367,6 +9371,10 @@ model SalesCommission {
   adjustmentReason String? @db.VarChar(300)
 
   approvedById Int?
+  /// Held for an admin decision (for example the part of a collection referral
+  /// above the monthly cap). A held row never becomes ELIGIBLE until released.
+  heldForReviewAt DateTime?
+  heldReason      String?   @db.VarChar(300)
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
@@ -11887,9 +11895,14 @@ model SalesPortfolioItem {
   propertyId Int
   pinned     Boolean  @default(false)
   hidden     Boolean  @default(false)
+  /// A NoLSAF pick: an approved property no partner signed, added by this
+  /// partner. Still checked against the pick rules on every read.
+  added      Boolean   @default(false)
+  addedAt    DateTime?
   updatedAt  DateTime @default(now()) @updatedAt
 
   @@unique([partnerId, propertyId])
+  @@index([partnerId, added])
   @@map("sales_portfolio_item")
 }
 

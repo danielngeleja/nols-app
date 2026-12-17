@@ -14,6 +14,7 @@ import {
 import { syncLongStaySalesCommission } from "../lib/longStay/salesShare.js";
 import { overrideBaseReady, runRegionalOverrides } from "../lib/salesRegions.js";
 import { accrueAgencySalesCommission } from "../lib/salesAgency.js";
+import { DISTRIBUTION_REFERRAL_TYPE, accrueDistributionReferral, isDistributionReferralEnabled } from "../lib/salesDistributionReferral.js";
 import { GROUP_CANCELLED_STATUSES, accrueAgencyGroupCommission, groupIdFromSourceKey } from "../lib/salesAgencyGroups.js";
 import { TOUR_REFUNDED_STATUSES, accrueAgencyTourCommission, tourIdFromSourceKey } from "../lib/salesAgencyTours.js";
 import { sweepOwnerConfirmations } from "../lib/salesOwnerConfirmation.js";
@@ -40,7 +41,9 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 /** Agency groups and tours are found by when they were paid or completed, within this window. */
 const AGENCY_ACCRUAL_LOOKBACK_MS = 90 * DAY_MS;
 /** Commissions tied to a stay: they wait for checkout and reverse on cancellation. */
-const STAY_COMMISSION_TYPES = ["MARKETPLACE_BOOKING", "AGENCY_STAY"];
+const STAY_COMMISSION_TYPES = ["MARKETPLACE_BOOKING", "AGENCY_STAY", "DISTRIBUTION_REFERRAL"];
+/** Demand-side streams accrued in their own pass, after the supply-side pass. */
+const DEMAND_INVOICE_TYPES = ["AGENCY_STAY", "DISTRIBUTION_REFERRAL"];
 /** Commission states that still count toward a partner's balance. */
 const OPEN_COMMISSION_STATUSES = ["PENDING", "VALIDATING", "ELIGIBLE", "APPROVED", "AVAILABLE"];
 
@@ -50,6 +53,7 @@ export async function runSalesCommissionLifecycle(now = new Date()): Promise<{
   nrmsAccrued: number;
   marketplaceAccrued: number;
   agencyAccrued: number;
+  referralAccrued: number;
   longStayAccrued: number;
   madeEligible: number;
   autoReversed: number;
@@ -91,7 +95,10 @@ export async function runSalesCommissionLifecycle(now = new Date()): Promise<{
   // Per stream: an Agency Desk row on an invoice must not hide a missing
   // supply-side row on the same invoice, or the other way round.
   const accruedInvoiceIds = new Set(
-    existing.filter((row: any) => row.type !== "AGENCY_STAY").map((row: any) => row.sourceInvoiceId).filter((id: unknown) => Number.isInteger(id)),
+    existing.filter((row: any) => !DEMAND_INVOICE_TYPES.includes(row.type)).map((row: any) => row.sourceInvoiceId).filter((id: unknown) => Number.isInteger(id)),
+  );
+  const referralAccruedInvoiceIds = new Set(
+    existing.filter((row: any) => row.type === DISTRIBUTION_REFERRAL_TYPE).map((row: any) => row.sourceInvoiceId).filter((id: unknown) => Number.isInteger(id)),
   );
   const agencyAccruedInvoiceIds = new Set(
     existing.filter((row: any) => row.type === "AGENCY_STAY").map((row: any) => row.sourceInvoiceId).filter((id: unknown) => Number.isInteger(id)),
@@ -139,6 +146,31 @@ export async function runSalesCommissionLifecycle(now = new Date()): Promise<{
       agencyAttempts += 1;
       const result = await db.$transaction((tx: any) => accrueAgencySalesCommission(tx, invoice.id, now), COMMISSION_TRANSACTION_OPTIONS);
       if (result.created) agencyAccrued += 1;
+    }
+  }
+
+  // Collection referrals (docs/SALES_DISTRIBUTION.md, Collection referrals), also after the
+  // supply pass: a property a partner signed must never pay a referral too.
+  let referralAccrued = 0;
+  const pendingReferral = isDistributionReferralEnabled() ? invoices.filter((inv: any) => !referralAccruedInvoiceIds.has(inv.id)) : [];
+  if (pendingReferral.length) {
+    const withBookings = await db.invoice.findMany({
+      where: { id: { in: pendingReferral.map((inv: any) => inv.id) } },
+      select: { id: true, bookingId: true },
+    });
+    const linked = await db.salesPortfolioBooking.findMany({
+      where: { bookingId: { in: withBookings.map((inv: any) => inv.bookingId).filter((id: unknown) => Number.isInteger(id)) } },
+      select: { bookingId: true },
+    });
+    const linkedBookings = new Set(linked.map((row: any) => row.bookingId));
+    let referralAttempts = 0;
+    for (const invoice of withBookings) {
+      if (!linkedBookings.has(invoice.bookingId)) continue;
+      if (!accruedInvoiceIds.has(invoice.id) && attempted >= 100) continue;
+      if (referralAttempts >= 50) break;
+      referralAttempts += 1;
+      const result = await db.$transaction((tx: any) => accrueDistributionReferral(tx, invoice.id, now), COMMISSION_TRANSACTION_OPTIONS);
+      if (result.created) referralAccrued += 1;
     }
   }
 
@@ -226,7 +258,8 @@ export async function runSalesCommissionLifecycle(now = new Date()): Promise<{
   //    commissions also wait for the guest to check out (plus the complaint
   //    window) and for any open cancellation request to be decided.
   const candidates = await db.salesCommission.findMany({
-    where: { status: "VALIDATING", eligibleAt: { lte: now } },
+    // Held rows wait for an admin decision, whatever their date.
+    where: { status: "VALIDATING", eligibleAt: { lte: now }, heldForReviewAt: null },
     orderBy: { eligibleAt: "asc" },
     take: 50,
     select: { id: true, status: true, eligibleAt: true, type: true, sourceBookingId: true, sourceKey: true },
@@ -291,7 +324,7 @@ export async function runSalesCommissionLifecycle(now = new Date()): Promise<{
     }
     const changed = await db.$transaction(async (tx: any) => {
       const updated = await tx.salesCommission.updateMany({
-        where: { id: candidate.id, status: "VALIDATING", eligibleAt: { lte: now } },
+        where: { id: candidate.id, status: "VALIDATING", eligibleAt: { lte: now }, heldForReviewAt: null },
         data: { status: "ELIGIBLE" },
       });
       if (updated.count !== 1) return false;
@@ -310,7 +343,7 @@ export async function runSalesCommissionLifecycle(now = new Date()): Promise<{
     }, COMMISSION_TRANSACTION_OPTIONS);
     if (changed) madeEligible += 1;
   }
-  return { nrmsAccrued, marketplaceAccrued, agencyAccrued, longStayAccrued: longStay.accrued + regional.accrued, madeEligible, autoReversed, lockedInPayout };
+  return { nrmsAccrued, marketplaceAccrued, agencyAccrued, referralAccrued, longStayAccrued: longStay.accrued + regional.accrued, madeEligible, autoReversed, lockedInPayout };
 }
 
 /**
@@ -528,7 +561,7 @@ export function startSalesCommissionLifecycleWorker(): void {
       });
       if (handoff && (handoff.queued || handoff.review)) console.log("[sales-withdrawal] resumed", handoff);
       const result = await runSalesCommissionLifecycle();
-      if (result.nrmsAccrued || result.marketplaceAccrued || result.agencyAccrued || result.longStayAccrued || result.madeEligible || result.autoReversed) {
+      if (result.nrmsAccrued || result.marketplaceAccrued || result.agencyAccrued || result.referralAccrued || result.longStayAccrued || result.madeEligible || result.autoReversed) {
         console.log("[sales-commission] lifecycle", result);
       }
     } catch (error: any) {

@@ -78,10 +78,73 @@ days from the first open (like the Agency Desk link), so a guest who returns in
 a new tab is still recognised. It is sent with a booking or long stay
 reservation request for reporting only. The server checks that it is at most 30
 days old, that the visitor opened the booked property from that collection, and
-that the property is actively attributed to the partner.
-It never changes prices, payment, owner visibility, Agency Desk attribution or
-Sales Partner commission. The booking status remains the source of truth for
+that the property is actively attributed to the partner or is one of their
+NoLSAF picks. It never changes prices, payment, owner visibility or Agency Desk
+attribution. The only earning it can lead to is the collection referral below. The booking status remains the source of truth for
 outcomes, so status changes update the report without a second ledger.
+
+## Collection referrals (NoLSAF picks)
+
+Approved by Daniel on 2026-12-17. The rule that keeps it safe for NoLSAF:
+**only one partner is ever paid per booking.**
+
+What a partner can share and earn:
+
+| Property in the collection | Booked from the partner's link | Partner earns |
+|---|---|---|
+| One they signed | Their normal contract commission (as from any channel) | No referral on top |
+| One another partner signed | Not available: it cannot be added | Nothing |
+| A NoLSAF pick (no partner signed it) | Collection referral | 15% of eligible net NoLSAF revenue |
+
+Worked example, TSh 1,000,000 stay at a NoLSAF pick, 10% NoLSAF commission:
+100,000 gross, 12,000 tax and processing, 88,000 eligible net. The partner earns
+13,200 and NoLSAF keeps 74,800, more than the 70,400 it keeps on a stay a
+partner signed.
+
+Picks:
+
+- Approved, nightly (long stays are left out for now), with no partner
+  attribution that is pending, verified, active or disputed.
+- Published reviews, if any, must average at least 3.5.
+- Up to 30 per partner. Their own signed properties do not count.
+- Not a property the partner owns or shares a payout account with.
+- Checked on every read: a pick that gets signed by a partner, unapproved or
+  falls below the rating leaves the collection by itself.
+- Guests see a "NoLSAF pick" label, so nobody thinks the partner signed it.
+
+Earning rules (`lib/salesDistributionReferral.ts`, run by the commission
+lifecycle worker 15 minutes after payment, after the supply-side accrual):
+
+- The booking must be in `sales_portfolio_booking`: the guest opened the
+  property from the partner's collection and booked within 30 days.
+- Rate: the contract's `distributionReferralRate` (default 15.00), snapshotted
+  on the earning. Base: NoLSAF's commission on the invoice, less tax, like
+  every other sales earning.
+- Refused, recorded as a reversed earning with the reason: the property was
+  signed by a partner at booking or payment time (or a supply commission stands
+  on the invoice), an Agency Desk link or a driver referral is on the booking,
+  the partner owns the property or booked the stay, the stay was cancelled, the
+  partner was not active with an earning contract when the guest paid, a payout
+  hold is open, or NoLSAF paused the collection.
+- Paid only after checkout plus the complaint window; a cancellation or refund
+  reverses it, or offsets it from the next payout if already paid.
+- No regional lead override is paid on referral earnings.
+
+Monthly soft cap: TSh 300,000 of referral earnings per partner per EAT month
+are released normally. Anything above is recorded but held
+(`heldForReviewAt`) and never becomes payable until an admin releases it on
+Admin, Sales, Distribution, Collection referrals. Rejecting reverses it with a
+reason the partner sees.
+
+Switches (API environment):
+
+- `SALES_DISTRIBUTION_REFERRALS_ENABLED=true` turns earning on. Off by
+  default: picks can be added and are reported, but nothing is earned.
+- `SALES_DISTRIBUTION_REFERRAL_MONTHLY_CAP` changes the cap (default 300000).
+  Review it after the first 3 months.
+
+The executed contract text does not mention the referral yet. Add a clause to
+the next contract version before relying on the rate in a dispute.
 
 ## Database
 
@@ -92,8 +155,10 @@ normal staging and release gates:
 - `20261217140000_sales_distribution_public_code`
 - `20261217160000_sales_distribution_controls` (collection settings, admin
   pause, `sales_portfolio_item`)
+- `20261217170000_sales_distribution_referrals` (contract referral rate,
+  held earnings, picks on `sales_portfolio_item`)
 
 ## Not covered yet
 
 - The native app: collection and stay links opened inside the app are not tracked.
-- Partner earnings from distribution: link bookings are reported, not paid.
+- Referrals on long stays.

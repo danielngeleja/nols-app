@@ -77,7 +77,13 @@ export async function recordPortfolioBooking(db: any, token: unknown, bookingId:
       where: { propertyId: booking.propertyId, salesPartnerId: visit.partnerId, status: { in: ["VERIFIED", "ACTIVE"] } },
       select: { id: true },
     });
-    if (!attributed) return false;
+    // A NoLSAF pick in the partner's collection counts too; whether it earns is
+    // decided later, at payment, by lib/salesDistributionReferral.ts.
+    const picked = attributed ? null : await db.salesPortfolioItem.findFirst({
+      where: { partnerId: visit.partnerId, propertyId: booking.propertyId, added: true },
+      select: { id: true },
+    });
+    if (!attributed && !picked) return false;
     const opened = await db.salesPortfolioPropertyOpen.findFirst({
       where: { visitId: visit.id, partnerId: visit.partnerId, propertyId: booking.propertyId },
       select: { id: true },

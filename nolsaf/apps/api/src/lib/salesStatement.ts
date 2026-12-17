@@ -154,6 +154,8 @@ export async function buildSalesStatement(db: any, partnerId: number, month: str
           ? "Marketplace share"
           : String(type || "").toUpperCase() === "AGENCY_STAY"
             ? "Agency Desk booking"
+            : String(type || "").toUpperCase() === "DISTRIBUTION_REFERRAL"
+            ? "Collection referral"
             : String(type || "").toUpperCase() === "AGENCY_GROUP"
               ? "Agency Desk group stay"
               : String(type || "").toUpperCase() === "AGENCY_TOUR"

@@ -34,6 +34,10 @@ import { collectionState, tenancyOutcome } from "../lib/salesDistributionReport.
 import { propertyRef, resolveAmong } from "../lib/salesReference.js";
 import { cardToken, cardVerifyUrl } from "../lib/salesPartnerCard.js";
 import { audit } from "../lib/audit.js";
+import {
+  distributionReferralMonthlyCap, isDistributionReferralEnabled, livePickIds, lowRatedAmong, MAX_PICKS, pickPropertyWhere,
+} from "../lib/salesDistributionReferral.js";
+import { loadPartnerIdentity, partnerOwnsPropertyReason } from "../lib/salesSelfDealing.js";
 
 const db = prisma as any;
 const publicRouter = Router();
@@ -71,6 +75,11 @@ const activeProperty = (partnerId: number) => ({
   salesAttributions: { some: { salesPartnerId: partnerId, status: { in: ["VERIFIED", "ACTIVE"] } } },
 });
 
+/** The partner's signed properties plus their live NoLSAF picks (already checked by livePickIds). */
+const collectionProperty = (partnerId: number, pickIds: number[]) => (pickIds.length
+  ? { status: "APPROVED", OR: [{ salesAttributions: activeProperty(partnerId).salesAttributions }, { id: { in: pickIds } }] }
+  : activeProperty(partnerId));
+
 /** The partner's pins (oldest pin first) and hidden properties. */
 async function curation(partnerId: number) {
   const items = await db.salesPortfolioItem.findMany({ where: { partnerId, OR: [{ pinned: true }, { hidden: true }] }, orderBy: { updatedAt: "asc" }, select: { propertyId: true, pinned: true, hidden: true } });
@@ -98,7 +107,9 @@ publicRouter.get("/:code", publicLimit, asyncHandler(async (req, res) => {
   if (!partner) return res.status(404).json({ error: "Partner portfolio unavailable" });
   const page = Math.max(1, Math.min(1000, Number(req.query.page) || 1));
   const pageSize = 24;
-  const where = activeProperty(partner.id);
+  const pickIds = await livePickIds(db, partner.id);
+  const pickSet = new Set(pickIds);
+  const where = collectionProperty(partner.id, pickIds);
   const { pinned, hidden } = await curation(partner.id);
   // Pinned stays lead page one in pin order; the rest follow, newest first.
   const pinnedRows = pinned.length ? await db.property.findMany({ where: { ...where, id: { in: pinned } }, select: propertySelect }) : [];
@@ -128,7 +139,7 @@ publicRouter.get("/:code", publicLimit, asyncHandler(async (req, res) => {
     .filter((row: any) => row._count?._all > 0 && row._avg?.rating)
     .map((row: any) => [Number(row.propertyId), { average: Number(Number(row._avg.rating).toFixed(1)), count: Number(row._count._all) }]));
   const cards = properties.map((property: any) => {
-    const card = { ...toPublicCard(property), rating: ratings.get(Number(property.id)) ?? null, pinned: pinnedSet.has(property.id) };
+    const card = { ...toPublicCard(property), rating: ratings.get(Number(property.id)) ?? null, pinned: pinnedSet.has(property.id), pick: pickSet.has(property.id) };
     if (card.rentalMode === "LONG_STAY") {
       const terms = property.longStayListing ? publicLongStayView(property.longStayListing, []) : null;
       const quote = terms ? publicLongStayPrice(terms, longStayRates) : null;
@@ -205,7 +216,7 @@ publicRouter.post("/property-open", maybeAuth as RequestHandler, writeLimit, asy
     const partner = await db.salesPartnerProfile.findUnique({ where: { id: visit.partnerId }, select: { userId: true } });
     if (partner?.userId === viewerId(req)) return res.json({ counted: false });
   }
-  const property = await db.property.findFirst({ where: { nrmsBookingKey: key, ...activeProperty(visit.partnerId) }, select: { id: true } });
+  const property = await db.property.findFirst({ where: { nrmsBookingKey: key, ...collectionProperty(visit.partnerId, await livePickIds(db, visit.partnerId)) }, select: { id: true } });
   if (!property) return res.json({ counted: false });
   const recent = await db.salesPortfolioPropertyOpen.findFirst({
     where: { visitId: visit.id, propertyId: property.id, openedAt: { gte: new Date(Date.now() - REPEAT_OPEN_WINDOW_MS) } }, select: { id: true },
@@ -235,14 +246,20 @@ partnerRouter.get("/distribution", asyncHandler(async (req: SalesAuthedRequest, 
   const now = new Date();
   const since = eatPeriodStart(days, now);
   const partner = await ensureCode(partnerId);
-  const [properties, { pinned, hidden }] = await Promise.all([
+  const pickIds = await livePickIds(db, partnerId);
+  const pickSet = new Set(pickIds);
+  const [properties, { pinned, hidden }, contract] = await Promise.all([
     db.property.findMany({
-      where: activeProperty(partnerId), orderBy: { id: "desc" },
+      where: collectionProperty(partnerId, pickIds), orderBy: { id: "desc" },
       select: { id: true, title: true, rentalMode: true, nrmsBookingKey: true, city: true, regionName: true,
         salesAttributions: { where: { salesPartnerId: partnerId, status: { in: ["VERIFIED", "ACTIVE"] } }, select: { status: true } },
       },
     }),
     curation(partnerId),
+    db.salesPartnerContract.findFirst({
+      where: { salesPartnerId: partnerId, status: { in: [...CONTRACT_EARNING_STATUSES] }, startsAt: { lte: now }, expiresAt: { gt: now } },
+      orderBy: { startsAt: "desc" }, select: { distributionReferralRate: true },
+    }),
   ]);
   const ids: number[] = properties.map((p: any) => p.id);
   const idList = Prisma.join(ids.length ? ids : [-1]);
@@ -328,6 +345,13 @@ partnerRouter.get("/distribution", asyncHandler(async (req: SalesAuthedRequest, 
       note: partner?.distributionNote || "",
       names: { FULL: publicPartnerName(partner?.user, "FULL"), FIRST: publicPartnerName(partner?.user, "FIRST") },
       maxPinned: MAX_PINNED,
+      picks: pickIds.length,
+      maxPicks: MAX_PICKS,
+      referral: {
+        enabled: isDistributionReferralEnabled(),
+        rate: contract ? Number(contract.distributionReferralRate) : null,
+        monthlyCap: distributionReferralMonthlyCap(),
+      },
     },
     days,
     summary: { properties: properties.length, shown: properties.filter((p: any) => !hiddenSet.has(p.id)).length, portfolioOpens, visitorSessions: visits, propertyOpens: opens.reduce((n: number, row: any) => n + Number(row._count.id || 0), 0), referredBookings: referred.length, referredReservations: referredTenancies.length, ...totals, tenancy: tenancyTotals },
@@ -338,7 +362,8 @@ partnerRouter.get("/distribution", asyncHandler(async (req: SalesAuthedRequest, 
       slug: buildPropertySlug(String(p.title || ""), String(p.nrmsBookingKey || "")),
       pinned: pinnedSet.has(p.id) && !hiddenSet.has(p.id), hidden: hiddenSet.has(p.id),
       rentalMode: p.rentalMode === "LONG_STAY" ? "LONG_STAY" : "NIGHTLY",
-      earningStatus: p.salesAttributions.some((a: any) => a.status === "ACTIVE") ? "ACTIVE" : "VERIFIED",
+      pick: pickSet.has(p.id) && !p.salesAttributions.length,
+      earningStatus: p.salesAttributions.some((a: any) => a.status === "ACTIVE") ? "ACTIVE" : p.salesAttributions.length ? "VERIFIED" : "PICK",
       opens: Number(opensByProperty.get(p.id)?._count.id || 0),
       referredBookings: referredByProperty.get(p.id) || { completed: 0, confirmed: 0, unfinished: 0, cancelled: 0 },
       allBookings: allByProperty.get(p.id) || 0,
@@ -391,7 +416,7 @@ partnerRouter.put("/distribution/items/:ref", blockImpersonated as RequestHandle
   if (!partnerId) return res.status(403).json({ error: "Sales partner context required" });
   const parsed = itemSchema.safeParse(req.body ?? {});
   if (!parsed.success) return res.status(400).json({ error: "Invalid change" });
-  const eligible = await db.property.findMany({ where: activeProperty(partnerId), select: { id: true } });
+  const eligible = await db.property.findMany({ where: collectionProperty(partnerId, await livePickIds(db, partnerId)), select: { id: true } });
   const propertyId = resolveAmong("property", req.params.ref, eligible.map((p: any) => p.id));
   if (!propertyId) return res.status(404).json({ error: "Property not in your collection" });
   const current = await db.salesPortfolioItem.findUnique({ where: { partnerId_propertyId: { partnerId, propertyId } } });
@@ -410,6 +435,85 @@ partnerRouter.put("/distribution/items/:ref", blockImpersonated as RequestHandle
     update: { pinned, hidden },
   });
   return res.json({ pinned, hidden });
+}));
+
+// ---------------------------------------------------------------------------
+// NoLSAF picks (docs/SALES_DISTRIBUTION.md, Collection referrals): approved nightly
+// properties no partner signed, added to the partner's collection.
+// ---------------------------------------------------------------------------
+
+const pickSearchSchema = z.object({ q: z.string().trim().max(80).optional().default("") });
+
+/** Up to 20 properties the partner may add, matched on name or place. Public facts only. */
+partnerRouter.get("/distribution/picks", settingsLimit, asyncHandler(async (req: SalesAuthedRequest, res) => {
+  const partnerId = partnerIdFor(req);
+  if (!partnerId) return res.status(403).json({ error: "Sales partner context required" });
+  const parsed = pickSearchSchema.safeParse(req.query ?? {});
+  if (!parsed.success) return res.status(400).json({ error: "Invalid search" });
+  const q = parsed.data.q;
+  const added = await db.salesPortfolioItem.findMany({ where: { partnerId, added: true }, select: { propertyId: true } });
+  const rows = await db.property.findMany({
+    where: {
+      ...pickPropertyWhere,
+      ownerId: { not: req.user?.id ?? -1 },
+      ...(added.length ? { id: { notIn: added.map((a: any) => a.propertyId) } } : {}),
+      ...(q ? { OR: [{ title: { contains: q } }, { city: { contains: q } }, { regionName: { contains: q } }, { district: { contains: q } }] } : {}),
+    },
+    orderBy: { id: "desc" },
+    take: 40,
+    select: { id: true, title: true, type: true, city: true, regionName: true, district: true, nrmsBookingKey: true, photos: true },
+  });
+  const low = await lowRatedAmong(db, rows.map((r: any) => r.id));
+  const photo = (p: any) => (Array.isArray(p.photos) && typeof p.photos[0] === "string" ? p.photos[0] : null);
+  res.setHeader("Cache-Control", "no-store");
+  return res.json({
+    added: added.length,
+    maxPicks: MAX_PICKS,
+    results: rows.filter((r: any) => !low.has(r.id)).slice(0, 20).map((r: any) => ({
+      slug: buildPropertySlug(String(r.title || ""), String(r.nrmsBookingKey || "")),
+      title: r.title, type: r.type, place: [r.district, r.city || r.regionName].filter(Boolean).join(", ") || null, photo: photo(r),
+    })),
+  });
+}));
+
+const addPickSchema = z.object({ slug: z.string().trim().min(1).max(220) }).strict();
+
+partnerRouter.post("/distribution/picks", blockImpersonated as RequestHandler, settingsLimit, asyncHandler(async (req: SalesAuthedRequest, res) => {
+  const partnerId = partnerIdFor(req);
+  if (!partnerId) return res.status(403).json({ error: "Sales partner context required" });
+  const parsed = addPickSchema.safeParse(req.body ?? {});
+  if (!parsed.success) return res.status(400).json({ error: "Choose a stay to add" });
+  const key = extractPublicKeyFromSlug(parsed.data.slug);
+  const property = key ? await db.property.findFirst({ where: { ...pickPropertyWhere, nrmsBookingKey: key }, select: { id: true } }) : null;
+  if (!property) return res.status(404).json({ error: "This stay cannot be added. It may be signed by a partner or not open for booking." });
+  if ((await lowRatedAmong(db, [property.id])).has(property.id)) return res.status(409).json({ error: "This stay's guest reviews are below the level for NoLSAF picks." });
+  const identity = await loadPartnerIdentity(db, partnerId);
+  if (identity && await partnerOwnsPropertyReason(db, identity, property.id)) return res.status(409).json({ error: "You cannot add a property you own." });
+  const current = await db.salesPortfolioItem.findUnique({ where: { partnerId_propertyId: { partnerId, propertyId: property.id } } });
+  if (current?.added) return res.json({ added: true });
+  const count = await db.salesPortfolioItem.count({ where: { partnerId, added: true } });
+  if (count >= MAX_PICKS) return res.status(409).json({ error: `You can add up to ${MAX_PICKS} NoLSAF picks. Remove one first.` });
+  await db.salesPortfolioItem.upsert({
+    where: { partnerId_propertyId: { partnerId, propertyId: property.id } },
+    create: { partnerId, propertyId: property.id, added: true, addedAt: new Date() },
+    update: { added: true, addedAt: new Date(), hidden: false },
+  });
+  await audit(req as any, "SALES_DISTRIBUTION_PICK_ADD", "SALES_PARTNER", null, { propertyRef: propertyRef(property.id) }, partnerId);
+  return res.status(201).json({ added: true });
+}));
+
+partnerRouter.delete("/distribution/picks/:ref", blockImpersonated as RequestHandler, settingsLimit, asyncHandler(async (req: SalesAuthedRequest, res) => {
+  const partnerId = partnerIdFor(req);
+  if (!partnerId) return res.status(403).json({ error: "Sales partner context required" });
+  const items = await db.salesPortfolioItem.findMany({ where: { partnerId, added: true }, select: { propertyId: true } });
+  const propertyId = resolveAmong("property", req.params.ref, items.map((i: any) => i.propertyId));
+  if (!propertyId) return res.status(404).json({ error: "Not one of your NoLSAF picks" });
+  await db.salesPortfolioItem.update({
+    where: { partnerId_propertyId: { partnerId, propertyId } },
+    data: { added: false, addedAt: null, pinned: false },
+  });
+  await audit(req as any, "SALES_DISTRIBUTION_PICK_REMOVE", "SALES_PARTNER", { propertyRef: propertyRef(propertyId) }, null, partnerId);
+  return res.json({ added: false });
 }));
 
 export { publicRouter as publicSalesDistributionRouter, partnerRouter as salesDistributionRouter };

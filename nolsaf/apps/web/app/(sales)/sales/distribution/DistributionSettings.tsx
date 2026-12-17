@@ -12,6 +12,9 @@ export type CollectionSettings = {
   note: string;
   names: { FULL: string; FIRST: string };
   maxPinned: number;
+  picks: number;
+  maxPicks: number;
+  referral: { enabled: boolean; rate: number | null; monthlyCap: number };
 };
 
 const stateText: Record<CollectionSettings["state"], { label: string; tone: string }> = {

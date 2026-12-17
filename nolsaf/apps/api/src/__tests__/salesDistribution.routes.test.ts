@@ -56,8 +56,10 @@ beforeEach(() => {
     },
     salesPortfolioOpen: { create: vi.fn(async () => ({})) },
     salesPortfolioPropertyOpen: { findFirst: vi.fn(async () => null), create: vi.fn(async () => ({})) },
-    salesPortfolioItem: { findUnique: vi.fn(async () => null), count: vi.fn(async () => 0), upsert: vi.fn(async () => ({})) },
-    property: { findFirst: vi.fn(async () => ({ id: 42 })), findMany: vi.fn(async () => [{ id: 42 }]) },
+    salesPortfolioItem: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []), count: vi.fn(async () => 0), upsert: vi.fn(async () => ({})) },
+    property: { findFirst: vi.fn(async () => ({ id: 42 })), findMany: vi.fn(async () => [{ id: 42 }]), findUnique: vi.fn(async () => ({ owner: { id: 800, email: "owner@example.com", phone: "0700000800" } })) },
+    propertyReview: { groupBy: vi.fn(async () => []) },
+    payoutAccount: { findMany: vi.fn(async () => []) },
     $transaction: vi.fn(async (arg: any) => (typeof arg === "function" ? arg(h.db) : Promise.all(arg))),
   });
 });
@@ -133,6 +135,20 @@ describe("partner collection controls", () => {
   it("rejects a property reference that is not in the collection", async () => {
     const res = await request(app).put("/api/sales/distribution/items/pp_notmine").send({ pinned: true });
     expect(res.status).toBe(404);
+  });
+
+  it("refuses to add a pick that a partner signed or that is not open", async () => {
+    h.db.property.findFirst.mockResolvedValueOnce(null);
+    const res = await request(app).post("/api/sales/distribution/picks").send({ slug: `hotel-a-${"k".repeat(24)}` });
+    expect(res.status).toBe(404);
+    expect(h.db.salesPortfolioItem.upsert).not.toHaveBeenCalled();
+  });
+
+  it("stops at the pick limit", async () => {
+    h.db.salesPortfolioItem.count.mockResolvedValueOnce(30);
+    const res = await request(app).post("/api/sales/distribution/picks").send({ slug: `hotel-a-${"k".repeat(24)}` });
+    expect(res.status).toBe(409);
+    expect(h.db.salesPortfolioItem.upsert).not.toHaveBeenCalled();
   });
 });
 

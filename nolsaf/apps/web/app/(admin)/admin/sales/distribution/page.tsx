@@ -10,6 +10,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Download, Globe2, Loader2, Lock, PauseCircle, PlayCircle, RefreshCw, Search, X } from "lucide-react";
 import apiClient from "@/lib/apiClient";
 import DistributionSources, { type DistributionSource } from "@/app/(sales)/sales/distribution/DistributionSources";
+import ReferralReview from "./ReferralReview";
 
 type Outcomes = { completed: number; confirmed: number; unfinished: number; cancelled: number };
 type Reservations = { requested: number; active: number; closed: number; cancelled: number };
@@ -138,6 +139,8 @@ export default function AdminSalesDistributionPage() {
           { label: "Long stay reservations", value: s.referredReservations, note: `${n(s.tenancy.active)} active` },
         ].map((item) => <div key={item.label} className="min-w-0 bg-white px-4 py-3"><p className="m-0 text-[11px] font-medium text-neutral-500">{item.label}</p><p className="m-0 mt-0.5 text-xl font-bold tabular-nums text-neutral-950">{n(item.value)}</p><p className="m-0 mt-0.5 text-[10px] leading-4 text-neutral-500">{item.note}</p></div>)}
       </section>
+
+      <ReferralReview />
 
       <section className="rounded-lg border border-solid border-neutral-200 bg-white p-4">
         <h2 className="m-0 text-sm font-bold text-neutral-900">From link to stay</h2>
