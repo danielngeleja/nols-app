@@ -2232,6 +2232,16 @@ model SystemSetting {
   nrmsQrOrderingChangedById Int?
   nrmsQrOrderingReason      String?   @db.VarChar(300)
 
+  /// Sales collection referrals (docs/SALES_DISTRIBUTION.md, Collection
+  /// referrals). Off until an admin switches it on; the API environment can
+  /// still force it off with SALES_DISTRIBUTION_REFERRALS_ENABLED=false.
+  salesReferralsEnabled     Boolean   @default(false)
+  /// Referral earnings per partner per EAT month released without review.
+  salesReferralMonthlyCap   Decimal   @default(300000.00) @db.Decimal(12, 2)
+  salesReferralsChangedAt   DateTime?
+  salesReferralsChangedById Int?
+  salesReferralsReason      String?   @db.VarChar(300)
+
   /// Property/accommodation commission percentage charged to property owners (e.g., 10.00 for 10%)
   commissionPercent Decimal? @default(10.00) @db.Decimal(5, 2)
 
@@ -11904,6 +11914,19 @@ model SalesPortfolioItem {
   @@unique([partnerId, propertyId])
   @@index([partnerId, added])
   @@map("sales_portfolio_item")
+}
+
+/// A property NoLSAF does not allow as a NoLSAF pick (owner request, quality).
+/// It leaves every collection at once; stays already booked keep their referral.
+/// Plain columns, no foreign keys, like sales_portfolio_item.
+model SalesPickBlock {
+  id          Int      @id @default(autoincrement())
+  propertyId  Int      @unique
+  reason      String   @db.VarChar(300)
+  blockedById Int
+  createdAt   DateTime @default(now())
+
+  @@map("sales_pick_block")
 }
 
 /// A Sales Partner asks NoLSAF to switch long stay on for the owner of an

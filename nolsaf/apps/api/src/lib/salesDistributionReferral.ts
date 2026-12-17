@@ -16,7 +16,8 @@
  *   no payout hold and the collection not paused by NoLSAF.
  * - Monthly soft cap: the part of a month's referral earnings above the cap is
  *   recorded but held for an admin decision.
- * - Server kill switch, off unless SALES_DISTRIBUTION_REFERRALS_ENABLED=true.
+ * - Switched on and off by an admin (SystemSetting.salesReferralsEnabled);
+ *   SALES_DISTRIBUTION_REFERRALS_ENABLED=false on the API forces it off.
  */
 import { CONTRACT_EARNING_STATUSES, commissionSourceKey } from "./salesPartner.js";
 import { loadPartnerIdentity, partnerBookedStayReason, partnerOwnsPropertyReason } from "./salesSelfDealing.js";
@@ -42,16 +43,65 @@ export const REFERRAL_SETTLE_MS = 15 * 60 * 1000;
 /** Attribution states that mean a partner signed, or is signing, the property. */
 export const SIGNED_ATTRIBUTION_STATUSES = ["PENDING", "VERIFIED", "ACTIVE", "DISPUTED"];
 const DEFAULT_MONTHLY_CAP = 300_000;
+/** Approved 2026-12-17. Set on each new contract unless an admin chooses another rate. */
+export const DISTRIBUTION_REFERRAL_DEFAULT_RATE = 15;
+export const DISTRIBUTION_REFERRAL_RATE_MAX = 30;
 const EAT_OFFSET_MS = 3 * 3_600_000;
 
-export function isDistributionReferralEnabled(): boolean {
-  return String(process.env.SALES_DISTRIBUTION_REFERRALS_ENABLED || "").trim().toLowerCase() === "true";
+/** Server-side hard off switch: SALES_DISTRIBUTION_REFERRALS_ENABLED=false wins over the admin setting. */
+export function referralsForcedOff(): boolean {
+  return String(process.env.SALES_DISTRIBUTION_REFERRALS_ENABLED || "").trim().toLowerCase() === "false";
 }
 
-/** Referral earnings per partner per EAT month that are released without review. */
-export function distributionReferralMonthlyCap(): number {
-  const raw = Number(process.env.SALES_DISTRIBUTION_REFERRAL_MONTHLY_CAP);
-  return Number.isFinite(raw) && raw >= 0 ? raw : DEFAULT_MONTHLY_CAP;
+export type ReferralSettings = {
+  /** Earning actually runs: switched on by an admin and not forced off by the server. */
+  enabled: boolean;
+  switchedOn: boolean;
+  forcedOff: boolean;
+  /** Referral earnings per partner per EAT month released without review. */
+  monthlyCap: number;
+  changedAt: Date | null;
+  reason: string | null;
+};
+
+/** The admin settings (SystemSetting id 1). Before the migration runs, earning is off. */
+export async function referralSettings(db: any): Promise<ReferralSettings> {
+  let row: any = null;
+  try {
+    row = await db.systemSetting.findUnique({
+      where: { id: 1 },
+      select: { salesReferralsEnabled: true, salesReferralMonthlyCap: true, salesReferralsChangedAt: true, salesReferralsReason: true },
+    });
+  } catch {
+    row = null;
+  }
+  const forcedOff = referralsForcedOff();
+  const switchedOn = row?.salesReferralsEnabled === true;
+  const cap = Number(row?.salesReferralMonthlyCap);
+  return {
+    enabled: switchedOn && !forcedOff,
+    switchedOn,
+    forcedOff,
+    monthlyCap: Number.isFinite(cap) && cap >= 0 ? cap : DEFAULT_MONTHLY_CAP,
+    changedAt: row?.salesReferralsChangedAt ?? null,
+    reason: row?.salesReferralsReason ?? null,
+  };
+}
+
+/** Properties an admin blocked from being picks. Empty before the migration runs. */
+export async function blockedPickIds(db: any, among?: number[]): Promise<Set<number>> {
+  if (among && !among.length) return new Set();
+  let rows: any[] = [];
+  try {
+    rows = await db.salesPickBlock.findMany({
+      where: among ? { propertyId: { in: among } } : {},
+      select: { propertyId: true },
+      take: among ? undefined : 5_000,
+    });
+  } catch {
+    rows = [];
+  }
+  return new Set(rows.map((r: any) => Number(r.propertyId)));
 }
 
 export function referralSourceKey(invoiceId: number): string {
@@ -95,8 +145,8 @@ export async function livePickIds(db: any, partnerId: number): Promise<number[]>
   if (!ids.length) return [];
   const still = await db.property.findMany({ where: { ...pickPropertyWhere, id: { in: ids } }, select: { id: true } });
   const ok = new Set<number>(still.map((p: any) => p.id));
-  const low = await lowRatedAmong(db, [...ok]);
-  return ids.filter((id) => ok.has(id) && !low.has(id));
+  const [low, blocked] = await Promise.all([lowRatedAmong(db, [...ok]), blockedPickIds(db, [...ok])]);
+  return ids.filter((id) => ok.has(id) && !low.has(id) && !blocked.has(id));
 }
 
 /** Start and end (UTC instants) of the EAT calendar month containing `at`. */
@@ -143,7 +193,9 @@ function signedAt(attribution: any, at: Date): boolean {
  * definitive refusal is recorded as a REVERSED row with its reason, so the
  * source is settled once and the partner and admins can see why.
  */
-export async function accrueDistributionReferral(tx: any, invoiceId: number, now: Date = new Date()): Promise<CommissionAccrualResult> {
+export type ReferralAccrualResult = CommissionAccrualResult & { heldAmount?: number; currency?: string };
+
+export async function accrueDistributionReferral(tx: any, invoiceId: number, now: Date = new Date()): Promise<ReferralAccrualResult> {
   const sourceKey = referralSourceKey(invoiceId);
   const replay = await tx.salesCommission.findUnique({ where: { sourceKey } });
   if (replay) return { created: false, commission: replay };
@@ -243,7 +295,7 @@ export async function accrueDistributionReferral(tx: any, invoiceId: number, now
   }
 
   // Monthly soft cap, per EAT month of payment. Held rows do not use up the cap.
-  const cap = distributionReferralMonthlyCap();
+  const cap = (await referralSettings(tx)).monthlyCap;
   const { start, end } = eatMonthRange(paidAt);
   const used = await tx.salesCommission.aggregate({
     where: {
@@ -277,5 +329,9 @@ export async function accrueDistributionReferral(tx: any, invoiceId: number, now
     });
     if (overflow.created) await recordAccrualAudit(tx, overflow.commission, { sourceKey: overflowKey, type: DISTRIBUTION_REFERRAL_TYPE, salesPartnerId: partnerId, propertyId, held });
   }
-  return { ...main, partnerUserId: partner?.userId, propertyTitle: booking.property?.title };
+  return {
+    ...main, partnerUserId: partner?.userId, propertyTitle: booking.property?.title,
+    heldAmount: main.created ? held : 0,
+    currency: base.currency,
+  };
 }

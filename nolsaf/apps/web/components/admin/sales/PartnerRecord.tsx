@@ -48,6 +48,7 @@ export type RecordPartner = {
     expiresAt: string;
     nrmsCommissionRate: number;
     marketplaceRevenueRate: number;
+    distributionReferralRate?: number | null;
     signedAt: string | null;
     activatedAt: string | null;
     invitationSentAt: string | null;
@@ -475,7 +476,7 @@ export default function PartnerRecord({
                                   {c.invitationSentAt ? <p className="m-0 mt-0.5 text-[11px] text-neutral-500">Link {c.invitationUsedAt ? "used" : `valid until ${eatDate(c.invitationExpiresAt)}`}</p> : null}
                                 </td>
                                 <td className="px-4 py-3 text-[12px] text-neutral-600">{eatDate(c.startsAt)} to {eatDate(c.expiresAt)}</td>
-                                <td className="px-4 py-3 text-[12px] text-neutral-600">NRMS {Number(c.nrmsCommissionRate)}%<br />Marketplace {Number(c.marketplaceRevenueRate)}%</td>
+                                <td className="px-4 py-3 text-[12px] text-neutral-600">NRMS {Number(c.nrmsCommissionRate)}%<br />Marketplace {Number(c.marketplaceRevenueRate)}%{c.distributionReferralRate != null ? <><br />Referral {Number(c.distributionReferralRate)}%</> : null}</td>
                                 <td className="px-4 py-3">
                                   <span className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-semibold ${CONTRACT_TONE[c.status] || "bg-neutral-100 text-neutral-600"}`}>
                                     <span className="h-1.5 w-1.5 rounded-full bg-current" aria-hidden />{humanize(c.status)}

@@ -256,6 +256,10 @@ export async function notifyAdmins(template: string, data: any) {
           title: "Sales withdrawal needs a review",
           body: `${data.agentCode || "A sales partner"} confirmed withdrawal ${data.referenceNumber || ""} for ${data.currency || "TZS"} ${Number(data.amount || 0).toLocaleString("en-US")}. It was not sent automatically. ${data.reasons || ""}`.trim()
         },
+        sales_referral_held: {
+          title: "Collection referral waiting for review",
+          body: `${data.agentCode || "A sales partner"} went over the monthly referral cap. ${data.currency || "TZS"} ${Number(data.amount || 0).toLocaleString("en-US")}${data.propertyTitle ? ` on "${data.propertyTitle}"` : ""} is held until you release or reject it in Sales, Distribution, Collection referrals.`
+        },
         sales_partner_payout_hold: {
           title: "Sales partner withdrawals frozen",
           body: `${data.agentCode || "A sales partner"}'s withdrawals are paused after a warning sign. ${data.reason || ""} Review the partner and clear the pause with a reason when settled.`.trim()
@@ -1117,6 +1121,18 @@ export async function createUserNotification(db: Pick<Prisma.TransactionClient, 
       sales_distribution_resumed: {
         title: "Your collection link is back",
         body: "NoLSAF resumed your public collection. Guests can open your link again."
+      },
+      sales_referral_released: {
+        title: "Your referral earning was released",
+        body: `NoLSAF reviewed and released ${data.currency || "TZS"} ${Number(data.amount || 0).toLocaleString("en-US")} from a collection referral. It becomes available after the guest checks out.`
+      },
+      sales_referral_rejected: {
+        title: "A referral earning was not approved",
+        body: `NoLSAF did not approve ${data.currency || "TZS"} ${Number(data.amount || 0).toLocaleString("en-US")} from a collection referral${data.reason ? `: ${data.reason}` : "."}`
+      },
+      sales_pick_removed: {
+        title: "A stay was removed from your collection",
+        body: `NoLSAF removed "${data.propertyTitle || "a stay"}" from your NoLSAF picks${data.reason ? `: ${data.reason}` : "."} Bookings already made from it are not affected.`
       },
       long_stay_cancelled: {
         title: "Long stay cancelled by the landlord",

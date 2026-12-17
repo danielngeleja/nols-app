@@ -14,7 +14,7 @@ import {
 import { syncLongStaySalesCommission } from "../lib/longStay/salesShare.js";
 import { overrideBaseReady, runRegionalOverrides } from "../lib/salesRegions.js";
 import { accrueAgencySalesCommission } from "../lib/salesAgency.js";
-import { DISTRIBUTION_REFERRAL_TYPE, accrueDistributionReferral, isDistributionReferralEnabled } from "../lib/salesDistributionReferral.js";
+import { DISTRIBUTION_REFERRAL_TYPE, accrueDistributionReferral, referralSettings } from "../lib/salesDistributionReferral.js";
 import { GROUP_CANCELLED_STATUSES, accrueAgencyGroupCommission, groupIdFromSourceKey } from "../lib/salesAgencyGroups.js";
 import { TOUR_REFUNDED_STATUSES, accrueAgencyTourCommission, tourIdFromSourceKey } from "../lib/salesAgencyTours.js";
 import { sweepOwnerConfirmations } from "../lib/salesOwnerConfirmation.js";
@@ -152,7 +152,7 @@ export async function runSalesCommissionLifecycle(now = new Date()): Promise<{
   // Collection referrals (docs/SALES_DISTRIBUTION.md, Collection referrals), also after the
   // supply pass: a property a partner signed must never pay a referral too.
   let referralAccrued = 0;
-  const pendingReferral = isDistributionReferralEnabled() ? invoices.filter((inv: any) => !referralAccruedInvoiceIds.has(inv.id)) : [];
+  const pendingReferral = (await referralSettings(db)).enabled ? invoices.filter((inv: any) => !referralAccruedInvoiceIds.has(inv.id)) : [];
   if (pendingReferral.length) {
     const withBookings = await db.invoice.findMany({
       where: { id: { in: pendingReferral.map((inv: any) => inv.id) } },
@@ -171,6 +171,17 @@ export async function runSalesCommissionLifecycle(now = new Date()): Promise<{
       referralAttempts += 1;
       const result = await db.$transaction((tx: any) => accrueDistributionReferral(tx, invoice.id, now), COMMISSION_TRANSACTION_OPTIONS);
       if (result.created) referralAccrued += 1;
+      // One admin alert per earning held above the monthly cap, so the review queue is never missed.
+      if (result.created && Number(result.heldAmount) > 0 && result.commission?.salesPartnerId) {
+        const partner = await db.salesPartnerProfile.findUnique({ where: { id: result.commission?.salesPartnerId }, select: { agentCode: true } }).catch(() => null);
+        await notifyAdmins("sales_referral_held", {
+          agentCode: partner?.agentCode || null,
+          amount: result.heldAmount,
+          currency: result.currency || "TZS",
+          propertyTitle: result.propertyTitle || null,
+          href: "/admin/sales/distribution",
+        }).catch(() => undefined);
+      }
     }
   }
 

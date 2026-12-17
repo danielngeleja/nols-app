@@ -35,7 +35,7 @@ import { propertyRef, resolveAmong } from "../lib/salesReference.js";
 import { cardToken, cardVerifyUrl } from "../lib/salesPartnerCard.js";
 import { audit } from "../lib/audit.js";
 import {
-  distributionReferralMonthlyCap, isDistributionReferralEnabled, livePickIds, lowRatedAmong, MAX_PICKS, pickPropertyWhere,
+  blockedPickIds, livePickIds, lowRatedAmong, MAX_PICKS, pickPropertyWhere, referralSettings,
 } from "../lib/salesDistributionReferral.js";
 import { loadPartnerIdentity, partnerOwnsPropertyReason } from "../lib/salesSelfDealing.js";
 
@@ -248,7 +248,7 @@ partnerRouter.get("/distribution", asyncHandler(async (req: SalesAuthedRequest, 
   const partner = await ensureCode(partnerId);
   const pickIds = await livePickIds(db, partnerId);
   const pickSet = new Set(pickIds);
-  const [properties, { pinned, hidden }, contract] = await Promise.all([
+  const [properties, { pinned, hidden }, contract, referral] = await Promise.all([
     db.property.findMany({
       where: collectionProperty(partnerId, pickIds), orderBy: { id: "desc" },
       select: { id: true, title: true, rentalMode: true, nrmsBookingKey: true, city: true, regionName: true,
@@ -260,6 +260,7 @@ partnerRouter.get("/distribution", asyncHandler(async (req: SalesAuthedRequest, 
       where: { salesPartnerId: partnerId, status: { in: [...CONTRACT_EARNING_STATUSES] }, startsAt: { lte: now }, expiresAt: { gt: now } },
       orderBy: { startsAt: "desc" }, select: { distributionReferralRate: true },
     }),
+    referralSettings(db),
   ]);
   const ids: number[] = properties.map((p: any) => p.id);
   const idList = Prisma.join(ids.length ? ids : [-1]);
@@ -348,9 +349,9 @@ partnerRouter.get("/distribution", asyncHandler(async (req: SalesAuthedRequest, 
       picks: pickIds.length,
       maxPicks: MAX_PICKS,
       referral: {
-        enabled: isDistributionReferralEnabled(),
+        enabled: referral.enabled,
         rate: contract ? Number(contract.distributionReferralRate) : null,
-        monthlyCap: distributionReferralMonthlyCap(),
+        monthlyCap: referral.monthlyCap,
       },
     },
     days,
@@ -463,13 +464,13 @@ partnerRouter.get("/distribution/picks", settingsLimit, asyncHandler(async (req:
     take: 40,
     select: { id: true, title: true, type: true, city: true, regionName: true, district: true, nrmsBookingKey: true, photos: true },
   });
-  const low = await lowRatedAmong(db, rows.map((r: any) => r.id));
+  const [low, blocked] = await Promise.all([lowRatedAmong(db, rows.map((r: any) => r.id)), blockedPickIds(db, rows.map((r: any) => r.id))]);
   const photo = (p: any) => (Array.isArray(p.photos) && typeof p.photos[0] === "string" ? p.photos[0] : null);
   res.setHeader("Cache-Control", "no-store");
   return res.json({
     added: added.length,
     maxPicks: MAX_PICKS,
-    results: rows.filter((r: any) => !low.has(r.id)).slice(0, 20).map((r: any) => ({
+    results: rows.filter((r: any) => !low.has(r.id) && !blocked.has(r.id)).slice(0, 20).map((r: any) => ({
       slug: buildPropertySlug(String(r.title || ""), String(r.nrmsBookingKey || "")),
       title: r.title, type: r.type, place: [r.district, r.city || r.regionName].filter(Boolean).join(", ") || null, photo: photo(r),
     })),
@@ -486,6 +487,7 @@ partnerRouter.post("/distribution/picks", blockImpersonated as RequestHandler, s
   const key = extractPublicKeyFromSlug(parsed.data.slug);
   const property = key ? await db.property.findFirst({ where: { ...pickPropertyWhere, nrmsBookingKey: key }, select: { id: true } }) : null;
   if (!property) return res.status(404).json({ error: "This stay cannot be added. It may be signed by a partner or not open for booking." });
+  if ((await blockedPickIds(db, [property.id])).has(property.id)) return res.status(409).json({ error: "NoLSAF does not offer this stay as a pick." });
   if ((await lowRatedAmong(db, [property.id])).has(property.id)) return res.status(409).json({ error: "This stay's guest reviews are below the level for NoLSAF picks." });
   const identity = await loadPartnerIdentity(db, partnerId);
   if (identity && await partnerOwnsPropertyReason(db, identity, property.id)) return res.status(409).json({ error: "You cannot add a property you own." });

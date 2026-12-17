@@ -133,15 +133,28 @@ lifecycle worker 15 minutes after payment, after the supply-side accrual):
 Monthly soft cap: TSh 300,000 of referral earnings per partner per EAT month
 are released normally. Anything above is recorded but held
 (`heldForReviewAt`) and never becomes payable until an admin releases it on
-Admin, Sales, Distribution, Collection referrals. Rejecting reverses it with a
-reason the partner sees.
+Admin, Sales, Distribution, Collection referrals. Every held earning raises an
+admin alert (`sales_referral_held`). Releasing or rejecting tells the partner;
+rejecting reverses it with the admin's reason.
 
-Switches (API environment):
+Admin controls (Admin, Sales, Distribution, Collection referrals). Each change
+needs a reason and is audited:
 
-- `SALES_DISTRIBUTION_REFERRALS_ENABLED=true` turns earning on. Off by
+- On/off switch, stored on `SystemSetting` (`salesReferralsEnabled`). Off by
   default: picks can be added and are reported, but nothing is earned.
-- `SALES_DISTRIBUTION_REFERRAL_MONTHLY_CAP` changes the cap (default 300000).
-  Review it after the first 3 months.
+  Switching off stops new earnings only; recorded ones stay.
+- Monthly cap per partner (`salesReferralMonthlyCap`, default 300000). Review
+  it after the first 3 months.
+- Blocked stays (`sales_pick_block`): pasting a stay's link takes it out of
+  every partner's picks at once (partners are told) and stops it being added
+  again. Bookings already made keep their referral.
+- Per partner: the Picks button on the partners table lists one partner's
+  picks; an admin removes one with a reason the partner sees.
+- Referral rate per contract: set on the promote form (default 15%, at most
+  30%, always below the marketplace rate).
+
+Server hard off: `SALES_DISTRIBUTION_REFERRALS_ENABLED=false` in the API
+environment overrides the admin switch.
 
 The executed contract text does not mention the referral yet. Add a clause to
 the next contract version before relying on the rate in a dispute.
@@ -157,6 +170,8 @@ normal staging and release gates:
   pause, `sales_portfolio_item`)
 - `20261217170000_sales_distribution_referrals` (contract referral rate,
   held earnings, picks on `sales_portfolio_item`)
+- `20261217180000_sales_referral_admin_controls` (referral switch and cap on
+  `SystemSetting`, `sales_pick_block`)
 
 ## Not covered yet
 

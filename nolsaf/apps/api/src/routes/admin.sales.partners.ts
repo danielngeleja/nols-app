@@ -25,6 +25,7 @@ import {
   sha256,
 } from "../lib/salesPartnerContract.js";
 import { storeSalesContractPdf } from "../lib/salesContractStorage.js";
+import { DISTRIBUTION_REFERRAL_DEFAULT_RATE, DISTRIBUTION_REFERRAL_RATE_MAX } from "../lib/salesDistributionReferral.js";
 import { approveInviteInPromotion, joinTeamOnActivation } from "../lib/salesTeamInvites.js";
 import { earningRef, leadRef, propertyRef } from "../lib/salesReference.js";
 import { clearBoardCache } from "../lib/salesLeaderboard.js";
@@ -95,6 +96,8 @@ const promoteSchema = z.object({
   /** Omit to take the platform defaults from SystemSetting. */
   nrmsCommissionRate: rate.optional(),
   marketplaceRevenueRate: rate.optional(),
+  /** Collection referral on NoLSAF picks. Omit for the standard 15%. */
+  distributionReferralRate: z.coerce.number().finite().min(0).max(DISTRIBUTION_REFERRAL_RATE_MAX).optional(),
   startsAt: z.coerce.date().optional(),
   termDays: z.coerce.number().int().min(30).max(1095).default(CONTRACT_TERM_DAYS),
   /** A team lead's invite this person accepted (ti_...). They join that team at activation. */
@@ -232,6 +235,10 @@ router.post("/partners/promote", asyncHandler(async (req: AuthedRequest, res: Re
   const expiresAt = new Date(startsAt.getTime() + input.termDays * DAY_MS);
   const nrmsRate = input.nrmsCommissionRate ?? rates.nrms;
   const marketplaceRate = input.marketplaceRevenueRate ?? rates.marketplace;
+  const referralRate = input.distributionReferralRate ?? DISTRIBUTION_REFERRAL_DEFAULT_RATE;
+  if (referralRate >= marketplaceRate && marketplaceRate > 0) {
+    return res.status(400).json({ error: "The referral rate must stay below the marketplace rate, so signing a property always pays more than sharing one." });
+  }
   const invitation = createSalesContractInvitation(expiresAt);
   const invitationToken = invitation.token;
   const invitationTokenHash = invitation.tokenHash;
@@ -332,6 +339,7 @@ router.post("/partners/promote", asyncHandler(async (req: AuthedRequest, res: Re
           expiresAt,
           nrmsCommissionRate: nrmsRate,
           marketplaceRevenueRate: marketplaceRate,
+          distributionReferralRate: referralRate,
           territory: input.territory || null,
           contractVersion: "1.0.0",
           sentAt: new Date(),
@@ -366,6 +374,7 @@ router.post("/partners/promote", asyncHandler(async (req: AuthedRequest, res: Re
         contractNumber: result.contract.contractNumber,
         nrmsCommissionRate: nrmsRate,
         marketplaceRevenueRate: marketplaceRate,
+        distributionReferralRate: referralRate,
         teamInvite: input.teamInvite || null,
         reason: input.reason,
       },
@@ -512,6 +521,7 @@ router.get("/partners/:id", asyncHandler(async (req: AuthedRequest, res: Respons
           expiresAt: true,
           nrmsCommissionRate: true,
           marketplaceRevenueRate: true,
+          distributionReferralRate: true,
           signedAt: true,
           activatedAt: true,
           invitationSentAt: true,

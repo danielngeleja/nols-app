@@ -7,7 +7,8 @@
  * Figures are anonymous and reporting only (docs/SALES_DISTRIBUTION.md).
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Download, Globe2, Loader2, Lock, PauseCircle, PlayCircle, RefreshCw, Search, X } from "lucide-react";
+import { Download, Globe2, Loader2, Lock, PauseCircle, PlayCircle, RefreshCw, Search, Sparkles, X } from "lucide-react";
+import PartnerPicksDialog from "./PartnerPicksDialog";
 import apiClient from "@/lib/apiClient";
 import DistributionSources, { type DistributionSource } from "@/app/(sales)/sales/distribution/DistributionSources";
 import ReferralReview from "./ReferralReview";
@@ -56,6 +57,7 @@ export default function AdminSalesDistributionPage() {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<"ALL" | "SHARING" | "QUIET" | "PAUSED">("ALL");
   const [asking, setAsking] = useState<PartnerRow | null>(null);
+  const [viewingPicks, setViewingPicks] = useState<PartnerRow | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [dialogError, setDialogError] = useState("");
 
@@ -191,15 +193,19 @@ export default function AdminSalesDistributionPage() {
             <td className="px-3 py-2.5 text-right tabular-nums"><span className="font-bold text-neutral-900">{n(total(r.bookings))}</span>{total(r.bookings) ? <span className="block text-[10px] text-neutral-500">{r.bookings.completed} done, {r.bookings.confirmed} confirmed</span> : null}</td>
             <td className="px-3 py-2.5 text-right tabular-nums">{n(total(r.reservations))}</td>
             <td className="px-3 py-2.5 text-right tabular-nums">{r.conversion == null ? "–" : `${r.conversion}%`}</td>
-            <td className="px-3 py-2.5 text-right">{r.collection === "PAUSED"
+            <td className="px-3 py-2.5 text-right"><div className="inline-flex gap-1.5">
+              <button type="button" onClick={() => setViewingPicks(r)} className="inline-flex h-7 items-center gap-1 rounded-md border border-solid border-neutral-200 bg-white px-2 text-[11px] font-semibold text-neutral-700 hover:bg-neutral-50"><Sparkles className="h-3.5 w-3.5" />Picks</button>
+              {r.collection === "PAUSED"
               ? <button type="button" disabled={busy === r.agentCode} onClick={() => void resume(r)} className="inline-flex h-7 items-center gap-1 rounded-md border border-solid border-neutral-200 bg-white px-2 text-[11px] font-semibold text-neutral-700 disabled:opacity-50"><PlayCircle className="h-3.5 w-3.5" />Resume</button>
-              : r.collection !== "NOT_SHARED" ? <button type="button" disabled={busy === r.agentCode} onClick={() => { setDialogError(""); setAsking(r); }} className="inline-flex h-7 items-center gap-1 rounded-md border border-solid border-rose-200 bg-white px-2 text-[11px] font-semibold text-rose-700 disabled:opacity-50"><PauseCircle className="h-3.5 w-3.5" />Pause</button> : null}</td>
+              : r.collection !== "NOT_SHARED" ? <button type="button" disabled={busy === r.agentCode} onClick={() => { setDialogError(""); setAsking(r); }} className="inline-flex h-7 items-center gap-1 rounded-md border border-solid border-rose-200 bg-white px-2 text-[11px] font-semibold text-rose-700 disabled:opacity-50"><PauseCircle className="h-3.5 w-3.5" />Pause</button> : null}
+            </div></td>
           </tr>)}</tbody>
         </table></div> : <p className="m-0 p-5 text-sm text-neutral-500">{report.partners.length ? "No partners match." : "No partners yet."}</p>}
         <p className="m-0 border-0 border-t border-solid border-neutral-100 px-4 py-2.5 text-[11px] leading-4 text-neutral-500">Anonymous figures: no visitor identity is stored. Reopens within 30 minutes, partners&apos; own signed-in visits and link previews are not counted. Conversion is bookings and reservations per new browser session.</p>
       </section>
     </> : null}
 
+    {viewingPicks ? <PartnerPicksDialog partner={viewingPicks} onClose={() => setViewingPicks(null)} /> : null}
     {asking ? <PauseDialog row={asking} busy={busy === asking.agentCode} error={dialogError} onCancel={() => setAsking(null)} onConfirm={(reason) => void pause(reason)} /> : null}
   </div>;
 }

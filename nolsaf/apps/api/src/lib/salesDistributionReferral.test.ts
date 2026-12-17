@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { accrueDistributionReferral, eatMonthRange, splitAtCap } from "./salesDistributionReferral.js";
+import { accrueDistributionReferral, blockedPickIds, eatMonthRange, referralSettings, splitAtCap } from "./salesDistributionReferral.js";
 
 const NOW = new Date("2026-12-10T12:00:00Z");
 const PAID = new Date("2026-12-10T08:00:00Z");
@@ -136,5 +136,33 @@ describe("cap helpers", () => {
     const { start, end } = eatMonthRange(new Date("2026-12-31T22:00:00Z"));
     expect(start.toISOString()).toBe("2026-12-31T21:00:00.000Z");
     expect(end.toISOString()).toBe("2027-01-31T21:00:00.000Z");
+  });
+});
+
+describe("referral admin settings", () => {
+  it("is off before an admin switches it on, with the 300k default cap", async () => {
+    const s = await referralSettings({ systemSetting: { findUnique: vi.fn(async () => null) } });
+    expect(s).toMatchObject({ enabled: false, switchedOn: false, monthlyCap: 300_000 });
+  });
+
+  it("uses the admin switch and cap", async () => {
+    const s = await referralSettings({ systemSetting: { findUnique: vi.fn(async () => ({ salesReferralsEnabled: true, salesReferralMonthlyCap: "150000.00" })) } });
+    expect(s).toMatchObject({ enabled: true, switchedOn: true, forcedOff: false, monthlyCap: 150_000 });
+  });
+
+  it("the server env forces it off whatever the admin chose", async () => {
+    vi.stubEnv("SALES_DISTRIBUTION_REFERRALS_ENABLED", "false");
+    try {
+      const s = await referralSettings({ systemSetting: { findUnique: vi.fn(async () => ({ salesReferralsEnabled: true, salesReferralMonthlyCap: 300000 })) } });
+      expect(s).toMatchObject({ enabled: false, switchedOn: true, forcedOff: true });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("reads as off and unblocked when the tables are missing", async () => {
+    expect((await referralSettings({})).enabled).toBe(false);
+    expect((await blockedPickIds({}, [1, 2])).size).toBe(0);
+    expect([...(await blockedPickIds({ salesPickBlock: { findMany: vi.fn(async () => [{ propertyId: 2 }]) } }, [1, 2]))]).toEqual([2]);
   });
 });
