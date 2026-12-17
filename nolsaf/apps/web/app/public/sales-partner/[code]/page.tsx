@@ -9,7 +9,7 @@ import { ArrowRight, ArrowUpRight, Building2, CalendarCheck2, FileText, MapPin, 
 import apiClient from "@/lib/apiClient";
 import { readSalesPortfolioToken, saveSalesPortfolioToken } from "@/lib/salesPortfolioToken";
 
-type CardPrice = { kind: "NIGHT"; amount: number; currency: string } | { kind: "MOVE_IN"; amount: number; currency: string; monthlyRent: number; upfrontMonths: number; deposit: number; serviceFee: number; termMonths: number };
+type CardPrice = { kind: "NIGHT"; amount: number; currency: string } | { kind: "FIRST_PAYMENT"; amount: number; currency: string; deposit: number };
 type Property = { id: number; slug: string; title: string; type: string; location: string; city: string | null; regionName: string | null; primaryImage: string | null; rentalMode: string; cardPrice: CardPrice | null };
 type Portfolio = { partner: { name: string }; properties: Property[]; total: number; pageSize: number };
 
@@ -100,22 +100,21 @@ export default function SalesPartnerPublicPortfolio() {
         <div className="px-2 pt-5 sm:px-4"><p className="m-0 text-[11px] font-bold uppercase tracking-[0.12em] text-neutral-400">{shown.length} {shown.length === 1 ? "stay" : "stays"}</p>
         {shown.length ? <div className="mt-3 grid gap-3 md:grid-cols-2">
           {shown.map((p, index) => <motion.div key={p.id} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.22, delay: Math.min(index, 6) * 0.025 }}>
-            <Link href={`/public/properties/${encodeURIComponent(p.slug)}${token ? `?sdv=${token}` : ""}`} className="group grid h-full min-h-44 grid-cols-[minmax(0,1fr)_104px] overflow-hidden rounded-xl border border-solid border-stone-200 bg-white text-neutral-950 no-underline shadow-[0_8px_28px_rgba(38,35,28,0.05)] transition hover:-translate-y-0.5 hover:border-emerald-200 hover:shadow-[0_14px_35px_rgba(6,78,59,0.09)] sm:grid-cols-[minmax(0,1fr)_124px]">
+            <Link href={`/public/properties/${encodeURIComponent(p.slug)}${token ? `?sdv=${token}` : ""}`} className="group grid h-full min-h-36 grid-cols-[minmax(0,1fr)_104px] overflow-hidden rounded-xl border border-solid border-stone-200 bg-white text-neutral-950 no-underline shadow-[0_8px_28px_rgba(38,35,28,0.05)] transition hover:-translate-y-0.5 hover:border-emerald-200 hover:shadow-[0_14px_35px_rgba(6,78,59,0.09)] sm:grid-cols-[minmax(0,1fr)_124px]">
               <div className="flex min-w-0 flex-col p-3.5 sm:p-4">
                 <p className="m-0 text-[10px] font-bold uppercase tracking-[0.12em] text-emerald-700">{p.rentalMode === "LONG_STAY" ? "Long stay" : p.type || "Stay"}</p>
                 <h3 className="m-0 mt-1 line-clamp-2 text-[15px] font-bold leading-5 text-neutral-950">{p.title}</h3>
                 <p className="m-0 mt-1 flex min-w-0 items-center gap-1 text-[12px] text-neutral-500"><MapPin className="h-3 w-3 shrink-0" /><span className="truncate">{place(p)}</span></p>
                 <div className="mt-auto min-w-0 pt-3">
-                  {p.cardPrice?.kind === "MOVE_IN" ? <>
-                    <p className="m-0 text-[10px] font-medium text-neutral-500">To move in · {p.cardPrice.termMonths}-month lease</p>
-                    <strong className="mt-0.5 block text-[15px] font-bold tabular-nums text-emerald-800">{money(p.cardPrice.amount, p.cardPrice.currency)}</strong>
-                    <p className="m-0 mt-1 text-[10px] leading-4 text-neutral-500">{money(p.cardPrice.monthlyRent, p.cardPrice.currency)}/month · {p.cardPrice.upfrontMonths} {p.cardPrice.upfrontMonths === 1 ? "month" : "months"} upfront</p>
-                    <p className="m-0 flex flex-wrap items-center gap-x-1 text-[10px] leading-4 text-neutral-600"><ShieldCheck className="h-3 w-3 shrink-0 text-emerald-700" />{p.cardPrice.deposit > 0 ? `Security deposit ${money(p.cardPrice.deposit, p.cardPrice.currency)}` : "No security deposit"}{p.cardPrice.serviceFee > 0 ? ` · Fee ${money(p.cardPrice.serviceFee, p.cardPrice.currency)} included` : null}</p>
+                  {p.cardPrice?.kind === "FIRST_PAYMENT" ? <>
+                    <p className="m-0 text-[10px] font-medium text-neutral-500">First payment to reserve</p>
+                    <strong className="mt-0.5 block text-[17px] font-bold tabular-nums tracking-tight text-emerald-800">{money(p.cardPrice.amount, p.cardPrice.currency)}</strong>
+                    <p className="m-0 mt-1 flex items-center gap-1 text-[10px] leading-4 text-neutral-500"><ShieldCheck className="h-3 w-3 shrink-0 text-emerald-700" />{p.cardPrice.deposit > 0 ? `Security deposit ${money(p.cardPrice.deposit, p.cardPrice.currency)} at move-in` : "No security deposit"}</p>
                   </> : p.cardPrice?.kind === "NIGHT" ? <><p className="m-0 text-[10px] font-medium text-neutral-500">Nightly rate from</p><strong className="mt-0.5 block text-[15px] font-bold tabular-nums text-emerald-800">{money(p.cardPrice.amount, p.cardPrice.currency)} <span className="text-[10px] font-normal text-neutral-500">/ night</span></strong><p className="m-0 mt-1 text-[10px] leading-4 text-neutral-500">Choose dates to see your stay total.</p></> : <p className="m-0 text-xs font-medium text-neutral-500">View price and availability</p>}
                   <span className="mt-2 inline-flex items-center gap-1 text-[11px] font-bold text-emerald-800 group-hover:underline">View stay <ArrowRight className="h-3.5 w-3.5" /></span>
                 </div>
               </div>
-              <div className="relative m-2.5 ml-0 min-h-28 overflow-hidden rounded-[12px] bg-gradient-to-br from-emerald-50 to-stone-100">{p.primaryImage ? <Image src={p.primaryImage} alt={p.title} fill sizes="(min-width: 640px) 124px, 104px" unoptimized={!p.primaryImage.includes("res.cloudinary.com")} className="object-cover transition duration-500 group-hover:scale-[1.03]" /> : <Building2 className="absolute left-1/2 top-1/2 h-7 w-7 -translate-x-1/2 -translate-y-1/2 text-emerald-800/25" />}</div>
+              <div className="relative min-h-36 overflow-hidden bg-gradient-to-br from-emerald-50 to-stone-100">{p.primaryImage ? <Image src={p.primaryImage} alt={p.title} fill sizes="(min-width: 640px) 124px, 104px" unoptimized={!p.primaryImage.includes("res.cloudinary.com")} className="object-cover transition duration-500 group-hover:scale-[1.03]" /> : <Building2 className="absolute left-1/2 top-1/2 h-7 w-7 -translate-x-1/2 -translate-y-1/2 text-emerald-800/25" />}</div>
             </Link>
           </motion.div>)}
         </div> : <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-solid border-stone-200 bg-white px-4 py-5"><div><h3 className="m-0 text-sm font-bold">{query || mode !== "ALL" ? "No stays match your search" : "No stays in this collection yet"}</h3><p className="m-0 mt-1 text-xs text-neutral-500">{query || mode !== "ALL" ? "Try another search or stay type." : "You can explore all stays on NoLSAF."}</p></div>{query || mode !== "ALL" ? <button type="button" onClick={() => { setQuery(""); setMode("ALL"); }} className="cursor-pointer border-0 bg-transparent text-xs font-bold text-emerald-800 underline">Clear filters</button> : <Link href="/public/properties" className="inline-flex items-center gap-1 text-xs font-bold text-emerald-800">All stays <ArrowRight className="h-3.5 w-3.5" /></Link>}</div>}

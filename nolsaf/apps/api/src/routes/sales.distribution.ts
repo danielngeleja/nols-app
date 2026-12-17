@@ -77,9 +77,8 @@ publicRouter.get("/:code", publicLimit, asyncHandler(async (req, res) => {
       const terms = property.longStayListing ? publicLongStayView(property.longStayListing, []) : null;
       const quote = terms ? publicLongStayPrice(terms, longStayRates) : null;
       return { ...card, cardPrice: quote && terms ? {
-        kind: "MOVE_IN", currency: terms.currency, amount: quote.bookingAmount + quote.balanceDue + terms.depositAmount,
-        monthlyRent: quote.monthlyRent, upfrontMonths: quote.upfrontMonths, deposit: terms.depositAmount,
-        serviceFee: quote.tenantFee, termMonths: terms.minTermMonths,
+        kind: "FIRST_PAYMENT", currency: terms.currency, amount: quote.bookingAmount,
+        deposit: terms.depositAmount,
       } : null };
     }
     const options = nightlyPriceOptions(property);
