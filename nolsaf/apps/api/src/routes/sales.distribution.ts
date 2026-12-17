@@ -1,6 +1,7 @@
 import { Router, type RequestHandler } from "express";
 import { z } from "zod";
 import { prisma } from "@nolsaf/prisma";
+import { Prisma } from "@prisma/client";
 import { asyncHandler } from "../middleware/errorHandler.js";
 import { requireAuth } from "../middleware/auth.js";
 import { partnerIdFor, requireActivePartnerContract, requireWorkspaceAccess, type SalesAuthedRequest } from "../middleware/salesWorkspace.js";
@@ -118,7 +119,8 @@ partnerRouter.get("/distribution", asyncHandler(async (req: SalesAuthedRequest, 
   const parsed = rangeSchema.safeParse(req.query.days);
   if (!parsed.success) return res.status(400).json({ error: "Choose 7, 30 or 90 days" });
   const days = parsed.data;
-  const since = new Date(Date.now() - days * 86_400_000);
+  const now = new Date();
+  const since = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - days + 1));
   let partner = await db.salesPartnerProfile.findUnique({ where: { id: partnerId }, select: { distributionCode: true } });
   if (partner && !partner.distributionCode) {
     await db.salesPartnerProfile.updateMany({ where: { id: partnerId, distributionCode: null }, data: { distributionCode: newPortfolioToken().slice(0, 20) } });
@@ -126,9 +128,29 @@ partnerRouter.get("/distribution", asyncHandler(async (req: SalesAuthedRequest, 
   }
   const properties = await db.property.findMany({
     where: activeProperty(partnerId), orderBy: { id: "desc" },
-    select: { id: true, title: true, nrmsBookingKey: true, city: true, regionName: true },
+    select: { id: true, title: true, rentalMode: true, nrmsBookingKey: true, city: true, regionName: true,
+      salesAttributions: { where: { salesPartnerId: partnerId, status: { in: ["VERIFIED", "ACTIVE"] } }, select: { status: true } },
+    },
   });
   const ids = properties.map((p: any) => p.id);
+  const dailyPortfolio = await db.$queryRaw`
+    SELECT DATE_FORMAT(openedAt, '%Y-%m-%d') AS day, COUNT(*) AS total
+    FROM sales_portfolio_open WHERE partnerId = ${partnerId} AND openedAt >= ${since}
+    GROUP BY DATE_FORMAT(openedAt, '%Y-%m-%d')`;
+  const [dailyProperty, dailyBooking, dailyTenancy] = ids.length ? await Promise.all([
+    db.$queryRaw`SELECT DATE_FORMAT(openedAt, '%Y-%m-%d') AS day, COUNT(*) AS total FROM sales_portfolio_property_open WHERE partnerId = ${partnerId} AND propertyId IN (${Prisma.join(ids)}) AND openedAt >= ${since} GROUP BY DATE_FORMAT(openedAt, '%Y-%m-%d')`,
+    db.$queryRaw`SELECT DATE_FORMAT(createdAt, '%Y-%m-%d') AS day, COUNT(*) AS total FROM sales_portfolio_booking WHERE partnerId = ${partnerId} AND propertyId IN (${Prisma.join(ids)}) AND createdAt >= ${since} GROUP BY DATE_FORMAT(createdAt, '%Y-%m-%d')`,
+    db.$queryRaw`SELECT DATE_FORMAT(createdAt, '%Y-%m-%d') AS day, COUNT(*) AS total FROM sales_portfolio_tenancy WHERE partnerId = ${partnerId} AND propertyId IN (${Prisma.join(ids)}) AND createdAt >= ${since} GROUP BY DATE_FORMAT(createdAt, '%Y-%m-%d')`,
+  ]) : [[], [], []];
+  const dailyMap = (rows: any[]) => new Map<string, number>(rows.map((row: any) => [String(row.day), Number(row.total)]));
+  const collectionDays = dailyMap(dailyPortfolio);
+  const propertyDays = dailyMap(dailyProperty);
+  const bookingDays = dailyMap(dailyBooking);
+  const tenancyDays = dailyMap(dailyTenancy);
+  const trend = Array.from({ length: days }, (_, index) => {
+    const day = new Date(since.getTime() + index * 86_400_000).toISOString().slice(0, 10);
+    return { day, collectionOpens: collectionDays.get(day) || 0, propertyOpens: propertyDays.get(day) || 0, bookings: bookingDays.get(day) || 0, reservations: tenancyDays.get(day) || 0 };
+  });
   const [visits, portfolioOpens, sources, opens, referred, allBookings, referredTenancies, allTenancies] = await Promise.all([
     db.salesPortfolioVisit.count({ where: { partnerId, firstOpenedAt: { gte: since } } }),
     db.salesPortfolioOpen.count({ where: { partnerId, openedAt: { gte: since } } }),
@@ -175,8 +197,11 @@ partnerRouter.get("/distribution", asyncHandler(async (req: SalesAuthedRequest, 
     days,
     summary: { properties: properties.length, portfolioOpens, visitorSessions: visits, propertyOpens: opens.reduce((n: number, row: any) => n + Number(row._count.id || 0), 0), referredBookings: referred.length, referredReservations: referredTenancies.length, ...totals, tenancy: tenancyTotals },
     sources: sources.map((row: any) => ({ source: row.source || "direct", opens: Number(row._count.id || 0) })),
+    trend,
     properties: properties.map((p: any) => ({
       id: p.id, ref: propertyRef(p.id), title: p.title, place: p.city || p.regionName || null,
+      rentalMode: p.rentalMode === "LONG_STAY" ? "LONG_STAY" : "NIGHTLY",
+      earningStatus: p.salesAttributions.some((a: any) => a.status === "ACTIVE") ? "ACTIVE" : "VERIFIED",
       opens: Number(opensByProperty.get(p.id)?._count.id || 0),
       referredBookings: referredByProperty.get(p.id) || { completed: 0, confirmed: 0, unfinished: 0, cancelled: 0 },
       allBookings: allByProperty.get(p.id) || 0,
