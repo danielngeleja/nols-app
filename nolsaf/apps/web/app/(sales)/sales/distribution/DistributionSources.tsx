@@ -1,11 +1,44 @@
 "use client";
 
+import { useState } from "react";
+
 export type DistributionSource = { source: string; opens: number; propertyOpens: number; bookings: number; reservations: number };
+
 const names: Record<string, string> = { instagram: "Instagram", whatsapp: "WhatsApp", facebook: "Facebook", tiktok: "TikTok", website: "Website", search: "Search", copy: "Copied link", direct: "Direct / unknown", other: "Other" };
+const colors: Record<string, string> = { instagram: "#c05a91", whatsapp: "#159a75", facebook: "#4771bd", tiktok: "#263544", website: "#398eac", search: "#d29a43", copy: "#7e70b2", direct: "#0b7066", other: "#8a99a9" };
+const radius = 51;
+const circumference = 2 * Math.PI * radius;
+const number = (value: number) => value.toLocaleString("en-US");
 
 export default function DistributionSources({ rows }: { rows: DistributionSource[] }) {
-  const largest = rows.reduce((max, row) => Math.max(max, row.opens), 1);
-  return <section className="overflow-hidden rounded-lg border border-solid border-slate-200 bg-white p-4 sm:p-5"><div><h3 className="m-0 text-sm font-bold text-slate-950">Where visitors came from</h3><p className="m-0 mt-1 text-xs text-slate-500">Source of the visitor&apos;s first collection open. Untagged visits without a usable referrer appear as Direct / unknown.</p></div>
-    {rows.length ? <div className="mt-4 divide-y divide-slate-100">{rows.map((row) => <div key={row.source} className="grid gap-2 py-3 sm:grid-cols-[minmax(120px,1fr)_minmax(180px,1.3fr)_minmax(210px,1.2fr)] sm:items-center"><div className="min-w-0"><p className="m-0 truncate text-xs font-bold text-slate-900">{names[row.source] || row.source}</p><div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-slate-100"><div className="h-full rounded-full bg-[#087667]" style={{ width: `${row.opens / largest * 100}%` }} /></div></div><div className="grid grid-cols-2 gap-2 text-[11px]"><span className="text-slate-500"><b className="text-slate-950">{row.opens}</b> collection opens</span><span className="text-slate-500"><b className="text-slate-950">{row.propertyOpens}</b> property opens</span></div><div className="grid grid-cols-2 gap-2 text-[11px]"><span className="text-slate-500"><b className="text-slate-950">{row.bookings}</b> stay bookings</span><span className="text-slate-500"><b className="text-slate-950">{row.reservations}</b> reservations</span></div></div>)}</div> : <p className="m-0 mt-3 rounded-md bg-slate-50 px-3 py-3 text-xs text-slate-500">Source figures will appear after someone opens a collection link.</p>}
+  const [selected, setSelected] = useState<string | null>(null);
+  const total = rows.reduce((sum, row) => sum + row.opens, 0);
+  const active = rows.find((row) => row.source === selected) || null;
+  let offset = 0;
+
+  return <section className="rounded-lg border border-solid border-slate-200 bg-white px-4 py-4 sm:px-5" aria-labelledby="distribution-sources-title">
+    <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1"><h3 id="distribution-sources-title" className="m-0 text-sm font-bold text-slate-950">Where visitors came from</h3><span className="text-[11px] text-slate-500">Share of collection opens</span></div>
+    {rows.length ? <div className="mt-3 grid items-center gap-4 md:grid-cols-[170px_minmax(0,1fr)] lg:gap-6">
+      <div className="relative mx-auto grid h-[156px] w-[156px] place-items-center" aria-label={`${number(total)} collection opens by source`}>
+        <svg viewBox="0 0 128 128" className="h-full w-full -rotate-90" aria-hidden="true">
+          <circle cx="64" cy="64" r={radius} fill="none" stroke="#edf2f3" strokeWidth="13" />
+          {total > 0 ? rows.map((row) => {
+            const length = row.opens / total * circumference;
+            const start = offset;
+            offset += length;
+            return <circle key={row.source} cx="64" cy="64" r={radius} fill="none" stroke={colors[row.source] || colors.other} strokeWidth={active && active.source !== row.source ? 10 : 13} strokeDasharray={`${length} ${circumference - length}`} strokeDashoffset={-start} className="transition-all duration-300" opacity={active && active.source !== row.source ? 0.28 : 1} />;
+          }) : null}
+        </svg>
+        <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center"><strong className="text-2xl font-bold tabular-nums leading-none text-slate-950">{number(active?.opens ?? total)}</strong><span className="mt-1 max-w-[90px] text-[10px] leading-3 text-slate-500">{active ? names[active.source] || active.source : "collection opens"}</span>{active && total > 0 ? <span className="mt-1 text-[10px] font-bold text-[#0b7066]">{Math.round(active.opens / total * 100)}%</span> : null}</div>
+      </div>
+      <div className="min-w-0 divide-y divide-slate-100 border-y border-solid border-x-0 border-slate-100">
+        {rows.map((row) => <button key={row.source} type="button" onClick={() => setSelected(selected === row.source ? null : row.source)} aria-pressed={selected === row.source} className={`grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 border-0 bg-transparent px-1 py-2.5 text-left transition-colors hover:bg-slate-50 sm:grid-cols-[minmax(110px,1fr)_auto_minmax(165px,1.3fr)] ${selected === row.source ? "bg-slate-50" : ""}`}>
+          <span className="flex min-w-0 items-center gap-2"><span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: colors[row.source] || colors.other }} /><span className="truncate text-xs font-semibold text-slate-900">{names[row.source] || row.source}</span></span>
+          <span className="text-right text-xs font-bold tabular-nums text-slate-950">{number(row.opens)} <span className="font-normal text-slate-500">opens</span><span className="ml-1.5 text-[10px] font-medium text-slate-400">{total ? `${Math.round(row.opens / total * 100)}%` : "0%"}</span></span>
+          <span className="col-span-2 flex flex-wrap gap-x-3 gap-y-0.5 pl-[18px] text-[10px] text-slate-500 sm:col-span-1 sm:pl-0"><span>{number(row.propertyOpens)} property views</span><span>{number(row.bookings)} bookings</span><span>{number(row.reservations)} reservations</span></span>
+        </button>)}
+      </div>
+    </div> : <p className="m-0 mt-3 rounded-md bg-slate-50 px-3 py-3 text-xs text-slate-500">Source figures will appear after someone opens a collection link.</p>}
+    {rows.length ? <p className="m-0 mt-3 text-[11px] leading-4 text-slate-500">Based on each visitor&apos;s first collection source. Visits without a tagged link or usable referrer appear as Direct / unknown.</p> : null}
   </section>;
 }
