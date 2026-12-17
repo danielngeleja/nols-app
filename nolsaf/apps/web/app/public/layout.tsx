@@ -46,12 +46,12 @@ export default function PublicLayout({ children }: { children: ReactNode }) {
             transition={{ duration: 0.18, ease: "easeOut" }}
           >
             {children}
-            <PublicFooter withRail={false} />
+            {isPartnerCollection ? null : <PublicFooter withRail={false} />}
           </motion.div>
         </AnimatePresence>
       </div>
 
-      <FloatingChatWidget position="bottom-right" mobileBottomOffset={56} />
+      {isPartnerCollection ? null : <FloatingChatWidget position="bottom-right" mobileBottomOffset={56} />}
     </div>
     </CurrencyProvider>
   );

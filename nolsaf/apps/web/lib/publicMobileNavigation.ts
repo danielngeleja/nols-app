@@ -11,6 +11,7 @@ export function hidesPublicMobileNavigation(pathname: string) {
     pathname === "/sales" ||
     pathname.startsWith("/sales/") ||
     pathname.startsWith("/menu/") ||
+    pathname.startsWith("/public/sales-partner/") ||
     pathname === "/account/agent" ||
     pathname.startsWith("/account/agent/") ||
     pathname === "/nrms" ||

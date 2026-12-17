@@ -11,7 +11,7 @@ import { readSalesPortfolioToken, saveSalesPortfolioToken } from "@/lib/salesPor
 
 type CardPrice = { kind: "NIGHT"; amount: number; currency: string } | { kind: "FIRST_PAYMENT"; amount: number; currency: string; deposit: number };
 type Property = { id: number; slug: string; title: string; type: string; location: string; city: string | null; regionName: string | null; primaryImage: string | null; rentalMode: string; cardPrice: CardPrice | null };
-type Portfolio = { partner: { name: string }; properties: Property[]; total: number; pageSize: number };
+type Portfolio = { partner: { name: string; verifyUrl: string | null }; properties: Property[]; total: number; pageSize: number };
 
 function source(): string | undefined {
   const value = new URLSearchParams(window.location.search).get("channel")?.toLowerCase();
@@ -119,6 +119,7 @@ export default function SalesPartnerPublicPortfolio() {
           </motion.div>)}
         </div> : <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-solid border-stone-200 bg-white px-4 py-5"><div><h3 className="m-0 text-sm font-bold">{query || mode !== "ALL" ? "No stays match your search" : "No stays in this collection yet"}</h3><p className="m-0 mt-1 text-xs text-neutral-500">{query || mode !== "ALL" ? "Try another search or stay type." : "You can explore all stays on NoLSAF."}</p></div>{query || mode !== "ALL" ? <button type="button" onClick={() => { setQuery(""); setMode("ALL"); }} className="cursor-pointer border-0 bg-transparent text-xs font-bold text-emerald-800 underline">Clear filters</button> : <Link href="/public/properties" className="inline-flex items-center gap-1 text-xs font-bold text-emerald-800">All stays <ArrowRight className="h-3.5 w-3.5" /></Link>}</div>}
         </div>
+        <footer className="mt-6 flex items-center justify-between gap-3 border-0 border-t border-solid border-stone-200 px-2 pt-3 text-[11px] text-stone-500 sm:px-4"><span className="truncate">© {new Date().getFullYear()} NoLSAF · {data.partner.name}</span>{data.partner.verifyUrl ? <a href={data.partner.verifyUrl} target="_blank" rel="noopener noreferrer" className="inline-flex shrink-0 items-center gap-1 font-semibold text-[#075c50] no-underline hover:underline">Verify partner ID <ArrowUpRight className="h-3 w-3" /></a> : <span className="shrink-0">ID check unavailable</span>}</footer>
       </> : null}
     </div>
   </main>;

@@ -44,6 +44,7 @@ const cardSelect = {
   expiresAt: true,
   salesPartner: {
     select: {
+      id: true,
       agentCode: true,
       status: true,
       region: true,
@@ -61,6 +62,9 @@ async function respond(card: any, res: any) {
   // the sales profile says.
   const accountBlocked = Boolean(partner.user?.suspendedAt || partner.user?.isDisabled);
   const validity = cardValidity({ card, partnerStatus: accountBlocked ? "SUSPENDED" : partner.status, contracts: partner.contracts });
+  const approvedProperties = validity === "VALID" ? await db.property.count({ where: {
+    status: "APPROVED", salesAttributions: { some: { salesPartnerId: partner.id, status: { in: ["VERIFIED", "ACTIVE"] } } },
+  } }) : null;
   if (validity === "VALID") {
     await db.salesPartnerCard.update({
       where: { id: card.id },
@@ -84,6 +88,7 @@ async function respond(card: any, res: any) {
       territory: partner.territory || null,
       // Shown only on a valid card, so a lapsed card never claims a role.
       teamLead: validity === "VALID" && partner.ledTeam?.status === "ACTIVE",
+      approvedProperties,
       issuedAt: card.issuedAt,
       expiresAt: card.expiresAt,
       checkedAt: new Date().toISOString(),

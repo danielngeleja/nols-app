@@ -12,6 +12,7 @@ import { currentLongStayRates, publicLongStayPrice, publicLongStayView } from ".
 import { extractPublicKeyFromSlug } from "../lib/publicPropertyKey.js";
 import { bookingOutcome, newPortfolioToken, PORTFOLIO_SOURCES, PORTFOLIO_TOKEN } from "../lib/salesDistribution.js";
 import { propertyRef } from "../lib/salesReference.js";
+import { cardToken, cardVerifyUrl } from "../lib/salesPartnerCard.js";
 
 const db = prisma as any;
 const publicRouter = Router();
@@ -52,7 +53,7 @@ publicRouter.get("/:code", publicLimit, asyncHandler(async (req, res) => {
   const page = Math.max(1, Math.min(1000, Number(req.query.page) || 1));
   const pageSize = 24;
   const where = activeProperty(partner.id);
-  const [total, properties, settings, longStayRates] = await Promise.all([
+  const [total, properties, settings, longStayRates, activeCard] = await Promise.all([
     db.property.count({ where }),
     db.property.findMany({
       where, orderBy: { id: "desc" }, skip: (page - 1) * pageSize, take: pageSize,
@@ -68,6 +69,7 @@ publicRouter.get("/:code", publicLimit, asyncHandler(async (req, res) => {
     }),
     db.systemSetting.findUnique({ where: { id: 1 }, select: { commissionPercent: true } }),
     currentLongStayRates(db),
+    db.salesPartnerCard.findFirst({ where: { salesPartnerId: partner.id, status: "ACTIVE" }, orderBy: { issuedAt: "desc" }, select: { id: true, salt: true } }),
   ]);
   res.setHeader("Cache-Control", "public, max-age=30");
   const systemCommission = Number(settings?.commissionPercent ?? 0);
@@ -89,7 +91,7 @@ publicRouter.get("/:code", publicLimit, asyncHandler(async (req, res) => {
     const safeCommission = Number.isFinite(commission) ? Math.max(0, Math.min(100, commission)) : 0;
     return { ...card, cardPrice: ownerRate && card.currency ? { kind: "NIGHT", currency: card.currency, amount: Math.round(ownerRate * (1 + safeCommission / 100) * 100) / 100 } : null };
   });
-  return res.json({ partner: { name: partner.user?.fullName || partner.user?.name || "NoLSAF partner", region: partner.region }, properties: cards, total, page, pageSize });
+  return res.json({ partner: { name: partner.user?.fullName || partner.user?.name || "NoLSAF partner", region: partner.region, verifyUrl: activeCard ? cardVerifyUrl(cardToken(activeCard)) : null }, properties: cards, total, page, pageSize });
 }));
 
 const openSchema = z.object({ token: z.string().regex(PORTFOLIO_TOKEN).nullish(), source: sourceSchema }).strict();
