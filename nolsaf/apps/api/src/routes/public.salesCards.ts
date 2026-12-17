@@ -62,9 +62,11 @@ async function respond(card: any, res: any) {
   // the sales profile says.
   const accountBlocked = Boolean(partner.user?.suspendedAt || partner.user?.isDisabled);
   const validity = cardValidity({ card, partnerStatus: accountBlocked ? "SUSPENDED" : partner.status, contracts: partner.contracts });
+  // Extra detail only: if this count fails, a genuine card must still verify,
+  // never fall through to the "may be fake" answer.
   const approvedProperties = validity === "VALID" ? await db.property.count({ where: {
     status: "APPROVED", salesAttributions: { some: { salesPartnerId: partner.id, status: { in: ["VERIFIED", "ACTIVE"] } } },
-  } }) : null;
+  } }).catch(() => null) : null;
   if (validity === "VALID") {
     await db.salesPartnerCard.update({
       where: { id: card.id },

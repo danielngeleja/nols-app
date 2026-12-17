@@ -168,6 +168,13 @@ export default function SalesOverviewDashboard() {
     (async () => {
       setLoading(true);
       setError("");
+      // Optional extras start with the core calls, not after them; they are still
+      // never allowed to blank the overview.
+      const extras = Promise.allSettled([
+        apiClient.get("/api/sales/leaderboard", { params: { period: "month", scope: "national" } }),
+        apiClient.get("/api/sales/id-card"),
+        apiClient.get("/api/sales/team/status"),
+      ]);
       try {
         const [me, summary, chart, properties, nrms, marketplace, leads, converted, conversion, notifications] = await Promise.all([
           apiClient.get("/api/sales/me"),
@@ -181,12 +188,7 @@ export default function SalesOverviewDashboard() {
           apiClient.get("/api/sales/leads", { params: { page: 1, pageSize: 1, status: "CONVERSION_REQUESTED" } }),
           apiClient.get("/api/sales/notifications", { params: { tab: "unread", page: 1, pageSize: 4 } }),
         ]);
-        // Optional extras: never allowed to blank the overview.
-        const [board, idCard, team] = await Promise.allSettled([
-          apiClient.get("/api/sales/leaderboard", { params: { period: "month", scope: "national" } }),
-          apiClient.get("/api/sales/id-card"),
-          apiClient.get("/api/sales/team/status"),
-        ]);
+        const [board, idCard, team] = await extras;
         if (cancelled) return;
         const boardMe = board.status === "fulfilled" ? board.value.data?.me : null;
         setData({

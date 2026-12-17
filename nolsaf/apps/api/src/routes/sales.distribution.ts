@@ -139,7 +139,7 @@ publicRouter.get("/:code", publicLimit, asyncHandler(async (req, res) => {
     .filter((row: any) => row._count?._all > 0 && row._avg?.rating)
     .map((row: any) => [Number(row.propertyId), { average: Number(Number(row._avg.rating).toFixed(1)), count: Number(row._count._all) }]));
   const cards = properties.map((property: any) => {
-    const card = { ...toPublicCard(property), rating: ratings.get(Number(property.id)) ?? null, pinned: pinnedSet.has(property.id), pick: pickSet.has(property.id) };
+    const card = { ...toPublicCard(property), rating: ratings.get(Number(property.id)) ?? null, pinned: pinnedSet.has(property.id) };
     if (card.rentalMode === "LONG_STAY") {
       const terms = property.longStayListing ? publicLongStayView(property.longStayListing, []) : null;
       const quote = terms ? publicLongStayPrice(terms, longStayRates) : null;

@@ -390,7 +390,22 @@ export const maybeAuth: RequestHandler = async (req, res, next) => {
 // Minimal auth stub: read role and user id from headers for now.
 // In production, verify JWT in Authorization: Bearer <token>
 // Basic auth that attaches a user from headers (dev-friendly)
+/**
+ * Requests requireAuth has already verified. Routers that share one mount
+ * (every /api/sales router, for example) each declare requireAuth, and Express
+ * runs a path-less router.use for every request passing through, so one request
+ * could verify the same token a dozen times, each with its own session and
+ * settings queries. Within a single request the answer cannot change, so the
+ * first verification stands. Keyed on the request object itself, never on
+ * req.user, so nothing outside this middleware can mark a request verified.
+ */
+const verifiedRequests = new WeakMap<object, AuthedUser>();
+
 export const requireAuth: RequestHandler = async (req, res, next) => {
+  // Reuse only if req.user is still the exact object verified here: anything
+  // that replaced it in between gets a full verification again.
+  const verified = verifiedRequests.get(req);
+  if (verified && (req as AuthedRequest).user === verified) return next();
   const token = getTokenFromRequest(req);
   if (token) {
     try {
@@ -400,6 +415,7 @@ export const requireAuth: RequestHandler = async (req, res, next) => {
         (req as AuthedRequest).sessionId = user.sessionId;
         markPrivateNoStore(res);
         if (denySupportWrite(req, res, user) || denySupportRead(req, res, user)) return;
+        verifiedRequests.set(req, user);
         try {
           touchActiveUser(user.id, user.role);
         } catch {}
