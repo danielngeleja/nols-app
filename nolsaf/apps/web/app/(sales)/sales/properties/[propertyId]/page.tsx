@@ -266,7 +266,7 @@ export default function SalesPropertyDetailPage() {
   return (
     <SalesShell>
       <style jsx global>{`#sales-property-detail, #sales-property-detail * { box-sizing: border-box; }`}</style>
-      <div id="sales-property-detail" className="w-full min-w-0 space-y-5">
+      <div id="sales-property-detail" className="w-full min-w-0 space-y-4">
         {error ? <p className="m-0 rounded-xl border border-solid border-red-100 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</p> : null}
 
         {loading ? (
@@ -285,16 +285,16 @@ export default function SalesPropertyDetailPage() {
               title={property.title}
               description={placeLine(property)}
               actions={
-                <div className="flex flex-wrap gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   {property.status === "APPROVED" ? (
-                    <Link href="/sales/distribution" className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-solid border-[#02665e] bg-[#02665e] px-4 text-sm font-bold text-white no-underline transition hover:bg-[#014d47]">
+                    <Link href="/sales/distribution" className="inline-flex min-h-9 items-center gap-1.5 rounded-md border border-solid border-[#02665e] bg-[#02665e] px-3 text-xs font-bold text-white no-underline transition hover:bg-[#014d47]">
                       <Share2 className="h-4 w-4" aria-hidden /> Share collection
                     </Link>
                   ) : null}
                   {property.status === "APPROVED" ? (
                     <Link
                       href={`/sales/properties/${propertyId}/sticker`}
-                      className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-solid border-[#087f68] bg-[#087f68] px-4 text-sm font-bold text-white no-underline transition hover:bg-[#066a57]"
+                      className="inline-flex min-h-9 items-center gap-1.5 rounded-md border border-solid border-emerald-200 bg-emerald-50 px-3 text-xs font-bold text-emerald-800 no-underline transition hover:bg-emerald-100"
                     >
                       <QrCode className="h-4 w-4" aria-hidden />
                       Booking sticker
@@ -302,7 +302,7 @@ export default function SalesPropertyDetailPage() {
                   ) : null}
                   <Link
                     href="/sales/properties"
-                    className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-solid border-slate-200 bg-white px-4 text-sm font-bold text-slate-700 no-underline transition hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-800"
+                    className="inline-flex min-h-9 items-center gap-1.5 rounded-md border border-solid border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 no-underline transition hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-800"
                   >
                     <ArrowLeft className="h-4 w-4" aria-hidden />
                     Portfolio
@@ -312,20 +312,15 @@ export default function SalesPropertyDetailPage() {
             />
 
             {/* Earnings at a glance */}
-            <section className="grid grid-cols-[minmax(0,1fr)] gap-3 sm:grid-cols-[repeat(3,minmax(0,1fr))]" aria-label="Earnings summary">
+            <section className="grid grid-cols-2 overflow-hidden rounded-lg border border-solid border-slate-200 bg-slate-100 sm:grid-cols-3" aria-label="Earnings summary">
               {[
                 { Icon: Wallet, label: "Your earnings", value: money(totals.commissionAmount, totals.currency), accent: true },
                 { Icon: TrendingUp, label: "Eligible NoLSAF revenue", value: money(totals.eligibleNetRevenue, totals.currency) },
                 { Icon: Receipt, label: "Earning events", value: String(totals.commissionCount ?? 0) },
               ].map(({ Icon, label, value, accent }) => (
-                <div key={label} className={`${card} flex items-center gap-4 p-4`}>
-                  <span className={`grid h-11 w-11 flex-none place-items-center rounded-xl ${accent ? "bg-[#087f68] text-white" : "bg-emerald-50 text-emerald-700"}`}>
-                    <Icon className="h-5 w-5" aria-hidden />
-                  </span>
-                  <div className="min-w-0">
-                    <p className="m-0 text-xs font-semibold text-slate-500">{label}</p>
-                    <p className="m-0 mt-0.5 truncate text-xl font-black tabular-nums tracking-tight text-slate-950">{value}</p>
-                  </div>
+                <div key={label} className="min-w-0 border-0 border-r border-solid border-slate-100 bg-white px-3 py-3 last:col-span-2 last:border-0 last:border-t sm:last:col-span-1 sm:last:border-t-0 sm:px-4">
+                  <p className="m-0 flex items-center gap-1.5 text-[11px] font-medium text-slate-500"><Icon className={`h-3.5 w-3.5 ${accent ? "text-[#087f68]" : "text-slate-400"}`} aria-hidden />{label}</p>
+                  <p className="m-0 mt-1 truncate text-lg font-bold tabular-nums tracking-tight text-slate-950 sm:text-xl">{value}</p>
                 </div>
               ))}
             </section>
@@ -335,12 +330,20 @@ export default function SalesPropertyDetailPage() {
               const done = onboarding.current === null;
               const currentStage = onboarding.stages.find((s) => s.state === "BLOCKED") ?? onboarding.stages.find((s) => s.state === "CURRENT") ?? null;
               return (
-                <section className={`${card} min-w-0 p-4 sm:p-5`}>
-                  <div className="flex flex-wrap items-baseline justify-between gap-2">
-                    <h2 className="m-0 text-base font-bold text-slate-950">{done ? "Fully onboarded" : "Road to earning"}</h2>
-                    <span className="text-xs text-slate-500">{onboarding.completed} of {onboarding.total} steps done</span>
+                <section className={`${card} min-w-0 px-4 py-3 sm:px-5`}>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <span className={`grid h-8 w-8 flex-none place-items-center rounded-md ${done ? "bg-emerald-50 text-emerald-700" : onboarding.blocked ? "bg-red-50 text-red-700" : "bg-slate-50 text-[#087f68]"}`}>
+                        {done ? <BadgeCheck className="h-4 w-4" aria-hidden /> : onboarding.blocked ? <Ban className="h-4 w-4" aria-hidden /> : <Zap className="h-4 w-4" aria-hidden />}
+                      </span>
+                      <div className="min-w-0">
+                        <h2 className="m-0 text-sm font-bold text-slate-950">{done ? "Fully onboarded" : "Road to earning"}</h2>
+                        <p className="m-0 text-xs text-slate-500">{onboarding.completed} of {onboarding.total} steps complete</p>
+                      </div>
+                    </div>
+                    {done ? <span className="text-xs font-semibold text-emerald-700">Earning active</span> : null}
                   </div>
-                  <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-slate-100">
+                  <div className="mt-3 h-1 overflow-hidden rounded-full bg-slate-100">
                     <div
                       className={`h-full rounded-full ${onboarding.blocked ? "bg-red-500" : "bg-[#087f68]"}`}
                       style={{ width: `${(onboarding.completed / Math.max(1, onboarding.total)) * 100}%` }}
@@ -361,7 +364,12 @@ export default function SalesPropertyDetailPage() {
                     </div>
                   ) : null}
 
-                  <ol className="m-0 mt-4 grid list-none grid-cols-[minmax(0,1fr)] gap-x-6 gap-y-3 p-0 sm:grid-cols-[repeat(2,minmax(0,1fr))]">
+                  <details className="group mt-3 border-0 border-t border-solid border-slate-100 pt-2" open={!done}>
+                    <summary className="flex cursor-pointer list-none items-center justify-between text-xs font-semibold text-slate-600 [&::-webkit-details-marker]:hidden">
+                      <span>{done ? "View milestones" : "Milestones"}</span>
+                      <ChevronRight className="h-4 w-4 transition group-open:rotate-90" aria-hidden />
+                    </summary>
+                  <ol className="m-0 mt-3 grid list-none grid-cols-[minmax(0,1fr)] gap-x-4 gap-y-3 border-0 border-t border-solid border-slate-100 pt-3 sm:grid-cols-2 lg:grid-cols-3">
                     {onboarding.stages.map((stage, index) => (
                       <li key={stage.key} className="flex items-center gap-3">
                         <span
@@ -394,6 +402,7 @@ export default function SalesPropertyDetailPage() {
                       </li>
                     ))}
                   </ol>
+                  </details>
                 </section>
               );
             })() : null}
@@ -410,12 +419,12 @@ export default function SalesPropertyDetailPage() {
               {property.salesAttributions.length === 0 ? (
                 <p className="m-0 mt-3 text-sm text-slate-500">No product is attributed to you on this property yet.</p>
               ) : (
-                <div className="mt-4 grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-[repeat(2,minmax(0,1fr))]">
+                <div className="mt-3 divide-y divide-slate-100 border-0 border-t border-solid border-slate-100">
                   {property.salesAttributions.map((item) => {
                     const product = PRODUCT_LABELS[item.productType] ?? { name: titleCase(item.productType), hint: "" };
                     const span = earningWindow(item);
                     return (
-                      <article key={item.id} className="min-w-0 rounded-lg border border-solid border-slate-200 p-3.5 sm:p-4">
+                      <article key={item.id} className="min-w-0 py-3.5 last:pb-0">
                         <div className="flex items-start justify-between gap-3">
                           <div className="min-w-0">
                             <p className="m-0 text-[15px] font-bold text-slate-950">{product.name}</p>
@@ -425,7 +434,7 @@ export default function SalesPropertyDetailPage() {
                         </div>
 
                         {span ? (
-                          <div className="mt-4">
+                          <div className="mt-3 max-w-xl">
                             <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 text-xs">
                               <span className="font-semibold text-slate-700">Earning window</span>
                               <span className={span.ended ? "font-semibold text-slate-500" : "font-bold text-emerald-700"}>
@@ -441,10 +450,10 @@ export default function SalesPropertyDetailPage() {
                             </div>
                           </div>
                         ) : (
-                          <p className="m-0 mt-4 rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-800">Earning has not been activated yet.</p>
+                          <p className="m-0 mt-3 rounded-md bg-amber-50 px-3 py-2 text-xs text-amber-800">Earning has not been activated yet.</p>
                         )}
 
-                        <dl className="m-0 mt-4 grid grid-cols-[repeat(2,minmax(0,1fr))] gap-3 border-0 border-t border-solid border-slate-100 pt-3.5 max-[359px]:grid-cols-[minmax(0,1fr)]">
+                        <dl className="m-0 mt-3 grid grid-cols-[repeat(2,minmax(0,1fr))] gap-3 max-[359px]:grid-cols-[minmax(0,1fr)]">
                           <div className="flex min-w-0 items-start gap-2">
                             <BadgeCheck className="mt-0.5 h-4 w-4 flex-none text-emerald-600" aria-hidden />
                             <div className="min-w-0">
@@ -464,7 +473,7 @@ export default function SalesPropertyDetailPage() {
                         {item.lead ? (
                           <Link
                             href={`/sales/leads/${item.lead.ref}`}
-                            className="group mt-4 flex min-w-0 items-center justify-between gap-3 rounded-md bg-slate-50 px-3 py-2.5 text-[13px] no-underline transition hover:bg-emerald-50"
+                            className="group mt-3 flex min-w-0 items-center justify-between gap-3 rounded-md bg-slate-50 px-3 py-2 text-xs no-underline transition hover:bg-emerald-50"
                           >
                             <span className="min-w-0 break-words text-slate-600 sm:truncate">
                               From your lead <span className="font-semibold text-slate-900">{titleCase(item.lead.propertyName)}</span>
@@ -482,22 +491,39 @@ export default function SalesPropertyDetailPage() {
 
             {/* Earnings ledger */}
             <section className={`${card} overflow-hidden`}>
-              <div className="flex items-baseline justify-between gap-3 px-5 pt-5">
+              <div className="flex items-baseline justify-between gap-3 px-4 pt-4 sm:px-5">
                 <h2 className="m-0 text-base font-bold text-slate-950">Earnings</h2>
                 {earnings.length > 0 ? <span className="text-xs text-slate-500">{earnings.length} recorded</span> : null}
               </div>
               {earnings.length === 0 ? (
-                <div className="flex items-center gap-3 px-5 pb-5 pt-3">
-                  <span className="grid h-10 w-10 flex-none place-items-center rounded-xl bg-slate-50 text-slate-400">
-                    <Receipt className="h-5 w-5" aria-hidden />
+                <div className="flex items-center gap-3 px-4 pb-4 pt-3 sm:px-5">
+                  <span className="grid h-8 w-8 flex-none place-items-center rounded-md bg-slate-50 text-slate-400">
+                    <Receipt className="h-4 w-4" aria-hidden />
                   </span>
                   <p className="m-0 text-sm text-slate-500">
                     Nothing earned yet. Earnings appear here as soon as this property brings in NoLSAF revenue during your earning window.
                   </p>
                 </div>
               ) : (
-                <div className="mt-3 overflow-x-auto">
-                  <table className="w-full border-collapse text-left text-sm">
+                <div className="mt-3">
+                  <ul className="m-0 list-none divide-y divide-slate-100 p-0 md:hidden">
+                    {earnings.map((item) => (
+                      <li key={item.id} className="px-4 py-3">
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="min-w-0">
+                            <p className="m-0 text-sm font-semibold text-slate-900">{titleCase(item.type)}</p>
+                            <p className="m-0 mt-0.5 text-xs text-slate-500">{shortDate(item.earnedAt)} · {Number(item.commissionRate)}% rate</p>
+                          </div>
+                          <span className={`shrink-0 rounded-md px-2 py-1 text-[11px] font-semibold ${statusTone(item.status)}`}>{titleCase(item.status)}</span>
+                        </div>
+                        <div className="mt-2 flex items-end justify-between gap-3 border-0 border-t border-solid border-slate-100 pt-2">
+                          <span className="text-xs text-slate-500">Eligible {money(item.eligibleNetRevenue, item.currency)}</span>
+                          <span className="text-sm font-bold tabular-nums text-emerald-800">{money(item.commissionAmount, item.currency)}</span>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                  <table className="hidden w-full border-collapse text-left text-sm md:table">
                     <thead className="bg-slate-50 text-[11px] font-bold uppercase tracking-[0.06em] text-slate-500">
                       <tr>
                         <th className="px-5 py-3">Date</th>
@@ -547,7 +573,7 @@ export default function SalesPropertyDetailPage() {
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <h2 className="m-0 text-base font-bold text-slate-950">Activity</h2>
                     {activity.length > 0 && counts.ATTRIBUTION > 0 && counts.LEAD > 0 ? (
-                      <div className="inline-flex rounded-xl bg-slate-100 p-1" role="tablist" aria-label="Filter activity">
+                      <div className="inline-flex rounded-md bg-slate-100 p-0.5" role="tablist" aria-label="Filter activity">
                         {([
                           ["ALL", "All"],
                           ["ATTRIBUTION", "Earning"],
@@ -559,7 +585,7 @@ export default function SalesPropertyDetailPage() {
                             role="tab"
                             aria-selected={activityFilter === key}
                             onClick={() => { setActivityFilter(key); setActivityExpanded(false); }}
-                            className={`rounded-lg border-0 px-3 py-1.5 text-xs font-bold transition [font-family:inherit] ${
+                            className={`rounded-md border-0 px-2.5 py-1.5 text-xs font-semibold transition [font-family:inherit] ${
                               activityFilter === key ? "bg-white text-slate-900 shadow-sm" : "bg-transparent text-slate-500 hover:text-slate-800"
                             }`}
                           >
@@ -573,10 +599,10 @@ export default function SalesPropertyDetailPage() {
                   {visibleAll.length === 0 ? (
                     <p className="m-0 mt-3 text-sm text-slate-500">No activity recorded yet.</p>
                   ) : (
-                    <div className="mt-4 space-y-5">
+                    <div className="mt-3 space-y-4">
                       {groups.map((group) => (
                         <div key={group.day}>
-                          <p className="m-0 mb-3 text-[11px] font-bold uppercase tracking-[0.08em] text-slate-400">{group.day}</p>
+                          <p className="m-0 mb-2 text-[11px] font-bold uppercase tracking-[0.08em] text-slate-400">{group.day}</p>
                           <ol className="m-0 list-none p-0">
                             {group.items.map((item, index) => {
                               const code = String(item.action || item.type || "");
@@ -584,12 +610,12 @@ export default function SalesPropertyDetailPage() {
                               const Icon = meta.Icon;
                               const last = index === group.items.length - 1;
                               return (
-                                <li key={`${item.source}-${item.id}`} className="relative flex gap-3.5 pb-4 last:pb-0">
-                                  {!last && <span className="absolute left-[17px] top-10 h-[calc(100%-36px)] w-px bg-slate-200" aria-hidden />}
-                                  <span className={`relative grid h-9 w-9 flex-none place-items-center rounded-full ${meta.tone}`} aria-hidden>
-                                    <Icon className="h-4 w-4" />
+                                <li key={`${item.source}-${item.id}`} className="relative flex gap-3 pb-3 last:pb-0">
+                                  {!last && <span className="absolute left-[15px] top-9 h-[calc(100%-32px)] w-px bg-slate-200" aria-hidden />}
+                                  <span className={`relative grid h-8 w-8 flex-none place-items-center rounded-full ${meta.tone}`} aria-hidden>
+                                    <Icon className="h-3.5 w-3.5" />
                                   </span>
-                                  <div className="min-w-0 flex-1 pt-1">
+                                  <div className="min-w-0 flex-1 pt-0.5">
                                     <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
                                       <p className="m-0 flex flex-wrap items-center gap-2 text-sm font-bold text-slate-900">
                                         {meta.label}
@@ -602,7 +628,7 @@ export default function SalesPropertyDetailPage() {
                                       </span>
                                     </div>
                                     {item.description ? (
-                                      <p className="m-0 mt-1 text-sm leading-relaxed text-slate-600">{sentence(cleanDescription(item.description))}</p>
+                                      <p className="m-0 mt-0.5 text-[13px] leading-relaxed text-slate-600">{sentence(cleanDescription(item.description))}</p>
                                     ) : null}
                                   </div>
                                 </li>
@@ -619,7 +645,7 @@ export default function SalesPropertyDetailPage() {
                       type="button"
                       onClick={() => setActivityExpanded((v) => !v)}
                       aria-expanded={activityExpanded}
-                      className="mt-4 inline-flex items-center gap-1 rounded-xl border border-solid border-slate-200 bg-white px-4 py-2 text-sm font-bold text-slate-700 transition hover:border-emerald-300 hover:text-emerald-800 [font-family:inherit]"
+                      className="mt-3 inline-flex items-center gap-1 rounded-md border border-solid border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:border-emerald-300 hover:text-emerald-800 [font-family:inherit]"
                     >
                       {activityExpanded ? "Show less" : `Show all ${visibleAll.length}`}
                     </button>
