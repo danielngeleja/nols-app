@@ -5,12 +5,12 @@ import { useParams } from "next/navigation";
 import Link from "next/link";
 import Image from "next/image";
 import { motion } from "framer-motion";
-import { ArrowRight, ArrowUpRight, Building2, CalendarCheck2, FileText, MapPin, Search, ShieldCheck } from "lucide-react";
+import { ArrowRight, ArrowUpRight, Building2, CalendarCheck2, FileText, MapPin, Search, ShieldCheck, Star } from "lucide-react";
 import apiClient from "@/lib/apiClient";
 import { readSalesPortfolioToken, saveSalesPortfolioToken } from "@/lib/salesPortfolioToken";
 
 type CardPrice = { kind: "NIGHT"; amount: number; currency: string } | { kind: "FIRST_PAYMENT"; amount: number; currency: string; deposit: number };
-type Property = { id: number; slug: string; title: string; type: string; location: string; city: string | null; regionName: string | null; district: string | null; ward: string | null; primaryImage: string | null; rentalMode: string; cardPrice: CardPrice | null };
+type Property = { id: number; slug: string; title: string; type: string; location: string; city: string | null; regionName: string | null; district: string | null; ward: string | null; primaryImage: string | null; rentalMode: string; cardPrice: CardPrice | null; rating: { average: number; count: number } | null };
 type Portfolio = { partner: { name: string; verifyUrl: string | null }; properties: Property[]; total: number; pageSize: number };
 
 function source(): string | undefined {
@@ -96,7 +96,7 @@ export default function SalesPartnerPublicPortfolio() {
           </div>
         </motion.section>
         <div className="sticky top-2 z-20 mt-3 flex flex-col gap-2 rounded-xl border border-solid border-stone-200 bg-white/95 p-2.5 shadow-[0_8px_24px_rgba(38,35,28,0.07)] backdrop-blur-xl sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex min-w-0 gap-1 overflow-x-auto rounded-lg bg-stone-100 p-1" role="group" aria-label="Stay type">{([ ["ALL", "All stays"], ["NIGHTLY", "Short stays"], ["LONG_STAY", "Long stays"] ] as const).map(([value, label]) => <button key={value} type="button" onClick={() => setMode(value)} aria-pressed={mode === value} className={`inline-flex h-8 shrink-0 items-center rounded-md border-0 px-3 text-[12px] font-bold transition ${mode === value ? "bg-[#073f35] text-white shadow-sm" : "bg-transparent text-neutral-500 hover:bg-white hover:text-emerald-800"}`}>{label}</button>)}</div>
+          <div className="flex min-w-0 gap-1 overflow-x-auto rounded-lg bg-stone-100 p-1" role="group" aria-label="Stay type">{([ ["ALL", "All stays"], ["NIGHTLY", "Short stays"], ["LONG_STAY", "Monthly rentals"] ] as const).map(([value, label]) => <button key={value} type="button" onClick={() => setMode(value)} aria-pressed={mode === value} className={`inline-flex h-8 shrink-0 items-center rounded-md border-0 px-3 text-[12px] font-bold transition ${mode === value ? "bg-[#073f35] text-white shadow-sm" : "bg-transparent text-neutral-500 hover:bg-white hover:text-emerald-800"}`}>{label}</button>)}</div>
           <label className="relative block w-full sm:w-64"><Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-neutral-400" /><span className="sr-only">Search stays</span><input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search these stays" className="box-border h-9 w-full rounded-lg border border-solid border-stone-200 bg-stone-50 pl-9 pr-3 text-[12.5px] text-neutral-900 outline-none transition focus:border-emerald-400 focus:bg-white focus:ring-2 focus:ring-emerald-500/10" /></label>
         </div>
         <div className="px-2 pt-5 sm:px-4"><p className="m-0 text-[11px] font-bold uppercase tracking-[0.12em] text-neutral-400">{shown.length} {shown.length === 1 ? "stay" : "stays"}</p>
@@ -104,9 +104,10 @@ export default function SalesPartnerPublicPortfolio() {
           {shown.map((p, index) => <motion.div key={p.id} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.22, delay: Math.min(index, 6) * 0.025 }}>
             <Link href={`/public/properties/${encodeURIComponent(p.slug)}${token ? `?sdv=${token}` : ""}`} className="group grid h-full min-h-40 grid-cols-[minmax(0,1fr)_108px] overflow-hidden rounded-lg border border-solid border-stone-200 bg-white text-neutral-950 no-underline shadow-[0_5px_20px_rgba(38,35,28,0.04)] transition hover:-translate-y-0.5 hover:border-emerald-200 hover:shadow-[0_10px_28px_rgba(6,78,59,0.09)] sm:grid-cols-[minmax(0,1fr)_132px]">
               <div className="flex min-w-0 flex-col px-3 py-3 sm:px-4 sm:py-3.5">
-                <p className="m-0 text-[10px] font-bold uppercase tracking-[0.12em] text-emerald-700">{p.rentalMode === "LONG_STAY" ? "Long stay" : p.type || "Stay"}</p>
+                <p className="m-0 text-[10px] font-bold uppercase tracking-[0.12em] text-emerald-700">{p.rentalMode === "LONG_STAY" ? "Monthly rental" : p.type || "Stay"}</p>
                 <h3 className="m-0 mt-1 line-clamp-2 text-[15px] font-bold leading-5 text-neutral-950">{p.title}</h3>
                 <p className="m-0 mt-1 flex min-w-0 items-start gap-1 text-[12px] leading-4 text-neutral-500"><MapPin className="mt-0.5 h-3 w-3 shrink-0" /><span className="line-clamp-2 min-w-0">{place(p)}</span></p>
+                {p.rating?.count ? <p className="m-0 mt-1 flex items-center gap-1 text-[11px] text-neutral-600" aria-label={`Rated ${p.rating.average.toFixed(1)} out of 5 from ${p.rating.count} ${p.rating.count === 1 ? "review" : "reviews"}`}><Star className="h-3 w-3 fill-amber-400 text-amber-400" aria-hidden="true" /><strong className="tabular-nums text-neutral-900">{p.rating.average.toFixed(1)}</strong><span>({p.rating.count} {p.rating.count === 1 ? "review" : "reviews"})</span></p> : null}
                 <div className="mt-auto min-w-0 border-0 border-t border-solid border-stone-100 pt-2.5">
                   {p.cardPrice?.kind === "FIRST_PAYMENT" ? <>
                     <div className="flex items-end justify-between gap-2"><div className="min-w-0"><p className="m-0 text-[10px] font-medium text-neutral-500">First payment after confirmation</p><strong className="mt-0.5 block text-[16px] font-bold tabular-nums tracking-tight text-emerald-800">{money(p.cardPrice.amount, p.cardPrice.currency)}</strong></div><span className="grid h-7 w-7 shrink-0 place-items-center rounded-md bg-emerald-50 text-emerald-800 transition group-hover:bg-emerald-100" aria-hidden="true"><ArrowUpRight className="h-4 w-4" /></span></div>

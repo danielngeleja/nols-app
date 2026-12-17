@@ -73,8 +73,16 @@ publicRouter.get("/:code", publicLimit, asyncHandler(async (req, res) => {
   ]);
   res.setHeader("Cache-Control", "no-store");
   const systemCommission = Number(settings?.commissionPercent ?? 0);
+  const reviewRows = properties.length ? await db.propertyReview.groupBy({
+    by: ["propertyId"],
+    where: { propertyId: { in: properties.map((property: any) => property.id) }, isPublished: true, isHidden: false },
+    _avg: { rating: true }, _count: { _all: true },
+  }).catch(() => []) : [];
+  const ratings = new Map<number, { average: number; count: number }>(reviewRows
+    .filter((row: any) => row._count?._all > 0 && row._avg?.rating)
+    .map((row: any) => [Number(row.propertyId), { average: Number(Number(row._avg.rating).toFixed(1)), count: Number(row._count._all) }]));
   const cards = properties.map((property: any) => {
-    const card = toPublicCard(property);
+    const card = { ...toPublicCard(property), rating: ratings.get(Number(property.id)) ?? null };
     if (card.rentalMode === "LONG_STAY") {
       const terms = property.longStayListing ? publicLongStayView(property.longStayListing, []) : null;
       const quote = terms ? publicLongStayPrice(terms, longStayRates) : null;
