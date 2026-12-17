@@ -1,7 +1,7 @@
 -- Admin controls for collection referrals (docs/SALES_DISTRIBUTION.md, Collection referrals).
 -- Additive only. Referral earning stays off until an admin switches it on.
 
-ALTER TABLE `SystemSetting`
+ALTER TABLE `systemsetting`
   ADD COLUMN `salesReferralsEnabled` BOOLEAN NOT NULL DEFAULT false,
   ADD COLUMN `salesReferralMonthlyCap` DECIMAL(12, 2) NOT NULL DEFAULT 300000.00,
   ADD COLUMN `salesReferralsChangedAt` DATETIME(3) NULL,
