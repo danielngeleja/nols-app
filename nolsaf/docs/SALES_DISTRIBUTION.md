@@ -29,9 +29,10 @@ profile bio or message; it does not claim to publish to Instagram.
 | All property bookings | Aggregate bookings for the partner's currently approved properties with verified or active attribution, from every channel. It is displayed separately from link-attributed bookings. |
 | Long stay reservations | `SalesPortfolioTenancy` rows for a tenancy reservation created from the link, with current tenancy status grouped as in progress, active, closed or cancelled. These are separate from stay bookings. |
 
-The activity graph groups recorded collection opens, plus activity for the
+The active-days view groups recorded collection opens, plus activity for the
 partner's currently approved attributed properties, by UTC calendar day for the selected
-7/30/90-day period. Property rows are paged and can be searched or sorted;
+7/30/90-day period. It shows only days with recorded activity, with values and
+bar lengths calculated from those events. Property rows are paged and can be searched or sorted;
 each row shows the matching booking model for that property's rental mode.
 “Verified” and “Earning active” describe the property's Sales Partner
 attribution, not the listing's public approval state.
