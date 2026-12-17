@@ -21,7 +21,7 @@ export async function recordPortfolioBooking(db: any, token: unknown, bookingId:
       if (partner?.userId === booking.userId) return false;
     }
     const attributed = await db.propertySalesAttribution.findFirst({
-      where: { propertyId: booking.propertyId, salesPartnerId: visit.partnerId, status: "ACTIVE" },
+      where: { propertyId: booking.propertyId, salesPartnerId: visit.partnerId, status: { in: ["VERIFIED", "ACTIVE"] } },
       select: { id: true },
     });
     if (!attributed) return false;
@@ -51,7 +51,7 @@ export async function recordPortfolioTenancy(db: any, token: unknown, tenancyId:
     const partner = await db.salesPartnerProfile.findUnique({ where: { id: visit.partnerId }, select: { userId: true } });
     if (partner?.userId === tenancy.tenantId) return false;
     const attributed = await db.propertySalesAttribution.findFirst({
-      where: { propertyId: tenancy.propertyId, salesPartnerId: visit.partnerId, status: "ACTIVE" }, select: { id: true },
+      where: { propertyId: tenancy.propertyId, salesPartnerId: visit.partnerId, status: { in: ["VERIFIED", "ACTIVE"] } }, select: { id: true },
     });
     if (!attributed) return false;
     const opened = await db.salesPortfolioPropertyOpen.findFirst({

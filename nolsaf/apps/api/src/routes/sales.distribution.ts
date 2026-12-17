@@ -14,7 +14,7 @@ import { propertyRef } from "../lib/salesReference.js";
 const db = prisma as any;
 const publicRouter = Router();
 const partnerRouter = Router();
-const codePattern = /^[A-Za-z0-9_-]{4,30}$/;
+const codePattern = /^[a-f0-9]{20}$/;
 const rangeSchema = z.coerce.number().int().refine((n) => [7, 30, 90].includes(n)).default(30);
 const sourceSchema = z.enum(PORTFOLIO_SOURCES).optional();
 const publicLimit = rateLimitWithRedis({ windowMs: 60_000, limit: 90, standardHeaders: "draft-7", legacyHeaders: false });
@@ -29,18 +29,18 @@ async function livePartner(code: string) {
   const now = new Date();
   return db.salesPartnerProfile.findFirst({
     where: {
-      agentCode: code,
+      distributionCode: code,
       status: "ACTIVE",
       user: { suspendedAt: null, isDisabled: { not: true } },
       contracts: { some: { status: { in: [...CONTRACT_EARNING_STATUSES] }, startsAt: { lte: now }, expiresAt: { gt: now } } },
     },
-    select: { id: true, agentCode: true, region: true, user: { select: { id: true, name: true, fullName: true, avatarUrl: true } } },
+    select: { id: true, region: true, user: { select: { id: true, name: true, fullName: true, avatarUrl: true } } },
   });
 }
 
 const activeProperty = (partnerId: number) => ({
   status: "APPROVED",
-  salesAttributions: { some: { salesPartnerId: partnerId, status: "ACTIVE" } },
+  salesAttributions: { some: { salesPartnerId: partnerId, status: { in: ["VERIFIED", "ACTIVE"] } } },
 });
 
 /** Public profile shows only live, approved properties. No owner or guest data. */
@@ -66,7 +66,7 @@ publicRouter.get("/:code", publicLimit, asyncHandler(async (req, res) => {
     }),
   ]);
   res.setHeader("Cache-Control", "public, max-age=30");
-  return res.json({ partner: { code: partner.agentCode, name: partner.user?.fullName || partner.user?.name || "NoLSAF Sales Partner", region: partner.region, avatarUrl: partner.user?.avatarUrl || null }, properties: properties.map(toPublicCard), total, page, pageSize });
+  return res.json({ partner: { name: partner.user?.fullName || partner.user?.name || "NoLSAF partner", region: partner.region }, properties: properties.map(toPublicCard), total, page, pageSize });
 }));
 
 const openSchema = z.object({ token: z.string().regex(PORTFOLIO_TOKEN).nullish(), source: sourceSchema }).strict();
@@ -119,7 +119,11 @@ partnerRouter.get("/distribution", asyncHandler(async (req: SalesAuthedRequest, 
   if (!parsed.success) return res.status(400).json({ error: "Choose 7, 30 or 90 days" });
   const days = parsed.data;
   const since = new Date(Date.now() - days * 86_400_000);
-  const partner = await db.salesPartnerProfile.findUnique({ where: { id: partnerId }, select: { agentCode: true } });
+  let partner = await db.salesPartnerProfile.findUnique({ where: { id: partnerId }, select: { distributionCode: true } });
+  if (partner && !partner.distributionCode) {
+    await db.salesPartnerProfile.updateMany({ where: { id: partnerId, distributionCode: null }, data: { distributionCode: newPortfolioToken().slice(0, 20) } });
+    partner = await db.salesPartnerProfile.findUnique({ where: { id: partnerId }, select: { distributionCode: true } });
+  }
   const properties = await db.property.findMany({
     where: activeProperty(partnerId), orderBy: { id: "desc" },
     select: { id: true, title: true, nrmsBookingKey: true, city: true, regionName: true },
@@ -167,7 +171,7 @@ partnerRouter.get("/distribution", asyncHandler(async (req: SalesAuthedRequest, 
   }
   res.setHeader("Cache-Control", "no-store");
   return res.json({
-    url: `${publicOrigin()}/public/sales-partner/${encodeURIComponent(partner?.agentCode || "")}`,
+    url: `${publicOrigin()}/public/sales-partner/${encodeURIComponent(partner?.distributionCode || "")}`,
     days,
     summary: { properties: properties.length, portfolioOpens, visitorSessions: visits, propertyOpens: opens.reduce((n: number, row: any) => n + Number(row._count.id || 0), 0), referredBookings: referred.length, referredReservations: referredTenancies.length, ...totals, tenancy: tenancyTotals },
     sources: sources.map((row: any) => ({ source: row.source || "direct", opens: Number(row._count.id || 0) })),

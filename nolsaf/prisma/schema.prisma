@@ -8494,6 +8494,8 @@ model SalesPartnerProfile {
 
   /// Server-generated business identifier, for example NSA-DAR-0042
   agentCode String @unique @db.VarChar(30)
+  /// Opaque public collection path; never expose the internal agentCode to guests.
+  distributionCode String? @unique @db.VarChar(24)
   status    String @default("PENDING") @db.VarChar(20)
   level     String @default("STARTER") @db.VarChar(30)
 

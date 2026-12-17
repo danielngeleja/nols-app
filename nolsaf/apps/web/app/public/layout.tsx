@@ -12,6 +12,7 @@ import { CurrencyProvider } from "@/contexts/CurrencyContext";
 
 export default function PublicLayout({ children }: { children: ReactNode }) {
   const pathname = usePathname();
+  const isPartnerCollection = pathname.startsWith("/public/sales-partner/");
   const lastPropertyOpen = useRef("");
 
   // Agency Desk booking links land on public pages with ?ag=...
@@ -33,7 +34,7 @@ export default function PublicLayout({ children }: { children: ReactNode }) {
   return (
     <CurrencyProvider>
     <div className="min-h-screen bg-slate-50">
-      <PublicHeader />
+      {isPartnerCollection ? null : <PublicHeader />}
       <div className="relative min-h-screen" style={{ ['--footer-height' as any]: '0px' }}>
         <AnimatePresence mode="wait" initial={false}>
           <motion.div

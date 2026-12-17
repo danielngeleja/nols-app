@@ -1,7 +1,9 @@
 # Sales Partner distribution portfolio
 
-The public URL `/public/sales-partner/{agentCode}` is stable. It displays only
-approved properties with an active attribution to a partner whose Sales Partner
+The public URL `/public/sales-partner/{distributionCode}` is stable. The opaque
+public code is generated on first use and does not disclose the partner's
+internal agent number. It displays only
+approved properties with a verified or active attribution to a partner whose Sales Partner
 profile and contract are currently active. The partner's name and region are
 public; owner and guest details are never returned. Removing approval or
 attribution removes the property from the next uncached public collection response
@@ -35,6 +37,7 @@ It never changes prices, payment, owner visibility, Agency Desk attribution or
 Sales Partner commission. The booking status remains the source of truth for
 outcomes, so status changes update the report without a second ledger.
 
-The database change is the forward-only
-`20261217120000_sales_partner_distribution` migration. Deploy the migration
+The database changes are the forward-only
+`20261217120000_sales_partner_distribution` and
+`20261217140000_sales_distribution_public_code` migrations. Deploy both
 before the API and web changes using the normal staging and release gates.

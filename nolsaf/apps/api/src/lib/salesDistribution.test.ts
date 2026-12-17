@@ -20,7 +20,7 @@ describe("Sales Partner distribution reporting", () => {
       salesPortfolioBooking: { create },
     };
     expect(await recordPortfolioBooking(db, "a".repeat(32), 19)).toBe(true);
-    expect(db.propertySalesAttribution.findFirst).toHaveBeenCalledWith({ where: { propertyId: 42, salesPartnerId: 3, status: "ACTIVE" }, select: { id: true } });
+    expect(db.propertySalesAttribution.findFirst).toHaveBeenCalledWith({ where: { propertyId: 42, salesPartnerId: 3, status: { in: ["VERIFIED", "ACTIVE"] } }, select: { id: true } });
     expect(db.salesPortfolioPropertyOpen.findFirst).toHaveBeenCalledWith({ where: { visitId: 7, partnerId: 3, propertyId: 42 }, select: { id: true } });
     expect(create).toHaveBeenCalledWith({ data: { bookingId: 19, visitId: 7, partnerId: 3, propertyId: 42 } });
     db.propertySalesAttribution.findFirst.mockResolvedValue(null);
