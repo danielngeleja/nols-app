@@ -1110,6 +1110,14 @@ export async function createUserNotification(db: Pick<Prisma.TransactionClient, 
         title: "Assisted listing paused",
         body: `"${data.propertyTitle || "A listing"}" was paused${data.reason ? `: ${data.reason}` : " while NoLSAF checks with the owner"}. You cannot edit it until NoLSAF resolves it.`
       },
+      sales_distribution_paused: {
+        title: "Your collection link is paused",
+        body: `NoLSAF paused your public collection${data.reason ? `: ${data.reason}` : ""}. Guests opening the link see that it is unavailable. Your earnings are not affected.`
+      },
+      sales_distribution_resumed: {
+        title: "Your collection link is back",
+        body: "NoLSAF resumed your public collection. Guests can open your link again."
+      },
       long_stay_cancelled: {
         title: "Long stay cancelled by the landlord",
         body: `The landlord cancelled your booking for "${data.propertyTitle || "the home"}". You get the first month and the service fee back in full; NoLSAF will contact you about the refund.`

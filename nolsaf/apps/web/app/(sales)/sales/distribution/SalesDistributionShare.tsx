@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Check, ChevronDown, Copy, ExternalLink, Globe2, Instagram, Link2, MessageCircle, Share2 } from "lucide-react";
+import { Check, ChevronDown, Copy, ExternalLink, Globe2, Instagram, Link2, MessageCircle, QrCode, Share2, Smartphone } from "lucide-react";
 
 export default function SalesDistributionShare({ url }: { url: string }) {
   const [open, setOpen] = useState(false);
@@ -17,6 +17,23 @@ export default function SalesDistributionShare({ url }: { url: string }) {
     document.addEventListener("keydown", closeEscape);
     return () => { document.removeEventListener("mousedown", closeOutside); document.removeEventListener("keydown", closeEscape); };
   }, [open]);
+
+  const [canShare, setCanShare] = useState(false);
+  useEffect(() => { setCanShare(typeof navigator !== "undefined" && typeof navigator.share === "function"); }, []);
+  const nativeShare = async () => {
+    try { await navigator.share({ title: "NoLSAF stays", text: "Explore these NoLSAF stays", url: tracked("other") }); } catch { /* Cancelled. */ }
+  };
+  // Print it on cards, flyers or a front desk sign; scans are reported as "QR code".
+  const downloadQr = async () => {
+    try {
+      const QRCode = (await import("qrcode")).default;
+      const data = await QRCode.toDataURL(tracked("qr"), { width: 1024, margin: 2, color: { dark: "#073f35", light: "#ffffff" } });
+      const link = document.createElement("a");
+      link.href = data;
+      link.download = "NoLSAF-collection-qr.png";
+      link.click();
+    } catch { /* The menu stays usable. */ }
+  };
 
   const copy = async (channel: string) => {
     try {
@@ -36,6 +53,8 @@ export default function SalesDistributionShare({ url }: { url: string }) {
       <button role="menuitem" type="button" onClick={() => { void copy("website"); setOpen(false); }} className="flex w-full items-center gap-2 rounded-md border-0 bg-white px-3 py-2 text-left text-xs font-semibold text-slate-700 hover:bg-slate-50"><Globe2 className="h-4 w-4" />Copy for website</button>
       <a role="menuitem" href={`https://wa.me/?text=${encodeURIComponent(`Explore these NoLSAF stays: ${tracked("whatsapp")}`)}`} target="_blank" rel="noopener noreferrer" onClick={() => setOpen(false)} className="flex items-center gap-2 rounded-md px-3 py-2 text-xs font-semibold text-slate-700 no-underline hover:bg-slate-50"><MessageCircle className="h-4 w-4" />WhatsApp</a>
       <a role="menuitem" href={`https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(tracked("facebook"))}`} target="_blank" rel="noopener noreferrer" onClick={() => setOpen(false)} className="flex items-center gap-2 rounded-md px-3 py-2 text-xs font-semibold text-slate-700 no-underline hover:bg-slate-50"><Share2 className="h-4 w-4" />Facebook</a>
+      {canShare ? <button role="menuitem" type="button" onClick={() => { void nativeShare(); setOpen(false); }} className="flex w-full items-center gap-2 rounded-md border-0 bg-white px-3 py-2 text-left text-xs font-semibold text-slate-700 hover:bg-slate-50"><Smartphone className="h-4 w-4" />Share from this phone</button> : null}
+      <button role="menuitem" type="button" onClick={() => { void downloadQr(); setOpen(false); }} className="flex w-full items-center gap-2 rounded-md border-0 bg-white px-3 py-2 text-left text-xs font-semibold text-slate-700 hover:bg-slate-50"><QrCode className="h-4 w-4" />Download QR code</button>
       <a role="menuitem" href={url} target="_blank" rel="noopener noreferrer" onClick={() => setOpen(false)} className="flex items-center gap-2 rounded-md border-0 border-t border-solid border-slate-100 px-3 py-2 text-xs font-semibold text-slate-700 no-underline hover:bg-slate-50"><ExternalLink className="h-4 w-4" />Preview page</a>
     </div> : null}
   </div>;

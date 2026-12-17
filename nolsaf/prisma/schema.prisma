@@ -8496,6 +8496,15 @@ model SalesPartnerProfile {
   agentCode String @unique @db.VarChar(30)
   /// Opaque public collection path; never expose the internal agentCode to guests.
   distributionCode String? @unique @db.VarChar(24)
+  /// The partner's own switch for the public collection (docs/SALES_DISTRIBUTION.md).
+  distributionEnabled  Boolean   @default(true)
+  /// FULL or FIRST: how the partner's name appears on the public collection.
+  distributionNameStyle String   @default("FULL") @db.VarChar(10)
+  /// Short public welcome line. Contact details and links are refused.
+  distributionNote     String?   @db.VarChar(280)
+  /// Set by an admin to take a collection offline (protective, audited).
+  distributionPausedAt DateTime?
+  distributionPauseReason String? @db.VarChar(300)
   status    String @default("PENDING") @db.VarChar(20)
   level     String @default("STARTER") @db.VarChar(30)
 
@@ -11867,6 +11876,21 @@ model SalesPortfolioTenancy {
   @@index([partnerId, createdAt])
   @@index([partnerId, propertyId, createdAt])
   @@map("sales_portfolio_tenancy")
+}
+
+/// A partner's choice for one property in their public collection: pinned to
+/// the top or hidden. Eligibility (approval + active attribution) is still
+/// checked on every read; this row can only narrow or order the collection.
+model SalesPortfolioItem {
+  id         Int      @id @default(autoincrement())
+  partnerId  Int
+  propertyId Int
+  pinned     Boolean  @default(false)
+  hidden     Boolean  @default(false)
+  updatedAt  DateTime @default(now()) @updatedAt
+
+  @@unique([partnerId, propertyId])
+  @@map("sales_portfolio_item")
 }
 
 /// A Sales Partner asks NoLSAF to switch long stay on for the owner of an

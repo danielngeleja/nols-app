@@ -1,5 +1,34 @@
 import { describe, expect, it, vi } from "vitest";
-import { bookingOutcome, recordPortfolioBooking, recordPortfolioTenancy } from "./salesDistribution.js";
+import { bookingOutcome, checkCollectionNote, eatDayKeys, eatPeriodStart, isLikelyBot, publicPartnerName, recordPortfolioBooking, recordPortfolioTenancy } from "./salesDistribution.js";
+
+describe("distribution helpers", () => {
+  it("starts periods at EAT midnight", () => {
+    // 22:30 UTC on 16 Dec is 01:30 EAT on 17 Dec, so a 1-day period is 17 Dec EAT.
+    const now = new Date("2026-12-16T22:30:00Z");
+    expect(eatPeriodStart(1, now).toISOString()).toBe("2026-12-16T21:00:00.000Z");
+    expect(eatDayKeys(2, now)).toEqual(["2026-12-16", "2026-12-17"]);
+  });
+
+  it("keeps contact details out of the public note", () => {
+    expect(checkCollectionNote("WhatsApp +255 712 345 678").ok).toBe(false);
+    expect(checkCollectionNote("email me at asha@example.com").ok).toBe(false);
+    expect(checkCollectionNote("see www.example.com").ok).toBe(false);
+    expect(checkCollectionNote("  Places I checked   in person. ")).toEqual({ ok: true, note: "Places I checked in person." });
+    expect(checkCollectionNote("")).toEqual({ ok: true, note: null });
+  });
+
+  it("recognises previews but not phone browsers", () => {
+    expect(isLikelyBot("facebookexternalhit/1.1")).toBe(true);
+    expect(isLikelyBot("WhatsApp/2.23.20.0 A")).toBe(true);
+    expect(isLikelyBot("")).toBe(true);
+    expect(isLikelyBot("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0) AppleWebKit/605.1.15 Instagram 300.0")).toBe(false);
+  });
+
+  it("shows only the first name when asked", () => {
+    expect(publicPartnerName({ fullName: "Asha Mollel" }, "FIRST")).toBe("Asha");
+    expect(publicPartnerName({ fullName: "Asha Mollel" }, "FULL")).toBe("Asha Mollel");
+  });
+});
 
 describe("Sales Partner distribution reporting", () => {
   it("keeps completed, confirmed, unfinished and cancelled bookings distinct", () => {

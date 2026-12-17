@@ -12,6 +12,7 @@ import apiClient from "@/lib/apiClient";
 import SalesShell from "@/components/SalesShell";
 import SalesPageHeader from "@/components/sales/SalesPageHeader";
 import RegionVisitRequests from "@/components/sales/RegionVisitRequests";
+import RegionDistribution from "@/components/sales/RegionDistribution";
 
 type Dashboard = {
   region: { code: string; name: string; overridePercent: number; leadSince: string | null };
@@ -136,6 +137,8 @@ export default function SalesRegionPage() {
             )}
 
             <RegionVisitRequests />
+
+            <RegionDistribution />
 
             <section className="mt-5 overflow-hidden rounded-lg border border-solid border-slate-200 bg-white">
               <h2 className="m-0 border-0 border-b border-solid border-slate-100 px-4 py-3 text-sm font-bold text-slate-900">Teams</h2>

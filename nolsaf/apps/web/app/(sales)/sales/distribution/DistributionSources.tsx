@@ -4,8 +4,8 @@ import { useState } from "react";
 
 export type DistributionSource = { source: string; opens: number; propertyOpens: number; bookings: number; reservations: number };
 
-const names: Record<string, string> = { instagram: "Instagram", whatsapp: "WhatsApp", facebook: "Facebook", tiktok: "TikTok", website: "Website", search: "Search", copy: "Copied link", direct: "Direct / unknown", other: "Other" };
-const colors: Record<string, string> = { instagram: "#c05a91", whatsapp: "#159a75", facebook: "#4771bd", tiktok: "#263544", website: "#398eac", search: "#d29a43", copy: "#7e70b2", direct: "#0b7066", other: "#8a99a9" };
+const names: Record<string, string> = { instagram: "Instagram", whatsapp: "WhatsApp", facebook: "Facebook", tiktok: "TikTok", website: "Website", search: "Search", copy: "Copied link", qr: "QR code", direct: "Direct / unknown", other: "Other" };
+const colors: Record<string, string> = { instagram: "#c05a91", whatsapp: "#159a75", facebook: "#4771bd", tiktok: "#263544", website: "#398eac", search: "#d29a43", copy: "#7e70b2", qr: "#a4703a", direct: "#0b7066", other: "#8a99a9" };
 const radius = 51;
 const circumference = 2 * Math.PI * radius;
 const number = (value: number) => value.toLocaleString("en-US");

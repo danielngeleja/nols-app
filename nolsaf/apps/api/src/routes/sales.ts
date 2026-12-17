@@ -41,6 +41,7 @@ import { salesEventRequestsRouter } from "./eventHire.requests.js";
 import { salesEventOperationsRouter } from "./eventHire.operations.js";
 import agencyGroupConfirmRouter from "./agency.groupConfirm.js";
 import adminSalesAgencyRouter from "./admin.sales.agency.js";
+import adminSalesDistributionRouter from "./admin.sales.distribution.js";
 
 export function registerSalesRoutes(app: Express): void {
   // Workspace discovery and selection live under /api/me/* because they are
@@ -96,4 +97,5 @@ export function registerSalesRoutes(app: Express): void {
   app.use("/api/admin/sales", adminSalesVisitRequestsRouter as RequestHandler);
   app.use("/api/admin/sales", adminSalesAgencyRouter as RequestHandler);
   app.use("/api/admin/sales", adminSalesAssistedListingsRouter as RequestHandler);
+  app.use("/api/admin/sales", adminSalesDistributionRouter as RequestHandler);
 }

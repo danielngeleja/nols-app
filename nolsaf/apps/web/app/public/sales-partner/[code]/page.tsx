@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import Image from "next/image";
 import { motion } from "framer-motion";
@@ -10,12 +10,12 @@ import apiClient from "@/lib/apiClient";
 import { readSalesPortfolioToken, saveSalesPortfolioToken } from "@/lib/salesPortfolioToken";
 
 type CardPrice = { kind: "NIGHT"; amount: number; currency: string } | { kind: "FIRST_PAYMENT"; amount: number; currency: string; deposit: number };
-type Property = { id: number; slug: string; title: string; type: string; location: string; city: string | null; regionName: string | null; district: string | null; ward: string | null; primaryImage: string | null; rentalMode: string; cardPrice: CardPrice | null; rating: { average: number; count: number } | null };
-type Portfolio = { partner: { name: string; verifyUrl: string | null }; properties: Property[]; total: number; pageSize: number };
+type Property = { pinned?: boolean; slug: string; title: string; type: string; location: string; city: string | null; regionName: string | null; district: string | null; ward: string | null; primaryImage: string | null; rentalMode: string; cardPrice: CardPrice | null; rating: { average: number; count: number } | null };
+type Portfolio = { partner: { name: string; note: string | null; verifyUrl: string | null }; properties: Property[]; total: number; pageSize: number };
 
 function source(): string | undefined {
   const value = new URLSearchParams(window.location.search).get("channel")?.toLowerCase();
-  if (value && ["instagram", "facebook", "whatsapp", "tiktok", "website", "search", "copy", "other"].includes(value)) return value;
+  if (value && ["instagram", "facebook", "whatsapp", "tiktok", "website", "search", "copy", "qr", "other"].includes(value)) return value;
   try {
     const referrer = new URL(document.referrer);
     const host = referrer.hostname.toLowerCase();
@@ -41,8 +41,15 @@ function place(property: Property): string {
   return parts.map((part) => part.toLocaleLowerCase().replace(/\b\p{L}/gu, (letter) => letter.toLocaleUpperCase())).join(", ");
 }
 
+/** A single-stay share link (?stay=slug) opens the collection, records the visit, then shows that stay. */
+function requestedStay(): string | null {
+  const value = new URLSearchParams(window.location.search).get("stay");
+  return value && /^[a-z0-9-]{1,220}$/i.test(value) ? value : null;
+}
+
 export default function SalesPartnerPublicPortfolio() {
   const { code } = useParams<{ code: string }>();
+  const router = useRouter();
   const [data, setData] = useState<Portfolio | null>(null);
   const [token, setToken] = useState<string | null>(null);
   const [query, setQuery] = useState("");
@@ -61,17 +68,27 @@ export default function SalesPartnerPublicPortfolio() {
         const pages = Math.ceil(first.data.total / first.data.pageSize);
         const rest = pages > 1 ? await Promise.all(Array.from({ length: pages - 1 }, (_, i) => apiClient.get<Portfolio>(`/api/public/sales-portfolios/${encoded}`, { params: { page: i + 2 } }))) : [];
         if (cancelled) return;
-        setData({ ...first.data, properties: [first.data, ...rest.map((r) => r.data)].flatMap((r) => r.properties) });
+        const all = [first.data, ...rest.map((r) => r.data)].flatMap((r) => r.properties);
+        const stay = requestedStay();
+        // Only a stay that is in this collection; anything else just shows the collection.
+        const target = stay && all.some((p) => p.slug === stay) ? stay : null;
+        if (!target) setData({ ...first.data, properties: all });
         if (openedCode.current !== encoded) {
           openedCode.current = encoded;
-          void apiClient.post<{ token: string | null }>(`/api/public/sales-portfolios/${encoded}/open`, { token: readSalesPortfolioToken(), source: source() })
-            .then((visit) => { if (!cancelled && visit.data?.token) { saveSalesPortfolioToken(visit.data.token); setToken(visit.data.token); } })
-            .catch(() => undefined);
-        }
+          const visit = apiClient.post<{ token: string | null }>(`/api/public/sales-portfolios/${encoded}/open`, { token: readSalesPortfolioToken(), source: source() })
+            .then((response) => { const value = response.data?.token || null; if (value) saveSalesPortfolioToken(value); if (!cancelled && value) setToken(value); return value; })
+            .catch(() => null);
+          if (target) {
+            const value = await visit;
+            if (!cancelled) { redirecting = true; router.replace(`/public/properties/${encodeURIComponent(target)}${value ? `?sdv=${value}` : ""}`); }
+            return;
+          }
+        } else if (target) setData({ ...first.data, properties: all });
       } catch (cause: any) {
         if (!cancelled) setError(cause?.response?.status === 404 ? "This collection is unavailable right now." : "We couldn't load these stays. Please try again.");
-      } finally { if (!cancelled) setLoading(false); }
+      } finally { if (!cancelled && !redirecting) setLoading(false); }
     };
+    let redirecting = false;
     void load();
     return () => { cancelled = true; };
   }, [code]);
@@ -87,7 +104,7 @@ export default function SalesPartnerPublicPortfolio() {
         <motion.section initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.28 }} className="relative overflow-hidden rounded-[14px] bg-[#073f35] px-5 pb-6 pt-4 text-white shadow-[0_14px_38px_rgba(7,63,53,0.14)] sm:px-8 sm:pb-7 sm:pt-5">
           <div aria-hidden className="pointer-events-none absolute -right-20 -top-28 h-64 w-64 rounded-full border border-white/10" />
           <div className="relative flex items-center justify-between gap-3"><Link href="/public" className="inline-flex items-center gap-2 text-sm font-bold text-white no-underline"><Image src="/assets/NoLS2025-04.png" alt="" width={24} height={24} className="h-6 w-6 object-contain brightness-0 invert" />NoLSAF</Link><Link href="/public/properties" className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-100 no-underline hover:text-white">All stays <ArrowUpRight className="h-3.5 w-3.5" /></Link></div>
-          <div className="relative mt-6 max-w-2xl"><p className="m-0 text-[11px] font-bold uppercase tracking-[0.18em] text-emerald-200/75">Shared by {data.partner.name}</p><h1 className="m-0 mt-1.5 text-2xl font-bold tracking-tight text-white sm:text-3xl">Explore your next stay</h1><p className="m-0 mt-2 text-sm leading-6 text-emerald-50/75">Browse these places, find the right fit, then book on NoLSAF.</p></div>
+          <div className="relative mt-6 max-w-2xl"><p className="m-0 text-[11px] font-bold uppercase tracking-[0.18em] text-emerald-200/75">Shared by {data.partner.name}</p><h1 className="m-0 mt-1.5 text-2xl font-bold tracking-tight text-white sm:text-3xl">Explore your next stay</h1><p className="m-0 mt-2 text-sm leading-6 text-emerald-50/75">Browse these places, find the right fit, then book on NoLSAF.</p>{data.partner.note ? <p className="m-0 mt-3 max-w-xl whitespace-pre-line border-0 border-l-2 border-solid border-emerald-200/50 pl-3 text-[13px] italic leading-5 text-emerald-50/90">{data.partner.note}</p> : null}</div>
           <div className="relative mt-5 border-0 border-t border-solid border-white/15">
             <span aria-hidden="true" className="pointer-events-none absolute left-[16.666%] right-[16.666%] top-[30px] h-px bg-gradient-to-r from-emerald-200/65 via-emerald-200/40 to-emerald-200/65" />
             <ol aria-label="How to book" className="relative m-0 grid list-none grid-cols-3 gap-0 p-0 pt-4">
@@ -101,10 +118,10 @@ export default function SalesPartnerPublicPortfolio() {
         </div>
         <div className="px-2 pt-5 sm:px-4"><p className="m-0 text-[11px] font-bold uppercase tracking-[0.12em] text-neutral-400">{shown.length} {shown.length === 1 ? "stay" : "stays"}</p>
         {shown.length ? <div className="mt-3 grid gap-3 md:grid-cols-2">
-          {shown.map((p, index) => <motion.div key={p.id} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.22, delay: Math.min(index, 6) * 0.025 }}>
+          {shown.map((p, index) => <motion.div key={p.slug} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.22, delay: Math.min(index, 6) * 0.025 }}>
             <Link href={`/public/properties/${encodeURIComponent(p.slug)}${token ? `?sdv=${token}` : ""}`} className="group grid h-full min-h-40 grid-cols-[minmax(0,1fr)_108px] overflow-hidden rounded-lg border border-solid border-stone-200 bg-white text-neutral-950 no-underline shadow-[0_5px_20px_rgba(38,35,28,0.04)] transition hover:-translate-y-0.5 hover:border-emerald-200 hover:shadow-[0_10px_28px_rgba(6,78,59,0.09)] sm:grid-cols-[minmax(0,1fr)_132px]">
               <div className="flex min-w-0 flex-col px-3 py-3 sm:px-4 sm:py-3.5">
-                <p className="m-0 text-[10px] font-bold uppercase tracking-[0.12em] text-emerald-700">{p.rentalMode === "LONG_STAY" ? "Monthly rental" : p.type || "Stay"}</p>
+                <p className="m-0 flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.12em] text-emerald-700">{p.rentalMode === "LONG_STAY" ? "Monthly rental" : p.type || "Stay"}{p.pinned ? <span className="rounded bg-amber-50 px-1.5 py-0.5 text-[9px] normal-case tracking-normal text-amber-800">Recommended</span> : null}</p>
                 <h3 className="m-0 mt-1 line-clamp-2 text-[15px] font-bold leading-5 text-neutral-950">{p.title}</h3>
                 <p className="m-0 mt-1 flex min-w-0 items-start gap-1 text-[12px] leading-4 text-neutral-500"><MapPin className="mt-0.5 h-3 w-3 shrink-0" /><span className="line-clamp-2 min-w-0">{place(p)}</span></p>
                 {p.rating?.count ? <p className="m-0 mt-1 flex items-center gap-1 text-[11px] text-neutral-600" aria-label={`Rated ${p.rating.average.toFixed(1)} out of 5 from ${p.rating.count} ${p.rating.count === 1 ? "review" : "reviews"}`}><Star className="h-3 w-3 fill-amber-400 text-amber-400" aria-hidden="true" /><strong className="tabular-nums text-neutral-900">{p.rating.average.toFixed(1)}</strong><span>({p.rating.count} {p.rating.count === 1 ? "review" : "reviews"})</span></p> : null}
