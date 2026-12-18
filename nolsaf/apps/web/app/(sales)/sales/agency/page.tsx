@@ -14,7 +14,6 @@ import {
 } from "lucide-react";
 import apiClient from "@/lib/apiClient";
 import SalesShell, { codeLabel, statusTone } from "@/components/SalesShell";
-import SalesPageHeader from "@/components/sales/SalesPageHeader";
 import AgencyTabs from "@/components/sales/AgencyTabs";
 import TourPicker, { type TourOption } from "@/components/sales/TourPicker";
 import InfoTip from "@/components/sales/InfoTip";
@@ -443,16 +442,22 @@ export default function SalesAgencyPage() {
     <SalesShell>
       <div id="sales-agency" className="space-y-4">
         <style>{`#sales-agency, #sales-agency * { box-sizing: border-box; }`}</style>
-        <SalesPageHeader
-          icon={Handshake}
-          title="Agency Desk"
-          description="Bring guests, groups and tours to NoLSAF. Your clients always book and pay NoLSAF directly, and you earn on completed, paid stays and tours."
-          actions={status?.status === "ACTIVE" && !unavailable ? (
-            <button type="button" className={`${primary} w-full justify-center sm:w-auto`} onClick={() => { setCreating((v) => !v); setError(""); }}>
-              {creating ? <X className="h-4 w-4" /> : <Plus className="h-4 w-4" />}{creating ? "Close" : "New booking link"}
+        {/* Same dark band as Hired events, so the partner desks read as one family. */}
+        <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2.5 rounded-md bg-[#0d302a] px-3 py-2.5 text-white sm:px-4">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <span className="grid h-8 w-8 shrink-0 place-items-center rounded-md bg-white/10 text-emerald-200"><Handshake size={17} aria-hidden /></span>
+            <div className="min-w-0">
+              <h1 className="m-0 text-lg font-bold leading-tight tracking-tight">Agency Desk</h1>
+              <p className="m-0 mt-0.5 text-xs leading-snug text-emerald-50/85">Bring guests, groups and tours. Clients pay NoLSAF, you earn.</p>
+            </div>
+          </div>
+          {status?.status === "ACTIVE" && !unavailable ? (
+            <button type="button" onClick={() => { setCreating((v) => !v); setError(""); }}
+              className="inline-flex min-h-8 w-full shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-md border-0 bg-white px-3 text-xs font-semibold text-[#0d302a] [font-family:inherit] hover:bg-emerald-50 sm:w-auto">
+              {creating ? <X className="h-3.5 w-3.5" aria-hidden /> : <Plus className="h-3.5 w-3.5" aria-hidden />}{creating ? "Close" : "New booking link"}
             </button>
           ) : null}
-        />
+        </header>
 
         {error ? <p role="alert" className="m-0 flex items-start gap-2 rounded-md border border-solid border-rose-300 bg-rose-50 px-4 py-3 text-sm text-rose-800"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />{error}</p> : null}
         {notice ? <p role="status" className="m-0 flex items-start gap-2 rounded-md border border-solid border-emerald-300 bg-emerald-50 px-4 py-3 text-sm text-emerald-900"><CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />{notice}</p> : null}

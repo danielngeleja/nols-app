@@ -25,6 +25,8 @@ import {
   Bell,
   BookOpen,
   Building2,
+  Check,
+  Copy,
   ChevronLeft,
   ChevronRight,
   FileSignature,
@@ -143,6 +145,66 @@ export function initialsOf(name: string | null | undefined): string {
   const parts = String(name || "").trim().split(/\s+/).filter(Boolean);
   if (!parts.length) return "SP";
   return (parts[0][0] + (parts[1]?.[0] || "")).toUpperCase();
+}
+
+/** Short TZS for the top bar: 1.2M, 450k. */
+function shortTzs(value: number): string {
+  const n = Math.max(0, Math.round(value));
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(n >= 10_000_000 ? 0 : 1).replace(/\.0$/, "")}M`;
+  if (n >= 1_000) return `${Math.round(n / 1_000)}k`;
+  return String(n);
+}
+
+/**
+ * The partner's photo inside a ring that fills as they move toward the next
+ * level, with their standing as a dot on the corner. Progress is read without
+ * a word of text; the name line carries the figure.
+ */
+function LevelRingAvatar({ name, avatarUrl, progress, status }: { name: string | null; avatarUrl: string | null; progress: number | null; status: string }) {
+  const r = 21, c = 2 * Math.PI * r;
+  const filled = progress === null ? 1 : Math.max(0, Math.min(1, progress));
+  const value = String(status || "").toUpperCase();
+  const dot = value === "ACTIVE" ? "bg-emerald-500" : ["SUSPENDED", "TERMINATED", "REJECTED"].includes(value) ? "bg-rose-500" : "bg-amber-500";
+  return (
+    <span className="relative grid h-12 w-12 shrink-0 place-items-center">
+      <svg className="absolute inset-0 h-12 w-12 -rotate-90" viewBox="0 0 48 48" aria-hidden>
+        <circle cx="24" cy="24" r={r} fill="none" stroke="#e3f1ec" strokeWidth="3" />
+        <circle cx="24" cy="24" r={r} fill="none" stroke="#02665e" strokeWidth="3" strokeLinecap="round"
+          strokeDasharray={c} strokeDashoffset={c * (1 - filled)} className="transition-[stroke-dashoffset] duration-700" />
+      </svg>
+      {avatarUrl ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={avatarUrl} alt="" className="relative h-[34px] w-[34px] rounded-full object-cover" />
+      ) : (
+        <span className="relative grid h-[34px] w-[34px] place-items-center rounded-full bg-[#0d302a] text-[11px] font-bold text-emerald-200">{initialsOf(name)}</span>
+      )}
+      <span className={`absolute bottom-0.5 right-0.5 h-3 w-3 rounded-full ring-2 ring-white ${dot}`} title={codeLabel(status)} aria-hidden />
+    </span>
+  );
+}
+
+/**
+ * The agent code as a small tag beside the name. Partners read it out to
+ * owners and paste it into forms, so one tap copies it.
+ */
+function AgentCodeTag({ code }: { code: string }) {
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const t = window.setTimeout(() => setCopied(false), 1600);
+    return () => window.clearTimeout(t);
+  }, [copied]);
+  if (!code) return null;
+  return (
+    <button type="button"
+      onClick={() => { void navigator.clipboard?.writeText(code).then(() => setCopied(true)).catch(() => {}); }}
+      title={copied ? "Copied" : "Copy your agent code"}
+      aria-label={copied ? `Agent code ${code} copied` : `Copy agent code ${code}`}
+      className={`group hidden h-[22px] shrink-0 cursor-pointer items-center gap-1 rounded-md border border-solid px-1.5 font-mono text-[11px] [font-family:ui-monospace,monospace] transition-colors sm:inline-flex ${copied ? "border-emerald-200 bg-emerald-50 text-emerald-800" : "border-neutral-200 bg-neutral-50 text-neutral-600 hover:border-[#9cc9bb] hover:bg-white hover:text-[#02665e]"}`}>
+      {code}
+      {copied ? <Check className="h-3 w-3" aria-hidden /> : <Copy className="h-3 w-3 opacity-40 group-hover:opacity-100" aria-hidden />}
+    </button>
+  );
 }
 
 function SalesShellContentSkeleton() {
@@ -609,21 +671,12 @@ export default function SalesShell({ children }: { children: ReactNode }) {
               <Menu className="h-5 w-5" />
             </button>
 
-            {me.partner.avatarUrl ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img src={me.partner.avatarUrl} alt="" className="h-10 w-10 shrink-0 rounded-lg object-cover ring-1 ring-neutral-200" />
-            ) : (
-              <span className="grid h-10 w-10 shrink-0 place-items-center rounded-lg bg-[#02665e] text-xs font-bold text-white">
-                {initialsOf(me.partner.name)}
-              </span>
-            )}
+            <LevelRingAvatar name={me.partner.name} avatarUrl={me.partner.avatarUrl} progress={me.level.next ? me.level.next.progress : null} status={me.partner.status} />
 
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-2">
-                <p className="m-0 truncate text-sm font-bold text-neutral-950">{me.partner.name || "Sales partner"}</p>
-                <span className="hidden rounded-md bg-amber-50 px-1.5 py-0.5 text-[11px] font-semibold text-amber-800 sm:inline">
-                  {me.level.benefits.badge}
-                </span>
+                <p className="m-0 truncate text-[15px] font-bold text-neutral-950">{me.partner.name || "Sales partner"}</p>
+                <AgentCodeTag code={me.partner.agentCode} />
                 {isTeamLead ? (
                   <span className="hidden items-center gap-1 rounded-md bg-[#f5c451] px-1.5 py-0.5 text-[11px] font-bold text-[#4a3205] sm:inline-flex">
                     <Star className="h-3 w-3" aria-hidden /> Team lead
@@ -637,36 +690,34 @@ export default function SalesShell({ children }: { children: ReactNode }) {
                     <Trophy className="h-3 w-3" aria-hidden /> Top team · {monthLabel(topTeamMonth)}
                   </span>
                 ) : null}
-                <span className={`hidden items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-semibold md:inline-flex ${statusTone(me.partner.status)}`}>
-                  <span className="h-1.5 w-1.5 rounded-full bg-current" aria-hidden />
-                  {codeLabel(me.partner.status)}
-                </span>
               </div>
               <p className="mb-0 mt-0.5 truncate text-[12px] text-neutral-500">
-                <span className="font-mono">{me.partner.agentCode}</span>{me.partner.region ? ` · ${me.partner.region}` : ""}
+                <span className="font-semibold text-neutral-700">{me.level.benefits.badge}</span>
+                {me.level.next ? (
+                  <span className="text-[#02665e]" title={`TSh ${shortTzs(me.level.next.remainingRevenue)} more revenue to reach ${me.level.next.badge}`}>
+                    {" · "}{Math.round(me.level.next.progress * 100)}% to {me.level.next.badge}
+                  </span>
+                ) : null}
+                <span className="hidden sm:inline">{me.partner.region ? ` · ${me.partner.region}` : ""}</span>
               </p>
             </div>
 
-            {contract ? (
-              <div className="hidden w-44 border-0 border-l border-solid border-neutral-200 pl-4 md:block">
-                <div className="flex items-baseline justify-between gap-2">
-                  <p className="m-0 text-[11px] text-neutral-500">Agreement</p>
-                  <p className={`m-0 text-[12px] font-semibold ${contract.daysRemaining > 30 ? "text-neutral-800" : contract.daysRemaining > 0 ? "text-amber-700" : "text-rose-700"}`}>
-                    {contract.daysRemaining > 0 ? `${contract.daysRemaining} days left` : "Expired"}
-                  </p>
-                </div>
-                {(() => {
-                  const start = new Date(contract.startsAt).getTime();
-                  const end = new Date(contract.expiresAt).getTime();
-                  const left = end > start ? Math.max(0, Math.min(100, ((end - Date.now()) / (end - start)) * 100)) : 0;
-                  return (
-                    <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-neutral-100" aria-hidden>
-                      <div className={`h-full rounded-full ${contract.daysRemaining > 30 ? "bg-[#02665e]" : "bg-amber-500"}`} style={{ width: `${left}%` }} />
-                    </div>
-                  );
-                })()}
-              </div>
-            ) : null}
+            {(() => {
+              // Standing and agreement in one chip. Calm green while all is well,
+              // amber in the last 30 days or when not active, red once ended.
+              const active = String(me.partner.status).toUpperCase() === "ACTIVE";
+              const days = contract ? contract.daysRemaining : null;
+              const tone = days !== null && days <= 0 ? "bg-rose-50 text-rose-800"
+                : !active || (days !== null && days <= 30) ? "bg-amber-50 text-amber-800"
+                : "bg-[#e8f4ef] text-[#07574f]";
+              const label = days === null ? codeLabel(me.partner.status) : days <= 0 ? "Agreement ended" : `${active ? "Active" : codeLabel(me.partner.status)} · ${days} days`;
+              return (
+                <span className={`hidden shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-[11.5px] font-semibold sm:inline-flex ${tone}`}
+                  title={contract ? `Agreement runs until ${new Date(contract.expiresAt).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "Africa/Dar_es_Salaam" })}` : undefined}>
+                  <span className="h-1.5 w-1.5 rounded-full bg-current" aria-hidden />{label}
+                </span>
+              );
+            })()}
 
             <Link
               href="/sales/notifications"
