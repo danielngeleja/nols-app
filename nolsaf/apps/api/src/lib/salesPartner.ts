@@ -224,6 +224,10 @@ export const COMMISSION_TYPES = [
   "AGENCY_TOUR",
   /** Collection referral: a stay at a property no partner signed, booked from the partner's public collection. */
   "DISTRIBUTION_REFERRAL",
+  /** Collection referral: a tour (operator NoLSAF signed) booked from the partner's public collection. */
+  "DISTRIBUTION_TOUR",
+  /** Collection referral: a long-stay home no partner signed, let from the partner's public collection. */
+  "DISTRIBUTION_LONG_STAY",
   /** Flat fee for a long-stay home inspection NoLSAF accepted (pass or fail). */
   "LONG_STAY_INSPECTION",
   /** Share of NoLSAF's long-stay fees on a home the partner brought, earned at move-in. */
@@ -332,7 +336,7 @@ export const CONTRACT_TERM_DAYS = 365;
  * of a double payout, so every writer must go through this function.
  */
 export function commissionSourceKey(
-  source: "NRMS_STATEMENT" | "INVOICE" | "AGENCY_INVOICE" | "DISTRIBUTION_INVOICE" | "AGENCY_GROUP" | "AGENCY_TOUR" | "TENANCY" | "BONUS" | "ADJUSTMENT",
+  source: "NRMS_STATEMENT" | "INVOICE" | "AGENCY_INVOICE" | "DISTRIBUTION_INVOICE" | "DISTRIBUTION_TOUR" | "DISTRIBUTION_TENANCY" | "AGENCY_GROUP" | "AGENCY_TOUR" | "TENANCY" | "BONUS" | "ADJUSTMENT",
   id: number | string,
 ): string {
   return `${source}:${id}`;

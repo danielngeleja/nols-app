@@ -57,6 +57,20 @@ describe("requireAuth schema compatibility", () => {
     userFindUnique.mockResolvedValue({ role: "ADMIN", suspendedAt: null, isDisabled: false, tokensValidAfter: null });
   });
 
+  it("applies privileged passkey enforcement to current HTTP sessions", async () => {
+    vi.stubEnv("PRIVILEGED_ADMIN_IDS", "42,43");
+    try {
+      const { verifyToken } = await import("./auth.js");
+      const iat = Math.floor(Date.now() / 1000);
+      const claims = { sub: "42", sid: "session-42", role: "ADMIN", iat, exp: iat + 3600 };
+      sessionFindFirst.mockResolvedValue({ id: "session-42", lastSeenAt: new Date(), user: { id: 42, role: "ADMIN" } });
+      jwtVerify.mockReturnValue({ ...claims, amr: "totp" });
+      await expect(verifyToken("old")).rejects.toMatchObject({ code: "ADMIN_MFA_REQUIRED" });
+      jwtVerify.mockReturnValue({ ...claims, amr: "passkey" });
+      await expect(verifyToken("new")).resolves.toMatchObject({ adminMethod: "passkey", authenticatedAt: iat });
+    } finally { vi.unstubAllEnvs(); }
+  });
+
   it("keeps ordinary login available while the finance-role migration is pending", async () => {
     const missingColumn = Object.assign(
       new Error("Unknown column `user.nrmsFinanceRole`"),

@@ -33,6 +33,17 @@ import {
 } from "../lib/salesAgency.js";
 import { approvedOperatorProfile, bookablePackages, parseTourKey, partnerIsOperatorReason, tourKey, tourLinkUrl } from "../lib/salesAgencyTours.js";
 import { requireAgencyDesk } from "./sales.agency.js";
+import { hasLine, missingLineMessage, partnerLines } from "../lib/salesLines.js";
+
+/**
+ * Selling tours needs the TOURS line, whatever the channel (collection or
+ * Agency Desk link), so "who sells tours" has one answer. Tours already
+ * credited stay visible and keep earning without it.
+ */
+const requireToursLine: RequestHandler = (async (req: any, res: Response, next: any) => {
+  if (hasLine(await partnerLines(db, req.agency.salesPartnerId), "TOURS")) return next();
+  return res.status(403).json({ error: missingLineMessage("TOURS") });
+}) as RequestHandler;
 
 const router = Router();
 const db = prisma as any;
@@ -76,7 +87,7 @@ async function resolveTour(key: unknown) {
   return { agent, profile, packageId: found.id, pkg: found.pkg };
 }
 
-router.get("/agency/tours", limitSalesLeadRead, requireAgencyDesk(), asyncHandler(async (req: any, res: Response) => {
+router.get("/agency/tours", limitSalesLeadRead, requireAgencyDesk(), requireToursLine, asyncHandler(async (req: any, res: Response) => {
   const q = String(req.query.q || "").trim().toLowerCase().slice(0, 80);
   const agents = await db.agent.findMany({
     where: { status: "ACTIVE", operatorProfile: { not: null } },
@@ -162,7 +173,7 @@ async function createTourLink(cap: any, input: z.infer<typeof tourLinkSchema>, t
   return { link: created, url: tourLinkUrl(webOrigin(), token, tour.agent.publicKey, tour.packageId, travelers), title } as const;
 }
 
-router.post("/agency/tour-links", blockImpersonated as RequestHandler, limitSalesLeadWrite, requireAgencyDesk(), asyncHandler(async (req: any, res: Response) => {
+router.post("/agency/tour-links", blockImpersonated as RequestHandler, limitSalesLeadWrite, requireAgencyDesk(), requireToursLine, asyncHandler(async (req: any, res: Response) => {
   const parsed = tourLinkSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Choose a tour" });
   const tour = await resolveTour(parsed.data.tourKey);
@@ -244,7 +255,7 @@ router.get("/agency/tour-bookings", limitSalesLeadRead, requireAgencyDesk(), asy
 
 const groupTourSchema = z.object({ tourKey: z.string().max(170), note: z.string().trim().max(500).optional().nullable() }).strict();
 
-router.post("/agency/groups/:ref/tours", blockImpersonated as RequestHandler, limitSalesLeadWrite, requireAgencyDesk(), asyncHandler(async (req: any, res: Response) => {
+router.post("/agency/groups/:ref/tours", blockImpersonated as RequestHandler, limitSalesLeadWrite, requireAgencyDesk(), requireToursLine, asyncHandler(async (req: any, res: Response) => {
   const reference = String(req.params.ref || "");
   if (!/^gr_[a-f0-9]{20}$/.test(reference)) return res.status(404).json(NOT_FOUND);
   const request = await db.salesAgencyGroupRequest.findFirst({ where: { reference, salesPartnerId: req.agency.salesPartnerId } });

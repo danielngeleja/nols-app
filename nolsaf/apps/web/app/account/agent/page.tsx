@@ -53,8 +53,12 @@ type AccountMe = {
   fullName?: string | null;
 };
 
+type NetworkMonth = { bookings: number; amounts: Array<{ currency: string; amount: number }> };
+
 type AgentMe = {
   agent?: {
+    /** Paid tours NoLSAF's sales network brought (counts and amounts only, never who). */
+    salesNetwork?: { thisMonth: NetworkMonth; lastMonth: NetworkMonth } | null;
     level?: string | null;
     performanceMetrics?: {
       overallRating?: number | null;
@@ -579,6 +583,21 @@ export default function AgentPortalHomePage() {
               <CompactStat label="Awaiting action" value={awaitingAction} helper="needs follow-up" tone="amber" />
             </div>
           </section>
+
+          {agentMe?.agent?.salesNetwork && (agentMe.agent.salesNetwork.thisMonth.bookings || agentMe.agent.salesNetwork.lastMonth.bookings) ? (() => {
+            const net = agentMe.agent.salesNetwork;
+            const amount = (m: NetworkMonth) => m.amounts.map((a) => `${a.currency === "TZS" ? "TSh" : a.currency} ${Math.round(a.amount).toLocaleString("en-US")}`).join(" + ") || "None yet";
+            return (
+              <section aria-label="Brought by NoLSAF sales" className="flex flex-wrap items-center gap-x-6 gap-y-2 rounded-2xl border border-solid border-neutral-200 bg-white px-5 py-4">
+                <div className="min-w-0 flex-1">
+                  <p className="m-0 text-sm font-semibold text-neutral-900">Brought by the NoLSAF sales network</p>
+                  <p className="m-0 mt-0.5 text-xs text-neutral-500">Paid tours booked through NoLSAF sales partners. Handled like any other booking.</p>
+                </div>
+                <div className="text-right"><p className="m-0 text-[11px] text-neutral-500">This month</p><p className="m-0 text-lg font-bold tabular-nums text-neutral-950">{net.thisMonth.bookings} {net.thisMonth.bookings === 1 ? "tour" : "tours"}</p><p className="m-0 text-[11px] tabular-nums text-neutral-600">{amount(net.thisMonth)}</p></div>
+                <div className="text-right"><p className="m-0 text-[11px] text-neutral-500">Last month</p><p className="m-0 text-lg font-bold tabular-nums text-neutral-700">{net.lastMonth.bookings} {net.lastMonth.bookings === 1 ? "tour" : "tours"}</p><p className="m-0 text-[11px] tabular-nums text-neutral-500">{amount(net.lastMonth)}</p></div>
+              </section>
+            );
+          })() : null}
 
           <div className="grid min-w-0 gap-4 xl:grid-cols-[1.4fr_1fr]">
             <DashPanel

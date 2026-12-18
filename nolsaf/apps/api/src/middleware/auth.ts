@@ -5,6 +5,7 @@ import { prisma } from '@nolsaf/prisma';
 import { getRoleSessionMaxMinutes, getSessionIdleMinutes } from '../lib/securitySettings.js';
 import { clearAuthCookie } from '../lib/sessionManager.js';
 import { touchActiveUser } from '../lib/activePresence.js';
+import { adminMethodAllowed } from "../lib/privilegedPolicy.js";
 import { accountMfaSessionAllowed } from '../lib/accountMfaPolicy.js';
 import { supportImpersonatorActive } from '../lib/supportImpersonation.js';
 
@@ -49,6 +50,8 @@ export interface AuthedUser {
   sessionId?: string;
   /** Signed in with a passkey or an authenticator app code (not SMS or password alone). */
   strongAuth?: boolean;
+  adminMethod?: string;
+  authenticatedAt?: number;
   /** Setup-only session: may only add a passkey or authenticator. */
   setupOnly?: boolean;
 }
@@ -295,7 +298,7 @@ export async function verifyToken(token: string): Promise<AuthedUser | null> {
     // Map database role to Role type (handle case where role might be different format)
     // Check raw database value before casting to handle CUSTOMER -> USER mapping
     const rawRole = (user.role?.toUpperCase() || 'USER');
-    if (rawRole === 'ADMIN' && decoded.amr !== 'passkey' && decoded.amr !== 'totp') {
+    if (rawRole === 'ADMIN' && !adminMethodAllowed(user.id, decoded.amr)) {
       throw authError('ADMIN_MFA_REQUIRED', 'Administrator verification required');
     }
     const role: Role = rawRole === 'CUSTOMER' ? 'USER' : (rawRole as Role);
@@ -351,11 +354,12 @@ export async function verifyToken(token: string): Promise<AuthedUser | null> {
       email: user.email || undefined,
       nrmsFinanceRole: (user as any).nrmsFinanceRole || "NONE",
       sessionId,
+      ...(rawRole === "ADMIN" ? { adminMethod: decoded.amr, authenticatedAt: issuedAtSec } : {}),
       ...(decoded.imp === true ? { imp: true } : {}),
       ...(decoded.imp === true && Number.isInteger(decoded.act) && Number(decoded.act) > 0
         ? { impersonatorId: Number(decoded.act) } : {}),
       ...(decoded.imp !== true && decoded.scope !== "owner_mfa_setup"
-        && (decoded.amr === "passkey" || decoded.amr === "totp" || decoded.mfa === "totp" || decoded.mfa === "backup_code")
+        && (decoded.amr === "passkey" || decoded.amr === "totp" || decoded.mfa === "totp" || (decoded.mfa === "backup_code" && rawRole !== "OWNER"))
         ? { strongAuth: true } : {}),
       ...(decoded.scope === "owner_mfa_setup" ? { setupOnly: true } : {}),
     };

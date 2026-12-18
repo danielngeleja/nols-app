@@ -8519,6 +8519,11 @@ model SalesPartnerProfile {
   /// Set by an admin to take a collection offline (protective, audited).
   distributionPausedAt DateTime?
   distributionPauseReason String? @db.VarChar(300)
+  /// Lines of business this partner sells (docs/SALES_DISTRIBUTION.md, Lines of
+  /// business): a comma list of STAYS, LONG_STAY, TOURS, set by an admin. Lines
+  /// decide what the partner may show and start; what they already signed
+  /// keeps earning under its own rules.
+  salesLines String @default("STAYS,LONG_STAY") @db.VarChar(60)
   status    String @default("PENDING") @db.VarChar(20)
   level     String @default("STARTER") @db.VarChar(30)
 
@@ -11928,6 +11933,52 @@ model SalesPortfolioItem {
   @@map("sales_portfolio_item")
 }
 
+/// A listed operator tour package in a partner's public collection
+/// (docs/SALES_DISTRIBUTION.md, Tours). NoLSAF signs operators; partners only
+/// sell. Bookability (operator active, package approved) is checked on every
+/// read. Plain columns, no foreign keys, like sales_portfolio_item.
+model SalesPortfolioTour {
+  id              Int      @id @default(autoincrement())
+  partnerId       Int
+  operatorAgentId Int
+  packageId       String   @db.VarChar(120)
+  addedAt         DateTime @default(now())
+
+  @@unique([partnerId, operatorAgentId, packageId])
+  @@index([operatorAgentId])
+  @@map("sales_portfolio_tour")
+}
+
+/// Each opening of a tour reached from a partner's collection.
+model SalesPortfolioTourOpen {
+  id              Int      @id @default(autoincrement())
+  visitId         Int
+  partnerId       Int
+  operatorAgentId Int
+  packageId       String   @db.VarChar(120)
+  openedAt        DateTime @default(now())
+
+  @@index([visitId, operatorAgentId])
+  @@index([partnerId, openedAt])
+  @@map("sales_portfolio_tour_open")
+}
+
+/// A tour booked after opening it from a partner's collection. Whether it
+/// earns is decided when the tour is completed (lib/salesDistributionTours.ts).
+model SalesPortfolioTourBooking {
+  id              Int      @id @default(autoincrement())
+  tourBookingId   Int      @unique
+  visitId         Int
+  partnerId       Int
+  operatorAgentId Int
+  packageId       String   @db.VarChar(120)
+  createdAt       DateTime @default(now())
+
+  @@index([partnerId, createdAt])
+  @@index([operatorAgentId, createdAt])
+  @@map("sales_portfolio_tour_booking")
+}
+
 /// A property NoLSAF does not allow as a NoLSAF pick (owner request, quality).
 /// It leaves every collection at once; stays already booked keep their referral.
 /// Plain columns, no foreign keys, like sales_portfolio_item.
@@ -12427,6 +12478,23 @@ model CompanySignalAck {
 
   @@index([signalKey, month])
   @@map("company_signal_ack")
+}
+
+/// A past month rebuilt from today's books so forecasts can start before four
+/// real seals exist (docs/GOALS_AND_ROUTE.md section 15). Labelled
+/// reconstructed everywhere, never shown as a seal made at the time; only
+/// months before the first real seal. Built once and never changed.
+model CompanyMonthReconstruction {
+  id          Int      @id @default(autoincrement())
+  month       String   @unique @db.VarChar(7)
+  /// MonthFigures, with the figures that only exist as of today blanked.
+  figures     Json
+  hash        String   @db.Char(64)
+  reason      String   @db.VarChar(300)
+  builtById   Int?
+  builtAt     DateTime @default(now())
+
+  @@map("company_month_reconstruction")
 }
 
 /// A named point on the route, met only by a seal when its evidence rule is

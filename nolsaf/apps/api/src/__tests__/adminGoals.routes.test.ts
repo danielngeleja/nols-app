@@ -14,6 +14,7 @@ const h = vi.hoisted(() => {
     companyMonthSeal: { findMany: fn(), findFirst: fn(), findUnique: fn(), create: fn() },
     companySignalAck: { findMany: fn(), create: fn() },
     companyMilestone: { findMany: fn(), findUnique: fn(), create: fn(), updateMany: fn() },
+    companyMonthReconstruction: { findMany: fn(), create: fn() },
     systemSetting: { findUnique: fn(), upsert: fn() },
     user: { findMany: fn(), findUnique: fn() },
     auditLog: { create: fn(), findMany: fn() },
@@ -68,6 +69,8 @@ beforeEach(() => {
   h.db.auditLog.findMany.mockResolvedValue([]);
   h.db.companySignalAck.findMany.mockResolvedValue([]);
   h.db.companyMilestone.findMany.mockResolvedValue([]);
+  h.db.companyMonthReconstruction.findMany.mockResolvedValue([]);
+  h.db.companyMonthReconstruction.create.mockImplementation(async ({ data }: any) => ({ id: 9, ...data }));
   h.db.systemSetting.findUnique.mockResolvedValue(null);
   h.db.user.findMany.mockResolvedValue([]);
   h.monthFigures.mockImplementation(async (month: string) => figures(month, 5000));
@@ -222,6 +225,56 @@ describe("goals: milestones", () => {
     h.db.companyMilestone.findUnique.mockResolvedValue({ id: 1, ref: "ms_hit", status: "MET" });
     h.db.companyMilestone.updateMany.mockResolvedValue({ count: 0 });
     expect((await request(app).post("/api/admin/goals/milestones/ms_hit/retire").set(admin).send({ reason: "Changed plan" })).status).toBe(409);
+  });
+});
+
+const reconRow = (month: string, revenue: number) => ({ id: 1, month, figures: figures(month, revenue), hash: "x".repeat(64), reason: "Start forecasts", builtById: 1, builtAt: new Date("2026-12-18T08:00:00Z") });
+
+describe("goals: reconstructed history", () => {
+  it("rebuilds every month before the first real seal, oldest first, and blanks today-only counts", async () => {
+    h.db.companyMonthSeal.findMany.mockResolvedValue([sealRow("2026-05", 1)]);
+    h.monthFigures.mockImplementation(async (month: string) => ({ ...figures(month, 5000), values: { ...figures(month, 5000).values, liveSupply: { value: 120, basis: "RECORDED" } } }));
+    const res = await request(app).post("/api/admin/goals/reconstructions").set(admin).send({ from: "2026-01", reason: "Start forecasts at launch" });
+    expect(res.status).toBe(201);
+    expect(res.body).toMatchObject({ built: 4, from: "2026-01", to: "2026-04" });
+    const rows = h.db.companyMonthReconstruction.create.mock.calls.map((c: any) => c[0].data);
+    expect(rows.map((r: any) => r.month)).toEqual(["2026-01", "2026-02", "2026-03", "2026-04"]);
+    expect(rows[0].figures.values.liveSupply).toMatchObject({ value: null, basis: "MISSING" });
+    expect(rows[0].figures.quality[0].key).toBe("reconstructed");
+    expect(rows[0].hash).toBe(sealHash(rows[0].figures));
+    expect(h.db.auditLog.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ action: "COMPANY_HISTORY_RECONSTRUCTED" }) }));
+  });
+
+  it("never rebuilds a sealed month or one after it, and never twice", async () => {
+    h.db.companyMonthSeal.findMany.mockResolvedValue([sealRow("2026-05", 1)]);
+    expect((await request(app).post("/api/admin/goals/reconstructions").set(admin).send({ from: "2026-05", reason: "Try" })).status).toBe(400);
+    h.db.companyMonthReconstruction.findMany.mockResolvedValue([reconRow("2026-04", 1)]);
+    expect((await request(app).post("/api/admin/goals/reconstructions").set(admin).send({ from: "2026-04", reason: "Again" })).status).toBe(409);
+    expect(h.db.companyMonthReconstruction.create).not.toHaveBeenCalled();
+  });
+
+  it("feeds a seal's forecasts but never its milestones", async () => {
+    h.db.companyMonthReconstruction.findMany.mockResolvedValue(["2019-09", "2019-10", "2019-11", "2019-12"].map((m) => reconRow(m, 5000)));
+    h.db.companyMilestone.findMany.mockResolvedValue([
+      { id: 1, ref: "ms_run", name: "Three good months", rule: { shape: "CONSECUTIVE", metric: "revenue", op: "GTE", value: 4000, months: 3 }, status: "ACTIVE" },
+    ]);
+    h.db.companyMonthSeal.create.mockImplementation(async ({ data }: any) => ({ id: 2, ...data }));
+    const res = await request(app).post("/api/admin/goals/months/2020-01/seal").set(admin).send({ reason: "First real seal" });
+    expect(res.status).toBe(201);
+    const snap = h.db.companyMonthSeal.create.mock.calls[0][0].data.snapshot;
+    expect(snap.reconstructedMonths).toEqual(["2019-09", "2019-10", "2019-11", "2019-12"]);
+    expect(Object.keys(snap.forecasts)).toContain("revenue");
+    expect(snap.milestones[0].met).toBe(false);
+    expect(h.db.companyMilestone.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("backtests the forecast method on the history", async () => {
+    h.db.companyMonthReconstruction.findMany.mockResolvedValue(["2026-01", "2026-02", "2026-03", "2026-04", "2026-05", "2026-06"].map((m, i) => reconRow(m, 1000 * (i + 1))));
+    const res = await request(app).get("/api/admin/goals/accuracy").set(admin);
+    expect(res.status).toBe(200);
+    expect(res.body.backtest.months).toBe(6);
+    expect(res.body.backtest.points).toBeGreaterThan(0);
+    expect(res.body.backtest.metrics.find((m: any) => m.metricKey === "revenue").checked).toBeGreaterThan(0);
   });
 });
 

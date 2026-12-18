@@ -26,6 +26,7 @@ import {
 } from "../lib/salesPartnerContract.js";
 import { storeSalesContractPdf } from "../lib/salesContractStorage.js";
 import { DISTRIBUTION_REFERRAL_DEFAULT_RATE, DISTRIBUTION_REFERRAL_RATE_MAX } from "../lib/salesDistributionReferral.js";
+import { SALES_LINES, SALES_LINE_LABELS, checkSalesLines, formatSalesLines, partnerLines } from "../lib/salesLines.js";
 import { approveInviteInPromotion, joinTeamOnActivation } from "../lib/salesTeamInvites.js";
 import { earningRef, leadRef, propertyRef } from "../lib/salesReference.js";
 import { clearBoardCache } from "../lib/salesLeaderboard.js";
@@ -590,6 +591,7 @@ router.get("/partners/:id", asyncHandler(async (req: AuthedRequest, res: Respons
       // sees their own account, and even then only the last four.
       payoutAccount: maskPayoutAccount(partner.payoutAccount),
     },
+    lines: { current: await partnerLines(db, id), all: SALES_LINES.map((line) => ({ line, label: SALES_LINE_LABELS[line] })) },
     workspaceAccess: access,
     attention: {
       card: cardReadiness,
@@ -947,6 +949,46 @@ router.post("/partners/:id/suspend", asyncHandler(async (req: AuthedRequest, res
   // The partner is told it happened, never why.
   await notifyUser(partner.userId, "sales_partner_workspace_suspended", { actionPath: "/sales" }).catch(() => {});
   return res.json({ ok: true, partner: { status: "SUSPENDED", suspendedAt: now }, ...result });
+}) as RequestHandler);
+
+/** GET /admin/sales/partners/:id/lines  what the partner sells now, and the choices. */
+router.get("/partners/:id/lines", asyncHandler(async (req: AuthedRequest, res: Response) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: "Invalid partner id" });
+  const exists = await db.salesPartnerProfile.findUnique({ where: { id }, select: { id: true } });
+  if (!exists) return res.status(404).json({ error: "Partner not found" });
+  return res.json({ current: await partnerLines(db, id), all: SALES_LINES.map((line) => ({ line, label: SALES_LINE_LABELS[line] })) });
+}) as RequestHandler);
+
+/**
+ * PUT /admin/sales/partners/:id/lines  { lines, reason }
+ * What the partner sells (docs/SALES_DISTRIBUTION.md, Lines of business).
+ * Taking a line away hides it from the collection and stops new work in it at
+ * once; what the partner already signed keeps earning under its own rules.
+ */
+router.put("/partners/:id/lines", asyncHandler(async (req: AuthedRequest, res: Response) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: "Invalid partner id" });
+  const parsed = z.object({ lines: z.array(z.string()).max(SALES_LINES.length), reason }).strict().safeParse(req.body);
+  if (fail(res, parsed)) return;
+  const checked = checkSalesLines(parsed.data!.lines);
+  if (!checked.ok) return res.status(400).json({ error: checked.error });
+  const partner = await db.salesPartnerProfile.findUnique({ where: { id }, select: { id: true, userId: true, agentCode: true } });
+  if (!partner) return res.status(404).json({ error: "Partner not found" });
+  const before = await partnerLines(db, id);
+  const next = formatSalesLines(checked.lines);
+  if (formatSalesLines(before) === next) return res.json({ ok: true, lines: checked.lines, unchanged: true });
+  await db.salesPartnerProfile.update({ where: { id }, data: { salesLines: next } });
+  await audit(req, "SALES_PARTNER_LINES_CHANGED", "SALES_PARTNER", { lines: before }, { lines: checked.lines, agentCode: partner.agentCode, reason: parsed.data!.reason }, id);
+  const added = checked.lines.filter((l) => !before.includes(l)).map((l) => SALES_LINE_LABELS[l]);
+  const removed = before.filter((l) => !checked.lines.includes(l)).map((l) => SALES_LINE_LABELS[l]);
+  await notifyUser(partner.userId, "sales_partner_lines_changed", {
+    added: added.join(", ") || null,
+    removed: removed.join(", ") || null,
+    lines: checked.lines.map((l) => SALES_LINE_LABELS[l]).join(", "),
+    actionPath: "/sales/distribution",
+  }).catch(() => {});
+  return res.json({ ok: true, lines: checked.lines });
 }) as RequestHandler);
 
 /**

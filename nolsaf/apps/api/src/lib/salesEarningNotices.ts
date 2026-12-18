@@ -23,6 +23,8 @@ const LABELS: Record<string, string> = {
   NRMS_USAGE: "NRMS subscription",
   MARKETPLACE_BOOKING: "Marketplace booking",
   DISTRIBUTION_REFERRAL: "Collection referral",
+  DISTRIBUTION_TOUR: "Collection tour",
+  DISTRIBUTION_LONG_STAY: "Collection long stay",
   AGENCY_STAY: "Agency Desk booking",
   AGENCY_GROUP: "Agency Desk group stay",
   AGENCY_TOUR: "Agency Desk tour",

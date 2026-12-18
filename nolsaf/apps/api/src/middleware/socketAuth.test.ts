@@ -78,6 +78,20 @@ describe("Socket.IO role TTL enforcement", () => {
     await expect(verifyToken("password-only-admin-token")).resolves.toBeNull();
   });
 
+  it("applies privileged passkey enforcement to socket sign-in", async () => {
+    vi.stubEnv("PRIVILEGED_ADMIN_IDS", "42,43");
+    try {
+      const { verifyToken } = await import("./socketAuth.js");
+      const iat = Math.floor(Date.now() / 1000);
+      const claims = { sub: "42", sid: "session-42", iat, exp: iat + 3600 };
+      sessionFindFirst.mockResolvedValue({ id: "session-42", user: { id: 42, role: "ADMIN" } });
+      jwtVerify.mockReturnValue({ ...claims, amr: "totp" });
+      await expect(verifyToken("old")).resolves.toBeNull();
+      jwtVerify.mockReturnValue({ ...claims, amr: "passkey" });
+      await expect(verifyToken("new")).resolves.toMatchObject({ adminMfa: "passkey" });
+    } finally { vi.unstubAllEnvs(); }
+  });
+
   it("accepts an administrator socket token after passkey verification", async () => {
     const nowSec = Math.floor(Date.now() / 1000);
     jwtVerify.mockReturnValue({ sub: "42", sid: "session-42", amr: "passkey", iat: nowSec, exp: nowSec + 3600 });

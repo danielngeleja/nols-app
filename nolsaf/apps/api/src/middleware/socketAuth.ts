@@ -5,6 +5,7 @@ import jwt from "jsonwebtoken";
 import { prisma } from "@nolsaf/prisma";
 import { getRoleSessionMaxMinutes } from "../lib/securitySettings.js";
 import { touchActiveUser } from "../lib/activePresence.js";
+import { adminMethodAllowed } from "../lib/privilegedPolicy.js";
 import { accountMfaSessionAllowed } from "../lib/accountMfaPolicy.js";
 import { supportImpersonatorActive } from "../lib/supportImpersonation.js";
 
@@ -124,7 +125,7 @@ export async function verifyToken(
 
     // Map role - ensure it's a string and handle CUSTOMER -> USER mapping
     const role = (user.role?.toUpperCase() || 'USER');
-    if (role === 'ADMIN' && decoded.amr !== 'passkey' && decoded.amr !== 'totp') return null;
+    if (role === 'ADMIN' && !adminMethodAllowed(userId, decoded.amr)) return null;
     const mappedRole = role === 'CUSTOMER' ? 'USER' : role;
 
     // Enforce dynamic per-role TTL based on token issuance time
@@ -187,7 +188,7 @@ async function currentSocketAuthorizationFailure(socket: AuthenticatedSocket): P
   if (rawRole === "AGENT" && String(current.agentProfile?.status || "").toUpperCase() !== "ACTIVE") return "SESSION_REVOKED";
   const mappedRole = rawRole === "CUSTOMER" ? "USER" : rawRole;
   if (rawRole !== user.sessionRole || mappedRole !== user.role) return "SESSION_REVOKED";
-  if (rawRole === "ADMIN" && user.adminMfa !== "passkey" && user.adminMfa !== "totp") return "SESSION_REVOKED";
+  if (rawRole === "ADMIN" && !adminMethodAllowed(user.id, user.adminMfa)) return "SESSION_REVOKED";
 
   const tokensValidAfter = current.tokensValidAfter as Date | string | null | undefined;
   if (tokensValidAfter) {

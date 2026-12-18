@@ -2,7 +2,8 @@
 
 Status, 2026-12-18: **phases 1, 2 and 3 built, uncommitted.** Migrations
 `20261218120000_company_goals` and `20261218140000_company_signals` were
-applied by Daniel; `20261218160000_company_milestones` is prepared and **not
+applied by Daniel; `20261218160000_company_milestones` and
+`20261218180000_company_month_reconstruction` are prepared and **not
 applied**. See section 18 for what is built and where.
 
 NoLSAF's company goals, the route to them and the warnings along the way, kept
@@ -318,10 +319,12 @@ separate Settings screen, and forecast accuracy is a card on the Goals screen.
 | `company_declared_fact` | kind (CASH, VALUATION_MULTIPLE), value or range, as-of date, evidence reference, reason, recorded by; append only |
 | `company_month_seal` | month, status (DRAFT, SEALED), snapshot JSON, hash, sealed by/at |
 | `company_signal_ack` | signal key, month, note, by/at |
+| `company_month_reconstruction` | month, figures JSON, hash, reason, built by/at; past months before the first seal, never changed |
 
 Signal thresholds live in `systemsetting.companySignalThresholds` with an
 audited history. The tables and the column are in `20261218120000_company_goals`,
-`20261218140000_company_signals` and `20261218160000_company_milestones`. Every write
+`20261218140000_company_signals`, `20261218160000_company_milestones` and
+`20261218180000_company_month_reconstruction`. Every write
 is ADMIN-only, blocked for impersonated sessions, needs the finance grant and a
 reason, and writes an audit row in the same transaction.
 
@@ -347,9 +350,28 @@ reason, and writes an audit row in the same transaction.
 | No company cash figure in the platform | runway cannot be computed | MISSING until the first cash declaration |
 | Few sealed months at launch | no forecasts for the first months | "not enough history" until 4 seals exist |
 
-Backfill option: build drafts for past months from today's data so the first
-forecast is not four months away. They are labelled **reconstructed**, never
-presented as seals made at the time.
+Reconstructed history (built 2026-12-18, decision 4): past months are rebuilt
+from today's books so the first forecast is not four months away. The rules:
+
+- Only months before the first real seal. With no seal yet, up to the month
+  before last, because last month is the first real seal. At most 24 months
+  back. A reconstruction at or after the first seal is ignored everywhere.
+- Built oldest first, each month seeing the ones before it (run rate), once,
+  with a hash, a reason and one `COMPANY_HISTORY_RECONSTRUCTED` audit row.
+- Figures counted as of today (`liveSupply`, `partnerOnboarded`) are MISSING,
+  and every month carries a "reconstructed" data quality line.
+- Used for forecasts, route status, trends, signal comparisons and the
+  accuracy backtest. **Never** for milestones, goal baselines or settling a
+  goal: those read seals only.
+- A seal records which reconstructed months it leaned on
+  (`reconstructedMonths`), and its pack says so.
+- Labelled **reconstructed** on every screen, never presented as a seal made
+  at the time. Built in Months and packs.
+
+The accuracy card also shows a **backtest**: the forecast method replayed at
+every past month with at least 4 months before it, scored against the months
+that followed. It is a test of the method, not a record of forecasts made at
+the time, and is available as soon as there is history.
 
 ---
 
@@ -370,7 +392,8 @@ presented as seals made at the time.
    in v1 or only revenue run rate.
 3. Who may seal a month: any finance admin, or one named admin (today Daniel is
    the only finance admin).
-4. Whether to reconstruct past months so forecasts start at launch.
+4. ~~Whether to reconstruct past months so forecasts start at launch.~~ Built,
+   section 15; which month to start from is chosen when rebuilding.
 5. The policy ceiling for `commissionShare` and the runway thresholds.
 6. Whether the pack is internal only, or also has a board version with fewer
    operating details.
@@ -385,14 +408,14 @@ presented as seals made at the time.
 | Forecasts, route status, signal rules | `apps/api/src/lib/companyRoute.ts` | pure functions, no database |
 | Milestone rules | `apps/api/src/lib/companyMilestones.ts` | AT_SEAL, CONSECUTIVE (2 to 24 months, a gap in seals breaks the run), PERIOD_SUM (calendar quarter or year, judged at the seal of its last month; amounts and counts only) |
 | Recommendations, forecast accuracy | `apps/api/src/lib/companyAdvice.ts` | pure functions, driver tree in `DRIVERS` |
-| API | `apps/api/src/routes/admin.goals.ts` at `/api/admin/goals` | catalogue, route, goals, months, facts, seal, pack, signals, signals/ack, thresholds, milestones, milestones/:ref/retire, accuracy |
+| Reconstructed history, backtest | `apps/api/src/lib/companyReconstruction.ts` | window, months to build, today-only figures blanked, history merge, backtest |
+| API | `apps/api/src/routes/admin.goals.ts` at `/api/admin/goals` | catalogue, route, goals, months, facts, seal, pack, signals, signals/ack, thresholds, milestones, milestones/:ref/retire, accuracy (recorded and backtest), reconstructions |
 | Seal contents | snapshot JSON | figures, goals, facts, restatements; from phase 2 routes, signals, thresholds; from phase 3 recommendations, milestones judged, forecasts 3 months ahead. Older seals simply lack the newer keys. |
 | Screens | `apps/web/app/(admin)/admin/goals/` | Route (route status, signals and milestones cards), Goals (route tag, forecast band, accuracy card), Milestones (timeline, add, retire), Signals (recommendations, acknowledge, thresholds), Months, Declared facts, Pack (route column, milestones, signals with recommendations) |
-| Tests | `companyMetrics`, `companyRoute`, `companyMilestones`, `companyAdvice` tests and `__tests__/adminGoals.routes.test.ts` (57) | every signal rule raises and clears; a milestone is met by a seal in a test; every recommendation names its rule (phase 2 and 3 done-when) |
+| Tests | `companyMetrics`, `companyRoute`, `companyMilestones`, `companyAdvice`, `companyReconstruction` tests and `__tests__/adminGoals.routes.test.ts` (69 across the six files) | every signal rule raises and clears; a milestone is met by a seal in a test; every recommendation names its rule; a reconstructed month never meets a milestone (phase 2 and 3 done-when) |
 
 Not yet checked: the phase 1 done-when, that every figure matches Finance and
 Expenses for the same month, needs a real month on a database with the
 migrations applied.
 
-Not built: the "reconstructed" backfill of past months (decision 4), and a
-board version of the pack (decision 6).
+Not built: a board version of the pack (decision 6).

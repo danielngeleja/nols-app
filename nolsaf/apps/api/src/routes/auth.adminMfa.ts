@@ -1,4 +1,5 @@
 import crypto from "crypto";
+import { adminMethodAllowed, privileged } from "../lib/privilegedPolicy.js";
 import { Router, type Request, type Response } from "express";
 import { prisma } from "@nolsaf/prisma";
 import {
@@ -228,6 +229,13 @@ async function completeAdminLogin(
     return;
   }
 
+  if (!adminMethodAllowed(user.id, method) || (privileged(user.id) &&
+      await prisma.passkey.count({ where: { userId: user.id } }) < 2)) {
+    await removeChallenge(id);
+    clearChallengeCookie(res);
+    res.status(403).json({ code: "ADMIN_PASSKEY_REQUIRED", error: "Use your registered passkey. Privileged access requires a backup passkey." });
+    return;
+  }
   const token = await signUserJwt(
     { id: user.id, role: user.role, email: user.email },
     { adminMfa: method },
@@ -253,7 +261,10 @@ export async function beginAdminMfaChallenge(
   user: AdminMfaStartUser,
 ): Promise<Response> {
   const passkeyCount = await prisma.passkey.count({ where: { userId: user.id } });
-  const totpConfigured = Boolean(
+  if (privileged(user.id) && passkeyCount < 2) {
+    return res.status(403).json({ code: "ADMIN_BACKUP_REQUIRED", error: "Contact your security administrator to restore your backup passkey enrollment." });
+  }
+  const totpConfigured = !privileged(user.id) && Boolean(
     user.twoFactorEnabled &&
     String(user.twoFactorMethod || "").toUpperCase() === "TOTP" &&
     user.totpSecretEnc,
@@ -368,6 +379,7 @@ adminMfaRouter.post("/admin-mfa/passkey/verify", async (req, res) => {
 adminMfaRouter.post("/admin-mfa/totp/verify", async (req, res) => {
   const loaded = await loadRequestChallenge(req, res);
   if (!loaded) return;
+  if (privileged(loaded.challenge.userId)) return res.status(403).json({ code: "ADMIN_PASSKEY_REQUIRED", error: "Use your registered passkey." });
   const code = String(req.body?.code || "").trim();
   if (!/^\d{6}$/.test(code)) return res.status(400).json({ error: "Enter a six-digit authenticator code." });
   const user = await prisma.user.findUnique({

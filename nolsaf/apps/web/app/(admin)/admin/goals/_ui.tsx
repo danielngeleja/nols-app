@@ -43,6 +43,8 @@ export type Snapshot = {
   signals?: Signal[];
   recommendations?: Recommendation[];
   milestones?: SealedMilestone[];
+  /** Reconstructed months this seal's forecasts and trends leaned on. */
+  reconstructedMonths?: string[];
   generatedAt: string;
 };
 

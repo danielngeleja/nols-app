@@ -19,61 +19,89 @@ type GoalRow = GoalLine & {
   retiredReason: string | null;
   createdAt: string;
   versions: Array<{ target: number; deadlineMonth: string; reason: string; by: string | null; at: string }>;
-  history: Array<{ month: string; value: number | null; basis: string }>;
+  history: Array<{ month: string; value: number | null; basis: string; reconstructed?: boolean }>;
   route: GoalRoute | null;
   forecast: Forecast | null;
 };
 
+type AccuracyMetric = { metricKey: string; label: string; checked: number; inRange: number; inRangePercent: number | null; meanAbsErrorPercent: number | null; lines: Array<{ madeAt: string; month: string; low: number; likely: number; high: number; actual: number; inRange: boolean; errorPercent: number | null }> };
 type Accuracy = {
   sealsWithForecasts: number;
-  metrics: Array<{ metricKey: string; label: string; checked: number; inRange: number; inRangePercent: number | null; meanAbsErrorPercent: number | null; lines: Array<{ madeAt: string; month: string; low: number; likely: number; high: number; actual: number; inRange: boolean; errorPercent: number | null }> }>;
+  metrics: AccuracyMetric[];
+  backtest?: { months: number; reconstructedMonths: number; points: number; metrics: AccuracyMetric[] };
 };
 
 /** Forecast accuracy: what each seal forecast against what later seals recorded. */
 function AccuracyCard() {
   const acc = useFinanceData<Accuracy>("/api/admin/goals/accuracy");
-  const [openKey, setOpenKey] = useState<string | null>(null);
   if (acc.locked) return null;
   const metrics = acc.data?.metrics ?? [];
+  const bt = acc.data?.backtest;
   return (
-    <Card title="Forecast accuracy" note="Each seal stores its forecast for the next 3 months. Once those months are sealed, the forecast is scored here.">
-      {!acc.data ? <div className="m-5 h-20 animate-pulse rounded-lg bg-neutral-100" /> : metrics.length === 0 ? (
-        <Empty
-          title="Nothing to score yet"
-          detail={acc.data.sealsWithForecasts ? "Forecasts are stored. They are scored once the months they cover are sealed." : "A seal stores forecasts once 4 months are sealed. The first scores follow a month after that."}
-        />
-      ) : (
-        <table className="w-full border-collapse text-sm">
-          <thead>
-            <tr className="text-left text-[11px] text-neutral-500">
-              <th className="px-5 py-2 font-semibold">Metric</th>
-              <th className="px-3 py-2 text-right font-semibold">Checked</th>
-              <th className="px-3 py-2 text-right font-semibold">Inside the range</th>
-              <th className="px-5 py-2 text-right font-semibold">Average miss</th>
-            </tr>
-          </thead>
-          <tbody>
-            {metrics.map((m) => (
-              <Fragment key={m.metricKey}>
-                <tr onClick={() => setOpenKey(openKey === m.metricKey ? null : m.metricKey)} className="cursor-pointer border-0 border-t border-solid border-neutral-100 hover:bg-neutral-50">
-                  <td className="px-5 py-2.5 font-semibold text-neutral-900">{m.label}</td>
-                  <td className="px-3 py-2.5 text-right tabular-nums">{m.checked}</td>
-                  <td className={`px-3 py-2.5 text-right font-semibold tabular-nums ${m.inRangePercent != null && m.inRangePercent >= 80 ? "text-emerald-700" : "text-amber-700"}`}>{m.inRangePercent == null ? "" : `${m.inRangePercent}%`}</td>
-                  <td className="px-5 py-2.5 text-right tabular-nums">{m.meanAbsErrorPercent == null ? "" : `${m.meanAbsErrorPercent}%`}</td>
-                </tr>
-                {openKey === m.metricKey ? m.lines.map((l, i) => (
-                  <tr key={`${m.metricKey}-${i}`} className="bg-neutral-50 text-[11px] text-neutral-600">
-                    <td className="px-5 py-1.5 pl-9">{monthName(l.month, true)}, forecast at the {monthName(l.madeAt, true)} seal</td>
-                    <td className="px-3 py-1.5 text-right tabular-nums" colSpan={2}>{Math.round(l.low).toLocaleString("en-US")} to {Math.round(l.high).toLocaleString("en-US")}, actual {Math.round(l.actual).toLocaleString("en-US")}</td>
-                    <td className={`px-5 py-1.5 text-right font-semibold ${l.inRange ? "text-emerald-700" : "text-rose-700"}`}>{l.inRange ? "Inside" : "Outside"}{l.errorPercent != null ? `, ${l.errorPercent}% off` : ""}</td>
-                  </tr>
-                )) : null}
-              </Fragment>
-            ))}
-          </tbody>
-        </table>
+    <Card title="Forecast accuracy" note="Recorded: each seal stores its forecast for the next 3 months and is scored once those months are sealed. Backtest: the same method replayed on past months, available now.">
+      {!acc.data ? <div className="m-5 h-20 animate-pulse rounded-md bg-slate-100" /> : (
+        <div className="divide-y divide-slate-100">
+          <div>
+            <p className="m-0 flex items-center gap-2 px-5 pb-2 pt-4 text-[12.5px] font-semibold text-slate-800">Recorded at seals</p>
+            {metrics.length === 0 ? (
+              <p className="m-0 px-5 pb-4 text-[12.5px] text-slate-500">{acc.data.sealsWithForecasts ? "Forecasts are stored. They are scored once the months they cover are sealed." : "A seal stores forecasts once 4 months of history exist. The first scores follow a month after that."}</p>
+            ) : <AccuracyTable metrics={metrics} made={(m) => `forecast at the ${monthName(m, true)} seal`} />}
+          </div>
+          <div>
+            <p className="m-0 flex flex-wrap items-center gap-2 px-5 pb-2 pt-4 text-[12.5px] font-semibold text-slate-800">
+              Backtest on history
+              {bt ? <span className="font-normal text-slate-500">{bt.months} month{bt.months === 1 ? "" : "s"}{bt.reconstructedMonths ? `, ${bt.reconstructedMonths} reconstructed` : ""}</span> : null}
+            </p>
+            {!bt || bt.metrics.length === 0 ? (
+              <p className="m-0 px-5 pb-4 text-[12.5px] text-slate-500">Needs at least 5 months of history. Rebuild past months in Months and packs to start it now.</p>
+            ) : (
+              <>
+                <AccuracyTable metrics={bt.metrics} made={(m) => `as if forecast in ${monthName(m, true)}`} />
+                <p className="m-0 px-5 pb-4 pt-2 text-[11.5px] text-slate-500">A test of the method on past figures, not forecasts made at the time. About 80% inside the range means the range is honest.</p>
+              </>
+            )}
+          </div>
+        </div>
       )}
     </Card>
+  );
+}
+
+function AccuracyTable({ metrics, made }: { metrics: AccuracyMetric[]; made: (month: string) => string }) {
+  const [openKey, setOpenKey] = useState<string | null>(null);
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full min-w-[560px] table-fixed border-collapse text-left text-[13px]">
+        <colgroup><col /><col className="w-[7rem]" /><col className="w-[9rem]" /><col className="w-[9rem]" /></colgroup>
+        <thead>
+          <tr className="bg-slate-50 text-[11.5px] text-slate-500">
+            <th className="border-0 border-y border-solid border-slate-200 py-2 pl-5 pr-3 font-semibold">Metric</th>
+            <th className="border-0 border-y border-solid border-slate-200 px-3 py-2 text-right font-semibold">Checked</th>
+            <th className="border-0 border-y border-solid border-slate-200 px-3 py-2 text-right font-semibold">Inside the range</th>
+            <th className="border-0 border-y border-solid border-slate-200 py-2 pl-3 pr-5 text-right font-semibold">Average miss</th>
+          </tr>
+        </thead>
+        <tbody>
+          {metrics.map((m) => (
+            <Fragment key={m.metricKey}>
+              <tr onClick={() => setOpenKey(openKey === m.metricKey ? null : m.metricKey)} className="cursor-pointer border-0 border-b border-solid border-slate-100 hover:bg-[#f7fbfa]">
+                <td className="py-2.5 pl-5 pr-3 font-semibold text-slate-900"><ChevronRight className={`mr-1 inline h-3.5 w-3.5 text-slate-400 transition-transform ${openKey === m.metricKey ? "rotate-90" : ""}`} />{m.label}</td>
+                <td className="px-3 py-2.5 text-right tabular-nums text-slate-700">{m.checked}</td>
+                <td className={`px-3 py-2.5 text-right font-semibold tabular-nums ${m.inRangePercent != null && m.inRangePercent >= 70 ? "text-emerald-700" : "text-amber-700"}`}>{m.inRangePercent == null ? "" : `${m.inRangePercent}%`}</td>
+                <td className="py-2.5 pl-3 pr-5 text-right tabular-nums text-slate-700">{m.meanAbsErrorPercent == null ? "" : `${m.meanAbsErrorPercent}%`}</td>
+              </tr>
+              {openKey === m.metricKey ? m.lines.map((l, i) => (
+                <tr key={`${m.metricKey}-${i}`} className="border-0 border-b border-solid border-slate-100 bg-slate-50/70 text-[11.5px] text-slate-600">
+                  <td className="py-1.5 pl-10 pr-3">{monthName(l.month, true)}, {made(l.madeAt)}</td>
+                  <td className="px-3 py-1.5 text-right tabular-nums" colSpan={2}>{Math.round(l.low).toLocaleString("en-US")} to {Math.round(l.high).toLocaleString("en-US")}, actual {Math.round(l.actual).toLocaleString("en-US")}</td>
+                  <td className={`py-1.5 pl-3 pr-5 text-right font-semibold ${l.inRange ? "text-emerald-700" : "text-rose-700"}`}>{l.inRange ? "Inside" : "Outside"}{l.errorPercent != null ? `, ${l.errorPercent}% off` : ""}</td>
+                </tr>
+              )) : null}
+            </Fragment>
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 }
 
@@ -472,7 +500,7 @@ function GoalDrawer({ goal, parentTitle, onClose, onChanged }: { goal: GoalRow; 
     }
   }
 
-  const points = goal.history.filter((h) => h.value != null) as Array<{ month: string; value: number; basis: string }>;
+  const points = goal.history.filter((h) => h.value != null) as Array<{ month: string; value: number; basis: string; reconstructed?: boolean }>;
   const max = Math.max(1, Math.abs(goal.target), ...points.map((p) => Math.abs(p.value)));
   const sealed = goal.forecast ? goal.forecast.months : points.length;
   const active = goal.status === "ACTIVE";
@@ -534,13 +562,13 @@ function GoalDrawer({ goal, parentTitle, onClose, onChanged }: { goal: GoalRow; 
                   <span className="absolute inset-x-4 border-0 border-t border-dashed border-slate-400" style={{ bottom: `calc(${(Math.abs(goal.target) / max) * 118}px + 30px)` }} title={`Target ${fmt(goal.target, goal.unit, true)}`} aria-hidden />
                   <div className="flex items-end gap-2" style={{ height: 140 }}>
                     {points.map((p) => (
-                      <div key={p.month} className="flex h-full min-w-0 flex-1 flex-col justify-end" title={`${monthName(p.month)}: ${fmt(p.value, goal.unit, true)}`}>
-                        <span className={`block rounded-t-[2px] ${p.value < 0 ? "bg-rose-300" : "bg-[#02665e]"}`} style={{ height: `${Math.max(2, (Math.abs(p.value) / max) * 100)}%` }} />
+                      <div key={p.month} className="flex h-full min-w-0 flex-1 flex-col justify-end" title={`${monthName(p.month)}: ${fmt(p.value, goal.unit, true)}${p.reconstructed ? " (reconstructed, not a seal)" : ""}`}>
+                        <span className={`block rounded-t-[2px] ${p.value < 0 ? (p.reconstructed ? "bg-rose-200" : "bg-rose-300") : p.reconstructed ? "bg-[#02665e]/30" : "bg-[#02665e]"}`} style={{ height: `${Math.max(2, (Math.abs(p.value) / max) * 100)}%` }} />
                         <span className="mt-1 block truncate text-center text-[10.5px] text-slate-500">{monthName(p.month, true)}</span>
                       </div>
                     ))}
                   </div>
-                  <p className="m-0 mt-2 text-[11px] text-slate-500">Dashed line: the target.</p>
+                  <p className="m-0 mt-2 text-[11px] text-slate-500">Dashed line: the target.{points.some((p) => p.reconstructed) ? " Pale bars: reconstructed months, rebuilt from the books, not seals." : ""}</p>
                 </div>
               )}
             </PanelBlock>

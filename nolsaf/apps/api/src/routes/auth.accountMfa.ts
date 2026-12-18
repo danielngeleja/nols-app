@@ -183,6 +183,9 @@ accountMfaRouter.post("/mfa/verify", limitOtpVerify, async (req, res) => {
     if (!fresh || fresh.suspendedAt || fresh.isDisabled || identityBinding(fresh) !== state.binding) {
       return res.status(403).json({ code: "MFA_ACCOUNT_CHANGED", message: "Your account changed. Please sign in again." });
     }
+    if (backup && fresh.role === "OWNER") {
+      await audit(req, "OWNER_BACKUP_CODE_USED", "user:" + fresh.id, null, { method: "backup_code" }, fresh.id);
+    }
     const method = sms ? "sms" : backup ? "backup_code" : "totp";
     // Second step passed: an approved driver on the website is sent to the Driver app.
     const driverAppGate = getDriverWebAppGate(fresh, undefined, req.headers["x-nolsaf-client"]);

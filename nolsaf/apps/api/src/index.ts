@@ -36,6 +36,8 @@ function shouldStartSocketServer(): boolean {
   return isEnabled(configured);
 }
 
+import { validatePrivilegedPolicy } from "./lib/privilegedPolicy.js";
+validatePrivilegedPolicy();
 const app = express();
 
 morgan.token("safe-url", (req) =>

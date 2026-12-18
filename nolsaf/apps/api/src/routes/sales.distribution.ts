@@ -11,6 +11,15 @@
  *   PATCH /api/sales/distribution/settings              { enabled?, nameStyle?, note? }
  *   POST /api/sales/distribution/rotate                 new link; the old one stops working
  *   PUT  /api/sales/distribution/items/:ref             { pinned?, hidden? } one property
+ *   GET  /api/sales/distribution/tours/catalogue?q=     packages the partner may add (TOURS line)
+ *   POST /api/sales/distribution/tours                  { key } add a package
+ *   POST /api/sales/distribution/tours/remove           { key } remove it
+ *
+ * Public, tours:
+ *   POST /api/public/sales-portfolios/tour-open         anonymous tour open
+ *
+ * Lines of business (lib/salesLines.ts) decide what a collection shows: nightly
+ * stays need STAYS, long stays LONG_STAY, tours TOURS.
  *
  * Reporting only: nothing here changes price, payment or commission.
  */
@@ -38,6 +47,9 @@ import {
   blockedPickIds, livePickIds, lowRatedAmong, MAX_PICKS, pickPropertyWhere, referralSettings,
 } from "../lib/salesDistributionReferral.js";
 import { loadPartnerIdentity, partnerOwnsPropertyReason } from "../lib/salesSelfDealing.js";
+import { SALES_LINE_LABELS, hasLine, lineForRentalMode, missingLineMessage, partnerLines, rentalModesFor, type SalesLine } from "../lib/salesLines.js";
+import { MAX_TOURS, liveCollectionTours, resolveBookableTour, tourCard, tourCommissionPercent } from "../lib/salesDistributionTours.js";
+import { approvedOperatorProfile, bookablePackages, parseTourKey, partnerIsOperatorReason, tourKey } from "../lib/salesAgencyTours.js";
 
 const db = prisma as any;
 const publicRouter = Router();
@@ -75,10 +87,17 @@ const activeProperty = (partnerId: number) => ({
   salesAttributions: { some: { salesPartnerId: partnerId, status: { in: ["VERIFIED", "ACTIVE"] } } },
 });
 
-/** The partner's signed properties plus their live NoLSAF picks (already checked by livePickIds). */
-const collectionProperty = (partnerId: number, pickIds: number[]) => (pickIds.length
-  ? { status: "APPROVED", OR: [{ salesAttributions: activeProperty(partnerId).salesAttributions }, { id: { in: pickIds } }] }
-  : activeProperty(partnerId));
+/**
+ * The partner's signed properties plus their live NoLSAF picks (already checked
+ * by livePickIds), limited to the rental modes of the partner's lines. A
+ * partner who sells only tours shows no properties.
+ */
+const collectionProperty = (partnerId: number, pickIds: number[], lines: readonly SalesLine[]) => {
+  const rentalMode = { in: rentalModesFor(lines) };
+  return pickIds.length
+    ? { status: "APPROVED", rentalMode, OR: [{ salesAttributions: activeProperty(partnerId).salesAttributions }, { id: { in: pickIds } }] }
+    : { ...activeProperty(partnerId), rentalMode };
+};
 
 /** The partner's pins (oldest pin first) and hidden properties. */
 async function curation(partnerId: number) {
@@ -107,9 +126,8 @@ publicRouter.get("/:code", publicLimit, asyncHandler(async (req, res) => {
   if (!partner) return res.status(404).json({ error: "Partner portfolio unavailable" });
   const page = Math.max(1, Math.min(1000, Number(req.query.page) || 1));
   const pageSize = 24;
-  const pickIds = await livePickIds(db, partner.id);
-  const pickSet = new Set(pickIds);
-  const where = collectionProperty(partner.id, pickIds);
+  const [pickIds, lines] = await Promise.all([livePickIds(db, partner.id), partnerLines(db, partner.id)]);
+  const where = collectionProperty(partner.id, pickIds, lines);
   const { pinned, hidden } = await curation(partner.id);
   // Pinned stays lead page one in pin order; the rest follow, newest first.
   const pinnedRows = pinned.length ? await db.property.findMany({ where: { ...where, id: { in: pinned } }, select: propertySelect }) : [];
@@ -166,8 +184,18 @@ publicRouter.get("/:code", publicLimit, asyncHandler(async (req, res) => {
     },
     properties: cards.map(({ id: _id, ...card }: any) => card),
     total: pinnedOrdered.length + restTotal, page, pageSize,
+    lines,
+    // Tours ride on page one only: there are at most MAX_TOURS of them.
+    tours: page === 1 ? await publicTours(partner.id, lines) : [],
   });
 }));
+
+/** The partner's bookable tours as public cards, when they sell tours. */
+async function publicTours(partnerId: number, lines: readonly SalesLine[]) {
+  if (!hasLine(lines, "TOURS")) return [];
+  const [live, pct] = await Promise.all([liveCollectionTours(db, partnerId), tourCommissionPercent(db)]);
+  return live.map((t) => tourCard(t.agent, t.profile, t.packageId, t.pkg, pct));
+}
 
 const openSchema = z.object({ token: z.string().regex(PORTFOLIO_TOKEN).nullish(), source: sourceSchema }).strict();
 /**
@@ -216,13 +244,39 @@ publicRouter.post("/property-open", maybeAuth as RequestHandler, writeLimit, asy
     const partner = await db.salesPartnerProfile.findUnique({ where: { id: visit.partnerId }, select: { userId: true } });
     if (partner?.userId === viewerId(req)) return res.json({ counted: false });
   }
-  const property = await db.property.findFirst({ where: { nrmsBookingKey: key, ...collectionProperty(visit.partnerId, await livePickIds(db, visit.partnerId)) }, select: { id: true } });
+  const property = await db.property.findFirst({ where: { nrmsBookingKey: key, ...collectionProperty(visit.partnerId, await livePickIds(db, visit.partnerId), await partnerLines(db, visit.partnerId)) }, select: { id: true } });
   if (!property) return res.json({ counted: false });
   const recent = await db.salesPortfolioPropertyOpen.findFirst({
     where: { visitId: visit.id, propertyId: property.id, openedAt: { gte: new Date(Date.now() - REPEAT_OPEN_WINDOW_MS) } }, select: { id: true },
   });
   if (recent) return res.json({ counted: false });
   await db.salesPortfolioPropertyOpen.create({ data: { visitId: visit.id, partnerId: visit.partnerId, propertyId: property.id } });
+  return res.json({ counted: true });
+}));
+
+const tourOpenSchema = z.object({ token: z.string().regex(PORTFOLIO_TOKEN), key: z.string().trim().max(170) }).strict();
+/** A tour opened from a collection (the checkout page). Counted once per 30 minutes per visit. */
+publicRouter.post("/tour-open", maybeAuth as RequestHandler, writeLimit, asyncHandler(async (req, res) => {
+  const parsed = tourOpenSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ counted: false });
+  if (isLikelyBot(req.headers["user-agent"])) return res.json({ counted: false });
+  const tourRef = parseTourKey(parsed.data.key);
+  if (!tourRef) return res.json({ counted: false });
+  const visit = await db.salesPortfolioVisit.findUnique({ where: { token: parsed.data.token } });
+  if (!visit || Date.now() - new Date(visit.firstOpenedAt).getTime() > WINDOW_MS) return res.json({ counted: false });
+  if (viewerId(req)) {
+    const partner = await db.salesPartnerProfile.findUnique({ where: { id: visit.partnerId }, select: { userId: true } });
+    if (partner?.userId === viewerId(req)) return res.json({ counted: false });
+  }
+  if (!hasLine(await partnerLines(db, visit.partnerId), "TOURS")) return res.json({ counted: false });
+  const live = await liveCollectionTours(db, visit.partnerId);
+  const tour = live.find((t) => t.agent.publicKey === tourRef.operatorPublicKey && t.packageId === tourRef.packageId);
+  if (!tour) return res.json({ counted: false });
+  const recent = await db.salesPortfolioTourOpen.findFirst({
+    where: { visitId: visit.id, operatorAgentId: tour.agent.id, packageId: tour.packageId, openedAt: { gte: new Date(Date.now() - REPEAT_OPEN_WINDOW_MS) } }, select: { id: true },
+  });
+  if (recent) return res.json({ counted: false });
+  await db.salesPortfolioTourOpen.create({ data: { visitId: visit.id, partnerId: visit.partnerId, operatorAgentId: tour.agent.id, packageId: tour.packageId } });
   return res.json({ counted: true });
 }));
 
@@ -246,11 +300,11 @@ partnerRouter.get("/distribution", asyncHandler(async (req: SalesAuthedRequest, 
   const now = new Date();
   const since = eatPeriodStart(days, now);
   const partner = await ensureCode(partnerId);
-  const pickIds = await livePickIds(db, partnerId);
+  const [pickIds, lines] = await Promise.all([livePickIds(db, partnerId), partnerLines(db, partnerId)]);
   const pickSet = new Set(pickIds);
   const [properties, { pinned, hidden }, contract, referral] = await Promise.all([
     db.property.findMany({
-      where: collectionProperty(partnerId, pickIds), orderBy: { id: "desc" },
+      where: collectionProperty(partnerId, pickIds, lines), orderBy: { id: "desc" },
       select: { id: true, title: true, rentalMode: true, nrmsBookingKey: true, city: true, regionName: true,
         salesAttributions: { where: { salesPartnerId: partnerId, status: { in: ["VERIFIED", "ACTIVE"] } }, select: { status: true } },
       },
@@ -335,8 +389,11 @@ partnerRouter.get("/distribution", asyncHandler(async (req: SalesAuthedRequest, 
   }
   const pinnedSet = new Set(pinned);
   const hiddenSet = new Set(hidden);
+  const tours = await partnerTourReport(partnerId, lines, since);
   res.setHeader("Cache-Control", "no-store");
   return res.json({
+    lines: lines.map((line) => ({ line, label: SALES_LINE_LABELS[line] })),
+    tours,
     url: `${publicOrigin()}/public/sales-partner/${encodeURIComponent(partner?.distributionCode || "")}`,
     collection: {
       state: partner ? collectionState(partner) : "NOT_SHARED",
@@ -355,7 +412,7 @@ partnerRouter.get("/distribution", asyncHandler(async (req: SalesAuthedRequest, 
       },
     },
     days,
-    summary: { properties: properties.length, shown: properties.filter((p: any) => !hiddenSet.has(p.id)).length, portfolioOpens, visitorSessions: visits, propertyOpens: opens.reduce((n: number, row: any) => n + Number(row._count.id || 0), 0), referredBookings: referred.length, referredReservations: referredTenancies.length, ...totals, tenancy: tenancyTotals },
+    summary: { tourBookings: tours.items.reduce((n: number, t: any) => n + t.bookings.total, 0), tourOpens: tours.items.reduce((n: number, t: any) => n + t.opens, 0), properties: properties.length, shown: properties.filter((p: any) => !hiddenSet.has(p.id)).length, portfolioOpens, visitorSessions: visits, propertyOpens: opens.reduce((n: number, row: any) => n + Number(row._count.id || 0), 0), referredBookings: referred.length, referredReservations: referredTenancies.length, ...totals, tenancy: tenancyTotals },
     sources: [...bySource.values()].sort((a, b) => b.opens - a.opens || a.source.localeCompare(b.source)),
     trend,
     properties: properties.map((p: any) => ({
@@ -373,6 +430,40 @@ partnerRouter.get("/distribution", asyncHandler(async (req: SalesAuthedRequest, 
     })),
   });
 }));
+
+/** The partner's tours with opens and booking outcomes in the period. */
+async function partnerTourReport(partnerId: number, lines: readonly SalesLine[], since: Date) {
+  const sells = hasLine(lines, "TOURS");
+  if (!sells) return { sells, max: MAX_TOURS, items: [] as any[] };
+  const [live, pct] = await Promise.all([liveCollectionTours(db, partnerId), tourCommissionPercent(db)]);
+  const [opens, booked] = await Promise.all([
+    db.salesPortfolioTourOpen.groupBy({ by: ["operatorAgentId", "packageId"], where: { partnerId, openedAt: { gte: since } }, _count: { id: true } }),
+    db.salesPortfolioTourBooking.findMany({ where: { partnerId, createdAt: { gte: since } }, select: { tourBookingId: true, operatorAgentId: true, packageId: true } }),
+  ]);
+  const statuses = booked.length
+    ? new Map<number, string>((await db.tourBooking.findMany({ where: { id: { in: booked.map((b: any) => b.tourBookingId) } }, select: { id: true, status: true } })).map((t: any) => [t.id, String(t.status).toUpperCase()]))
+    : new Map<number, string>();
+  const keyOf = (agentId: number, packageId: string) => `${agentId}:${packageId}`;
+  const opensBy = new Map<string, number>(opens.map((o: any) => [keyOf(o.operatorAgentId, String(o.packageId)), Number(o._count.id || 0)]));
+  const outcome = (status: string) => (status === "COMPLETED" ? "completed" : ["CANCELED", "CANCELLED", "REFUNDED"].includes(status) ? "cancelled" : status === "PENDING_PAYMENT" ? "unfinished" : "confirmed");
+  const bookingsBy = new Map<string, { total: number; completed: number; confirmed: number; unfinished: number; cancelled: number }>();
+  for (const b of booked) {
+    const k = keyOf(b.operatorAgentId, String(b.packageId));
+    const row = bookingsBy.get(k) || { total: 0, completed: 0, confirmed: 0, unfinished: 0, cancelled: 0 };
+    row.total += 1;
+    row[outcome(statuses.get(b.tourBookingId) || "")] += 1;
+    bookingsBy.set(k, row);
+  }
+  return {
+    sells,
+    max: MAX_TOURS,
+    items: live.map((t) => ({
+      ...tourCard(t.agent, t.profile, t.packageId, t.pkg, pct),
+      opens: opensBy.get(keyOf(t.agent.id, t.packageId)) || 0,
+      bookings: bookingsBy.get(keyOf(t.agent.id, t.packageId)) || { total: 0, completed: 0, confirmed: 0, unfinished: 0, cancelled: 0 },
+    })),
+  };
+}
 
 const settingsSchema = z.object({
   enabled: z.boolean().optional(),
@@ -417,7 +508,7 @@ partnerRouter.put("/distribution/items/:ref", blockImpersonated as RequestHandle
   if (!partnerId) return res.status(403).json({ error: "Sales partner context required" });
   const parsed = itemSchema.safeParse(req.body ?? {});
   if (!parsed.success) return res.status(400).json({ error: "Invalid change" });
-  const eligible = await db.property.findMany({ where: collectionProperty(partnerId, await livePickIds(db, partnerId)), select: { id: true } });
+  const eligible = await db.property.findMany({ where: collectionProperty(partnerId, await livePickIds(db, partnerId), await partnerLines(db, partnerId)), select: { id: true } });
   const propertyId = resolveAmong("property", req.params.ref, eligible.map((p: any) => p.id));
   if (!propertyId) return res.status(404).json({ error: "Property not in your collection" });
   const current = await db.salesPortfolioItem.findUnique({ where: { partnerId_propertyId: { partnerId, propertyId } } });
@@ -452,17 +543,20 @@ partnerRouter.get("/distribution/picks", settingsLimit, asyncHandler(async (req:
   const parsed = pickSearchSchema.safeParse(req.query ?? {});
   if (!parsed.success) return res.status(400).json({ error: "Invalid search" });
   const q = parsed.data.q;
+  const modes = rentalModesFor(await partnerLines(db, partnerId));
+  if (!modes.length) return res.json({ added: 0, maxPicks: MAX_PICKS, results: [] });
   const added = await db.salesPortfolioItem.findMany({ where: { partnerId, added: true }, select: { propertyId: true } });
   const rows = await db.property.findMany({
     where: {
       ...pickPropertyWhere,
+      rentalMode: { in: modes },
       ownerId: { not: req.user?.id ?? -1 },
       ...(added.length ? { id: { notIn: added.map((a: any) => a.propertyId) } } : {}),
       ...(q ? { OR: [{ title: { contains: q } }, { city: { contains: q } }, { regionName: { contains: q } }, { district: { contains: q } }] } : {}),
     },
     orderBy: { id: "desc" },
     take: 40,
-    select: { id: true, title: true, type: true, city: true, regionName: true, district: true, nrmsBookingKey: true, photos: true },
+    select: { id: true, title: true, type: true, rentalMode: true, city: true, regionName: true, district: true, nrmsBookingKey: true, photos: true },
   });
   const [low, blocked] = await Promise.all([lowRatedAmong(db, rows.map((r: any) => r.id)), blockedPickIds(db, rows.map((r: any) => r.id))]);
   const photo = (p: any) => (Array.isArray(p.photos) && typeof p.photos[0] === "string" ? p.photos[0] : null);
@@ -472,7 +566,7 @@ partnerRouter.get("/distribution/picks", settingsLimit, asyncHandler(async (req:
     maxPicks: MAX_PICKS,
     results: rows.filter((r: any) => !low.has(r.id) && !blocked.has(r.id)).slice(0, 20).map((r: any) => ({
       slug: buildPropertySlug(String(r.title || ""), String(r.nrmsBookingKey || "")),
-      title: r.title, type: r.type, place: [r.district, r.city || r.regionName].filter(Boolean).join(", ") || null, photo: photo(r),
+      title: r.title, type: r.type, rentalMode: r.rentalMode === "LONG_STAY" ? "LONG_STAY" : "NIGHTLY", place: [r.district, r.city || r.regionName].filter(Boolean).join(", ") || null, photo: photo(r),
     })),
   });
 }));
@@ -485,8 +579,10 @@ partnerRouter.post("/distribution/picks", blockImpersonated as RequestHandler, s
   const parsed = addPickSchema.safeParse(req.body ?? {});
   if (!parsed.success) return res.status(400).json({ error: "Choose a stay to add" });
   const key = extractPublicKeyFromSlug(parsed.data.slug);
-  const property = key ? await db.property.findFirst({ where: { ...pickPropertyWhere, nrmsBookingKey: key }, select: { id: true } }) : null;
+  const property = key ? await db.property.findFirst({ where: { ...pickPropertyWhere, nrmsBookingKey: key }, select: { id: true, rentalMode: true } }) : null;
   if (!property) return res.status(404).json({ error: "This stay cannot be added. It may be signed by a partner or not open for booking." });
+  const line = lineForRentalMode(property.rentalMode);
+  if (!hasLine(await partnerLines(db, partnerId), line)) return res.status(403).json({ error: missingLineMessage(line) });
   if ((await blockedPickIds(db, [property.id])).has(property.id)) return res.status(409).json({ error: "NoLSAF does not offer this stay as a pick." });
   if ((await lowRatedAmong(db, [property.id])).has(property.id)) return res.status(409).json({ error: "This stay's guest reviews are below the level for NoLSAF picks." });
   const identity = await loadPartnerIdentity(db, partnerId);
@@ -519,3 +615,82 @@ partnerRouter.delete("/distribution/picks/:ref", blockImpersonated as RequestHan
 }));
 
 export { publicRouter as publicSalesDistributionRouter, partnerRouter as salesDistributionRouter };
+
+// ---------------------------------------------------------------------------
+// Tours (docs/SALES_DISTRIBUTION.md, Tours): NoLSAF signs operators; a partner
+// with the TOURS line adds their approved packages to the collection.
+// ---------------------------------------------------------------------------
+
+async function requireTours(partnerId: number, res: any): Promise<boolean> {
+  if (hasLine(await partnerLines(db, partnerId), "TOURS")) return true;
+  res.status(403).json({ error: missingLineMessage("TOURS") });
+  return false;
+}
+
+/** Up to 40 bookable packages the partner may add, matched on name, operator or destination. */
+partnerRouter.get("/distribution/tours/catalogue", settingsLimit, asyncHandler(async (req: SalesAuthedRequest, res) => {
+  const partnerId = partnerIdFor(req);
+  if (!partnerId) return res.status(403).json({ error: "Sales partner context required" });
+  if (!(await requireTours(partnerId, res))) return;
+  const parsed = pickSearchSchema.safeParse(req.query ?? {});
+  if (!parsed.success) return res.status(400).json({ error: "Invalid search" });
+  const q = parsed.data.q.toLowerCase();
+  const [agents, added, identity, pct] = await Promise.all([
+    db.agent.findMany({ where: { status: "ACTIVE", operatorProfile: { not: null } }, select: { id: true, publicKey: true, operatorProfile: true }, take: 300 }),
+    db.salesPortfolioTour.findMany({ where: { partnerId }, select: { operatorAgentId: true, packageId: true } }),
+    loadPartnerIdentity(db, partnerId),
+    tourCommissionPercent(db),
+  ]);
+  const have = new Set(added.map((a: any) => `${a.operatorAgentId}:${a.packageId}`));
+  const results: any[] = [];
+  for (const agent of agents) {
+    const profile = approvedOperatorProfile(agent.operatorProfile);
+    if (!profile) continue;
+    // A partner never sells their own operator business.
+    if (identity && (await partnerIsOperatorReason(db, identity, agent.id))) continue;
+    for (const { id, pkg } of bookablePackages(profile)) {
+      if (have.has(`${agent.id}:${id}`)) continue;
+      const card = tourCard(agent, profile, id, pkg, pct);
+      if (q && !`${card.title} ${card.operator} ${card.destination || ""} ${card.category || ""}`.toLowerCase().includes(q)) continue;
+      results.push(card);
+      if (results.length >= 40) break;
+    }
+    if (results.length >= 40) break;
+  }
+  res.setHeader("Cache-Control", "no-store");
+  return res.json({ added: added.length, maxTours: MAX_TOURS, results });
+}));
+
+const tourKeySchema = z.object({ key: z.string().trim().min(3).max(170) }).strict();
+
+partnerRouter.post("/distribution/tours", blockImpersonated as RequestHandler, settingsLimit, asyncHandler(async (req: SalesAuthedRequest, res) => {
+  const partnerId = partnerIdFor(req);
+  if (!partnerId) return res.status(403).json({ error: "Sales partner context required" });
+  if (!(await requireTours(partnerId, res))) return;
+  const parsed = tourKeySchema.safeParse(req.body ?? {});
+  if (!parsed.success) return res.status(400).json({ error: "Choose a tour to add" });
+  const tour = await resolveBookableTour(db, parsed.data.key);
+  if (!tour) return res.status(404).json({ error: "This tour is not open for booking." });
+  const identity = await loadPartnerIdentity(db, partnerId);
+  if (identity && (await partnerIsOperatorReason(db, identity, tour.agent.id))) return res.status(409).json({ error: "You cannot sell your own tour business." });
+  const current = await db.salesPortfolioTour.findUnique({ where: { partnerId_operatorAgentId_packageId: { partnerId, operatorAgentId: tour.agent.id, packageId: tour.packageId } } });
+  if (current) return res.json({ added: true });
+  if ((await db.salesPortfolioTour.count({ where: { partnerId } })) >= MAX_TOURS) return res.status(409).json({ error: `You can have up to ${MAX_TOURS} tours. Remove one first.` });
+  await db.salesPortfolioTour.create({ data: { partnerId, operatorAgentId: tour.agent.id, packageId: tour.packageId } });
+  await audit(req as any, "SALES_DISTRIBUTION_TOUR_ADD", "SALES_PARTNER", null, { tour: tourKey(tour.agent.publicKey, tour.packageId) }, partnerId);
+  return res.status(201).json({ added: true });
+}));
+
+partnerRouter.post("/distribution/tours/remove", blockImpersonated as RequestHandler, settingsLimit, asyncHandler(async (req: SalesAuthedRequest, res) => {
+  const partnerId = partnerIdFor(req);
+  if (!partnerId) return res.status(403).json({ error: "Sales partner context required" });
+  const parsed = tourKeySchema.safeParse(req.body ?? {});
+  const ref = parsed.success ? parseTourKey(parsed.data.key) : null;
+  if (!ref) return res.status(400).json({ error: "Choose a tour to remove" });
+  // Removing works without the TOURS line, so a partner can always tidy up.
+  const agent = await db.agent.findFirst({ where: { publicKey: ref.operatorPublicKey }, select: { id: true } });
+  const removed = agent ? await db.salesPortfolioTour.deleteMany({ where: { partnerId, operatorAgentId: agent.id, packageId: ref.packageId } }) : { count: 0 };
+  if (!removed.count) return res.status(404).json({ error: "Not one of your tours" });
+  await audit(req as any, "SALES_DISTRIBUTION_TOUR_REMOVE", "SALES_PARTNER", { tour: parsed.success ? parsed.data.key : null }, null, partnerId);
+  return res.json({ added: false });
+}));

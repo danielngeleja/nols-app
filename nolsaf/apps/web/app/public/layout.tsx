@@ -29,6 +29,20 @@ export default function PublicLayout({ children }: { children: ReactNode }) {
       }).catch(() => undefined);
     }
     if (!match) lastPropertyOpen.current = "";
+    // A tour opened from a partner's collection lands on its checkout.
+    if (pathname === "/public/booking/tour-confirm" && token) {
+      const params = new URLSearchParams(window.location.search);
+      const agentKey = params.get("agentKey");
+      const packageId = params.get("packageId");
+      const key = agentKey && packageId ? `${agentKey}:${packageId}` : "";
+      if (key && lastPropertyOpen.current !== `${key}:${token}`) {
+        lastPropertyOpen.current = `${key}:${token}`;
+        void fetch("/api/public/sales-portfolios/tour-open", {
+          method: "POST", credentials: "include", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ token, key }),
+        }).catch(() => undefined);
+      }
+    }
   }, [pathname]);
 
   return (

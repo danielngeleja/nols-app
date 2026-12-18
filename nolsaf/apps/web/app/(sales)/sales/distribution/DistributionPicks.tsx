@@ -5,12 +5,13 @@ import { Info, Loader2, Plus, Search, Share2, Sparkles, Wallet, X } from "lucide
 import apiClient from "@/lib/apiClient";
 import type { CollectionSettings } from "./DistributionSettings";
 
-type Result = { slug: string; title: string; type: string | null; place: string | null; photo: string | null };
+type Result = { slug: string; title: string; type: string | null; rentalMode?: "NIGHTLY" | "LONG_STAY"; place: string | null; photo: string | null };
 const money = (value: number) => `TSh ${Math.round(value).toLocaleString("en-US")}`;
 
 /**
- * NoLSAF picks: approved stays no partner signed. Adding one shows it in the
- * partner's public collection; a checked-out stay booked from it earns a referral.
+ * NoLSAF picks: approved stays and long-stay homes no partner signed, within
+ * the partner's lines. Adding one shows it in the public collection; a stay
+ * that checks out, or a tenant who moves in, earns a referral.
  */
 export default function DistributionPicks({ settings, onChanged }: { settings: CollectionSettings; onChanged: () => void }) {
   const [open, setOpen] = useState(false);
@@ -56,9 +57,9 @@ export default function DistributionPicks({ settings, onChanged }: { settings: C
   const earning = referral.enabled && referral.rate != null;
   const used = Math.min(100, (settings.picks / Math.max(1, settings.maxPicks)) * 100);
   const steps = [
-    { icon: Plus, title: "Add a stay", text: "Pick approved stays no partner signed." },
-    { icon: Share2, title: "Guest books from your link", text: "Opened from your collection, booked within 30 days." },
-    { icon: Wallet, title: earning ? `You earn ${referral.rate}%` : "Counted in your report", text: earning ? "Of NoLSAF's net revenue, after the guest checks out." : "Referral earnings are not switched on yet." },
+    { icon: Plus, title: "Add a stay", text: "Pick approved stays or monthly homes no partner signed." },
+    { icon: Share2, title: "Guest books from your link", text: "Opened from your collection, booked or reserved within 30 days." },
+    { icon: Wallet, title: earning ? `You earn ${referral.rate}%` : "Counted in your report", text: earning ? "Of NoLSAF's net revenue, after checkout or the tenant's move-in." : "Referral earnings are not switched on yet." },
   ];
 
   return <section className="rounded-lg border border-solid border-slate-200 bg-white">
@@ -114,7 +115,7 @@ export default function DistributionPicks({ settings, onChanged }: { settings: C
           {row.photo ? <img src={row.photo} alt="" className="h-10 w-14 shrink-0 rounded object-cover" /> : <span className="h-10 w-14 shrink-0 rounded bg-slate-100" />}
           <div className="min-w-0 flex-1">
             <p className="m-0 truncate text-sm font-semibold text-slate-950">{row.title}</p>
-            <p className="m-0 truncate text-[11px] text-slate-500">{[row.type, row.place].filter(Boolean).join(" · ") || "Tanzania"}</p>
+            <p className="m-0 truncate text-[11px] text-slate-500">{[row.rentalMode === "LONG_STAY" ? "Monthly rental" : row.type, row.place].filter(Boolean).join(" · ") || "Tanzania"}</p>
           </div>
           <button type="button" disabled={full || !!busy} onClick={() => void add(row.slug)} className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md border border-solid border-slate-200 bg-white px-2 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40">
             {busy === row.slug ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />}Add

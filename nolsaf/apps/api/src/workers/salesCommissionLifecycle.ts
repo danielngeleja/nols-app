@@ -14,9 +14,11 @@ import {
 import { syncLongStaySalesCommission } from "../lib/longStay/salesShare.js";
 import { overrideBaseReady, runRegionalOverrides } from "../lib/salesRegions.js";
 import { accrueAgencySalesCommission } from "../lib/salesAgency.js";
-import { DISTRIBUTION_REFERRAL_TYPE, accrueDistributionReferral, referralSettings } from "../lib/salesDistributionReferral.js";
+import { DISTRIBUTION_LONG_STAY_TYPE, DISTRIBUTION_REFERRAL_TYPE, DISTRIBUTION_TOUR_TYPE, accrueDistributionReferral, referralSettings, type ReferralAccrualResult } from "../lib/salesDistributionReferral.js";
 import { GROUP_CANCELLED_STATUSES, accrueAgencyGroupCommission, groupIdFromSourceKey } from "../lib/salesAgencyGroups.js";
 import { TOUR_REFUNDED_STATUSES, accrueAgencyTourCommission, tourIdFromSourceKey } from "../lib/salesAgencyTours.js";
+import { accrueDistributionTour, tourIdFromDistributionKey } from "../lib/salesDistributionTours.js";
+import { accrueDistributionLongStay, distributionTenancySourceKey, tenancyIdFromDistributionKey } from "../lib/salesDistributionLongStay.js";
 import { sweepOwnerConfirmations } from "../lib/salesOwnerConfirmation.js";
 import { lapseUnadoptedNrmsClaims } from "../lib/salesNrmsAdoption.js";
 import { closeMonth, liveRankNotices, monthKey, shiftMonth } from "../lib/salesLeaderboard.js";
@@ -172,18 +174,15 @@ export async function runSalesCommissionLifecycle(now = new Date()): Promise<{
       referralAttempts += 1;
       const result = await db.$transaction((tx: any) => accrueDistributionReferral(tx, invoice.id, now), COMMISSION_TRANSACTION_OPTIONS);
       if (result.created) referralAccrued += 1;
-      // One admin alert per earning held above the monthly cap, so the review queue is never missed.
-      if (result.created && Number(result.heldAmount) > 0 && result.commission?.salesPartnerId) {
-        const partner = await db.salesPartnerProfile.findUnique({ where: { id: result.commission?.salesPartnerId }, select: { agentCode: true } }).catch(() => null);
-        await notifyAdmins("sales_referral_held", {
-          agentCode: partner?.agentCode || null,
-          amount: result.heldAmount,
-          currency: result.currency || "TZS",
-          propertyTitle: result.propertyTitle || null,
-          href: "/admin/sales/distribution",
-        }).catch(() => undefined);
-      }
+      await alertHeldReferral(result);
     }
+  }
+
+  // Collection tours and long-stay picks (docs/SALES_DISTRIBUTION.md, Tours and
+  // Long stays in the collection): same switch, rate and cap as stay referrals.
+  if ((await referralSettings(db)).enabled) {
+    referralAccrued += await accrueCollectionTours(now);
+    referralAccrued += await accrueCollectionTenancies(now);
   }
 
   // Agency Desk group stays: fully prepaid groups confirmed through a partner request.
@@ -263,8 +262,9 @@ export async function runSalesCommissionLifecycle(now = new Date()): Promise<{
   const { autoReversed: stayReversed, lockedInPayout: stayLocked } = await reverseCancelledBookingCommissions(now);
   const groupReversal = await reverseCancelledGroupCommissions(now);
   const tourReversal = await reverseRefundedTourCommissions(now);
-  const autoReversed = stayReversed + groupReversal.autoReversed + tourReversal.autoReversed + longStay.reversed + regional.reversed;
-  const lockedInPayout = stayLocked + groupReversal.lockedInPayout + tourReversal.lockedInPayout;
+  const tenancyReferralReversal = await reverseRefundedTenancyReferrals(now);
+  const autoReversed = stayReversed + groupReversal.autoReversed + tourReversal.autoReversed + tenancyReferralReversal.autoReversed + longStay.reversed + regional.reversed;
+  const lockedInPayout = stayLocked + groupReversal.lockedInPayout + tourReversal.lockedInPayout + tenancyReferralReversal.lockedInPayout;
 
   // 2. Promote commissions whose validation window has passed. Marketplace
   //    commissions also wait for the guest to check out (plus the complaint
@@ -361,6 +361,112 @@ export async function runSalesCommissionLifecycle(now = new Date()): Promise<{
   });
 
   return { nrmsAccrued, marketplaceAccrued, agencyAccrued, referralAccrued, longStayAccrued: longStay.accrued + regional.accrued, madeEligible, autoReversed, lockedInPayout };
+}
+
+/** One admin alert per referral earning held above the monthly cap, so the review queue is never missed. */
+async function alertHeldReferral(result: ReferralAccrualResult): Promise<void> {
+  if (!result.created || !(Number(result.heldAmount) > 0) || !result.commission?.salesPartnerId) return;
+  const partner = await db.salesPartnerProfile.findUnique({ where: { id: result.commission.salesPartnerId }, select: { agentCode: true } }).catch(() => null);
+  await notifyAdmins("sales_referral_held", {
+    agentCode: partner?.agentCode || null,
+    amount: result.heldAmount,
+    currency: result.currency || "TZS",
+    propertyTitle: result.propertyTitle || null,
+    href: "/admin/sales/distribution",
+  }).catch(() => undefined);
+}
+
+/** Tours booked from a collection that were completed recently and have no referral row yet. */
+async function accrueCollectionTours(now: Date): Promise<number> {
+  const completed = await db.tourBooking.findMany({
+    where: { status: "COMPLETED", paymentStatus: "PAID", updatedAt: { gte: new Date(now.getTime() - AGENCY_ACCRUAL_LOOKBACK_MS) } },
+    select: { id: true },
+    take: 5_000,
+  });
+  if (!completed.length) return 0;
+  const linked = await db.salesPortfolioTourBooking.findMany({ where: { tourBookingId: { in: completed.map((t: any) => t.id) } }, select: { tourBookingId: true } });
+  if (!linked.length) return 0;
+  const done = new Set((await db.salesCommission.findMany({
+    where: { sourceKey: { in: linked.map((l: any) => `DISTRIBUTION_TOUR:${l.tourBookingId}`) } }, select: { sourceKey: true },
+  })).map((r: any) => tourIdFromDistributionKey(r.sourceKey)));
+  let accrued = 0;
+  let attempts = 0;
+  for (const { tourBookingId } of linked) {
+    if (done.has(tourBookingId)) continue;
+    if (attempts >= 50) break;
+    attempts += 1;
+    const result = await db.$transaction((tx: any) => accrueDistributionTour(tx, tourBookingId, now), COMMISSION_TRANSACTION_OPTIONS);
+    if (result.created) accrued += 1;
+    await alertHeldReferral(result);
+  }
+  return accrued;
+}
+
+/** Long-stay picks reserved from a collection whose tenant moved in recently, with no referral row yet. */
+async function accrueCollectionTenancies(now: Date): Promise<number> {
+  const movedIn = await db.tenancy.findMany({
+    where: { moveInConfirmedAt: { gte: new Date(now.getTime() - AGENCY_ACCRUAL_LOOKBACK_MS) } },
+    select: { id: true },
+    take: 1_000,
+  });
+  if (!movedIn.length) return 0;
+  const linked = await db.salesPortfolioTenancy.findMany({ where: { tenancyId: { in: movedIn.map((t: any) => t.id) } }, select: { tenancyId: true } });
+  if (!linked.length) return 0;
+  const done = new Set((await db.salesCommission.findMany({
+    where: { sourceKey: { in: linked.map((l: any) => distributionTenancySourceKey(l.tenancyId)) } }, select: { sourceKey: true },
+  })).map((r: any) => tenancyIdFromDistributionKey(r.sourceKey)));
+  let accrued = 0;
+  let attempts = 0;
+  for (const { tenancyId } of linked) {
+    if (done.has(tenancyId)) continue;
+    if (attempts >= 50) break;
+    attempts += 1;
+    const result = await db.$transaction((tx: any) => accrueDistributionLongStay(tx, tenancyId, now), COMMISSION_TRANSACTION_OPTIONS);
+    if (result.created) accrued += 1;
+    await alertHeldReferral(result);
+  }
+  return accrued;
+}
+
+/** Long-stay pick referrals whose first month went back to the tenant, or that no longer count as a move-in. */
+async function reverseRefundedTenancyReferrals(now: Date): Promise<{ autoReversed: number; lockedInPayout: number }> {
+  const open = await db.salesCommission.findMany({
+    where: {
+      type: DISTRIBUTION_LONG_STAY_TYPE,
+      reversalOfId: null,
+      OR: [
+        { status: { in: OPEN_COMMISSION_STATUSES } },
+        { status: "PAID", paidAt: { gte: new Date(now.getTime() - 365 * DAY_MS) } },
+      ],
+    },
+    orderBy: { id: "desc" },
+    take: 2_000,
+    select: { id: true, sourceKey: true },
+  });
+  const byTenancy = new Map<number, number[]>();
+  for (const row of open) {
+    const id = tenancyIdFromDistributionKey(String(row.sourceKey).replace(/:HELD$/, ""));
+    if (id != null) byTenancy.set(id, [...(byTenancy.get(id) ?? []), row.id]);
+  }
+  if (!byTenancy.size) return { autoReversed: 0, lockedInPayout: 0 };
+  const gone = await db.tenancy.findMany({
+    where: { id: { in: [...byTenancy.keys()] }, OR: [{ payoutStatus: { in: ["REFUND_DUE", "REFUNDED"] } }, { moveInConfirmedAt: null }] },
+    select: { id: true, publicRef: true },
+    take: 50,
+  });
+  let autoReversed = 0;
+  let lockedInPayout = 0;
+  for (const tenancy of gone) {
+    for (const commissionId of byTenancy.get(tenancy.id) ?? []) {
+      const outcome = await db.$transaction(
+        (tx: any) => autoReverseSalesCommission(tx, commissionId, `The first month of tenancy ${tenancy.publicRef} was refunded, or it no longer counts as a move-in.`, now),
+        COMMISSION_TRANSACTION_OPTIONS,
+      );
+      if (outcome === "REVERSED" || outcome === "OFFSET") autoReversed += 1;
+      if (outcome === "LOCKED") lockedInPayout += 1;
+    }
+  }
+  return { autoReversed, lockedInPayout };
 }
 
 /**
@@ -504,11 +610,11 @@ async function reverseCancelledGroupCommissions(now: Date): Promise<{ autoRevers
   return { autoReversed, lockedInPayout };
 }
 
-/** Agency tour commissions whose tour was later refunded or cancelled: reverse, or offset if paid. */
+/** Tour commissions (Agency Desk and collection) whose tour was later refunded or cancelled: reverse, or offset if paid. */
 async function reverseRefundedTourCommissions(now: Date): Promise<{ autoReversed: number; lockedInPayout: number }> {
   const open = await db.salesCommission.findMany({
     where: {
-      type: "AGENCY_TOUR",
+      type: { in: ["AGENCY_TOUR", DISTRIBUTION_TOUR_TYPE] },
       reversalOfId: null,
       OR: [
         { status: { in: OPEN_COMMISSION_STATUSES } },
@@ -521,7 +627,8 @@ async function reverseRefundedTourCommissions(now: Date): Promise<{ autoReversed
   });
   const byTour = new Map<number, number[]>();
   for (const row of open) {
-    const id = tourIdFromSourceKey(row.sourceKey);
+    const key = String(row.sourceKey).replace(/:HELD$/, "");
+    const id = tourIdFromSourceKey(key) ?? tourIdFromDistributionKey(key);
     if (id != null) byTour.set(id, [...(byTour.get(id) ?? []), row.id]);
   }
   if (!byTour.size) return { autoReversed: 0, lockedInPayout: 0 };

@@ -29,6 +29,7 @@ import { type AuthedRequest, blockImpersonated, requireAuth, requireRole } from 
 import { asyncHandler } from "../middleware/errorHandler.js";
 import { requireAdminFinanceGrant } from "../middleware/financeGrant.js";
 import { limitDisbursementAdminRead, limitDisbursementAdminWrite } from "../middleware/rateLimit.js";
+import { highValue } from "../lib/privilegedPolicy.js";
 import { approveDisbursement, requestDisbursement, submitToAzamPay, PayoutStateError } from "../services/payouts/ledger.js";
 import { PayoutIneligibleError } from "../services/payouts/eligibility.js";
 import { checkDisbursementStatus } from "../services/payouts/reconciliation.js";
@@ -898,15 +899,17 @@ router.get(
     // through a 403 after the admin clicks Authorize.
     const self = describeSelfRelease(batch, req.user!.id);
     const { method } = await releaseMethodFor(req.user!.id);
+    const dual = highValue(batch);
+    const independent = dual || twoPersonReleaseRequired();
     const release = {
       /** PASSKEY when this admin has one; CODE (emailed) only when they do not. */
       method,
       isSelfRelease: self.isSelfRelease,
       formedByActor: self.formedByActor,
       approvedByActorCount: self.approvedByActor.length,
-      twoPersonRequired: twoPersonReleaseRequired(),
-      challengeRequired: self.isSelfRelease && !twoPersonReleaseRequired(),
-      blocked: self.isSelfRelease && twoPersonReleaseRequired(),
+      twoPersonRequired: independent,
+      challengeRequired: self.isSelfRelease ? !independent : dual,
+      blocked: self.isSelfRelease && independent,
     };
 
     // Same reasoning as the queue list: this is many partners' destinations in
@@ -990,13 +993,13 @@ router.post(
     if (batch.status !== "DRAFT") {
       return res.status(409).json({ error: `Batch ${id} is ${batch.status}, expected DRAFT` });
     }
-    if (!self!.isSelfRelease) {
+    if (!self!.isSelfRelease && !highValue(batch)) {
       return res.status(409).json({
         error: "This batch was formed and approved by other admins, so you can authorize it directly without a release code.",
         challengeRequired: false,
       });
     }
-    if (twoPersonReleaseRequired()) {
+    if (self!.isSelfRelease && (twoPersonReleaseRequired() || highValue(batch))) {
       return res.status(403).json({
         error: "Two-person release is required in this environment. A different admin must authorize this batch.",
         separationOfDuties: true,
@@ -1048,10 +1051,10 @@ router.post(
     if (batch.status !== "DRAFT") {
       return res.status(409).json({ error: `Batch ${id} is ${batch.status}, expected DRAFT` });
     }
-    if (!self!.isSelfRelease) {
+    if (!self!.isSelfRelease && !highValue(batch)) {
       return res.status(409).json({ error: "Another admin formed this batch, so you can release it directly.", challengeRequired: false });
     }
-    if (twoPersonReleaseRequired()) {
+    if (self!.isSelfRelease && (twoPersonReleaseRequired() || highValue(batch))) {
       return res.status(403).json({ error: "Two-person release is required. A different admin must release this batch.", separationOfDuties: true });
     }
     try {
@@ -1106,14 +1109,15 @@ router.post(
     // authorization that follows succeeds, so it cannot be reused after a
     // fingerprint mismatch or a state conflict. An admin with a passkey must
     // use it; the emailed code is only for an admin without one.
-    if (self!.isSelfRelease && batch.status === "DRAFT" && !twoPersonReleaseRequired()) {
+    const dual = highValue(batch);
+    if (batch.status === "DRAFT" && (self!.isSelfRelease ? !dual && !twoPersonReleaseRequired() : dual)) {
       const { method } = await releaseMethodFor(req.user!.id);
       const target = { id: batch.id, batchReference: batch.batchReference };
       try {
         if (method === "PASSKEY") {
           if (!body.passkey) {
             return res.status(403).json({
-              error: "Releasing your own batch requires confirming with your passkey.",
+              error: "Releasing this batch requires confirming with your passkey.",
               separationOfDuties: true,
               challengeRequired: true,
               method,
@@ -1124,7 +1128,7 @@ router.post(
           if (!body.releaseCode) {
             return res.status(403).json({
               error:
-                "Releasing your own batch requires a release code sent to your registered email or phone. " +
+                "Releasing this batch requires a release code sent to your registered email or phone. " +
                 "Request one for this batch, then authorize again with the code.",
               separationOfDuties: true,
               challengeRequired: true,
@@ -1150,7 +1154,10 @@ router.post(
     }
 
     try {
-      const authorized = await authorizeBatch(id, req.user!.id, { releaseChallengePassed });
+      const authorized = await authorizeBatch(id, req.user!.id, {
+        releaseChallengePassed,
+        ...(releasedWith ? { proof: { fingerprint: batch.batchFingerprint, method: releasedWith } } : {}),
+      });
       res.json({
         ok: true,
         batch: authorized,

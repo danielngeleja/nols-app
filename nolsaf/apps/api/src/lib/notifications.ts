@@ -1065,6 +1065,10 @@ export async function createUserNotification(db: Pick<Prisma.TransactionClient, 
         title: "Sales workspace suspended",
         body: "Your NoLSAF sales workspace and ID card are paused. Your other NoLSAF account features still work. Contact NoLSAF support for details."
       },
+      sales_partner_lines_changed: {
+        title: "What you sell has changed",
+        body: `NoLSAF updated your lines. You now sell: ${data.lines || "no lines"}.${data.added ? ` Added: ${data.added}.` : ""}${data.removed ? ` Removed: ${data.removed}; what you already signed keeps earning.` : ""}`
+      },
       sales_partner_workspace_reinstated: {
         title: "Sales workspace open again",
         body: "Your NoLSAF sales workspace is open again and your ID card verifies, as long as it has not expired."

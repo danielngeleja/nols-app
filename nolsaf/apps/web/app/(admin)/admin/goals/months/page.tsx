@@ -2,8 +2,8 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { AlertTriangle, CalendarCheck2, Eye, Loader2, Lock, Printer, ShieldCheck, X } from "lucide-react";
-import { LockedCard, fieldClass, financeFetch, sectionLabel, useFinanceData } from "../../expenses/_shared";
+import { AlertTriangle, CalendarCheck2, Eye, History, Loader2, Lock, Printer, ShieldCheck, X } from "lucide-react";
+import { LockedCard, MonthField, fieldClass, financeFetch, sectionLabel, useFinanceData } from "../../expenses/_shared";
 import { BasisTag, Card, Empty, fmt, fmtValue, monthName, type MetricDef, type Snapshot } from "../_ui";
 import { GoalsBand } from "../_band";
 
@@ -89,6 +89,8 @@ export default function MonthsPage() {
           </div>
         )}
       </Card>
+
+      <ReconstructionCard onBuilt={months.reload} />
 
       {preview ? <MonthDialog month={preview} metrics={catalogue.data?.metrics ?? []} onClose={() => setPreview(null)} onSealed={() => { setPreview(null); months.reload(); }} /> : null}
     </div>
@@ -209,5 +211,133 @@ function MonthDialog({ month, metrics, onClose, onSealed }: { month: string; met
         ) : null}
       </div>
     </div>
+  );
+}
+
+type Reconstructions = {
+  window: { latest: string; earliest: string };
+  maxMonths: number;
+  firstSeal: string | null;
+  items: Array<{ month: string; hash: string; reason: string; builtAt: string; builtBy: string | null; superseded: boolean; revenue: number | null; net: number | null; bookings: number | null }>;
+};
+
+/**
+ * Reconstructed history: past months rebuilt from today's books so forecasts,
+ * trends and the accuracy backtest can start now. Only months before the first
+ * real seal; built once; always labelled; never a seal.
+ */
+function ReconstructionCard({ onBuilt }: { onBuilt: () => void }) {
+  const data = useFinanceData<Reconstructions>("/api/admin/goals/reconstructions");
+  const [from, setFrom] = useState("");
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [done, setDone] = useState<string | null>(null);
+  if (data.locked) return null;
+  const d = data.data;
+  const built = new Set((d?.items ?? []).map((i) => i.month));
+  const count = (() => {
+    if (!d || !from || from > d.window.latest || from < d.window.earliest) return 0;
+    let n = 0;
+    for (let m = from; m <= d.window.latest; ) {
+      if (!built.has(m)) n += 1;
+      const [y, mo] = m.split("-").map(Number);
+      m = mo === 12 ? `${y + 1}-01` : `${y}-${String(mo + 1).padStart(2, "0")}`;
+    }
+    return n;
+  })();
+  const outOfRange = Boolean(d && from && (from > d.window.latest || from < d.window.earliest));
+
+  async function build() {
+    setBusy(true);
+    setError(null);
+    setDone(null);
+    try {
+      const res = await financeFetch<{ built: number; from: string; to: string }>("/api/admin/goals/reconstructions", { method: "POST", body: JSON.stringify({ from, reason }) });
+      setDone(`Rebuilt ${res.built} month${res.built === 1 ? "" : "s"}, ${monthName(res.from, true)} to ${monthName(res.to, true)}.`);
+      setFrom("");
+      setReason("");
+      data.reload();
+      onBuilt();
+    } catch (err: any) {
+      setError(err?.message || "The months were not rebuilt.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Card title="Reconstructed history" note="Past months rebuilt from today's books, so forecasts and the accuracy backtest can start without waiting for four seals. They are never seals." action={<History className="h-4 w-4 text-slate-400" />}>
+      {!d ? <div className="m-5 h-20 animate-pulse rounded-md bg-slate-100" /> : (
+        <div className="divide-y divide-slate-100">
+          <div className="grid gap-4 px-5 py-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,26rem)]">
+            <ul className="m-0 list-none space-y-1.5 p-0 text-[12.5px] leading-relaxed text-slate-600">
+              <li><b className="text-slate-800">Only before the first real seal.</b> {d.firstSeal ? `The first seal is ${monthName(d.firstSeal)}, so months up to ${monthName(d.window.latest)} can be rebuilt.` : `With no seal yet, ${monthName(d.window.latest)} is the latest; last month is kept for the first real seal.`}</li>
+              <li><b className="text-slate-800">Used for</b> forecasts, route status, trends and the backtest. <b className="text-slate-800">Never for</b> milestones, goal baselines or settling a goal.</li>
+              <li><b className="text-slate-800">Today-only counts are left blank</b> (properties on sale, partner-onboarded), because today&apos;s count is not that month&apos;s.</li>
+              <li><b className="text-slate-800">Built once</b> with a hash and recorded in the audit log, like a seal. Up to {d.maxMonths} months back, to {monthName(d.window.earliest)}.</li>
+            </ul>
+            <div className="rounded-md border border-solid border-slate-200 bg-slate-50/60 p-4">
+              <div className="grid gap-3 sm:grid-cols-[11rem_minmax(0,1fr)]">
+                <div>
+                  <span className="mb-1.5 block text-[12px] font-semibold text-slate-700">Rebuild from</span>
+                  <MonthField value={from} onChange={setFrom} max={d.window.latest} ariaLabel="First month to rebuild" className="h-10 rounded-md border border-solid border-slate-300 bg-white" />
+                </div>
+                <label className="block min-w-0">
+                  <span className="mb-1.5 block text-[12px] font-semibold text-slate-700">Reason</span>
+                  <input value={reason} onChange={(e) => setReason(e.target.value)} maxLength={300} placeholder="e.g. Start forecasts at launch" className={fieldClass} />
+                </label>
+              </div>
+              <p className={`m-0 mt-3 text-[12px] ${outOfRange ? "text-rose-700" : "text-slate-600"}`}>
+                {outOfRange
+                  ? `Pick a month from ${monthName(d.window.earliest, true)} to ${monthName(d.window.latest, true)}.`
+                  : from
+                    ? count ? `Rebuilds ${count} month${count === 1 ? "" : "s"}, ${monthName(from, true)} to ${monthName(d.window.latest, true)}. Months already rebuilt are kept as they are.` : "Every month in that range is already rebuilt."
+                    : "Pick the first month the platform had real activity."}
+              </p>
+              {error ? <p className="m-0 mt-2 rounded-md border border-solid border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">{error}</p> : null}
+              {done ? <p className="m-0 mt-2 rounded-md border border-solid border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800">{done}</p> : null}
+              <button type="button" onClick={() => void build()} disabled={busy || !count || reason.trim().length < 3} className="mt-3 inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-md border-0 bg-[#02665e] px-4 text-[13px] font-semibold text-white hover:bg-[#014d47] disabled:cursor-not-allowed disabled:bg-[#02665e]/35">
+                {busy ? <><Loader2 className="h-3.5 w-3.5 animate-spin" /> Rebuilding, this reads every month...</> : <><History className="h-3.5 w-3.5" /> Rebuild {count || ""} month{count === 1 ? "" : "s"}</>}
+              </button>
+            </div>
+          </div>
+
+          {d.items.length ? (
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[760px] table-fixed border-collapse text-left text-[13px]">
+                <colgroup><col className="w-[11rem]" /><col /><col /><col className="w-[7rem]" /><col className="w-[14rem]" /></colgroup>
+                <thead>
+                  <tr className="bg-slate-50 text-[11.5px] text-slate-500">
+                    <th className="border-0 border-y border-solid border-slate-200 py-2.5 pl-5 pr-3 font-semibold">Month</th>
+                    <th className="border-0 border-y border-solid border-slate-200 px-3 py-2.5 text-right font-semibold">Revenue</th>
+                    <th className="border-0 border-y border-solid border-slate-200 px-3 py-2.5 text-right font-semibold">Net</th>
+                    <th className="border-0 border-y border-solid border-slate-200 px-3 py-2.5 text-right font-semibold">Bookings</th>
+                    <th className="border-0 border-y border-solid border-slate-200 py-2.5 pl-3 pr-5 font-semibold">Rebuilt</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {d.items.map((r) => (
+                    <tr key={r.month} className={`border-0 border-b border-solid border-slate-100 ${r.superseded ? "opacity-50" : ""}`}>
+                      <td className="py-2.5 pl-5 pr-3">
+                        <p className="m-0 flex items-center gap-2 font-semibold text-slate-900">{monthName(r.month)}</p>
+                        <p className="m-0 mt-0.5 text-[11px] text-slate-500">{r.superseded ? "Ignored: a real seal covers it" : <span className="inline-flex items-center rounded-[4px] bg-slate-100 px-1.5 py-0.5 text-[10.5px] font-semibold text-slate-600">Reconstructed</span>}</p>
+                      </td>
+                      <td className="px-3 py-2.5 text-right tabular-nums text-slate-800">{fmt(r.revenue, "TZS")}</td>
+                      <td className={`px-3 py-2.5 text-right tabular-nums ${r.net != null && r.net < 0 ? "text-rose-700" : "text-slate-800"}`}>{fmt(r.net, "TZS")}</td>
+                      <td className="px-3 py-2.5 text-right tabular-nums text-slate-800">{fmt(r.bookings, "COUNT")}</td>
+                      <td className="py-2.5 pl-3 pr-5 text-[12px] text-slate-600">
+                        {new Date(r.builtAt).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric", timeZone: "Africa/Dar_es_Salaam" })}{r.builtBy ? `, ${r.builtBy}` : ""}
+                        <span className="block truncate font-mono text-[10.5px] text-slate-400" title={r.hash}>{r.hash.slice(0, 16)}</span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : null}
+        </div>
+      )}
+    </Card>
   );
 }

@@ -17,12 +17,15 @@ import {
 } from "../lib/companyRoute.js";
 import { describeRule, evaluateMilestone, parseRule, type MilestoneRule } from "../lib/companyMilestones.js";
 import { FORECAST_HORIZON, TRACKED_FORECASTS, forecastAccuracy, recommend, type Recommendation } from "../lib/companyAdvice.js";
+import { MAX_RECONSTRUCTED_MONTHS, asReconstructed, backtest, historyWith, monthsToBuild, reconstructionWindow } from "../lib/companyReconstruction.js";
 
 /**
  * Goals and Route (docs/GOALS_AND_ROUTE.md). Phase 1: goals with versioned
  * targets, declared facts, monthly seals and the performance pack. Phase 2:
  * forecasts with a range, route status, risk signals with acknowledgements,
- * and audited signal thresholds.
+ * and audited signal thresholds. Phase 3: milestones, recommendations and
+ * forecast accuracy. Reconstructed history: past months rebuilt from today's
+ * books (before the first real seal only) so forecasts can start at launch.
  *
  * - ADMIN with the finance verification grant, like the rest of finance.
  * - Targets are typed; actuals never are. There is no endpoint that accepts
@@ -71,6 +74,8 @@ type SealSnapshot = {
   milestones?: Array<{ ref: string; name: string; rule: MilestoneRule; description: string; met: boolean; evidence: Array<{ month: string; value: number | null }>; progress: string }>;
   /** Phase 3: the next months forecast for key metrics, kept to measure accuracy later. */
   forecasts?: Record<string, ForecastPoint[]>;
+  /** Reconstructed months the forecasts and trends at this seal leaned on (never its milestones or goals). */
+  reconstructedMonths?: string[];
   generatedAt: string;
 };
 type GoalLine = {
@@ -154,6 +159,26 @@ async function loadThresholds() {
 
 const sealedHistory = (seals: Awaited<ReturnType<typeof sealedRows>>) => seals.map((s) => ({ month: s.month, values: figuresOf(s).values }));
 
+async function reconstructedRows() {
+  return prisma.companyMonthReconstruction.findMany({ orderBy: { month: "asc" } });
+}
+type ReconRows = Awaited<ReturnType<typeof reconstructedRows>>;
+const reconFigures = (r: ReconRows[number]) => r.figures as unknown as MonthFigures;
+
+/**
+ * History for forecasts, trends and signal comparisons: the reconstructed
+ * months before the first seal, then the seals. Never used for milestones,
+ * goal baselines or settling a goal; those read seals only.
+ */
+const fullHistory = (seals: Awaited<ReturnType<typeof sealedRows>>, recon: ReconRows) =>
+  historyWith(recon.map((r) => ({ month: r.month, values: reconFigures(r).values })), sealedHistory(seals));
+
+/** The MonthFigures behind fullHistory, oldest first, for rules that compare months. */
+function priorFigures(seals: Awaited<ReturnType<typeof sealedRows>>, recon: ReconRows): MonthFigures[] {
+  const first = seals[0]?.month;
+  return [...recon.filter((r) => !first || r.month < first).map(reconFigures), ...seals.map(figuresOf)];
+}
+
 function routesFor(lines: GoalLine[], history: Array<{ month: string; values: Record<string, MetricValue> }>) {
   return goalRoutes(
     lines.map((l) => ({ ref: l.ref, metricKey: l.metricKey, direction: l.direction, target: l.target, deadlineMonth: l.deadlineMonth, status: l.status, actual: l.actual, parentRef: l.parentRef })),
@@ -166,7 +191,7 @@ function routesFor(lines: GoalLine[], history: Array<{ month: string; values: Re
  * it are the seals, plus a draft of last month while it is not sealed yet, so
  * month-on-month rules never compare across a gap.
  */
-async function liveSignals(seals: Awaited<ReturnType<typeof sealedRows>>, now: Date, live?: MonthFigures) {
+async function liveSignals(seals: Awaited<ReturnType<typeof sealedRows>>, now: Date, live?: MonthFigures, recon: ReconRows = []) {
   const current = eatMonthOf(now);
   const prev = shiftMonth(current, -1);
   const [figures, { goals, versions }, facts, thresholds] = await Promise.all([
@@ -175,14 +200,14 @@ async function liveSignals(seals: Awaited<ReturnType<typeof sealedRows>>, now: D
     declaredFactsAt(now),
     loadThresholds(),
   ]);
-  let prior = seals.map(figuresOf);
+  let prior = priorFigures(seals, recon);
   if (!seals.some((s) => s.month === prev)) {
     const draft = (await figuresFor(prev, seals)).figures;
-    prior = seals.length && seals[seals.length - 1].month === shiftMonth(current, -2) ? [...prior, draft] : [draft];
+    prior = prior.length && prior[prior.length - 1].month === shiftMonth(current, -2) ? [...prior, draft] : [draft];
   }
   const latest = seals[seals.length - 1];
   const lines = goalLines(goals, versions, latest ? figuresOf(latest).values : {}, latest?.month ?? current);
-  const routes = routesFor(lines, sealedHistory(seals));
+  const routes = routesFor(lines, fullHistory(seals, recon));
   const history = [...prior.map((f) => ({ month: f.month, values: f.values })), { month: current, values: figures.values }];
   const signals = evaluateSignals({
     month: current,
@@ -244,7 +269,7 @@ router.get("/route", async (_req, res) => {
     const now = new Date();
     const current = eatMonthOf(now);
     const closed = shiftMonth(current, -1);
-    const seals = await sealedRows();
+    const [seals, recon] = await Promise.all([sealedRows(), reconstructedRows()]);
     const [live, last, goalData, facts] = await Promise.all([
       figuresFor(current, seals),
       figuresFor(closed, seals),
@@ -254,11 +279,8 @@ router.get("/route", async (_req, res) => {
     const latestSeal = seals[seals.length - 1] ?? null;
     const basis = latestSeal ? figuresOf(latestSeal).values : last.figures.values;
     const basisMonth = latestSeal?.month ?? closed;
-    const trend = seals.slice(-12).map((s) => {
-      const v = figuresOf(s).values;
-      return { month: s.month, revenue: v.revenue?.value ?? 0, totalCosts: v.totalCosts?.value ?? 0, net: v.net?.value ?? null };
-    });
-    const phase2 = await liveSignals(seals, now, live.figures);
+    const trend = fullHistory(seals, recon).slice(-12).map((h) => ({ month: h.month, reconstructed: h.reconstructed, revenue: h.values.revenue?.value ?? 0, totalCosts: h.values.totalCosts?.value ?? 0, net: h.values.net?.value ?? null }));
+    const phase2 = await liveSignals(seals, now, live.figures, recon);
     const milestoneRows = await prisma.companyMilestone.findMany({ where: { status: { in: ["ACTIVE", "MET"] } }, orderBy: { id: "asc" } });
     const history = sealedHistory(seals);
     const milestones = milestoneRows.map((m) => {
@@ -287,15 +309,16 @@ router.get("/route", async (_req, res) => {
 /** GET /goals  every goal with its target history and its value at each seal. */
 router.get("/goals", async (_req, res) => {
   try {
-    const [seals, { goals, versions }, admins] = await Promise.all([
+    const [seals, recon, { goals, versions }, admins] = await Promise.all([
       sealedRows(),
+      reconstructedRows(),
       loadGoals(true),
       prisma.user.findMany({ where: { role: "ADMIN" }, select: { id: true, name: true, fullName: true } as any }),
     ]);
     const nameOf = new Map((admins as any[]).map((a) => [a.id, a.fullName || a.name || "Admin"]));
     const latest = seals[seals.length - 1] ?? null;
     const lines = goalLines(goals, versions, latest ? figuresOf(latest).values : {}, latest?.month ?? eatMonthOf(new Date()));
-    const history = sealedHistory(seals);
+    const history = fullHistory(seals, recon);
     const routes = routesFor(lines, history);
     res.json({
       minForecastMonths: 4,
@@ -311,7 +334,7 @@ router.get("/goals", async (_req, res) => {
           retiredReason: g.retiredReason,
           createdAt: g.createdAt,
           versions: versions.filter((v) => v.goalId === g.id).map((v) => ({ target: n(v.target), deadlineMonth: v.deadlineMonth, reason: v.reason, by: v.createdById ? nameOf.get(v.createdById) ?? "Admin" : null, at: v.createdAt })),
-          history: seals.map((s) => ({ month: s.month, value: figuresOf(s).values[g.metricKey]?.value ?? null, basis: figuresOf(s).values[g.metricKey]?.basis ?? "MISSING" })),
+          history: history.map((h) => ({ month: h.month, value: h.values[g.metricKey]?.value ?? null, basis: h.values[g.metricKey]?.basis ?? "MISSING", reconstructed: h.reconstructed })),
           route: routes.find((r) => r.ref === g.ref) ?? null,
           forecast: line && g.status === "ACTIVE"
             ? forecastSeries(history.map((h) => ({ month: h.month, value: h.values[g.metricKey]?.value ?? null })), line.deadlineMonth)
@@ -361,8 +384,12 @@ router.get("/months/:month", async (req, res) => {
 
 async function buildSnapshot(month: string, seals: Awaited<ReturnType<typeof sealedRows>>): Promise<SealSnapshot> {
   const prior = seals.filter((s) => s.month < month);
+  const recon = (await reconstructedRows()).filter((r) => r.month < month);
+  // Months before this one for run rates and month-on-month rules: the seals,
+  // with reconstructed months in front of them when they exist.
+  const priorAll = priorFigures(prior, recon);
   const [figures, { goals, versions }, facts] = await Promise.all([
-    monthFigures(month, prior.slice(-2).map((s) => figuresOf(s).values)),
+    monthFigures(month, priorAll.slice(-2).map((f) => f.values)),
     loadGoals(),
     declaredFactsAt(monthBounds(month).end),
   ]);
@@ -384,14 +411,17 @@ async function buildSnapshot(month: string, seals: Awaited<ReturnType<typeof sea
   // Phase 2: the route and the signals as they stand at this month, with this
   // month as the newest sealed point, so the seal records what was forecast.
   const lines = goalLines(goals, versions, figures.values, month);
-  const history = [...sealedHistory(prior), { month, values: figures.values }];
+  // Forecasts and trends may lean on reconstructed months; milestones never do.
+  const sealedOnly = [...sealedHistory(prior), { month, values: figures.values }];
+  const history = [...fullHistory(prior, recon).map((h) => ({ month: h.month, values: h.values })), { month, values: figures.values }];
+  const usedRecon = fullHistory(prior, recon).filter((h) => h.reconstructed).map((h) => h.month);
   const routes = routesFor(lines, history);
   const thresholds = await loadThresholds();
   const now = new Date();
   const signals = evaluateSignals({
     month,
     figures,
-    prior: prior.map(figuresOf),
+    prior: priorAll,
     cashDeclaredAt: facts.get("CASH")?.asOf ?? null,
     goals: lines,
     routes,
@@ -405,7 +435,7 @@ async function buildSnapshot(month: string, seals: Awaited<ReturnType<typeof sea
   // ahead that later seals will be measured against.
   const milestones = (await activeMilestones()).map((m) => {
     const rule = m.rule as unknown as MilestoneRule;
-    const result = evaluateMilestone(rule, history);
+    const result = evaluateMilestone(rule, sealedOnly);
     return { ref: m.ref, name: m.name, rule, description: describeRule(rule), ...result };
   });
   return {
@@ -420,6 +450,7 @@ async function buildSnapshot(month: string, seals: Awaited<ReturnType<typeof sea
     recommendations: recommend({ signals, goals: lines, history }),
     milestones,
     forecasts: forecastsAhead(history, lines.filter((l) => l.status === "ACTIVE").map((l) => l.metricKey)),
+    reconstructedMonths: usedRecon.length ? usedRecon : undefined,
     generatedAt: now.toISOString(),
   };
 }
@@ -806,15 +837,102 @@ router.post("/milestones/:ref/retire", writeLimiter, blockImpersonated, async (r
 /** GET /accuracy  what each seal forecast against what later seals recorded. */
 router.get("/accuracy", async (_req, res) => {
   try {
-    const seals = await sealedRows();
+    const [seals, recon] = await Promise.all([sealedRows(), reconstructedRows()]);
     const withForecasts = seals.filter((s) => (s.snapshot as SealSnapshot).forecasts);
+    const history = fullHistory(seals, recon);
     res.json({
       sealsWithForecasts: withForecasts.length,
       metrics: forecastAccuracy(seals.map((s) => ({ month: s.month, values: figuresOf(s).values, forecasts: (s.snapshot as SealSnapshot).forecasts }))),
+      // What the method would have forecast at each past month, scored against
+      // what followed. Available as soon as there is history; a test of the
+      // method, not a record of forecasts made at the time.
+      backtest: { months: history.length, reconstructedMonths: history.filter((h) => h.reconstructed).length, ...backtest(history) },
     });
   } catch (err: any) {
     console.error("GET /admin/goals/accuracy error:", err?.message || err);
     res.status(500).json({ error: "Could not load forecast accuracy" });
+  }
+});
+
+// ── Reconstructed history ────────────────────────────────────────────────────
+
+/** GET /reconstructions  the rebuilt months, and the range that may still be rebuilt. */
+router.get("/reconstructions", async (_req, res) => {
+  try {
+    const [seals, recon] = await Promise.all([sealedRows(), reconstructedRows()]);
+    const admins = await prisma.user.findMany({ where: { id: { in: [...new Set(recon.map((r) => r.builtById).filter((x): x is number => x != null))] } }, select: { id: true, name: true, fullName: true } as any });
+    const nameOf = new Map((admins as any[]).map((a) => [a.id, a.fullName || a.name || "Admin"]));
+    const window = reconstructionWindow(new Date(), seals.map((s) => s.month));
+    const firstSeal = seals[0]?.month ?? null;
+    res.json({
+      window,
+      maxMonths: MAX_RECONSTRUCTED_MONTHS,
+      firstSeal,
+      items: recon.map((r) => {
+        const v = reconFigures(r).values;
+        return {
+          month: r.month,
+          hash: r.hash,
+          reason: r.reason,
+          builtAt: r.builtAt,
+          builtBy: r.builtById ? nameOf.get(r.builtById) ?? "Admin" : null,
+          // A reconstruction at or after the first real seal is ignored everywhere.
+          superseded: Boolean(firstSeal && r.month >= firstSeal),
+          revenue: v.revenue?.value ?? null,
+          net: v.net?.value ?? null,
+          bookings: v.bookings?.value ?? null,
+        };
+      }).reverse(),
+    });
+  } catch (err: any) {
+    console.error("GET /admin/goals/reconstructions error:", err?.message || err);
+    res.status(500).json({ error: "Could not load reconstructed months" });
+  }
+});
+
+/**
+ * POST /reconstructions  rebuild every month from `from` up to the month
+ * before the first real seal, oldest first, skipping months already rebuilt.
+ * Each month is computed with the months before it, like a seal, and kept
+ * once with its hash. One audit row records the whole run.
+ */
+router.post("/reconstructions", writeLimiter, blockImpersonated, async (req, res) => {
+  const parsed = z.object({ from: z.string().regex(MONTH, "Pick the first month to rebuild"), reason }).safeParse(req.body ?? {});
+  if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0]?.message || "Check the form" });
+  try {
+    const now = new Date();
+    const [seals, recon] = await Promise.all([sealedRows(), reconstructedRows()]);
+    const window = reconstructionWindow(now, seals.map((s) => s.month));
+    let months: string[];
+    try {
+      months = monthsToBuild(parsed.data.from, window, recon.map((r) => r.month));
+    } catch (err: any) {
+      return res.status(400).json({ error: err.message });
+    }
+    if (!months.length) return res.status(409).json({ error: "Every month in that range is already rebuilt." });
+
+    // Compute first, oldest first, each month seeing the ones before it.
+    const built: Array<{ month: string; figures: MonthFigures; hash: string }> = [];
+    let prior = recon.map(reconFigures).filter((f) => f.month < months[0]);
+    for (const month of months) {
+      const figures = asReconstructed(await monthFigures(month, prior.slice(-2).map((f) => f.values), now), now);
+      built.push({ month, figures, hash: sealHash(figures) });
+      prior = [...prior, figures];
+    }
+
+    await prisma.$transaction(async (tx) => {
+      const ids: number[] = [];
+      for (const b of built) {
+        const row = await tx.companyMonthReconstruction.create({ data: { month: b.month, figures: b.figures as any, hash: b.hash, reason: parsed.data.reason, builtById: adminIdOf(req) } });
+        ids.push(row.id);
+      }
+      await auditOrThrow(tx as any, req, "COMPANY_HISTORY_RECONSTRUCTED", `COMPANY_HISTORY:${months[0]}..${months[months.length - 1]}`, null, { months: built.map((b) => ({ month: b.month, hash: b.hash })), reason: parsed.data.reason }, ids[0]);
+    });
+    res.status(201).json({ ok: true, built: built.length, from: months[0], to: months[months.length - 1] });
+  } catch (err: any) {
+    if (err?.code === "P2002") return res.status(409).json({ error: "Some of those months were rebuilt a moment ago. Refresh and try again." });
+    console.error("POST /admin/goals/reconstructions error:", err?.message || err);
+    res.status(500).json({ error: "The months were not rebuilt. Please try again." });
   }
 });
 

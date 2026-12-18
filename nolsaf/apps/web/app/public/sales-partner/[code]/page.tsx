@@ -5,13 +5,14 @@ import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import Image from "next/image";
 import { motion } from "framer-motion";
-import { ArrowRight, ArrowUpRight, Building2, CalendarCheck2, CircleCheck, FileText, MapPin, Search, ShieldCheck, Star } from "lucide-react";
+import { ArrowRight, ArrowUpRight, Building2, CalendarCheck2, CircleCheck, Compass, FileText, MapPin, Search, ShieldCheck, Star, Users } from "lucide-react";
 import apiClient from "@/lib/apiClient";
 import { readSalesPortfolioToken, saveSalesPortfolioToken } from "@/lib/salesPortfolioToken";
 
 type CardPrice = { kind: "NIGHT"; amount: number; currency: string } | { kind: "MONTHLY"; amount: number; currency: string; deposit: number };
 type Property = { pinned?: boolean; slug: string; title: string; type: string; location: string; city: string | null; regionName: string | null; district: string | null; ward: string | null; primaryImage: string | null; rentalMode: string; cardPrice: CardPrice | null; rating: { average: number; count: number } | null };
-type Portfolio = { partner: { name: string; note: string | null; verifyUrl: string | null }; properties: Property[]; total: number; pageSize: number };
+type Tour = { key: string; title: string; operator: string; destination: string | null; category: string | null; duration: string | null; photo: string | null; pricePerPerson: number; currency: string; minPax: number; maxPax: number; href: string };
+type Portfolio = { partner: { name: string; note: string | null; verifyUrl: string | null }; properties: Property[]; total: number; pageSize: number; lines?: string[]; tours?: Tour[] };
 
 function source(): string | undefined {
   const value = new URLSearchParams(window.location.search).get("channel")?.toLowerCase();
@@ -72,7 +73,7 @@ export default function SalesPartnerPublicPortfolio() {
   const [data, setData] = useState<Portfolio | null>(null);
   const [token, setToken] = useState<string | null>(null);
   const [query, setQuery] = useState("");
-  const [mode, setMode] = useState<"ALL" | "NIGHTLY" | "LONG_STAY">("ALL");
+  const [mode, setMode] = useState<"ALL" | "NIGHTLY" | "LONG_STAY" | "TOURS">("ALL");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const openedCode = useRef("");
@@ -112,9 +113,20 @@ export default function SalesPartnerPublicPortfolio() {
     return () => { cancelled = true; };
   }, [code]);
 
-  const shown = useMemo(() => (data?.properties || []).filter((p) =>
+  const shown = useMemo(() => (mode === "TOURS" ? [] : (data?.properties || [])).filter((p) =>
     (mode === "ALL" || p.rentalMode === mode) && `${p.title} ${p.location}`.toLowerCase().includes(query.trim().toLowerCase()),
   ), [data, mode, query]);
+  const tours = useMemo(() => (mode === "ALL" || mode === "TOURS" ? (data?.tours || []) : []).filter((t) =>
+    `${t.title} ${t.operator} ${t.destination || ""} ${t.category || ""}`.toLowerCase().includes(query.trim().toLowerCase()),
+  ), [data, mode, query]);
+  // Tabs follow what this partner sells: no "Monthly rentals" tab for a partner who never shows them.
+  const tabs = useMemo(() => {
+    const has = (m: string) => (data?.properties || []).some((p) => p.rentalMode === m);
+    return ([["ALL", "All"], ["NIGHTLY", "Short stays"], ["LONG_STAY", "Monthly rentals"], ["TOURS", "Tours"]] as const)
+      .filter(([value]) => value === "ALL" || (value === "TOURS" ? (data?.tours || []).length > 0 : has(value)));
+  }, [data]);
+  const onlyTours = Boolean(data && !data.properties.length && (data.tours || []).length);
+  const withTours = Boolean(data && (data.tours || []).length);
   return <main className="min-h-screen bg-[#f6f4ef] pb-12 text-neutral-950">
     <div className="mx-auto max-w-6xl px-2 pt-2 sm:px-4 sm:pt-4">
       {loading && !data ? <div className="grid min-h-72 place-items-center"><span className="h-8 w-8 animate-spin rounded-full border-[3px] border-[#087667]/15 border-t-[#087667]" aria-label="Loading stays" /></div> : null}
@@ -123,19 +135,19 @@ export default function SalesPartnerPublicPortfolio() {
         <motion.section initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.28 }} className="relative overflow-hidden rounded-[14px] bg-[#073f35] px-5 pb-6 pt-4 text-white shadow-[0_14px_38px_rgba(7,63,53,0.14)] sm:px-8 sm:pb-7 sm:pt-5">
           <div aria-hidden className="pointer-events-none absolute -right-20 -top-28 h-64 w-64 rounded-full border border-white/10" />
           <div className="relative flex items-center justify-between gap-3"><Link href="/public" className="inline-flex items-center gap-2 text-sm font-bold text-white no-underline"><Image src="/assets/NoLS2025-04.png" alt="" width={24} height={24} className="h-6 w-6 object-contain brightness-0 invert" />NoLSAF</Link><Link href="/public/properties" className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-100 no-underline hover:text-white">All stays <ArrowUpRight className="h-3.5 w-3.5" /></Link></div>
-          <div className="relative mt-6 max-w-2xl"><p className="m-0 text-[11px] font-bold uppercase tracking-[0.18em] text-emerald-200/75">Shared by {data.partner.name}</p><h1 className="m-0 mt-1.5 text-2xl font-bold tracking-tight text-white sm:text-3xl">Explore your next stay</h1><p className="m-0 mt-2 text-sm leading-6 text-emerald-50/75">Browse these places, find the right fit, then book on NoLSAF.</p>{data.partner.note ? <p className="m-0 mt-3 max-w-xl whitespace-pre-line border-0 border-l-2 border-solid border-emerald-200/50 pl-3 text-[13px] italic leading-5 text-emerald-50/90">{data.partner.note}</p> : null}</div>
+          <div className="relative mt-6 max-w-2xl"><p className="m-0 text-[11px] font-bold uppercase tracking-[0.18em] text-emerald-200/75">Shared by {data.partner.name}</p><h1 className="m-0 mt-1.5 text-2xl font-bold tracking-tight text-white sm:text-3xl">{onlyTours ? "Explore your next trip" : withTours ? "Stays and tours, picked for you" : "Explore your next stay"}</h1><p className="m-0 mt-2 text-sm leading-6 text-emerald-50/75">{withTours ? "Browse these places and trips, find the right fit, then book on NoLSAF." : "Browse these places, find the right fit, then book on NoLSAF."}</p>{data.partner.note ? <p className="m-0 mt-3 max-w-xl whitespace-pre-line border-0 border-l-2 border-solid border-emerald-200/50 pl-3 text-[13px] italic leading-5 text-emerald-50/90">{data.partner.note}</p> : null}</div>
           <div className="relative mt-5 border-0 border-t border-solid border-white/15">
             <span aria-hidden="true" className="pointer-events-none absolute left-[16.666%] right-[16.666%] top-[30px] h-px bg-gradient-to-r from-emerald-200/65 via-emerald-200/40 to-emerald-200/65" />
             <ol aria-label="How to book" className="relative m-0 grid list-none grid-cols-3 gap-0 p-0 pt-4">
-              {([["Browse stays", Search], ["View details", FileText], ["Book your stay", CalendarCheck2]] as const).map(([label, Icon]) => <li key={label} className="relative flex min-w-0 flex-col items-center gap-2 px-1 text-center"><span className="grid h-7 w-7 shrink-0 place-items-center rounded-full border border-solid border-emerald-200/60 bg-[#073f35] text-emerald-100 shadow-[0_0_0_4px_#073f35]"><Icon className="h-3.5 w-3.5" aria-hidden="true" /></span><span className="text-[11px] font-semibold leading-4 text-emerald-50/85">{label}</span></li>)}
+              {([[onlyTours ? "Browse tours" : withTours ? "Browse" : "Browse stays", Search], ["View details", FileText], [onlyTours ? "Book your trip" : withTours ? "Book on NoLSAF" : "Book your stay", CalendarCheck2]] as const).map(([label, Icon]) => <li key={label} className="relative flex min-w-0 flex-col items-center gap-2 px-1 text-center"><span className="grid h-7 w-7 shrink-0 place-items-center rounded-full border border-solid border-emerald-200/60 bg-[#073f35] text-emerald-100 shadow-[0_0_0_4px_#073f35]"><Icon className="h-3.5 w-3.5" aria-hidden="true" /></span><span className="text-[11px] font-semibold leading-4 text-emerald-50/85">{label}</span></li>)}
             </ol>
           </div>
         </motion.section>
         <div className="sticky top-2 z-20 mt-3 flex flex-col gap-2 rounded-xl border border-solid border-stone-200 bg-white/95 p-2.5 shadow-[0_8px_24px_rgba(38,35,28,0.07)] backdrop-blur-xl sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex min-w-0 gap-1 overflow-x-auto rounded-lg bg-stone-100 p-1" role="group" aria-label="Stay type">{([ ["ALL", "All stays"], ["NIGHTLY", "Short stays"], ["LONG_STAY", "Monthly rentals"] ] as const).map(([value, label]) => <button key={value} type="button" onClick={() => setMode(value)} aria-pressed={mode === value} className={`inline-flex h-8 shrink-0 items-center rounded-md border-0 px-3 text-[12px] font-bold transition ${mode === value ? "bg-[#073f35] text-white shadow-sm" : "bg-transparent text-neutral-500 hover:bg-white hover:text-emerald-800"}`}>{label}</button>)}</div>
-          <label className="relative block w-full sm:w-64"><Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-neutral-400" /><span className="sr-only">Search stays</span><input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search these stays" className="box-border h-9 w-full rounded-lg border border-solid border-stone-200 bg-stone-50 pl-9 pr-3 text-[12.5px] text-neutral-900 outline-none transition focus:border-emerald-400 focus:bg-white focus:ring-2 focus:ring-emerald-500/10" /></label>
+          <div className="flex min-w-0 gap-1 overflow-x-auto rounded-lg bg-stone-100 p-1" role="group" aria-label="What to show">{tabs.map(([value, label]) => <button key={value} type="button" onClick={() => setMode(value)} aria-pressed={mode === value} className={`inline-flex h-8 shrink-0 items-center rounded-md border-0 px-3 text-[12px] font-bold transition ${mode === value ? "bg-[#073f35] text-white shadow-sm" : "bg-transparent text-neutral-500 hover:bg-white hover:text-emerald-800"}`}>{label}</button>)}</div>
+          <label className="relative block w-full sm:w-64"><Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-neutral-400" /><span className="sr-only">Search this collection</span><input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder={withTours ? "Search stays and tours" : "Search these stays"} className="box-border h-9 w-full rounded-lg border border-solid border-stone-200 bg-stone-50 pl-9 pr-3 text-[12.5px] text-neutral-900 outline-none transition focus:border-emerald-400 focus:bg-white focus:ring-2 focus:ring-emerald-500/10" /></label>
         </div>
-        <div className="px-2 pt-5 sm:px-4"><p className="m-0 text-[11px] font-bold uppercase tracking-[0.12em] text-neutral-400">{shown.length} {shown.length === 1 ? "stay" : "stays"}</p>
+        <div className="px-2 pt-5 sm:px-4">{mode !== "TOURS" && (data.properties.length || !withTours) ? <><p className="m-0 text-[11px] font-bold uppercase tracking-[0.12em] text-neutral-400">{shown.length} {shown.length === 1 ? "stay" : "stays"}</p>
         {shown.length ? <div className="mt-3 grid gap-3 md:grid-cols-2">
           {shown.map((p, index) => <motion.div key={p.slug} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.22, delay: Math.min(index, 6) * 0.025 }}>
             <Link href={`/public/properties/${encodeURIComponent(p.slug)}${token ? `?sdv=${token}` : ""}`} className="group grid h-full min-h-40 grid-cols-[minmax(0,1fr)_108px] overflow-hidden rounded-lg border border-solid border-stone-200 bg-white text-neutral-950 no-underline shadow-[0_5px_20px_rgba(38,35,28,0.04)] transition hover:-translate-y-0.5 hover:border-emerald-200 hover:shadow-[0_10px_28px_rgba(6,78,59,0.09)] sm:grid-cols-[minmax(0,1fr)_132px]">
@@ -156,7 +168,26 @@ export default function SalesPartnerPublicPortfolio() {
               <div className="relative m-2 ml-0 min-h-36 overflow-hidden rounded-md bg-gradient-to-br from-emerald-50 to-stone-100">{p.primaryImage ? <Image src={p.primaryImage} alt={p.title} fill sizes="(min-width: 640px) 124px, 100px" unoptimized={!p.primaryImage.includes("res.cloudinary.com")} className="object-cover transition duration-500 group-hover:scale-[1.03]" /> : <Building2 className="absolute left-1/2 top-1/2 h-7 w-7 -translate-x-1/2 -translate-y-1/2 text-emerald-800/25" />}</div>
             </Link>
           </motion.div>)}
-        </div> : <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-solid border-stone-200 bg-white px-4 py-5"><div><h3 className="m-0 text-sm font-bold">{query || mode !== "ALL" ? "No stays match your search" : "No stays in this collection yet"}</h3><p className="m-0 mt-1 text-xs text-neutral-500">{query || mode !== "ALL" ? "Try another search or stay type." : "You can explore all stays on NoLSAF."}</p></div>{query || mode !== "ALL" ? <button type="button" onClick={() => { setQuery(""); setMode("ALL"); }} className="cursor-pointer border-0 bg-transparent text-xs font-bold text-emerald-800 underline">Clear filters</button> : <Link href="/public/properties" className="inline-flex items-center gap-1 text-xs font-bold text-emerald-800">All stays <ArrowRight className="h-3.5 w-3.5" /></Link>}</div>}
+        </div> : <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-solid border-stone-200 bg-white px-4 py-5"><div><h3 className="m-0 text-sm font-bold">{query || mode !== "ALL" ? "No stays match your search" : "No stays in this collection yet"}</h3><p className="m-0 mt-1 text-xs text-neutral-500">{query || mode !== "ALL" ? "Try another search or stay type." : "You can explore all stays on NoLSAF."}</p></div>{query || mode !== "ALL" ? <button type="button" onClick={() => { setQuery(""); setMode("ALL"); }} className="cursor-pointer border-0 bg-transparent text-xs font-bold text-emerald-800 underline">Clear filters</button> : <Link href="/public/properties" className="inline-flex items-center gap-1 text-xs font-bold text-emerald-800">All stays <ArrowRight className="h-3.5 w-3.5" /></Link>}</div>}</> : null}
+        {withTours && (mode === "ALL" || mode === "TOURS") ? <section aria-label="Tours" className={mode === "ALL" && data.properties.length ? "mt-8" : ""}>
+          <p className="m-0 text-[11px] font-bold uppercase tracking-[0.12em] text-neutral-400">{tours.length} {tours.length === 1 ? "tour" : "tours"}</p>
+          {tours.length ? <div className="mt-3 grid gap-3 md:grid-cols-2">
+            {tours.map((t, index) => <motion.div key={t.key} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.22, delay: Math.min(index, 6) * 0.025 }}>
+              <Link href={`${t.href}${token ? `&sdv=${token}` : ""}`} className="group grid h-full min-h-40 grid-cols-[minmax(0,1fr)_108px] overflow-hidden rounded-lg border border-solid border-stone-200 bg-white text-neutral-950 no-underline shadow-[0_5px_20px_rgba(38,35,28,0.04)] transition hover:-translate-y-0.5 hover:border-emerald-200 hover:shadow-[0_10px_28px_rgba(6,78,59,0.09)] sm:grid-cols-[minmax(0,1fr)_132px]">
+                <div className="flex min-w-0 flex-col px-3 py-3 sm:px-4 sm:py-3.5">
+                  <p className="m-0 text-[10px] font-bold uppercase tracking-[0.12em] text-emerald-700">{["Tour", t.category, t.duration].filter(Boolean).join(" · ")}</p>
+                  <h3 className="m-0 mt-1 line-clamp-2 text-[15px] font-bold leading-5 text-neutral-950">{stayName(t.title)}</h3>
+                  <p className="m-0 mt-1 flex min-w-0 items-start gap-1 text-[12px] leading-4 text-neutral-500"><MapPin className="mt-0.5 h-3 w-3 shrink-0" /><span className="line-clamp-2 min-w-0">{[t.destination ? placeName(t.destination) : null, `by ${t.operator}`].filter(Boolean).join(", ")}</span></p>
+                  <div className="mt-auto min-w-0 border-0 border-t border-solid border-stone-100 pt-2.5">
+                    <div className="flex items-end justify-between gap-2"><div><p className="m-0 text-[10px] font-medium text-neutral-500">Price per person</p><strong className="mt-0.5 block text-[16px] font-bold tabular-nums text-emerald-800">{money(t.pricePerPerson, t.currency)}</strong></div><span className="grid h-7 w-7 shrink-0 place-items-center rounded-md bg-emerald-50 text-emerald-800 transition group-hover:bg-emerald-100" aria-hidden="true"><ArrowUpRight className="h-4 w-4" /></span></div>
+                    <p className="m-0 mt-1 flex items-center gap-1 text-[10px] leading-4 text-neutral-500"><Users className="h-3 w-3" aria-hidden="true" />{t.minPax === t.maxPax ? `${t.minPax} ${t.minPax === 1 ? "traveller" : "travellers"}` : `${t.minPax} to ${t.maxPax} travellers`}</p>
+                  </div>
+                </div>
+                <div className="relative m-2 ml-0 min-h-36 overflow-hidden rounded-md bg-gradient-to-br from-emerald-50 to-stone-100">{t.photo ? <Image src={t.photo} alt={t.title} fill sizes="(min-width: 640px) 124px, 100px" unoptimized={!t.photo.includes("res.cloudinary.com")} className="object-cover transition duration-500 group-hover:scale-[1.03]" /> : <Compass className="absolute left-1/2 top-1/2 h-7 w-7 -translate-x-1/2 -translate-y-1/2 text-emerald-800/25" />}</div>
+              </Link>
+            </motion.div>)}
+          </div> : <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-solid border-stone-200 bg-white px-4 py-5"><div><h3 className="m-0 text-sm font-bold">No tours match your search</h3><p className="m-0 mt-1 text-xs text-neutral-500">Try another search.</p></div><button type="button" onClick={() => setQuery("")} className="cursor-pointer border-0 bg-transparent text-xs font-bold text-emerald-800 underline">Clear search</button></div>}
+        </section> : null}
         </div>
         <footer className="mt-6 flex items-center justify-between gap-3 rounded-md border border-solid border-stone-200 bg-white/75 px-3 py-2.5 text-[11px] text-stone-500 sm:px-4"><span className="truncate">© {new Date().getFullYear()} NoLSAF · {data.partner.name}</span>{data.partner.verifyUrl ? <a href={data.partner.verifyUrl} target="_blank" rel="noopener noreferrer" className="inline-flex shrink-0 items-center gap-1 font-semibold text-[#075c50] no-underline hover:underline">Verify partner ID <ArrowUpRight className="h-3 w-3" /></a> : <span className="shrink-0">ID check unavailable</span>}</footer>
       </> : null}

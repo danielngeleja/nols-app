@@ -19,7 +19,7 @@ import { audit } from "../lib/audit.js";
 import { notifyUser } from "../lib/notifications.js";
 import { networkReport } from "../lib/salesDistributionReport.js";
 import { autoReverseSalesCommission } from "../lib/salesCommission.js";
-import { DISTRIBUTION_REFERRAL_TYPE, eatMonthRange, livePickIds, referralSettings } from "../lib/salesDistributionReferral.js";
+import { HELD_REFERRAL_KEY, REFERRAL_TYPES, eatMonthRange, livePickIds, referralSettings } from "../lib/salesDistributionReferral.js";
 import { earningRef, propertyRef, resolveAmong } from "../lib/salesReference.js";
 import { extractPublicKeyFromSlug } from "../lib/publicPropertyKey.js";
 import { buildPropertySlug } from "../lib/publicPropertyDto.js";
@@ -87,16 +87,16 @@ router.get("/distribution/referrals", limitSalesAdminRead as any, asyncHandler(a
     const [month, heldRows] = await Promise.all([
       db.salesCommission.groupBy({
         by: ["status"],
-        where: { type: DISTRIBUTION_REFERRAL_TYPE, earnedAt: { gte: start, lt: end }, reversalOfId: null },
+        where: { type: { in: [...REFERRAL_TYPES] }, earnedAt: { gte: start, lt: end }, reversalOfId: null },
         _sum: { commissionAmount: true, eligibleNetRevenue: true },
         _count: { _all: true },
       }),
       db.salesCommission.findMany({
-        where: { type: DISTRIBUTION_REFERRAL_TYPE, heldForReviewAt: { not: null }, status: "VALIDATING" },
+        where: { type: { in: [...REFERRAL_TYPES] }, heldForReviewAt: { not: null }, status: "VALIDATING" },
         orderBy: { heldForReviewAt: "asc" },
         take: 100,
         select: {
-          sourceKey: true, commissionAmount: true, currency: true, heldForReviewAt: true, heldReason: true, eligibleAt: true, sourceBookingId: true,
+          sourceKey: true, type: true, description: true, commissionAmount: true, currency: true, heldForReviewAt: true, heldReason: true, eligibleAt: true, sourceBookingId: true,
           salesPartner: { select: { agentCode: true, user: { select: { name: true, fullName: true } } } },
           property: { select: { title: true } },
         },
@@ -128,7 +128,9 @@ router.get("/distribution/referrals", limitSalesAdminRead as any, asyncHandler(a
           key: r.sourceKey,
           partner: r.salesPartner?.user?.fullName || r.salesPartner?.user?.name || "Partner",
           agentCode: r.salesPartner?.agentCode || null,
-          property: r.property?.title || null,
+          kind: r.type === "DISTRIBUTION_TOUR" ? "TOUR" : r.type === "DISTRIBUTION_LONG_STAY" ? "LONG_STAY" : "STAY",
+          // Tours have no property: the description names the tour.
+          property: r.property?.title || r.description || null,
           amount: Number(r.commissionAmount),
           currency: r.currency,
           heldAt: r.heldForReviewAt,
@@ -142,13 +144,13 @@ router.get("/distribution/referrals", limitSalesAdminRead as any, asyncHandler(a
   }
 }));
 
-const heldKey = z.string().trim().regex(/^DISTRIBUTION_INVOICE:\d+(:HELD)?$/);
+const heldKey = z.string().trim().regex(HELD_REFERRAL_KEY);
 const releaseSchema = z.object({ key: heldKey }).strict();
 const rejectSchema = z.object({ key: heldKey, reason: z.string().trim().min(5).max(300).transform((v) => sanitizeText(v)) }).strict();
 
 async function heldEarning(key: string) {
   return db.salesCommission.findFirst({
-    where: { sourceKey: key, type: DISTRIBUTION_REFERRAL_TYPE, heldForReviewAt: { not: null }, status: "VALIDATING" },
+    where: { sourceKey: key, type: { in: [...REFERRAL_TYPES] }, heldForReviewAt: { not: null }, status: "VALIDATING" },
     select: { id: true, commissionAmount: true, currency: true, heldForReviewAt: true, heldReason: true, salesPartnerId: true, salesPartner: { select: { userId: true } } },
   });
 }

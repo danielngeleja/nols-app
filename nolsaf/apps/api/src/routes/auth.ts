@@ -35,6 +35,8 @@ import { buildDriverCaseRef } from '../lib/driverCaseRef.js';
 import { getRedis } from '../lib/redis.js';
 import { invalidateAuthSessionCacheForToken } from '../lib/authSessionCache.js';
 import { getDriverWebAppGate, getLoginAppRoleError, normalizeAccountRole } from '../lib/loginAppRolePolicy.js';
+import { finishRecovery } from "../lib/privilegedRecovery.js";
+import { privileged } from "../lib/privilegedPolicy.js";
 import { beginAdminMfaChallenge } from './auth.adminMfa.js';
 import { accountMfaRouter, beginAccountMfaChallenge } from './auth.accountMfa.js';
 import { requiresAccountMfa } from '../lib/accountMfaPolicy.js';
@@ -2726,6 +2728,9 @@ router.post('/passkeys/verify', async (req, res) => {
     }
 
     const isAdmin = String((user as any).role || '').toUpperCase() === 'ADMIN';
+    if (isAdmin && privileged(user.id) && await prisma.passkey.count({ where: { userId: user.id } }) < 2) {
+      return res.status(403).json({ code: "ADMIN_BACKUP_REQUIRED", error: "Contact your security administrator about backup passkey enrollment." });
+    }
     if (requiresAccountMfa(user)) return await beginAccountMfaChallenge(req, res, (user as any).id);
     const driverAppGate = getDriverWebAppGate(user as any, loginApp, req.headers['x-nolsaf-client']);
     if (driverAppGate) return res.status(403).json(driverAppGate);
@@ -2983,7 +2988,9 @@ router.post('/reset-password', limitPasswordResetSubmit, async (req, res) => {
     }
 
     const rolePolicyError = getResetRolePolicyError(user.role);
-    if (rolePolicyError) {
+    // Public admin reset requests remain prohibited. Only a server-issued,
+    // independently approved link can complete the privileged flow below.
+    if (rolePolicyError && !(user.role === "ADMIN" && privileged(user.id))) {
       return res.status(403).json(rolePolicyError);
     }
 
@@ -3023,7 +3030,11 @@ router.post('/reset-password', limitPasswordResetSubmit, async (req, res) => {
       // Bump tokensValidAfter so every JWT issued before now is rejected — this
       // is the account-recovery path, so any token an attacker still holds must
       // stop working the moment the rightful owner resets the password.
-      if (user.role === "OWNER") {
+      if (user.role === "ADMIN" && privileged(user.id)) {
+        if (!await finishRecovery(req, user.id, hashed, pwHash)) {
+          return res.status(403).json({ code: "ADMIN_APPROVAL_REQUIRED", message: "Ask another privileged administrator to approve this reset link, then try again." });
+        }
+      } else if (user.role === "OWNER") {
         await prisma.$transaction(async (tx) => {
           await tx.user.update(passwordUpdate);
           await auditOrThrow(tx, req, passwordAction, `user:${user.id}`, null, passwordChangeAudit, user.id);
@@ -3044,7 +3055,7 @@ router.post('/reset-password', limitPasswordResetSubmit, async (req, res) => {
     try { await addPasswordToHistory(normalizedUserId, pwHash); } catch (e) { /* ignore */ }
     recordPasswordChangeSuccess(user.id);
     // On record, so admins can see when an invited account was actually set up.
-    if (user.role !== "OWNER") await audit(req, passwordAction, `user:${user.id}`, null, passwordChangeAudit, user.id);
+    if (user.role !== "OWNER" && user.role !== "ADMIN") await audit(req, passwordAction, `user:${user.id}`, null, passwordChangeAudit, user.id);
 
     // Remove in-memory token
     if (resetTokenStore[hashed]) delete resetTokenStore[hashed];

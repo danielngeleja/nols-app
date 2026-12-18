@@ -196,6 +196,8 @@ router.get("/earnings/summary", asyncHandler(async (req: SalesAuthedRequest, res
       MARKETPLACE_BOOKING: 0,
       AGENCY_STAY: 0,
       DISTRIBUTION_REFERRAL: 0,
+      DISTRIBUTION_TOUR: 0,
+      DISTRIBUTION_LONG_STAY: 0,
       AGENCY_GROUP: 0,
       AGENCY_TOUR: 0,
       LONG_STAY_INSPECTION: 0,

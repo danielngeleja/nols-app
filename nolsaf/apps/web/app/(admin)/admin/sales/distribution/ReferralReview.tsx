@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Ban, CheckCircle2, Loader2, Power, Settings2, Undo2, XCircle } from "lucide-react";
 import apiClient from "@/lib/apiClient";
 
-type Held = { key: string; partner: string; agentCode: string | null; property: string | null; amount: number; currency: string; heldAt: string; reason: string | null; stay: { status: string; checkOut: string } | null };
+type Held = { key: string; kind?: "STAY" | "TOUR" | "LONG_STAY"; partner: string; agentCode: string | null; property: string | null; amount: number; currency: string; heldAt: string; reason: string | null; stay: { status: string; checkOut: string } | null };
 type Data = {
   enabled: boolean; switchedOn: boolean; forcedOff: boolean; monthlyCap: number; changedAt: string | null; changeReason: string | null;
   month: { earned: number; netRevenue: number; bookings: number; refused: number }; held: Held[];
@@ -132,7 +132,7 @@ export default function ReferralReview() {
           <thead><tr className="text-left text-[11px] text-neutral-500"><th className="py-1.5 pr-3 font-semibold">Partner</th><th className="py-1.5 pr-3 font-semibold">Stay</th><th className="py-1.5 pr-3 font-semibold">Guest status</th><th className="py-1.5 pr-3 text-right font-semibold">Amount</th><th className="py-1.5 pr-3 font-semibold">Held since</th><th className="py-1.5 font-semibold" /></tr></thead>
           <tbody>{data.held.map((row) => <tr key={row.key} className="border-0 border-t border-solid border-neutral-100">
             <td className="py-2 pr-3"><span className="font-semibold text-neutral-900">{row.partner}</span>{row.agentCode ? <span className="block text-[10px] text-neutral-500">{row.agentCode}</span> : null}</td>
-            <td className="py-2 pr-3 text-neutral-700">{row.property || "Stay"}</td>
+            <td className="py-2 pr-3 text-neutral-700">{row.property || (row.kind === "TOUR" ? "Tour" : row.kind === "LONG_STAY" ? "Long stay" : "Stay")}{row.kind && row.kind !== "STAY" ? <span className="ml-1.5 rounded-[3px] bg-neutral-100 px-1 py-0.5 text-[10px] font-semibold text-neutral-600">{row.kind === "TOUR" ? "Tour" : "Long stay"}</span> : null}</td>
             <td className="py-2 pr-3 text-neutral-600">{row.stay ? `${row.stay.status.replace(/_/g, " ").toLowerCase()}, out ${eatDate(row.stay.checkOut)}` : "Unknown"}</td>
             <td className="py-2 pr-3 text-right font-bold tabular-nums text-neutral-900">{money(row.amount, row.currency)}</td>
             <td className="py-2 pr-3 text-neutral-600">{eatDate(row.heldAt)}</td>

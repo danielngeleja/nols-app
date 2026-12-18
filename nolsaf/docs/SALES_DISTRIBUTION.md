@@ -159,6 +159,91 @@ environment overrides the admin switch.
 The executed contract text does not mention the referral yet. Add a clause to
 the next contract version before relying on the rate in a dispute.
 
+## Lines of business (decided by Daniel 2026-12-19)
+
+Every partner sells one or more lines, set by an admin on the partner record
+("What they sell"). Partners are told when their lines change.
+
+| Line | What the partner may do |
+|---|---|
+| Stays (`STAYS`) | Sign nightly properties, list them for owners, share them, add nightly NoLSAF picks |
+| Long stays (`LONG_STAY`) | Sign landlords, request long stay for an owner, share monthly homes, add long-stay picks |
+| Tours (`TOURS`) | Add operator packages to the collection, send Agency Desk tour links |
+
+One rule everywhere (`lib/salesLines.ts`): **a line decides what the partner
+may show and start.** It filters the public collection, the picks search,
+the tour catalogue, Agency Desk tour links, long-stay requests and the submit
+of an assisted listing (a nightly listing needs Stays, a monthly one Long
+stays; saving a draft is never refused). **Taking a line away never claws back
+money:** what the partner already signed keeps earning under its own rules.
+
+Defaults: every partner keeps Stays and Long stays (what they sold before);
+partners holding the Agency Desk also get Tours, because they already send
+clients to tours. A partner who sells only long stays is a setting, not a
+separate product.
+
+**Who supplies what.** Partners sign properties and landlords. **NoLSAF signs
+tour operators**, and the operators already agreed to list. So a Tours partner
+sells and never recruits operators: no partner owns an operator, and no
+partner earns on an operator's tours unless that partner made the sale.
+
+## Tours
+
+- **Catalogue:** every bookable package of every active operator with an
+  approved profile (the same rule as the public tour pages). A partner never
+  sees or sells their own operator business.
+- **Collection:** up to 30 tours (`sales_portfolio_tour`), shown on page one of
+  the public collection with a Tours tab. A package the operator withdrew, or
+  an operator NoLSAF paused, leaves the collection by itself.
+- **Price:** the guest pays the operator's listed price plus NoLSAF's tour
+  commission, on the normal tour checkout. The partner never sets a price.
+- **Counted:** a tour opened from the collection (`sales_portfolio_tour_open`,
+  on the checkout page) and booked within 30 days
+  (`sales_portfolio_tour_booking`). Not when an Agency Desk link already
+  credited the booking, or when the partner is the traveller.
+- **Earned (`DISTRIBUTION_TOUR`):** the contract's `distributionReferralRate`
+  (15% by default, the same as a stay pick, because no partner signed the
+  operator) of NoLSAF's own commission on the tour, in TZS at the rate frozen
+  on the booking, less VAT. Only when the tour is COMPLETED; withdrawable 3
+  days later; reversed if the tour is refunded, offset if already paid.
+- **Refused and recorded:** Agency Desk credit on the same tour (one partner per
+  tour), partner is the traveller or the operator, partner not active or no
+  contract at payment, payout hold, collection paused, tour refunded.
+- **One answer for "who sells tours":** Agency Desk tour links now also need
+  the Tours line. Desk tours keep the desk's accepted agency rate; tours from
+  the collection use the referral rate.
+- **The operator sees the result:** "Brought by the NoLSAF sales network" on
+  the operator home (web `/api/agent/me`, app `/api/agent/home-summary`): paid
+  tours through any partner channel, this month and last, counts and amounts
+  only, never which partner.
+
+Worked example: a USD 1,000 package, 15% NoLSAF commission, so the guest pays
+USD 1,150 and NoLSAF earns USD 150. At TSh 2,500 that is TSh 375,000; less
+18% VAT (TSh 67,500), TSh 307,500 eligible; the partner earns TSh 46,125 when
+the tour is completed.
+
+## Long stays in the collection
+
+- A Long stays partner may add **long-stay picks**: approved monthly homes no
+  partner signed, under the same pick rules (rating, blocks, not their own).
+- A tenant who opens one from the collection and reserves within 30 days is
+  counted (`sales_portfolio_tenancy`, now for picks as well as signed homes).
+- **Earned (`DISTRIBUTION_LONG_STAY`):** the referral rate on NoLSAF's long-stay
+  fees for that tenancy (tenant fee plus landlord commission, charged once with
+  the first month), treated as tax-inclusive, the same figures the revenue
+  ledger uses. At confirmed move-in; withdrawable 14 days later; reversed if
+  the first month is refunded.
+- **A home a partner signed never pays a referral:** that partner earns their
+  long-stay share on every tenancy (docs/LONG_STAY_RENTALS.md section 14).
+
+## One referral system
+
+Stay, tour and long-stay referrals share one switch (`salesReferralsEnabled`),
+one rate (the contract's `distributionReferralRate`), one monthly soft cap per
+partner across all three, one admin review queue for held earnings, and one
+writer (`writeReferral` in `lib/salesDistributionReferral.ts`). Regional lead
+overrides do not apply to any referral, as before.
+
 ## Database
 
 Forward-only migrations, deploy before the API and web changes using the
@@ -172,8 +257,14 @@ normal staging and release gates:
   held earnings, picks on `sales_portfolio_item`)
 - `20261217180000_sales_referral_admin_controls` (referral switch and cap on
   `SystemSetting`, `sales_pick_block`)
+- `20261219090000_sales_lines_tours_long_stay` (`salesLines` on the partner
+  profile with Tours for Agency Desk holders, `sales_portfolio_tour`,
+  `sales_portfolio_tour_open`, `sales_portfolio_tour_booking`). Prepared, not
+  applied. Apply before deploying the API: the Prisma client selects
+  `salesLines`.
 
 ## Not covered yet
 
 - The native app: collection and stay links opened inside the app are not tracked.
-- Referrals on long stays.
+- Partners recruiting tour operators (decided: NoLSAF signs operators).
+- Sharing one tour by its own link (partners share the collection).

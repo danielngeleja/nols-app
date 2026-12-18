@@ -18,6 +18,11 @@
  *   recorded but held for an admin decision.
  * - Switched on and off by an admin (SystemSetting.salesReferralsEnabled);
  *   SALES_DISTRIBUTION_REFERRALS_ENABLED=false on the API forces it off.
+ *
+ * The same rules, rate (distributionReferralRate), switch and monthly cap
+ * cover the two other collection referrals: tours (salesDistributionTours.ts)
+ * and long-stay picks (salesDistributionLongStay.ts). All three are written by
+ * writeReferral below, so they can never drift apart.
  */
 import { CONTRACT_EARNING_STATUSES, commissionSourceKey } from "./salesPartner.js";
 import { loadPartnerIdentity, partnerBookedStayReason, partnerOwnsPropertyReason } from "./salesSelfDealing.js";
@@ -34,6 +39,14 @@ import {
 } from "./salesCommission.js";
 
 export const DISTRIBUTION_REFERRAL_TYPE = "DISTRIBUTION_REFERRAL" as const;
+/** A tour (operator package NoLSAF signed) booked from a partner's collection. */
+export const DISTRIBUTION_TOUR_TYPE = "DISTRIBUTION_TOUR" as const;
+/** A long-stay pick let from a partner's collection. */
+export const DISTRIBUTION_LONG_STAY_TYPE = "DISTRIBUTION_LONG_STAY" as const;
+/** Every collection referral: one switch, one rate, one monthly cap, one review queue. */
+export const REFERRAL_TYPES = [DISTRIBUTION_REFERRAL_TYPE, DISTRIBUTION_TOUR_TYPE, DISTRIBUTION_LONG_STAY_TYPE] as const;
+/** Held earnings an admin may release or reject, by source key. */
+export const HELD_REFERRAL_KEY = /^DISTRIBUTION_(INVOICE|TOUR|TENANCY):\d+(:HELD)?$/;
 /** NoLSAF picks a partner may add to one collection (their own signed properties do not count). */
 export const MAX_PICKS = 30;
 /** A pick with published reviews must average at least this. */
@@ -112,10 +125,14 @@ export function heldReferralSourceKey(invoiceId: number): string {
   return `${referralSourceKey(invoiceId)}:HELD`;
 }
 
-/** Properties that may be added as NoLSAF picks: approved, nightly, and signed by no partner. */
+/**
+ * Properties that may be added as NoLSAF picks: approved, signed by no partner.
+ * Nightly picks need the STAYS line, long-stay picks the LONG_STAY line
+ * (checked where they are added and shown, lib/salesLines.ts).
+ */
 export const pickPropertyWhere = {
   status: "APPROVED",
-  rentalMode: "NIGHTLY",
+  rentalMode: { in: ["NIGHTLY", "LONG_STAY"] },
   salesAttributions: { none: { status: { in: SIGNED_ATTRIBUTION_STATUSES } } },
 };
 
@@ -164,7 +181,7 @@ export function splitAtCap(amount: number, usedThisMonth: number, cap: number): 
   return { released, held: roundSalesMoney(Math.max(0, amount) - released) };
 }
 
-function scaleCalculation(calc: CommissionCalculation, commissionAmount: number): CommissionCalculation {
+export function scaleCalculation(calc: CommissionCalculation, commissionAmount: number): CommissionCalculation {
   const factor = calc.commissionAmount > 0 ? commissionAmount / calc.commissionAmount : 0;
   const scale = (value: number) => roundSalesMoney(value * factor);
   return {
@@ -179,7 +196,7 @@ function scaleCalculation(calc: CommissionCalculation, commissionAmount: number)
   };
 }
 
-function signedAt(attribution: any, at: Date): boolean {
+export function signedAt(attribution: any, at: Date): boolean {
   if (!attribution) return false;
   if (SIGNED_ATTRIBUTION_STATUSES.includes(String(attribution.status))) return true;
   const starts = attribution.commissionStartsAt ? new Date(attribution.commissionStartsAt).getTime() : NaN;
@@ -286,20 +303,38 @@ export async function accrueDistributionReferral(tx: any, invoiceId: number, now
   const description = `Collection referral, paid invoice #${invoice.id}`;
 
   if (blockedReason) {
-    const result = await createIdempotently(tx, {
-      ...base, ...calculation, sourceKey, description,
-      status: "REVERSED", reversedAt: now, reversalReason: blockedReason,
-    });
-    if (result.created) await recordAccrualAudit(tx, result.commission, { sourceKey, type: DISTRIBUTION_REFERRAL_TYPE, salesPartnerId: partnerId, propertyId, calculation, blockedReason });
+    const result = await writeRefusedReferral(tx, { base, calculation, sourceKey, description, partnerId, reason: blockedReason, now, audit: { propertyId } });
     return { ...result, partnerUserId: partner?.userId, propertyTitle: booking.property?.title };
   }
 
-  // Monthly soft cap, per EAT month of payment. Held rows do not use up the cap.
+  const written = await writeReferral(tx, { base, calculation, sourceKey, heldKey: heldReferralSourceKey(invoice.id), description, partnerId, capAt: paidAt, now, audit: { propertyId } });
+  return { ...written, partnerUserId: partner?.userId, propertyTitle: booking.property?.title };
+}
+
+/**
+ * Write one referral earning under the shared monthly soft cap (per EAT month
+ * of `capAt`, across every referral type; held rows do not use up the cap).
+ * The part above the cap is recorded but held for an admin decision under
+ * `heldKey`. Idempotent on both keys.
+ */
+export async function writeReferral(tx: any, input: {
+  base: Record<string, unknown>;
+  calculation: CommissionCalculation;
+  sourceKey: string;
+  heldKey: string;
+  description: string;
+  partnerId: number;
+  capAt: Date;
+  now: Date;
+  audit: Record<string, unknown>;
+}): Promise<ReferralAccrualResult> {
+  const { base, calculation, sourceKey, heldKey, description, partnerId, now } = input;
+  const type = String(base.type);
   const cap = (await referralSettings(tx)).monthlyCap;
-  const { start, end } = eatMonthRange(paidAt);
+  const { start, end } = eatMonthRange(input.capAt);
   const used = await tx.salesCommission.aggregate({
     where: {
-      salesPartnerId: partnerId, type: DISTRIBUTION_REFERRAL_TYPE, heldForReviewAt: null,
+      salesPartnerId: partnerId, type: { in: [...REFERRAL_TYPES] }, heldForReviewAt: null,
       status: { notIn: ["REVERSED", "CANCELLED"] }, earnedAt: { gte: start, lt: end },
     },
     _sum: { commissionAmount: true },
@@ -317,21 +352,40 @@ export async function accrueDistributionReferral(tx: any, invoiceId: number, now
   }
   if (main.created) {
     await recordAccrualAudit(tx, main.commission, {
-      sourceKey, type: DISTRIBUTION_REFERRAL_TYPE, salesPartnerId: partnerId, propertyId, calculation,
+      sourceKey, type, salesPartnerId: partnerId, ...input.audit, calculation,
       cap: { monthlyCap: cap, usedBefore: usedAmount, released, held },
     });
   }
   if (released > 0 && held > 0) {
-    const overflowKey = heldReferralSourceKey(invoice.id);
     const overflow = await createIdempotently(tx, {
-      ...base, ...scaleCalculation(calculation, held), sourceKey: overflowKey,
+      ...base, ...scaleCalculation(calculation, held), sourceKey: heldKey,
       description: `${description} (above monthly cap)`, status: "VALIDATING", heldForReviewAt: now, heldReason,
     });
-    if (overflow.created) await recordAccrualAudit(tx, overflow.commission, { sourceKey: overflowKey, type: DISTRIBUTION_REFERRAL_TYPE, salesPartnerId: partnerId, propertyId, held });
+    if (overflow.created) await recordAccrualAudit(tx, overflow.commission, { sourceKey: heldKey, type, salesPartnerId: partnerId, ...input.audit, held });
   }
-  return {
-    ...main, partnerUserId: partner?.userId, propertyTitle: booking.property?.title,
-    heldAmount: main.created ? held : 0,
-    currency: base.currency,
-  };
+  return { ...main, heldAmount: main.created ? held : 0, currency: String(base.currency || "TZS") };
+}
+
+/** Record a definitive refusal once, as a REVERSED row with its reason, so the source is settled and visible. */
+export async function writeRefusedReferral(tx: any, input: {
+  base: Record<string, unknown>;
+  calculation: CommissionCalculation;
+  sourceKey: string;
+  description: string;
+  partnerId: number;
+  reason: string;
+  now: Date;
+  audit: Record<string, unknown>;
+}): Promise<ReferralAccrualResult> {
+  const result = await createIdempotently(tx, {
+    ...input.base, ...input.calculation, sourceKey: input.sourceKey, description: input.description,
+    status: "REVERSED", reversedAt: input.now, reversalReason: input.reason,
+  });
+  if (result.created) {
+    await recordAccrualAudit(tx, result.commission, {
+      sourceKey: input.sourceKey, type: String(input.base.type), salesPartnerId: input.partnerId, ...input.audit,
+      calculation: input.calculation, blockedReason: input.reason,
+    });
+  }
+  return result;
 }

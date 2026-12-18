@@ -99,7 +99,7 @@ export async function recordPortfolioBooking(db: any, token: unknown, bookingId:
   }
 }
 
-/** Long-stay reservations follow the same anonymous, reporting-only attribution. */
+/** Long-stay reservations follow the same anonymous attribution: signed homes and long-stay picks. */
 export async function recordPortfolioTenancy(db: any, token: unknown, tenancyId: number): Promise<boolean> {
   if (typeof token !== "string" || !PORTFOLIO_TOKEN.test(token) || !Number.isSafeInteger(tenancyId)) return false;
   try {
@@ -112,7 +112,12 @@ export async function recordPortfolioTenancy(db: any, token: unknown, tenancyId:
     const attributed = await db.propertySalesAttribution.findFirst({
       where: { propertyId: tenancy.propertyId, salesPartnerId: visit.partnerId, status: { in: ["VERIFIED", "ACTIVE"] } }, select: { id: true },
     });
-    if (!attributed) return false;
+    // A long-stay pick counts too; whether it earns is decided at move-in by
+    // lib/salesDistributionLongStay.ts.
+    const picked = attributed ? null : await db.salesPortfolioItem.findFirst({
+      where: { partnerId: visit.partnerId, propertyId: tenancy.propertyId, added: true }, select: { id: true },
+    });
+    if (!attributed && !picked) return false;
     const opened = await db.salesPortfolioPropertyOpen.findFirst({
       where: { visitId: visit.id, partnerId: visit.partnerId, propertyId: tenancy.propertyId }, select: { id: true },
     });
