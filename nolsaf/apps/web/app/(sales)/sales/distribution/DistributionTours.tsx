@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Compass, Info, Loader2, Plus, Search, Share2, Trash2, Wallet, X } from "lucide-react";
+import { Check, ChevronRight, Compass, Info, Loader2, Plus, Search, Share2, Trash2, Wallet, X } from "lucide-react";
 import apiClient from "@/lib/apiClient";
 import type { CollectionSettings } from "./DistributionSettings";
 
@@ -10,7 +10,10 @@ export type TourRow = {
   pricePerPerson: number; currency: string; minPax: number; maxPax: number; href: string;
   opens?: number; bookings?: { total: number; completed: number; confirmed: number; unfinished: number; cancelled: number };
 };
-export type ToursData = { sells: boolean; max: number; items: TourRow[] };
+export type ToursData = { sells: boolean; max: number; items: TourRow[]; earnedTzs?: number };
+
+type StepState = "done" | "now" | "wait";
+type Step = { icon: typeof Plus; label: string; value: string; unit: string; title: string; points: Array<[string, string]>; now: string | null };
 
 const money = (value: number, currency: string) => `${currency === "TZS" ? "TSh" : currency} ${value.toLocaleString("en-US", { maximumFractionDigits: currency === "TZS" ? 0 : 2 })}`;
 
@@ -19,7 +22,7 @@ const money = (value: number, currency: string) => `${currency === "TZS" ? "TSh"
  * packages from the collection. The guest pays the listed price on NoLSAF; a
  * completed tour earns the partner the same referral rate as a stay pick.
  */
-export default function DistributionTours({ tours, settings, onChanged }: { tours: ToursData; settings: CollectionSettings; onChanged: () => void }) {
+export default function DistributionTours({ tours, settings, days, onChanged }: { tours: ToursData; settings: CollectionSettings; days: number; onChanged: () => void }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<TourRow[]>([]);
@@ -62,45 +65,71 @@ export default function DistributionTours({ tours, settings, onChanged }: { tour
     }
   };
 
-  const steps = [
-    { icon: Plus, title: "Add a tour", text: "Packages from operators NoLSAF signed and approved." },
-    { icon: Share2, title: "Guest books from your link", text: "Opened from your collection, booked within 30 days." },
-    { icon: Wallet, title: earning ? `You earn ${referral.rate}%` : "Counted in your report", text: earning ? "Of NoLSAF's net tour commission, once the tour is completed." : "Referral earnings are not switched on yet." },
+  // The three steps depend on each other: a guest can only book a tour that is
+  // in the collection, and an earning only follows a completed booking.
+  const opens = tours.items.reduce((n, t) => n + (t.opens || 0), 0);
+  const booked = tours.items.reduce((n, t) => n + (t.bookings?.total || 0), 0);
+  const completed = tours.items.reduce((n, t) => n + (t.bookings?.completed || 0), 0);
+  const upcoming = tours.items.reduce((n, t) => n + (t.bookings?.confirmed || 0), 0);
+  const earned = Number(tours.earnedTzs || 0);
+  const period = `Last ${days} days`;
+  const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
+  const states: StepState[] = [
+    count ? "done" : "now",
+    !count ? "wait" : booked ? "done" : "now",
+    !booked ? "wait" : earned > 0 && !upcoming ? "done" : "now",
+  ];
+  const steps: Step[] = [
+    {
+      icon: Plus, label: "Add tours", value: String(count), unit: `/ ${tours.max}`, title: "Adding tours to your collection",
+      points: [
+        ["Signed operators only.", "Every tour listed comes from an operator NoLSAF has signed, with a package NoLSAF approved."],
+        [`Up to ${tours.max} tours.`, "Remove one at any time to make room for another."],
+        ["Kept up to date for you.", "If an operator withdraws a package or NoLSAF pauses them, it leaves your collection and returns if the package comes back."],
+        ["The normal price.", "Guests pay the operator's listed price on NoLSAF. You never set or change it."],
+      ],
+      now: `Now: ${count} of ${tours.max} tours in your collection.`,
+    },
+    {
+      icon: Share2, label: "Guests book", value: String(booked), unit: `of ${plural(opens, "open")}`, title: "How a booking counts for you",
+      points: [
+        ["An open", "counts when someone opens a tour from your collection link."],
+        ["A booking counts", "when that visitor books the same tour within 30 days of first opening your collection, while the tour is still in it."],
+        ["Your own trips don't count.", "A tour you book for yourself is not counted."],
+        ["Private to you.", "The operator sees a normal booking and is never told who sent the guest."],
+      ],
+      now: `${period}: ${plural(opens, "open")}, ${booked} booked, ${completed} completed.`,
+    },
+    {
+      icon: Wallet, label: "You earn", value: earning ? money(earned, "TZS") : "Not on yet", unit: earning && upcoming ? `${plural(upcoming, "tour")} to complete` : "", title: "How you earn from tours",
+      points: earning ? [
+        [`${referral.rate}% of NoLSAF's net commission`, "on the tour, after VAT. Never a share of the tour price."],
+        ["Counted when the tour is completed", "and paid. It is ready to withdraw 3 days later."],
+        ["Reversed", "if the tour is cancelled or refunded."],
+        ["Earned once.", "A tour booked through an Agency Desk link earns there instead, and nothing is paid when you are the operator or the traveller."],
+        ["Monthly cap.", `Tours share the ${money(referral.monthlyCap, "TZS")} monthly cap with your other collection earnings. Anything above it is held for review.`],
+      ] : [
+        ["Not switched on yet.", "NoLSAF has not turned on collection earnings for your contract. Opens and bookings are still counted, so your record is ready when it is."],
+      ],
+      now: earning ? `${period}: ${money(earned, "TZS")} earned${upcoming ? `, ${plural(upcoming, "tour")} still to complete` : ""}.` : null,
+    },
   ];
 
   return <section className="rounded-lg border border-solid border-slate-200 bg-white">
     <div className="px-4 py-4 sm:px-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex min-w-0 items-center gap-3">
-          <span className="grid h-10 w-10 shrink-0 place-items-center rounded-lg bg-amber-50 text-amber-700"><Compass className="h-5 w-5" /></span>
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <h2 className="m-0 text-base font-bold text-slate-950">Tours</h2>
-              {earning
-                ? <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-bold text-emerald-800">Earn {referral.rate}%</span>
-                : <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-600">Earning not on yet</span>}
-            </div>
-            <p className="m-0 mt-0.5 text-xs text-slate-500">Sell trips with your stays. NoLSAF signs the operators; you bring the guests.</p>
-          </div>
+        <div className="flex min-w-0 items-center gap-2.5">
+          <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-amber-50 text-amber-700"><Compass className="h-[18px] w-[18px]" /></span>
+          <h2 className="m-0 text-base font-bold text-slate-950">Tours</h2>
+          {earning
+            ? <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-bold text-emerald-800">Earn {referral.rate}%</span>
+            : <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-600">Earning not on yet</span>}
         </div>
-        <div className="flex shrink-0 items-center gap-3">
-          <div className="w-28">
-            <div className="flex items-baseline justify-between text-[11px] text-slate-500"><span>Tours</span><span className="font-bold tabular-nums text-slate-900">{count}/{tours.max}</span></div>
-            <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-slate-100"><div className={`h-full rounded-full transition-[width] duration-300 ${full ? "bg-amber-500" : "bg-amber-400"}`} style={{ width: `${Math.min(100, (count / Math.max(1, tours.max)) * 100)}%` }} /></div>
-          </div>
-          <button type="button" onClick={() => setOpen((value) => !value)} className={`inline-flex h-9 items-center gap-1.5 rounded-md border border-solid px-3.5 text-xs font-bold [font-family:inherit] ${open ? "border-slate-200 bg-white text-slate-700 hover:bg-slate-50" : "border-[#02665e] bg-[#02665e] text-white hover:bg-[#014d47]"}`}>
-            {open ? <X className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}{open ? "Close" : "Add tours"}
-          </button>
-        </div>
+        <button type="button" onClick={() => setOpen((value) => !value)} className={`inline-flex h-9 shrink-0 items-center gap-1.5 rounded-md border border-solid px-3.5 text-xs font-bold [font-family:inherit] ${open ? "border-slate-200 bg-white text-slate-700 hover:bg-slate-50" : "border-[#02665e] bg-[#02665e] text-white hover:bg-[#014d47]"}`}>
+          {open ? <X className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}{open ? "Close" : "Add tours"}
+        </button>
       </div>
-
-      <ol className="m-0 mt-4 grid list-none gap-2 p-0 sm:grid-cols-3">
-        {steps.map((step, index) => <li key={step.title} className="flex items-start gap-2.5 rounded-lg border border-solid border-slate-100 bg-slate-50/70 px-3 py-2.5">
-          <span className={`grid h-7 w-7 shrink-0 place-items-center rounded-full ${index === 2 && earning ? "bg-emerald-100 text-emerald-800" : "bg-white text-amber-700 ring-1 ring-amber-100"}`}><step.icon className="h-3.5 w-3.5" /></span>
-          <span className="min-w-0"><span className="block text-xs font-bold text-slate-900">{index + 1}. {step.title}</span><span className="mt-0.5 block text-[11px] leading-4 text-slate-500">{step.text}</span></span>
-        </li>)}
-      </ol>
-      <p className="m-0 mt-2.5 flex items-center gap-1.5 text-[11px] text-slate-500"><Info className="h-3.5 w-3.5 shrink-0 text-slate-400" />The operator sees a normal booking and is never told who sent the guest. A tour sent through an Agency Desk link earns there instead, never twice.</p>
+      <TourFlow steps={steps} states={states} />
     </div>
 
     {open ? <div className="border-0 border-t border-solid border-slate-100 px-4 py-3 sm:px-5">
@@ -146,4 +175,79 @@ export default function DistributionTours({ tours, settings, onChanged }: { tour
       </table>
     </div> : null}
   </section>;
+}
+
+const TILE: Record<StepState, string> = {
+  done: "border-emerald-200 bg-emerald-50/70",
+  now: "border-[#99d5cc] bg-[#f0faf8]",
+  wait: "border-slate-200 bg-slate-50 opacity-60",
+};
+const BADGE: Record<StepState, string> = {
+  done: "bg-emerald-600 text-white",
+  now: "bg-[#02665e] text-white",
+  wait: "bg-white text-slate-400 ring-1 ring-slate-200",
+};
+
+/**
+ * The three tour steps as one flow. Each link is solid once the step before it
+ * has happened: green when both ends are done, amber while the next step is
+ * still under way, dashed while it is waiting. The info button on a step opens
+ * a card with its full rules and the partner's own figures.
+ */
+function TourFlow({ steps, states }: { steps: Step[]; states: StepState[] }) {
+  const [info, setInfo] = useState<number | null>(null);
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (info == null) return;
+    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") setInfo(null); };
+    const onDown = (event: MouseEvent) => { if (ref.current && !ref.current.contains(event.target as Node)) setInfo(null); };
+    document.addEventListener("keydown", onKey);
+    document.addEventListener("mousedown", onDown);
+    return () => { document.removeEventListener("keydown", onKey); document.removeEventListener("mousedown", onDown); };
+  }, [info]);
+
+  const link = (from: StepState, to: StepState) => from !== "done" ? "wait" : to === "done" ? "done" : "now";
+  const active = info == null ? null : steps[info];
+
+  return <div ref={ref} className="mt-3.5">
+    <ol className="m-0 grid list-none gap-0 p-0 sm:grid-cols-[minmax(0,1fr)_1.75rem_minmax(0,1fr)_1.75rem_minmax(0,1fr)]">
+      {steps.map((step, index) => {
+        const state = states[index];
+        const Icon = state === "done" ? Check : step.icon;
+        const tile = <li key={step.label} className={`relative flex items-center gap-2.5 rounded-lg border border-solid px-3 py-2.5 transition-colors ${TILE[state]} ${info === index ? "ring-2 ring-[#02665e]/25" : ""}`}>
+          <span className={`grid h-7 w-7 shrink-0 place-items-center rounded-full ${BADGE[state]}`}><Icon className="h-3.5 w-3.5" /></span>
+          <span className="min-w-0 flex-1">
+            <span className="block text-[11px] text-slate-500">{step.label}</span>
+            <span className="block truncate text-[15px] font-bold tabular-nums text-slate-950">{step.value}{step.unit ? <span className="ml-1 text-[11px] font-medium text-slate-500">{step.unit}</span> : null}</span>
+          </span>
+          <button type="button" onClick={() => setInfo((current) => current === index ? null : index)} aria-expanded={info === index} aria-label={`About ${step.label.toLowerCase()}`}
+            className={`grid h-7 w-7 shrink-0 place-items-center rounded-full border-0 bg-transparent [font-family:inherit] hover:bg-white/80 ${info === index ? "text-[#02665e]" : "text-slate-400 hover:text-slate-600"}`}>
+            <Info className="h-4 w-4" />
+          </button>
+        </li>;
+        if (index === steps.length - 1) return tile;
+        const kind = link(state, states[index + 1]);
+        return [tile, <li key={`${step.label}-link`} aria-hidden="true" className="relative flex h-4 items-center justify-center sm:h-auto">
+          <span className={`absolute left-1/2 top-0 h-full w-0.5 -translate-x-1/2 sm:left-0 sm:top-1/2 sm:h-0.5 sm:w-full sm:-translate-y-1/2 sm:translate-x-0 ${kind === "done" ? "bg-emerald-500" : kind === "now" ? "bg-amber-400" : "bg-[repeating-linear-gradient(180deg,#cbd5e1_0_4px,transparent_4px_8px)] sm:bg-[repeating-linear-gradient(90deg,#cbd5e1_0_4px,transparent_4px_8px)]"}`} />
+          <span className={`relative hidden h-[18px] w-[18px] place-items-center rounded-full sm:grid ${kind === "done" ? "bg-emerald-500 text-white" : kind === "now" ? "bg-amber-400 text-white" : "border border-solid border-slate-300 bg-white text-slate-400"}`}><ChevronRight className="h-3 w-3" /></span>
+        </li>];
+      })}
+    </ol>
+
+    {active && info != null ? <div role="dialog" aria-label={active.title} className="relative mt-2.5 rounded-xl bg-[#0b2420] px-4 py-3.5 text-[#cfe3de]">
+      <span aria-hidden="true" className="absolute -top-1.5 hidden h-3 w-3 rotate-45 bg-[#0b2420] sm:block" style={{ left: `${[12, 50, 88][info]}%` }} />
+      <div className="flex items-start justify-between gap-3">
+        <p className="m-0 text-[13px] font-bold text-white">{active.title}</p>
+        <button type="button" onClick={() => setInfo(null)} aria-label="Close" className="-mr-1 -mt-0.5 grid h-7 w-7 shrink-0 place-items-center rounded-full border-0 bg-transparent text-[#9fd3c7] [font-family:inherit] hover:bg-white/10"><X className="h-4 w-4" /></button>
+      </div>
+      <ol className="m-0 mt-1.5 list-none space-y-2 p-0">
+        {active.points.map(([lead, rest], index) => <li key={lead} className="flex gap-2.5 text-[11.5px] leading-[1.5]">
+          <span className="mt-px grid h-[18px] w-[18px] shrink-0 place-items-center rounded-full bg-[#12342f] text-[10px] font-bold text-amber-300">{index + 1}</span>
+          <span><b className="font-semibold text-white">{lead}</b> {rest}</span>
+        </li>)}
+      </ol>
+      {active.now ? <p className="m-0 mt-3 rounded-lg bg-[#12342f] px-3 py-2 text-[11.5px] text-[#cfe3de]">{active.now}</p> : null}
+    </div> : null}
+  </div>;
 }

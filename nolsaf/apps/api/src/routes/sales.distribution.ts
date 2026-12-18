@@ -44,7 +44,7 @@ import { propertyRef, resolveAmong } from "../lib/salesReference.js";
 import { cardToken, cardVerifyUrl } from "../lib/salesPartnerCard.js";
 import { audit } from "../lib/audit.js";
 import {
-  blockedPickIds, livePickIds, lowRatedAmong, MAX_PICKS, pickPropertyWhere, referralSettings,
+  blockedPickIds, DISTRIBUTION_TOUR_TYPE, livePickIds, lowRatedAmong, MAX_PICKS, pickPropertyWhere, referralSettings,
 } from "../lib/salesDistributionReferral.js";
 import { loadPartnerIdentity, partnerOwnsPropertyReason } from "../lib/salesSelfDealing.js";
 import { SALES_LINE_LABELS, hasLine, lineForRentalMode, missingLineMessage, partnerLines, rentalModesFor, type SalesLine } from "../lib/salesLines.js";
@@ -434,11 +434,13 @@ partnerRouter.get("/distribution", asyncHandler(async (req: SalesAuthedRequest, 
 /** The partner's tours with opens and booking outcomes in the period. */
 async function partnerTourReport(partnerId: number, lines: readonly SalesLine[], since: Date) {
   const sells = hasLine(lines, "TOURS");
-  if (!sells) return { sells, max: MAX_TOURS, items: [] as any[] };
+  if (!sells) return { sells, max: MAX_TOURS, items: [] as any[], earnedTzs: 0 };
   const [live, pct] = await Promise.all([liveCollectionTours(db, partnerId), tourCommissionPercent(db)]);
-  const [opens, booked] = await Promise.all([
+  const [opens, booked, earned] = await Promise.all([
     db.salesPortfolioTourOpen.groupBy({ by: ["operatorAgentId", "packageId"], where: { partnerId, openedAt: { gte: since } }, _count: { id: true } }),
     db.salesPortfolioTourBooking.findMany({ where: { partnerId, createdAt: { gte: since } }, select: { tourBookingId: true, operatorAgentId: true, packageId: true } }),
+    // Tour referrals earned in the period: written only once a tour is completed; reversed ones are left out.
+    db.salesCommission.aggregate({ where: { salesPartnerId: partnerId, type: DISTRIBUTION_TOUR_TYPE, status: { not: "REVERSED" }, earnedAt: { gte: since } }, _sum: { commissionAmount: true } }),
   ]);
   const statuses = booked.length
     ? new Map<number, string>((await db.tourBooking.findMany({ where: { id: { in: booked.map((b: any) => b.tourBookingId) } }, select: { id: true, status: true } })).map((t: any) => [t.id, String(t.status).toUpperCase()]))
@@ -457,6 +459,7 @@ async function partnerTourReport(partnerId: number, lines: readonly SalesLine[],
   return {
     sells,
     max: MAX_TOURS,
+    earnedTzs: Number(earned?._sum?.commissionAmount || 0),
     items: live.map((t) => ({
       ...tourCard(t.agent, t.profile, t.packageId, t.pkg, pct),
       opens: opensBy.get(keyOf(t.agent.id, t.packageId)) || 0,
