@@ -56,6 +56,7 @@ import { sendSms } from "../lib/sms.js";
 import { webOrigin } from "../lib/salesPartnerCard.js";
 import { eventHireView, loadEventHire, loadPropertyForEvents, saveEventTerms, sendToOwner, setEventSpacePhotos, setExtraEventPhotos } from "../lib/eventHire.js";
 import { sendEventHireError } from "./eventHire.js";
+import { smartTitleCase } from "../lib/propertyTitle.js";
 
 const router = Router();
 const db = prisma as any;
@@ -289,7 +290,7 @@ router.post("/leads/:id/assisted-listing", blockImpersonated as RequestHandler, 
         data: {
           ownerId: owner.ownerUserId,
           status: "DRAFT",
-          title: leadName.length >= 3 ? leadName : `${leadName || "New"} property`,
+          title: smartTitleCase(leadName.length >= 3 ? leadName : `${leadName || "New"} property`),
           type: propertyTypeFromLead(lead.propertyType),
           regionName: lead.region ?? null,
           district: lead.district ?? null,
