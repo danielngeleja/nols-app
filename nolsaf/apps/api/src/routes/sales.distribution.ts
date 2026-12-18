@@ -44,7 +44,7 @@ import { propertyRef, resolveAmong } from "../lib/salesReference.js";
 import { cardToken, cardVerifyUrl } from "../lib/salesPartnerCard.js";
 import { audit } from "../lib/audit.js";
 import {
-  blockedPickIds, DISTRIBUTION_TOUR_TYPE, livePickIds, lowRatedAmong, MAX_PICKS, pickPropertyWhere, referralSettings,
+  blockedPickIds, DISTRIBUTION_LONG_STAY_TYPE, DISTRIBUTION_REFERRAL_TYPE, DISTRIBUTION_TOUR_TYPE, livePickIds, lowRatedAmong, MAX_PICKS, pickPropertyWhere, referralSettings,
 } from "../lib/salesDistributionReferral.js";
 import { loadPartnerIdentity, partnerOwnsPropertyReason } from "../lib/salesSelfDealing.js";
 import { SALES_LINE_LABELS, hasLine, lineForRentalMode, missingLineMessage, partnerLines, rentalModesFor, type SalesLine } from "../lib/salesLines.js";
@@ -389,7 +389,14 @@ partnerRouter.get("/distribution", asyncHandler(async (req: SalesAuthedRequest, 
   }
   const pinnedSet = new Set(pinned);
   const hiddenSet = new Set(hidden);
-  const tours = await partnerTourReport(partnerId, lines, since);
+  const [tours, picksEarned] = await Promise.all([
+    partnerTourReport(partnerId, lines, since),
+    // NoLSAF picks earned in the period (stays after checkout, homes at move-in); reversed ones are left out.
+    db.salesCommission.aggregate({
+      where: { salesPartnerId: partnerId, type: { in: [DISTRIBUTION_REFERRAL_TYPE, DISTRIBUTION_LONG_STAY_TYPE] }, status: { not: "REVERSED" }, earnedAt: { gte: since } },
+      _sum: { commissionAmount: true },
+    }),
+  ]);
   res.setHeader("Cache-Control", "no-store");
   return res.json({
     lines: lines.map((line) => ({ line, label: SALES_LINE_LABELS[line] })),
@@ -405,6 +412,7 @@ partnerRouter.get("/distribution", asyncHandler(async (req: SalesAuthedRequest, 
       maxPinned: MAX_PINNED,
       picks: pickIds.length,
       maxPicks: MAX_PICKS,
+      picksEarnedTzs: Number(picksEarned?._sum?.commissionAmount || 0),
       referral: {
         enabled: referral.enabled,
         rate: contract ? Number(contract.distributionReferralRate) : null,

@@ -14,6 +14,8 @@ export type CollectionSettings = {
   maxPinned: number;
   picks: number;
   maxPicks: number;
+  /** NoLSAF picks earned in the period, TZS. */
+  picksEarnedTzs?: number;
   referral: { enabled: boolean; rate: number | null; monthlyCap: number };
 };
 
