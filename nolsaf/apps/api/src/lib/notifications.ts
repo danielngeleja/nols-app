@@ -1149,6 +1149,10 @@ export async function createUserNotification(db: Pick<Prisma.TransactionClient, 
         title: "A stay was removed from your collection",
         body: `NoLSAF removed "${data.propertyTitle || "a stay"}" from your NoLSAF picks${data.reason ? `: ${data.reason}` : "."} Bookings already made from it are not affected.`
       },
+      sales_tour_removed: {
+        title: "A tour was removed from your collection",
+        body: `NoLSAF removed "${data.tourTitle || "a tour"}" from your collection${data.reason ? `: ${data.reason}` : "."} Tours already booked from it are not affected.`
+      },
       long_stay_cancelled: {
         title: "Long stay cancelled by the landlord",
         body: `The landlord cancelled your booking for "${data.propertyTitle || "the home"}". You get the first month and the service fee back in full; NoLSAF will contact you about the refund.`

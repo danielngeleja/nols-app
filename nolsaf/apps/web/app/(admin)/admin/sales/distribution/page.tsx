@@ -7,8 +7,11 @@
  * Figures are anonymous and reporting only (docs/SALES_DISTRIBUTION.md).
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Download, Globe2, Loader2, Lock, PauseCircle, PlayCircle, RefreshCw, Search, Sparkles, X } from "lucide-react";
+import { Compass, Download, Globe2, Loader2, Lock, PauseCircle, PlayCircle, RefreshCw, Search, Sparkles, X } from "lucide-react";
 import PartnerPicksDialog from "./PartnerPicksDialog";
+import PartnerToursDialog from "./PartnerToursDialog";
+import NetworkJourney from "./NetworkJourney";
+import ServiceLines, { type Earning, type LineKey, type LineRow } from "./ServiceLines";
 import apiClient from "@/lib/apiClient";
 import DistributionSources, { type DistributionSource } from "@/app/(sales)/sales/distribution/DistributionSources";
 import ReferralReview from "./ReferralReview";
@@ -16,12 +19,14 @@ import ReferralReview from "./ReferralReview";
 type Outcomes = { completed: number; confirmed: number; unfinished: number; cancelled: number };
 type Reservations = { requested: number; active: number; closed: number; cancelled: number };
 type State = "LIVE" | "OFF" | "PAUSED" | "NOT_SHARED";
-type PartnerRow = { name: string; agentCode: string; region: string | null; collection: State; pauseReason: string | null; collectionSize: number; collectionOpens: number; sessions: number; propertyOpens: number; bookings: Outcomes; reservations: Reservations; starts: number; conversion: number | null };
+type PartnerRow = { lines?: LineKey[]; tours?: { inCollection: number; opens: number; bookings: Outcomes }; name: string; agentCode: string; region: string | null; collection: State; pauseReason: string | null; collectionSize: number; collectionOpens: number; sessions: number; propertyOpens: number; bookings: Outcomes; reservations: Reservations; starts: number; conversion: number | null };
 type RegionRow = { region: string; partners: number; sharing: number; collectionOpens: number; propertyOpens: number; starts: number };
 type Day = { day: string; collectionOpens: number; propertyOpens: number; bookings: number; reservations: number };
 type Report = {
   days: number;
-  summary: Outcomes & { partners: number; liveCollections: number; paused: number; sharingPartners: number; collectionOpens: number; visitorSessions: number; propertyOpens: number; referredBookings: number; referredReservations: number; tenancy: Reservations };
+  lines?: LineRow[];
+  earning?: Earning;
+  summary: Outcomes & { tourOpens?: number; tourBookings?: number; tour?: Outcomes; partners: number; liveCollections: number; paused: number; sharingPartners: number; collectionOpens: number; visitorSessions: number; propertyOpens: number; referredBookings: number; referredReservations: number; tenancy: Reservations };
   trend: Day[]; sources: DistributionSource[]; regions: RegionRow[]; partners: PartnerRow[];
 };
 
@@ -33,6 +38,7 @@ const STATE: Record<State, { label: string; tone: string }> = {
   PAUSED: { label: "Paused", tone: "bg-rose-50 text-rose-700" },
   NOT_SHARED: { label: "Not set up", tone: "bg-slate-100 text-slate-500" },
 };
+const LINE_LABEL: Record<LineKey, string> = { STAYS: "Stays", LONG_STAY: "Long stays", TOURS: "Tours" };
 const dayLabel = (day: string) => new Date(`${day}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
 
 function PauseDialog({ row, busy, error, onCancel, onConfirm }: { row: PartnerRow; busy: boolean; error: string; onCancel: () => void; onConfirm: (reason: string) => void }) {
@@ -58,6 +64,7 @@ export default function AdminSalesDistributionPage() {
   const [filter, setFilter] = useState<"ALL" | "SHARING" | "QUIET" | "PAUSED">("ALL");
   const [asking, setAsking] = useState<PartnerRow | null>(null);
   const [viewingPicks, setViewingPicks] = useState<PartnerRow | null>(null);
+  const [viewingTours, setViewingTours] = useState<PartnerRow | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [dialogError, setDialogError] = useState("");
 
@@ -93,8 +100,8 @@ export default function AdminSalesDistributionPage() {
 
   const exportCsv = () => {
     if (!report) return;
-    const head = ["Name", "ID number", "Region", "Collection", "Stays in collection", "Collection opens", "Browser sessions", "Property opens", "Bookings", "Completed", "Confirmed", "Unfinished", "Cancelled", "Long stay reservations", "Conversion %", "Pause reason"];
-    const body = report.partners.map((r) => [r.name, r.agentCode, r.region || "", STATE[r.collection].label, r.collectionSize, r.collectionOpens, r.sessions, r.propertyOpens, total(r.bookings), r.bookings.completed, r.bookings.confirmed, r.bookings.unfinished, r.bookings.cancelled, total(r.reservations), r.conversion ?? "", r.pauseReason || ""]);
+    const head = ["Name", "ID number", "Region", "Lines", "Collection", "Stays in collection", "Collection opens", "Browser sessions", "Property opens", "Bookings", "Completed", "Confirmed", "Unfinished", "Cancelled", "Long stay reservations", "Tours in collection", "Tour opens", "Tour bookings", "Tours completed", "Conversion %", "Pause reason"];
+    const body = report.partners.map((r) => [r.name, r.agentCode, r.region || "", (r.lines || []).map((l) => LINE_LABEL[l]).join(" + "), STATE[r.collection].label, r.collectionSize, r.collectionOpens, r.sessions, r.propertyOpens, total(r.bookings), r.bookings.completed, r.bookings.confirmed, r.bookings.unfinished, r.bookings.cancelled, total(r.reservations), r.tours?.inCollection ?? 0, r.tours?.opens ?? 0, r.tours ? total(r.tours.bookings) : 0, r.tours?.bookings.completed ?? 0, r.conversion ?? "", r.pauseReason || ""]);
     const csv = [head, ...body].map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(",")).join("\n");
     const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
     const a = document.createElement("a");
@@ -103,7 +110,6 @@ export default function AdminSalesDistributionPage() {
   };
 
   const s = report?.summary;
-  const starts = s ? s.referredBookings + s.referredReservations : 0;
   const activeDays = (report?.trend || []).filter((d) => d.collectionOpens || d.propertyOpens || d.bookings || d.reservations);
   const peak = Math.max(1, ...(report?.trend || []).map((d) => d.collectionOpens + d.propertyOpens));
 
@@ -131,29 +137,11 @@ export default function AdminSalesDistributionPage() {
     {loading && !report ? <div className="flex items-center gap-2 p-5 text-sm text-neutral-500"><Loader2 className="h-4 w-4 animate-spin" /> Loading</div> : null}
 
     {report && s ? <>
-      <section className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-solid border-neutral-200 bg-neutral-200 md:grid-cols-3 xl:grid-cols-6" aria-label="Network totals">
-        {[
-          { label: "Live collections", value: s.liveCollections, note: `of ${n(s.partners)} partners${s.paused ? `, ${n(s.paused)} paused` : ""}` },
-          { label: "Partners sharing", value: s.sharingPartners, note: "At least one open this period" },
-          { label: "Collection opens", value: s.collectionOpens, note: `${n(s.visitorSessions)} new browser sessions` },
-          { label: "Property opens", value: s.propertyOpens, note: "From a collection" },
-          { label: "Stay bookings", value: s.referredBookings, note: `${n(s.completed)} completed, ${n(s.confirmed)} confirmed` },
-          { label: "Long stay reservations", value: s.referredReservations, note: `${n(s.tenancy.active)} active` },
-        ].map((item) => <div key={item.label} className="min-w-0 bg-white px-4 py-3"><p className="m-0 text-[11px] font-medium text-neutral-500">{item.label}</p><p className="m-0 mt-0.5 text-xl font-bold tabular-nums text-neutral-950">{n(item.value)}</p><p className="m-0 mt-0.5 text-[10px] leading-4 text-neutral-500">{item.note}</p></div>)}
-      </section>
+      <NetworkJourney s={s} />
 
-      <ReferralReview />
+      {report.lines?.length ? <ServiceLines lines={report.lines} earning={report.earning || null} onChanged={() => void load()} /> : null}
 
-      <section className="rounded-lg border border-solid border-neutral-200 bg-white p-4">
-        <h2 className="m-0 text-sm font-bold text-neutral-900">From link to stay</h2>
-        <p className="m-0 mt-0.5 text-xs text-neutral-500">Each step as a share of new browser sessions in the period.</p>
-        <div className="mt-3 space-y-2">{[
-          { label: "Browser sessions", value: s.visitorSessions },
-          { label: "Property opens", value: s.propertyOpens },
-          { label: "Bookings and reservations", value: starts },
-          { label: "Completed or active", value: s.completed + s.confirmed + s.tenancy.active + s.tenancy.closed },
-        ].map((step) => <div key={step.label} className="grid grid-cols-[150px_minmax(0,1fr)_90px] items-center gap-3 text-xs"><span className="text-neutral-600">{step.label}</span><span className="h-2 overflow-hidden rounded-full bg-neutral-100"><span className="block h-full rounded-full bg-[#02665e]" style={{ width: `${s.visitorSessions ? Math.min(100, step.value / s.visitorSessions * 100) : 0}%` }} /></span><span className="text-right font-bold tabular-nums text-neutral-900">{n(step.value)}{s.visitorSessions && step.label !== "Browser sessions" ? <span className="ml-1 font-normal text-neutral-400">{Math.round(step.value / s.visitorSessions * 100)}%</span> : null}</span></div>)}</div>
-      </section>
+      <ReferralReview onSettingsChanged={() => void load()} />
 
       <div className="grid gap-5 xl:grid-cols-2">
         <DistributionSources rows={report.sources} />
@@ -181,10 +169,10 @@ export default function AdminSalesDistributionPage() {
             <label className="relative"><Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-neutral-400" /><span className="sr-only">Find a partner</span><input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Name, ID number or region" className="h-8 w-52 rounded-md border border-solid border-neutral-200 pl-8 pr-2 text-xs outline-none focus:border-[#02665e]" /></label>
           </div>
         </div>
-        {rows.length ? <div className="overflow-x-auto"><table className="w-full min-w-[980px] border-collapse text-left text-xs">
-          <thead className="bg-neutral-50 text-[10px] font-bold uppercase tracking-wide text-neutral-500"><tr><th className="px-3 py-2.5">Partner</th><th className="px-3 py-2.5">Collection</th><th className="px-3 py-2.5 text-right">Stays</th><th className="px-3 py-2.5 text-right">Opens</th><th className="px-3 py-2.5 text-right">Sessions</th><th className="px-3 py-2.5 text-right">Property opens</th><th className="px-3 py-2.5 text-right">Bookings</th><th className="px-3 py-2.5 text-right">Long stay</th><th className="px-3 py-2.5 text-right">Conversion</th><th className="px-3 py-2.5" /></tr></thead>
+        {rows.length ? <div className="overflow-x-auto"><table className="w-full min-w-[1060px] border-collapse text-left text-xs">
+          <thead className="bg-neutral-50 text-[10px] font-bold uppercase tracking-wide text-neutral-500"><tr><th className="px-3 py-2.5">Partner</th><th className="px-3 py-2.5">Collection</th><th className="px-3 py-2.5 text-right">Stays</th><th className="px-3 py-2.5 text-right">Opens</th><th className="px-3 py-2.5 text-right">Sessions</th><th className="px-3 py-2.5 text-right">Property opens</th><th className="px-3 py-2.5 text-right">Bookings</th><th className="px-3 py-2.5 text-right">Long stay</th><th className="px-3 py-2.5 text-right">Tours</th><th className="px-3 py-2.5 text-right">Conversion</th><th className="px-3 py-2.5" /></tr></thead>
           <tbody>{rows.map((r) => <tr key={r.agentCode} className="border-0 border-t border-solid border-neutral-100 align-top">
-            <td className="px-3 py-2.5"><p className="m-0 font-semibold text-neutral-900">{r.name}</p><p className="m-0 text-neutral-500"><span className="font-mono">{r.agentCode}</span> · {r.region || "No region"}</p></td>
+            <td className="px-3 py-2.5"><p className="m-0 font-semibold text-neutral-900">{r.name}</p><p className="m-0 text-neutral-500"><span className="font-mono">{r.agentCode}</span> · {r.region || "No region"}</p>{r.lines?.length ? <p className="m-0 mt-1 flex flex-wrap gap-1">{r.lines.map((l) => <span key={l} className="rounded-[3px] bg-neutral-100 px-1 py-0.5 text-[10px] font-semibold text-neutral-600">{LINE_LABEL[l]}</span>)}</p> : null}</td>
             <td className="px-3 py-2.5"><span className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${STATE[r.collection].tone}`}>{STATE[r.collection].label}</span>{r.pauseReason ? <p className="m-0 mt-1 max-w-[220px] text-[11px] text-rose-700">{r.pauseReason}</p> : null}</td>
             <td className="px-3 py-2.5 text-right tabular-nums">{n(r.collectionSize)}</td>
             <td className="px-3 py-2.5 text-right font-bold tabular-nums text-neutral-900">{n(r.collectionOpens)}</td>
@@ -192,20 +180,23 @@ export default function AdminSalesDistributionPage() {
             <td className="px-3 py-2.5 text-right tabular-nums">{n(r.propertyOpens)}</td>
             <td className="px-3 py-2.5 text-right tabular-nums"><span className="font-bold text-neutral-900">{n(total(r.bookings))}</span>{total(r.bookings) ? <span className="block text-[10px] text-neutral-500">{r.bookings.completed} done, {r.bookings.confirmed} confirmed</span> : null}</td>
             <td className="px-3 py-2.5 text-right tabular-nums">{n(total(r.reservations))}</td>
+            <td className="px-3 py-2.5 text-right tabular-nums">{r.tours ? <><span className="font-bold text-neutral-900">{n(total(r.tours.bookings))}</span><span className="block text-[10px] text-neutral-500">{n(r.tours.inCollection)} added, {n(r.tours.opens)} opens</span></> : "–"}</td>
             <td className="px-3 py-2.5 text-right tabular-nums">{r.conversion == null ? "–" : `${r.conversion}%`}</td>
             <td className="px-3 py-2.5 text-right"><div className="inline-flex gap-1.5">
               <button type="button" onClick={() => setViewingPicks(r)} className="inline-flex h-7 items-center gap-1 rounded-md border border-solid border-neutral-200 bg-white px-2 text-[11px] font-semibold text-neutral-700 hover:bg-neutral-50"><Sparkles className="h-3.5 w-3.5" />Picks</button>
+              {r.lines?.includes("TOURS") || (r.tours?.inCollection || 0) > 0 ? <button type="button" onClick={() => setViewingTours(r)} className="inline-flex h-7 items-center gap-1 rounded-md border border-solid border-neutral-200 bg-white px-2 text-[11px] font-semibold text-neutral-700 hover:bg-neutral-50"><Compass className="h-3.5 w-3.5" />Tours</button> : null}
               {r.collection === "PAUSED"
               ? <button type="button" disabled={busy === r.agentCode} onClick={() => void resume(r)} className="inline-flex h-7 items-center gap-1 rounded-md border border-solid border-neutral-200 bg-white px-2 text-[11px] font-semibold text-neutral-700 disabled:opacity-50"><PlayCircle className="h-3.5 w-3.5" />Resume</button>
               : r.collection !== "NOT_SHARED" ? <button type="button" disabled={busy === r.agentCode} onClick={() => { setDialogError(""); setAsking(r); }} className="inline-flex h-7 items-center gap-1 rounded-md border border-solid border-rose-200 bg-white px-2 text-[11px] font-semibold text-rose-700 disabled:opacity-50"><PauseCircle className="h-3.5 w-3.5" />Pause</button> : null}
             </div></td>
           </tr>)}</tbody>
         </table></div> : <p className="m-0 p-5 text-sm text-neutral-500">{report.partners.length ? "No partners match." : "No partners yet."}</p>}
-        <p className="m-0 border-0 border-t border-solid border-neutral-100 px-4 py-2.5 text-[11px] leading-4 text-neutral-500">Anonymous figures: no visitor identity is stored. Reopens within 30 minutes, partners&apos; own signed-in visits and link previews are not counted. Conversion is bookings and reservations per new browser session.</p>
+        <p className="m-0 border-0 border-t border-solid border-neutral-100 px-4 py-2.5 text-[11px] leading-4 text-neutral-500">Anonymous figures: no visitor identity is stored. Reopens within 30 minutes, partners&apos; own signed-in visits and link previews are not counted. Conversion is bookings, reservations and tour bookings per new browser session.</p>
       </section>
     </> : null}
 
     {viewingPicks ? <PartnerPicksDialog partner={viewingPicks} onClose={() => setViewingPicks(null)} /> : null}
+    {viewingTours ? <PartnerToursDialog partner={viewingTours} onClose={() => { setViewingTours(null); void load(); }} /> : null}
     {asking ? <PauseDialog row={asking} busy={busy === asking.agentCode} error={dialogError} onCancel={() => setAsking(null)} onConfirm={(reason) => void pause(reason)} /> : null}
   </div>;
 }

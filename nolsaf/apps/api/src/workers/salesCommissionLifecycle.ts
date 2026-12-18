@@ -14,7 +14,7 @@ import {
 import { syncLongStaySalesCommission } from "../lib/longStay/salesShare.js";
 import { overrideBaseReady, runRegionalOverrides } from "../lib/salesRegions.js";
 import { accrueAgencySalesCommission } from "../lib/salesAgency.js";
-import { DISTRIBUTION_LONG_STAY_TYPE, DISTRIBUTION_REFERRAL_TYPE, DISTRIBUTION_TOUR_TYPE, accrueDistributionReferral, referralSettings, type ReferralAccrualResult } from "../lib/salesDistributionReferral.js";
+import { DISTRIBUTION_LONG_STAY_TYPE, DISTRIBUTION_REFERRAL_TYPE, DISTRIBUTION_TOUR_TYPE, accrueDistributionReferral, lineEarns, referralSettings, type ReferralAccrualResult } from "../lib/salesDistributionReferral.js";
 import { GROUP_CANCELLED_STATUSES, accrueAgencyGroupCommission, groupIdFromSourceKey } from "../lib/salesAgencyGroups.js";
 import { TOUR_REFUNDED_STATUSES, accrueAgencyTourCommission, tourIdFromSourceKey } from "../lib/salesAgencyTours.js";
 import { accrueDistributionTour, tourIdFromDistributionKey } from "../lib/salesDistributionTours.js";
@@ -155,7 +155,8 @@ export async function runSalesCommissionLifecycle(now = new Date()): Promise<{
   // Collection referrals (docs/SALES_DISTRIBUTION.md, Collection referrals), also after the
   // supply pass: a property a partner signed must never pay a referral too.
   let referralAccrued = 0;
-  const pendingReferral = (await referralSettings(db)).enabled ? invoices.filter((inv: any) => !referralAccruedInvoiceIds.has(inv.id)) : [];
+  const referral = await referralSettings(db);
+  const pendingReferral = lineEarns(referral, "STAYS") ? invoices.filter((inv: any) => !referralAccruedInvoiceIds.has(inv.id)) : [];
   if (pendingReferral.length) {
     const withBookings = await db.invoice.findMany({
       where: { id: { in: pendingReferral.map((inv: any) => inv.id) } },
@@ -179,11 +180,11 @@ export async function runSalesCommissionLifecycle(now = new Date()): Promise<{
   }
 
   // Collection tours and long-stay picks (docs/SALES_DISTRIBUTION.md, Tours and
-  // Long stays in the collection): same switch, rate and cap as stay referrals.
-  if ((await referralSettings(db)).enabled) {
-    referralAccrued += await accrueCollectionTours(now);
-    referralAccrued += await accrueCollectionTenancies(now);
-  }
+  // Long stays in the collection): same main switch, rate and cap as stay
+  // referrals, plus each line's own switch. A line switched off accrues nothing
+  // new; once it is switched back on, completed work inside the lookback earns.
+  if (lineEarns(referral, "TOURS")) referralAccrued += await accrueCollectionTours(now);
+  if (lineEarns(referral, "LONG_STAY")) referralAccrued += await accrueCollectionTenancies(now);
 
   // Agency Desk group stays: fully prepaid groups confirmed through a partner request.
   // Start from recently paid groups, not from the newest requests, so a busy desk

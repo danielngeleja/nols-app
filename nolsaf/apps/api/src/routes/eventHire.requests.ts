@@ -72,7 +72,8 @@ function markAssignmentTiming(res: Response, nextPhase: string) {
 }
 
 const startAssignmentTiming: RequestHandler = (req, res, next) => {
-  if (req.method !== "GET" || req.path !== "/") return next();
+  // The list and the opened assignment: both are what partners wait on.
+  if (req.method !== "GET" || (req.path !== "/" && !validEventReference(req.path.slice(1)))) return next();
   const started = performance.now();
   const timing: AssignmentTiming = { started, phase: "ip_limit", phaseStarted: started, durations: {} };
   res.locals.assignmentTiming = timing;
@@ -81,7 +82,7 @@ const startAssignmentTiming: RequestHandler = (req, res, next) => {
     if (elapsed < 1000 && res.writableFinished && res.statusCode < 500) return;
     const phase = timing.phase;
     markAssignmentTiming(res, "closed");
-    console.warn(JSON.stringify({ event: "sales_event_assignments_timing", requestId: res.getHeader("x-request-id"),
+    console.warn(JSON.stringify({ event: "sales_event_assignments_timing", route: req.path === "/" ? "list" : "detail", requestId: res.getHeader("x-request-id"),
       status: res.headersSent ? res.statusCode : null, aborted: !res.writableFinished, durationMs: elapsed,
       phase, phasesMs: timing.durations }));
   });
@@ -130,6 +131,7 @@ function actorRouter(kind: EventActor["kind"]) {
   }));
   router.get("/:ref", run(async (req, res) => {
     if (!validEventReference(req.params.ref)) return res.status(404).json(missing);
+    markAssignmentTiming(res, "detail_query");
     const row = await db.eventHireRequest.findFirst({ where: { reference: req.params.ref, ...eventActorScope(req.eventActor) },
       include: { property: { select: { title: true, owner: { select: { name: true, phone: true } } } },client:{select:{name:true,fullName:true,phone:true,email:true}}, events: { orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: 50 },
         ...(kind === "PARTNER" ? { booking: { select: { status: true } } } : {}) } });

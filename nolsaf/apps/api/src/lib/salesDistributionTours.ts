@@ -120,14 +120,40 @@ export async function resolveBookableTour(db: any, key: unknown) {
   return { agent, profile, packageId: found.id, pkg: found.pkg };
 }
 
+/** Tours NoLSAF keeps out of collections: whole operators, and single packages. */
+export type TourBlocks = { operators: Set<number>; packages: Set<string> };
+
+/** packageId "" on a block row means the whole operator. */
+export const WHOLE_OPERATOR = "";
+
+/** The admin's tour blocks. Empty before the migration runs, so nothing is hidden by accident. */
+export async function tourBlocks(db: any): Promise<TourBlocks> {
+  const out: TourBlocks = { operators: new Set(), packages: new Set() };
+  try {
+    const rows = await db.salesTourBlock.findMany({ select: { operatorAgentId: true, packageId: true }, take: 5_000 });
+    for (const row of rows) {
+      if (String(row.packageId || "") === WHOLE_OPERATOR) out.operators.add(Number(row.operatorAgentId));
+      else out.packages.add(`${row.operatorAgentId}:${row.packageId}`);
+    }
+  } catch {
+    // Table not there yet: no blocks.
+  }
+  return out;
+}
+
+export function isTourBlocked(blocks: TourBlocks, operatorAgentId: number, packageId: string): boolean {
+  return blocks.operators.has(operatorAgentId) || blocks.packages.has(`${operatorAgentId}:${packageId}`);
+}
+
 /**
  * The partner's tours that are still bookable, oldest first. A package the
- * operator withdrew, or an operator NoLSAF paused, leaves the collection by
- * itself; the row stays so it returns if the package does.
+ * operator withdrew, or an operator NoLSAF paused or blocked, leaves the
+ * collection by itself; the row stays so it returns if the package does.
  */
 export async function liveCollectionTours(db: any, partnerId: number) {
   const rows = await db.salesPortfolioTour.findMany({ where: { partnerId }, orderBy: { addedAt: "asc" }, take: MAX_TOURS * 2 });
   if (!rows.length) return [];
+  const blocks = await tourBlocks(db);
   const agents = await db.agent.findMany({
     where: { id: { in: [...new Set(rows.map((r: any) => r.operatorAgentId))] }, status: "ACTIVE", operatorProfile: { not: null } },
     select: { id: true, publicKey: true, operatorProfile: true },
@@ -135,6 +161,7 @@ export async function liveCollectionTours(db: any, partnerId: number) {
   const byId = new Map<number, any>(agents.map((a: any) => [a.id, a]));
   const out: Array<{ row: any; agent: any; profile: Record<string, any>; packageId: string; pkg: any }> = [];
   for (const row of rows) {
+    if (isTourBlocked(blocks, row.operatorAgentId, String(row.packageId))) continue;
     const agent = byId.get(row.operatorAgentId);
     const profile = agent ? approvedOperatorProfile(agent.operatorProfile) : null;
     const found = bookablePackages(profile).find((p) => p.id === String(row.packageId));

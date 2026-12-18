@@ -59,9 +59,12 @@ export type Pulse = {
 export const ACTIVE_REQUEST = ["WAITING_OWNER", "OWNER_CONFIRMED", "READY_TO_PAY", "PAYMENT_PENDING", "PAYMENT_REVIEW"];
 
 /** What a date request needs from NoLSAF right now, most urgent first. */
-export function requestNeeds(r: RequestRow): Array<"callback" | "partner" | "escalated"> {
-  const out: Array<"callback" | "partner" | "escalated"> = [];
+export function requestNeeds(r: RequestRow, now = Date.now()): Array<"callback" | "approve" | "partner" | "escalated"> {
+  const out: Array<"callback" | "approve" | "partner" | "escalated"> = [];
   if (r.status === "OWNER_CONFIRMED" && r.confirmationVia === "PARTNER_CALL") out.push("callback");
+  // Owner confirmed and only approval is missing: the desk steps in when no
+  // partner is on it or the hold is close to ending, so the booking is not lost.
+  if (canDeskApprove(r) && (!r.partnerAssigned || (r.holdExpiresAt && new Date(r.holdExpiresAt).getTime() - now <= 45 * 60_000))) out.push("approve");
   if (r.assisted && !r.partnerAssigned && !r.partnerApprovedAt && ACTIVE_REQUEST.includes(r.status) && r.status !== "PAYMENT_PENDING") out.push("partner");
   if (r.needsAssistance) out.push("escalated");
   return out;
@@ -79,8 +82,14 @@ export const REQUEST_LABEL: Record<string, string> = {
   EXPIRED: "Expired",
 };
 
+/** The desk may approve availability when the owner confirmed in the app or NoLSAF verified the call. */
+export function canDeskApprove(r: Pick<RequestRow, "status" | "assisted" | "partnerApprovedAt" | "confirmationVia">) {
+  return r.assisted && r.status === "OWNER_CONFIRMED" && !r.partnerApprovedAt && ["APP", "DESK_CALL"].includes(r.confirmationVia || "");
+}
+
 export const NEED_LABEL = {
   callback: "Verify owner callback",
+  approve: "Approve availability",
   partner: "Assign a sales partner",
   escalated: "Owner has not answered",
 } as const;
@@ -220,6 +229,7 @@ export function pulseCounts(p: Pulse) {
     openRequests: p.requests ? active.length : null,
     callbacks: p.requests ? rows.filter(r => requestNeeds(r).includes("callback")).length : null,
     needPartner: p.requests ? rows.filter(r => requestNeeds(r).includes("partner")).length : null,
+    deskApprove: p.requests ? rows.filter(r => requestNeeds(r).includes("approve")).length : null,
     escalated: p.requests ? rows.filter(r => r.needsAssistance).length : null,
     requestActions: p.requests ? rows.filter(r => requestNeeds(r).length > 0).length : null,
     paymentReview: p.summary ? p.summary.statuses.PAYMENT_REVIEW || 0 : null,

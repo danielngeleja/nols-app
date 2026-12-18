@@ -1,5 +1,5 @@
 import { prisma } from "@nolsaf/prisma";
-import { runEventRequestLifecycle } from "../lib/eventHireRequests.js";
+import { runEventRequestLifecycle, runPartnerSafetyNet } from "../lib/eventHireRequests.js";
 import { runEventBookingLifecycle } from "../lib/eventHireBookings.js";
 
 export function startEventHireRequestsWorker() {
@@ -8,7 +8,7 @@ export function startEventHireRequestsWorker() {
   const run = async () => {
     if (running) return;
     running = true;
-    try { await runEventRequestLifecycle(prisma); await runEventBookingLifecycle(prisma); }
+    try { await runEventRequestLifecycle(prisma); await runPartnerSafetyNet(prisma); await runEventBookingLifecycle(prisma); }
     catch (error: any) { console.error("[event-hire-requests] Lifecycle failed", error?.code || "UNKNOWN"); }
     finally { running = false; }
   };

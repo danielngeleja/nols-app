@@ -56,7 +56,7 @@ export default function DistributionPicks({ settings, picks, days, onChanged }: 
     }
   };
 
-  const earning = referral.enabled && referral.rate != null;
+  const earning = referral.enabled && (referral.lines?.STAYS !== false || referral.lines?.LONG_STAY !== false) && referral.rate != null;
   // The three steps depend on each other: a guest can only book a pick that is
   // in the collection, and an earning only follows a checkout or a move-in.
   const sum = (pick: (p: DistributionProperty) => number) => picks.reduce((n, p) => n + pick(p), 0);

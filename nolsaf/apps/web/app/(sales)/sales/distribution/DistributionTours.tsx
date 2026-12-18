@@ -31,7 +31,7 @@ export default function DistributionTours({ tours, settings, days, onChanged }: 
   const count = tours.items.length;
   const full = count >= tours.max;
   const { referral } = settings;
-  const earning = referral.enabled && referral.rate != null;
+  const earning = referral.enabled && referral.lines?.TOURS !== false && referral.rate != null;
 
   useEffect(() => {
     if (!open) return;

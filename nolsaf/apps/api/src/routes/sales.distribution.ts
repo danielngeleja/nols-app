@@ -44,11 +44,11 @@ import { propertyRef, resolveAmong } from "../lib/salesReference.js";
 import { cardToken, cardVerifyUrl } from "../lib/salesPartnerCard.js";
 import { audit } from "../lib/audit.js";
 import {
-  blockedPickIds, DISTRIBUTION_LONG_STAY_TYPE, DISTRIBUTION_REFERRAL_TYPE, DISTRIBUTION_TOUR_TYPE, livePickIds, lowRatedAmong, MAX_PICKS, pickPropertyWhere, referralSettings,
+  blockedPickIds, DISTRIBUTION_LONG_STAY_TYPE, DISTRIBUTION_REFERRAL_TYPE, DISTRIBUTION_TOUR_TYPE, lineEarns, livePickIds, lowRatedAmong, MAX_PICKS, pickPropertyWhere, referralSettings,
 } from "../lib/salesDistributionReferral.js";
 import { loadPartnerIdentity, partnerOwnsPropertyReason } from "../lib/salesSelfDealing.js";
 import { SALES_LINE_LABELS, hasLine, lineForRentalMode, missingLineMessage, partnerLines, rentalModesFor, type SalesLine } from "../lib/salesLines.js";
-import { MAX_TOURS, liveCollectionTours, resolveBookableTour, tourCard, tourCommissionPercent } from "../lib/salesDistributionTours.js";
+import { MAX_TOURS, isTourBlocked, liveCollectionTours, resolveBookableTour, tourBlocks, tourCard, tourCommissionPercent } from "../lib/salesDistributionTours.js";
 import { approvedOperatorProfile, bookablePackages, parseTourKey, partnerIsOperatorReason, tourKey } from "../lib/salesAgencyTours.js";
 
 const db = prisma as any;
@@ -415,6 +415,8 @@ partnerRouter.get("/distribution", asyncHandler(async (req: SalesAuthedRequest, 
       picksEarnedTzs: Number(picksEarned?._sum?.commissionAmount || 0),
       referral: {
         enabled: referral.enabled,
+        // Which lines earn right now (main switch and the line's own switch).
+        lines: { STAYS: lineEarns(referral, "STAYS"), LONG_STAY: lineEarns(referral, "LONG_STAY"), TOURS: lineEarns(referral, "TOURS") },
         rate: contract ? Number(contract.distributionReferralRate) : null,
         monthlyCap: referral.monthlyCap,
       },
@@ -646,21 +648,22 @@ partnerRouter.get("/distribution/tours/catalogue", settingsLimit, asyncHandler(a
   const parsed = pickSearchSchema.safeParse(req.query ?? {});
   if (!parsed.success) return res.status(400).json({ error: "Invalid search" });
   const q = parsed.data.q.toLowerCase();
-  const [agents, added, identity, pct] = await Promise.all([
+  const [agents, added, identity, pct, blocks] = await Promise.all([
     db.agent.findMany({ where: { status: "ACTIVE", operatorProfile: { not: null } }, select: { id: true, publicKey: true, operatorProfile: true }, take: 300 }),
     db.salesPortfolioTour.findMany({ where: { partnerId }, select: { operatorAgentId: true, packageId: true } }),
     loadPartnerIdentity(db, partnerId),
     tourCommissionPercent(db),
+    tourBlocks(db),
   ]);
   const have = new Set(added.map((a: any) => `${a.operatorAgentId}:${a.packageId}`));
   const results: any[] = [];
   for (const agent of agents) {
     const profile = approvedOperatorProfile(agent.operatorProfile);
-    if (!profile) continue;
+    if (!profile || blocks.operators.has(agent.id)) continue;
     // A partner never sells their own operator business.
     if (identity && (await partnerIsOperatorReason(db, identity, agent.id))) continue;
     for (const { id, pkg } of bookablePackages(profile)) {
-      if (have.has(`${agent.id}:${id}`)) continue;
+      if (have.has(`${agent.id}:${id}`) || isTourBlocked(blocks, agent.id, id)) continue;
       const card = tourCard(agent, profile, id, pkg, pct);
       if (q && !`${card.title} ${card.operator} ${card.destination || ""} ${card.category || ""}`.toLowerCase().includes(q)) continue;
       results.push(card);
@@ -682,6 +685,7 @@ partnerRouter.post("/distribution/tours", blockImpersonated as RequestHandler, s
   if (!parsed.success) return res.status(400).json({ error: "Choose a tour to add" });
   const tour = await resolveBookableTour(db, parsed.data.key);
   if (!tour) return res.status(404).json({ error: "This tour is not open for booking." });
+  if (isTourBlocked(await tourBlocks(db), tour.agent.id, tour.packageId)) return res.status(409).json({ error: "NoLSAF does not offer this tour in collections." });
   const identity = await loadPartnerIdentity(db, partnerId);
   if (identity && (await partnerIsOperatorReason(db, identity, tour.agent.id))) return res.status(409).json({ error: "You cannot sell your own tour business." });
   const current = await db.salesPortfolioTour.findUnique({ where: { partnerId_operatorAgentId_packageId: { partnerId, operatorAgentId: tour.agent.id, packageId: tour.packageId } } });

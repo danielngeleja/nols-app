@@ -57,6 +57,7 @@ export default function AdminEventCommandCentre() {
   // Ordered by what blocks a client or an owner first.
   const tasks: Task[] = [
     { key: "callback", urgent: true, Icon: PhoneCall, title: "Verify owner callbacks", detail: "A partner recorded the owner's yes by phone. An independent NoLSAF call is needed before the client can pay.", count: counts.callbacks ?? 0, href: "/admin/event-hire/requests?view=callback", cta: "Call owners" },
+    { key: "desk-approve", urgent: true, Icon: BadgeCheck, title: "Approve availability", detail: "The owner said yes but the partner has not approved and the hold is ending. Approve so the client can pay.", count: counts.deskApprove ?? 0, href: "/admin/event-hire/requests?view=approve", cta: "Approve" },
     { key: "payment", urgent: true, Icon: ShieldAlert, title: "Payments under review", detail: "The provider has not confirmed these collections. Check before the slot is released.", count: counts.paymentReview ?? 0, href: "/admin/event-hire/bookings?view=PAYMENT_REVIEW", cta: "Check payments" },
     { key: "partner", urgent: true, Icon: UserPlus, title: "Assign sales partners", detail: "The client asked for help confirming the date and nobody is assigned yet.", count: counts.needPartner ?? 0, href: "/admin/event-hire/requests?view=partner", cta: "Assign" },
     { key: "cancel", urgent: true, Icon: AlertTriangle, title: "Cancellation reviews", detail: "An owner or client asked to cancel. Settlement is frozen until you decide.", count: signals.cancellations, href: "/admin/event-hire/bookings?view=attention", cta: "Review" },
@@ -206,7 +207,7 @@ export default function AdminEventCommandCentre() {
                       </span>
                       <span className="flex shrink-0 flex-col items-end gap-0.5">
                         <Pill status={r.status}>{REQUEST_LABEL[r.status] || r.status}</Pill>
-                        {needs[0] && <span className="text-[10.5px] font-semibold text-amber-700">{needs[0] === "callback" ? "Callback needed" : needs[0] === "partner" ? "Needs a partner" : "Owner silent"}</span>}
+                        {needs[0] && <span className="text-[10.5px] font-semibold text-amber-700">{needs[0] === "callback" ? "Callback needed" : needs[0] === "approve" ? "Approve now" : needs[0] === "partner" ? "Needs a partner" : "Owner silent"}</span>}
                       </span>
                     </Link>
                   </li>

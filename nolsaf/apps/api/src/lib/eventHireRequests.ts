@@ -45,6 +45,16 @@ function fail(message: string, code: string, status = 409): never { throw new Ev
 const hour = 3_600_000;
 const assistedReviewHoldMs = 2 * hour;
 
+/**
+ * The hold while NoLSAF people (partner or desk) review an owner's confirmation
+ * counts working hours, so a confirmation at 22:00 is still held at 09:00
+ * instead of expiring while everyone sleeps. Still capped by the request's own
+ * expiry and the event start.
+ */
+function assistedHoldUntil(now: Date, row: { expiresAt: Date | string; startsAt: Date | string }) {
+  return new Date(Math.min(addEventOperatingMinutes(now, assistedReviewHoldMs / 60_000).getTime(), new Date(row.expiresAt).getTime(), new Date(row.startsAt).getTime()));
+}
+
 /** Operating hours: 09:00–18:00 EAT daily. Absolute expiry still applies overnight. */
 export function addEventOperatingMinutes(date: Date, count: number): Date {
   let t = date.getTime();
@@ -243,10 +253,11 @@ export async function decideEventRequest(db: any, actor: EventActor, ref: string
       const current = await offeringFor(tx, row.propertyId);
       if (current.eventHire.termsFingerprint !== row.termsFingerprint) fail("Venue terms changed. Request a fresh quote.", "TERMS_CHANGED");
       await assertSpaceFree(tx, row.propertyId, row.startsAt, row.endsAt, now, row.id);
-      const holdDuration = row.assisted ? assistedReviewHoldMs : hour;
       data = { status: row.assisted ? "OWNER_CONFIRMED" : "READY_TO_PAY", ownerConfirmedAt: now,
         confirmedOwnerId: property.ownerId, confirmationVia: actor.kind === "OWNER" ? "APP" : "PARTNER_CALL",
-        holdExpiresAt: acknowledgingCall ? row.holdExpiresAt : new Date(Math.min(now.getTime() + holdDuration, new Date(row.expiresAt).getTime(), new Date(row.startsAt).getTime())) };
+        holdExpiresAt: acknowledgingCall ? row.holdExpiresAt
+          : row.assisted ? assistedHoldUntil(now, row)
+          : new Date(Math.min(now.getTime() + hour, new Date(row.expiresAt).getTime(), new Date(row.startsAt).getTime())) };
     } else if (input.action === "VERIFY_CALL" && actor.kind === "ADMIN" && row.status === "OWNER_CONFIRMED" && row.confirmationVia === "PARTNER_CALL") {
       if (!input.attested || !input.note) fail("Record your independent call with the owner.", "EVIDENCE_REQUIRED", 400);
       const assigned = await tx.salesPartnerProfile.findUnique({ where: { id: row.salesPartnerId }, select: { userId: true } });
@@ -254,11 +265,18 @@ export async function decideEventRequest(db: any, actor: EventActor, ref: string
       const current = await offeringFor(tx, row.propertyId);
       if (current.ownerId !== row.confirmedOwnerId || current.eventHire.termsFingerprint !== row.termsFingerprint) fail("Venue approval changed.", "TERMS_CHANGED");
       data = { confirmationVia: "DESK_CALL" };
-    } else if (input.action === "APPROVE" && actor.kind === "PARTNER" && row.assisted && row.status === "OWNER_CONFIRMED") {
+    } else if (input.action === "APPROVE" && (actor.kind === "PARTNER" || actor.kind === "ADMIN") && row.assisted && row.status === "OWNER_CONFIRMED") {
       if (!input.attested) fail("Confirm that you checked the owner's availability.", "EVIDENCE_REQUIRED", 400);
       // A partner cannot unilaterally both record a call and approve it. Owner
       // acknowledgement or an independent NoLSAF callback is required.
       if (!["APP", "DESK_CALL"].includes(row.confirmationVia)) fail("The owner or an independent NoLSAF reviewer must acknowledge the recorded call before payment.", "OWNER_ACK_REQUIRED");
+      // The desk approves when the partner is silent or none is assigned, so a
+      // sleeping partner never costs the booking. The reviewer must be
+      // independent of the owner, the client and the assigned partner.
+      if (actor.kind === "ADMIN") {
+        const assigned = row.salesPartnerId ? await tx.salesPartnerProfile.findUnique({ where: { id: row.salesPartnerId }, select: { userId: true } }) : null;
+        if ([property.ownerId, row.clientUserId, assigned?.userId].includes(actor.userId)) fail("An independent NoLSAF reviewer is required.", "SELF_APPROVAL", 403);
+      }
       const current = await offeringFor(tx, row.propertyId);
       if (current.ownerId !== row.confirmedOwnerId || current.eventHire.termsFingerprint !== row.termsFingerprint) fail("Venue approval changed.", "TERMS_CHANGED");
       await assertSpaceFree(tx, row.propertyId, row.startsAt, row.endsAt, now, row.id);
@@ -337,4 +355,114 @@ export async function runEventRequestLifecycle(db: any, now = new Date()) {
     }
   });
   return rows.length;
+}
+
+/* ---------- partner safety net ---------- */
+
+/** Working minutes after the partner's turn starts: remind them, alert the desk, hand the request back. */
+export const PARTNER_SLA = { remind: 30, alert: 60, handBack: 90 } as const;
+/** Alert the desk early when the review hold is about to end, whatever the clock says. */
+const HOLD_WARNING_MS = 30 * 60_000;
+type PartnerStage = "ACCEPT" | "APPROVE";
+type SafetyEvent = { action: string; createdAt: Date | string; details: any };
+
+/** Urgent events (under 24 h away) run on the wall clock; the rest on working hours. */
+function partnerDue(since: Date, minutes: number, urgent: boolean) {
+  return urgent ? new Date(since.getTime() + minutes * 60_000) : addEventOperatingMinutes(since, minutes);
+}
+
+/**
+ * What the safety net should do for one request now, or null. Pure, so the
+ * rules are tested without a database. "ACCEPT": the partner has not accepted
+ * the assignment. "APPROVE": the owner confirmed in the app (or NoLSAF verified
+ * the call) and the request waits only for approval, which the desk can now
+ * give. Each step is written as an event, so it happens once per stage.
+ */
+export function partnerSafetyStep(row: any, events: SafetyEvent[], now: Date):
+  | { stage: PartnerStage; step: "REMIND" | "ALERT" | "HAND_BACK"; noPartner?: boolean }
+  | null {
+  if (!row.assisted || row.partnerApprovedAt) return null;
+  const status = effectiveEventStatus(row, now);
+  if (!["WAITING_OWNER", "OWNER_CONFIRMED"].includes(status)) return null;
+  const urgent = new Date(row.startsAt).getTime() - now.getTime() < 24 * hour;
+  const latest = events.find(e => e.action === "ASSIGN" || e.action === "ACCEPT");
+  const doneSince = (since: Date, stage: PartnerStage, action: string) =>
+    events.some(e => e.action === action && e.details?.stage === stage && new Date(e.createdAt) >= since);
+
+  if (row.salesPartnerId && latest?.action === "ASSIGN") {
+    const since = new Date(latest.createdAt);
+    const alerted = doneSince(since, "ACCEPT", "PARTNER_ESCALATED");
+    if (alerted && now >= partnerDue(since, PARTNER_SLA.handBack, urgent)) return { stage: "ACCEPT", step: "HAND_BACK" };
+    if (!alerted && now >= partnerDue(since, PARTNER_SLA.alert, urgent)) return { stage: "ACCEPT", step: "ALERT" };
+    if (!doneSince(since, "ACCEPT", "PARTNER_REMINDER") && now >= partnerDue(since, PARTNER_SLA.remind, urgent)) return { stage: "ACCEPT", step: "REMIND" };
+    return null;
+  }
+
+  if (status === "OWNER_CONFIRMED" && ["APP", "DESK_CALL"].includes(row.confirmationVia)) {
+    const ready = events.find(e => e.action === "CONFIRM" || e.action === "VERIFY_CALL");
+    const since = new Date(ready?.createdAt ?? row.ownerConfirmedAt ?? now);
+    const alerted = doneSince(since, "APPROVE", "PARTNER_ESCALATED");
+    if (alerted) return null;
+    const holdEnding = row.holdExpiresAt && new Date(row.holdExpiresAt).getTime() - now.getTime() <= HOLD_WARNING_MS;
+    if (!row.salesPartnerId) return { stage: "APPROVE", step: "ALERT", noPartner: true };
+    if (holdEnding || now >= partnerDue(since, PARTNER_SLA.alert, urgent)) return { stage: "APPROVE", step: "ALERT" };
+    if (!doneSince(since, "APPROVE", "PARTNER_REMINDER") && now >= partnerDue(since, PARTNER_SLA.remind, urgent)) return { stage: "APPROVE", step: "REMIND" };
+  }
+  return null;
+}
+
+async function partnerInbox(tx: any, notices: RequestNotices, partnerId: number, row: any, title: string, body: string) {
+  const partner = await tx.salesPartnerProfile.findUnique({ where: { id: partnerId }, select: { userId: true } });
+  if (!partner) return;
+  const href = `/sales/event-requests?tab=requests&ref=${encodeURIComponent(row.reference)}`;
+  notices.push(await tx.notification.create({ data: { userId: partner.userId, type: "sales", title, body,
+    meta: { notificationKind: "event_hire_request", reference: row.reference, href, actionPath: href } } }));
+}
+
+/**
+ * A partner who is asleep or away must never cost a booking. For assisted
+ * requests still waiting on the partner, remind them, then alert the desk, and
+ * if an assignment is still not accepted, hand it back so the desk can assign
+ * someone else. Runs beside the owner lifecycle; every step rechecks under the
+ * venue lock and is recorded once.
+ */
+export async function runPartnerSafetyNet(db: any, now = new Date()) {
+  const rows = await db.eventHireRequest.findMany({ where: {
+    assisted: true, partnerApprovedAt: null, status: { in: ["WAITING_OWNER", "OWNER_CONFIRMED"] },
+    expiresAt: { gt: now }, startsAt: { gt: now },
+  }, select: { id: true, propertyId: true }, orderBy: { createdAt: "asc" }, take: 200 });
+  let acted = 0;
+  for (const candidate of rows) await withRequestNotices(db, async (tx, notices) => {
+    await lockEventProperty(tx, candidate.propertyId);
+    const row = await tx.eventHireRequest.findUnique({ where: { id: candidate.id } });
+    if (!row) return;
+    const events: SafetyEvent[] = await tx.eventHireRequestEvent.findMany({ where: { requestId: row.id },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: 50, select: { action: true, createdAt: true, details: true } });
+    const next = partnerSafetyStep(row, events, now);
+    if (!next) return;
+    acted += 1;
+    const property = await tx.property.findUnique({ where: { id: row.propertyId }, select: { title: true } });
+    const venue = property?.title || "the venue";
+    if (next.step === "REMIND") {
+      await event(tx, row, null, "PARTNER_REMINDER", { stage: next.stage });
+      await partnerInbox(tx, notices, row.salesPartnerId, row, next.stage === "ACCEPT" ? "Accept your venue assignment" : "Approve availability now",
+        next.stage === "ACCEPT"
+          ? `${venue}: accept the assignment so the client is not kept waiting. NoLSAF steps in if it waits longer.`
+          : `${venue}: the owner confirmed. Approve availability so the client can pay before the hold ends.`);
+    } else if (next.step === "ALERT") {
+      await event(tx, row, null, "PARTNER_ESCALATED", { stage: next.stage, ...(next.noPartner ? { noPartner: true } : {}) });
+      await notifyDesk(tx, row, next.stage === "ACCEPT"
+        ? `${venue}: the assigned partner has not accepted. Reassign it now, or it returns to the desk automatically.`
+        : next.noPartner
+          ? `${venue}: the owner confirmed but no partner is assigned. Approve availability or assign a partner before the hold ends.`
+          : `${venue}: the owner confirmed and the partner has not approved. Approve availability for them before the hold ends.`);
+    } else {
+      await tx.eventHireRequest.update({ where: { id: row.id }, data: { salesPartnerId: null, version: { increment: 1 } } });
+      await event(tx, row, null, "PARTNER_RETURNED", { stage: next.stage, partnerId: row.salesPartnerId });
+      await partnerInbox(tx, notices, row.salesPartnerId, row, "Assignment returned to NoLSAF",
+        `${venue}: the assignment was not accepted in time, so NoLSAF has taken it back.`);
+      await notifyDesk(tx, row, `${venue}: returned to the desk because the partner did not accept. Assign another partner.`);
+    }
+  });
+  return acted;
 }

@@ -18,6 +18,7 @@ describe("sales notification inbox", () => {
     "sales_referral_released",
     "sales_referral_rejected",
     "sales_pick_removed",
+    "sales_tour_removed",
     "sales_distribution_paused",
     "sales_assisted_listing_approved",
     "sales_region_lead_appointed",

@@ -957,8 +957,53 @@ router.get("/partners/:id/lines", asyncHandler(async (req: AuthedRequest, res: R
   if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: "Invalid partner id" });
   const exists = await db.salesPartnerProfile.findUnique({ where: { id }, select: { id: true } });
   if (!exists) return res.status(404).json({ error: "Partner not found" });
-  return res.json({ current: await partnerLines(db, id), all: SALES_LINES.map((line) => ({ line, label: SALES_LINE_LABELS[line] })) });
+  const [current, performance] = await Promise.all([partnerLines(db, id), linePerformance(id)]);
+  return res.json({ current, all: SALES_LINES.map((line) => ({ line, label: SALES_LINE_LABELS[line] })), performance, performanceDays: LINE_PERFORMANCE_DAYS });
 }) as RequestHandler);
+
+const LINE_PERFORMANCE_DAYS = 30;
+/** Commission types that belong to each line, for the per-line performance figures. */
+const LINE_COMMISSION_TYPES: Record<string, string[]> = {
+  STAYS: ["MARKETPLACE_BOOKING", "NRMS_USAGE", "DISTRIBUTION_REFERRAL", "AGENCY_STAY", "AGENCY_GROUP"],
+  LONG_STAY: ["LONG_STAY_TENANCY", "DISTRIBUTION_LONG_STAY"],
+  TOURS: ["DISTRIBUTION_TOUR", "AGENCY_TOUR"],
+};
+
+/**
+ * One partner's last 30 days on each line: what they have on offer (signed
+ * plus added), what was booked from their collection, and what they earned.
+ * Each figure falls back to 0 on its own, so a table that is not migrated yet
+ * never hides the rest.
+ */
+async function linePerformance(partnerId: number) {
+  const since = new Date(Date.now() - LINE_PERFORMANCE_DAYS * 86_400_000);
+  const safe = <T,>(p: Promise<T>, fallback: T) => p.catch(() => fallback);
+  const signedOf = (mode: "NIGHTLY" | "LONG_STAY") => safe<number>(db.propertySalesAttribution.count({
+    where: { salesPartnerId: partnerId, status: { in: ["VERIFIED", "ACTIVE"] }, property: { status: "APPROVED", rentalMode: mode } },
+  }), 0);
+  const pickIds = safe<number[]>(db.salesPortfolioItem.findMany({ where: { partnerId, added: true }, select: { propertyId: true } }).then((rows: any[]) => rows.map((r) => r.propertyId)), []);
+  const picksOf = async (mode: "NIGHTLY" | "LONG_STAY") => {
+    const ids = await pickIds;
+    return ids.length ? safe<number>(db.property.count({ where: { id: { in: ids }, rentalMode: mode } }), 0) : 0;
+  };
+  const earnedOf = (types: string[]) => safe<number>(db.salesCommission.aggregate({
+    where: { salesPartnerId: partnerId, type: { in: types }, status: { notIn: ["REVERSED", "CANCELLED"] }, reversalOfId: null, earnedAt: { gte: since } },
+    _sum: { commissionAmount: true },
+  }).then((r: any) => Number(r?._sum?.commissionAmount || 0)), 0);
+  const [staySigned, stayPicks, homeSigned, homePicks, tours, stayBooked, homeBooked, tourBooked, stayEarned, homeEarned, tourEarned] = await Promise.all([
+    signedOf("NIGHTLY"), picksOf("NIGHTLY"), signedOf("LONG_STAY"), picksOf("LONG_STAY"),
+    safe<number>(db.salesPortfolioTour.count({ where: { partnerId } }), 0),
+    safe<number>(db.salesPortfolioBooking.count({ where: { partnerId, createdAt: { gte: since } } }), 0),
+    safe<number>(db.salesPortfolioTenancy.count({ where: { partnerId, createdAt: { gte: since } } }), 0),
+    safe<number>(db.salesPortfolioTourBooking.count({ where: { partnerId, createdAt: { gte: since } } }), 0),
+    earnedOf(LINE_COMMISSION_TYPES.STAYS), earnedOf(LINE_COMMISSION_TYPES.LONG_STAY), earnedOf(LINE_COMMISSION_TYPES.TOURS),
+  ]);
+  return {
+    STAYS: { offered: staySigned + stayPicks, booked: stayBooked, earnedTzs: stayEarned },
+    LONG_STAY: { offered: homeSigned + homePicks, booked: homeBooked, earnedTzs: homeEarned },
+    TOURS: { offered: tours, booked: tourBooked, earnedTzs: tourEarned },
+  };
+}
 
 /**
  * PUT /admin/sales/partners/:id/lines  { lines, reason }

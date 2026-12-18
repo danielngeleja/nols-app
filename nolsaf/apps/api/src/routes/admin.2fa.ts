@@ -14,6 +14,11 @@ import { sendSms } from "../lib/sms.js";
 import { getFinanceGrantUntil, setFinanceGrant } from "../lib/financeGrantStore.js";
 import { requireNrmsFinanceRole } from "../middleware/financeGrant.js";
 import { getFinanceOtpEmail } from "../lib/financeOtpEmail.js";
+import {
+  isVerificationLocked,
+  recordFailedVerification,
+  clearVerificationAttempts,
+} from "../lib/adminOtpLockout.js";
 
 // ============================================================
 // Constants
@@ -22,8 +27,6 @@ const OTP_COOLDOWN_MS = 30 * 1000; // 30 seconds between requests
 const OTP_EXPIRY_MS = 10 * 60 * 1000; // 10 minutes
 const FINANCE_GRANT_DURATION_MS = 15 * 60 * 1000; // 15 minutes
 const MAX_ACTIVE_OTPS = 3; // Maximum active OTPs per admin per purpose
-const MAX_VERIFICATION_ATTEMPTS = 5; // Max failed verification attempts before lockout
-const VERIFICATION_LOCKOUT_MS = 15 * 60 * 1000; // 15 minutes lockout after max attempts
 const OTP_CLEANUP_INTERVAL_MS = 60 * 60 * 1000; // Cleanup expired OTPs every hour
 
 // ============================================================
@@ -35,77 +38,6 @@ export const OTP_PURPOSE = {
 } as const;
 
 export type OtpPurpose = typeof OTP_PURPOSE[keyof typeof OTP_PURPOSE];
-
-// ============================================================
-// TypeScript Interfaces
-// ============================================================
-interface OtpVerificationAttempt {
-  count: number;
-  lockedUntil: number | null;
-  lastAttempt: number;
-}
-
-// ============================================================
-// Brute Force Protection (In-Memory) Itakuja kuwekwa wakati wa deployments
-// ============================================================
-const verificationAttempts = new Map<string, OtpVerificationAttempt>();
-
-// Cleanup old verification attempts every 15 minutes
-setInterval(() => {
-  const now = Date.now();
-  for (const [key, attempt] of verificationAttempts.entries()) {
-    if (attempt.lockedUntil && attempt.lockedUntil < now) {
-      verificationAttempts.delete(key);
-    } else if (!attempt.lockedUntil && now - attempt.lastAttempt > VERIFICATION_LOCKOUT_MS) {
-      verificationAttempts.delete(key);
-    }
-  }
-}, 15 * 60 * 1000);
-
-function getVerificationKey(adminId: number, purpose: string): string {
-  return `otp-verify:${adminId}:${purpose}`;
-}
-
-function isVerificationLocked(adminId: number, purpose: string): { locked: boolean; lockedUntil: number | null } {
-  const key = getVerificationKey(adminId, purpose);
-  const attempt = verificationAttempts.get(key);
-  if (!attempt) {
-    return { locked: false, lockedUntil: null };
-  }
-
-  const now = Date.now();
-  if (attempt.lockedUntil && attempt.lockedUntil > now) {
-    return { locked: true, lockedUntil: attempt.lockedUntil };
-  }
-
-  if (attempt.lockedUntil && attempt.lockedUntil <= now) {
-    verificationAttempts.delete(key);
-    return { locked: false, lockedUntil: null };
-  }
-
-  return { locked: false, lockedUntil: null };
-}
-
-function recordFailedVerification(adminId: number, purpose: string): void {
-  const key = getVerificationKey(adminId, purpose);
-  const now = Date.now();
-  const attempt = verificationAttempts.get(key) || { count: 0, lockedUntil: null, lastAttempt: now };
-  
-  attempt.count += 1;
-  attempt.lastAttempt = now;
-
-  if (attempt.count >= MAX_VERIFICATION_ATTEMPTS) {
-    attempt.lockedUntil = now + VERIFICATION_LOCKOUT_MS;
-    console.warn(`[SECURITY] OTP verification locked for admin ${adminId}, purpose ${purpose} after ${attempt.count} failed attempts`);
-  }
-
-  verificationAttempts.set(key, attempt);
-}
-
-function clearVerificationAttempts(adminId: number, purpose: string): void {
-  const key = getVerificationKey(adminId, purpose);
-  verificationAttempts.delete(key);
-}
 
 // ============================================================
 // Expired OTP Cleanup Job
@@ -382,7 +314,7 @@ router.post("/otp/verify", requireFinanceOperator, limitOtpVerify, validate(veri
     const destination = (adminUser?.email || adminUser?.phone || `admin:${adminId}`) as string;
 
     // Check for brute-force lockout
-    const lockoutStatus = isVerificationLocked(adminId, purpose);
+    const lockoutStatus = await isVerificationLocked(adminId, purpose);
     if (lockoutStatus.locked) {
       const waitTime = Math.ceil((lockoutStatus.lockedUntil! - Date.now()) / 1000 / 60);
       return sendError(res, 429, `Too many failed attempts. Please wait ${waitTime} minutes before trying again.`);
@@ -406,8 +338,11 @@ router.post("/otp/verify", requireFinanceOperator, limitOtpVerify, validate(veri
     // Verify code
     const codeHash = hashCode(code);
     if (otp.codeHash !== codeHash) {
-      recordFailedVerification(adminId, purpose);
+      const lockedNow = await recordFailedVerification(adminId, purpose);
       await audit(req as AuthedRequest, "ADMIN_OTP_VERIFY_FAILED", `admin:${adminId}`, null, { purpose });
+      if (lockedNow) {
+        await audit(req as AuthedRequest, "ADMIN_OTP_LOCKED", `admin:${adminId}`, null, { purpose });
+      }
 
       try {
         const entity = otpAuditEntity(destinationType as any, destination, code);
@@ -432,7 +367,7 @@ router.post("/otp/verify", requireFinanceOperator, limitOtpVerify, validate(veri
     if (claimed.count !== 1) return sendError(res, 400, "Code expired or already used.");
 
     // Clear failed verification attempts on success
-    clearVerificationAttempts(adminId, purpose);
+    await clearVerificationAttempts(adminId, purpose);
 
     // Bind the grant to this authenticated JWT. The web/API stack is JWT-based
     // and does not install express-session, so req.session is not reliable.

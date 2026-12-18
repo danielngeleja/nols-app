@@ -16,7 +16,7 @@ export type CollectionSettings = {
   maxPicks: number;
   /** NoLSAF picks earned in the period, TZS. */
   picksEarnedTzs?: number;
-  referral: { enabled: boolean; rate: number | null; monthlyCap: number };
+  referral: { enabled: boolean; lines?: { STAYS: boolean; LONG_STAY: boolean; TOURS: boolean }; rate: number | null; monthlyCap: number };
 };
 
 const stateText: Record<CollectionSettings["state"], { label: string; tone: string }> = {

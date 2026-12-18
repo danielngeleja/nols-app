@@ -2245,6 +2245,10 @@ model SystemSetting {
   salesReferralsChangedAt   DateTime?
   salesReferralsChangedById Int?
   salesReferralsReason      String?   @db.VarChar(300)
+  /// Per-line earning switches under salesReferralsEnabled. All on by default.
+  salesReferralStaysOn      Boolean   @default(true)
+  salesReferralLongStayOn   Boolean   @default(true)
+  salesReferralToursOn      Boolean   @default(true)
 
   /// Property/accommodation commission percentage charged to property owners (e.g., 10.00 for 10%)
   commissionPercent Decimal? @default(10.00) @db.Decimal(5, 2)
@@ -11990,6 +11994,21 @@ model SalesPickBlock {
   createdAt   DateTime @default(now())
 
   @@map("sales_pick_block")
+}
+
+/// A tour package, or a whole operator (packageId ""), NoLSAF keeps out of
+/// every partner's collection. Tours already booked keep their referral.
+/// Plain columns, no foreign keys, like sales_pick_block.
+model SalesTourBlock {
+  id              Int      @id @default(autoincrement())
+  operatorAgentId Int
+  packageId       String   @default("") @db.VarChar(120)
+  reason          String   @db.VarChar(300)
+  blockedById     Int
+  createdAt       DateTime @default(now())
+
+  @@unique([operatorAgentId, packageId])
+  @@map("sales_tour_block")
 }
 
 /// A Sales Partner asks NoLSAF to switch long stay on for the owner of an

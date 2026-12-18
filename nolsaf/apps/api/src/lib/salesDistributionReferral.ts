@@ -66,16 +66,56 @@ export function referralsForcedOff(): boolean {
   return String(process.env.SALES_DISTRIBUTION_REFERRALS_ENABLED || "").trim().toLowerCase() === "false";
 }
 
+/** The three service lines a collection referral can come from. */
+export type ReferralLine = "STAYS" | "LONG_STAY" | "TOURS";
+export const REFERRAL_LINE_OF_TYPE: Record<(typeof REFERRAL_TYPES)[number], ReferralLine> = {
+  [DISTRIBUTION_REFERRAL_TYPE]: "STAYS",
+  [DISTRIBUTION_LONG_STAY_TYPE]: "LONG_STAY",
+  [DISTRIBUTION_TOUR_TYPE]: "TOURS",
+};
+export const REFERRAL_LINE_COLUMNS: Record<ReferralLine, string> = {
+  STAYS: "salesReferralStaysOn",
+  LONG_STAY: "salesReferralLongStayOn",
+  TOURS: "salesReferralToursOn",
+};
+
 export type ReferralSettings = {
   /** Earning actually runs: switched on by an admin and not forced off by the server. */
   enabled: boolean;
   switchedOn: boolean;
   forcedOff: boolean;
+  /**
+   * Per-line switches under the main one. A line earns only when `enabled` and
+   * its own switch are both on. All on before the migration that adds them.
+   */
+  lines: Record<ReferralLine, boolean>;
   /** Referral earnings per partner per EAT month released without review. */
   monthlyCap: number;
   changedAt: Date | null;
   reason: string | null;
 };
+
+/** Whether this line earns right now: the main switch and the line's own switch. */
+export function lineEarns(settings: ReferralSettings, line: ReferralLine): boolean {
+  return settings.enabled && settings.lines[line] !== false;
+}
+
+/** The per-line switches. Read on their own so a missing column never turns every line off. */
+async function referralLineSwitches(db: any): Promise<Record<ReferralLine, boolean>> {
+  try {
+    const row = await db.systemSetting.findUnique({
+      where: { id: 1 },
+      select: { salesReferralStaysOn: true, salesReferralLongStayOn: true, salesReferralToursOn: true },
+    });
+    return {
+      STAYS: row?.salesReferralStaysOn !== false,
+      LONG_STAY: row?.salesReferralLongStayOn !== false,
+      TOURS: row?.salesReferralToursOn !== false,
+    };
+  } catch {
+    return { STAYS: true, LONG_STAY: true, TOURS: true };
+  }
+}
 
 /** The admin settings (SystemSetting id 1). Before the migration runs, earning is off. */
 export async function referralSettings(db: any): Promise<ReferralSettings> {
@@ -95,6 +135,7 @@ export async function referralSettings(db: any): Promise<ReferralSettings> {
     enabled: switchedOn && !forcedOff,
     switchedOn,
     forcedOff,
+    lines: await referralLineSwitches(db),
     monthlyCap: Number.isFinite(cap) && cap >= 0 ? cap : DEFAULT_MONTHLY_CAP,
     changedAt: row?.salesReferralsChangedAt ?? null,
     reason: row?.salesReferralsReason ?? null,

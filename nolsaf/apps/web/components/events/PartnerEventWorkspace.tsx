@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { ArrowLeft, ArrowRight, ArrowUpRight, CalendarClock, Check, ChevronDown, ChevronRight, CircleAlert, Clock3, Handshake, Inbox, Loader2, MapPinned, Phone, RefreshCw, ShieldCheck, UsersRound, VolumeX } from "lucide-react";
+import { ArrowRight, ArrowUpRight, Building2, CalendarClock, Check, ChevronDown, CircleAlert, CircleCheck, CircleX, Clock3, Handshake, Inbox, Loader2, MapPinned, Phone, RefreshCw, ShieldCheck, TimerOff, UserRound, UsersRound, VolumeX } from "lucide-react";
 import apiClient from "@/lib/apiClient";
 import ConsentCheck from "./ConsentCheck";
 import EventVenueRecommendations, { ClientVenueRecommendations, type RecommendedVenue } from "./EventVenueRecommendations";
@@ -13,6 +13,7 @@ import { formatRequestCountdown, requestDeadline, useRequestClock } from "./even
 const href = "/sales/event-requests";
 const api = "/api/sales/event-requests";
 const requestTimeoutMs = 20_000;
+const FOCUS_REFRESH_MS = 30_000;
 const venueDirectory = "/public/properties?rental=events";
 const date = new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Dar_es_Salaam", day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 const eventName = (key: string) => EVENT_TYPES.find(event => event.key === key)?.label ?? "Event";
@@ -31,7 +32,7 @@ type Detail = RequestRow & {
   ownerContact?: Contact; clientContact?: Contact; terms?: EventTerms;
   quote: { total: number; deposit: number };
   recommendations?: RecommendedVenue[]; recommendationNote?: string;
-  events: { action: string; createdAt: string }[];
+  events: { action: string; createdAt: string; details?: unknown }[];
 };
 type Queue = "new" | "working" | "outcomes";
 type Decision = "ACCEPT" | "RECORD_CALL" | "APPROVE";
@@ -97,12 +98,17 @@ export default function PartnerEventWorkspace() {
     else setRefresh(value => value + 1);
   }, []);
 
+  // A notification always refreshes. Coming back to the tab refreshes only when
+  // the queue is older than 30 s, so switching windows does not refetch the
+  // list and the open assignment every time.
+  const loadedAt = useRef(0);
   useEffect(() => {
+    const onFocus = () => { if (Date.now() - loadedAt.current > FOCUS_REFRESH_MS) reload(); };
     window.addEventListener("sales-notification-arrived", reload);
-    window.addEventListener("focus", reload);
+    window.addEventListener("focus", onFocus);
     return () => {
       window.removeEventListener("sales-notification-arrived", reload);
-      window.removeEventListener("focus", reload);
+      window.removeEventListener("focus", onFocus);
     };
   }, [reload]);
 
@@ -115,7 +121,7 @@ export default function PartnerEventWorkspace() {
     apiClient.get<{ requests: RequestRow[] }>(api, {
       signal: controller.signal, timeout: requestTimeoutMs, headers: requestId ? { "x-request-id": requestId } : undefined,
     }).then(({ data }) => {
-      if (!controller.signal.aborted) { loaded = true; setRows(data.requests); setQueueTime(Date.now()); setListError(""); }
+      if (!controller.signal.aborted) { loaded = true; loadedAt.current = Date.now(); setRows(data.requests); setQueueTime(Date.now()); setListError(""); }
     }).catch(error => {
       if (!controller.signal.aborted) {
         setRows(null);
@@ -173,44 +179,37 @@ export default function PartnerEventWorkspace() {
         <Link href={venueDirectory} className="inline-flex min-h-8 shrink-0 items-center gap-1.5 rounded-md border border-solid border-white/25 px-2.5 text-xs font-semibold text-white no-underline hover:bg-white/10 hover:text-white hover:no-underline"><MapPinned size={14} aria-hidden /> Approved venues <ArrowUpRight size={12} aria-hidden /></Link>
       </header>
 
-      <div className="grid items-start gap-4 lg:grid-cols-[minmax(17rem,0.72fr)_minmax(0,1.6fr)]">
-        <section className={`${panel} ${reference ? "hidden lg:block" : ""}`} aria-label="Event assignments">
-          <div className="flex items-center justify-between gap-2 px-4 py-3">
-            <h2 className="m-0 text-base font-bold">Your assignments</h2>
-            <button type="button" onClick={reload} disabled={loading} className="grid h-9 w-9 shrink-0 place-items-center rounded-md border border-solid border-[#dbe5e0] bg-white text-[#14564e] hover:bg-[#f0f6f3] disabled:opacity-50" aria-label="Refresh assignments"><RefreshCw size={15} className={loading ? "animate-spin" : undefined} aria-hidden /></button>
-          </div>
-          <div className="grid grid-cols-3 border-0 border-y border-solid border-[#dbe5e0] bg-[#f7f9f8] px-2" role="group" aria-label="Assignment queue">
-            {queues.map(({ key, label }) => (
-              <button key={key} type="button" aria-pressed={activeQueue === key} onClick={() => setQueue(key)} className={`flex min-h-12 flex-col items-center justify-center gap-0.5 border-0 border-b-2 border-solid bg-transparent px-1 py-1.5 text-center text-xs font-semibold ${activeQueue === key ? "border-[#007166] text-[#005a50]" : "border-transparent text-[#4b655e] hover:text-[#005a50]"}`}>
-                {label}{rows && <span className="text-xs tabular-nums">{groups[key].length}</span>}
+      {/* Assignment switcher: queue pill, then one small chip per assignment. */}
+      <section className="flex min-w-0 flex-wrap items-center gap-2.5 sm:flex-nowrap" aria-label="Event assignments">
+        <div className="inline-flex shrink-0 gap-0.5 rounded-full bg-[#eef3f1] p-[3px]" role="group" aria-label="Assignment queue">
+          {queues.map(({ key, label }) => {
+            const on = activeQueue === key;
+            const n = rows ? groups[key].length : null;
+            return (
+              <button key={key} type="button" aria-pressed={on} onClick={() => setQueue(key)}
+                className={`inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border-0 px-3 text-xs font-semibold [font-family:inherit] ${on ? "bg-white text-[#0d302a] shadow-sm" : "bg-transparent text-[#4b655e] hover:text-[#0d302a]"}`}>
+                {label}{n !== null && <span className={`grid h-[18px] min-w-[18px] place-items-center rounded-full px-1 text-[10.5px] tabular-nums ${n ? (on ? "bg-[#d9efe6] text-[#0b5a4f]" : "bg-white text-[#2e4a43]") : "text-[#8aa39b]"}`}>{n}</span>}
               </button>
-            ))}
-          </div>
-          {listError && <p role="alert" className="m-0 break-words px-4 py-3 text-sm text-rose-800">{listError}</p>}
-          {!rows && !listError && <p role="status" className="m-0 flex items-center gap-2 px-4 py-5 text-sm text-[#4b655e]"><Loader2 size={15} className="animate-spin" aria-hidden /> Loading assignments</p>}
-          {rows && !listError && !visible.length && <p className="m-0 px-4 py-5 text-sm text-[#4b655e]">{activeQueue === "new" ? "New assignments will appear here." : activeQueue === "working" ? "Requests you’re coordinating will appear here." : "No completed or closed requests yet."}</p>}
-          <ul className="m-0 list-none divide-y divide-[#e8eeeb] p-0 lg:max-h-[min(56vh,36rem)] lg:overflow-y-auto">
-            {visible.map(row => (
-              <li key={row.reference}>
-                <Link href={`${href}?ref=${encodeURIComponent(row.reference)}`} scroll={false} aria-current={row.reference === reference ? "true" : undefined} className={`flex min-w-0 items-center gap-3 border-0 border-l-2 border-solid px-3 py-3 text-[#152f2a] no-underline hover:bg-[#edf6f3] hover:no-underline ${row.reference === reference ? "border-[#007166] bg-[#edf6f3]" : "border-transparent"}`}>
-                  <div className="min-w-0 flex-1"><span className="block break-words text-sm font-semibold">{row.propertyTitle || "Event venue"}</span><span className="mt-0.5 block text-xs text-[#4b655e]">{eventName(row.eventType)} · {date.format(new Date(row.startsAt))} EAT</span><span className="mt-1 block text-xs font-semibold text-[#00645e]">{nextStep(row, statusAt(row, queueTime))}</span></div>
-                  <ChevronRight size={16} className="shrink-0 text-[#55756b]" aria-hidden />
-                </Link>
-              </li>
-            ))}
-          </ul>
-        </section>
-
-        <div className="min-w-0">
-          {reference && <Link href={href} scroll={false} className={`${secondary} mb-3 lg:hidden`}><ArrowLeft size={15} aria-hidden /> Assignments</Link>}
-          {!reference ? (
-            <div className={`${panel} hidden min-h-52 items-center gap-3 px-6 lg:flex`}><Inbox size={23} className="shrink-0 text-[#00645e]" aria-hidden /><div><h2 className="m-0 text-base font-bold">Select an assignment</h2><p className="m-0 mt-1 text-sm text-[#4b655e]">Open the client brief to see the next step.</p></div></div>
-          ) : selected?.detail ? (
-            <Assignment key={reference} request={selected.detail} reload={reload} />
-          ) : (
-            <p className={`${panel} m-0 break-words px-4 py-5 text-sm`} role={selected?.error ? "alert" : "status"}>{selected?.error ?? "Opening assignment…"}{selected?.error && <button type="button" className={`${secondary} ml-2`} onClick={reload}>Try again</button>}</p>
-          )}
+            );
+          })}
         </div>
+        <div className="flex min-w-0 flex-1 gap-2 overflow-x-auto pb-0.5 [scrollbar-width:thin]">
+          {listError ? <p role="alert" className="m-0 self-center break-words text-sm text-rose-800">{listError}</p>
+            : !rows ? <p role="status" className="m-0 flex items-center gap-2 self-center text-sm text-[#4b655e]"><Loader2 size={15} className="animate-spin" aria-hidden /> Loading assignments</p>
+            : !visible.length ? <p className="m-0 self-center text-[13px] text-[#6b827b]">{activeQueue === "new" ? "No new assignments." : activeQueue === "working" ? "Nothing in progress." : "No closed requests yet."}</p>
+            : visible.map(row => <AssignmentChip key={row.reference} row={row} now={queueTime} selected={row.reference === reference} />)}
+        </div>
+        <button type="button" onClick={reload} disabled={loading} className="grid h-9 w-9 shrink-0 cursor-pointer place-items-center rounded-md border border-solid border-[#dbe5e0] bg-white text-[#14564e] hover:bg-[#f0f6f3] disabled:opacity-50" aria-label="Refresh assignments"><RefreshCw size={15} className={loading ? "animate-spin" : undefined} aria-hidden /></button>
+      </section>
+
+      <div className="min-w-0">
+        {!reference ? (
+          <div className={`${panel} flex min-h-40 items-center gap-3 px-6`}><Inbox size={23} className="shrink-0 text-[#00645e]" aria-hidden /><div><h2 className="m-0 text-base font-bold">Pick an assignment above</h2><p className="m-0 mt-1 text-sm text-[#4b655e]">Open the client brief to see the next step.</p></div></div>
+        ) : selected?.detail ? (
+          <Assignment key={reference} request={selected.detail} reload={reload} />
+        ) : (
+          <p className={`${panel} m-0 break-words px-4 py-5 text-sm`} role={selected?.error ? "alert" : "status"}>{selected?.error ?? <span className="inline-flex items-center gap-2 text-[#4b655e]"><Loader2 size={15} className="animate-spin" aria-hidden />Opening assignment</span>}{selected?.error && <button type="button" className={`${secondary} ml-2`} onClick={reload}>Try again</button>}</p>
+        )}
       </div>
     </div>
   );
@@ -278,32 +277,38 @@ function Assignment({ request, reload }: { request: Detail; reload: () => void }
 
   return (
     <article className="min-w-0 space-y-3">
-      <section className={`${panel} @container overflow-hidden`} aria-label="Client brief">
-        <header className="px-4 py-4 sm:px-5">
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-semibold text-[#47635b]"><span>{event}</span><span className="rounded bg-[#eaf4ef] px-2 py-1 text-[#12584d]">{statusLabel(request.bookingStatus ?? status)}</span></div>
-          <h2 ref={heading} tabIndex={-1} className="m-0 mt-2 break-words text-xl font-bold leading-tight sm:text-2xl">{request.propertyTitle || "Event venue"}</h2>
-          <div className="mt-3 flex flex-wrap gap-x-4 gap-y-2 text-sm text-[#38584f]"><span className="inline-flex items-start gap-1.5"><CalendarClock size={16} className="mt-0.5 shrink-0 text-[#00645e]" aria-hidden />{schedule}</span><span className="inline-flex items-center gap-1.5"><UsersRound size={16} className="text-[#00645e]" aria-hidden />{guests}</span></div>
-        </header>
-        <div className="mx-3 mb-3 grid grid-cols-2 gap-x-3 gap-y-2.5 rounded-md bg-[#f5f9f7] px-3 py-3 text-sm @[32rem]:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.15fr)]">
-          <ContactInfo label="Client" contact={request.clientContact} />
-          <ContactInfo label="Venue owner" contact={request.ownerContact} />
-          <div className="col-span-2 min-w-0 border-0 border-t border-solid border-[#dbe5e0] pt-2 @[32rem]:col-span-1 @[32rem]:border-l @[32rem]:border-t-0 @[32rem]:pl-3 @[32rem]:pt-0">
-            <p className="m-0 text-xs font-semibold text-[#4b655e]">Client total</p>
-            <p className="m-0 mt-0.5 font-bold tabular-nums">{tsh(request.quote.total)}</p>
-            {request.quote.deposit > 0 && <p className="m-0 mt-0.5 text-xs leading-snug text-[#475f57]">Includes {tsh(request.quote.deposit)} refundable deposit</p>}
+      <section className={`${panel} overflow-hidden`} aria-label="Client brief">
+        <header className="flex flex-wrap items-start gap-x-4 gap-y-3 px-4 pb-2 pt-4 sm:px-5">
+          <div className="min-w-0 flex-[1_1_18rem]">
+            <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-[#47635b]"><span>{event}</span><StatusPill status={status} bookingStatus={request.bookingStatus} /></div>
+            <h2 ref={heading} tabIndex={-1} className="m-0 mt-1.5 break-words text-xl font-bold leading-tight sm:text-2xl">{request.propertyTitle || "Event venue"}</h2>
+            <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1.5 text-[13px] text-[#38584f]"><span className="inline-flex items-start gap-1.5"><CalendarClock size={15} className="mt-0.5 shrink-0 text-[#00645e]" aria-hidden />{schedule}</span><span className="inline-flex items-center gap-1.5"><UsersRound size={15} className="text-[#00645e]" aria-hidden />{guests}</span></div>
           </div>
+          <div className="shrink-0 sm:text-right">
+            <p className="m-0 text-xl font-bold tabular-nums leading-tight">{tsh(request.quote.total)}</p>
+            <p className="m-0 mt-0.5 text-xs text-[#4b655e]">{request.quote.deposit > 0 ? `incl. ${tsh(request.quote.deposit)} refundable deposit` : "Client total"}</p>
+          </div>
+        </header>
+        <JourneyTrack request={request} status={status} />
+        <div className="flex flex-wrap gap-2 border-0 border-t border-solid border-[#e6eeea] bg-[#f7faf9] px-4 py-2.5 sm:px-5">
+          <ContactChips label="Client" icon={UserRound} contact={request.clientContact} />
+          <ContactChips label="Owner" icon={Building2} contact={request.ownerContact} />
         </div>
       </section>
 
-      <section className={`${panel} px-4 py-3 sm:px-5`} aria-label="Next step">
-        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
-          <div><p className="m-0 text-xs font-semibold text-[#00645e]">{inactive.includes(status) ? "Outcome" : "Next step"}</p><h3 className="m-0 mt-1 text-base font-bold">{step}</h3></div>
-          {deadline && deadline.at > now && <span className="inline-flex items-center gap-1.5 rounded-md bg-[#eef5f1] px-2 py-1 text-xs font-medium text-[#22594d]"><Clock3 size={13} aria-hidden />{deadline.kind} <strong className="tabular-nums">{formatRequestCountdown(deadline.at - now)}</strong></span>}
-        </div>
-        {action && <div className="mt-2.5">{action}</div>}
-        {notice && <p className="m-0 mt-2 text-sm text-[#00645e]" role="status">{notice}</p>}
-        {error && <p className="m-0 mt-2 text-sm text-rose-800" role="alert">{error}</p>}
-      </section>
+      {inactive.includes(status) ? (
+        <WhatHappened request={request} status={status} action={action} />
+      ) : (
+        <section className={`${panel} px-4 py-3 sm:px-5`} aria-label="Next step">
+          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+            <div><p className="m-0 text-xs font-semibold text-[#00645e]">Next step</p><h3 className="m-0 mt-1 text-base font-bold">{step}</h3></div>
+            {deadline && deadline.at > now && <span className="inline-flex items-center gap-1.5 rounded-md bg-[#eef5f1] px-2 py-1 text-xs font-medium text-[#22594d]"><Clock3 size={13} aria-hidden />{deadline.kind} <strong className="tabular-nums">{formatRequestCountdown(deadline.at - now)}</strong></span>}
+          </div>
+          {action && <div className="mt-2.5">{action}</div>}
+          {notice && <p className="m-0 mt-2 text-sm text-[#00645e]" role="status">{notice}</p>}
+          {error && <p className="m-0 mt-2 text-sm text-rose-800" role="alert">{error}</p>}
+        </section>
+      )}
 
       {request.terms && <VenueRules terms={request.terms} />}
 
@@ -357,11 +362,145 @@ function VenueRules({ terms }: { terms: EventTerms }) {
   </details>;
 }
 
-function ContactInfo({ label, contact }: { label: string; contact?: Contact }) {
+/** Name chip plus a one-tap call chip; the number shows on hover and to screen readers. */
+function ContactChips({ label, icon: Icon, contact }: { label: string; icon: typeof Phone; contact?: Contact }) {
   const phone = contact?.phone?.replace(/[^\d+]/g, "");
-  return <div className="min-w-0">
-    <p className="m-0 text-xs font-semibold text-[#4b655e]">{label}</p>
-    <p className="m-0 mt-0.5 break-words font-semibold">{contact?.fullName || contact?.name || contact?.email || "Contact unavailable"}</p>
-    {phone && <a href={`tel:${phone}`} className="mt-0.5 inline-flex max-w-full items-center gap-1 text-xs font-semibold text-[#00645e] underline-offset-2"><Phone size={12} className="shrink-0" aria-hidden /><span className="min-w-0 break-all tabular-nums">{contact?.phone}</span></a>}
-  </div>;
+  const name = contact?.fullName || contact?.name || contact?.email || "Contact unavailable";
+  return <span className="inline-flex min-w-0 max-w-full flex-wrap items-center gap-1.5">
+    <span className="inline-flex min-w-0 items-center gap-1.5 rounded-full border border-solid border-[#dbe5e0] bg-white px-2.5 py-1 text-xs text-[#152f2a]"><Icon size={13} className="shrink-0 text-[#4b655e]" aria-hidden /><span className="text-[#4b655e]">{label}</span><span className="truncate font-semibold">{name}</span></span>
+    {phone && <a href={`tel:${phone}`} title={contact?.phone} aria-label={`Call ${label.toLowerCase()} ${contact?.phone}`} className="inline-flex items-center gap-1 rounded-full bg-[#e3f3ec] px-2.5 py-1 text-xs font-semibold text-[#0b5a4f] no-underline hover:bg-[#d2ebe0] hover:no-underline"><Phone size={12} aria-hidden />Call {label.toLowerCase()}</a>}
+  </span>;
+}
+
+const isBooked = (status: string, bookingStatus: string | null) => status === "BOOKED" || ["PAID", "CONFIRMED", "COMPLETED"].includes(bookingStatus ?? "");
+
+function StatusPill({ status, bookingStatus }: { status: string; bookingStatus: string | null }) {
+  const booked = isBooked(status, bookingStatus);
+  const closed = inactive.includes(status) && !booked;
+  const tone = booked ? "bg-[#e3f3ec] text-[#0b5a4f]" : closed ? "bg-[#eef1f0] text-[#5b6f69]" : "bg-amber-50 text-amber-800";
+  const dot = booked ? "bg-emerald-500" : closed ? "bg-slate-400" : "bg-amber-500";
+  return <span className={`inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 ${tone}`}><span className={`h-1.5 w-1.5 rounded-full ${dot}`} aria-hidden />{statusLabel(bookingStatus ?? status)}</span>;
+}
+
+/** One small chip per assignment: date tile, venue, and a dot with the next step. */
+function AssignmentChip({ row, now, selected }: { row: RequestRow; now: number; selected: boolean }) {
+  const status = statusAt(row, now);
+  const start = new Date(row.startsAt);
+  const day = new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Dar_es_Salaam", day: "numeric" }).format(start);
+  const month = new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Dar_es_Salaam", month: "short" }).format(start);
+  const queue = queueFor(row, now);
+  const booked = isBooked(status, row.bookingStatus);
+  const deadline = requestDeadline(row);
+  const left = queue !== "outcomes" && deadline && deadline.at > now ? formatRequestCountdown(deadline.at - now) : null;
+  const tone = queue === "new" ? { tile: "bg-violet-50 text-violet-900", dot: "bg-violet-500", text: "text-violet-800" }
+    : queue === "working" ? { tile: "bg-amber-50 text-amber-900", dot: "bg-amber-500", text: "text-amber-800" }
+    : booked ? { tile: "bg-[#e3f3ec] text-[#0b5a4f]", dot: "bg-emerald-500", text: "text-[#0b5a4f]" }
+    : { tile: "bg-[#eef1f0] text-[#2e4a43]", dot: "bg-slate-400", text: "text-[#5b6f69]" };
+  const line = queue === "outcomes" ? statusLabel(row.bookingStatus ?? status) : nextStep(row, status);
+  return (
+    <Link href={`${href}?ref=${encodeURIComponent(row.reference)}`} scroll={false} aria-current={selected ? "true" : undefined}
+      className={`inline-flex max-w-[16rem] shrink-0 items-center gap-2 rounded-[10px] border border-solid py-1.5 pl-1.5 pr-3 text-[#152f2a] no-underline hover:no-underline ${selected ? "border-[#0f7a6c] bg-[#f1f9f6] ring-1 ring-[#0f7a6c]/20" : "border-[#dbe5e0] bg-white hover:border-[#b9d0c7]"}`}>
+      <span className={`grid w-8 shrink-0 place-items-center rounded-md py-0.5 leading-tight ${tone.tile}`}><span className="text-[13px] font-bold tabular-nums">{day}</span><span className="text-[9.5px] font-semibold">{month}</span></span>
+      <span className="min-w-0">
+        <span className="block truncate text-[12.5px] font-semibold">{row.propertyTitle || "Event venue"}</span>
+        <span className={`flex items-center gap-1 truncate text-[11px] font-medium ${tone.text}`}><span className={`h-1.5 w-1.5 shrink-0 rounded-full ${tone.dot}`} aria-hidden /><span className="truncate">{line}{left ? ` · ${left}` : ""}</span></span>
+      </span>
+    </Link>
+  );
+}
+
+/* ---------- where the request stands ---------- */
+
+type Journey = { steps: { label: string; done: boolean }[]; stopAt: number | null; current: number | null };
+const has = (request: Detail, ...actions: string[]) => request.events.some(e => actions.includes(e.action));
+const PAST_OWNER = ["OWNER_CONFIRMED", "READY_TO_PAY", "PAYMENT_PENDING", "PAYMENT_REVIEW", "BOOKED"];
+const PAST_APPROVAL = ["READY_TO_PAY", "PAYMENT_PENDING", "PAYMENT_REVIEW", "BOOKED"];
+
+function journeyOf(request: Detail, status: string): Journey {
+  const paid = isBooked(status, request.bookingStatus);
+  const steps = [
+    { label: "Assigned", done: true },
+    { label: "Accepted", done: request.partnerAccepted || has(request, "ACCEPT") || paid },
+    { label: "Owner check", done: PAST_OWNER.includes(status) || has(request, "CONFIRM", "RECORD_CALL", "VERIFY_CALL") || paid },
+    { label: "Approved", done: PAST_APPROVAL.includes(status) || has(request, "APPROVE") || paid },
+    { label: "Paid", done: paid },
+  ];
+  const first = steps.findIndex(s => !s.done);
+  const closed = inactive.includes(status) && !paid;
+  return { steps, stopAt: closed && first >= 0 ? first : null, current: !closed && first >= 0 ? first : null };
+}
+
+function JourneyTrack({ request, status }: { request: Detail; status: string }) {
+  const { steps, stopAt, current } = journeyOf(request, status);
+  return (
+    <ol className="m-0 flex list-none items-start px-3 pb-3.5 pt-2 sm:px-5" aria-label="Request progress">
+      {steps.map((s, i) => {
+        const stopped = stopAt === i;
+        const now = current === i;
+        const after = (stopAt !== null && i > stopAt) || (current !== null && i > current);
+        const dot = s.done ? "bg-[#0f8a6c] text-white" : stopped ? "bg-rose-50 text-rose-700 ring-1 ring-rose-400" : now ? "bg-amber-50 text-amber-800 ring-1 ring-amber-400" : "bg-[#eef1f0] text-[#8aa39b]";
+        const lineDone = s.done && steps[i + 1]?.done;
+        return (
+          <li key={s.label} className="flex min-w-0 flex-1 items-start last:flex-none">
+            <span className="flex w-14 shrink-0 flex-col items-center sm:w-20">
+              <span className={`grid h-6 w-6 place-items-center rounded-full text-[11px] font-bold ${dot}`}>
+                {s.done ? <Check size={13} aria-hidden /> : stopped ? <TimerOff size={13} aria-hidden /> : now ? <Clock3 size={13} aria-hidden /> : i + 1}
+              </span>
+              <span className={`mt-1 text-center text-[10.5px] font-medium leading-tight sm:text-[11px] ${stopped ? "text-rose-700" : now ? "text-amber-800" : after ? "text-[#8aa39b]" : "text-[#38584f]"}`}>{s.label}</span>
+            </span>
+            {i < steps.length - 1 && <span className={`mt-3 h-0 min-w-2 flex-1 border-0 border-t-2 ${lineDone ? "border-solid border-[#0f8a6c]" : after || stopped || now ? "border-dotted border-[#c9d6d1]" : "border-solid border-[#b9c7c2]"}`} aria-hidden />}
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+const EVENT_LINE: Record<string, string> = {
+  REQUESTED: "Client sent the request", ASSIGN: "NoLSAF assigned it to you", ACCEPT: "You accepted the assignment",
+  CONFIRM: "Owner confirmed the date", RECORD_CALL: "Owner confirmation recorded", VERIFY_CALL: "NoLSAF verified the owner call",
+  APPROVE: "Availability approved", DECLINE: "Owner declined", CANCEL: "Request cancelled", EXPIRED: "Request expired",
+  OWNER_REMINDER: "Owner reminded", ESCALATED: "Escalated to NoLSAF", VENUES_RECOMMENDED: "Other venues sent to the client",
+  PARTNER_REMINDER: "You were reminded", PARTNER_ESCALATED: "NoLSAF desk alerted to step in",
+};
+const STOP_WHY: Record<string, string> = {
+  Accepted: "The assignment was not accepted in time.",
+  "Owner check": "The owner did not confirm before the deadline.",
+  Approved: "Availability was not approved in time.",
+  Paid: "The client did not pay before the hold ended.",
+};
+
+/** Replaces the bare outcome card: why it ended, and the request's own timeline. */
+function WhatHappened({ request, status, action }: { request: Detail; status: string; action: ReactNode }) {
+  const { steps, stopAt } = journeyOf(request, status);
+  const booked = isBooked(status, request.bookingStatus);
+  const declined = request.events.find(e => e.action === "DECLINE");
+  const declineReason = declined && declined.details && typeof declined.details === "object" && typeof (declined.details as { reason?: unknown }).reason === "string" ? (declined.details as { reason: string }).reason : null;
+  const stopLabel = stopAt !== null ? steps[stopAt].label : null;
+  const title = booked ? statusLabel(request.bookingStatus ?? status)
+    : status === "DECLINED" ? "The owner declined"
+    : status === "CANCELLED" ? "Request cancelled"
+    : stopLabel ? `Expired at ${stopLabel.toLowerCase()}` : statusLabel(status);
+  const why = booked ? "The client booked this venue." : status === "DECLINED" ? (declineReason || "The venue is not available for this request.") : status === "CANCELLED" ? "The request was closed before booking." : stopLabel ? STOP_WHY[stopLabel] : null;
+  const timeline = request.events.filter(e => EVENT_LINE[e.action]).slice(0, 8);
+  const Icon = booked ? CircleCheck : status === "EXPIRED" ? TimerOff : CircleX;
+  return (
+    <section className={`${panel} px-4 py-3.5 sm:px-5`} aria-label="What happened">
+      <div className="flex flex-wrap items-center gap-3">
+        <span className={`grid h-8 w-8 shrink-0 place-items-center rounded-lg ${booked ? "bg-[#e3f3ec] text-[#0b5a4f]" : "bg-[#eef1f0] text-[#5b6f69]"}`}><Icon size={17} aria-hidden /></span>
+        <div className="min-w-0 flex-1"><h3 className="m-0 text-[15px] font-bold">{title}</h3>{why && <p className="m-0 mt-0.5 text-[12.5px] text-[#4b655e]">{why}</p>}</div>
+        {action}
+      </div>
+      {timeline.length > 0 && <ol className="m-0 ml-4 mt-3 list-none border-0 border-l border-solid border-[#d5e0dc] p-0 pl-4">
+        {timeline.map((e, i) => {
+          const good = ["ACCEPT", "CONFIRM", "RECORD_CALL", "VERIFY_CALL", "APPROVE", "ASSIGN", "REQUESTED"].includes(e.action);
+          return <li key={`${e.action}-${e.createdAt}-${i}`} className="relative pb-2.5 last:pb-0">
+            <span className={`absolute -left-[20.5px] top-1.5 h-2 w-2 rounded-full ring-2 ring-white ${good ? "bg-[#0f8a6c]" : "bg-slate-400"}`} aria-hidden />
+            <p className="m-0 text-[13px] text-[#152f2a]">{EVENT_LINE[e.action]}</p>
+            <p className="m-0 text-[11.5px] tabular-nums text-[#6b827b]">{date.format(new Date(e.createdAt))} EAT</p>
+          </li>;
+        })}
+      </ol>}
+    </section>
+  );
 }
