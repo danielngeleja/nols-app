@@ -82,8 +82,10 @@ salesMaterialsRouter.use(
   requireAuth as RequestHandler,
   requireWorkspaceAccess("SALES"),
   requireActivePartnerContract,
-  limitSalesPropertyRead,
 );
+// Scoped: a path-less limiter on the shared /api/sales mount also counted (and
+// delayed) every later sales request, such as event requests and Agency Desk.
+salesMaterialsRouter.use("/materials", limitSalesPropertyRead);
 
 salesMaterialsRouter.get("/materials", asyncHandler(async (req: SalesAuthedRequest, res: Response) => {
   const parsed = listSchema.safeParse(req.query);

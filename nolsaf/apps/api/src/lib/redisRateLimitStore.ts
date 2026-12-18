@@ -24,6 +24,11 @@ function withinBudget<T>(work: Promise<T>): Promise<T> {
   const late = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("rate-limit redis budget exceeded")), REDIS_LIMIT_BUDGET_MS); });
   return Promise.race([work, late]).finally(() => clearTimeout(timer));
 }
+/** Only a ready connection; while Redis reconnects the limiter counts in memory at once. */
+function readyRedis() {
+  const redis = getRedis();
+  return redis && redis.status === "ready" ? redis : null;
+}
 
 class RedisRateLimitStore implements Store {
   localKeys = false;
@@ -51,8 +56,7 @@ class RedisRateLimitStore implements Store {
 
   async get(key: string): Promise<IncrementResponse | undefined> {
     try {
-      const redis = getRedis();
-      if (!redis) return this.memory.get(key);
+      const redis = readyRedis();      if (!redis) return this.memory.get(key);
       const redisKey = this.key(key);
       const [raw, ttlMs] = await withinBudget(Promise.all([redis.get(redisKey), redis.pttl(redisKey)]));
       if (!raw || ttlMs <= 0) return undefined;
@@ -67,8 +71,7 @@ class RedisRateLimitStore implements Store {
 
   async increment(key: string): Promise<IncrementResponse> {
     try {
-      const redis = getRedis();
-      if (!redis) return this.memory.increment(key);
+      const redis = readyRedis();      if (!redis) return this.memory.increment(key);
       const redisKey = this.key(key);
       return await withinBudget((async () => {
         const totalHits = await redis.incr(redisKey);
@@ -86,8 +89,7 @@ class RedisRateLimitStore implements Store {
 
   async decrement(key: string): Promise<void> {
     try {
-      const redis = getRedis();
-      if (!redis) return this.memory.decrement(key);
+      const redis = readyRedis();      if (!redis) return this.memory.decrement(key);
       const redisKey = this.key(key);
       await withinBudget((async () => {
         const current = Number.parseInt((await redis.get(redisKey)) ?? "0", 10) || 0;
@@ -101,8 +103,7 @@ class RedisRateLimitStore implements Store {
 
   async resetKey(key: string): Promise<void> {
     try {
-      const redis = getRedis();
-      if (!redis) return this.memory.resetKey(key);
+      const redis = readyRedis();      if (!redis) return this.memory.resetKey(key);
       await withinBudget(redis.del(this.key(key)));
       return;
     } catch {

@@ -34,26 +34,37 @@ function memGet(sessionId: string): string | null {
 // ---------------------------------------------------------------------------
 const REDIS_PREFIX = "csrf:";
 
-async function storeToken(sessionId: string, token: string): Promise<void> {
+/**
+ * This runs on every GET, so it only talks to Redis when the connection is
+ * ready; while Redis reconnects, commands would queue and hold the request.
+ * Tokens are also kept in memory, so one issued during an outage still
+ * verifies on this instance after Redis comes back.
+ */
+function readyRedis() {
   const redis = getRedis();
+  return redis && redis.status === "ready" ? redis : null;
+}
+
+async function storeToken(sessionId: string, token: string): Promise<void> {
+  memSet(sessionId, token);
+  const redis = readyRedis();
   if (redis) {
     try {
       await redis.set(`${REDIS_PREFIX}${sessionId}`, token, "EX", CSRF_TTL_SEC);
-      return;
     } catch {
-      // Redis unavailable — fall through to in-memory
+      // Redis unavailable: the in-memory copy stands
     }
   }
-  memSet(sessionId, token);
 }
 
 async function retrieveToken(sessionId: string): Promise<string | null> {
-  const redis = getRedis();
+  const redis = readyRedis();
   if (redis) {
     try {
-      return await redis.get(`${REDIS_PREFIX}${sessionId}`);
+      const stored = await redis.get(`${REDIS_PREFIX}${sessionId}`);
+      if (stored) return stored;
     } catch {
-      // Redis unavailable — fall through to in-memory
+      // Redis unavailable: fall through to in-memory
     }
   }
   return memGet(sessionId);
