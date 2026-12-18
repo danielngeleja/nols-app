@@ -31,6 +31,7 @@ export default function PackPage() {
   const sheetRef = useRef<HTMLElement | null>(null);
   const [tiles, setTiles] = useState<{ count: number; height: number }>({ count: 1, height: 0 });
   const [saving, setSaving] = useState(false);
+  const [pdfError, setPdfError] = useState<string | null>(null);
 
   // On screen the watermark repeats once per A4 page of the sheet, so what is
   // seen matches what the download and the print carry.
@@ -56,6 +57,7 @@ export default function PackPage() {
     const el = sheetRef.current;
     if (!el || !pack) return;
     setSaving(true);
+    setPdfError(null);
     try {
       const mod: any = await import("html2pdf.js");
       const h2p = mod.default || mod;
@@ -66,7 +68,7 @@ export default function PackPage() {
           margin: [12, 0, 14, 0],
           image: { type: "jpeg", quality: 0.96 },
           jsPDF: { unit: "mm", format: "a4", orientation: "portrait" },
-          html2canvas: { scale: 2, useCORS: true, logging: false, windowWidth: el.offsetWidth, ignoreElements: (node: Element) => (node as HTMLElement).dataset?.screenMark === "1" },
+          html2canvas: { scale: 2, useCORS: true, logging: false, backgroundColor: "#ffffff", windowWidth: el.offsetWidth, ignoreElements: (node: Element) => (node as HTMLElement).dataset?.screenMark === "1", onclone: (doc: Document) => toPlainColors(doc) },
           pagebreak: { mode: ["css", "legacy"], before: ".pack-break", avoid: ["tr", "li", ".pack-avoid"] },
         })
         .toPdf()
@@ -99,9 +101,9 @@ export default function PackPage() {
           }
         })
         .save();
-    } catch {
-      // The browser's own print, which carries the same watermark, is the fallback.
-      window.print();
+    } catch (err) {
+      console.error("Pack PDF failed", err);
+      setPdfError("The PDF could not be built here. Use Print, then Save as PDF: it carries the same pages and watermark.");
     } finally {
       setSaving(false);
     }
@@ -132,13 +134,13 @@ export default function PackPage() {
   const notRecorded = pack.catalogue.filter((m) => v[m.key] && v[m.key].basis !== "RECORDED");
 
   return (
-    <div className="min-h-screen bg-neutral-200 py-6 print:bg-white print:py-0">
-      <style>{"@page { size: A4; margin: 14mm; } .pack-print-mark { display: none; } @media print { .pack-sheet { box-shadow: none !important; width: auto !important; padding: 0 !important; background: transparent !important; position: relative; z-index: 1; } .pack-break { break-before: page; } .pack-screen-mark { display: none !important; } .pack-print-mark { display: flex; position: fixed; inset: 0; z-index: 0; pointer-events: none; align-items: center; justify-content: center; -webkit-print-color-adjust: exact; print-color-adjust: exact; } }"}</style>
+    <div className="pack-root min-h-screen bg-neutral-200 py-6 print:bg-white print:py-0">
+      <style>{"@page { size: A4; margin: 14mm; } .pack-print-mark { display: none; } @media print { body * { visibility: hidden !important; } .pack-root, .pack-root * { visibility: visible !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; } .pack-root { position: absolute; left: 0; top: 0; width: 100%; } .pack-sheet { box-shadow: none !important; width: auto !important; padding: 0 !important; background: transparent !important; position: relative; z-index: 1; } .pack-break { break-before: page; } .pack-screen-mark { display: none !important; } .pack-print-mark { display: flex; position: fixed; inset: 0; z-index: 0; pointer-events: none; align-items: center; justify-content: center; -webkit-print-color-adjust: exact; print-color-adjust: exact; } }"}</style>
       {/* Printed pages: a fixed element repeats on every printed page. */}
       <div className="pack-print-mark" aria-hidden><Watermark month={pack.month} /></div>
       <div className="mx-auto mb-4 flex w-[210mm] max-w-full items-center gap-2 px-2 print:hidden">
         <Link href="/admin/goals/months" className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-solid border-neutral-300 bg-white px-3 text-xs font-semibold text-neutral-700 no-underline hover:no-underline"><ArrowLeft className="h-3.5 w-3.5" /> Months</Link>
-        <span className="flex-1 text-xs text-neutral-500">This print was recorded at {eatTime(pack.printedAt)}.</span>
+        <span className="flex-1 text-xs text-neutral-500">{pdfError ? <span className="text-rose-700">{pdfError}</span> : <>This print was recorded at {eatTime(pack.printedAt)}.</>}</span>
         <button type="button" onClick={() => window.print()} className="inline-flex h-9 items-center gap-1.5 rounded-md border border-solid border-neutral-300 bg-white px-3 text-xs font-semibold text-neutral-700 hover:bg-neutral-50"><Printer className="h-3.5 w-3.5" /> Print</button>
         <button type="button" onClick={() => void download()} disabled={saving} className="inline-flex h-9 items-center gap-1.5 rounded-md border-0 bg-[#02665e] px-3.5 text-xs font-semibold text-white hover:bg-[#014d47] disabled:opacity-60">{saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />} {saving ? "Preparing PDF..." : "Download PDF"}</button>
       </div>
@@ -311,4 +313,43 @@ function Watermark({ month }: { month: string }) {
       <span className="mt-2 text-[15px] font-bold">Sealed {monthName(month)} · internal</span>
     </div>
   );
+}
+
+/**
+ * html2canvas 1.4 cannot read the colour functions Tailwind 4 produces
+ * (oklch, oklab, color-mix, color()). Before the sheet is drawn, every colour
+ * in the cloned copy is rewritten as plain rgba, read back from a 1px canvas so
+ * the browser itself does the conversion. Only the clone changes.
+ */
+const MODERN_COLOR = /(?:oklch|oklab|lab|lch|color-mix|color)\((?:[^()]|\([^()]*\))*\)/g;
+const COLOR_PROPS = ["color", "background-color", "background-image", "border-top-color", "border-right-color", "border-bottom-color", "border-left-color", "outline-color", "text-decoration-color", "box-shadow", "fill", "stroke", "caret-color", "column-rule-color"];
+
+function toPlainColors(doc: Document) {
+  const canvas = doc.createElement("canvas");
+  canvas.width = canvas.height = 1;
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  const win = doc.defaultView;
+  if (!ctx || !win) return;
+  const cache = new Map<string, string>();
+  const toRgba = (value: string) => {
+    const hit = cache.get(value);
+    if (hit) return hit;
+    ctx.clearRect(0, 0, 1, 1);
+    ctx.fillStyle = "#000";
+    ctx.fillStyle = value;
+    ctx.fillRect(0, 0, 1, 1);
+    const [r, g, b, a] = ctx.getImageData(0, 0, 1, 1).data;
+    const out = `rgba(${r}, ${g}, ${b}, ${Math.round((a / 255) * 1000) / 1000})`;
+    cache.set(value, out);
+    return out;
+  };
+  for (const node of Array.from(doc.querySelectorAll<HTMLElement>("*"))) {
+    const computed = win.getComputedStyle(node);
+    for (const prop of COLOR_PROPS) {
+      const value = computed.getPropertyValue(prop);
+      if (!value || !MODERN_COLOR.test(value)) { MODERN_COLOR.lastIndex = 0; continue; }
+      MODERN_COLOR.lastIndex = 0;
+      node.style.setProperty(prop, value.replace(MODERN_COLOR, (m) => toRgba(m)), "important");
+    }
+  }
 }
