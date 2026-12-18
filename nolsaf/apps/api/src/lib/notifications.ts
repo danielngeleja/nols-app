@@ -1403,8 +1403,12 @@ export async function createUserNotification(db: Pick<Prisma.TransactionClient, 
         title: "Property attribution reassigned",
         body: `${data.propertyName || "A property"} was reassigned for ${data.productType || "the product"}. ${data.reason ? `Reason: ${data.reason}` : "Contact NoLSAF support for details."}`
       },
+      sales_partner_adjustment: {
+        title: Number(data.amount) < 0 ? "Earnings adjusted down" : "Earnings credit added",
+        body: `NoLSAF ${Number(data.amount) < 0 ? "took" : "added"} ${data.currency === "TZS" || !data.currency ? "TSh" : data.currency} ${Math.abs(Number(data.amount || 0)).toLocaleString("en-US")} ${Number(data.amount) < 0 ? "from" : "to"} your sales balance.${data.reason ? ` Reason: ${data.reason}` : ""}`
+      },
       sales_partner_commission_earned: {
-        title: `You earned ${data.currency || "TSh"} ${Number(data.amount || 0).toLocaleString("en-US")}`,
+        title: `You earned ${!data.currency || data.currency === "TZS" ? "TSh" : data.currency} ${Number(data.amount || 0).toLocaleString("en-US")}`,
         body: `${data.stream || "An earning"}${data.propertyName ? ` on "${data.propertyName}"` : ""} was recorded in your sales workspace. It becomes withdrawable once the stay or service is complete and NoLSAF approves it.`
       },
       sales_partner_commission_available: {

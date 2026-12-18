@@ -66,7 +66,8 @@ function useMonthPulse(pathname: string): Pulse {
         get(`/api/admin/finance/payroll/coverage?month=${month}`).catch(() => null),
         get("/api/admin/finance/payroll/remittances/open").catch(() => null),
       ]);
-      const costs = (expenses?.totals ?? []).filter((t: any) => t.currency === "TZS").reduce((s: number, t: any) => s + Number(t.amount || 0), 0);
+      // Every currency in TZS at its locked rate (older APIs: TZS rows only).
+      const costs = (expenses?.totalsTzs ?? (expenses?.totals ?? []).filter((t: any) => t.currency === "TZS")).reduce((s: number, t: any) => s + Number(t.amount || 0), 0);
       const counts = people?.counts ?? {};
       const run = (runs?.items ?? []).find((r: any) => r.periodMonth === month && r.status !== "CANCELLED");
       const covered = coverage?.months?.[0]?.coveragePercent;

@@ -144,12 +144,18 @@ export async function platformExpenses(range: DateRange, toTzs: ToTzs) {
 }
 
 async function readPlatformExpenses(range: DateRange, toTzs: ToTzs) {
-  const rows = await prisma.platformExpense.groupBy({
-    by: ["category", "currency"],
-    where: range ? { incurredAt: range } : {},
-    _sum: { amount: true },
-    _count: { _all: true },
-  });
+  const inRange = range ? { incurredAt: range } : {};
+  // The TZS value locked when each entry was recorded, so a later rate change
+  // never moves a closed month. Old foreign-currency rows not locked yet fall
+  // back to the live rate.
+  const [locked, unlocked] = await Promise.all([
+    prisma.platformExpense.groupBy({ by: ["category"], where: { ...inRange, tzsAmount: { not: null } }, _sum: { tzsAmount: true } }),
+    prisma.platformExpense.groupBy({ by: ["category", "currency"], where: { ...inRange, tzsAmount: null }, _sum: { amount: true } }),
+  ]);
+  const rows = [
+    ...locked.map((r) => ({ category: r.category, tzs: n(r._sum.tzsAmount) })),
+    ...unlocked.map((r) => ({ category: r.category, tzs: toTzs(n(r._sum.amount), r.currency) })),
+  ];
   const entries = await prisma.platformExpense.groupBy({
     by: ["category"],
     where: { reversesExpenseId: null, reversedAt: null, ...(range ? { incurredAt: range } : {}) },
@@ -158,7 +164,7 @@ async function readPlatformExpenses(range: DateRange, toTzs: ToTzs) {
   const byCategory = new Map<string, { amount: number; count: number }>();
   for (const row of rows) {
     const current = byCategory.get(row.category) ?? { amount: 0, count: 0 };
-    current.amount += toTzs(n(row._sum.amount), row.currency);
+    current.amount += row.tzs;
     byCategory.set(row.category, current);
   }
   for (const row of entries) {

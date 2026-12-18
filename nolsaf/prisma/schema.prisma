@@ -2225,6 +2225,10 @@ model SystemSetting {
   /// Karibu pilot controls. Null uses the conservative defaults in lib/karibu.ts.
   karibuSettings Json?
 
+  /// Goals and Route signal thresholds (lib/companyRoute.ts). Null uses the
+  /// defaults there. Every change is audited with its before and after.
+  companySignalThresholds Json?
+
   /// Emergency NRMS QR ordering control. False rejects all public menu/order
   /// requests while leaving staff ordering and records intact.
   nrmsQrOrderingEnabled     Boolean   @default(true)
@@ -11438,6 +11442,14 @@ model PlatformExpense {
   amount   Decimal @db.Decimal(14, 2)
   currency String  @default("TZS") @db.VarChar(3)
 
+  /// The TZS value, locked when the expense is recorded (TZS rows: rate 1).
+  /// Every total uses tzsAmount, so a later rate change never moves a closed
+  /// month. NULL only on USD rows recorded before the lock existed: reports
+  /// fall back to the live rate for those until an admin locks them.
+  fxTzsPerUnit Decimal?  @db.Decimal(18, 6)
+  fxCapturedAt DateTime?
+  tzsAmount    Decimal?  @db.Decimal(14, 2)
+
   /// When the cost belongs (the bill's date or the bonus grant), which is the
   /// date the margin report groups it by.
   incurredAt  DateTime
@@ -12312,4 +12324,130 @@ model LongStayEnquiry {
   @@index([answeredById])
   @@index([salesPartnerId])
   @@map("long_stay_enquiry")
+}
+
+
+// ─── Goals and Route (docs/GOALS_AND_ROUTE.md) ──────────────────────────────
+// NoLSAF's company goals, computed from its own books. Targets are typed,
+// actuals never are: every actual comes from lib/companyMetrics.ts. Every table
+// here is append-only except a goal's status, so history can always be read
+// back exactly as it was.
+
+/// A company goal on one metric from the catalogue (lib/companyMetrics.ts).
+/// The target and deadline live in versions, so a moved target stays visible.
+model CompanyGoal {
+  id        Int    @id @default(autoincrement())
+  /// Opaque reference used in URLs and the UI, never the row id.
+  ref       String @unique @db.VarChar(24)
+  metricKey String @db.VarChar(60)
+  /// AT_LEAST or AT_MOST.
+  direction String @db.VarChar(10)
+  title     String @db.VarChar(160)
+  why       String? @db.VarChar(300)
+  ownerId   Int?
+  parentId  Int?
+  /// Captured from the last sealed month when the goal is created; never typed.
+  baselineValue Decimal? @db.Decimal(22, 4)
+  baselineMonth String?  @db.VarChar(7)
+  /// ACTIVE, MET, MISSED, RETIRED. MET and MISSED are set only by a seal.
+  status        String   @default("ACTIVE") @db.VarChar(10)
+  resultMonth   String?  @db.VarChar(7)
+  retiredAt     DateTime?
+  retiredReason String?  @db.VarChar(300)
+  createdById   Int?
+  createdAt     DateTime @default(now())
+
+  @@index([status])
+  @@index([parentId])
+  @@map("company_goal")
+}
+
+/// One target for a goal. Append only: the newest row is in force.
+model CompanyGoalVersion {
+  id            Int      @id @default(autoincrement())
+  goalId        Int
+  target        Decimal  @db.Decimal(22, 4)
+  /// The EAT month (YYYY-MM) the target must be reached by.
+  deadlineMonth String   @db.VarChar(7)
+  reason        String   @db.VarChar(300)
+  createdById   Int?
+  createdAt     DateTime @default(now())
+
+  @@index([goalId, createdAt])
+  @@map("company_goal_version")
+}
+
+/// A fact the platform cannot see (bank cash, the valuation multiple range),
+/// entered with evidence. Append only: a newer row of the same kind supersedes.
+model CompanyDeclaredFact {
+  id           Int      @id @default(autoincrement())
+  /// CASH or VALUATION_MULTIPLE.
+  kind         String   @db.VarChar(30)
+  value        Decimal? @db.Decimal(22, 4)
+  valueLow     Decimal? @db.Decimal(22, 4)
+  valueHigh    Decimal? @db.Decimal(22, 4)
+  /// The EAT day the fact is true on.
+  asOf         DateTime
+  evidence     String   @db.VarChar(200)
+  reason       String   @db.VarChar(300)
+  recordedById Int?
+  createdAt    DateTime @default(now())
+
+  @@index([kind, asOf])
+  @@map("company_declared_fact")
+}
+
+/// The frozen record of a closed EAT month: every metric with its basis, the
+/// goal versions in force, declared facts used, and a SHA-256 of the whole.
+/// Never updated; a later correction appears in the next month as a restatement.
+model CompanyMonthSeal {
+  id         Int      @id @default(autoincrement())
+  month      String   @unique @db.VarChar(7)
+  snapshot   Json
+  hash       String   @db.Char(64)
+  reason     String   @db.VarChar(300)
+  sealedById Int?
+  sealedAt   DateTime @default(now())
+
+  @@map("company_month_seal")
+}
+
+/// An admin's note on a risk signal (docs/GOALS_AND_ROUTE.md section 8).
+/// Append only. It holds while the signal stays raised without a break from
+/// `month`; signals themselves are never stored here and never deleted.
+model CompanySignalAck {
+  id          Int      @id @default(autoincrement())
+  /// The signal's stable key, e.g. shortRunway or goalOffRoute:gl_xxx.
+  signalKey   String   @db.VarChar(60)
+  /// The EAT month (YYYY-MM) the signal was acknowledged in.
+  month       String   @db.VarChar(7)
+  note        String   @db.VarChar(300)
+  createdById Int?
+  createdAt   DateTime @default(now())
+
+  @@index([signalKey, month])
+  @@map("company_signal_ack")
+}
+
+/// A named point on the route, met only by a seal when its evidence rule is
+/// true (docs/GOALS_AND_ROUTE.md section 6). Never ticked; once met it stays met.
+model CompanyMilestone {
+  id            Int       @id @default(autoincrement())
+  /// Opaque reference used in URLs and the UI, never the row id.
+  ref           String    @unique @db.VarChar(24)
+  name          String    @db.VarChar(160)
+  /// One of the fixed shapes in lib/companyMilestones.ts (AT_SEAL, CONSECUTIVE, PERIOD_SUM).
+  rule          Json
+  /// ACTIVE, MET, RETIRED. MET is set only by a seal.
+  status        String    @default("ACTIVE") @db.VarChar(10)
+  /// The seal that met it.
+  metMonth      String?   @db.VarChar(7)
+  metAt         DateTime?
+  retiredAt     DateTime?
+  retiredReason String?   @db.VarChar(300)
+  createdById   Int?
+  createdAt     DateTime  @default(now())
+
+  @@index([status])
+  @@map("company_milestone")
 }

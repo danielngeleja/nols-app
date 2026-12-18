@@ -258,9 +258,13 @@ router.post("/partners/promote", asyncHandler(async (req: AuthedRequest, res: Re
           nin: true,
           suspendedAt: true,
           isDisabled: true,
+          role: true,
         },
       });
       if (!user) throw new PromotionConflictError("User not found");
+      // Staff never earn sales commission: an admin partner could approve and pay their own money.
+      if (user.id === admin.id) throw new PromotionConflictError("You cannot make your own account a sales partner");
+      if (String(user.role || "").toUpperCase() === "ADMIN") throw new PromotionConflictError("An administrator account cannot be a sales partner");
       if (user.suspendedAt || user.isDisabled === true) {
         throw new PromotionConflictError("Cannot promote a suspended or disabled account");
       }

@@ -10,6 +10,7 @@ import {
   CheckCircle2,
   ChevronRight,
   CircleDollarSign,
+  LayoutDashboard,
   Loader2,
   Lock,
   Plus,
@@ -22,6 +23,8 @@ import {
 import apiClient from "@/lib/apiClient";
 import SalesAdminHeader from "@/components/admin/sales/SalesAdminHeader";
 import SalesPartnerPicker, { type PickedPartner } from "@/components/admin/sales/SalesPartnerPicker";
+import SalesFinanceOverview from "@/components/admin/sales/SalesFinanceOverview";
+import SalesEarningDrawer from "@/components/admin/sales/SalesEarningDrawer";
 
 type Commission = {
   id: number;
@@ -173,7 +176,11 @@ function totals(items: Array<{ amount: number; currency: string }>) {
 }
 
 export default function AdminSalesFinancePage() {
-  const [tab, setTab] = useState<"commissions" | "payouts">("commissions");
+  const [tab, setTab] = useState<"overview" | "commissions" | "payouts">("overview");
+  const [overviewKey, setOverviewKey] = useState(0);
+  const [drawerId, setDrawerId] = useState<number | null>(null);
+  const [selected, setSelected] = useState<Set<number>>(new Set());
+  const [bulkReason, setBulkReason] = useState("");
   const [commissions, setCommissions] = useState<Commission[]>([]);
   const [payouts, setPayouts] = useState<Payout[]>([]);
   const [whtRate, setWhtRate] = useState(0);
@@ -224,6 +231,7 @@ export default function AdminSalesFinancePage() {
         }),
       ]);
       setCommissions(commissionResponse.data?.commissions || []);
+      setSelected(new Set());
       setPayouts(payoutResponse.data?.payouts || []);
       setWhtRate(Number(payoutResponse.data?.withholdingTaxRate || 0));
       // Optional: absent until the withdrawal migration is applied.
@@ -257,6 +265,36 @@ export default function AdminSalesFinancePage() {
       await load();
     } catch (cause: any) {
       setError(errorMessage(cause, `Commission ${action} failed.`));
+    } finally {
+      setBusy("");
+    }
+  };
+
+  const eligibleShown = commissions.filter((c) => c.status === "ELIGIBLE");
+  const selectedItems = eligibleShown.filter((c) => selected.has(c.id));
+  const selectedTotal = selectedItems.reduce((sum, c) => sum + Number(c.commissionAmount || 0), 0);
+  const toggle = (id: number) => setSelected((prev) => {
+    const next = new Set(prev);
+    if (next.has(id)) next.delete(id); else next.add(id);
+    return next;
+  });
+
+  // One finance code and one reason for many eligible earnings; each is still approved and audited on its own.
+  const approveSelected = async () => {
+    const note = bulkReason.trim();
+    if (note.length < 5) return setError("Enter an audit reason of at least 5 characters.");
+    setBusy("bulk");
+    setError("");
+    setNotice("");
+    try {
+      const { data } = await apiClient.post("/api/admin/sales/commissions/approve-bulk", { ids: selectedItems.map((c) => c.id), reason: note });
+      const skipped = Array.isArray(data?.skipped) ? data.skipped.length : 0;
+      setNotice(`${data?.approved ?? 0} earning${data?.approved === 1 ? "" : "s"} approved, ${money(Number(data?.total || 0), "TZS")} now withdrawable.${skipped ? ` ${skipped} skipped because they changed or are your own.` : ""}`);
+      setBulkReason("");
+      setOverviewKey((k) => k + 1);
+      await load();
+    } catch (cause: any) {
+      setError(errorMessage(cause, "Bulk approval failed."));
     } finally {
       setBusy("");
     }
@@ -321,13 +359,14 @@ export default function AdminSalesFinancePage() {
         salesPartnerId: partnerId,
         propertyId,
         amount,
-        currency: adjustment.currency,
+        currency: "TZS",
         reason: adjustment.reason.trim(),
       });
       setAdjustment({ salesPartnerId: "", propertyId: "", amount: "", currency: "TZS", reason: "" });
       setAdjustPartner(null);
       setAdjustOpen(false);
-      setNotice("Manual ledger adjustment created and made available.");
+      setNotice("Adjustment recorded and the partner was told.");
+      setOverviewKey((k) => k + 1);
       await load();
     } catch (cause: any) {
       setError(errorMessage(cause, "Could not create the adjustment."));
@@ -336,11 +375,11 @@ export default function AdminSalesFinancePage() {
     }
   };
 
-  const flow = tab === "commissions" ? COMMISSION_FLOW : PAYOUT_FLOW;
-  const off = tab === "commissions" ? COMMISSION_OFF : PAYOUT_OFF;
-  const currentStatus = tab === "commissions" ? commissionStatus : payoutStatus;
-  const setCurrentStatus = (value: string) => (tab === "commissions" ? setCommissionStatus(value) : setPayoutStatus(value));
-  const visibleCount = tab === "commissions" ? commissions.length : payouts.length;
+  const flow = tab === "payouts" ? PAYOUT_FLOW : COMMISSION_FLOW;
+  const off = tab === "payouts" ? PAYOUT_OFF : COMMISSION_OFF;
+  const currentStatus = tab === "payouts" ? payoutStatus : commissionStatus;
+  const setCurrentStatus = (value: string) => (tab === "payouts" ? setPayoutStatus(value) : setCommissionStatus(value));
+  const visibleCount = tab === "payouts" ? payouts.length : commissions.length;
   const adjustAmount = Number(adjustment.amount);
 
   return (
@@ -365,10 +404,11 @@ export default function AdminSalesFinancePage() {
             tone: "good",
           },
         ]}
-        onRefresh={() => void load()}
+        onRefresh={() => { setOverviewKey((k) => k + 1); void load(); }}
         loading={loading}
         refreshLabel="Refresh sales finance data"
         tabs={[
+          { key: "overview", label: "Overview", Icon: LayoutDashboard },
           { key: "commissions", label: "Commissions", Icon: CircleDollarSign, count: commissions.length },
           { key: "payouts", label: "Payouts", Icon: Send, count: payouts.length },
         ]}
@@ -432,6 +472,16 @@ export default function AdminSalesFinancePage() {
         </section>
       )}
 
+      {tab === "overview" ? (
+        <SalesFinanceOverview
+          refreshKey={overviewKey}
+          onJump={(jump) => {
+            if (jump.tab === "payouts") setPayoutStatus(jump.status); else setCommissionStatus(jump.status);
+            setTab(jump.tab);
+          }}
+        />
+      ) : (
+      <>
       {/* Lifecycle track: pick a stage to work on */}
       <section className="rounded-2xl border border-solid border-neutral-200 bg-white p-2">
         <div className={`grid grid-cols-2 gap-2 ${flow.length === 5 ? "lg:grid-cols-5" : "lg:grid-cols-4"}`}>
@@ -522,7 +572,7 @@ export default function AdminSalesFinancePage() {
               <span className="inline-flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-lg bg-violet-50 text-violet-700"><RotateCcw className="h-4 w-4" /></span>
               <div>
                 <p className="m-0 text-sm font-semibold text-neutral-900">Manual ledger adjustment</p>
-                <p className="m-0 mt-0.5 text-xs text-neutral-500">A positive amount credits the partner; a negative amount recovers money. Both stay in the audit trail.</p>
+                <p className="m-0 mt-0.5 text-xs text-neutral-500">A positive amount credits the partner; a negative amount recovers money. Up to TZS 2,000,000 either way, in TZS only. The partner is told, and a credit always sends their next withdrawal to review.</p>
               </div>
             </div>
             <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-[repeat(2,minmax(0,1fr))_minmax(0,1.1fr)_6rem_minmax(0,1.6fr)]">
@@ -534,7 +584,7 @@ export default function AdminSalesFinancePage() {
                 </select>
               </label>
               <label className="text-[11px] font-semibold text-neutral-600">Amount *<input className={`${fieldClass} mt-1`} type="number" value={adjustment.amount} onChange={(e) => setAdjustment({ ...adjustment, amount: e.target.value })} placeholder="50000 or -50000" /></label>
-              <label className="text-[11px] font-semibold text-neutral-600">Currency<input className={`${fieldClass} mt-1`} maxLength={3} value={adjustment.currency} onChange={(e) => setAdjustment({ ...adjustment, currency: e.target.value.toUpperCase() })} placeholder="TZS" /></label>
+              <div className="text-[11px] font-semibold text-neutral-600">Currency<span className="mt-1 flex min-h-10 items-center rounded-lg border border-solid border-neutral-200 bg-neutral-50 px-3 text-sm font-normal text-neutral-600">TZS</span></div>
               <label className="text-[11px] font-semibold text-neutral-600 sm:col-span-2 lg:col-span-1">Audit reason *<input className={`${fieldClass} mt-1`} value={adjustment.reason} onChange={(e) => setAdjustment({ ...adjustment, reason: e.target.value })} placeholder="Why this adjustment is needed" /></label>
             </div>
             <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
@@ -565,6 +615,29 @@ export default function AdminSalesFinancePage() {
             <p className="m-0 mt-1 text-xs text-neutral-500">{query ? "Try another search." : "Pick another stage above to see other records."}</p>
           </div>
         ) : tab === "commissions" ? (
+          <>
+          {eligibleShown.length > 0 && (
+            <div className="sticky top-0 z-10 flex flex-wrap items-center gap-3 border-0 border-t border-solid border-neutral-100 bg-white/95 px-4 py-2.5 backdrop-blur sm:px-5">
+              <label className="inline-flex items-center gap-2 text-xs font-semibold text-neutral-700">
+                <input
+                  type="checkbox"
+                  className="h-4 w-4 accent-emerald-700"
+                  checked={selectedItems.length > 0 && selectedItems.length === eligibleShown.length}
+                  ref={(el) => { if (el) el.indeterminate = selectedItems.length > 0 && selectedItems.length < eligibleShown.length; }}
+                  onChange={() => setSelected(selectedItems.length === eligibleShown.length ? new Set() : new Set(eligibleShown.map((c) => c.id)))}
+                />
+                {selectedItems.length ? `${selectedItems.length} selected · ${money(selectedTotal, "TZS")}` : `Select eligible (${eligibleShown.length})`}
+              </label>
+              {selectedItems.length > 0 && (
+                <div className="ml-auto flex min-w-0 flex-1 flex-wrap items-center justify-end gap-2 sm:flex-none">
+                  <input className={`${fieldClass} min-h-9 sm:w-72`} value={bulkReason} onChange={(e) => setBulkReason(e.target.value)} placeholder="One audit reason for all (required)" aria-label="Audit reason for the selected earnings" />
+                  <button type="button" disabled={!!busy || bulkReason.trim().length < 5} onClick={() => void approveSelected()} className={`${primaryButton} min-h-9`}>
+                    {busy === "bulk" ? <Loader2 className="h-4 w-4 animate-spin" /> : <BadgeCheck className="h-4 w-4" />} Approve {selectedItems.length}
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
           <ul className={`m-0 list-none p-0 transition-opacity ${loading ? "opacity-60" : ""}`}>
             {commissions.map((item) => {
               const stage = stageFor([...COMMISSION_FLOW, ...COMMISSION_OFF], item.status);
@@ -575,12 +648,21 @@ export default function AdminSalesFinancePage() {
               const name = tidyName(item.salesPartner.user.name) || item.salesPartner.user.email || "Partner";
               const negative = Number(item.commissionAmount) < 0;
               return (
-                <li key={item.id} className="grid gap-4 border-0 border-t border-solid border-neutral-100 px-4 py-4 sm:px-5 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,0.7fr)_minmax(300px,1fr)] lg:items-center">
+                <li key={item.id} className={`grid gap-4 border-0 border-t border-solid border-neutral-100 px-4 py-4 transition-colors sm:px-5 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,0.7fr)_minmax(300px,1fr)] lg:items-center ${selected.has(item.id) ? "bg-emerald-50/50" : ""}`}>
                   <div className="flex min-w-0 items-start gap-3">
+                    {canApprove ? (
+                      <input
+                        type="checkbox"
+                        checked={selected.has(item.id)}
+                        onChange={() => toggle(item.id)}
+                        aria-label={`Select the earning of ${name}${item.property?.title ? ` on ${item.property.title}` : ""} for approval`}
+                        className="mt-2.5 h-4 w-4 flex-shrink-0 accent-emerald-700"
+                      />
+                    ) : null}
                     <span className="inline-flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full bg-neutral-900 text-[11px] font-semibold text-white">{initials(name)}</span>
                     <div className="min-w-0">
                       <p className="m-0 flex flex-wrap items-center gap-x-2 text-sm">
-                        <span className="truncate font-semibold text-neutral-900">{name}</span>
+                        <button type="button" onClick={() => setDrawerId(item.id)} className="truncate border-0 bg-transparent p-0 text-left text-sm font-semibold text-neutral-900 underline-offset-2 hover:text-emerald-800 hover:underline [font-family:inherit]" title="Open the full calculation and history">{name}</button>
                         <span className="font-mono text-xs text-neutral-500">{item.salesPartner.agentCode}</span>
                       </p>
                       <p className="m-0 mt-0.5 flex items-center gap-1.5 truncate text-xs text-neutral-500">
@@ -602,7 +684,7 @@ export default function AdminSalesFinancePage() {
 
                   {canApprove || canReverse ? (
                     <div className="flex min-w-0 flex-col gap-2 sm:flex-row">
-                      <input className={fieldClass} value={reason[key] || ""} onChange={(e) => setReason({ ...reason, [key]: e.target.value })} placeholder="Audit reason (required)" aria-label={`Audit reason for commission ${item.id}`} />
+                      <input className={fieldClass} value={reason[key] || ""} onChange={(e) => setReason({ ...reason, [key]: e.target.value })} placeholder="Audit reason (required)" aria-label={`Audit reason for the earning of ${name}`} />
                       <div className="flex flex-shrink-0 gap-2">
                         {canApprove && (
                           <button type="button" disabled={!!busy || note.length < 5} onClick={() => void commissionAction(item, "approve")} className={primaryButton}>
@@ -623,6 +705,7 @@ export default function AdminSalesFinancePage() {
               );
             })}
           </ul>
+          </>
         ) : (
           <ul className={`m-0 list-none p-0 transition-opacity ${loading ? "opacity-60" : ""}`}>
             {payouts.map((item) => {
@@ -727,9 +810,13 @@ export default function AdminSalesFinancePage() {
         )}
 
         <p className="m-0 flex items-center gap-1.5 border-0 border-t border-solid border-neutral-100 px-4 py-2.5 text-[11px] text-neutral-400 sm:px-5">
-          <Lock className="h-3 w-3" /> Every action needs an audit reason and Finance OTP verification.
+          <Lock className="h-3 w-3" /> Every action needs an audit reason and Finance OTP verification. No one can approve, credit or pay their own partner account.
         </p>
       </section>
+      </>
+      )}
+
+      <SalesEarningDrawer commissionId={drawerId} onClose={() => setDrawerId(null)} />
     </div>
   );
 }

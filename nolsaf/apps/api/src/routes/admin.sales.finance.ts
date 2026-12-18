@@ -12,6 +12,8 @@ import { notifyUser } from "../lib/notifications.js";
 import { CANCELLED_BOOKING_STATUSES, SETTLED_CANCELLATION_STATUSES } from "../lib/salesCommission.js";
 import { sanitizeText } from "../lib/sanitize.js";
 import { earningRef } from "../lib/salesReference.js";
+import { customerBookingReference } from "../lib/customerBookingReference.js";
+import { financeOverview, monthlyStatement, reconcilePayouts, statementCsv } from "../lib/salesFinanceOverview.js";
 import {
   calculateSalesPayoutApproval,
   canApproveCommission,
@@ -23,6 +25,11 @@ import { SalesWithdrawalError, clearSalesPayoutHold, placeSalesPayoutHold } from
 
 const router = Router();
 const db = prisma as any;
+
+/** Largest manual credit or debit, either way. Bigger corrections are split and each explained. */
+export const MANUAL_ADJUSTMENT_MAX_TZS = 2_000_000;
+/** Stay earnings whose booking can be cancelled after they are locked in a payout. */
+const STAY_EARNING_TYPES = ["MARKETPLACE_BOOKING", "AGENCY_STAY", "DISTRIBUTION_REFERRAL"];
 
 router.use(
   requireAuth as RequestHandler,
@@ -53,13 +60,28 @@ const approvePayoutSchema = z.object({
 const adjustmentSchema = z.object({
   salesPartnerId: z.coerce.number().int().positive(),
   propertyId: z.coerce.number().int().positive().nullable().optional(),
-  amount: z.coerce.number().finite().refine((value) => value !== 0, "Amount cannot be zero"),
-  currency: z.string().trim().length(3).transform((value) => value.toUpperCase()),
+  amount: z.coerce.number().finite()
+    .refine((value) => value !== 0, "Amount cannot be zero")
+    .refine((value) => Math.abs(value) <= MANUAL_ADJUSTMENT_MAX_TZS, `An adjustment can be at most TSh ${MANUAL_ADJUSTMENT_MAX_TZS.toLocaleString("en-US")} either way`),
+  // Withdrawals only add up TZS, so any other currency would be stranded.
+  currency: z.string().trim().transform((value) => value.toUpperCase()).refine((value) => value === "TZS", "Adjustments are in TZS only").optional().default("TZS"),
   reason,
 }).strict();
 
 class FinanceConflictError extends Error {}
 class FinanceNotFoundError extends Error {}
+class FinanceSelfDealingError extends Error {}
+
+/**
+ * No admin decides money for their own partner account: not approving it,
+ * not crediting it, not paying it, not lifting its freeze. Recorded actions
+ * are not enough on their own when one person holds every role.
+ */
+function assertNotSelf(req: AuthedRequest, partnerUserId: number | null | undefined) {
+  if (partnerUserId != null && Number(partnerUserId) === Number(req.user!.id)) {
+    throw new FinanceSelfDealingError("You cannot act on your own sales partner earnings or payouts. Ask another administrator.");
+  }
+}
 
 function invalid(res: Response, parsed: { success: boolean; error?: any }) {
   if (parsed.success) return false;
@@ -71,6 +93,8 @@ function number(value: unknown) {
   return Number(value || 0);
 }
 
+const n2 = (value: number) => Math.round(value * 100) / 100;
+
 function auditData(req: AuthedRequest, action: string, entity: string, entityId: number, beforeJson: any, afterJson: any) {
   return {
     actorId: req.user!.id,
@@ -78,7 +102,8 @@ function auditData(req: AuthedRequest, action: string, entity: string, entityId:
     action,
     entity,
     entityId,
-    ip: req.headers["x-forwarded-for"]?.toString().split(",")[0]?.trim() || req.socket.remoteAddress || null,
+    // req.ip honours the app's trust-proxy hops; the first X-Forwarded-For entry is whatever the caller wrote.
+    ip: req.ip || req.socket.remoteAddress || null,
     ua: String(req.headers["user-agent"] || "") || null,
     beforeJson,
     afterJson,
@@ -138,6 +163,134 @@ router.get("/commissions", limitSalesAdminRead, asyncHandler(async (req: AuthedR
   });
 }));
 
+/** GET /api/admin/sales/finance/overview: what NoLSAF owes, the last 6 months, who owes NoLSAF. */
+router.get("/finance/overview", limitSalesAdminRead, asyncHandler(async (_req: AuthedRequest, res: Response) => {
+  res.setHeader("Cache-Control", "no-store");
+  const [overview, reconciliation] = await Promise.all([financeOverview(db), reconcilePayouts(db)]);
+  res.json({ ...overview, reconciliation });
+}));
+
+/** GET /api/admin/sales/finance/statement?month=YYYY-MM[&format=csv]. The CSV is a recorded export. */
+router.get("/finance/statement", limitSalesAdminRead, asyncHandler(async (req: AuthedRequest, res: Response) => {
+  res.setHeader("Cache-Control", "no-store");
+  const month = String(req.query.month || "");
+  const statement = await monthlyStatement(db, month);
+  if (!statement) return res.status(400).json({ error: "Choose a month as YYYY-MM" });
+  if (req.query.format !== "csv") return res.json(statement);
+  // A download of partner money leaves NoLSAF: it needs the finance code and is
+  // recorded first. If the record cannot be written, nothing is exported.
+  return requireAdminFinanceGrant(req as any, res, async () => {
+    try {
+      await db.auditLog.create({ data: auditData(req, "SALES_FINANCE_STATEMENT_EXPORT", "SALES_FINANCE", 0, null, { month, rows: statement.rows.length, format: "csv" }) });
+    } catch {
+      return res.status(503).json({ error: "The export could not be recorded, so it was not created. Try again." });
+    }
+    res.setHeader("Content-Type", "text/csv; charset=utf-8");
+    res.setHeader("Content-Disposition", `attachment; filename="nolsaf-sales-statement-${month}.csv"`);
+    return res.send(statementCsv(statement));
+  });
+}));
+
+/** GET /api/admin/sales/commissions/:id/detail: calculation, source, payout and history. */
+router.get("/commissions/:id/detail", limitSalesAdminRead, asyncHandler(async (req: AuthedRequest, res: Response) => {
+  const params = idSchema.safeParse(req.params);
+  if (invalid(res, params)) return;
+  const id = params.data!.id;
+  const row = await db.salesCommission.findUnique({
+    where: { id },
+    include: {
+      property: { select: { title: true } },
+      salesPartner: { select: { agentCode: true, user: { select: { name: true, fullName: true } } } },
+      contract: { select: { contractNumber: true } },
+      payoutItem: { select: { payout: { select: { referenceNumber: true, status: true, requestedAt: true, paidAt: true } } } },
+    },
+  });
+  if (!row) return res.status(404).json({ error: "Commission not found" });
+  const [history, offsets, booking] = await Promise.all([
+    db.auditLog.findMany({ where: { entity: "SALES_COMMISSION", entityId: id }, orderBy: { createdAt: "asc" }, take: 50, select: { action: true, actorId: true, actorRole: true, createdAt: true, afterJson: true } }),
+    db.salesCommission.findMany({ where: { reversalOfId: id }, select: { status: true, commissionAmount: true, earnedAt: true } }),
+    row.sourceBookingId
+      ? db.booking.findUnique({ where: { id: row.sourceBookingId }, select: { status: true, checkIn: true, checkOut: true } }).catch(() => null)
+      : null,
+  ]);
+  const actorIds = [...new Set(history.map((h: any) => h.actorId).filter(Boolean))];
+  const actors = actorIds.length ? await db.user.findMany({ where: { id: { in: actorIds } }, select: { id: true, name: true, fullName: true } }) : [];
+  const actorName = new Map<number, string>(actors.map((a: any) => [a.id, a.fullName || a.name || "Admin"]));
+  res.json({
+    commission: {
+      id: row.id,
+      reference: earningRef(row.id),
+      type: row.type,
+      status: row.status,
+      partner: { agentCode: row.salesPartner?.agentCode, name: row.salesPartner?.user?.fullName || row.salesPartner?.user?.name || null },
+      property: row.property?.title ?? null,
+      contractNumber: row.contract?.contractNumber ?? null,
+      description: row.description,
+      currency: row.currency,
+      grossAmount: number(row.grossAmount),
+      taxAmount: number(row.taxAmount),
+      processingFeeAmount: number(row.processingFeeAmount),
+      refundAmount: number(row.refundAmount),
+      discountAmount: number(row.discountAmount),
+      eligibleNetRevenue: number(row.eligibleNetRevenue),
+      commissionRate: number(row.commissionRate),
+      commissionAmount: number(row.commissionAmount),
+      earnedAt: row.earnedAt, eligibleAt: row.eligibleAt, approvedAt: row.approvedAt, availableAt: row.availableAt, paidAt: row.paidAt, reversedAt: row.reversedAt,
+      reversalReason: row.reversalReason, adjustmentReason: row.adjustmentReason, heldReason: row.heldForReviewAt ? row.heldReason : null,
+      booking: booking && row.sourceBookingId ? { reference: customerBookingReference(row.sourceBookingId), status: booking.status, checkIn: booking.checkIn, checkOut: booking.checkOut } : null,
+      payout: row.payoutItem?.payout ?? null,
+      offsets: offsets.map((o: any) => ({ status: o.status, amount: number(o.commissionAmount), at: o.earnedAt })),
+    },
+    history: history.map((h: any) => ({
+      action: h.action,
+      by: h.actorId ? actorName.get(h.actorId) || "Admin" : h.actorRole === "SYSTEM" ? "System" : h.actorRole || "System",
+      at: h.createdAt,
+      reason: (h.afterJson as any)?.reason ?? null,
+    })),
+  });
+}));
+
+/**
+ * POST /api/admin/sales/commissions/approve-bulk  { ids: number[], reason }
+ * One finance code, one reason, up to 100 eligible earnings. Each is approved
+ * on its own (status-guarded and audited), so one that changed is skipped
+ * without undoing the rest; the admin's own earnings are always skipped.
+ */
+router.post("/commissions/approve-bulk", limitSalesAdminWrite, requireAdminFinanceGrant, asyncHandler(async (req: AuthedRequest, res: Response) => {
+  const parsed = z.object({ ids: z.array(z.coerce.number().int().positive()).min(1).max(100), reason }).strict().safeParse(req.body);
+  if (invalid(res, parsed)) return;
+  const ids = [...new Set(parsed.data!.ids)];
+  const now = new Date();
+  const approved: Array<{ id: number; userId: number; amount: number; currency: string; propertyName: string | null }> = [];
+  const skipped: Array<{ id: number; reason: string }> = [];
+  for (const id of ids) {
+    const outcome = await db.$transaction(async (tx: any) => {
+      const current = await tx.salesCommission.findUnique({
+        where: { id },
+        select: { status: true, commissionAmount: true, currency: true, salesPartner: { select: { userId: true } }, property: { select: { title: true } } },
+      });
+      if (!current) return { skip: "Not found" };
+      if (Number(current.salesPartner?.userId) === Number(req.user!.id)) return { skip: "Your own earning" };
+      if (!canApproveCommission(current.status)) return { skip: `Now ${String(current.status).toLowerCase()}` };
+      const changed = await tx.salesCommission.updateMany({
+        where: { id, status: "ELIGIBLE", payoutItem: null },
+        data: { status: "AVAILABLE", approvedAt: now, approvedById: req.user!.id, availableAt: now },
+      });
+      if (changed.count !== 1) return { skip: "Changed by another request" };
+      await tx.auditLog.create({
+        data: auditData(req, "SALES_COMMISSION_APPROVE", "SALES_COMMISSION", id, { status: current.status }, { status: "AVAILABLE", approvedAt: now, reason: parsed.data!.reason, bulk: true }),
+      });
+      return { ok: current };
+    });
+    if ("skip" in outcome) skipped.push({ id, reason: outcome.skip as string });
+    else approved.push({ id, userId: outcome.ok.salesPartner.userId, amount: number(outcome.ok.commissionAmount), currency: outcome.ok.currency, propertyName: outcome.ok.property?.title ?? null });
+  }
+  for (const item of approved) {
+    await notifyUser(item.userId, "sales_partner_commission_available", { commissionRef: earningRef(item.id), amount: item.amount, currency: item.currency, propertyName: item.propertyName }).catch(() => {});
+  }
+  res.json({ ok: true, approved: approved.length, total: n2(approved.reduce((s, a) => s + a.amount, 0)), skipped });
+}));
+
 router.post("/commissions/:id/approve", limitSalesAdminWrite, requireAdminFinanceGrant, asyncHandler(async (req: AuthedRequest, res: Response) => {
   const params = idSchema.safeParse(req.params);
   const parsed = actionSchema.safeParse(req.body);
@@ -150,6 +303,7 @@ router.post("/commissions/:id/approve", limitSalesAdminWrite, requireAdminFinanc
       include: { salesPartner: { select: { userId: true } }, property: { select: { title: true } } },
     });
     if (!current) throw new FinanceNotFoundError("Commission not found");
+    assertNotSelf(req, current.salesPartner?.userId);
     if (!canApproveCommission(current.status)) throw new FinanceConflictError("Only an ELIGIBLE commission can be approved");
     const changed = await tx.salesCommission.updateMany({
       where: { id, status: "ELIGIBLE", payoutItem: null },
@@ -164,6 +318,7 @@ router.post("/commissions/:id/approve", limitSalesAdminWrite, requireAdminFinanc
     return current;
   });
   await notifyUser(result.salesPartner.userId, "sales_partner_commission_available", {
+    commissionRef: earningRef(id),
     amount: number(result.commissionAmount),
     currency: result.currency,
     propertyName: result.property?.title,
@@ -260,6 +415,7 @@ router.post("/commissions/adjustments", limitSalesAdminWrite, requireAdminFinanc
       select: {
         id: true,
         status: true,
+        userId: true,
         contracts: {
           where: { status: { in: ["ACTIVE", "EXPIRING"] }, startsAt: { lte: now }, expiresAt: { gt: now } },
           orderBy: { expiresAt: "desc" },
@@ -269,6 +425,7 @@ router.post("/commissions/adjustments", limitSalesAdminWrite, requireAdminFinanc
       },
     });
     if (!partner) throw new FinanceNotFoundError("Sales partner not found");
+    assertNotSelf(req, partner.userId);
     if (partner.status !== "ACTIVE" || !partner.contracts[0]) throw new FinanceConflictError("Partner has no active earning contract");
     if (input.propertyId) {
       const attributed = await tx.propertySalesAttribution.findFirst({
@@ -312,9 +469,17 @@ router.post("/commissions/adjustments", limitSalesAdminWrite, requireAdminFinanc
         reason: input.reason,
       }),
     });
-    return created;
+    return { created, partnerUserId: partner.userId };
   });
-  res.status(201).json({ commission: { id: adjustment.id, status: adjustment.status, amount: number(adjustment.commissionAmount) } });
+  // The partner always hears about money added to or taken from their balance.
+  await notifyUser(adjustment.partnerUserId, "sales_partner_adjustment", {
+    commissionRef: earningRef(adjustment.created.id),
+    amount: input.amount,
+    currency: input.currency,
+    reason: input.reason,
+    href: "/sales/earnings",
+  }).catch(() => {});
+  res.status(201).json({ commission: { id: adjustment.created.id, status: adjustment.created.status, amount: number(adjustment.created.commissionAmount) } });
 }));
 
 router.get("/payouts", limitSalesAdminRead, asyncHandler(async (req: AuthedRequest, res: Response) => {
@@ -391,6 +556,8 @@ router.post("/payout-holds/:id/clear", limitSalesAdminWrite, requireAdminFinance
   const params = idSchema.safeParse(req.params);
   const parsed = actionSchema.safeParse(req.body);
   if (invalid(res, params) || invalid(res, parsed)) return;
+  const held = await db.salesPartnerProfile.findUnique({ where: { id: params.data!.id }, select: { userId: true } });
+  assertNotSelf(req, held?.userId);
   try {
     await clearSalesPayoutHold(params.data!.id, req.user!.id, parsed.data!.reason);
   } catch (error) {
@@ -413,14 +580,16 @@ router.post("/payouts/:id/approve", limitSalesAdminWrite, requireAdminFinanceGra
       include: { items: true, salesPartner: { select: { userId: true } } },
     });
     if (!current) throw new FinanceNotFoundError("Payout request not found");
+    assertNotSelf(req, current.salesPartner?.userId);
     if (!canTransitionSalesPayout(current.status, "APPROVED")) throw new FinanceConflictError("Payout cannot be approved in its current state");
     if (!current.items.length) throw new FinanceConflictError("Payout has no locked earnings");
     // Never pay out commission on a stay that was cancelled or refunded after the
-    // partner requested this payout. Finance rejects it and the partner requests again.
+    // partner requested this payout (every stay earning, not only marketplace:
+    // the reversal sweep skips earnings already locked in a payout).
     const lockedBookingCommissions = await tx.salesCommission.findMany({
       where: {
         id: { in: current.items.map((item: any) => item.commissionId) },
-        type: "MARKETPLACE_BOOKING",
+        type: { in: STAY_EARNING_TYPES },
         sourceBookingId: { not: null },
       },
       select: { id: true, sourceBookingId: true },
@@ -437,7 +606,7 @@ router.post("/payouts/:id/approve", limitSalesAdminWrite, requireAdminFinanceGra
         select: { id: true },
       });
       if (cancelled) {
-        throw new FinanceConflictError(`Booking #${cancelled.id} in this payout was cancelled or refunded. Reject this payout so the partner can request again without it.`);
+        throw new FinanceConflictError("A stay in this payout was cancelled or refunded. Reject this payout so the partner can request again without it.");
       }
     }
     let amounts;
@@ -515,6 +684,10 @@ router.post("/payouts/:id/reject", limitSalesAdminWrite, requireAdminFinanceGran
 // SalesCommission rows to "PAID" once AzamPay confirms.
 
 const financeErrorHandler: ErrorRequestHandler = (error: any, _req, res, next) => {
+  if (error instanceof FinanceSelfDealingError) {
+    res.status(403).json({ error: error.message, code: "SELF_DEALING" });
+    return;
+  }
   if (error instanceof FinanceNotFoundError) {
     res.status(404).json({ error: error.message });
     return;

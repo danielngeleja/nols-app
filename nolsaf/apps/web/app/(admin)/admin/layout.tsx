@@ -61,7 +61,8 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
   // self-contained finance workspace with its own sidebar and exit.
   // Sales (partners, teams, their payouts) is the same kind of workspace.
   // Event hire (venues, date requests, bookings, deposits, payouts) too.
-  if (pathname.startsWith("/admin/disbursements") || pathname.startsWith("/admin/expenses") || pathname.startsWith("/admin/sales") || pathname === "/admin/event-hire" || pathname.startsWith("/admin/event-hire/")) {
+  // Goals and Route (company goals, monthly seals, the printed pack) too.
+  if (pathname.startsWith("/admin/disbursements") || pathname.startsWith("/admin/expenses") || pathname.startsWith("/admin/sales") || pathname === "/admin/event-hire" || pathname.startsWith("/admin/event-hire/") || pathname === "/admin/goals" || pathname.startsWith("/admin/goals/")) {
     return <div className="min-h-screen min-w-0 bg-neutral-100"><WorkspaceTransition />{children}</div>;
   }
 

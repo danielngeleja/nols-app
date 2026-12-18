@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import React from "react";
-import { Home, LayoutDashboard, Users, Truck, LineChart, Building2, Calendar, FileText, Wallet, Settings, ChevronDown, ChevronLeft, ChevronRight, ShieldCheck, Receipt, ListFilter, Award, Megaphone, UserPlus, Trophy, Bell, BarChart3, Activity, Eye, Briefcase, MessageSquare, Ban, Bot, Gift, KeyRound, Play, Calculator, AlertTriangle, TrendingUp, Coins, MapPin, Hotel, Send, Handshake, BadgeCheck, Smartphone, ClipboardCheck, MessageCircleQuestion, CalendarRange, PartyPopper } from "lucide-react";
+import { Home, LayoutDashboard, Users, Truck, LineChart, Building2, Calendar, FileText, Wallet, Settings, ChevronDown, ChevronLeft, ChevronRight, ShieldCheck, Receipt, ListFilter, Award, Megaphone, UserPlus, Trophy, Bell, BarChart3, Activity, Eye, Briefcase, MessageSquare, Ban, Bot, Gift, KeyRound, Play, Calculator, AlertTriangle, TrendingUp, Coins, MapPin, Hotel, Send, Handshake, BadgeCheck, Smartphone, ClipboardCheck, MessageCircleQuestion, CalendarRange, PartyPopper, Target } from "lucide-react";
 import { useEffect, useState } from "react";
 import apiClient from "@/lib/apiClient";
 import { useAdminNavCounts } from "@/lib/useAdminNavCounts";
@@ -384,6 +384,7 @@ export const ADMIN_NAV_PAGES: Array<{ href: string; label: string; section: stri
   { href: "/admin/finance", label: "All Revenue", section: "Pages" },
   { href: "/admin/channels", label: "Channels", section: "Pages" },
   { href: "/admin/expenses", label: "Expenses", section: "Pages" },
+  { href: "/admin/goals", label: "Goals and Route", section: "Pages" },
   { href: "/admin/action-center", label: "Action Center", section: "Pages" },
   { href: "/admin/disbursements", label: "Disbursements", section: "Pages" },
   ...([
@@ -749,6 +750,9 @@ export default function AdminNav({ variant = "light", collapsed = false }: { var
 
         {/* NoLSAF's own costs; turns All Revenue into a contribution and net margin. */}
         <Item href="/admin/expenses" label="Expenses" Icon={Receipt} collapsed={collapsed} path={path} variant={variant} />
+
+        {/* Company goals and the route to them: a self-contained workspace like Sales (opens its own page). */}
+        <Item href="/admin/goals" label="Goals and Route" Icon={Target} collapsed={collapsed} path={path} variant={variant} />
 
         {/* Sales partners, teams and their payouts: a self-contained workspace like Expenses. */}
         <Item href="/admin/sales/partners" label="Sales partners" Icon={Briefcase} collapsed={collapsed} path={path} variant={variant} />

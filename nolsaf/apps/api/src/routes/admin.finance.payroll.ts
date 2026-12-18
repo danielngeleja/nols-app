@@ -12,6 +12,7 @@ import { eligibleEmployeesWhere, monthBounds, monthCoverage, yearCoverage } from
 import { SALES_COMMISSION_COST_WHERE } from "../lib/platformMargin.js";
 import { payslipVerificationToken } from "../lib/payslipSeal.js";
 import { BASE_CURRENCY, getFxRates } from "../lib/fx.js";
+import { tzsLock } from "../lib/expenseFx.js";
 
 /**
  * Payroll for NoLSAF's own staff, inside the Expenses workspace.
@@ -870,6 +871,7 @@ router.post("/runs/:id(\\d+)/pay", ...writeGuards, (req, res) => {
           reference: run.runNumber,
           amount: n(run.employerCost).toFixed(2),
           currency: "TZS",
+          ...tzsLock(n(run.employerCost)),
           // Booked to the month the pay is for, so it lands in that month's margin.
           incurredAt: eatDay(last, true),
           periodStart: eatDay(first),

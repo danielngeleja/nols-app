@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { BookOpenText, Loader2, Percent, Plus, ReceiptText, RefreshCw, RotateCcw, X } from "lucide-react";
+import { BookOpenText, Loader2, Lock, Percent, Plus, ReceiptText, RefreshCw, RotateCcw, X } from "lucide-react";
 import { CommandCanvas, eyebrow, panel } from "@/components/admin/commandUi";
 import { LockedCard } from "../_shared";
 import RecordExpenseDialog from "./RecordExpenseDialog";
@@ -23,6 +23,9 @@ type Expense = {
   reference: string | null;
   amount: number;
   currency: string;
+  /** Locked when recorded. Null only on an old foreign-currency entry. */
+  fxTzsPerUnit: number | null;
+  tzsAmount: number | null;
   incurredAt: string;
   periodStart: string | null;
   periodEnd: string | null;
@@ -38,6 +41,10 @@ type ListResponse = {
   page: number;
   pageSize: number;
   totals: Array<{ category: string; currency: string; amount: number }>;
+  /** Every currency in TZS at its locked rate, the figure the margin uses. */
+  totalsTzs?: Array<{ category: string; amount: number }>;
+  unlockedCount?: number;
+  fxTzsPerUnit?: { USD?: number };
   categories: Category[];
   streams: string[];
   gatewayFeeRates: GatewayFeeRates;
@@ -139,9 +146,14 @@ export default function PlatformExpensesPage() {
   const categories = data?.categories ?? [];
   const labelOf = (key: string) => categories.find((c) => c.key === key)?.label ?? key;
   const kindOf = (key: string) => categories.find((c) => c.key === key)?.kind;
-  const tzsTotal = (filter: (c: string) => boolean) =>
-    (data?.totals ?? []).filter((t) => t.currency === "TZS" && filter(t.category)).reduce((s, t) => s + t.amount, 0);
+  // Every entry counted in TZS at the rate locked when it was recorded.
+  const tzsTotals = useMemo(
+    () => data?.totalsTzs ?? (data?.totals ?? []).filter((t) => t.currency === "TZS").map((t) => ({ category: t.category, amount: t.amount })),
+    [data],
+  );
+  const tzsTotal = (filter: (c: string) => boolean) => tzsTotals.filter((t) => filter(t.category)).reduce((s, t) => s + t.amount, 0);
   const otherCurrencies = useMemo(() => [...new Set((data?.totals ?? []).filter((t) => t.currency !== "TZS" && t.amount !== 0).map((t) => t.currency))], [data]);
+  const [locking, setLocking] = useState<Expense | null>(null);
 
 
 
@@ -152,7 +164,8 @@ export default function PlatformExpensesPage() {
   const recorded = data ? tzsTotal(() => true) : 0;
   const ofRevenue = data ? tzsTotal((c) => kindOf(c) === "COST_OF_REVENUE") : 0;
   const running = data ? tzsTotal((c) => kindOf(c) === "OPERATING") : 0;
-  const byCategory = (data?.totals ?? []).filter((t) => t.currency === "TZS" && t.amount !== 0).sort((a, b) => b.amount - a.amount);
+  const byCategory = tzsTotals.filter((t) => t.amount !== 0).sort((a, b) => b.amount - a.amount);
+  const unlocked = data?.unlockedCount ?? 0;
 
   return (
     <div className="w-full min-w-0">
@@ -175,7 +188,7 @@ export default function PlatformExpensesPage() {
       <section className={`${panel} overflow-hidden`}>
         <dl className="m-0 grid grid-cols-2 gap-px bg-[#284540] lg:grid-cols-4">
           {[
-            { label: "Recorded costs", value: data ? money(recorded) : "...", detail: `${PERIODS.find((pp) => pp.key === period)?.label}${otherCurrencies.length ? ` · plus ${otherCurrencies.join(", ")}` : ""}`, color: "#e2e8f0" },
+            { label: "Recorded costs", value: data ? money(recorded) : "...", detail: `${PERIODS.find((pp) => pp.key === period)?.label}${otherCurrencies.length ? ` · ${otherCurrencies.join(", ")} in TZS at locked rates` : ""}`, color: "#e2e8f0" },
             { label: "Costs of revenue", value: data ? money(ofRevenue) : "...", detail: "gateway fees and bonuses", color: "#38bdf8" },
             { label: "Running costs", value: data ? money(running) : "...", detail: "SMS, hosting, staff, marketing", color: "#f87171" },
             { label: "Gateway rates", value: data ? `${data.gatewayFeeRates.MNO}% · ${data.gatewayFeeRates.CARD}%` : "...", detail: data ? `${data.gatewayFeeRates.provider}: mobile money and bank, card` : "", color: "#fbbf24" },
@@ -198,6 +211,13 @@ export default function PlatformExpensesPage() {
           </div>
         ) : null}
       </section>
+
+      {unlocked > 0 && (
+        <div className="flex items-start gap-2 rounded-md border border-solid border-amber-400/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-100">
+          <Lock className="mt-0.5 h-4 w-4 shrink-0" />
+          <span className="flex-1">{unlocked === 1 ? "One foreign-currency entry has" : `${unlocked} foreign-currency entries have`} no locked rate yet, so {unlocked === 1 ? "it is" : "they are"} counted at today's rate and will move with it. Use Lock rate on {unlocked === 1 ? "it" : "each"} with the rate the bank charged.</span>
+        </div>
+      )}
 
       {error && (
         <div className="flex items-start gap-2 rounded-md border border-solid border-rose-400/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-100">
@@ -272,8 +292,20 @@ export default function PlatformExpensesPage() {
                           {reversed ? <span className="mt-1 inline-flex rounded bg-white/[0.05] px-1.5 py-0.5 text-[10px] font-semibold text-slate-400">Reversed {eatDate(row.reversedAt)}</span> : null}
                         </td>
                         <td className="px-3 py-3 text-xs text-slate-400">{row.stream ? STREAM_LABEL[row.stream] ?? row.stream : "Whole platform"}</td>
-                        <td className={`whitespace-nowrap px-3 py-3 text-right font-semibold tabular-nums ${row.amount < 0 ? "text-emerald-300" : "text-white"}`}>{money(row.amount, row.currency)}</td>
-                        <td className="px-5 py-3 text-right">
+                        <td className={`whitespace-nowrap px-3 py-3 text-right font-semibold tabular-nums ${row.amount < 0 ? "text-emerald-300" : "text-white"}`}>
+                          {money(row.amount, row.currency)}
+                          {row.currency !== "TZS" ? (
+                            <span className={`block text-[11px] font-normal ${row.tzsAmount == null ? "text-amber-300" : "text-slate-500"}`}>
+                              {row.tzsAmount == null ? "Rate not locked" : `${money(row.tzsAmount)} at ${Math.round(row.fxTzsPerUnit ?? 0).toLocaleString("en-US")}`}
+                            </span>
+                          ) : null}
+                        </td>
+                        <td className="whitespace-nowrap px-5 py-3 text-right">
+                          {row.currency !== "TZS" && row.tzsAmount == null && !reversal ? (
+                            <button type="button" onClick={() => setLocking(row)} className="mr-1.5 inline-flex h-8 items-center gap-1.5 rounded-md border border-solid border-amber-400/40 bg-transparent px-2.5 text-xs font-semibold text-amber-200 transition hover:bg-amber-400/10">
+                              <Lock className="h-3.5 w-3.5" /> Lock rate
+                            </button>
+                          ) : null}
                           {!reversal && !reversed ? (
                             <button type="button" onClick={() => setReversing(row)} className="inline-flex h-8 items-center gap-1.5 rounded-md border border-solid border-[#284540] bg-transparent px-2.5 text-xs font-semibold text-slate-300 transition hover:border-rose-400/40 hover:text-rose-200">
                               <RotateCcw className="h-3.5 w-3.5" /> Reverse
@@ -337,6 +369,7 @@ export default function PlatformExpensesPage() {
           categories={data.categories}
           streams={data.streams}
           feeRates={data.gatewayFeeRates}
+          usdRate={data.fxTzsPerUnit?.USD ?? null}
           onClose={() => setRecordOpen(false)}
           onSaved={() => { setRecordOpen(false); setReloadKey((k) => k + 1); }}
         />
@@ -347,6 +380,15 @@ export default function PlatformExpensesPage() {
           label={labelOf(reversing.category)}
           onClose={() => setReversing(null)}
           onDone={() => { setReversing(null); setReloadKey((k) => k + 1); }}
+        />
+      )}
+      {locking && (
+        <LockRateDialog
+          expense={locking}
+          label={labelOf(locking.category)}
+          todayRate={data?.fxTzsPerUnit?.[locking.currency as "USD"] ?? null}
+          onClose={() => setLocking(null)}
+          onDone={() => { setLocking(null); setReloadKey((k) => k + 1); }}
         />
       )}
     </div>
@@ -433,6 +475,77 @@ function ReverseDialog({ expense, label, onClose, onDone }: { expense: Expense; 
       <label className="block">
         <span className={sectionLabel}>Reason</span>
         <input value={reason} onChange={(e) => setReason(e.target.value)} maxLength={300} placeholder="e.g. Entered twice, duplicate of the September statement" className={`${fieldClass} mt-2`} />
+      </label>
+      {error && <p className="m-0 rounded-lg border border-solid border-rose-200 bg-rose-50/70 px-3 py-2 text-xs text-rose-800">{error}</p>}
+    </DialogShell>
+  );
+}
+
+/** Lock the TZS value of an old foreign-currency entry, once, at the rate the bank charged. */
+function LockRateDialog({ expense, label, todayRate, onClose, onDone }: { expense: Expense; label: string; todayRate: number | null; onClose: () => void; onDone: () => void }) {
+  const [rate, setRate] = useState(todayRate ? String(Math.round(todayRate * 100) / 100) : "");
+  const [reason, setReason] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const rateNumber = Number(rate.replace(/,/g, ""));
+  const valid = Number.isFinite(rateNumber) && rateNumber > 0;
+
+  async function lock() {
+    setSaving(true);
+    setError(null);
+    try {
+      const res = await fetch(`/api/admin/finance/expenses/${expense.id}/lock-rate`, {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ fxTzsPerUnit: rateNumber, reason }),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok) { setError(json?.error || "The rate was not locked."); return; }
+      onDone();
+    } catch {
+      setError("Network error, the rate was not locked.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <DialogShell
+      title="Lock the rate"
+      subtitle="Fixes this entry's TZS value for good, so its month no longer moves with the exchange rate."
+      onClose={onClose}
+      busy={saving}
+      footer={
+        <>
+          <button type="button" onClick={onClose} disabled={saving} className="inline-flex h-9 items-center rounded-lg border border-solid border-neutral-300 bg-white px-3 text-xs font-semibold text-neutral-700 hover:bg-neutral-50 disabled:opacity-40">Cancel</button>
+          <button type="button" onClick={() => void lock()} disabled={saving || !valid || reason.trim().length < 3} className="inline-flex h-9 items-center gap-1.5 rounded-lg border-0 bg-[#0b2420] px-3.5 text-xs font-semibold text-white hover:bg-[#12342f] disabled:opacity-50">
+            {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Lock className="h-3.5 w-3.5" />} Lock rate
+          </button>
+        </>
+      }
+    >
+      <dl className="m-0 grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-solid border-neutral-200 bg-neutral-200">
+        {[
+          { label: "Category", value: label },
+          { label: "Amount", value: money(expense.amount, expense.currency) },
+          { label: "Date", value: eatDate(expense.incurredAt) },
+          { label: "Books as", value: valid ? money(expense.amount * rateNumber) : "..." },
+        ].map((f) => (
+          <div key={f.label} className="min-w-0 bg-white px-3 py-2.5">
+            <dt className="text-[11px] text-neutral-500">{f.label}</dt>
+            <dd className="m-0 mt-0.5 truncate text-sm font-semibold text-neutral-900" title={f.value}>{f.value}</dd>
+          </div>
+        ))}
+      </dl>
+      <label className="block">
+        <span className={sectionLabel}>1 {expense.currency} in TZS</span>
+        <input value={rate} onChange={(e) => setRate(e.target.value.replace(/[^\d.,]/g, ""))} inputMode="decimal" className={`${fieldClass} mt-2 tabular-nums`} />
+        <span className="mt-1 block text-[11px] text-neutral-500">The rate on the bank or card statement for this payment{todayRate ? `. Today's rate is ${Math.round(todayRate).toLocaleString("en-US")}` : ""}.</span>
+      </label>
+      <label className="block">
+        <span className={sectionLabel}>Where the rate comes from</span>
+        <input value={reason} onChange={(e) => setReason(e.target.value)} maxLength={300} placeholder="e.g. CRDB card statement, 14 Nov" className={`${fieldClass} mt-2`} />
       </label>
       {error && <p className="m-0 rounded-lg border border-solid border-rose-200 bg-rose-50/70 px-3 py-2 text-xs text-rose-800">{error}</p>}
     </DialogShell>

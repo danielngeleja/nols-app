@@ -16,6 +16,7 @@ const WORKSPACES = [
   { prefix: "/admin/expenses", label: "Expenses", hint: "Running costs, payroll and statutory payments" },
   { prefix: "/admin/disbursements", label: "Disbursements", hint: "Batches, authorisation and payouts" },
   { prefix: "/admin/sales", label: "Sales", hint: "Partners, teams and their payouts" },
+  { prefix: "/admin/goals", label: "Goals and Route", hint: "Company goals, from the books" },
 ];
 
 const workspaceOf = (path: string) => WORKSPACES.find((w) => path === w.prefix || path.startsWith(`${w.prefix}/`)) ?? null;
