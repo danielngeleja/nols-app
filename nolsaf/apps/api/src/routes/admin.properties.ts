@@ -12,6 +12,7 @@ import {
 } from "../schemas/adminPropertySchemas.js";
 import { toAdminPropertyDTO } from "../lib/adminPropertyDto.js";
 import { ensureRoomsSpecCodes } from "../lib/roomSelectionCode.js";
+import { smartTitleCase } from "../lib/propertyTitle.js";
 import { emitEvent } from "../lib/events.js";
 import { notifyOwner } from "../lib/notifications.js";
 import {
@@ -1119,7 +1120,7 @@ router.patch("/:id", (async (req: AuthedRequest, res) => {
     } = req.body;
 
     const updateData: any = {};
-    if (title !== undefined) updateData.title = String(title);
+    if (title !== undefined) updateData.title = smartTitleCase(String(title));
     if (description !== undefined) updateData.description = String(description);
     if (basePrice !== undefined) updateData.basePrice = Number(basePrice);
     if (currency !== undefined) updateData.currency = String(currency);

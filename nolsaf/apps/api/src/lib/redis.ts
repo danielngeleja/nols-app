@@ -4,8 +4,27 @@ import { getRedisTlsOptions } from "./redisTls.js";
 let client: Redis | null = null;
 let connectionAttempts = 0;
 let missingProductionConfigurationLogged = false;
-const MAX_CONNECTION_ATTEMPTS = 3;
 const CONNECTION_TIMEOUT = 5000; // 5 seconds
+
+/**
+ * Redis must never hold an HTTP request hostage. Every GET passes through
+ * several Redis calls (CSRF token, rate limits) before route code runs. With
+ * no command timeout, a connection that died silently (a cloud NAT or proxy
+ * dropping an idle socket without a reset) left each command waiting forever,
+ * which surfaced as 20 s client timeouts across the app.
+ *
+ * - commandTimeout: any single command fails after this long; callers already
+ *   fall back to memory or the database.
+ * - socketTimeout: a socket that owes replies and receives nothing is destroyed,
+ *   so the client reconnects instead of waiting on a dead line.
+ * - keepAlive: the OS probes idle sockets so a dropped one is noticed.
+ */
+const COMMAND_TIMEOUT_MS = (() => {
+  const raw = Number(process.env.REDIS_COMMAND_TIMEOUT_MS);
+  return Number.isFinite(raw) && raw >= 100 ? Math.min(raw, 10_000) : 1500;
+})();
+const SOCKET_TIMEOUT_MS = 5000;
+const KEEPALIVE_MS = 10_000;
 
 function resolveRedisUrl(): string | null {
   const configured = String(process.env.REDIS_URL || "").trim();
@@ -28,14 +47,16 @@ function createRedisClient(url: string): Redis {
   return new Redis(url, {
     ...getRedisTlsOptions(url),
     connectTimeout: CONNECTION_TIMEOUT,
+    commandTimeout: COMMAND_TIMEOUT_MS,
+    socketTimeout: SOCKET_TIMEOUT_MS,
+    keepAlive: KEEPALIVE_MS,
     lazyConnect: true, // Connection happens automatically on first command
+    // Never give up: a client that stopped retrying stayed dead until the next
+    // deploy. Backoff is capped and commands are bounded by commandTimeout, so
+    // retrying costs nothing while Redis is away.
     retryStrategy: (times) => {
-      if (times > MAX_CONNECTION_ATTEMPTS) {
-        console.error(`[REDIS] Max connection attempts (${MAX_CONNECTION_ATTEMPTS}) reached. Giving up.`);
-        return null; // Stop retrying
-      }
-      const delay = Math.min(times * 100, 3000); // Exponential backoff, max 3s
-      console.warn(`[REDIS] Connection attempt ${times}/${MAX_CONNECTION_ATTEMPTS}. Retrying in ${delay}ms...`);
+      const delay = Math.min(times * 200, 5000);
+      if (times <= 3 || times % 20 === 0) console.warn(`[REDIS] Reconnect attempt ${times}. Retrying in ${delay}ms...`);
       return delay;
     },
     maxRetriesPerRequest: 2,
@@ -44,6 +65,12 @@ function createRedisClient(url: string): Redis {
 }
 
 export function getRedis(): Redis | null {
+  // A client that ended (closed by a fatal error or quit) never reconnects on
+  // its own; start a fresh one rather than failing every call until restart.
+  if (client && client.status === "end") {
+    client.removeAllListeners();
+    client = null;
+  }
   if (!client) {
     try {
       const url = resolveRedisUrl();

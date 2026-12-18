@@ -679,7 +679,7 @@ function BatchDetail({ batchId }: { batchId: number }) {
                 <div className="min-w-0">
                   <p className="m-0 text-sm font-bold text-emerald-900">Confirm with your passkey</p>
                   <p className="m-0 mt-0.5 text-[13px] leading-5 text-neutral-600">
-                    You {release?.formedByActor ? "formed this batch" : "approved payouts in it"}, so your device signs this exact release:
+                    Your passkey confirms this exact batch release:
                     {" "}<b>{money(batch.totalAmount, batch.currency)}</b> to {batch.items.length} {batch.items.length === 1 ? "payee" : "payees"}.
                     Use your fingerprint, face or device PIN when asked. No code is emailed.
                   </p>
@@ -688,7 +688,7 @@ function BatchDetail({ batchId }: { batchId: number }) {
             ) : release?.challengeRequired ? (
               <div>
                 <p className="m-0 text-[13px] text-neutral-600">
-                  You {release.formedByActor ? "formed this batch" : "approved payouts in it"}, so releasing it needs a one-time code.
+                  Confirm this batch release with a one-time code.
                 </p>
                 <div className="mt-3 grid gap-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
                   <div>

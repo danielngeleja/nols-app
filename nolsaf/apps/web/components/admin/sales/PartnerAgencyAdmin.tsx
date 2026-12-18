@@ -250,7 +250,7 @@ export default function PartnerAgencyAdmin({ partnerId, agentCode }: { partnerId
               <span className="rounded-md bg-neutral-100 px-1.5 py-0.5 font-mono text-[12px] font-semibold text-neutral-700">{agentCode}</span>
             </p>
             {!cap ? (
-              <p className="m-0 mt-1 text-[12px] text-neutral-500">Not granted. Only NoLSAF selects partners for the desk; nobody can apply.</p>
+              <p className="m-0 mt-1 text-[12px] text-neutral-500">Only NoLSAF selects partners for the desk. Nobody can apply.</p>
             ) : cap.status === "REVOKED" ? (
               <p className="m-0 mt-1 text-[12px] text-neutral-500">Ended {eatDate(cap.revokedAt)}. It can be granted again.</p>
             ) : (
@@ -412,11 +412,18 @@ export default function PartnerAgencyAdmin({ partnerId, agentCode }: { partnerId
           ) : (
             <section className={card}>
               <p className={head}>What the partner gets with the desk</p>
-              <ul className="m-0 list-none space-y-2 px-4 py-3 text-[13px] text-neutral-700">
-                <li className="flex gap-2"><Check className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />Signed booking links. Clients book and pay NoLSAF themselves; the partner never touches money.</li>
-                <li className="flex gap-2"><Check className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />A client book, protected for 12 months, renewed by logged contact.</li>
-                <li className="flex gap-2"><Check className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />Group stays: the client confirms from a verified phone, owners bid, the partner shortlists, the client pays in full.</li>
-                <li className="flex gap-2"><Check className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />Earnings on NoLSAF's net revenue only after the stay. Nothing on their own stays or properties.</li>
+              <ul className="m-0 grid list-none gap-px bg-neutral-100 p-0 sm:grid-cols-2">
+                {([
+                  [Link2, "Signed booking links", "Clients pay NoLSAF directly. The partner never touches money."],
+                  [Users, "Client book", "Protected for 12 months, renewed by logged contact."],
+                  [Handshake, "Group stays", "Verified client, owners bid, the client pays in full."],
+                  [Wallet, "Earnings after the stay", "On NoLSAF's net only. Never on their own stays."],
+                ] as const).map(([Icon, title, text]) => (
+                  <li key={title} className="flex gap-3 bg-white px-4 py-3">
+                    <span className="grid h-8 w-8 shrink-0 place-items-center rounded-md bg-emerald-50 text-emerald-700"><Icon className="h-4 w-4" aria-hidden /></span>
+                    <span className="min-w-0"><span className="block text-[13px] font-semibold text-neutral-900">{title}</span><span className="mt-0.5 block text-[12px] leading-4 text-neutral-500">{text}</span></span>
+                  </li>
+                ))}
               </ul>
             </section>
           )}
@@ -425,16 +432,19 @@ export default function PartnerAgencyAdmin({ partnerId, agentCode }: { partnerId
         <div className="min-w-0 space-y-4">
           {/* Readiness: what the desk depends on */}
           <section className={card}>
-            <p className={head}>{held ? "Desk is open only while all of these hold" : "Before you can grant it"}</p>
+            <div className={`${head} flex items-center justify-between gap-3`}>
+              <span>{held ? "Desk is open only while all of these hold" : "Before you can grant it"}</span>
+              <span className={`shrink-0 text-[11px] font-bold tabular-nums ${failing.length ? "text-rose-700" : "text-emerald-700"}`}>{state.checks.length - failing.length} of {state.checks.length} ready</span>
+            </div>
+            <div className="flex h-1 bg-neutral-100" aria-hidden>{state.checks.map((c) => <span key={c.key} className={`flex-1 border-0 border-r border-solid border-white last:border-r-0 ${c.ok ? "bg-emerald-500" : "bg-rose-400"}`} />)}</div>
             <ul className="m-0 list-none p-0">
-              {state.checks.map((c) => (
-                <li key={c.key} className="flex items-start gap-2.5 border-0 border-t border-solid border-neutral-100 px-4 py-2.5 first:border-t-0">
+              {[...state.checks].sort((x, y) => Number(x.ok) - Number(y.ok)).map((c) => (
+                <li key={c.key} className={`flex items-start gap-2.5 border-0 border-t border-solid border-neutral-100 px-4 py-2.5 first:border-t-0 ${c.ok ? "" : "bg-rose-50/40"}`}>
                   {c.ok ? <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" /> : <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />}
                   <div className="min-w-0">
                     <p className={`m-0 text-[13px] font-semibold ${c.ok ? "text-neutral-800" : "text-rose-700"}`}>{c.label}</p>
-                    <p className="m-0 text-[11px] text-neutral-500">
-                      {c.key === "contract" && c.ok ? `Runs until ${eatDate(state.contractExpiresAt)}` : c.detail || "OK"}
-                    </p>
+                    {c.key === "contract" && c.ok ? <p className="m-0 text-[11px] text-neutral-500">Runs until {eatDate(state.contractExpiresAt)}</p>
+                      : !c.ok && c.detail ? <p className="m-0 text-[11px] text-rose-700/80">{c.detail}</p> : null}
                   </div>
                 </li>
               ))}

@@ -11,6 +11,7 @@ import {
   X,
   Search,
   WalletCards,
+  Share2,
 } from "lucide-react";
 import apiClient from "@/lib/apiClient";
 import SalesPager from "@/components/sales/SalesPager";
@@ -147,6 +148,7 @@ export default function SalesPropertiesPage() {
           icon={Building2}
           title="Attributed properties"
           description="Your verified property portfolio, product coverage and recorded earnings in one accountable view."
+          actions={<Link href="/sales/distribution" className="inline-flex h-10 items-center gap-2 rounded-md bg-[#02665e] px-4 text-sm font-semibold text-white no-underline hover:bg-[#014d47]"><Share2 className="h-4 w-4" /> Share collection</Link>}
         />
 
         <section className="mt-4 rounded-lg border border-solid border-slate-200 bg-white" aria-label="Property filters">

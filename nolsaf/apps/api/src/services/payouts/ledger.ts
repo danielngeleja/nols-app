@@ -16,6 +16,7 @@
  *    status transition can never desync.
  */
 
+import { highValue } from "../../lib/privilegedPolicy.js";
 import { createHash, randomBytes } from "node:crypto";
 import { prisma } from "@nolsaf/prisma";
 import type { Disbursement, Prisma } from "@prisma/client";
@@ -567,6 +568,9 @@ export async function approveDisbursementAutomatically(disbursementId: number): 
     if (!current) throw new PayoutStateError(`Disbursement ${disbursementId} not found`);
     if (current.status !== "REQUESTED") {
       throw new PayoutStateError(`Disbursement ${disbursementId} is ${current.status}, expected REQUESTED`);
+    }
+    if (highValue({ currency: current.currency, totalAmount: current.amount })) {
+      throw new PayoutStateError("Independent approval is required for this payout");
     }
     const approvalFingerprint = computeApprovalFingerprint(current, current.payoutAccount);
     const updated = await tx.disbursement.update({

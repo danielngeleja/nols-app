@@ -35,6 +35,7 @@ import { monthKey } from "../../lib/salesLeaderboard.js";
 import { codeMatches, deliverCode, loadOwnerContact, maskDestination } from "./withdrawal.js";
 import { assessDisbursementRisk, isAutoLaneRisk, loadPayoutSafeguards } from "./riskScoring.js";
 import { loadAutoLaneSettings } from "./autoLane.js";
+import { highValue } from "../../lib/privilegedPolicy.js";
 import { approveDisbursementAutomatically, requestDisbursement } from "./ledger.js";
 import { disbursementSendingEnabled } from "./senderSwitch.js";
 
@@ -425,7 +426,7 @@ export async function evaluateSalesWithdrawalPolicy(input: {
     add("MANUAL_CREDIT", "REVIEW", "Includes a credit added by an admin.");
   }
 
-  const bookingIds = input.commissions.filter((c) => (c.type === "MARKETPLACE_BOOKING" || c.type === "AGENCY_STAY") && c.sourceBookingId).map((c) => c.sourceBookingId!);
+  const bookingIds = input.commissions.filter((c) => (c.type === "MARKETPLACE_BOOKING" || c.type === "AGENCY_STAY" || c.type === "DISTRIBUTION_REFERRAL") && c.sourceBookingId).map((c) => c.sourceBookingId!);
   if (bookingIds.length) {
     const cancelled = await db.booking.findFirst({
       where: {
@@ -713,6 +714,9 @@ export async function startSalesAutoPayout(payoutId: number, now = new Date()): 
   });
   if (!payout || payout.lane !== "AUTO" || !["REQUESTED", "APPROVED"].includes(payout.status)) return "SKIPPED";
   try {
+    if (highValue({ currency: "TZS", totalAmount: payout.requestedAmount })) {
+      throw new HandoffNeedsReview("Independent approval required by payout policy");
+    }
     if (payout.salesPartner.payoutHoldAt || payout.salesPartner.status !== "ACTIVE") {
       throw new HandoffNeedsReview("The partner's withdrawals were frozen before the payout was sent");
     }

@@ -136,10 +136,22 @@ export async function listWorkspaces(userId: number, _role: string): Promise<Wor
  * profile, which keeps partner-scoped queries from silently returning
  * everything.
  */
+/**
+ * Requests that already passed requireWorkspaceAccess, per user and workspace.
+ * Every /api/sales router declares this gate and they share one mount, so
+ * without this one request re-read the entitlement and the partner profile once
+ * per router it passed through (about a dozen times for an earnings call). A
+ * later gate in the same request reuses the first answer. Keyed on the request
+ * object, so nothing a client sends can mark a request as checked.
+ */
+const workspaceChecked = new WeakMap<object, string>();
+
 export function requireWorkspaceAccess(workspace: WorkspaceType): RequestHandler {
   return asyncHandler(async (req: SalesAuthedRequest, res: Response, next: NextFunction) => {
     const user = req.user;
     if (!user?.id) return res.status(401).json({ error: "Authentication required" });
+    const checkKey = `${user.id}:${workspace}`;
+    if (workspaceChecked.get(req) === checkKey) return next();
 
     const isAdmin = String(user.role).toUpperCase() === "ADMIN";
     if (!isAdmin && !(await hasWorkspaceAccess(user.id, workspace))) {
@@ -152,6 +164,7 @@ export function requireWorkspaceAccess(workspace: WorkspaceType): RequestHandler
       return res.status(403).json({ error: "Sales partner profile not found" });
     }
 
+    workspaceChecked.set(req, checkKey);
     return next();
   });
 }

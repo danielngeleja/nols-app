@@ -229,6 +229,18 @@ describe("authentication attack simulations", () => {
     await request(app).get("/probe/ADMIN").set("x-role", "ADMIN").set("x-user-id", "1").set("Cookie", "role=ADMIN").expect(401);
   });
 
+  it("blocks privileged enrollment without a backup while keeping public reset closed", async () => {
+    const owner = await register();
+    Object.assign(state.users[0], { role: "ADMIN", phoneVerifiedAt: new Date() });
+    vi.stubEnv("PRIVILEGED_ADMIN_IDS", String(state.users[0].id) + ",99999");
+    try {
+      const login = await post("login-password", { email: owner.email, password: PASSWORD }).expect(403);
+      expect(login.body.code).toBe("ADMIN_BACKUP_REQUIRED");
+      await post("forgot-password", { email: owner.email }).expect(403);
+      expect(state.sessions).toHaveLength(0);
+    } finally { vi.unstubAllEnvs(); }
+  });
+
   it("requires an administrator challenge after a correct password and rejects SMS/email OTP as admin MFA", async () => {
     const owner = await register();
     Object.assign(state.users[0], { role: "ADMIN", phoneVerifiedAt: new Date() });

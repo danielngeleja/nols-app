@@ -256,6 +256,10 @@ export async function notifyAdmins(template: string, data: any) {
           title: "Sales withdrawal needs a review",
           body: `${data.agentCode || "A sales partner"} confirmed withdrawal ${data.referenceNumber || ""} for ${data.currency || "TZS"} ${Number(data.amount || 0).toLocaleString("en-US")}. It was not sent automatically. ${data.reasons || ""}`.trim()
         },
+        sales_referral_held: {
+          title: "Collection referral waiting for review",
+          body: `${data.agentCode || "A sales partner"} went over the monthly referral cap. ${data.currency || "TZS"} ${Number(data.amount || 0).toLocaleString("en-US")}${data.propertyTitle ? ` on "${data.propertyTitle}"` : ""} is held until you release or reject it in Sales, Distribution, Collection referrals.`
+        },
         sales_partner_payout_hold: {
           title: "Sales partner withdrawals frozen",
           body: `${data.agentCode || "A sales partner"}'s withdrawals are paused after a warning sign. ${data.reason || ""} Review the partner and clear the pause with a reason when settled.`.trim()
@@ -904,6 +908,17 @@ export async function notifyOwner(ownerId: number, template: string, data: any) 
 /**
  * Persist a user notification, optionally alongside the change that triggered it.
  */
+/**
+ * Every sales_* template is shown in the Sales workspace (type "sales"),
+ * except these, which go to people who are not (yet) partners: property owners
+ * asked to confirm a partner, and an applicant whose team request was declined.
+ */
+const SALES_TEMPLATES_NOT_FOR_PARTNERS = new Set([
+  "sales_owner_confirmation_requested",
+  "sales_owner_confirmation_reminder",
+  "sales_team_invite_declined",
+]);
+
 export async function createUserNotification(db: Pick<Prisma.TransactionClient, "notification">, userId: number, template: string, data: any) {
     const notificationTemplates: Record<string, { title: string; body: string }> = {
       nrms_agent_verification_decided: {
@@ -1050,6 +1065,10 @@ export async function createUserNotification(db: Pick<Prisma.TransactionClient, 
         title: "Sales workspace suspended",
         body: "Your NoLSAF sales workspace and ID card are paused. Your other NoLSAF account features still work. Contact NoLSAF support for details."
       },
+      sales_partner_lines_changed: {
+        title: "What you sell has changed",
+        body: `NoLSAF updated your lines. You now sell: ${data.lines || "no lines"}.${data.added ? ` Added: ${data.added}.` : ""}${data.removed ? ` Removed: ${data.removed}; what you already signed keeps earning.` : ""}`
+      },
       sales_partner_workspace_reinstated: {
         title: "Sales workspace open again",
         body: "Your NoLSAF sales workspace is open again and your ID card verifies, as long as it has not expired."
@@ -1109,6 +1128,30 @@ export async function createUserNotification(db: Pick<Prisma.TransactionClient, 
       sales_assisted_listing_paused: {
         title: "Assisted listing paused",
         body: `"${data.propertyTitle || "A listing"}" was paused${data.reason ? `: ${data.reason}` : " while NoLSAF checks with the owner"}. You cannot edit it until NoLSAF resolves it.`
+      },
+      sales_distribution_paused: {
+        title: "Your collection link is paused",
+        body: `NoLSAF paused your public collection${data.reason ? `: ${data.reason}` : ""}. Guests opening the link see that it is unavailable. Your earnings are not affected.`
+      },
+      sales_distribution_resumed: {
+        title: "Your collection link is back",
+        body: "NoLSAF resumed your public collection. Guests can open your link again."
+      },
+      sales_referral_released: {
+        title: "Your referral earning was released",
+        body: `NoLSAF reviewed and released ${data.currency || "TZS"} ${Number(data.amount || 0).toLocaleString("en-US")} from a collection referral. It becomes available after the guest checks out.`
+      },
+      sales_referral_rejected: {
+        title: "A referral earning was not approved",
+        body: `NoLSAF did not approve ${data.currency || "TZS"} ${Number(data.amount || 0).toLocaleString("en-US")} from a collection referral${data.reason ? `: ${data.reason}` : "."}`
+      },
+      sales_pick_removed: {
+        title: "A stay was removed from your collection",
+        body: `NoLSAF removed "${data.propertyTitle || "a stay"}" from your NoLSAF picks${data.reason ? `: ${data.reason}` : "."} Bookings already made from it are not affected.`
+      },
+      sales_tour_removed: {
+        title: "A tour was removed from your collection",
+        body: `NoLSAF removed "${data.tourTitle || "a tour"}" from your collection${data.reason ? `: ${data.reason}` : "."} Tours already booked from it are not affected.`
       },
       long_stay_cancelled: {
         title: "Long stay cancelled by the landlord",
@@ -1312,6 +1355,14 @@ export async function createUserNotification(db: Pick<Prisma.TransactionClient, 
         title: "Team application not approved",
         body: `Your application to join ${data.teamName || "a NoLSAF sales team"} was not approved. Contact NoLSAF support if you have questions.`
       },
+      sales_partner_team_member_added: {
+        title: "New team member",
+        body: `NoLSAF added ${data.memberName || "a representative"} to ${data.teamName || "your team"}. Welcome them and help with their first leads.`
+      },
+      sales_partner_team_member_removed: {
+        title: "Team member left",
+        body: `${data.memberName || "A representative"} is no longer part of ${data.teamName || "your team"}.${data.reason ? ` ${data.reason}` : ""} Their leads stay with them.`
+      },
       sales_partner_team_left: {
         title: "Team change",
         body: `You are no longer part of ${data.teamName || "your team"}. Your leads and earnings are unchanged.`
@@ -1359,6 +1410,14 @@ export async function createUserNotification(db: Pick<Prisma.TransactionClient, 
       sales_partner_attribution_reassigned_away: {
         title: "Property attribution reassigned",
         body: `${data.propertyName || "A property"} was reassigned for ${data.productType || "the product"}. ${data.reason ? `Reason: ${data.reason}` : "Contact NoLSAF support for details."}`
+      },
+      sales_partner_adjustment: {
+        title: Number(data.amount) < 0 ? "Earnings adjusted down" : "Earnings credit added",
+        body: `NoLSAF ${Number(data.amount) < 0 ? "took" : "added"} ${data.currency === "TZS" || !data.currency ? "TSh" : data.currency} ${Math.abs(Number(data.amount || 0)).toLocaleString("en-US")} ${Number(data.amount) < 0 ? "from" : "to"} your sales balance.${data.reason ? ` Reason: ${data.reason}` : ""}`
+      },
+      sales_partner_commission_earned: {
+        title: `You earned ${!data.currency || data.currency === "TZS" ? "TSh" : data.currency} ${Number(data.amount || 0).toLocaleString("en-US")}`,
+        body: `${data.stream || "An earning"}${data.propertyName ? ` on "${data.propertyName}"` : ""} was recorded in your sales workspace. It becomes withdrawable once the stay or service is complete and NoLSAF approves it.`
       },
       sales_partner_commission_available: {
         title: "Earnings ready to withdraw",
@@ -1449,7 +1508,7 @@ export async function createUserNotification(db: Pick<Prisma.TransactionClient, 
         meta: { ...data, notificationKind: template },
         type: template.startsWith("agent_")
           ? "agent"
-          : template.startsWith("sales_partner_") || template.startsWith("long_stay_inspection_")
+          : (template.startsWith("sales_") && !SALES_TEMPLATES_NOT_FOR_PARTNERS.has(template)) || template.startsWith("long_stay_inspection_")
             ? "sales"
             : template.startsWith("cancellation")
               ? "cancellation"

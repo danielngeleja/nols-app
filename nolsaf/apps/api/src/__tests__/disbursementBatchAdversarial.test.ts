@@ -162,6 +162,24 @@ describe("disbursement batch authorization attack resistance", () => {
     );
   });
 
+  it("requires independent approval and proof of the exact high-value batch", async () => {
+    vi.stubEnv("PAYOUT_DUAL_CONTROL_LIMITS", "TZS:150000");
+    const batch = buildBatch();
+    mocks.batchFindUnique.mockResolvedValue(batch);
+    const proof = { fingerprint: batch.batchFingerprint, method: "PASSKEY" as const };
+    for (const actor of [3, 4]) {
+      await expect(authorizeBatch(batch.id, actor, { releaseChallengePassed: true, proof })).rejects.toThrow("different admin");
+    }
+    await expect(authorizeBatch(batch.id, 9)).rejects.toThrow("fresh verification");
+    await expect(authorizeBatch(batch.id, 9, { releaseChallengePassed: true,
+      proof: { ...proof, fingerprint: "changed" } })).rejects.toThrow("fresh verification");
+    expect(mocks.batchUpdateMany).not.toHaveBeenCalled();
+    mocks.batchUpdateMany.mockResolvedValue({ count: 1 });
+    mocks.disbursementUpdateMany.mockResolvedValue({ count: 1 });
+    await authorizeBatch(batch.id, 9, { releaseChallengePassed: true, proof });
+    expect(mocks.batchUpdateMany).toHaveBeenCalledOnce();
+  });
+
   it("allows only one winner when two admins authorize the same DRAFT batch concurrently", async () => {
     const batch = buildBatch();
     let batchStatus = "DRAFT";

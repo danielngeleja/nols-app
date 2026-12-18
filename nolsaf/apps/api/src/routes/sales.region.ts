@@ -22,6 +22,7 @@ import { audit } from "../lib/audit.js";
 import { notifyAdmins, notifyUser } from "../lib/notifications.js";
 import { recommend, RegionError, regionDashboard, regionLedBy } from "../lib/salesRegions.js";
 import { leadRef } from "../lib/salesReference.js";
+import { networkReport } from "../lib/salesDistributionReport.js";
 import {
   assignVisitRequest,
   findVisitRequest,
@@ -53,6 +54,18 @@ const requireRegionLead: RequestHandler = (async (req: SalesAuthedRequest, res: 
 router.get("/region", limitSalesLeaderboard as any, requireRegionLead, asyncHandler(async (req: SalesAuthedRequest, res: Response) => {
   res.setHeader("Cache-Control", "no-store");
   return res.json(await regionDashboard(db, (req as any).salesRegion));
+}));
+
+/** The region's distribution links: same anonymous figures the admin monitor uses. */
+router.get("/region/distribution", limitSalesLeaderboard as any, requireRegionLead, asyncHandler(async (req: SalesAuthedRequest, res: Response) => {
+  const days = Number(req.query.days ?? 30);
+  if (![7, 30, 90].includes(days)) return res.status(400).json({ error: "Choose 7, 30 or 90 days" });
+  const region = (req as any).salesRegion;
+  const people = await db.salesPartnerProfile.findMany({ where: { regionId: region.id, status: { in: ["ACTIVE", "SUSPENDED"] } }, select: { id: true } });
+  const report = await networkReport(db, { partnerIds: people.map((p: any) => p.id), days });
+  res.setHeader("Cache-Control", "no-store");
+  // A lead recommends, never pauses: the admin's pause reason stays with admins.
+  return res.json({ ...report, region: { name: region.name }, regions: undefined, partners: report.partners.map(({ pauseReason: _reason, ...row }: any) => row) });
 }));
 
 const recommendSchema = z.object({

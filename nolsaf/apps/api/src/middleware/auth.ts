@@ -5,6 +5,7 @@ import { prisma } from '@nolsaf/prisma';
 import { getRoleSessionMaxMinutes, getSessionIdleMinutes } from '../lib/securitySettings.js';
 import { clearAuthCookie } from '../lib/sessionManager.js';
 import { touchActiveUser } from '../lib/activePresence.js';
+import { adminMethodAllowed } from "../lib/privilegedPolicy.js";
 import { accountMfaSessionAllowed } from '../lib/accountMfaPolicy.js';
 import { supportImpersonatorActive } from '../lib/supportImpersonation.js';
 
@@ -49,6 +50,8 @@ export interface AuthedUser {
   sessionId?: string;
   /** Signed in with a passkey or an authenticator app code (not SMS or password alone). */
   strongAuth?: boolean;
+  adminMethod?: string;
+  authenticatedAt?: number;
   /** Setup-only session: may only add a passkey or authenticator. */
   setupOnly?: boolean;
 }
@@ -295,7 +298,7 @@ export async function verifyToken(token: string): Promise<AuthedUser | null> {
     // Map database role to Role type (handle case where role might be different format)
     // Check raw database value before casting to handle CUSTOMER -> USER mapping
     const rawRole = (user.role?.toUpperCase() || 'USER');
-    if (rawRole === 'ADMIN' && decoded.amr !== 'passkey' && decoded.amr !== 'totp') {
+    if (rawRole === 'ADMIN' && !adminMethodAllowed(user.id, decoded.amr)) {
       throw authError('ADMIN_MFA_REQUIRED', 'Administrator verification required');
     }
     const role: Role = rawRole === 'CUSTOMER' ? 'USER' : (rawRole as Role);
@@ -351,11 +354,12 @@ export async function verifyToken(token: string): Promise<AuthedUser | null> {
       email: user.email || undefined,
       nrmsFinanceRole: (user as any).nrmsFinanceRole || "NONE",
       sessionId,
+      ...(rawRole === "ADMIN" ? { adminMethod: decoded.amr, authenticatedAt: issuedAtSec } : {}),
       ...(decoded.imp === true ? { imp: true } : {}),
       ...(decoded.imp === true && Number.isInteger(decoded.act) && Number(decoded.act) > 0
         ? { impersonatorId: Number(decoded.act) } : {}),
       ...(decoded.imp !== true && decoded.scope !== "owner_mfa_setup"
-        && (decoded.amr === "passkey" || decoded.amr === "totp" || decoded.mfa === "totp" || decoded.mfa === "backup_code")
+        && (decoded.amr === "passkey" || decoded.amr === "totp" || decoded.mfa === "totp" || (decoded.mfa === "backup_code" && rawRole !== "OWNER"))
         ? { strongAuth: true } : {}),
       ...(decoded.scope === "owner_mfa_setup" ? { setupOnly: true } : {}),
     };
@@ -390,7 +394,22 @@ export const maybeAuth: RequestHandler = async (req, res, next) => {
 // Minimal auth stub: read role and user id from headers for now.
 // In production, verify JWT in Authorization: Bearer <token>
 // Basic auth that attaches a user from headers (dev-friendly)
+/**
+ * Requests requireAuth has already verified. Routers that share one mount
+ * (every /api/sales router, for example) each declare requireAuth, and Express
+ * runs a path-less router.use for every request passing through, so one request
+ * could verify the same token a dozen times, each with its own session and
+ * settings queries. Within a single request the answer cannot change, so the
+ * first verification stands. Keyed on the request object itself, never on
+ * req.user, so nothing outside this middleware can mark a request verified.
+ */
+const verifiedRequests = new WeakMap<object, AuthedUser>();
+
 export const requireAuth: RequestHandler = async (req, res, next) => {
+  // Reuse only if req.user is still the exact object verified here: anything
+  // that replaced it in between gets a full verification again.
+  const verified = verifiedRequests.get(req);
+  if (verified && (req as AuthedRequest).user === verified) return next();
   const token = getTokenFromRequest(req);
   if (token) {
     try {
@@ -400,6 +419,7 @@ export const requireAuth: RequestHandler = async (req, res, next) => {
         (req as AuthedRequest).sessionId = user.sessionId;
         markPrivateNoStore(res);
         if (denySupportWrite(req, res, user) || denySupportRead(req, res, user)) return;
+        verifiedRequests.set(req, user);
         try {
           touchActiveUser(user.id, user.role);
         } catch {}

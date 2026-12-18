@@ -4,6 +4,7 @@ import { prisma } from "@nolsaf/prisma";
 import { isEventHireAvailable } from "../lib/eventHire.js";
 import { AuthedRequest, requireAuth, requireRole } from "../middleware/auth.js";
 import { cleanHtml } from "../lib/sanitize";
+import { smartTitleCase } from "../lib/propertyTitle.js";
 import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { auditLog } from "../lib/audit.js";
@@ -895,7 +896,7 @@ router.post("/", (async (req: AuthedRequest, res) => {
 
     const createData: any = {
         ownerId,
-        title: parsed.title,
+        title: smartTitleCase(parsed.title),
         type: parsed.type,
   description: cleanHtml(parsed.description ?? null),
         status: "DRAFT",
@@ -1242,7 +1243,7 @@ export const updateListingProperty = (async (req: AuthedRequest, res) => {
     }
 
     const updateData: any = {
-        title: parsed.title,
+        title: smartTitleCase(parsed.title),
         type: parsed.type,
   description: cleanHtml(parsed.description ?? null),
         buildingType: parsed.buildingType ?? null,

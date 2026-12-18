@@ -24,6 +24,7 @@ type Result = {
     region: string | null;
     territory: string | null;
     teamLead?: boolean;
+    approvedProperties?: number | null;
     issuedAt: string;
     expiresAt: string;
     checkedAt: string;
@@ -237,6 +238,7 @@ export default function SalesCardResult({ endpoint }: { endpoint: string }) {
                 </div>
               ))}
             </dl>
+            {card.valid && card.approvedProperties != null ? <p className="m-0 mt-3 text-[12px] text-slate-600"><strong className="text-slate-900">{card.approvedProperties}</strong> approved {card.approvedProperties === 1 ? "property" : "properties"} currently represented on NoLSAF</p> : null}
           </div>
         </div>
       </div>

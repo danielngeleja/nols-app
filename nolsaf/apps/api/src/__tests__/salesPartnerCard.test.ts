@@ -9,6 +9,7 @@ const h = vi.hoisted(() => {
   const db: any = {
     salesPartnerCard: { findUnique: fn(), findFirst: fn(), update: fn(), updateMany: fn(), count: fn(), create: fn() },
     salesPartnerProfile: { findUnique: fn() },
+    property: { count: fn() },
   };
   db.$transaction = vi.fn(async (operation: (tx: any) => unknown) => operation(db));
   return { db, audit: vi.fn(async () => undefined), notifyAdmins: vi.fn(async () => undefined) };
@@ -75,6 +76,7 @@ const card = (overrides: Record<string, unknown> = {}) => ({
 beforeEach(() => {
   vi.clearAllMocks();
   h.db.$transaction.mockImplementation(async (operation: (tx: any) => unknown) => operation(h.db));
+  h.db.property.count.mockResolvedValue(4);
   // An update returns the row it changed: the card just created, if any.
   h.db.salesPartnerCard.update.mockImplementation(async ({ data }: any) => {
     const created = h.db.salesPartnerCard.create.mock.results.at(-1)?.value;
@@ -118,7 +120,7 @@ describe("public check", () => {
     const res = await request(app).get(`/api/public/sales-cards/${token}`);
     expect(res.status).toBe(200);
     expect(res.headers["cache-control"]).toBe("no-store");
-    expect(res.body.card).toMatchObject({ valid: true, name: "Asha Juma", agentCode: "NSA-DAR-0001" });
+    expect(res.body.card).toMatchObject({ valid: true, name: "Asha Juma", agentCode: "NSA-DAR-0001", approvedProperties: 4 });
     expect(res.body.card).not.toHaveProperty("phone");
     expect(h.db.salesPartnerCard.findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { tokenHash: hashCardToken(token) } }));
     expect(h.db.salesPartnerCard.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ verifyCount: { increment: 1 } }) }));
@@ -148,6 +150,14 @@ describe("public check", () => {
     const c = await request(app).get("/api/public/sales-cards/code/NSA-DAR-0001-C1-AAAAAAAA");
     expect([a.status, b.status, c.status]).toEqual([404, 404, 404]);
     expect(a.body).toEqual(c.body);
+  });
+
+  it("a genuine card still verifies when the property count fails", async () => {
+    h.db.salesPartnerCard.findUnique.mockResolvedValue(card());
+    h.db.property.count.mockRejectedValue(new Error("db down"));
+    const res = await request(app).get(`/api/public/sales-cards/${cardToken(card())}`);
+    expect(res.status).toBe(200);
+    expect(res.body.card).toMatchObject({ valid: true, approvedProperties: null });
   });
 
   it("the typed code works", async () => {

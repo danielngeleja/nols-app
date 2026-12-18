@@ -216,26 +216,26 @@ export default function AssistedListingCard({ leadRef, onChanged, onState }: { l
     || (state.openDrafts >= state.maxOpenDrafts ? `You have ${state.openDrafts} listings in progress. Submit some before starting another.` : null);
 
   return (
-    <section id="assisted-listing" className="mt-5 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-[0_16px_40px_-34px_rgba(15,23,42,0.45)]">
+    <section id="assisted-listing" className="mt-4 overflow-hidden rounded-lg border border-slate-200 bg-white">
       <style>{`#assisted-listing, #assisted-listing * { box-sizing: border-box; }`}</style>
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-4">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-4 py-3 sm:px-5">
         <div className="flex items-center gap-2">
-          <span className="grid h-9 w-9 place-items-center rounded-xl bg-emerald-50 text-emerald-700">
+          <span className="grid h-9 w-9 place-items-center rounded-md bg-emerald-50 text-emerald-700">
             <Building2 className="h-4 w-4" />
           </span>
           <div>
             <h2 className="m-0 text-sm font-black text-slate-900">List it for the owner</h2>
-            <p className="mb-0 mt-1 text-[10px] text-slate-400">For owners who agreed but have no time to list. The owner only gets SMS updates.</p>
+            <p className="mb-0 mt-0.5 text-[11px] text-slate-500">Listing submitted on the owner&apos;s behalf, with SMS updates to the owner.</p>
           </div>
         </div>
         {listing ? (
-          <span className={`inline-flex min-h-8 items-center rounded-full px-3 text-[10px] font-black uppercase tracking-wide ${STATUS_TEXT[listing.status].tone}`}>
+          <span className={`inline-flex min-h-7 items-center rounded-md px-2.5 text-[10px] font-bold uppercase tracking-wide ${STATUS_TEXT[listing.status].tone}`}>
             {STATUS_TEXT[listing.status].label}
           </span>
         ) : null}
       </div>
 
-      <div className="px-5 py-4">
+      <div className="px-4 py-3 sm:px-5">
         {error ? (
           <p className="mb-3 mt-0 flex items-start gap-2 rounded-xl border border-red-100 bg-red-50 px-4 py-3 text-sm text-red-700">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
@@ -245,13 +245,13 @@ export default function AssistedListingCard({ leadRef, onChanged, onState }: { l
 
         {listing ? (
           <div className="space-y-3">
-            <dl className="m-0 grid gap-3 sm:grid-cols-3">
-              <div className="rounded-xl bg-slate-50 px-4 py-3">
+            <dl className="m-0 grid divide-y divide-slate-100 overflow-hidden rounded-md border border-solid border-slate-200 sm:grid-cols-3 sm:divide-x sm:divide-y-0">
+              <div className="min-w-0 px-3 py-2.5">
                 <dt className="text-[10px] font-bold uppercase tracking-[0.08em] text-slate-400">Owner</dt>
                 <dd className="m-0 mt-1 text-sm font-bold text-slate-800">{listing.ownerName || "Owner"}</dd>
                 <dd className="m-0 text-xs text-slate-500">{listing.ownerPhone}{listing.ownerAccount === "ATTACHED_EXISTING" ? ", existing owner account" : ""}</dd>
               </div>
-              <div className="rounded-xl bg-slate-50 px-4 py-3">
+              <div className="min-w-0 px-3 py-2.5">
                 <dt className="text-[10px] font-bold uppercase tracking-[0.08em] text-slate-400">Owner told by SMS</dt>
                 <dd className="m-0 mt-1 flex items-center gap-1.5 text-sm font-bold text-slate-800">
                   {listing.noticeSentAt ? <CheckCircle2 className="h-4 w-4 text-emerald-600" /> : <Clock3 className="h-4 w-4 text-amber-600" />}
@@ -259,7 +259,7 @@ export default function AssistedListingCard({ leadRef, onChanged, onState }: { l
                 </dd>
                 {listing.liveNoticeSentAt ? <dd className="m-0 text-xs text-slate-500">Live SMS {eat(listing.liveNoticeSentAt)}</dd> : null}
               </div>
-              <div className="rounded-xl bg-slate-50 px-4 py-3">
+              <div className="min-w-0 px-3 py-2.5">
                 <dt className="text-[10px] font-bold uppercase tracking-[0.08em] text-slate-400">Property</dt>
                 <dd className="m-0 mt-1 text-sm font-bold text-slate-800">{listing.propertyTitle || "Untitled"}</dd>
                 {listing.submittedAt ? <dd className="m-0 text-xs text-slate-500">Submitted {eat(listing.submittedAt)}</dd> : null}
@@ -307,7 +307,7 @@ export default function AssistedListingCard({ leadRef, onChanged, onState }: { l
             {listing.status !== "CANCELLED" && listing.status !== "PAUSED_OBJECTION" ? (
               <Link
                 href={`/sales/leads/${leadRef}/events`}
-                className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-solid border-slate-300 bg-white px-4 text-sm font-bold text-slate-800 no-underline transition hover:border-[#02665e] hover:text-[#02665e] hover:no-underline"
+                className="inline-flex min-h-9 items-center gap-1.5 rounded-md border border-solid border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 no-underline transition hover:border-[#02665e] hover:text-[#02665e] hover:no-underline"
               >
                 <PartyPopper className="h-4 w-4" />
                 Hire for events

@@ -2225,12 +2225,30 @@ model SystemSetting {
   /// Karibu pilot controls. Null uses the conservative defaults in lib/karibu.ts.
   karibuSettings Json?
 
+  /// Goals and Route signal thresholds (lib/companyRoute.ts). Null uses the
+  /// defaults there. Every change is audited with its before and after.
+  companySignalThresholds Json?
+
   /// Emergency NRMS QR ordering control. False rejects all public menu/order
   /// requests while leaving staff ordering and records intact.
   nrmsQrOrderingEnabled     Boolean   @default(true)
   nrmsQrOrderingChangedAt   DateTime?
   nrmsQrOrderingChangedById Int?
   nrmsQrOrderingReason      String?   @db.VarChar(300)
+
+  /// Sales collection referrals (docs/SALES_DISTRIBUTION.md, Collection
+  /// referrals). Off until an admin switches it on; the API environment can
+  /// still force it off with SALES_DISTRIBUTION_REFERRALS_ENABLED=false.
+  salesReferralsEnabled     Boolean   @default(false)
+  /// Referral earnings per partner per EAT month released without review.
+  salesReferralMonthlyCap   Decimal   @default(300000.00) @db.Decimal(12, 2)
+  salesReferralsChangedAt   DateTime?
+  salesReferralsChangedById Int?
+  salesReferralsReason      String?   @db.VarChar(300)
+  /// Per-line earning switches under salesReferralsEnabled. All on by default.
+  salesReferralStaysOn      Boolean   @default(true)
+  salesReferralLongStayOn   Boolean   @default(true)
+  salesReferralToursOn      Boolean   @default(true)
 
   /// Property/accommodation commission percentage charged to property owners (e.g., 10.00 for 10%)
   commissionPercent Decimal? @default(10.00) @db.Decimal(5, 2)
@@ -8494,6 +8512,22 @@ model SalesPartnerProfile {
 
   /// Server-generated business identifier, for example NSA-DAR-0042
   agentCode String @unique @db.VarChar(30)
+  /// Opaque public collection path; never expose the internal agentCode to guests.
+  distributionCode String? @unique @db.VarChar(24)
+  /// The partner's own switch for the public collection (docs/SALES_DISTRIBUTION.md).
+  distributionEnabled  Boolean   @default(true)
+  /// FULL or FIRST: how the partner's name appears on the public collection.
+  distributionNameStyle String   @default("FULL") @db.VarChar(10)
+  /// Short public welcome line. Contact details and links are refused.
+  distributionNote     String?   @db.VarChar(280)
+  /// Set by an admin to take a collection offline (protective, audited).
+  distributionPausedAt DateTime?
+  distributionPauseReason String? @db.VarChar(300)
+  /// Lines of business this partner sells (docs/SALES_DISTRIBUTION.md, Lines of
+  /// business): a comma list of STAYS, LONG_STAY, TOURS, set by an admin. Lines
+  /// decide what the partner may show and start; what they already signed
+  /// keeps earning under its own rules.
+  salesLines String @default("STAYS,LONG_STAY") @db.VarChar(60)
   status    String @default("PENDING") @db.VarChar(20)
   level     String @default("STARTER") @db.VarChar(30)
 
@@ -8668,6 +8702,10 @@ model SalesPartnerContract {
   /// each SalesCommission row. Never hard-code these in calculation code.
   nrmsCommissionRate     Decimal @db.Decimal(5, 2)
   marketplaceRevenueRate Decimal @db.Decimal(5, 2)
+  /// Collection referral (docs/SALES_DISTRIBUTION.md, Collection referrals): share of
+  /// NoLSAF's eligible net revenue on a stay at a property no partner signed,
+  /// booked through this partner's public collection.
+  distributionReferralRate Decimal @default(15.00) @db.Decimal(5, 2)
 
   territory       String? @db.VarChar(200)
   contractFileUrl String? @db.VarChar(500)
@@ -9356,6 +9394,10 @@ model SalesCommission {
   adjustmentReason String? @db.VarChar(300)
 
   approvedById Int?
+  /// Held for an admin decision (for example the part of a collection referral
+  /// above the monthly cap). A held row never becomes ELIGIBLE until released.
+  heldForReviewAt DateTime?
+  heldReason      String?   @db.VarChar(300)
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
@@ -11409,6 +11451,14 @@ model PlatformExpense {
   amount   Decimal @db.Decimal(14, 2)
   currency String  @default("TZS") @db.VarChar(3)
 
+  /// The TZS value, locked when the expense is recorded (TZS rows: rate 1).
+  /// Every total uses tzsAmount, so a later rate change never moves a closed
+  /// month. NULL only on USD rows recorded before the lock existed: reports
+  /// fall back to the live rate for those until an admin locks them.
+  fxTzsPerUnit Decimal?  @db.Decimal(18, 6)
+  fxCapturedAt DateTime?
+  tzsAmount    Decimal?  @db.Decimal(14, 2)
+
   /// When the cost belongs (the bill's date or the bonus grant), which is the
   /// date the margin report groups it by.
   incurredAt  DateTime
@@ -11791,6 +11841,174 @@ model AcquisitionSource {
   @@unique([targetType, targetId])
   @@index([channel, createdAt])
   @@map("acquisition_source")
+}
+
+/// Aggregate, anonymous traffic from a Sales Partner's public portfolio.
+/// The opaque token lives in the visitor's browser session; no IP, user agent,
+/// guest identity or booking amount is stored here. It does not earn commission.
+model SalesPortfolioVisit {
+  id            Int      @id @default(autoincrement())
+  token         String   @unique @db.VarChar(32)
+  partnerId     Int
+  source        String?  @db.VarChar(24)
+  openCount     Int      @default(1)
+  firstOpenedAt DateTime @default(now())
+  lastOpenedAt  DateTime @default(now())
+
+  @@index([partnerId, firstOpenedAt])
+  @@map("sales_portfolio_visit")
+}
+
+/// Every portfolio page opening is recorded without visitor identity, so
+/// 7/30/90-day reports count activity in the correct period.
+model SalesPortfolioOpen {
+  id        Int      @id @default(autoincrement())
+  visitId   Int
+  partnerId Int
+  source    String?  @db.VarChar(24)
+  openedAt  DateTime @default(now())
+
+  @@index([partnerId, openedAt])
+  @@index([visitId])
+  @@map("sales_portfolio_open")
+}
+
+/// Each opening of an approved attributed property reached from a portfolio.
+model SalesPortfolioPropertyOpen {
+  id            Int      @id @default(autoincrement())
+  visitId       Int
+  partnerId     Int
+  propertyId    Int
+  openedAt      DateTime @default(now())
+
+  @@index([visitId, propertyId])
+  @@index([partnerId, propertyId, openedAt])
+  @@map("sales_portfolio_property_open")
+}
+
+/// Reporting attribution for a booking created after opening a partner's
+/// portfolio. Booking payment and partner commission remain authoritative in
+/// their existing tables. One booking can have only one portfolio attribution.
+model SalesPortfolioBooking {
+  id         Int      @id @default(autoincrement())
+  bookingId  Int      @unique
+  visitId    Int
+  partnerId  Int
+  propertyId Int
+  createdAt  DateTime @default(now())
+
+  @@index([partnerId, createdAt])
+  @@index([partnerId, propertyId, createdAt])
+  @@map("sales_portfolio_booking")
+}
+
+/// Reporting attribution for a long-stay reservation. Tenancy status remains
+/// authoritative and this row does not affect fees or commission.
+model SalesPortfolioTenancy {
+  id         Int      @id @default(autoincrement())
+  tenancyId  Int      @unique
+  visitId    Int
+  partnerId  Int
+  propertyId Int
+  createdAt  DateTime @default(now())
+
+  @@index([partnerId, createdAt])
+  @@index([partnerId, propertyId, createdAt])
+  @@map("sales_portfolio_tenancy")
+}
+
+/// A partner's choice for one property in their public collection: pinned to
+/// the top or hidden. Eligibility (approval + active attribution) is still
+/// checked on every read; this row can only narrow or order the collection.
+model SalesPortfolioItem {
+  id         Int      @id @default(autoincrement())
+  partnerId  Int
+  propertyId Int
+  pinned     Boolean  @default(false)
+  hidden     Boolean  @default(false)
+  /// A NoLSAF pick: an approved property no partner signed, added by this
+  /// partner. Still checked against the pick rules on every read.
+  added      Boolean   @default(false)
+  addedAt    DateTime?
+  updatedAt  DateTime @default(now()) @updatedAt
+
+  @@unique([partnerId, propertyId])
+  @@index([partnerId, added])
+  @@map("sales_portfolio_item")
+}
+
+/// A listed operator tour package in a partner's public collection
+/// (docs/SALES_DISTRIBUTION.md, Tours). NoLSAF signs operators; partners only
+/// sell. Bookability (operator active, package approved) is checked on every
+/// read. Plain columns, no foreign keys, like sales_portfolio_item.
+model SalesPortfolioTour {
+  id              Int      @id @default(autoincrement())
+  partnerId       Int
+  operatorAgentId Int
+  packageId       String   @db.VarChar(120)
+  addedAt         DateTime @default(now())
+
+  @@unique([partnerId, operatorAgentId, packageId])
+  @@index([operatorAgentId])
+  @@map("sales_portfolio_tour")
+}
+
+/// Each opening of a tour reached from a partner's collection.
+model SalesPortfolioTourOpen {
+  id              Int      @id @default(autoincrement())
+  visitId         Int
+  partnerId       Int
+  operatorAgentId Int
+  packageId       String   @db.VarChar(120)
+  openedAt        DateTime @default(now())
+
+  @@index([visitId, operatorAgentId])
+  @@index([partnerId, openedAt])
+  @@map("sales_portfolio_tour_open")
+}
+
+/// A tour booked after opening it from a partner's collection. Whether it
+/// earns is decided when the tour is completed (lib/salesDistributionTours.ts).
+model SalesPortfolioTourBooking {
+  id              Int      @id @default(autoincrement())
+  tourBookingId   Int      @unique
+  visitId         Int
+  partnerId       Int
+  operatorAgentId Int
+  packageId       String   @db.VarChar(120)
+  createdAt       DateTime @default(now())
+
+  @@index([partnerId, createdAt])
+  @@index([operatorAgentId, createdAt])
+  @@map("sales_portfolio_tour_booking")
+}
+
+/// A property NoLSAF does not allow as a NoLSAF pick (owner request, quality).
+/// It leaves every collection at once; stays already booked keep their referral.
+/// Plain columns, no foreign keys, like sales_portfolio_item.
+model SalesPickBlock {
+  id          Int      @id @default(autoincrement())
+  propertyId  Int      @unique
+  reason      String   @db.VarChar(300)
+  blockedById Int
+  createdAt   DateTime @default(now())
+
+  @@map("sales_pick_block")
+}
+
+/// A tour package, or a whole operator (packageId ""), NoLSAF keeps out of
+/// every partner's collection. Tours already booked keep their referral.
+/// Plain columns, no foreign keys, like sales_pick_block.
+model SalesTourBlock {
+  id              Int      @id @default(autoincrement())
+  operatorAgentId Int
+  packageId       String   @default("") @db.VarChar(120)
+  reason          String   @db.VarChar(300)
+  blockedById     Int
+  createdAt       DateTime @default(now())
+
+  @@unique([operatorAgentId, packageId])
+  @@map("sales_tour_block")
 }
 
 /// A Sales Partner asks NoLSAF to switch long stay on for the owner of an
@@ -12176,4 +12394,147 @@ model LongStayEnquiry {
   @@index([answeredById])
   @@index([salesPartnerId])
   @@map("long_stay_enquiry")
+}
+
+
+// ─── Goals and Route (docs/GOALS_AND_ROUTE.md) ──────────────────────────────
+// NoLSAF's company goals, computed from its own books. Targets are typed,
+// actuals never are: every actual comes from lib/companyMetrics.ts. Every table
+// here is append-only except a goal's status, so history can always be read
+// back exactly as it was.
+
+/// A company goal on one metric from the catalogue (lib/companyMetrics.ts).
+/// The target and deadline live in versions, so a moved target stays visible.
+model CompanyGoal {
+  id        Int    @id @default(autoincrement())
+  /// Opaque reference used in URLs and the UI, never the row id.
+  ref       String @unique @db.VarChar(24)
+  metricKey String @db.VarChar(60)
+  /// AT_LEAST or AT_MOST.
+  direction String @db.VarChar(10)
+  title     String @db.VarChar(160)
+  why       String? @db.VarChar(300)
+  ownerId   Int?
+  parentId  Int?
+  /// Captured from the last sealed month when the goal is created; never typed.
+  baselineValue Decimal? @db.Decimal(22, 4)
+  baselineMonth String?  @db.VarChar(7)
+  /// ACTIVE, MET, MISSED, RETIRED. MET and MISSED are set only by a seal.
+  status        String   @default("ACTIVE") @db.VarChar(10)
+  resultMonth   String?  @db.VarChar(7)
+  retiredAt     DateTime?
+  retiredReason String?  @db.VarChar(300)
+  createdById   Int?
+  createdAt     DateTime @default(now())
+
+  @@index([status])
+  @@index([parentId])
+  @@map("company_goal")
+}
+
+/// One target for a goal. Append only: the newest row is in force.
+model CompanyGoalVersion {
+  id            Int      @id @default(autoincrement())
+  goalId        Int
+  target        Decimal  @db.Decimal(22, 4)
+  /// The EAT month (YYYY-MM) the target must be reached by.
+  deadlineMonth String   @db.VarChar(7)
+  reason        String   @db.VarChar(300)
+  createdById   Int?
+  createdAt     DateTime @default(now())
+
+  @@index([goalId, createdAt])
+  @@map("company_goal_version")
+}
+
+/// A fact the platform cannot see (bank cash, the valuation multiple range),
+/// entered with evidence. Append only: a newer row of the same kind supersedes.
+model CompanyDeclaredFact {
+  id           Int      @id @default(autoincrement())
+  /// CASH or VALUATION_MULTIPLE.
+  kind         String   @db.VarChar(30)
+  value        Decimal? @db.Decimal(22, 4)
+  valueLow     Decimal? @db.Decimal(22, 4)
+  valueHigh    Decimal? @db.Decimal(22, 4)
+  /// The EAT day the fact is true on.
+  asOf         DateTime
+  evidence     String   @db.VarChar(200)
+  reason       String   @db.VarChar(300)
+  recordedById Int?
+  createdAt    DateTime @default(now())
+
+  @@index([kind, asOf])
+  @@map("company_declared_fact")
+}
+
+/// The frozen record of a closed EAT month: every metric with its basis, the
+/// goal versions in force, declared facts used, and a SHA-256 of the whole.
+/// Never updated; a later correction appears in the next month as a restatement.
+model CompanyMonthSeal {
+  id         Int      @id @default(autoincrement())
+  month      String   @unique @db.VarChar(7)
+  snapshot   Json
+  hash       String   @db.Char(64)
+  reason     String   @db.VarChar(300)
+  sealedById Int?
+  sealedAt   DateTime @default(now())
+
+  @@map("company_month_seal")
+}
+
+/// An admin's note on a risk signal (docs/GOALS_AND_ROUTE.md section 8).
+/// Append only. It holds while the signal stays raised without a break from
+/// `month`; signals themselves are never stored here and never deleted.
+model CompanySignalAck {
+  id          Int      @id @default(autoincrement())
+  /// The signal's stable key, e.g. shortRunway or goalOffRoute:gl_xxx.
+  signalKey   String   @db.VarChar(60)
+  /// The EAT month (YYYY-MM) the signal was acknowledged in.
+  month       String   @db.VarChar(7)
+  note        String   @db.VarChar(300)
+  createdById Int?
+  createdAt   DateTime @default(now())
+
+  @@index([signalKey, month])
+  @@map("company_signal_ack")
+}
+
+/// A past month rebuilt from today's books so forecasts can start before four
+/// real seals exist (docs/GOALS_AND_ROUTE.md section 15). Labelled
+/// reconstructed everywhere, never shown as a seal made at the time; only
+/// months before the first real seal. Built once and never changed.
+model CompanyMonthReconstruction {
+  id          Int      @id @default(autoincrement())
+  month       String   @unique @db.VarChar(7)
+  /// MonthFigures, with the figures that only exist as of today blanked.
+  figures     Json
+  hash        String   @db.Char(64)
+  reason      String   @db.VarChar(300)
+  builtById   Int?
+  builtAt     DateTime @default(now())
+
+  @@map("company_month_reconstruction")
+}
+
+/// A named point on the route, met only by a seal when its evidence rule is
+/// true (docs/GOALS_AND_ROUTE.md section 6). Never ticked; once met it stays met.
+model CompanyMilestone {
+  id            Int       @id @default(autoincrement())
+  /// Opaque reference used in URLs and the UI, never the row id.
+  ref           String    @unique @db.VarChar(24)
+  name          String    @db.VarChar(160)
+  /// One of the fixed shapes in lib/companyMilestones.ts (AT_SEAL, CONSECUTIVE, PERIOD_SUM).
+  rule          Json
+  /// ACTIVE, MET, RETIRED. MET is set only by a seal.
+  status        String    @default("ACTIVE") @db.VarChar(10)
+  /// The seal that met it.
+  metMonth      String?   @db.VarChar(7)
+  metAt         DateTime?
+  retiredAt     DateTime?
+  retiredReason String?   @db.VarChar(300)
+  createdById   Int?
+  createdAt     DateTime  @default(now())
+
+  @@index([status])
+  @@map("company_milestone")
 }

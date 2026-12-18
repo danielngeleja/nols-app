@@ -8,8 +8,8 @@
 import { Fragment, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
-  AlertTriangle, ArrowRight, BadgeCheck, Building2, CalendarClock, CheckCircle2, Coins, FileSignature, Footprints, Handshake, History, IdCard, ListChecks, Loader2, Lock, MapPin,
-  PauseCircle, PlayCircle, Send, ShieldAlert, ShieldCheck, Users, Wallet, X,
+  AlertTriangle, ArrowRight, BadgeCheck, Building2, CalendarClock, CheckCircle2, Coins, FileSignature, Footprints, Handshake, History, IdCard, Layers, ListChecks, Loader2, Lock, MapPin,
+  PauseCircle, PlayCircle, Send, ShieldAlert, ShieldCheck, Target, Users, Wallet, X,
 } from "lucide-react";
 import AdminReasonDialog from "./AdminReasonDialog";
 import apiClient from "@/lib/apiClient";
@@ -17,6 +17,7 @@ import PartnerIdCardAdmin, { type AdminIdCard, type CardReadiness, cardGapText }
 import PartnerTeamAdmin from "./PartnerTeamAdmin";
 import PartnerAgencyAdmin from "./PartnerAgencyAdmin";
 import PartnerAssistedListingAdmin from "./PartnerAssistedListingAdmin";
+import PartnerLinesAdmin from "./PartnerLinesAdmin";
 import PartnerHiredEvents, { usePartnerHiredEvents } from "./PartnerHiredEvents";
 import PartnerFileSection, { FactGrid, PartnerAccountFacts, usePartnerFile, type FileSection } from "./PartnerFile";
 
@@ -48,6 +49,7 @@ export type RecordPartner = {
     expiresAt: string;
     nrmsCommissionRate: number;
     marketplaceRevenueRate: number;
+    distributionReferralRate?: number | null;
     signedAt: string | null;
     activatedAt: string | null;
     invitationSentAt: string | null;
@@ -68,7 +70,7 @@ export type RecordAttention = {
 };
 type Access = { status: string; expiresAt: string | null } | null;
 
-type Tab = "overview" | "agreements" | FileSection | "team" | "card" | "agency" | "assisted" | "hired-events";
+type Tab = "overview" | "agreements" | FileSection | "team" | "card" | "lines" | "agency" | "assisted" | "hired-events";
 
 const field = "h-10 w-full min-w-0 rounded-md border border-solid border-neutral-200 bg-white px-3 text-sm text-neutral-900 outline-none placeholder:text-neutral-400 focus:border-emerald-400";
 const STATUS_TONE: Record<string, string> = {
@@ -250,7 +252,7 @@ export default function PartnerRecord({
         { key: "withdrawals", label: "Withdrawals", icon: Send, count: partner?._count.payoutRequests, alert: Boolean(attention?.payoutsUnderReview) || paused },
       ],
     },
-    { label: "Distribution", items: [{ key: "agency", label: "Agency Desk", icon: Handshake }, { key: "assisted", label: "List for owners", icon: Building2 }] },
+    { label: "Distribution", items: [{ key: "lines", label: "What they sell", icon: Layers }, { key: "agency", label: "Agency Desk", icon: Handshake }, { key: "assisted", label: "List for owners", icon: Building2 }] },
     { label: "Record", items: [{ key: "history", label: "History", icon: History, count: file.data?.history.length }] },
   ];
 
@@ -351,7 +353,7 @@ export default function PartnerRecord({
                   {decisions.filter((d) => d.tone !== "sky").length ? "Needs your decision" : "Status"}
                 </p>
                 {decisions.length === 0 ? (
-                  <p className="m-0 flex items-center gap-2 px-4 py-3 text-[13px] text-emerald-800"><BadgeCheck className="h-4 w-4" /> Nothing is waiting on you for this partner.</p>
+                  <p className="m-0 flex items-center gap-2.5 bg-emerald-50/50 px-4 py-3 text-[13px] font-medium text-emerald-800"><span className="grid h-7 w-7 place-items-center rounded-full bg-emerald-100"><BadgeCheck className="h-4 w-4" /></span> Nothing is waiting on you for this partner.</p>
                 ) : (
                   <ul className="m-0 list-none p-0">
                     {decisions.map((d) => {
@@ -399,14 +401,18 @@ export default function PartnerRecord({
                 <>
                   <section className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-solid border-neutral-200 bg-neutral-200 sm:grid-cols-4">
                     {[
-                      { label: "Leads", value: partner._count.leads, to: "leads" as Tab },
-                      { label: "Properties attributed", value: partner._count.attributions, to: "properties" as Tab },
-                      { label: "Commission entries", value: partner._count.commissions, to: "earnings" as Tab },
-                      { label: "Withdrawals", value: partner._count.payoutRequests, to: "withdrawals" as Tab },
+                      { label: "Leads", value: partner._count.leads, to: "leads" as Tab, icon: Target },
+                      { label: "Properties attributed", value: partner._count.attributions, to: "properties" as Tab, icon: Building2 },
+                      { label: "Commission entries", value: partner._count.commissions, to: "earnings" as Tab, icon: Coins },
+                      { label: "Withdrawals", value: partner._count.payoutRequests, to: "withdrawals" as Tab, icon: Wallet },
                     ].map((f) => (
-                      <button key={f.label} type="button" onClick={() => setTab(f.to)} className="group border-0 bg-white px-4 py-3 text-left hover:bg-neutral-50">
-                        <p className="m-0 flex items-center justify-between text-[12px] text-neutral-500">{f.label}<ArrowRight className="h-3.5 w-3.5 text-neutral-300 group-hover:text-emerald-700" /></p>
-                        <p className="m-0 mt-0.5 text-xl font-bold tabular-nums text-neutral-900">{f.value.toLocaleString("en-US")}</p>
+                      <button key={f.label} type="button" onClick={() => setTab(f.to)} className="group flex items-center gap-3 border-0 bg-white px-4 py-3 text-left [font-family:inherit] hover:bg-neutral-50">
+                        <span className={`grid h-9 w-9 shrink-0 place-items-center rounded-lg ${f.value ? "bg-emerald-50 text-emerald-700" : "bg-neutral-100 text-neutral-400"}`}><f.icon className="h-4 w-4" aria-hidden /></span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-[12px] text-neutral-500">{f.label}</span>
+                          <span className={`block text-xl font-bold tabular-nums leading-7 ${f.value ? "text-neutral-900" : "text-neutral-300"}`}>{f.value.toLocaleString("en-US")}</span>
+                        </span>
+                        <ArrowRight className="h-3.5 w-3.5 shrink-0 text-neutral-300 transition group-hover:translate-x-0.5 group-hover:text-emerald-700" />
                       </button>
                     ))}
                   </section>
@@ -475,7 +481,7 @@ export default function PartnerRecord({
                                   {c.invitationSentAt ? <p className="m-0 mt-0.5 text-[11px] text-neutral-500">Link {c.invitationUsedAt ? "used" : `valid until ${eatDate(c.invitationExpiresAt)}`}</p> : null}
                                 </td>
                                 <td className="px-4 py-3 text-[12px] text-neutral-600">{eatDate(c.startsAt)} to {eatDate(c.expiresAt)}</td>
-                                <td className="px-4 py-3 text-[12px] text-neutral-600">NRMS {Number(c.nrmsCommissionRate)}%<br />Marketplace {Number(c.marketplaceRevenueRate)}%</td>
+                                <td className="px-4 py-3 text-[12px] text-neutral-600">NRMS {Number(c.nrmsCommissionRate)}%<br />Marketplace {Number(c.marketplaceRevenueRate)}%{c.distributionReferralRate != null ? <><br />Referral {Number(c.distributionReferralRate)}%</> : null}</td>
                                 <td className="px-4 py-3">
                                   <span className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-semibold ${CONTRACT_TONE[c.status] || "bg-neutral-100 text-neutral-600"}`}>
                                     <span className="h-1.5 w-1.5 rounded-full bg-current" aria-hidden />{humanize(c.status)}
@@ -526,6 +532,7 @@ export default function PartnerRecord({
               ) : null}
 
               {tab === "team" ? <PartnerTeamAdmin partnerId={partner.id} partnerActive={partner.status === "ACTIVE"} /> : null}
+              {tab === "lines" ? <PartnerLinesAdmin partnerId={partner.id} /> : null}
               {tab === "agency" ? <PartnerAgencyAdmin partnerId={partner.id} agentCode={partner.agentCode} /> : null}
               {tab === "assisted" ? <PartnerAssistedListingAdmin partnerId={partner.id} partnerActive={partner.status === "ACTIVE"} /> : null}
               {tab === "hired-events" ? <PartnerHiredEvents state={hiredEvents} onOpen={onClose} /> : null}

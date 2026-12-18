@@ -2066,6 +2066,8 @@ const changePassword: RequestHandler = async (req, res) => {
       return sendError(res, 400, "Invalid input", validationResult.error.issues);
     }
 
+    const actor = (req as AuthedRequest).user!;
+    if (privileged(actor.id) && !freshPasskey(actor)) return res.status(403).json({ error: "Sign in again with a passkey to change your password." });
     const { currentPassword, newPassword } = validationResult.data;
     const userId = getUserId(req as AuthedRequest);
 
@@ -2164,7 +2166,14 @@ const changePassword: RequestHandler = async (req, res) => {
         await auditOrThrow(tx, req, "USER_PASSWORD_CHANGE", `user:${user.id}`, null, null, user.id);
       });
     } else {
-      await prisma.user.update({ where: { id: user.id }, data: { passwordHash: newHash } });
+      if (user.role === "ADMIN") {
+        await prisma.$transaction(async tx => {
+          await tx.user.update({ where: { id: user.id }, data: { passwordHash: newHash, tokensValidAfter: new Date(), resetPasswordToken: null, resetPasswordExpires: null } });
+          await tx.session.updateMany({ where: { userId: user.id, revokedAt: null }, data: { revokedAt: new Date() } });
+        });
+      } else {
+        await prisma.user.update({ where: { id: user.id }, data: { passwordHash: newHash } });
+      }
     }
     await notifyOwnerAccountChange(user.role, user.id, "passwordChanged");
     
@@ -2182,7 +2191,7 @@ const changePassword: RequestHandler = async (req, res) => {
 
     // Check if force logout on password change is enabled
     const { shouldForceLogout, clearAuthCookie } = await import('../lib/sessionManager.js');
-    const forceLogout = await shouldForceLogout();
+    const forceLogout = user.role === "ADMIN" || await shouldForceLogout();
     
     if (forceLogout) {
       // Bump tokensValidAfter so every already-issued token (this device and all
@@ -2611,7 +2620,10 @@ const postAccountPasskeysCreate: RequestHandler = async (req, res) => {
 router.post("/security/passkeys", sensitive as unknown as RequestHandler, postAccountPasskeysCreate as unknown as RequestHandler);
 
 /** POST /account/security/passkeys/verify -> verify attestation and store credential */
+import { privileged, freshPasskey } from "../lib/privilegedPolicy.js";
 const postAccountPasskeysVerify: RequestHandler = async (req, res) => {
+  const actor = (req as AuthedRequest).user!;
+  if (privileged(actor.id) && !freshPasskey(actor)) return res.status(403).json({ error: "Sign in again with a passkey to add a credential." });
   const userId = getUserId(req as AuthedRequest);
   try {
     const body = (req.body ?? {}) as any;
@@ -2683,16 +2695,14 @@ const postAccountPasskeysVerify: RequestHandler = async (req, res) => {
     // policy only read it from there. Never report success on a copy kept in
     // process memory, which no sign-in can use and a restart wipes.
     try {
-      const rec = await prisma.passkey.create({
-        data: {
-          userId,
-          credentialId,
-          publicKey,
-          signCount,
-          ...(transports.length ? { transports } : {}),
-        },
-      });
-      return res.json({ ok: true, item: { id: credentialId, name: name ?? "passkey", createdAt: rec.createdAt } });
+      const data = { userId, credentialId, publicKey, signCount, ...(transports.length ? { transports } : {}) };
+      const rec = privileged(userId) ? await prisma.$transaction(async tx => {
+        const added = await tx.passkey.create({ data });
+        await tx.session.updateMany({ where: { userId, revokedAt: null }, data: { revokedAt: new Date() } });
+        await auditOrThrow(tx, req, "ADMIN_PASSKEY_ADDED", "user:" + userId, null, null, userId);
+        return added;
+      }) : await prisma.passkey.create({ data });
+      return res.json({ ok: true, ...(privileged(userId) ? { signInRequired: true } : {}), item: { id: credentialId, name: name ?? "passkey", createdAt: rec.createdAt } });
     } catch (e: any) {
       if (e?.code === "P2002") {
         return res.status(409).json({ error: "passkey_exists", message: "This passkey is already saved on an account." });
@@ -2713,14 +2723,22 @@ const deleteAccountPasskey: RequestHandler = async (req, res) => {
     const id = (req as any).params?.id;
     if (!id) return res.status(400).json({ error: "id required" });
 
+    if (privileged(userId)) {
+      if (!freshPasskey((req as AuthedRequest).user!)) return res.status(403).json({ error: "Sign in again with a passkey to remove a credential." });
+      const removed = await prisma.$transaction(async tx => {
+        if (await tx.passkey.count({ where: { userId } }) <= 2) return false;
+        const result = await tx.passkey.deleteMany({ where: { userId, credentialId: String(id) } });
+        if (result.count !== 1) return false;
+        await tx.session.updateMany({ where: { userId, revokedAt: null }, data: { revokedAt: new Date() } });
+        await auditOrThrow(tx, req, "ADMIN_PASSKEY_REMOVED", "user:" + userId, null, null, userId);
+        return true;
+      }, { isolationLevel: "Serializable" });
+      if (!removed) return res.status(409).json({ error: "Keep two registered passkeys. Add a replacement before removing this key." });
+      return res.json({ ok: true, signInRequired: true });
+    }
     if ((prisma as any).passkey) {
-      try {
-        // credentialId is unique in schema
-        await (prisma as any).passkey.delete({ where: { credentialId: id } });
-        return res.json({ ok: true });
-      } catch {
-        // fallthrough
-      }
+      await prisma.passkey.deleteMany({ where: { userId, credentialId: String(id) } });
+      return res.json({ ok: true });
     }
 
     const list = (accountPasskeyStore.get(String(userId)) || []).filter((k: any) => k.id !== id);

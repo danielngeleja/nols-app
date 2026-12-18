@@ -25,6 +25,8 @@ import {
   sha256,
 } from "../lib/salesPartnerContract.js";
 import { storeSalesContractPdf } from "../lib/salesContractStorage.js";
+import { DISTRIBUTION_REFERRAL_DEFAULT_RATE, DISTRIBUTION_REFERRAL_RATE_MAX } from "../lib/salesDistributionReferral.js";
+import { SALES_LINES, SALES_LINE_LABELS, checkSalesLines, formatSalesLines, partnerLines } from "../lib/salesLines.js";
 import { approveInviteInPromotion, joinTeamOnActivation } from "../lib/salesTeamInvites.js";
 import { earningRef, leadRef, propertyRef } from "../lib/salesReference.js";
 import { clearBoardCache } from "../lib/salesLeaderboard.js";
@@ -95,6 +97,8 @@ const promoteSchema = z.object({
   /** Omit to take the platform defaults from SystemSetting. */
   nrmsCommissionRate: rate.optional(),
   marketplaceRevenueRate: rate.optional(),
+  /** Collection referral on NoLSAF picks. Omit for the standard 15%. */
+  distributionReferralRate: z.coerce.number().finite().min(0).max(DISTRIBUTION_REFERRAL_RATE_MAX).optional(),
   startsAt: z.coerce.date().optional(),
   termDays: z.coerce.number().int().min(30).max(1095).default(CONTRACT_TERM_DAYS),
   /** A team lead's invite this person accepted (ti_...). They join that team at activation. */
@@ -232,6 +236,10 @@ router.post("/partners/promote", asyncHandler(async (req: AuthedRequest, res: Re
   const expiresAt = new Date(startsAt.getTime() + input.termDays * DAY_MS);
   const nrmsRate = input.nrmsCommissionRate ?? rates.nrms;
   const marketplaceRate = input.marketplaceRevenueRate ?? rates.marketplace;
+  const referralRate = input.distributionReferralRate ?? DISTRIBUTION_REFERRAL_DEFAULT_RATE;
+  if (referralRate >= marketplaceRate && marketplaceRate > 0) {
+    return res.status(400).json({ error: "The referral rate must stay below the marketplace rate, so signing a property always pays more than sharing one." });
+  }
   const invitation = createSalesContractInvitation(expiresAt);
   const invitationToken = invitation.token;
   const invitationTokenHash = invitation.tokenHash;
@@ -251,9 +259,13 @@ router.post("/partners/promote", asyncHandler(async (req: AuthedRequest, res: Re
           nin: true,
           suspendedAt: true,
           isDisabled: true,
+          role: true,
         },
       });
       if (!user) throw new PromotionConflictError("User not found");
+      // Staff never earn sales commission: an admin partner could approve and pay their own money.
+      if (user.id === admin.id) throw new PromotionConflictError("You cannot make your own account a sales partner");
+      if (String(user.role || "").toUpperCase() === "ADMIN") throw new PromotionConflictError("An administrator account cannot be a sales partner");
       if (user.suspendedAt || user.isDisabled === true) {
         throw new PromotionConflictError("Cannot promote a suspended or disabled account");
       }
@@ -332,6 +344,7 @@ router.post("/partners/promote", asyncHandler(async (req: AuthedRequest, res: Re
           expiresAt,
           nrmsCommissionRate: nrmsRate,
           marketplaceRevenueRate: marketplaceRate,
+          distributionReferralRate: referralRate,
           territory: input.territory || null,
           contractVersion: "1.0.0",
           sentAt: new Date(),
@@ -366,6 +379,7 @@ router.post("/partners/promote", asyncHandler(async (req: AuthedRequest, res: Re
         contractNumber: result.contract.contractNumber,
         nrmsCommissionRate: nrmsRate,
         marketplaceRevenueRate: marketplaceRate,
+        distributionReferralRate: referralRate,
         teamInvite: input.teamInvite || null,
         reason: input.reason,
       },
@@ -512,6 +526,7 @@ router.get("/partners/:id", asyncHandler(async (req: AuthedRequest, res: Respons
           expiresAt: true,
           nrmsCommissionRate: true,
           marketplaceRevenueRate: true,
+          distributionReferralRate: true,
           signedAt: true,
           activatedAt: true,
           invitationSentAt: true,
@@ -576,6 +591,7 @@ router.get("/partners/:id", asyncHandler(async (req: AuthedRequest, res: Respons
       // sees their own account, and even then only the last four.
       payoutAccount: maskPayoutAccount(partner.payoutAccount),
     },
+    lines: { current: await partnerLines(db, id), all: SALES_LINES.map((line) => ({ line, label: SALES_LINE_LABELS[line] })) },
     workspaceAccess: access,
     attention: {
       card: cardReadiness,
@@ -933,6 +949,91 @@ router.post("/partners/:id/suspend", asyncHandler(async (req: AuthedRequest, res
   // The partner is told it happened, never why.
   await notifyUser(partner.userId, "sales_partner_workspace_suspended", { actionPath: "/sales" }).catch(() => {});
   return res.json({ ok: true, partner: { status: "SUSPENDED", suspendedAt: now }, ...result });
+}) as RequestHandler);
+
+/** GET /admin/sales/partners/:id/lines  what the partner sells now, and the choices. */
+router.get("/partners/:id/lines", asyncHandler(async (req: AuthedRequest, res: Response) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: "Invalid partner id" });
+  const exists = await db.salesPartnerProfile.findUnique({ where: { id }, select: { id: true } });
+  if (!exists) return res.status(404).json({ error: "Partner not found" });
+  const [current, performance] = await Promise.all([partnerLines(db, id), linePerformance(id)]);
+  return res.json({ current, all: SALES_LINES.map((line) => ({ line, label: SALES_LINE_LABELS[line] })), performance, performanceDays: LINE_PERFORMANCE_DAYS });
+}) as RequestHandler);
+
+const LINE_PERFORMANCE_DAYS = 30;
+/** Commission types that belong to each line, for the per-line performance figures. */
+const LINE_COMMISSION_TYPES: Record<string, string[]> = {
+  STAYS: ["MARKETPLACE_BOOKING", "NRMS_USAGE", "DISTRIBUTION_REFERRAL", "AGENCY_STAY", "AGENCY_GROUP"],
+  LONG_STAY: ["LONG_STAY_TENANCY", "DISTRIBUTION_LONG_STAY"],
+  TOURS: ["DISTRIBUTION_TOUR", "AGENCY_TOUR"],
+};
+
+/**
+ * One partner's last 30 days on each line: what they have on offer (signed
+ * plus added), what was booked from their collection, and what they earned.
+ * Each figure falls back to 0 on its own, so a table that is not migrated yet
+ * never hides the rest.
+ */
+async function linePerformance(partnerId: number) {
+  const since = new Date(Date.now() - LINE_PERFORMANCE_DAYS * 86_400_000);
+  const safe = <T,>(p: Promise<T>, fallback: T) => p.catch(() => fallback);
+  const signedOf = (mode: "NIGHTLY" | "LONG_STAY") => safe<number>(db.propertySalesAttribution.count({
+    where: { salesPartnerId: partnerId, status: { in: ["VERIFIED", "ACTIVE"] }, property: { status: "APPROVED", rentalMode: mode } },
+  }), 0);
+  const pickIds = safe<number[]>(db.salesPortfolioItem.findMany({ where: { partnerId, added: true }, select: { propertyId: true } }).then((rows: any[]) => rows.map((r) => r.propertyId)), []);
+  const picksOf = async (mode: "NIGHTLY" | "LONG_STAY") => {
+    const ids = await pickIds;
+    return ids.length ? safe<number>(db.property.count({ where: { id: { in: ids }, rentalMode: mode } }), 0) : 0;
+  };
+  const earnedOf = (types: string[]) => safe<number>(db.salesCommission.aggregate({
+    where: { salesPartnerId: partnerId, type: { in: types }, status: { notIn: ["REVERSED", "CANCELLED"] }, reversalOfId: null, earnedAt: { gte: since } },
+    _sum: { commissionAmount: true },
+  }).then((r: any) => Number(r?._sum?.commissionAmount || 0)), 0);
+  const [staySigned, stayPicks, homeSigned, homePicks, tours, stayBooked, homeBooked, tourBooked, stayEarned, homeEarned, tourEarned] = await Promise.all([
+    signedOf("NIGHTLY"), picksOf("NIGHTLY"), signedOf("LONG_STAY"), picksOf("LONG_STAY"),
+    safe<number>(db.salesPortfolioTour.count({ where: { partnerId } }), 0),
+    safe<number>(db.salesPortfolioBooking.count({ where: { partnerId, createdAt: { gte: since } } }), 0),
+    safe<number>(db.salesPortfolioTenancy.count({ where: { partnerId, createdAt: { gte: since } } }), 0),
+    safe<number>(db.salesPortfolioTourBooking.count({ where: { partnerId, createdAt: { gte: since } } }), 0),
+    earnedOf(LINE_COMMISSION_TYPES.STAYS), earnedOf(LINE_COMMISSION_TYPES.LONG_STAY), earnedOf(LINE_COMMISSION_TYPES.TOURS),
+  ]);
+  return {
+    STAYS: { offered: staySigned + stayPicks, booked: stayBooked, earnedTzs: stayEarned },
+    LONG_STAY: { offered: homeSigned + homePicks, booked: homeBooked, earnedTzs: homeEarned },
+    TOURS: { offered: tours, booked: tourBooked, earnedTzs: tourEarned },
+  };
+}
+
+/**
+ * PUT /admin/sales/partners/:id/lines  { lines, reason }
+ * What the partner sells (docs/SALES_DISTRIBUTION.md, Lines of business).
+ * Taking a line away hides it from the collection and stops new work in it at
+ * once; what the partner already signed keeps earning under its own rules.
+ */
+router.put("/partners/:id/lines", asyncHandler(async (req: AuthedRequest, res: Response) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: "Invalid partner id" });
+  const parsed = z.object({ lines: z.array(z.string()).max(SALES_LINES.length), reason }).strict().safeParse(req.body);
+  if (fail(res, parsed)) return;
+  const checked = checkSalesLines(parsed.data!.lines);
+  if (!checked.ok) return res.status(400).json({ error: checked.error });
+  const partner = await db.salesPartnerProfile.findUnique({ where: { id }, select: { id: true, userId: true, agentCode: true } });
+  if (!partner) return res.status(404).json({ error: "Partner not found" });
+  const before = await partnerLines(db, id);
+  const next = formatSalesLines(checked.lines);
+  if (formatSalesLines(before) === next) return res.json({ ok: true, lines: checked.lines, unchanged: true });
+  await db.salesPartnerProfile.update({ where: { id }, data: { salesLines: next } });
+  await audit(req, "SALES_PARTNER_LINES_CHANGED", "SALES_PARTNER", { lines: before }, { lines: checked.lines, agentCode: partner.agentCode, reason: parsed.data!.reason }, id);
+  const added = checked.lines.filter((l) => !before.includes(l)).map((l) => SALES_LINE_LABELS[l]);
+  const removed = before.filter((l) => !checked.lines.includes(l)).map((l) => SALES_LINE_LABELS[l]);
+  await notifyUser(partner.userId, "sales_partner_lines_changed", {
+    added: added.join(", ") || null,
+    removed: removed.join(", ") || null,
+    lines: checked.lines.map((l) => SALES_LINE_LABELS[l]).join(", "),
+    actionPath: "/sales/distribution",
+  }).catch(() => {});
+  return res.json({ ok: true, lines: checked.lines });
 }) as RequestHandler);
 
 /**

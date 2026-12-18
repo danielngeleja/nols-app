@@ -16,7 +16,7 @@ const h = vi.hoisted(() => {
     salesPayoutRequest: { findUnique: fn(), updateMany: fn() },
     salesPayoutItem: { deleteMany: fn() },
     salesPartnerProfile: { findUnique: fn() },
-    salesCommission: { findMany: fn() },
+    salesCommission: { findMany: fn(), findUnique: fn(), updateMany: fn(), create: fn() },
     booking: { findFirst: fn() },
     salesOwnerConfirmation: { findFirst: fn(), updateMany: fn(), create: fn() },
     auditLog: { create: fn() },
@@ -343,7 +343,25 @@ describe("payout review", () => {
     h.db.booking.findFirst.mockResolvedValue({ id: 77 });
     const res = await request(app).post("/api/admin/sales/payouts/70/approve").set(withGrant).send({ reason: REASON });
     expect(res.status).toBe(409);
-    expect(res.body.error).toMatch(/Booking #77/);
+    expect(res.body.error).toMatch(/cancelled or refunded/);
+    expect(res.body.error).not.toMatch(/#\d/);
+    expect(h.db.salesPayoutRequest.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("checks every stay earning for cancellation, not only marketplace bookings", async () => {
+    h.db.salesPayoutRequest.findUnique.mockResolvedValue(requested());
+    h.db.salesPayoutRequest.updateMany.mockResolvedValue({ count: 1 });
+    await request(app).post("/api/admin/sales/payouts/70/approve").set(withGrant).send({ reason: REASON });
+    expect(h.db.salesCommission.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ type: { in: ["MARKETPLACE_BOOKING", "AGENCY_STAY", "DISTRIBUTION_REFERRAL"] } }),
+    }));
+  });
+
+  it("an admin cannot approve a payout to their own partner account", async () => {
+    h.db.salesPayoutRequest.findUnique.mockResolvedValue(requested({ salesPartner: { userId: 1 } }));
+    const res = await request(app).post("/api/admin/sales/payouts/70/approve").set(withGrant).send({ reason: REASON });
+    expect(res.status).toBe(403);
+    expect(res.body.code).toBe("SELF_DEALING");
     expect(h.db.salesPayoutRequest.updateMany).not.toHaveBeenCalled();
   });
 
@@ -369,5 +387,60 @@ describe("payout review", () => {
     h.db.salesPayoutRequest.findUnique.mockResolvedValue(requested({ status: "REJECTED" }));
     const res = await request(app).post("/api/admin/sales/payouts/70/approve").set(withGrant).send({ reason: REASON });
     expect(res.status).toBe(409);
+  });
+});
+
+describe("commission approval and adjustments", () => {
+  const eligible = (overrides: Record<string, unknown> = {}) => ({
+    id: 501, status: "ELIGIBLE", commissionAmount: "60000", currency: "TZS",
+    salesPartner: { userId: 101 }, property: { title: "Salam Sana Apartments" }, ...overrides,
+  });
+
+  it("an admin cannot approve their own earning", async () => {
+    h.db.salesCommission.findUnique.mockResolvedValue(eligible({ salesPartner: { userId: 1 } }));
+    const res = await request(app).post("/api/admin/sales/commissions/501/approve").set(withGrant).send({ reason: REASON });
+    expect(res.status).toBe(403);
+    expect(h.db.salesCommission.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("bulk approval approves each eligible earning, skips the admin's own and changed ones", async () => {
+    h.db.salesCommission.findUnique.mockImplementation(async ({ where }: any) =>
+      where.id === 502 ? eligible({ id: 502, salesPartner: { userId: 1 } })
+        : where.id === 503 ? eligible({ id: 503, status: "AVAILABLE" })
+          : eligible({ id: where.id }));
+    h.db.salesCommission.updateMany.mockResolvedValue({ count: 1 });
+    const res = await request(app).post("/api/admin/sales/commissions/approve-bulk").set(withGrant).send({ ids: [501, 502, 503], reason: REASON });
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ approved: 1, total: 60000 });
+    expect(res.body.skipped).toEqual([{ id: 502, reason: "Your own earning" }, { id: 503, reason: "Now available" }]);
+    expect(h.db.salesCommission.updateMany).toHaveBeenCalledTimes(1);
+    expect(h.db.auditLog.create).toHaveBeenCalledTimes(1);
+    expect(h.notifyUser).toHaveBeenCalledWith(101, "sales_partner_commission_available", expect.objectContaining({ amount: 60000 }));
+  });
+
+  it("bulk approval needs the finance code", async () => {
+    const res = await request(app).post("/api/admin/sales/commissions/approve-bulk").set(admin).send({ ids: [501], reason: REASON });
+    expect(res.status).toBe(403);
+  });
+
+  it("refuses adjustments above the limit or in another currency", async () => {
+    const big = await request(app).post("/api/admin/sales/commissions/adjustments").set(withGrant).send({ salesPartnerId: 11, amount: 2_000_001, reason: REASON });
+    expect(big.status).toBe(400);
+    const usd = await request(app).post("/api/admin/sales/commissions/adjustments").set(withGrant).send({ salesPartnerId: 11, amount: 5000, currency: "USD", reason: REASON });
+    expect(usd.status).toBe(400);
+    expect(h.db.salesCommission.create).not.toHaveBeenCalled();
+  });
+
+  it("an admin cannot credit their own partner account, and the partner hears about other credits", async () => {
+    const partner = { id: 11, status: "ACTIVE", userId: 1, contracts: [{ id: 31 }] };
+    h.db.salesPartnerProfile.findUnique.mockResolvedValue(partner);
+    const own = await request(app).post("/api/admin/sales/commissions/adjustments").set(withGrant).send({ salesPartnerId: 11, amount: 5000, reason: REASON });
+    expect(own.status).toBe(403);
+
+    h.db.salesPartnerProfile.findUnique.mockResolvedValue({ ...partner, userId: 101 });
+    h.db.salesCommission.create.mockResolvedValue({ id: 900, status: "AVAILABLE", commissionAmount: "5000" });
+    const ok = await request(app).post("/api/admin/sales/commissions/adjustments").set(withGrant).send({ salesPartnerId: 11, amount: 5000, reason: REASON });
+    expect(ok.status).toBe(201);
+    expect(h.notifyUser).toHaveBeenCalledWith(101, "sales_partner_adjustment", expect.objectContaining({ amount: 5000, currency: "TZS" }));
   });
 });

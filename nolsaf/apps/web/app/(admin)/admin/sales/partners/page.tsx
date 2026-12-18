@@ -163,6 +163,7 @@ export default function AdminSalesPartnersPage() {
     phone: "",
     nrmsCommissionRate: "",
     marketplaceRevenueRate: "",
+    distributionReferralRate: "",
     startsAt: "",
     termDays: "365",
     reason: "",
@@ -299,6 +300,7 @@ export default function AdminSalesPartnersPage() {
         phone: promotion.phone.trim() || undefined,
         nrmsCommissionRate: promotion.nrmsCommissionRate === "" ? undefined : Number(promotion.nrmsCommissionRate),
         marketplaceRevenueRate: promotion.marketplaceRevenueRate === "" ? undefined : Number(promotion.marketplaceRevenueRate),
+        distributionReferralRate: promotion.distributionReferralRate === "" ? undefined : Number(promotion.distributionReferralRate),
         startsAt: promotion.startsAt || undefined,
         termDays: Number(promotion.termDays || 365),
         reason: promotion.reason.trim(),
@@ -313,7 +315,7 @@ export default function AdminSalesPartnersPage() {
       setSelectedUser(null);
       setUserResults([]);
       setUserQuery("");
-      setPromotion({ region: "", territory: "", phone: "", nrmsCommissionRate: "", marketplaceRevenueRate: "", startsAt: "", termDays: "365", reason: "" });
+      setPromotion({ region: "", territory: "", phone: "", nrmsCommissionRate: "", marketplaceRevenueRate: "", distributionReferralRate: "", startsAt: "", termDays: "365", reason: "" });
       await loadPartners();
       setTab("directory");
       if (response.data?.partner?.id) await openPartner(response.data.partner.id);
@@ -674,6 +676,7 @@ export default function AdminSalesPartnersPage() {
                   </div>
                   <label className="text-[11px] font-bold text-neutral-600">NRMS commission %<input type="number" min="0" max="100" step="0.01" value={promotion.nrmsCommissionRate} onChange={(e) => setPromotion({ ...promotion, nrmsCommissionRate: e.target.value })} className={`${fieldClass} mt-1.5`} placeholder="Default: 14" /></label>
                   <label className="text-[11px] font-bold text-neutral-600">Marketplace revenue %<input type="number" min="0" max="100" step="0.01" value={promotion.marketplaceRevenueRate} onChange={(e) => setPromotion({ ...promotion, marketplaceRevenueRate: e.target.value })} className={`${fieldClass} mt-1.5`} placeholder="Default: 20" /></label>
+                  <label className="text-[11px] font-bold text-neutral-600">Collection referral %<input type="number" min="0" max="30" step="0.01" value={promotion.distributionReferralRate} onChange={(e) => setPromotion({ ...promotion, distributionReferralRate: e.target.value })} className={`${fieldClass} mt-1.5`} placeholder="Default: 15" /></label>
                   <label className="text-[11px] font-bold text-neutral-600">Contract term (days)<input type="number" min="30" max="1095" value={promotion.termDays} onChange={(e) => setPromotion({ ...promotion, termDays: e.target.value })} className={`${fieldClass} mt-1.5`} /></label>
                   <label className="text-[11px] font-bold text-neutral-600">Administrative reason *<input value={promotion.reason} onChange={(e) => setPromotion({ ...promotion, reason: e.target.value })} className={`${fieldClass} mt-1.5`} placeholder="Why this user is being promoted" /></label>
                 </div>

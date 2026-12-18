@@ -5,7 +5,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
-  Building2, ChevronsLeft, ChevronsRight, DoorOpen, FileText, HeartPulse, KeyRound, LogOut, MapPinned, Menu, ShieldCheck, Trophy, Users, Wallet, X,
+  Building2, ChevronsLeft, ChevronsRight, DoorOpen, FileText, Globe2, HeartPulse, KeyRound, LogOut, MapPinned, Menu, ShieldCheck, Trophy, Users, Wallet, X,
 } from "lucide-react";
 import FinanceGrantPanel from "@/components/FinanceGrantPanel";
 
@@ -34,6 +34,7 @@ const NAV: Array<{ title: string; items: NavItem[] }> = [
       { href: "/admin/sales/regions", label: "Regions", icon: MapPinned },
       { href: "/admin/sales/teams", label: "Team health", icon: HeartPulse, badge: "risk" },
       { href: "/admin/sales/leaderboard", label: "Leaderboard", icon: Trophy },
+      { href: "/admin/sales/distribution", label: "Distribution", icon: Globe2 },
     ],
   },
   { title: "Money", items: [{ href: "/admin/sales/finance", label: "Finance", icon: Wallet, badge: "review" }] },

@@ -26,6 +26,7 @@ import adminSalesRegionsRouter from "./admin.sales.regions.js";
 import salesRegionRouter from "./sales.region.js";
 import adminSalesVisitRequestsRouter from "./admin.sales.visitRequests.js";
 import salesPropertiesRouter from "./sales.properties.js";
+import { salesDistributionRouter } from "./sales.distribution.js";
 import { adminSalesMaterialsRouter, salesMaterialsRouter } from "./sales.materials.js";
 import salesEarningsRouter from "./sales.earnings.js";
 import salesPayoutsRouter from "./sales.payouts.js";
@@ -40,6 +41,7 @@ import { salesEventRequestsRouter } from "./eventHire.requests.js";
 import { salesEventOperationsRouter } from "./eventHire.operations.js";
 import agencyGroupConfirmRouter from "./agency.groupConfirm.js";
 import adminSalesAgencyRouter from "./admin.sales.agency.js";
+import adminSalesDistributionRouter from "./admin.sales.distribution.js";
 
 export function registerSalesRoutes(app: Express): void {
   // Workspace discovery and selection live under /api/me/* because they are
@@ -67,6 +69,7 @@ export function registerSalesRoutes(app: Express): void {
   // Regional leads only (docs/SALES_REGIONS.md); 404 to everyone else.
   app.use("/api/sales", salesRegionRouter as RequestHandler);
   app.use("/api/sales", salesPropertiesRouter as RequestHandler);
+  app.use("/api/sales", salesDistributionRouter as RequestHandler);
   app.use("/api/sales", salesMaterialsRouter as RequestHandler);
   app.use("/api/sales", salesEarningsRouter as RequestHandler);
   app.use("/api/sales", salesPayoutsRouter as RequestHandler);
@@ -94,4 +97,5 @@ export function registerSalesRoutes(app: Express): void {
   app.use("/api/admin/sales", adminSalesVisitRequestsRouter as RequestHandler);
   app.use("/api/admin/sales", adminSalesAgencyRouter as RequestHandler);
   app.use("/api/admin/sales", adminSalesAssistedListingsRouter as RequestHandler);
+  app.use("/api/admin/sales", adminSalesDistributionRouter as RequestHandler);
 }

@@ -1,3 +1,4 @@
+import { tzsLock } from '../lib/expenseFx.js';
 import { Router, type RequestHandler, type Response } from "express";
 import { z } from "zod";
 import { prisma } from "@nolsaf/prisma";
@@ -332,6 +333,7 @@ router.post('/grant', limitBonusOperations, (async (req, res) => {
             description: 'Bonus granted to an owner',
             amount: Number(bonusAmount).toFixed(2) as any,
             currency: 'TZS',
+            ...tzsLock(Number(bonusAmount)) as any,
             incurredAt: new Date(),
             origin: 'SYSTEM',
             sourceKey: `BONUS:${bonusPaymentRef}`,
@@ -458,6 +460,7 @@ router.post('/grant-driver', limitBonusOperations, (async (req, res) => {
             description: 'Bonus granted to a driver',
             amount: Number(bonusAmount).toFixed(2) as any,
             currency: 'TZS',
+            ...tzsLock(Number(bonusAmount)) as any,
             incurredAt: new Date(),
             origin: 'SYSTEM',
             sourceKey: `BONUS:${bonusPaymentRef}`,

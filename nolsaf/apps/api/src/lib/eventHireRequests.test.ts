@@ -3,7 +3,7 @@ vi.mock("./salesAgency.js", () => ({ agencyGateFailure: (g: any) => g.failure, l
 vi.mock("./notifications.js", () => ({ publishUserNotification: vi.fn() }));
 import { loadAgencyGateInput } from "./salesAgency.js";
 import { publishUserNotification } from "./notifications.js";
-import { addEventOperatingMinutes, blockBody, createEventBlock, createEventRequest, decideEventRequest, effectiveEventStatus, eventActorScope, eventRequestView, quoteEventRequest, requestBody, runEventRequestLifecycle } from "./eventHireRequests.js";
+import { addEventOperatingMinutes, blockBody, createEventBlock, createEventRequest, decideEventRequest, effectiveEventStatus, eventActorScope, eventRequestView, partnerSafetyStep, quoteEventRequest, requestBody, runEventRequestLifecycle, runPartnerSafetyNet } from "./eventHireRequests.js";
 
 const now = new Date("2026-11-27T07:00:00Z"); // 10:00 EAT
 const version = "a".repeat(64);
@@ -260,5 +260,93 @@ describe("decisions and authorisation", () => {
     expect(publishUserNotification).toHaveBeenCalledWith(expect.objectContaining({
       ownerId: 20, userId: 20, body: "Please confirm or decline the requested event time.",
     }), "event_hire_request");
+  });
+});
+
+describe("partner safety net", () => {
+  const late = new Date("2026-11-27T19:00:00Z"); // 22:00 EAT
+  const at = (iso: string) => new Date(iso);
+  const assign = (createdAt: Date) => ({ action: "ASSIGN", createdAt, details: {} });
+
+  it("an assisted owner confirmation at night is still held the next morning", async () => {
+    const db = database(record({ expiresAt: at("2026-11-28T19:00:00Z") }));
+    const row = await decideEventRequest(db, { kind: "OWNER", userId: 20 }, ref, { action: "CONFIRM", version: 1, termsAccepted: true }, late);
+    expect(row.holdExpiresAt.toISOString()).toBe("2026-11-28T08:00:00.000Z"); // 11:00 EAT, two working hours after opening
+  });
+  it("the hold never outlives the request itself", async () => {
+    const expiresAt = at("2026-11-27T21:00:00Z");
+    const db = database(record({ expiresAt }));
+    const row = await decideEventRequest(db, { kind: "OWNER", userId: 20 }, ref, { action: "CONFIRM", version: 1, termsAccepted: true }, late);
+    expect(row.holdExpiresAt).toEqual(expiresAt);
+  });
+  it("an independent admin can approve when the owner confirmed in the app", async () => {
+    const hold = new Date(now.getTime() + 3600000);
+    const row = record({ status: "OWNER_CONFIRMED", confirmationVia: "APP", confirmedOwnerId: 20, holdExpiresAt: hold });
+    const result = await decideEventRequest(database(row), { kind: "ADMIN", userId: 40 }, ref, { action: "APPROVE", version: 1, attested: true }, now);
+    expect(result).toMatchObject({ status: "READY_TO_PAY", partnerApprovedAt: now });
+  });
+  it("the desk cannot approve a partner's own phone record or approve as the partner", async () => {
+    const hold = new Date(now.getTime() + 3600000);
+    const called = record({ status: "OWNER_CONFIRMED", confirmationVia: "PARTNER_CALL", confirmedOwnerId: 20, holdExpiresAt: hold });
+    await expect(decideEventRequest(database(called), { kind: "ADMIN", userId: 40 }, ref, { action: "APPROVE", version: 1, attested: true }, now)).rejects.toMatchObject({ code: "OWNER_ACK_REQUIRED" });
+    const app = record({ status: "OWNER_CONFIRMED", confirmationVia: "APP", confirmedOwnerId: 20, holdExpiresAt: hold });
+    await expect(decideEventRequest(database(app), { kind: "ADMIN", userId: 31 }, ref, { action: "APPROVE", version: 1, attested: true }, now)).rejects.toMatchObject({ code: "SELF_APPROVAL" });
+  });
+
+  it("reminds, then alerts the desk, then hands an unaccepted assignment back", () => {
+    const row = record({ startsAt: at("2026-12-02T07:00:00Z") });
+    const assigned = assign(now);
+    expect(partnerSafetyStep(row, [assigned], new Date(now.getTime() + 29 * 60_000))).toBeNull();
+    expect(partnerSafetyStep(row, [assigned], new Date(now.getTime() + 30 * 60_000))).toMatchObject({ stage: "ACCEPT", step: "REMIND" });
+    const reminded = { action: "PARTNER_REMINDER", createdAt: new Date(now.getTime() + 30 * 60_000), details: { stage: "ACCEPT" } };
+    expect(partnerSafetyStep(row, [reminded, assigned], new Date(now.getTime() + 60 * 60_000))).toMatchObject({ step: "ALERT" });
+    const alerted = { action: "PARTNER_ESCALATED", createdAt: new Date(now.getTime() + 60 * 60_000), details: { stage: "ACCEPT" } };
+    expect(partnerSafetyStep(row, [alerted, reminded, assigned], new Date(now.getTime() + 89 * 60_000))).toBeNull();
+    expect(partnerSafetyStep(row, [alerted, reminded, assigned], new Date(now.getTime() + 90 * 60_000))).toMatchObject({ step: "HAND_BACK" });
+  });
+  it("does not count night hours against the partner for a non-urgent event", () => {
+    const row = record({ startsAt: at("2026-12-02T07:00:00Z"), expiresAt: at("2026-11-28T19:00:00Z") });
+    expect(partnerSafetyStep(row, [assign(late)], at("2026-11-28T03:00:00Z"))).toBeNull(); // 06:00 EAT
+    expect(partnerSafetyStep(row, [assign(late)], at("2026-11-28T06:30:00Z"))).toMatchObject({ step: "REMIND" });
+  });
+  it("runs on the wall clock when the event is under a day away", () => {
+    const row = record({ startsAt: at("2026-11-28T15:00:00Z"), expiresAt: at("2026-11-28T15:00:00Z") });
+    expect(partnerSafetyStep(row, [assign(late)], new Date(late.getTime() + 60 * 60_000))).toMatchObject({ step: "ALERT" });
+  });
+  it("a fresh assignment restarts the clock", () => {
+    const row = record({ startsAt: at("2026-12-02T07:00:00Z") });
+    const old = { action: "PARTNER_ESCALATED", createdAt: now, details: { stage: "ACCEPT" } };
+    const reassigned = assign(new Date(now.getTime() + 5 * 60_000));
+    expect(partnerSafetyStep(row, [reassigned, old], new Date(now.getTime() + 20 * 60_000))).toBeNull();
+  });
+  it("stops once the partner accepted, and alerts the desk when approval is late or the hold is ending", () => {
+    const confirmedAt = now;
+    const base = record({ status: "OWNER_CONFIRMED", confirmationVia: "APP", ownerConfirmedAt: confirmedAt, startsAt: at("2026-12-02T07:00:00Z"), holdExpiresAt: new Date(now.getTime() + 2 * 3600000) });
+    const events = [{ action: "CONFIRM", createdAt: confirmedAt, details: {} }, { action: "ACCEPT", createdAt: new Date(now.getTime() - 60_000), details: {} }];
+    expect(partnerSafetyStep(base, events, new Date(now.getTime() + 10 * 60_000))).toBeNull();
+    expect(partnerSafetyStep(base, events, new Date(now.getTime() + 30 * 60_000))).toMatchObject({ stage: "APPROVE", step: "REMIND" });
+    expect(partnerSafetyStep(base, events, new Date(now.getTime() + 60 * 60_000))).toMatchObject({ stage: "APPROVE", step: "ALERT" });
+    const ending = { ...base, holdExpiresAt: new Date(now.getTime() + 20 * 60_000) };
+    expect(partnerSafetyStep(ending, events, new Date(now.getTime() + 5 * 60_000))).toMatchObject({ step: "ALERT" });
+  });
+  it("alerts the desk at once when the owner confirmed and nobody is assigned", () => {
+    const row = record({ status: "OWNER_CONFIRMED", confirmationVia: "APP", salesPartnerId: null, ownerConfirmedAt: now, holdExpiresAt: new Date(now.getTime() + 2 * 3600000) });
+    expect(partnerSafetyStep(row, [{ action: "CONFIRM", createdAt: now, details: {} }], now)).toMatchObject({ stage: "APPROVE", step: "ALERT", noPartner: true });
+  });
+  it("leaves direct, approved and phone-recorded requests alone", () => {
+    expect(partnerSafetyStep(record({ assisted: false }), [assign(now)], late)).toBeNull();
+    expect(partnerSafetyStep(record({ partnerApprovedAt: now }), [assign(now)], late)).toBeNull();
+    const called = record({ status: "OWNER_CONFIRMED", confirmationVia: "PARTNER_CALL", holdExpiresAt: new Date(now.getTime() + 60_000) });
+    expect(partnerSafetyStep(called, [{ action: "ACCEPT", createdAt: now, details: {} }], now)).toBeNull();
+  });
+  it("the worker hands an unaccepted assignment back and tells the desk", async () => {
+    const db = database(record({ startsAt: at("2026-12-02T07:00:00Z") }));
+    db.eventHireRequest.findMany.mockResolvedValue([{ id: 1, propertyId: 7 }]);
+    db.eventHireRequestEvent.findMany = vi.fn(async () => [
+      { action: "PARTNER_ESCALATED", createdAt: new Date(now.getTime() + 60 * 60_000), details: { stage: "ACCEPT" } }, assign(now)]);
+    await runPartnerSafetyNet(db, new Date(now.getTime() + 2 * 3600000));
+    expect(db.eventHireRequest.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ salesPartnerId: null }) }));
+    expect(db.eventHireRequestEvent.create.mock.calls.map((c: any) => c[0].data.action)).toEqual(["PARTNER_RETURNED"]);
+    expect(db.notification.create.mock.calls.map((c: any) => c[0].data.userId)).toEqual([31, 40]);
   });
 });

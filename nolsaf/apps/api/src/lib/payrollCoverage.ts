@@ -50,8 +50,9 @@ async function payrollFor(periodMonth: string, range: { gte: Date; lte: Date }) 
   // Payroll already booked to the ledger for this month (paid runs).
   let booked = 0;
   try {
-    const rows = await prisma.platformExpense.aggregate({ where: { sourceKey: { startsWith: "PAYROLL:" }, incurredAt: range }, _sum: { amount: true } });
-    booked = n(rows._sum.amount);
+    // Payroll is always booked in TZS; tzsAmount is preferred once locked.
+    const rows = await prisma.platformExpense.aggregate({ where: { sourceKey: { startsWith: "PAYROLL:" }, incurredAt: range }, _sum: { amount: true, tzsAmount: true } });
+    booked = rows._sum.tzsAmount != null ? n(rows._sum.tzsAmount) : n(rows._sum.amount);
   } catch {
     booked = 0;
   }
@@ -84,9 +85,10 @@ async function payrollFor(periodMonth: string, range: { gte: Date; lte: Date }) 
   }
 }
 
-export async function monthCoverage(periodMonth: string) {
+/** `overview` may be passed in when the caller already computed the month (Goals). */
+export async function monthCoverage(periodMonth: string, given?: Awaited<ReturnType<typeof computeFinanceOverview>>) {
   const { start, end } = monthBounds(periodMonth);
-  const overview = await computeFinanceOverview(start.toISOString(), end.toISOString());
+  const overview = given ?? (await computeFinanceOverview(start.toISOString(), end.toISOString()));
   const revenue = n(overview.totals.nolsafRevenue);
   const margin = overview.margin;
   const payroll = await payrollFor(periodMonth, { gte: start, lte: end });
@@ -120,7 +122,7 @@ export async function yearCoverage(year: number, currentMonth: string) {
   const out: Array<Awaited<ReturnType<typeof monthCoverage>>> = [];
   // A few at a time: each month runs the full revenue aggregation.
   for (let i = 0; i < months.length; i += 3) {
-    out.push(...(await Promise.all(months.slice(i, i + 3).map(monthCoverage))));
+    out.push(...(await Promise.all(months.slice(i, i + 3).map((m) => monthCoverage(m)))));
   }
   return out;
 }

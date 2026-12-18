@@ -330,9 +330,16 @@ router.post("/team/leads/:lead/reassign", blockImpersonated as RequestHandler, l
   if (!moved) return res.status(409).json({ error: "This lead was changed by someone else. Refresh and try again." });
 
   await audit(req as any, "SALES_TEAM_LEAD_REASSIGN", "SALES_LEAD", { salesPartnerId: lead.salesPartnerId }, { salesPartnerId: toPartnerId, teamId: team.id, reason }, lead.id);
+  // The team lead made this move, so they are never alerted about their own action
+  // (a lead may move a lead from themselves to a member, or take one back).
+  const actorUserId = req.user!.id;
   await Promise.all([
-    notifyUser(lead.salesPartner.userId, "sales_partner_lead_reassigned_away", { propertyName: lead.propertyName, reason }).catch(() => undefined),
-    notifyUser(target.userId, "sales_partner_lead_reassigned_to", { propertyName: lead.propertyName, reason, actionPath: `/sales/leads/${leadRef(lead.id)}` }).catch(() => undefined),
+    lead.salesPartner.userId !== actorUserId
+      ? notifyUser(lead.salesPartner.userId, "sales_partner_lead_reassigned_away", { propertyName: lead.propertyName, reason }).catch(() => undefined)
+      : null,
+    target.userId !== actorUserId
+      ? notifyUser(target.userId, "sales_partner_lead_reassigned_to", { propertyName: lead.propertyName, reason, actionPath: `/sales/leads/${leadRef(lead.id)}` }).catch(() => undefined)
+      : null,
   ]);
   res.json({ ok: true });
 }));

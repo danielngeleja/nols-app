@@ -8,13 +8,13 @@ import apiClient from "@/lib/apiClient";
 import { ALLOWED, endLabel, EVENT_TYPES, SPACE_TYPES, tsh } from "../eventHireTypes";
 import { formatRequestCountdown, requestDeadline, useRequestClock } from "../eventRequestTiming";
 import {
-  ACTIVE_REQUEST, NEED_LABEL, REQUEST_LABEL, errorText, refreshEventHire, relative, requestNeeds, span, usePulse, when,
+  ACTIVE_REQUEST, NEED_LABEL, REQUEST_LABEL, canDeskApprove, errorText, refreshEventHire, relative, requestNeeds, span, usePulse, when,
   type RequestRow,
 } from "./eventAdmin";
 import { ErrorNote, EyeButton, Loading, Pill, RecordDialog, Segments, SortTh, btn, btnPrimary, field, sortRows, type SortState } from "./ui";
 
-type View = "needs" | "open" | "callback" | "partner" | "escalated" | "WAITING_OWNER" | "READY_TO_PAY" | "closed" | "all";
-const VIEWS: View[] = ["needs", "open", "callback", "partner", "escalated", "WAITING_OWNER", "READY_TO_PAY", "closed", "all"];
+type View = "needs" | "open" | "callback" | "approve" | "partner" | "escalated" | "WAITING_OWNER" | "READY_TO_PAY" | "closed" | "all";
+const VIEWS: View[] = ["needs", "open", "callback", "approve", "partner", "escalated", "WAITING_OWNER", "READY_TO_PAY", "closed", "all"];
 type SortKey = "date" | "event" | "venue" | "route" | "total" | "status" | "next";
 type PartnerIdentity = { id: number; name: string | null; agentCode: string | null };
 type Detail = RequestRow & {
@@ -31,7 +31,10 @@ const activityLabels: Record<string, [label: string, role?: string]> = {
   RECORD_CALL: ["Owner call recorded", "Sales partner"],
   CONFIRM: ["Availability confirmed", "Venue owner"],
   VERIFY_CALL: ["Owner callback verified", "NoLSAF admin"],
-  APPROVE: ["Availability approved", "Sales partner"],
+  APPROVE: ["Availability approved"],
+  PARTNER_REMINDER: ["Partner reminded"],
+  PARTNER_ESCALATED: ["Partner silent, desk alerted"],
+  PARTNER_RETURNED: ["Returned to the desk"],
   DECLINE: ["Requested time declined", "Venue owner"],
   CANCEL: ["Request cancelled", "Client"],
   VENUES_RECOMMENDED: ["Venue recommendations sent", "Sales partner"],
@@ -80,7 +83,7 @@ function Requests() {
     switch (v) {
       case "needs": return needs.length > 0;
       case "open": return ACTIVE_REQUEST.includes(r.status);
-      case "callback": case "partner": case "escalated": return needs.includes(v);
+      case "callback": case "approve": case "partner": case "escalated": return needs.includes(v);
       case "WAITING_OWNER": case "READY_TO_PAY": return r.status === v;
       case "closed": return !ACTIVE_REQUEST.includes(r.status);
       default: return true;
@@ -104,9 +107,10 @@ function Requests() {
   return (
     <div className="space-y-3">
       <Segments label="Request queues" value={view} onChange={pick} items={[
-        { key: "needs", label: "Needs you", count: count("needs"), warm: true, hint: "Callbacks, partner assignments and silent owners" },
+        { key: "needs", label: "Needs you", count: count("needs"), warm: true, hint: "Callbacks, approvals, partner assignments and silent owners" },
         { key: "open", label: "All open", count: count("open") },
         { key: "callback", label: "Callbacks", count: count("callback"), warm: true, hint: "A partner recorded the owner's yes; call the owner yourself" },
+        { key: "approve", label: "Approve", count: count("approve"), warm: true, hint: "Owner said yes, partner silent or none assigned" },
         { key: "partner", label: "Needs a partner", count: count("partner"), warm: true },
         { key: "escalated", label: "Owner silent", count: count("escalated"), warm: true, hint: "Past the reminder window without an answer" },
         { key: "WAITING_OWNER", label: "With owner", count: count("WAITING_OWNER") },
@@ -255,6 +259,7 @@ function RequestDialog({ reference, onClose }: { reference: string; onClose: () 
   }, [expiredWhileOpen, load]);
   const canAssign = Boolean(d && deadline && !expiredWhileOpen && d.assisted && !d.partnerApprovedAt && status !== "PAYMENT_PENDING");
   const canVerify = Boolean(d && status === "OWNER_CONFIRMED" && d.confirmationVia === "PARTNER_CALL");
+  const canApprove = Boolean(d && status && !expiredWhileOpen && canDeskApprove({ ...d, status }));
   const showPartnerPicker = canAssign && (!d?.partnerAssigned || changingPartner);
   useEffect(() => {
     if (!showPartnerPicker) return;
@@ -268,13 +273,13 @@ function RequestDialog({ reference, onClose }: { reference: string; onClose: () 
 
   const candidates = partners?.filter(candidate => candidate.id !== d?.assignedPartnerId);
 
-  const decide = async (action: "ASSIGN" | "VERIFY_CALL") => {
+  const decide = async (action: "ASSIGN" | "VERIFY_CALL" | "APPROVE") => {
     if (!d) return;
     setBusy(true); setError(""); setNotice("");
     try {
       const { data } = await apiClient.post<{ version: number }>(`/api/admin/event-requests/${encodeURIComponent(d.reference)}/decide`, {
         version: d.version, action,
-        ...(action === "ASSIGN" ? { partnerId: Number(partner) } : { note, attested }),
+        ...(action === "ASSIGN" ? { partnerId: Number(partner) } : action === "APPROVE" ? { attested: true } : { note, attested }),
       });
       if (action === "ASSIGN") {
         const assigned = candidates?.find(candidate => candidate.id === Number(partner));
@@ -282,7 +287,9 @@ function RequestDialog({ reference, onClose }: { reference: string; onClose: () 
           assignedPartner: { ...assigned, accepted: false, acceptedAt: null } });
         setChangingPartner(false);
       }
-      setNotice(action === "ASSIGN" ? "Assignment saved. The sales partner can now review the request." : "Callback recorded. The sales partner can now approve availability.");
+      setNotice(action === "ASSIGN" ? "Assignment saved. The sales partner can now review the request."
+        : action === "APPROVE" ? "Availability approved. The client can now pay."
+        : "Callback recorded. The sales partner can now approve availability.");
       setNote(""); setAttested(false); setPartner("");
       await load();
       refreshEventHire();
@@ -342,6 +349,19 @@ function RequestDialog({ reference, onClose }: { reference: string; onClose: () 
               <label className="mt-2 flex items-start gap-2 text-[12px] text-neutral-700"><input type="checkbox" className="mt-0.5 accent-[#02665e]" checked={attested} onChange={e => setAttested(e.target.checked)} />I contacted the owner myself and verified this confirmation.</label>
               <button type="button" className={`${btnPrimary} mt-3`} disabled={busy || !attested || note.trim().length < 12} onClick={() => void decide("VERIFY_CALL")}>{busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <PhoneCall className="h-4 w-4" />}Record callback</button>
               {note.trim().length > 0 && note.trim().length < 12 && <p className="m-0 mt-1.5 text-[11px] text-neutral-500">Add a little more detail (12 characters at least).</p>}
+            </section>
+          )}
+
+          {canApprove && (
+            <section className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-solid border-[#b9d6ca] bg-[#f2f8f5] p-3.5">
+              <div className="flex min-w-0 items-start gap-2.5">
+                <span className="grid h-8 w-8 shrink-0 place-items-center rounded-md bg-[#02665e] text-white"><ShieldCheck size={16} aria-hidden /></span>
+                <div className="min-w-0">
+                  <p className="m-0 text-[13px] font-semibold text-[#12322b]">{d.partnerAssigned ? "Partner has not approved yet" : "No partner on this request"}</p>
+                  <p className="m-0 mt-0.5 text-[12px] text-neutral-600">{d.confirmationVia === "DESK_CALL" ? "NoLSAF verified the owner's yes by phone." : "The owner confirmed in their app."} Approve so the client can pay before the hold ends.</p>
+                </div>
+              </div>
+              <button type="button" className={btnPrimary} disabled={busy} onClick={() => void decide("APPROVE")}>{busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <ShieldCheck className="h-4 w-4" />}Approve availability</button>
             </section>
           )}
 

@@ -62,6 +62,7 @@ import adminRevenueRouter from "./admin.revenue";
 import adminFinanceOverviewRouter from "./admin.financeOverview";
 import adminFinanceExpensesRouter from "./admin.finance.expenses";
 import adminFinancePayrollRouter from "./admin.finance.payroll";
+import adminGoalsRouter from "./admin.goals.js";
 import adminNrmsRouter from "./admin.nrms";
 import adminNrmsEnforceRouter from "./admin.nrms.enforce";
 import adminNrmsCommercialRouter from "./admin.nrms.commercial.js";
@@ -111,6 +112,8 @@ export function registerAdminPrimaryRoutes(app: Express): void {
   // Mounted before the overview router so its own guards run first.
   app.use("/api/admin/finance/expenses", adminFinanceExpensesRouter as RequestHandler);
   app.use("/api/admin/finance/payroll", adminFinancePayrollRouter as RequestHandler);
+  // Goals and Route: company goals computed from the books (docs/GOALS_AND_ROUTE.md).
+  app.use("/api/admin/goals", adminGoalsRouter as RequestHandler);
   app.use("/api/admin/finance", adminFinanceOverviewRouter as RequestHandler);
   app.use("/admin/nrms/enforce", adminNrmsEnforceRouter);
   app.use("/api/admin/nrms/enforce", adminNrmsEnforceRouter as RequestHandler);

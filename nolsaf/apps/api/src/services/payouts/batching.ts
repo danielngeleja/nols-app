@@ -42,6 +42,7 @@ import { assessDisbursementRisk, isAutoLaneRisk, loadPayoutSafeguards } from "./
 import { azamPayNameLookup } from "../azampay/disbursement/client.js";
 import { AzamPayDisburseError } from "../azampay/disbursement/errors.js";
 import { PayoutStateError, submitToAzamPay, truncateReason } from "./ledger.js";
+import { highValue } from "../../lib/privilegedPolicy.js";
 import { twoPersonReleaseRequired } from "./releaseChallenge.js";
 import { heldOwnerIds } from "./ownerPayoutControl.js";
 
@@ -386,7 +387,7 @@ async function formBatchLocked(opts: { actorId: number | null; mode: "MANUAL" | 
         continue;
       }
       const next = runningTotal.plus(item.amount);
-      if (totalCeiling !== null && next.greaterThan(totalCeiling)) {
+      if ((mode === "AUTO" && highValue({ currency, totalAmount: next })) || (totalCeiling !== null && next.greaterThan(totalCeiling))) {
         // Leave it APPROVED and unbatched; the next formation picks it up
         // once this batch has been released.
         deferred.push(item.id);
@@ -477,6 +478,7 @@ export interface AuthorizeBatchOptions {
    * how the challenge was delivered.
    */
   releaseChallengePassed?: boolean;
+  proof?: { fingerprint: string; method: "PASSKEY" | "CODE" };
 }
 
 /**
@@ -521,13 +523,18 @@ export async function authorizeBatch(
     }
 
     const self = describeSelfRelease(batch, authorizedById);
+    const dual = highValue(batch);
+    if (dual && !self.isSelfRelease && (!options.releaseChallengePassed || !options.proof ||
+        options.proof.fingerprint !== batch.batchFingerprint)) {
+      throw new SeparationOfDutiesError("Independent authorization requires fresh verification for this batch.");
+    }
     if (self.isSelfRelease) {
       const reason = self.formedByActor
         ? `Batch ${batchId} was formed by you`
         : `You approved ${self.approvedByActor.length} payout(s) in batch ${batchId} ` +
           `(#${self.approvedByActor.slice(0, 5).join(", ")}${self.approvedByActor.length > 5 ? ", …" : ""})`;
 
-      if (twoPersonReleaseRequired()) {
+      if (dual || twoPersonReleaseRequired()) {
         throw new SeparationOfDutiesError(
           `${reason}. Authorization must be performed by a different admin.`
         );
@@ -624,6 +631,7 @@ export async function authorizeBatch(
         // How this release was authorised is the single most important thing
         // to be able to reconstruct later, so it is recorded explicitly
         // rather than inferred from comparing ids after the fact.
+        ...(options.proof ? { verification: options.proof.method, highValue: dual, fingerprint: options.proof.fingerprint } : {}),
         releaseAuthority: self.isSelfRelease ? "SELF_RELEASE_WITH_CHALLENGE" : "TWO_PERSON",
       },
     });
@@ -683,6 +691,7 @@ export async function authorizeAutoBatch(batchId: number, now = new Date()) {
       where: { id: 1 },
       select: { autoPayoutEnabled: true, autoPayoutDailyCapTzs: true },
     });
+    if (highValue(batch)) return { kind: "skipped" as const, reason: "Independent approval required by payout policy" };
     if (!settings?.autoPayoutEnabled) return { kind: "skipped" as const, reason: "automatic payouts are switched off" };
     const cap = Number(settings.autoPayoutDailyCapTzs ?? 0);
     if (!(cap > 0)) return { kind: "skipped" as const, reason: "no daily cap is set for automatic payouts" };

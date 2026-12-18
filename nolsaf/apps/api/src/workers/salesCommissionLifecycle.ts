@@ -14,12 +14,16 @@ import {
 import { syncLongStaySalesCommission } from "../lib/longStay/salesShare.js";
 import { overrideBaseReady, runRegionalOverrides } from "../lib/salesRegions.js";
 import { accrueAgencySalesCommission } from "../lib/salesAgency.js";
+import { DISTRIBUTION_LONG_STAY_TYPE, DISTRIBUTION_REFERRAL_TYPE, DISTRIBUTION_TOUR_TYPE, accrueDistributionReferral, lineEarns, referralSettings, type ReferralAccrualResult } from "../lib/salesDistributionReferral.js";
 import { GROUP_CANCELLED_STATUSES, accrueAgencyGroupCommission, groupIdFromSourceKey } from "../lib/salesAgencyGroups.js";
 import { TOUR_REFUNDED_STATUSES, accrueAgencyTourCommission, tourIdFromSourceKey } from "../lib/salesAgencyTours.js";
+import { accrueDistributionTour, tourIdFromDistributionKey } from "../lib/salesDistributionTours.js";
+import { accrueDistributionLongStay, distributionTenancySourceKey, tenancyIdFromDistributionKey } from "../lib/salesDistributionLongStay.js";
 import { sweepOwnerConfirmations } from "../lib/salesOwnerConfirmation.js";
 import { lapseUnadoptedNrmsClaims } from "../lib/salesNrmsAdoption.js";
 import { closeMonth, liveRankNotices, monthKey, shiftMonth } from "../lib/salesLeaderboard.js";
 import { notifyAdmins, notifyUser } from "../lib/notifications.js";
+import { sendEarningNotices } from "../lib/salesEarningNotices.js";
 import { teamHealthNotices } from "../lib/salesTeamHealth.js";
 import { resumeSalesAutoPayouts } from "../services/payouts/salesWithdrawal.js";
 
@@ -40,7 +44,9 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 /** Agency groups and tours are found by when they were paid or completed, within this window. */
 const AGENCY_ACCRUAL_LOOKBACK_MS = 90 * DAY_MS;
 /** Commissions tied to a stay: they wait for checkout and reverse on cancellation. */
-const STAY_COMMISSION_TYPES = ["MARKETPLACE_BOOKING", "AGENCY_STAY"];
+const STAY_COMMISSION_TYPES = ["MARKETPLACE_BOOKING", "AGENCY_STAY", "DISTRIBUTION_REFERRAL"];
+/** Demand-side streams accrued in their own pass, after the supply-side pass. */
+const DEMAND_INVOICE_TYPES = ["AGENCY_STAY", "DISTRIBUTION_REFERRAL"];
 /** Commission states that still count toward a partner's balance. */
 const OPEN_COMMISSION_STATUSES = ["PENDING", "VALIDATING", "ELIGIBLE", "APPROVED", "AVAILABLE"];
 
@@ -50,6 +56,7 @@ export async function runSalesCommissionLifecycle(now = new Date()): Promise<{
   nrmsAccrued: number;
   marketplaceAccrued: number;
   agencyAccrued: number;
+  referralAccrued: number;
   longStayAccrued: number;
   madeEligible: number;
   autoReversed: number;
@@ -91,7 +98,10 @@ export async function runSalesCommissionLifecycle(now = new Date()): Promise<{
   // Per stream: an Agency Desk row on an invoice must not hide a missing
   // supply-side row on the same invoice, or the other way round.
   const accruedInvoiceIds = new Set(
-    existing.filter((row: any) => row.type !== "AGENCY_STAY").map((row: any) => row.sourceInvoiceId).filter((id: unknown) => Number.isInteger(id)),
+    existing.filter((row: any) => !DEMAND_INVOICE_TYPES.includes(row.type)).map((row: any) => row.sourceInvoiceId).filter((id: unknown) => Number.isInteger(id)),
+  );
+  const referralAccruedInvoiceIds = new Set(
+    existing.filter((row: any) => row.type === DISTRIBUTION_REFERRAL_TYPE).map((row: any) => row.sourceInvoiceId).filter((id: unknown) => Number.isInteger(id)),
   );
   const agencyAccruedInvoiceIds = new Set(
     existing.filter((row: any) => row.type === "AGENCY_STAY").map((row: any) => row.sourceInvoiceId).filter((id: unknown) => Number.isInteger(id)),
@@ -141,6 +151,40 @@ export async function runSalesCommissionLifecycle(now = new Date()): Promise<{
       if (result.created) agencyAccrued += 1;
     }
   }
+
+  // Collection referrals (docs/SALES_DISTRIBUTION.md, Collection referrals), also after the
+  // supply pass: a property a partner signed must never pay a referral too.
+  let referralAccrued = 0;
+  const referral = await referralSettings(db);
+  const pendingReferral = lineEarns(referral, "STAYS") ? invoices.filter((inv: any) => !referralAccruedInvoiceIds.has(inv.id)) : [];
+  if (pendingReferral.length) {
+    const withBookings = await db.invoice.findMany({
+      where: { id: { in: pendingReferral.map((inv: any) => inv.id) } },
+      select: { id: true, bookingId: true },
+    });
+    const linked = await db.salesPortfolioBooking.findMany({
+      where: { bookingId: { in: withBookings.map((inv: any) => inv.bookingId).filter((id: unknown) => Number.isInteger(id)) } },
+      select: { bookingId: true },
+    });
+    const linkedBookings = new Set(linked.map((row: any) => row.bookingId));
+    let referralAttempts = 0;
+    for (const invoice of withBookings) {
+      if (!linkedBookings.has(invoice.bookingId)) continue;
+      if (!accruedInvoiceIds.has(invoice.id) && attempted >= 100) continue;
+      if (referralAttempts >= 50) break;
+      referralAttempts += 1;
+      const result = await db.$transaction((tx: any) => accrueDistributionReferral(tx, invoice.id, now), COMMISSION_TRANSACTION_OPTIONS);
+      if (result.created) referralAccrued += 1;
+      await alertHeldReferral(result);
+    }
+  }
+
+  // Collection tours and long-stay picks (docs/SALES_DISTRIBUTION.md, Tours and
+  // Long stays in the collection): same main switch, rate and cap as stay
+  // referrals, plus each line's own switch. A line switched off accrues nothing
+  // new; once it is switched back on, completed work inside the lookback earns.
+  if (lineEarns(referral, "TOURS")) referralAccrued += await accrueCollectionTours(now);
+  if (lineEarns(referral, "LONG_STAY")) referralAccrued += await accrueCollectionTenancies(now);
 
   // Agency Desk group stays: fully prepaid groups confirmed through a partner request.
   // Start from recently paid groups, not from the newest requests, so a busy desk
@@ -219,14 +263,16 @@ export async function runSalesCommissionLifecycle(now = new Date()): Promise<{
   const { autoReversed: stayReversed, lockedInPayout: stayLocked } = await reverseCancelledBookingCommissions(now);
   const groupReversal = await reverseCancelledGroupCommissions(now);
   const tourReversal = await reverseRefundedTourCommissions(now);
-  const autoReversed = stayReversed + groupReversal.autoReversed + tourReversal.autoReversed + longStay.reversed + regional.reversed;
-  const lockedInPayout = stayLocked + groupReversal.lockedInPayout + tourReversal.lockedInPayout;
+  const tenancyReferralReversal = await reverseRefundedTenancyReferrals(now);
+  const autoReversed = stayReversed + groupReversal.autoReversed + tourReversal.autoReversed + tenancyReferralReversal.autoReversed + longStay.reversed + regional.reversed;
+  const lockedInPayout = stayLocked + groupReversal.lockedInPayout + tourReversal.lockedInPayout + tenancyReferralReversal.lockedInPayout;
 
   // 2. Promote commissions whose validation window has passed. Marketplace
   //    commissions also wait for the guest to check out (plus the complaint
   //    window) and for any open cancellation request to be decided.
   const candidates = await db.salesCommission.findMany({
-    where: { status: "VALIDATING", eligibleAt: { lte: now } },
+    // Held rows wait for an admin decision, whatever their date.
+    where: { status: "VALIDATING", eligibleAt: { lte: now }, heldForReviewAt: null },
     orderBy: { eligibleAt: "asc" },
     take: 50,
     select: { id: true, status: true, eligibleAt: true, type: true, sourceBookingId: true, sourceKey: true },
@@ -291,7 +337,7 @@ export async function runSalesCommissionLifecycle(now = new Date()): Promise<{
     }
     const changed = await db.$transaction(async (tx: any) => {
       const updated = await tx.salesCommission.updateMany({
-        where: { id: candidate.id, status: "VALIDATING", eligibleAt: { lte: now } },
+        where: { id: candidate.id, status: "VALIDATING", eligibleAt: { lte: now }, heldForReviewAt: null },
         data: { status: "ELIGIBLE" },
       });
       if (updated.count !== 1) return false;
@@ -310,7 +356,118 @@ export async function runSalesCommissionLifecycle(now = new Date()): Promise<{
     }, COMMISSION_TRANSACTION_OPTIONS);
     if (changed) madeEligible += 1;
   }
-  return { nrmsAccrued, marketplaceAccrued, agencyAccrued, longStayAccrued: longStay.accrued + regional.accrued, madeEligible, autoReversed, lockedInPayout };
+  // 3. Tell partners about new and reversed earnings (once each, every earning type).
+  await sendEarningNotices(db, notifyUser, now).catch((error: any) => {
+    console.error("[sales-commission] earning notices failed:", error?.message || error);
+  });
+
+  return { nrmsAccrued, marketplaceAccrued, agencyAccrued, referralAccrued, longStayAccrued: longStay.accrued + regional.accrued, madeEligible, autoReversed, lockedInPayout };
+}
+
+/** One admin alert per referral earning held above the monthly cap, so the review queue is never missed. */
+async function alertHeldReferral(result: ReferralAccrualResult): Promise<void> {
+  if (!result.created || !(Number(result.heldAmount) > 0) || !result.commission?.salesPartnerId) return;
+  const partner = await db.salesPartnerProfile.findUnique({ where: { id: result.commission.salesPartnerId }, select: { agentCode: true } }).catch(() => null);
+  await notifyAdmins("sales_referral_held", {
+    agentCode: partner?.agentCode || null,
+    amount: result.heldAmount,
+    currency: result.currency || "TZS",
+    propertyTitle: result.propertyTitle || null,
+    href: "/admin/sales/distribution",
+  }).catch(() => undefined);
+}
+
+/** Tours booked from a collection that were completed recently and have no referral row yet. */
+async function accrueCollectionTours(now: Date): Promise<number> {
+  const completed = await db.tourBooking.findMany({
+    where: { status: "COMPLETED", paymentStatus: "PAID", updatedAt: { gte: new Date(now.getTime() - AGENCY_ACCRUAL_LOOKBACK_MS) } },
+    select: { id: true },
+    take: 5_000,
+  });
+  if (!completed.length) return 0;
+  const linked = await db.salesPortfolioTourBooking.findMany({ where: { tourBookingId: { in: completed.map((t: any) => t.id) } }, select: { tourBookingId: true } });
+  if (!linked.length) return 0;
+  const done = new Set((await db.salesCommission.findMany({
+    where: { sourceKey: { in: linked.map((l: any) => `DISTRIBUTION_TOUR:${l.tourBookingId}`) } }, select: { sourceKey: true },
+  })).map((r: any) => tourIdFromDistributionKey(r.sourceKey)));
+  let accrued = 0;
+  let attempts = 0;
+  for (const { tourBookingId } of linked) {
+    if (done.has(tourBookingId)) continue;
+    if (attempts >= 50) break;
+    attempts += 1;
+    const result = await db.$transaction((tx: any) => accrueDistributionTour(tx, tourBookingId, now), COMMISSION_TRANSACTION_OPTIONS);
+    if (result.created) accrued += 1;
+    await alertHeldReferral(result);
+  }
+  return accrued;
+}
+
+/** Long-stay picks reserved from a collection whose tenant moved in recently, with no referral row yet. */
+async function accrueCollectionTenancies(now: Date): Promise<number> {
+  const movedIn = await db.tenancy.findMany({
+    where: { moveInConfirmedAt: { gte: new Date(now.getTime() - AGENCY_ACCRUAL_LOOKBACK_MS) } },
+    select: { id: true },
+    take: 1_000,
+  });
+  if (!movedIn.length) return 0;
+  const linked = await db.salesPortfolioTenancy.findMany({ where: { tenancyId: { in: movedIn.map((t: any) => t.id) } }, select: { tenancyId: true } });
+  if (!linked.length) return 0;
+  const done = new Set((await db.salesCommission.findMany({
+    where: { sourceKey: { in: linked.map((l: any) => distributionTenancySourceKey(l.tenancyId)) } }, select: { sourceKey: true },
+  })).map((r: any) => tenancyIdFromDistributionKey(r.sourceKey)));
+  let accrued = 0;
+  let attempts = 0;
+  for (const { tenancyId } of linked) {
+    if (done.has(tenancyId)) continue;
+    if (attempts >= 50) break;
+    attempts += 1;
+    const result = await db.$transaction((tx: any) => accrueDistributionLongStay(tx, tenancyId, now), COMMISSION_TRANSACTION_OPTIONS);
+    if (result.created) accrued += 1;
+    await alertHeldReferral(result);
+  }
+  return accrued;
+}
+
+/** Long-stay pick referrals whose first month went back to the tenant, or that no longer count as a move-in. */
+async function reverseRefundedTenancyReferrals(now: Date): Promise<{ autoReversed: number; lockedInPayout: number }> {
+  const open = await db.salesCommission.findMany({
+    where: {
+      type: DISTRIBUTION_LONG_STAY_TYPE,
+      reversalOfId: null,
+      OR: [
+        { status: { in: OPEN_COMMISSION_STATUSES } },
+        { status: "PAID", paidAt: { gte: new Date(now.getTime() - 365 * DAY_MS) } },
+      ],
+    },
+    orderBy: { id: "desc" },
+    take: 2_000,
+    select: { id: true, sourceKey: true },
+  });
+  const byTenancy = new Map<number, number[]>();
+  for (const row of open) {
+    const id = tenancyIdFromDistributionKey(String(row.sourceKey).replace(/:HELD$/, ""));
+    if (id != null) byTenancy.set(id, [...(byTenancy.get(id) ?? []), row.id]);
+  }
+  if (!byTenancy.size) return { autoReversed: 0, lockedInPayout: 0 };
+  const gone = await db.tenancy.findMany({
+    where: { id: { in: [...byTenancy.keys()] }, OR: [{ payoutStatus: { in: ["REFUND_DUE", "REFUNDED"] } }, { moveInConfirmedAt: null }] },
+    select: { id: true, publicRef: true },
+    take: 50,
+  });
+  let autoReversed = 0;
+  let lockedInPayout = 0;
+  for (const tenancy of gone) {
+    for (const commissionId of byTenancy.get(tenancy.id) ?? []) {
+      const outcome = await db.$transaction(
+        (tx: any) => autoReverseSalesCommission(tx, commissionId, `The first month of tenancy ${tenancy.publicRef} was refunded, or it no longer counts as a move-in.`, now),
+        COMMISSION_TRANSACTION_OPTIONS,
+      );
+      if (outcome === "REVERSED" || outcome === "OFFSET") autoReversed += 1;
+      if (outcome === "LOCKED") lockedInPayout += 1;
+    }
+  }
+  return { autoReversed, lockedInPayout };
 }
 
 /**
@@ -454,11 +611,11 @@ async function reverseCancelledGroupCommissions(now: Date): Promise<{ autoRevers
   return { autoReversed, lockedInPayout };
 }
 
-/** Agency tour commissions whose tour was later refunded or cancelled: reverse, or offset if paid. */
+/** Tour commissions (Agency Desk and collection) whose tour was later refunded or cancelled: reverse, or offset if paid. */
 async function reverseRefundedTourCommissions(now: Date): Promise<{ autoReversed: number; lockedInPayout: number }> {
   const open = await db.salesCommission.findMany({
     where: {
-      type: "AGENCY_TOUR",
+      type: { in: ["AGENCY_TOUR", DISTRIBUTION_TOUR_TYPE] },
       reversalOfId: null,
       OR: [
         { status: { in: OPEN_COMMISSION_STATUSES } },
@@ -471,7 +628,8 @@ async function reverseRefundedTourCommissions(now: Date): Promise<{ autoReversed
   });
   const byTour = new Map<number, number[]>();
   for (const row of open) {
-    const id = tourIdFromSourceKey(row.sourceKey);
+    const key = String(row.sourceKey).replace(/:HELD$/, "");
+    const id = tourIdFromSourceKey(key) ?? tourIdFromDistributionKey(key);
     if (id != null) byTour.set(id, [...(byTour.get(id) ?? []), row.id]);
   }
   if (!byTour.size) return { autoReversed: 0, lockedInPayout: 0 };
@@ -528,7 +686,7 @@ export function startSalesCommissionLifecycleWorker(): void {
       });
       if (handoff && (handoff.queued || handoff.review)) console.log("[sales-withdrawal] resumed", handoff);
       const result = await runSalesCommissionLifecycle();
-      if (result.nrmsAccrued || result.marketplaceAccrued || result.agencyAccrued || result.longStayAccrued || result.madeEligible || result.autoReversed) {
+      if (result.nrmsAccrued || result.marketplaceAccrued || result.agencyAccrued || result.referralAccrued || result.longStayAccrued || result.madeEligible || result.autoReversed) {
         console.log("[sales-commission] lifecycle", result);
       }
     } catch (error: any) {

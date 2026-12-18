@@ -8,7 +8,7 @@
  */
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import Link from "next/link";
-import { AlertTriangle, ArrowDown, ArrowRight, ArrowUp, Building2, ChevronsUpDown, Footprints, ListChecks, Loader2, Search, Send } from "lucide-react";
+import { AlertTriangle, ArrowDown, ArrowRight, ArrowUp, Building2, CheckCircle2, ChevronsUpDown, Footprints, ListChecks, Loader2, Search, Send } from "lucide-react";
 import apiClient from "@/lib/apiClient";
 
 export type PartnerFileData = {
@@ -122,12 +122,29 @@ function StatStrip({ tiles }: { tiles: Tile[] }) {
 }
 
 /** An empty section that explains itself instead of just saying "nothing". */
-function ContextEmpty({ icon: Icon, title, lines }: { icon: typeof Loader2; title: string; lines: string[] }) {
+/** Empty section: what is missing, where the partner stands, and how this section fills up, as three connected steps. */
+function ContextEmpty({ icon: Icon, title, ctx, steps }: { icon: typeof Loader2; title: string; ctx: FileContext; steps: Array<[string, string]> }) {
+  const standing = standingLine(ctx);
+  const blocked = ctx.status !== "ACTIVE" || !ctx.liveAgreement;
   return (
-    <div className="flex flex-col items-center px-6 py-10 text-center">
-      <span className="grid h-11 w-11 place-items-center rounded-full bg-neutral-100 text-neutral-400"><Icon className="h-5 w-5" /></span>
-      <p className="m-0 mt-3 text-sm font-semibold text-neutral-800">{title}</p>
-      {lines.map((line) => <p key={line} className="m-0 mt-1 max-w-md text-[13px] text-neutral-500">{line}</p>)}
+    <div className="flex flex-col items-center px-6 py-9 text-center">
+      <span className="grid h-12 w-12 place-items-center rounded-2xl bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-100"><Icon className="h-5 w-5" /></span>
+      <p className="m-0 mt-3 text-[15px] font-bold text-neutral-900">{title}</p>
+      <span className={`mt-2 inline-flex max-w-full items-center gap-1.5 rounded-full px-2.5 py-1 text-[12px] font-medium ${blocked ? "bg-amber-50 text-amber-800 ring-1 ring-inset ring-amber-200" : "bg-neutral-100 text-neutral-600"}`}>
+        <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${blocked ? "bg-amber-500" : "bg-emerald-500"}`} aria-hidden />{standing}
+      </span>
+      <ol className="m-0 mt-6 flex w-full max-w-2xl list-none flex-col gap-2 p-0 sm:flex-row sm:items-stretch sm:gap-0">
+        {steps.map(([head, sub], i) => (
+          <li key={head} className="flex min-w-0 flex-1 items-center sm:flex-row">
+            <span className="flex min-w-0 flex-1 flex-col items-center rounded-lg border border-solid border-neutral-200 bg-neutral-50/60 px-3 py-3">
+              <span className="grid h-6 w-6 place-items-center rounded-full bg-white text-[11px] font-bold text-emerald-700 ring-1 ring-inset ring-emerald-200">{i + 1}</span>
+              <span className="mt-1.5 text-[12.5px] font-semibold text-neutral-800">{head}</span>
+              <span className="mt-0.5 text-[11px] leading-4 text-neutral-500">{sub}</span>
+            </span>
+            {i < steps.length - 1 ? <ArrowRight className="mx-1.5 hidden h-4 w-4 shrink-0 text-neutral-300 sm:block" aria-hidden /> : null}
+          </li>
+        ))}
+      </ol>
     </div>
   );
 }
@@ -184,7 +201,8 @@ function LeadsSection({ leads, ctx }: { leads: PartnerFileData["leads"]; ctx: Fi
         <ContextEmpty
           icon={ListChecks}
           title="No property leads registered"
-          lines={[standingLine(ctx), "Leads appear here as soon as the partner registers a property in their workspace, with stage, follow-ups and protection."]}
+          ctx={ctx}
+          steps={[["Registered", "Partner adds a property"], ["Followed up", "Stages and reminders"], ["Protected", "Theirs while the lead is open"]]}
         />
       </section>
     );
@@ -663,15 +681,26 @@ const FACT_TONE: Record<NonNullable<Fact["tone"]>, string> = {
  * A titled block of facts as even tiles, label above value, so nothing drifts
  * apart on wide screens. Shared by the Overview's account and workspace blocks.
  */
-export function FactGrid({ title, facts }: { title: string; facts: Fact[] }) {
+export function FactGrid({ title, facts, progress }: { title: string; facts: Fact[]; progress?: { done: number; total: number } }) {
   return (
     <section className="overflow-hidden rounded-lg border border-solid border-neutral-200 bg-white">
-      <p className="m-0 border-0 border-b border-solid border-neutral-100 bg-neutral-50 px-4 py-2 text-[12px] font-semibold text-neutral-700">{title}</p>
+      <div className="flex items-center justify-between gap-3 border-0 border-b border-solid border-neutral-100 bg-neutral-50 px-4 py-2">
+        <p className="m-0 text-[12px] font-semibold text-neutral-700">{title}</p>
+        {progress ? (
+          <span className="inline-flex items-center gap-2 text-[11px] font-semibold tabular-nums text-neutral-500">
+            <span className="flex h-1.5 w-16 gap-0.5" aria-hidden>{Array.from({ length: progress.total }, (_, i) => <span key={i} className={`flex-1 rounded-full ${i < progress.done ? "bg-emerald-500" : "bg-neutral-200"}`} />)}</span>
+            <span className={progress.done === progress.total ? "text-emerald-700" : "text-amber-700"}>{progress.done} of {progress.total}</span>
+          </span>
+        ) : null}
+      </div>
       <dl className="m-0 grid grid-cols-2 gap-px bg-neutral-100 sm:grid-cols-3 xl:grid-cols-4">
         {facts.map((f) => (
           <div key={f.label} className="min-w-0 bg-white px-4 py-3">
             <dt className="truncate text-[11px] text-neutral-500">{f.label}</dt>
-            <dd className={`m-0 mt-0.5 truncate text-[13px] font-semibold ${f.tone ? FACT_TONE[f.tone] : "text-neutral-900"}`} title={f.value}>{f.value}</dd>
+            <dd className={`m-0 mt-0.5 flex min-w-0 items-center gap-1 text-[13px] font-semibold ${f.tone ? FACT_TONE[f.tone] : "text-neutral-900"}`} title={f.value}>
+              {f.tone === "good" ? <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden /> : f.tone === "warn" ? <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500" aria-hidden /> : null}
+              <span className="truncate">{f.value}</span>
+            </dd>
           </div>
         ))}
       </dl>
@@ -693,7 +722,8 @@ export function PartnerAccountFacts({ data }: { data: PartnerFileData | null }) 
     { label: "Level last changed", value: a.levelUpdatedAt ? day(a.levelUpdatedAt) : "Never", tone: a.levelUpdatedAt ? undefined : "muted" },
     { label: "Leads and visits", value: `${data.leads.length} leads · ${data.visits.length} visits` },
   ];
-  return <FactGrid title="Account checks" facts={facts} />;
+  const verified = [a.phoneVerified, a.emailVerified, a.hasPhoto, Boolean(a.taxIdNumber), Boolean(a.payoutName)];
+  return <FactGrid title="Account checks" facts={facts} progress={{ done: verified.filter(Boolean).length, total: verified.length }} />;
 }
 
 export default function PartnerFileSection({ section, data, error, ctx }: { section: FileSection; data: PartnerFileData | null; error: string; ctx: FileContext }) {
@@ -706,7 +736,7 @@ export default function PartnerFileSection({ section, data, error, ctx }: { sect
     if (!data.visits.length) {
       return (
         <section className="overflow-hidden rounded-lg border border-solid border-neutral-200 bg-white">
-          <ContextEmpty icon={Footprints} title="No field visits recorded" lines={[standingLine(ctx), "Each visit is captured on site with a photo and GPS, then checked against the property's location. Flagged visits come here for review."]} />
+          <ContextEmpty icon={Footprints} title="No field visits recorded" ctx={ctx} steps={[["On site", "Photo and GPS captured"], ["Checked", "Against the property location"], ["Flagged", "Comes here for review"]]} />
         </section>
       );
     }
@@ -753,7 +783,7 @@ export default function PartnerFileSection({ section, data, error, ctx }: { sect
     if (!data.properties.length) {
       return (
         <section className="overflow-hidden rounded-lg border border-solid border-neutral-200 bg-white">
-          <ContextEmpty icon={Building2} title="No properties attributed" lines={[standingLine(ctx), "A property is attributed when NoLSAF converts one of the partner's leads; from then on it earns them NRMS and marketplace commission."]} />
+          <ContextEmpty icon={Building2} title="No properties attributed" ctx={ctx} steps={[["Lead", "Partner brings a property"], ["Converted", "NoLSAF signs it"], ["Earning", "NRMS and marketplace commission"]]} />
         </section>
       );
     }
@@ -830,7 +860,7 @@ export default function PartnerFileSection({ section, data, error, ctx }: { sect
     if (!data.withdrawals.length) {
       return (
         <section className="overflow-hidden rounded-lg border border-solid border-neutral-200 bg-white">
-          <ContextEmpty icon={Send} title="No withdrawals requested" lines={[standingLine(ctx), "The partner can withdraw available commission with a code sent to their phone. Requests that need a person go to Finance."]} />
+          <ContextEmpty icon={Send} title="No withdrawals requested" ctx={ctx} steps={[["Available", "Commission ready to withdraw"], ["Phone code", "Partner confirms the request"], ["Paid", "Or reviewed by Finance"]]} />
         </section>
       );
     }

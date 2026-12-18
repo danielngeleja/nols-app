@@ -65,12 +65,15 @@ export default function RecordExpenseDialog({
   categories,
   streams,
   feeRates,
+  usdRate,
   onClose,
   onSaved,
 }: {
   categories: Category[];
   streams: string[];
   feeRates: { provider: string; MNO: number; BANK: number; CARD: number } | null;
+  /** TZS per 1 USD in force today, the starting point for a USD bill's locked rate. */
+  usdRate: number | null;
   onClose: () => void;
   onSaved: () => void;
 }) {
@@ -88,6 +91,7 @@ export default function RecordExpenseDialog({
   const [oneOffDay, setOneOffDay] = useState(iso(eatToday()));
   const [amount, setAmount] = useState("");
   const [currency, setCurrency] = useState<"TZS" | "USD">("TZS");
+  const [rate, setRate] = useState(usdRate ? String(Math.round(usdRate * 100) / 100) : "");
   const [description, setDescription] = useState("");
   const [descriptionTouched, setDescriptionTouched] = useState(false);
   const [reference, setReference] = useState("");
@@ -163,7 +167,11 @@ export default function RecordExpenseDialog({
     return () => window.removeEventListener("keydown", onKey);
   }, [saving, onClose]);
 
-  const ready = Boolean(category) && amountNumber > 0 && description.trim().length >= 3 && Boolean(period.incurredOn);
+  const rateNumber = Number(rate.replace(/,/g, ""));
+  const rateOk = currency === "TZS" || (Number.isFinite(rateNumber) && rateNumber > 0);
+  const rateDrift = currency === "USD" && usdRate && rateOk ? (rateNumber - usdRate) / usdRate : 0;
+  const tzsValue = currency === "TZS" ? amountNumber : rateOk ? amountNumber * rateNumber : 0;
+  const ready = Boolean(category) && amountNumber > 0 && rateOk && description.trim().length >= 3 && Boolean(period.incurredOn);
 
   async function save() {
     setSaving(true);
@@ -178,6 +186,7 @@ export default function RecordExpenseDialog({
           description: description.trim(),
           amount: amountNumber,
           currency,
+          fxTzsPerUnit: currency === "USD" ? rateNumber : null,
           incurredOn: period.incurredOn,
           periodStart: period.periodStart,
           periodEnd: period.periodEnd,
@@ -304,6 +313,30 @@ export default function RecordExpenseDialog({
                       className="min-w-0 flex-1 border-0 bg-white px-4 text-2xl font-bold tabular-nums text-neutral-900 outline-none placeholder:text-neutral-300"
                     />
                   </div>
+                  {currency === "USD" && (
+                    <div className="mt-2 rounded-xl border border-solid border-neutral-200 bg-neutral-50 px-3.5 py-3">
+                      <div className="flex flex-wrap items-center gap-2 text-xs text-neutral-700">
+                        <span className="font-semibold">1 USD =</span>
+                        <input
+                          value={rate}
+                          onChange={(e) => setRate(e.target.value.replace(/[^\d.,]/g, ""))}
+                          inputMode="decimal"
+                          aria-label="TZS per US dollar"
+                          className="h-8 w-28 rounded-md border border-solid border-neutral-300 bg-white px-2 text-right text-sm font-semibold tabular-nums text-neutral-900 outline-none focus:border-emerald-500 [font-family:inherit]"
+                        />
+                        <span className="font-semibold">TZS</span>
+                        {usdRate && Math.abs(rateNumber - usdRate) > 0.005 ? (
+                          <button type="button" onClick={() => setRate(String(Math.round(usdRate * 100) / 100))} className="h-7 rounded-md border border-solid border-neutral-300 bg-white px-2 text-[11px] font-semibold text-neutral-700 hover:bg-neutral-100">Use today's {Math.round(usdRate).toLocaleString("en-US")}</button>
+                        ) : null}
+                        <span className="ml-auto text-neutral-500">Books as <b className="tabular-nums text-neutral-900">TZS {Math.round(tzsValue).toLocaleString("en-US")}</b></span>
+                      </div>
+                      <p className={`m-0 mt-1.5 text-[11px] ${Math.abs(rateDrift) > 0.2 ? "text-rose-700" : "text-neutral-500"}`}>
+                        {Math.abs(rateDrift) > 0.2
+                          ? "More than 20% away from today's rate, so it will be refused. Check the figure."
+                          : "Use the rate your bank or card charged. It is locked with the entry and never changes later."}
+                      </p>
+                    </div>
+                  )}
                 </div>
 
                 {/* What AzamPay should have kept, channel by channel */}
@@ -400,6 +433,7 @@ export default function RecordExpenseDialog({
             {guide && amountNumber > 0 ? (
               <>
                 <span className="font-semibold tabular-nums text-neutral-900">{currency} {amountNumber.toLocaleString("en-US")}</span>
+                {currency === "USD" && rateOk ? <span className="tabular-nums"> (TZS {Math.round(tzsValue).toLocaleString("en-US")})</span> : null}
                 {" "}· {categoryLabel} · {period.label} · lowers the {isGateway ? "contribution" : "net"} margin
               </>
             ) : "Entries cannot be edited later. A mistake is corrected by reversing it."}

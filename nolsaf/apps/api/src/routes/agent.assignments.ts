@@ -10,7 +10,7 @@ import { permitHistory, travellerFeedbackTarget } from "../lib/tourTravellerWork
 import { buildOperatorActivityPlan } from "../lib/operatorActivityPlan.js";
 import { loadOperatorPackagePerformance } from "../lib/operatorPackagePerformance.js";
 import { operatorPayoutPolicyDocument } from "../lib/operatorPayoutPolicyDocument.js";
-import { loadOperatorDashboard } from "../lib/operatorDashboard.js";
+import { loadOperatorDashboard, operatorSalesNetwork } from "../lib/operatorDashboard.js";
 import { Router } from "express";
 import type { RequestHandler } from "express";
 import { z } from "zod";
@@ -1308,6 +1308,8 @@ router.get(
         employmentTitle: (agent as any)?.applications?.[0]?.job?.title ?? null,
         application: (agent as any).applications?.[0] ?? null,
         performanceMetrics,
+        // Tours NoLSAF's sales network brought this operator (counts and amounts only).
+        salesNetwork: await operatorSalesNetwork(prisma, agent.id),
         user: agent.user,
       },
     });

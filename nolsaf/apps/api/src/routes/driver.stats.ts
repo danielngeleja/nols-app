@@ -1879,9 +1879,11 @@ const deletePasskey: RequestHandler = async (req, res) => {
     if (!id) { res.status(400).json({ error: 'id required' }); return; }
     if ((prisma as any).passkey) {
       try {
-        // attempt to delete by primary id first, then by credentialId
-        try { await (prisma as any).passkey.delete({ where: { id } }); return res.json({ ok: true }); } catch (e) { /* ignore */ }
-        try { await (prisma as any).passkey.delete({ where: { credentialId: id } }); return res.json({ ok: true }); } catch (e) { /* ignore */ }
+        const removed = await prisma.passkey.deleteMany({ where: { userId: user.id, credentialId: String(id) } });
+        if (!removed.count && /^\d+$/.test(String(id)) && Number.isSafeInteger(Number(id))) {
+          await prisma.passkey.deleteMany({ where: { userId: user.id, id: Number(id) } });
+        }
+        return res.json({ ok: true });
       } catch (e) { /* ignore */ }
     }
     const list = (passkeyStore.get(String(user.id)) || []).filter((k: any) => k.id !== id);

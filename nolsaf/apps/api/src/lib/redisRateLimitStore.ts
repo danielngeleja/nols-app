@@ -12,6 +12,24 @@ type RedisRateLimitStoreOptions = {
   windowMs: number;
 };
 
+/**
+ * A rate limit must never hold a request up. ioredis queues commands while it
+ * reconnects (enableOfflineQueue) and has no command timeout, so a slow or
+ * reconnecting Redis used to stall every limited route for seconds. Past this
+ * budget the limiter answers from its in-memory store instead.
+ */
+const REDIS_LIMIT_BUDGET_MS = 800;
+function withinBudget<T>(work: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("rate-limit redis budget exceeded")), REDIS_LIMIT_BUDGET_MS); });
+  return Promise.race([work, late]).finally(() => clearTimeout(timer));
+}
+/** Only a ready connection; while Redis reconnects the limiter counts in memory at once. */
+function readyRedis() {
+  const redis = getRedis();
+  return redis && redis.status === "ready" ? redis : null;
+}
+
 class RedisRateLimitStore implements Store {
   localKeys = false;
   prefix: string;
@@ -38,10 +56,9 @@ class RedisRateLimitStore implements Store {
 
   async get(key: string): Promise<IncrementResponse | undefined> {
     try {
-      const redis = getRedis();
-      if (!redis) return this.memory.get(key);
+      const redis = readyRedis();      if (!redis) return this.memory.get(key);
       const redisKey = this.key(key);
-      const [raw, ttlMs] = await Promise.all([redis.get(redisKey), redis.pttl(redisKey)]);
+      const [raw, ttlMs] = await withinBudget(Promise.all([redis.get(redisKey), redis.pttl(redisKey)]));
       if (!raw || ttlMs <= 0) return undefined;
       return {
         totalHits: Math.max(0, Number.parseInt(raw, 10) || 0),
@@ -54,16 +71,17 @@ class RedisRateLimitStore implements Store {
 
   async increment(key: string): Promise<IncrementResponse> {
     try {
-      const redis = getRedis();
-      if (!redis) return this.memory.increment(key);
+      const redis = readyRedis();      if (!redis) return this.memory.increment(key);
       const redisKey = this.key(key);
-      const totalHits = await redis.incr(redisKey);
-      let ttlMs = await redis.pttl(redisKey);
-      if (totalHits === 1 || ttlMs < 0) {
-        await redis.pexpire(redisKey, this.windowMs);
-        ttlMs = this.windowMs;
-      }
-      return { totalHits, resetTime: this.resetTimeFromTtl(ttlMs) };
+      return await withinBudget((async () => {
+        const totalHits = await redis.incr(redisKey);
+        let ttlMs = await redis.pttl(redisKey);
+        if (totalHits === 1 || ttlMs < 0) {
+          await redis.pexpire(redisKey, this.windowMs);
+          ttlMs = this.windowMs;
+        }
+        return { totalHits, resetTime: this.resetTimeFromTtl(ttlMs) };
+      })());
     } catch {
       return this.memory.increment(key);
     }
@@ -71,11 +89,12 @@ class RedisRateLimitStore implements Store {
 
   async decrement(key: string): Promise<void> {
     try {
-      const redis = getRedis();
-      if (!redis) return this.memory.decrement(key);
+      const redis = readyRedis();      if (!redis) return this.memory.decrement(key);
       const redisKey = this.key(key);
-      const current = Number.parseInt((await redis.get(redisKey)) ?? "0", 10) || 0;
-      if (current > 0) await redis.decr(redisKey);
+      await withinBudget((async () => {
+        const current = Number.parseInt((await redis.get(redisKey)) ?? "0", 10) || 0;
+        if (current > 0) await redis.decr(redisKey);
+      })());
       return;
     } catch {
       return this.memory.decrement(key);
@@ -84,9 +103,8 @@ class RedisRateLimitStore implements Store {
 
   async resetKey(key: string): Promise<void> {
     try {
-      const redis = getRedis();
-      if (!redis) return this.memory.resetKey(key);
-      await redis.del(this.key(key));
+      const redis = readyRedis();      if (!redis) return this.memory.resetKey(key);
+      await withinBudget(redis.del(this.key(key)));
       return;
     } catch {
       return this.memory.resetKey(key);

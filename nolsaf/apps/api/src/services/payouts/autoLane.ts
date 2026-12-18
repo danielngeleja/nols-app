@@ -13,6 +13,7 @@
 import { prisma } from "@nolsaf/prisma";
 import { Prisma, type PayoutAccount } from "@prisma/client";
 import { assessDisbursementRisk, isAutoLaneRisk, loadPayoutSafeguards } from "./riskScoring.js";
+import { highValue } from "../../lib/privilegedPolicy.js";
 import { approveDisbursementAutomatically, requestDisbursement } from "./ledger.js";
 import { loadOwnerPayoutControl } from "./ownerPayoutControl.js";
 
@@ -111,6 +112,7 @@ export async function decideOwnerPayoutLane(input: {
   const control = await loadOwnerPayoutControl(input.ownerId);
   if (control.hold) return { lane: "MANUAL", reason: "Payouts are paused for this owner by an admin" };
   if (control.alwaysReview) return { lane: "MANUAL", reason: "An admin set this owner's payouts to always be checked" };
+  if (highValue({ currency: "TZS", totalAmount: input.amount })) return { lane: "MANUAL", reason: "Independent payout approval required" };
   const settings = await loadAutoLaneSettings();
   if (!settings.enabled) return { lane: "MANUAL", reason: "Automatic payouts are switched off" };
   if (settings.dailyCapTzs === null) return { lane: "MANUAL", reason: "No daily limit is set for automatic payouts" };

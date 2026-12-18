@@ -38,7 +38,10 @@ function getAuthCredential(req: Request): string | null {
 }
 
 function getGrantKey(req: Request): string | null {
-  const credential = getAuthCredential(req);
+  // Use the identity selected by auth middleware even when multiple cookies exist.
+  const user = (req as any).user;
+  if (user?.imp) return null;
+  const credential = user?.sessionId && user.id ? JSON.stringify([user.id, user.sessionId]) : getAuthCredential(req);
   if (!credential) return null;
   const digest = crypto.createHash("sha256").update(credential).digest("hex");
   return `${REDIS_PREFIX}${digest}`;
@@ -59,7 +62,8 @@ function readFallback(key: string): number | null {
 }
 
 export async function getFinanceGrantUntil(req: Request): Promise<number | null> {
-  const sessionUntil = getSessionGrantUntil(req);
+  if ((req as any).user?.imp) return null;
+  const sessionUntil = (req as any).user?.sessionId || process.env.FINANCE_GRANT_REQUIRE_REDIS === "true" ? null : getSessionGrantUntil(req);
   if (sessionUntil) return sessionUntil;
 
   const key = getGrantKey(req);
@@ -71,16 +75,18 @@ export async function getFinanceGrantUntil(req: Request): Promise<number | null>
       const stored = await redis.get(key);
       const until = Number(stored);
       if (Number.isFinite(until) && until > Date.now()) return until;
+      if (process.env.FINANCE_GRANT_REQUIRE_REDIS === "true") return null;
     } catch {
       // Redis is optional in local development; use the process-local fallback.
     }
   }
-  return readFallback(key);
+  return process.env.FINANCE_GRANT_REQUIRE_REDIS === "true" ? null : readFallback(key);
 }
 
 export async function setFinanceGrant(req: Request, until: number): Promise<void> {
+  until = Math.min(until, Date.now() + FINANCE_GRANT_TTL_SECONDS * 1000);
   const session = (req as any).session;
-  if (session) session.financeOkUntil = until;
+  if (session && !(req as any).user?.sessionId && process.env.FINANCE_GRANT_REQUIRE_REDIS !== "true") session.financeOkUntil = until;
 
   const key = getGrantKey(req);
   if (!key) return;
@@ -95,6 +101,7 @@ export async function setFinanceGrant(req: Request, until: number): Promise<void
       // Redis is optional in local development; use the process-local fallback.
     }
   }
+  if (process.env.FINANCE_GRANT_REQUIRE_REDIS === "true") throw new Error("Shared finance verification unavailable");
   fallbackGrants.set(key, until);
 }
 

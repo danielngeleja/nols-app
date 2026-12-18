@@ -22,6 +22,7 @@ import { rateLimitWithRedis as rateLimit } from "../lib/redisRateLimitStore.js";
 import { audit } from "../lib/audit.js";
 import { createOwnerReservationNotification, LONG_STAY_RESERVATION_RECEIVED, notifyAdmins, publishUserNotification } from "../lib/notifications.js";
 import { recordAcquisitionSource } from "../lib/acquisitionSource.js";
+import { recordPortfolioTenancy } from "../lib/salesDistribution.js";
 import { isTrustedUserDocumentUrl } from "../lib/userDocumentSecurity.js";
 import { canReplaceApprovedId, isTenantRole, prepareIdentity, TenantIdentityError, tenantIdentityView, type IdUpload } from "../lib/longStay/tenantIdentity.js";
 import { reserveSchema } from "../lib/longStay/tenancyService.js";
@@ -189,6 +190,7 @@ router.post("/reservations", blockImpersonated as RequestHandler, limitReservati
     await notifyAdmins("long_stay_reservation_created", { tenancyRef: tenancy.publicRef, propertyTitle });
     // Marketing channel (reporting only, needs the visitor's consent cookie).
     await recordAcquisitionSource(prisma, { type: "TENANCY", id: tenancy.id }, req.headers.cookie);
+    await recordPortfolioTenancy(prisma as any, req.body?.salesPortfolioToken, tenancy.id);
     return res.status(201).json({ ref: tenancy.publicRef, status: tenancy.status });
   } catch (error) {
     if (sendTenancyError(res, error)) return;

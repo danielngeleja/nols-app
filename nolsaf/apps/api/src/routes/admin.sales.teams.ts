@@ -242,15 +242,22 @@ router.post("/partners/:id/team-lead", limitSalesAdminWrite, asyncHandler(async 
       if (flagged) throw new TeamError("This partner has flagged visits waiting for review. Review them first.");
       const existing = await tx.salesTeam.findUnique({ where: { leadPartnerId: partnerId }, select: { id: true, status: true } });
       if (existing?.status === "ACTIVE") throw new TeamError("This partner already leads a team");
-      // A lead leaves any team they were a member of.
+      // A lead leaves any team they were a member of; that team's lead is told below.
+      const formerTeam = await tx.salesTeamMember.findUnique({
+        where: { activeKey: partnerId },
+        select: { team: { select: { name: true, status: true, lead: { select: { userId: true } } } } },
+      });
       await tx.salesTeamMember.updateMany({ where: { activeKey: partnerId }, data: { activeKey: null, leftAt: new Date() } });
       const name = parsed.data.name || `${nameOf(partner).split(" ")[0]}'s team`;
       const team = existing
         ? await tx.salesTeam.update({ where: { id: existing.id }, data: { status: "ACTIVE", name, region: partner.region, disbandedAt: null, createdById: req.user!.id } })
         : await tx.salesTeam.create({ data: { leadPartnerId: partnerId, name, region: partner.region, createdById: req.user!.id } });
-      return { team, partner };
+      return { team, partner, formerTeam: formerTeam?.team?.status === "ACTIVE" ? formerTeam.team : null };
     });
     clearBoardCache();
+    if (result.formerTeam?.lead?.userId) {
+      await notifyUser(result.formerTeam.lead.userId, "sales_partner_team_member_removed", { teamName: result.formerTeam.name, memberName: nameOf(result.partner), reason: "They now lead their own team.", actionPath: "/sales/team" }).catch(() => undefined);
+    }
     await audit(req, "SALES_TEAM_LEAD_APPOINT", "SALES_TEAM", null, { leadPartnerId: partnerId, name: result.team.name, reason: parsed.data.reason }, result.team.id);
     await notifyUser(result.partner.userId, "sales_partner_team_lead_appointed", { teamName: result.team.name, actionPath: "/sales/team" }).catch(() => undefined);
     res.status(201).json({ ok: true, team: { id: result.team.id, name: result.team.name } });
@@ -305,6 +312,10 @@ router.post("/teams/:id/members", limitSalesAdminWrite, asyncHandler(async (req:
     clearBoardCache();
     await audit(req, "SALES_TEAM_MEMBER_ADD", "SALES_TEAM", null, { salesPartnerId, reason: parsed.data.reason }, result.team.id);
     await notifyUser(result.partner.userId, "sales_partner_team_joined", { teamName: result.team.name }).catch(() => undefined);
+    // The lead is told who joined their team, not only the new member.
+    if (result.team.lead?.userId) {
+      await notifyUser(result.team.lead.userId, "sales_partner_team_member_added", { teamName: result.team.name, memberName: nameOf(result.partner), actionPath: "/sales/team" }).catch(() => undefined);
+    }
     res.status(201).json({ ok: true });
   } catch (error) {
     return fail(res, error);
@@ -319,13 +330,21 @@ router.post("/teams/:id/members/:partnerId/remove", limitSalesAdminWrite, asyncH
   if (!parsed.success) return res.status(400).json({ error: "Give a reason of at least 5 characters" });
   const membership = await db.salesTeamMember.findUnique({
     where: { activeKey: params.data.partnerId },
-    select: { id: true, teamId: true, team: { select: { name: true } }, salesPartner: { select: { userId: true } } },
+    select: {
+      id: true, teamId: true,
+      team: { select: { name: true, lead: { select: { userId: true } } } },
+      salesPartner: { select: { userId: true, user: { select: { name: true, fullName: true } } } },
+    },
   });
   if (!membership || membership.teamId !== params.data.id) return res.status(404).json({ error: "This partner is not in this team" });
   await db.salesTeamMember.update({ where: { id: membership.id }, data: { activeKey: null, leftAt: new Date() } });
   clearBoardCache();
   await audit(req, "SALES_TEAM_MEMBER_REMOVE", "SALES_TEAM", null, { salesPartnerId: params.data.partnerId, reason: parsed.data.reason }, params.data.id);
   await notifyUser(membership.salesPartner.userId, "sales_partner_team_left", { teamName: membership.team.name }).catch(() => undefined);
+  // The lead is told their team changed; the admin's reason stays with the admin.
+  if (membership.team.lead?.userId) {
+    await notifyUser(membership.team.lead.userId, "sales_partner_team_member_removed", { teamName: membership.team.name, memberName: nameOf(membership.salesPartner), actionPath: "/sales/team" }).catch(() => undefined);
+  }
   res.json({ ok: true });
 }));
 

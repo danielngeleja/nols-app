@@ -131,7 +131,7 @@ async function existingCommission(tx: any, sourceKey: string) {
   return tx.salesCommission.findUnique({ where: { sourceKey } });
 }
 
-async function createIdempotently(tx: any, data: any): Promise<{ created: boolean; commission: any }> {
+export async function createIdempotently(tx: any, data: any): Promise<{ created: boolean; commission: any }> {
   try {
     return { created: true, commission: await tx.salesCommission.create({ data }) };
   } catch (error: any) {
@@ -142,7 +142,7 @@ async function createIdempotently(tx: any, data: any): Promise<{ created: boolea
   }
 }
 
-async function recordAccrualAudit(tx: any, commission: any, afterJson: any) {
+export async function recordAccrualAudit(tx: any, commission: any, afterJson: any) {
   await tx.auditLog.create({
     data: {
       actorId: null,

@@ -30,6 +30,7 @@ import { loadTourReceiptDocument, loadTourVoucherDocument } from "../lib/tourDoc
 import { generateBookingPDF } from "../lib/pdfGenerator.js";
 import { verifyMnoWalletForCheckout } from "../services/azampay/mnoPreflight.js";
 import { recordAgencyTourAttribution } from "../lib/salesAgencyTours.js";
+import { recordPortfolioTourBooking } from "../lib/salesDistributionTours.js";
 import { recordAcquisitionSource } from "../lib/acquisitionSource.js";
 import { publicOperatorProfile } from "../lib/operatorPackages.js";
 
@@ -247,6 +248,7 @@ const createTourBookingSchema = z
     // Agency Desk link token. Only ever credits the booking to a sales partner
     // after it exists; it never changes price, operator or who pays.
     agencyRef: z.string().max(64).optional().nullable(),
+    salesPortfolioToken: z.string().max(32).optional().nullable(),
   })
   .strict();
 
@@ -496,6 +498,13 @@ router.post(
       await recordAgencyTourAttribution(prisma, { tourBookingId: booking.id, token: data.agencyRef }).catch((error: any) => {
         console.warn("[sales-agency] tour attribution skipped:", error?.message || String(error));
       });
+    }
+
+    // Sales Partner collection: after the Agency Desk, which wins when both
+    // are present (one partner per tour). Reporting at booking; whether it
+    // earns is decided when the tour is completed.
+    if (data.salesPortfolioToken) {
+      await recordPortfolioTourBooking(prisma, data.salesPortfolioToken, booking.id).catch(() => false);
     }
 
     // Marketing channel (reporting only, needs the visitor's consent cookie).

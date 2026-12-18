@@ -30,6 +30,8 @@
     "rooms:codes:audit": "tsx scripts/audit-rooms-spec-duplicates.ts",
     "rooms:codes:backfill": "tsx scripts/backfill-rooms-spec-codes.ts",
     "rooms:codes:backfill:apply": "tsx scripts/backfill-rooms-spec-codes.ts --apply",
+    "property:title-case": "tsx scripts/backfill-property-title-case.ts",
+    "property:title-case:apply": "tsx scripts/backfill-property-title-case.ts --apply",
     "rooms:codes:backfill:runtime": "node dist/scripts/backfill-rooms-spec-codes.js",
     "rooms:codes:backfill:runtime:apply": "node dist/scripts/backfill-rooms-spec-codes.js --apply",
     "ngrok:dev": "ngrok http 4000"

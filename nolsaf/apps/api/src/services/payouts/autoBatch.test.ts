@@ -62,6 +62,15 @@ beforeEach(() => {
 });
 
 describe("authorizeAutoBatch", () => {
+  it("holds existing automatic drafts that now require independent approval", async () => {
+    vi.stubEnv("PAYOUT_DUAL_CONTROL_LIMITS", "TZS:1");
+    try {
+      await expect(authorizeAutoBatch(5, NOW)).resolves.toMatchObject({ kind: "skipped", reason: expect.stringContaining("Independent") });
+      expect(m.tx.disbursementBatch.updateMany).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
   it("authorizes a clean automatic batch inside the daily cap, as the system", async () => {
     await expect(authorizeAutoBatch(5, NOW)).resolves.toEqual({ kind: "authorized" });
     expect(m.tx.disbursementBatch.updateMany).toHaveBeenCalledWith({

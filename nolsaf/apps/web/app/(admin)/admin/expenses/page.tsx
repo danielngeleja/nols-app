@@ -24,7 +24,7 @@ type Margin = {
   netMarginPercent: number | null;
 };
 type Overview = { margin?: Margin; totals: { nolsafRevenue: number } };
-type ExpenseList = { items: Array<{ id: number; category: string; description: string; amount: number; currency: string; incurredAt: string; origin: string; reversedAt: string | null }>; totals: Array<{ category: string; currency: string; amount: number }>; categories: Array<{ key: string; label: string; kind: string }> };
+type ExpenseList = { items: Array<{ id: number; category: string; description: string; amount: number; currency: string; incurredAt: string; origin: string; reversedAt: string | null }>; totals: Array<{ category: string; currency: string; amount: number }>; totalsTzs?: Array<{ category: string; amount: number }>; categories: Array<{ key: string; label: string; kind: string }> };
 type Runs = { items: Array<{ id: number; runNumber: string; periodMonth: string; status: string; headcount: number; net: number; employerCost: number; paidAt: string | null }> };
 type RunDetail = { remittances: Array<{ key: string; payee: string; label: string; amount: number; dueOn: string; paid?: { paidOn: string; reference: string } | null }> };
 type Employees = { counts: Record<string, number>; monthlyGross: number };
@@ -78,8 +78,10 @@ export default function ExpensesOverviewPage() {
 
   const byCategory = useMemo(() => {
     const labels = new Map((expenses.data?.categories ?? []).map((c) => [c.key, c.label]));
-    return (expenses.data?.totals ?? [])
-      .filter((t) => t.currency === "TZS" && t.amount !== 0)
+    // Every currency in TZS at its locked rate (older APIs: TZS rows only).
+    const rows = expenses.data?.totalsTzs ?? (expenses.data?.totals ?? []).filter((t) => t.currency === "TZS");
+    return rows
+      .filter((t) => t.amount !== 0)
       .map((t) => ({ key: t.category, label: labels.get(t.category) ?? t.category, amount: t.amount }))
       .sort((a, b) => b.amount - a.amount);
   }, [expenses.data]);

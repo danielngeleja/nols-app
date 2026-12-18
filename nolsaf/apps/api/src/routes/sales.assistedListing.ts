@@ -30,6 +30,7 @@ import { limitSalesLeadRead, limitSalesLeadWrite } from "../middleware/rateLimit
 import { resolvePartnerLead, propertyRef } from "../lib/salesReference.js";
 import { audit } from "../lib/audit.js";
 import { sanitizeText } from "../lib/sanitize.js";
+import { hasLine, lineForRentalMode, missingLineMessage, partnerLines } from "../lib/salesLines.js";
 import { getListingProperty, submitListingProperty, updateListingProperty, type ListingScope } from "./owner.properties.js";
 import {
   ASSISTED_EDITABLE,
@@ -55,6 +56,7 @@ import { sendSms } from "../lib/sms.js";
 import { webOrigin } from "../lib/salesPartnerCard.js";
 import { eventHireView, loadEventHire, loadPropertyForEvents, saveEventTerms, sendToOwner, setEventSpacePhotos, setExtraEventPhotos } from "../lib/eventHire.js";
 import { sendEventHireError } from "./eventHire.js";
+import { smartTitleCase } from "../lib/propertyTitle.js";
 
 const router = Router();
 const db = prisma as any;
@@ -221,6 +223,7 @@ router.post("/leads/:id/assisted-listing/long-stay-request", blockImpersonated a
   if (!row) return res.status(404).json({ error: "No listing has been started for this lead" });
   const gateRefusal = assistedGateRefusal(assistedGateOf(profile));
   if (gateRefusal) return res.status(403).json({ error: gateRefusal });
+  if (!hasLine(await partnerLines(db, partnerId), "LONG_STAY")) return res.status(403).json({ error: missingLineMessage("LONG_STAY") });
 
   try {
     const result = await requestLongStayAccess(db, { assistedId: row.id, salesPartnerId: partnerId, reason: parsed.data.reason });
@@ -287,7 +290,7 @@ router.post("/leads/:id/assisted-listing", blockImpersonated as RequestHandler, 
         data: {
           ownerId: owner.ownerUserId,
           status: "DRAFT",
-          title: leadName.length >= 3 ? leadName : `${leadName || "New"} property`,
+          title: smartTitleCase(leadName.length >= 3 ? leadName : `${leadName || "New"} property`),
           type: propertyTypeFromLead(lead.propertyType),
           regionName: lead.region ?? null,
           district: lead.district ?? null,
@@ -455,7 +458,21 @@ router.post("/leads/:id/assisted-listing/long-stay/lease-preview", limitSalesLea
 
 router.get("/leads/:id/assisted-listing/property", limitSalesLeadRead as any, scopeAssisted("read"), getListingProperty);
 router.put("/leads/:id/assisted-listing/property", blockImpersonated as RequestHandler, limitSalesLeadWrite as any, scopeAssisted("write"), updateListingProperty);
-router.post("/leads/:id/assisted-listing/submit", blockImpersonated as RequestHandler, limitSalesLeadWrite as any, scopeAssisted("write"), submitListingProperty);
+/**
+ * A partner submits only listings in their lines: a nightly property needs
+ * STAYS, a long-stay home LONG_STAY (lib/salesLines.ts). Saving a draft is
+ * never refused, so nothing typed is lost.
+ */
+const requireListingLine: RequestHandler = (async (req: SalesAuthedRequest, res: Response, next: NextFunction) => {
+  const partnerId = partnerOr403(req, res);
+  if (!partnerId) return;
+  const row = await db.salesAssistedListing.findFirst({ where: { leadId: Number(req.params.id), salesPartnerId: partnerId }, select: { property: { select: { rentalMode: true } } } });
+  const line = lineForRentalMode(row?.property?.rentalMode);
+  if (row && !hasLine(await partnerLines(db, partnerId), line)) return res.status(403).json({ error: missingLineMessage(line) });
+  return next();
+}) as RequestHandler;
+
+router.post("/leads/:id/assisted-listing/submit", blockImpersonated as RequestHandler, limitSalesLeadWrite as any, requireListingLine, scopeAssisted("write"), submitListingProperty);
 
 // ---------- Hire for events (docs/SALES_AGENCY_EVENT_HIRE_STRATEGY.md section 4) ----------
 // The partner fills the event terms for the owner they list for; the owner

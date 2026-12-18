@@ -45,3 +45,6 @@ SECURITY_FIXES_SUMMARY.md
 # Local diagnostic copies / SDKs — never commit these
 .codex-staging-paydiag/
 /Android/
+# Scratch area: emulator disk images, QA dumps, local tool downloads (multi-GB)
+/tmp/
+*.qcow2
