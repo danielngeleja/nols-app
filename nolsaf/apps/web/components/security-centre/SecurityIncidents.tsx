@@ -4,8 +4,9 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Ban, CheckCircle2, KeyRound, Landmark, LogOut, MessageSquareOff, ShieldCheck, Unlock } from "lucide-react";
 import apiClient from "@/lib/apiClient";
-import { Drawer, Empty, ErrorNote, Loading, Panel, Segments, btn, field } from "@/components/events/admin/ui";
+import { Empty, ErrorNote, Loading, Panel, Segments, btn, field } from "@/components/events/admin/ui";
 import ActionDialog from "./ActionDialog";
+import CenterModal from "./CenterModal";
 import {
   SEVERITY_STYLE,
   STATUS_LABEL,
@@ -48,7 +49,8 @@ export function SeverityBadge({ s }: { s: Severity }) {
   return <span className={`inline-flex h-6 min-w-[2.25rem] items-center justify-center rounded-md border border-solid px-1.5 text-[11px] font-bold ${SEVERITY_STYLE[s]}`}>{s}</span>;
 }
 
-const humanize = (k: string) => k.replace(/([A-Z])/g, " $1").replace(/^./, (c) => c.toUpperCase());
+const LABELS: Record<string, string> = { ip: "IP", lastIp: "Last IP", userAgent: "Device", userId: "Account" };
+const humanize = (k: string) => LABELS[k] ?? k.replace(/([A-Z])/g, " $1").replace(/^./, (c) => c.toUpperCase()).replace(/\bIp\b/, "IP");
 
 function SummaryValue({ v }: { v: unknown }) {
   if (v == null || v === "") return <span className="text-neutral-400">none</span>;
@@ -202,9 +204,10 @@ export default function SecurityIncidents() {
         )}
       </Panel>
 
-      <Drawer
+      <CenterModal
         open={Boolean(openRef)}
         onClose={close}
+        locked={Boolean(dialog)}
         kicker={inc ? `${inc.ruleKey} · ${inc.ref}` : "Incident"}
         title={inc?.ruleTitle ?? "Loading"}
         status={
@@ -257,7 +260,7 @@ export default function SecurityIncidents() {
 
             {inc.summary && (
               <dl className="m-0 grid grid-cols-[9rem_1fr] gap-x-3 gap-y-2 rounded-md border border-solid border-neutral-200 p-3 text-[12.5px]">
-                {Object.entries(inc.summary).map(([k, v]) => (
+                {Object.entries(inc.summary).filter(([, v]) => v != null && v !== "" && !(Array.isArray(v) && !v.length)).map(([k, v]) => (
                   <div key={k} className="contents">
                     <dt className="text-neutral-500">{humanize(k)}</dt>
                     <dd className="m-0 min-w-0 text-neutral-900"><SummaryValue v={v} /></dd>
@@ -320,7 +323,7 @@ export default function SecurityIncidents() {
             {!access?.canAct && !closed && <p className="m-0 text-[12px] text-neutral-500">You can read this incident. Responding needs a passkey sign-in from the last 5 minutes.</p>}
           </div>
         )}
-      </Drawer>
+      </CenterModal>
 
       {inc && (
         <>
