@@ -34,6 +34,7 @@ type Posture = {
   alertEmailSet: boolean;
   tripwireKeySet: boolean;
   driftIncident: string | null;
+  clientIp?: { configured: boolean; accepted: number; rejected: number; thisRequest: boolean };
 };
 
 function Line({ ok, warn, title, fix }: { ok: boolean; warn?: boolean; title: string; fix?: string }) {
@@ -98,6 +99,19 @@ export default function SecurityPosture() {
           <ul className="m-0 list-none p-0">
             <Line ok={!findings.some((f) => f.severity === "critical")} title={findings.length ? `${findings.length} boot finding${findings.length === 1 ? "" : "s"}` : "Boot checks passed"} fix={findings.map((f) => f.message).join(" ")} />
             <Line ok={first?.bootGuardMode === "enforce"} warn title={`Boot guard: ${first?.bootGuardMode ?? "unknown"}`} fix="Once the boot findings are fixed, set SECURITY_BOOT_GUARD=enforce so a server with a default secret refuses to start." />
+            {data.clientIp && (
+              <Line
+                ok={data.clientIp.thisRequest}
+                title={data.clientIp.thisRequest ? "Visitor addresses verified from the website" : "Visitor addresses not verified"}
+                fix={
+                  !data.clientIp.configured
+                    ? "Set INTERNAL_PROXY_SECRET on the API, and the same value on the website (Vercel). Until then IP rules, blocks and the allowlist see the website's address, not the visitor's."
+                    : data.clientIp.rejected > 0
+                      ? `The API rejected ${data.clientIp.rejected} signed addresses since boot: INTERNAL_PROXY_SECRET differs between the website (Vercel) and the API.`
+                      : "Set the same INTERNAL_PROXY_SECRET on the website (Vercel) and redeploy it. Until then IP rules, blocks and the allowlist see the website's address."
+                }
+              />
+            )}
             <Line ok={!redisDown.length} title={redisDown.length ? `Shared store not ready on ${redisDown.length} server${redisDown.length === 1 ? "" : "s"}` : "Shared store (Redis) ready everywhere"} fix="Security counters fall back to one server's memory while Redis is down. Check REDIS_URL and the Redis host." />
             <Line ok={fallbacks === 0} warn title={fallbacks ? `${fallbacks} memory fallbacks since boot` : "No memory fallbacks since boot"} fix="Some security checks ran on one server's memory. Rule R12 opens an incident for each server." />
             <Line ok={first?.storeMode === "strict"} warn title={`Store mode: ${first?.storeMode ?? "unknown"}`} fix="Switch SECURITY_STORE_MODE=strict after 7 days with Redis healthy on every server." />

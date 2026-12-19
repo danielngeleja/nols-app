@@ -40,6 +40,7 @@ import { validatePrivilegedPolicy } from "./lib/privilegedPolicy.js";
 import { runBootGuards } from "./lib/security/bootGuards.js";
 import { startPostureReporter } from "./lib/security/posture.js";
 import { securityGate } from "./lib/security/inline.js";
+import { proxyClientIp } from "./lib/proxyClientIp.js";
 import { checkDoorChanges } from "./lib/security/doorChanges.js";
 validatePrivilegedPolicy();
 // Unsafe configuration checks (warn by default; SECURITY_BOOT_GUARD=enforce refuses to start).
@@ -54,6 +55,9 @@ morgan.token("safe-url", (req) =>
 app.disable("x-powered-by");
 
 app.use(requestIdMiddleware);
+// The visitor's real address for traffic proxied by the website. Must run
+// before anything reads req.ip (rate limits, IP blocks, allowlist, rules).
+app.use(proxyClientIp);
 registerEarlyRoutes(app);
 
 // ─── MAINTENANCE MODE ───

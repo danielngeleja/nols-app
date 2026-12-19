@@ -27,6 +27,7 @@ import { getRedis } from "../lib/redis.js";
 import { hasFinanceGrant } from "../lib/financeGrantStore.js";
 import { approveRecovery } from "../lib/privilegedRecovery.js";
 import { buildPostureSnapshot, readFleetPosture } from "../lib/security/posture.js";
+import { proxyClientIpStats } from "../lib/proxyClientIp.js";
 import {
   AccountControlError,
   cancelPasswordReset,
@@ -696,7 +697,7 @@ router.post("/privileged/recovery", requireAct, asyncHandler(async (req, res) =>
 
 // ------------------------------------------------------------ posture (D7)
 
-router.get("/posture", asyncHandler(async (_req, res) => {
+router.get("/posture", asyncHandler(async (req, res) => {
   const fleet = await readFleetPosture();
   // Nothing reported yet (just booted, or the reporter is off): show this instance.
   if (!fleet.instances.length) {
@@ -710,6 +711,8 @@ router.get("/posture", asyncHandler(async (_req, res) => {
     alertEmailSet: String(process.env.SECURITY_ALERT_EMAIL || "").trim() !== "",
     tripwireKeySet: String(process.env.SECURITY_TRIPWIRE_KEY || "").trim() !== "",
     driftIncident: drift?.ref ?? null,
+    // This very request came through the website: was its address verified?
+    clientIp: { ...proxyClientIpStats(), thisRequest: (req as any).clientIpVerified === true },
   });
 }));
 
