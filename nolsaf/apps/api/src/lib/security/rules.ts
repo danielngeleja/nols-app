@@ -111,6 +111,11 @@ export const RULES: Record<string, RuleDef> = {
   R22: rule("R22", "Session moved", "P2",
     "A live admin or owner session is used from a new network and a new device",
     null),
+  R23: rule("R23", "Rule disabled off-app", "P1",
+    "A detection rule's stored mode is weaker than the last change approved in the app",
+    null,
+    {},
+    true),
 };
 
 export type RuleConfig = { mode: RuleMode; thresholds: Record<string, number> };

@@ -10,7 +10,8 @@ import { prisma } from "@nolsaf/prisma";
 import { getRedis } from "../lib/redis.js";
 import { privilegedIds } from "../lib/privilegedPolicy.js";
 import { openIncident, type IncidentCandidate } from "../lib/security/incidents.js";
-import { ruleConfig } from "../lib/security/rules.js";
+import { RULES, ruleConfig } from "../lib/security/rules.js";
+import { approvedModesFromAudit, reconcileRuleModes } from "../lib/security/ruleConfigReconcile.js";
 import { readFleetPosture } from "../lib/security/posture.js";
 import { holdPayouts } from "../lib/security/accountControls.js";
 import {
@@ -36,6 +37,7 @@ const MAX_BATCHES_PER_TICK = 5;
 const CURSOR_KEY = "security:rules:cursor";
 const DRIFT_KEY = "security:rules:drift-since";
 const DORMANT_KEY = "security:rules:dormant-checked";
+const RULECONFIG_KEY = "security:rules:config-checked";
 
 const SELECT = { id: true, actorId: true, actorRole: true, action: true, entity: true, entityId: true, ip: true, ua: true, afterJson: true, createdAt: true } as const;
 
@@ -168,6 +170,47 @@ async function driftPass(redis: any) {
   if (candidate) await openIncident(candidate);
 }
 
+/**
+ * Every ~5 minutes: compare each rule's stored mode against the mode its last
+ * approved change set in the audit log. A stored mode weaker than approved is
+ * detection switched off outside the app (red-team attack 3). R23 is always-on,
+ * so this watchdog cannot be disabled the same way.
+ */
+async function ruleConfigPass(redis: any) {
+  const first = await redis.set(RULECONFIG_KEY, "1", "EX", 300, "NX");
+  if (first !== "OK") return;
+  const r23 = await ruleConfig("R23");
+  if (r23.mode === "OFF") return; // always-on, so never OFF; guard kept for safety
+
+  const live = new Map<string, string>();
+  for (const row of await prisma.securityRuleConfig.findMany({ select: { ruleKey: true, mode: true } })) {
+    live.set(row.ruleKey, row.mode);
+  }
+  const auditRows = await prisma.auditLog.findMany({
+    where: { action: "SECURITY_RULE_CHANGED" },
+    orderBy: { id: "desc" },
+    select: { entity: true, afterJson: true },
+    take: 3000,
+  });
+  const approved = approvedModesFromAudit(auditRows as any);
+
+  for (const mm of reconcileRuleModes(Object.keys(RULES), live, approved)) {
+    await openIncident({
+      ruleKey: "R23",
+      subjectType: "rule",
+      subjectKey: `security_rule:${mm.ruleKey}`,
+      subjectLabel: `${RULES[mm.ruleKey]?.title ?? mm.ruleKey} (${mm.ruleKey})`,
+      eventKeys: [`${mm.ruleKey}:${mm.live}<${mm.approved}`],
+      summary: {
+        rule: mm.ruleKey,
+        storedMode: mm.live,
+        approvedMode: mm.approved,
+        note: "Stored mode is weaker than the last change approved in the app; set outside the audit trail.",
+      },
+    });
+  }
+}
+
 async function dormantPass(redis: any) {
   const first = await redis.set(DORMANT_KEY, "1", "EX", 3600, "NX");
   if (first !== "OK") return;
@@ -186,6 +229,7 @@ async function tick() {
     await auditPass(redis).catch((e) => console.error("[security-rules] audit pass failed", e?.message || e));
     await driftPass(redis).catch((e) => console.error("[security-rules] drift pass failed", e?.message || e));
     await dormantPass(redis).catch((e) => console.error("[security-rules] dormant pass failed", e?.message || e));
+    await ruleConfigPass(redis).catch((e) => console.error("[security-rules] rule-config pass failed", e?.message || e));
   } finally {
     running = false;
   }
