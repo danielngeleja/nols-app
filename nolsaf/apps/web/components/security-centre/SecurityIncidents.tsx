@@ -303,7 +303,7 @@ export default function SecurityIncidents() {
                         <tr key={a.id} className="border-0 border-t border-solid border-neutral-100" title={a.ua ?? undefined}>
                           <td className="whitespace-nowrap px-2.5 py-1.5">{eat(a.createdAt)}</td>
                           <td className="px-2.5 py-1.5 font-mono text-[11.5px]">{a.action}</td>
-                          <td className="px-2.5 py-1.5">{a.actorId ? `${(a.actorRole ?? "user").toLowerCase()} ${a.actorId}` : "system"}</td>
+                          <td className="px-2.5 py-1.5">{a.actorId ? `${(a.actorRole ?? "user").toLowerCase()} ${a.actorId}` : a.actorRole === "EXTERNAL" ? (a.entity.startsWith("github:") ? "GitHub" : a.entity.startsWith("aws:") ? "AWS" : "outside") : "system"}</td>
                           <td className="px-2.5 py-1.5 font-mono text-[11.5px]">{a.ip ?? ""}</td>
                         </tr>
                       ))}
