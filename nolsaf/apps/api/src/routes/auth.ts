@@ -6,6 +6,8 @@ import crypto from 'crypto';
 import jwt from 'jsonwebtoken';
 import { generateAuthenticationOptions, verifyAuthenticationResponse } from '@simplewebauthn/server';
 import { sendMail, SECURITY_EMAIL_FROM } from '../lib/mailer.js';
+import { beforeEmailCode, beforeSmsCode } from '../lib/security/inline.js';
+import { passwordSignInGate } from '../lib/security/accountControls.js';
 import { getPasswordResetEmail, getLoginAlertEmail, getPasswordChangedConfirmationEmail, getVerificationCodeEmail } from '../lib/authEmailTemplates.js';
 import { sendSms } from '../lib/sms.js';
 import { addPasswordToHistory, getPasswordChangeCooldownRemaining, isPasswordReused, recordPasswordChangeSuccess } from '../lib/security.js';
@@ -719,6 +721,20 @@ router.post('/send-otp', limitOtpSend, async (req, res) => {
     }
   }
 
+  // Security Centre: SMS pumping pauses (R10) and identifier tripwires.
+  const securityCtx = { userAgent: String(req.get('user-agent') || '') };
+  if (channel === 'PHONE') {
+    const smsPause = beforeSmsCode(destination, req.ip || '', securityCtx);
+    if (smsPause) {
+      return res.status(429).json({
+        error: 'sms_paused',
+        message: 'Text message codes are paused for this number for a short while. Please use your email address instead, or try again later.',
+      });
+    }
+  } else {
+    beforeEmailCode(destination, req.ip || '', securityCtx);
+  }
+
   const otp = generateOtp();
   await storeOtp(channel, destination, otp, normalizedRole);
   const expiresAt = new Date(Date.now() + OTP_TTL_MS);
@@ -1339,6 +1355,21 @@ router.post("/login-password", limitLoginAttempts, asyncHandler(async (req, res,
     const loginAppRoleError = getLoginAppRoleError(user.role, loginApp);
     if (loginAppRoleError) {
       return res.status(403).json(loginAppRoleError);
+    }
+
+    // Security Centre: a forced password reset or a step-up (rule R2) means
+    // the password alone must not open a session.
+    const securityRefusal = await passwordSignInGate(user);
+    if (securityRefusal) {
+      try {
+        ;(req as any).user = user
+        await audit(req, "USER_LOGIN", `user:${user.id}`, null, {
+          role: user.role, loginMethod: "password", event: "login", success: false, error: securityRefusal.body.error,
+        })
+      } catch {
+        /* ignore */
+      }
+      return res.status(securityRefusal.status).json(securityRefusal.body);
     }
 
     // Successful login - clear failed attempts
@@ -2996,7 +3027,7 @@ router.post('/reset-password', limitPasswordResetSubmit, async (req, res) => {
 
     // DoS protection: shared with /account/password/change so the cooldown can't be
     // bypassed by switching between the authenticated and forgot-password flows.
-    const cooldownRemaining = getPasswordChangeCooldownRemaining(user.id);
+    const cooldownRemaining = await getPasswordChangeCooldownRemaining(user.id);
     if (cooldownRemaining > 0) {
       const remaining = Math.ceil(cooldownRemaining / 60000);
       return res.status(429).json({
@@ -3053,7 +3084,8 @@ router.post('/reset-password', limitPasswordResetSubmit, async (req, res) => {
 
     // Update in-memory history if applicable and start the change cooldown
     try { await addPasswordToHistory(normalizedUserId, pwHash); } catch (e) { /* ignore */ }
-    recordPasswordChangeSuccess(user.id);
+    // The password is already changed; a store hiccup must not turn that into an error.
+    try { await recordPasswordChangeSuccess(user.id); } catch { /* cooldown is best effort */ }
     // On record, so admins can see when an invited account was actually set up.
     if (user.role !== "OWNER" && user.role !== "ADMIN") await audit(req, passwordAction, `user:${user.id}`, null, passwordChangeAudit, user.id);
 

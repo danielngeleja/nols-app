@@ -154,6 +154,8 @@ export const ADMIN_NOTIFICATION_KINDS: Record<string, AdminKind> = {
   security_ip_burst: act("critical", "security"),
   security_admin_mfa_locked: act("critical", "security"),
   security_admin_ip_blocked: act("attention", "security"),
+  // Security Centre P1 and P2 incidents; resolve the incident in the Centre.
+  security_incident: act("critical", "security"),
   security_data_export_locked: act("critical", "privacy"),
   data_export_legal: act("attention", "privacy"),
   data_export_dispute: act("attention", "privacy"),

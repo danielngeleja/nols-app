@@ -1,6 +1,10 @@
-import { redirect } from "next/navigation";
+import { Suspense } from "react";
+import SecurityIncidents from "@/components/security-centre/SecurityIncidents";
 
-export default function AdminSecurityPage() {
-  redirect("/admin/management/settings");
+export default function AdminSecurityIncidentsPage() {
+  return (
+    <Suspense>
+      <SecurityIncidents />
+    </Suspense>
+  );
 }
-

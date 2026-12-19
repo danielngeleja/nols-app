@@ -44,6 +44,7 @@ import { startTwigaAutoResolveWorker } from "./twigaAutoResolve.js";
 import { startFinalizeTourCompletionWorker } from "./finalizeTourCompletion.js";
 import { startMobilePushWorker } from "./mobilePush.js";
 import { startBookingPaymentNoResultWorker } from "../lib/bookingPaymentAttempt.js";
+import { startSecurityRulesWorker } from "./securityRules.js";
 
 /**
  * Decide whether this process is *allowed* to run background workers.
@@ -119,6 +120,8 @@ export function startBackgroundWorkers(io: SocketServer): void {
       // (NRMS properties, or a forgotten check-out). Each booking is asked once.
       startStayReviewPromptWorker();
       startMobilePushWorker();
+      // Security Centre detection rules over audit events, drift and dormant admins.
+      startSecurityRulesWorker();
       // Expire NEW bookings that were never paid within 30 minutes (anti-squatting).
       startExpireStaleBookings();
       // End room-booking payments the provider never answered (5 min mobile money, 15 min card).

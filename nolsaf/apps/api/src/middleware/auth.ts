@@ -8,6 +8,7 @@ import { touchActiveUser } from '../lib/activePresence.js';
 import { adminMethodAllowed } from "../lib/privilegedPolicy.js";
 import { accountMfaSessionAllowed } from '../lib/accountMfaPolicy.js';
 import { supportImpersonatorActive } from '../lib/supportImpersonation.js';
+import { markDoorGuard } from '../lib/security/doorGuard.js';
 
 export type Role = 'ADMIN' | 'OWNER' | 'USER' | 'DRIVER' | 'AGENT' | 'NRMS_AGENT';
 
@@ -455,6 +456,7 @@ export const requireAuth: RequestHandler = async (req, res, next) => {
 
   return res.status(401).json({ error: "Unauthorized" });
 };
+markDoorGuard(requireAuth, { authenticates: true, role: "ANY" });
 
 // Role gate. If no role required, just ensure user exists.
 export function requireRole(required?: Role) {
@@ -516,7 +518,7 @@ export function requireRole(required?: Role) {
     return next();
   };
 
-  return handler;
+  return markDoorGuard(handler, { authenticates: true, role: required ?? "ANY" });
 }
 
 // Deny the request when the session comes from an admin impersonation token

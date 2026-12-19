@@ -83,7 +83,8 @@ const AUDIT_ACTION: Record<OwnerPayoutControlAction, string> = {
 };
 
 export async function applyOwnerPayoutControl(input: {
-  ownerId: number; action: OwnerPayoutControlAction; reason: string; adminId: number;
+  /** null: placed by a security rule (Security Centre R3/R4), not a person. */
+  ownerId: number; action: OwnerPayoutControlAction; reason: string; adminId: number | null;
   ip?: string | null; ua?: string | null; now?: Date;
 }): Promise<OwnerPayoutControlState> {
   const now = input.now ?? new Date();
@@ -118,7 +119,7 @@ export async function applyOwnerPayoutControl(input: {
     // Strict: a control without its audit record must not stand.
     await tx.auditLog.create({
       data: {
-        actorId: input.adminId, actorRole: "ADMIN", action: AUDIT_ACTION[input.action],
+        actorId: input.adminId, actorRole: input.adminId ? "ADMIN" : "SYSTEM", action: AUDIT_ACTION[input.action],
         entity: `user:${input.ownerId}`, entityId: input.ownerId,
         ip: input.ip ?? null, ua: input.ua ? input.ua.slice(0, 255) : null,
         afterJson: { reason },

@@ -385,6 +385,7 @@ export const ADMIN_NAV_PAGES: Array<{ href: string; label: string; section: stri
   { href: "/admin/channels", label: "Channels", section: "Pages" },
   { href: "/admin/expenses", label: "Expenses", section: "Pages" },
   { href: "/admin/goals", label: "Goals and Route", section: "Pages" },
+  { href: "/admin/security", label: "Security Centre", section: "Pages" },
   { href: "/admin/action-center", label: "Action Center", section: "Pages" },
   { href: "/admin/disbursements", label: "Disbursements", section: "Pages" },
   ...([
@@ -759,6 +760,9 @@ export default function AdminNav({ variant = "light", collapsed = false }: { var
 
         {/* Event hire: a self-contained workspace like Sales (opens its own page), so it sits beside it. */}
         <Item href="/admin/event-hire" label="Event hire" Icon={PartyPopper} collapsed={collapsed} path={path} variant={variant} />
+
+        {/* Security Centre: incidents, accounts at risk, sessions, rules. A self-contained workspace like Sales. */}
+        <Item href="/admin/security" label="Security Centre" Icon={ShieldCheck} collapsed={collapsed} path={path} variant={variant} />
 
         {/* Unified business operations queue; specialist workflows remain in their existing sections. */}
         <Item href="/admin/action-center" label="Action Center" Icon={AlertTriangle} collapsed={collapsed} path={path} variant={variant} />

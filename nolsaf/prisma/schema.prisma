@@ -881,12 +881,97 @@ model AuditLog {
   actor User? @relation(fields: [actorId], references: [id], onDelete: SetNull)
 
   @@index([actorId])
+  @@index([action, createdAt])
   @@index([entity, entityId])
   @@index([entity, entityId, id], map: "idx_AuditLog_entity_entityId_id")
   @@index([createdAt])
   @@index([expiresAt, legalHoldAt])
   @@index([retentionClass, expiresAt])
   @@map("auditlog")
+}
+
+// =========================================================
+//  SECURITY CENTRE (docs/SECURITY_CENTRE_SPEC.md, B1)
+// =========================================================
+
+/// One incident per rule and subject while it is open; repeats add to it.
+/// openKey is set while OPEN or ACKNOWLEDGED and cleared on close, so the
+/// unique index enforces "one open incident per rule and subject".
+model SecurityIncident {
+  id               Int       @id @default(autoincrement())
+  ref              String    @unique @db.VarChar(40)
+  ruleKey          String    @db.VarChar(40)
+  severity         String    @db.VarChar(4) // P1, P2, P3
+  subjectType      String    @db.VarChar(20) // user, identifier, ip, admin, destination, instance, provider, fleet
+  subjectKey       String    @db.VarChar(128) // hashed where it is personal data
+  subjectLabel     String?   @db.VarChar(191) // masked, for display
+  status           String    @default("OPEN") @db.VarChar(20) // OPEN, ACKNOWLEDGED, RESOLVED, FALSE_POSITIVE
+  openKey          String?   @unique @db.VarChar(191)
+  firstSeenAt      DateTime
+  lastSeenAt       DateTime
+  eventCount       Int       @default(1)
+  evidence         Json?
+  autoResponse     Json?
+  acknowledgedById Int?
+  acknowledgedAt   DateTime?
+  resolvedById     Int?
+  resolvedAt       DateTime?
+  resolution       String?   @db.VarChar(20)
+  note             String?   @db.Text
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  @@index([status, severity, lastSeenAt])
+  @@index([ruleKey, firstSeenAt])
+  @@index([subjectType, subjectKey])
+  @@map("security_incident")
+}
+
+/// Mode and thresholds for a detection rule. No row means the rule's
+/// defaults, which are OBSERVE.
+model SecurityRuleConfig {
+  ruleKey     String   @id @db.VarChar(40)
+  mode        String   @db.VarChar(10) // OFF, OBSERVE, ENFORCE
+  thresholds  Json?
+  updatedById Int?
+  updatedAt   DateTime @updatedAt
+
+  @@map("security_rule_config")
+}
+
+/// Decoys no real user touches (A7). Only a keyed hash of the value is kept.
+model SecurityTripwire {
+  id          Int       @id @default(autoincrement())
+  kind        String    @db.VarChar(20) // IDENTIFIER, SECRET, LINK
+  valueHash   String    @unique @db.Char(64)
+  label       String    @db.VarChar(120)
+  active      Boolean   @default(true)
+  hitCount    Int       @default(0)
+  lastHitAt   DateTime?
+  createdById Int?
+  createdAt   DateTime  @default(now())
+
+  @@map("security_tripwire")
+}
+
+/// Security Centre account controls (docs/SECURITY_CENTRE_SPEC.md, S3, M4).
+/// forceResetAt: password sign-in is refused while the password hash still
+/// matches forceResetFrom (sha256 of the hash when the reset was forced), so
+/// a new password set by any flow lifts it without other code knowing.
+/// stepUpUntil: until then a password alone is not enough to sign in; the
+/// person uses a one-time code or a passkey (rule R2 in ENFORCE, or an admin).
+model SecurityAccountControl {
+  userId         Int       @id
+  forceResetAt   DateTime?
+  forceResetFrom String?   @db.Char(64)
+  forceResetById Int?
+  stepUpUntil    DateTime?
+  stepUpSource   String?   @db.VarChar(40)
+  updatedAt      DateTime  @default(now()) @updatedAt
+
+  @@index([forceResetAt])
+  @@index([stepUpUntil])
+  @@map("security_account_control")
 }
 
 // =========================================================

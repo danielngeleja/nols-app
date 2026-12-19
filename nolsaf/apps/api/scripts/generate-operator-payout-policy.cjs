@@ -4,7 +4,7 @@ const vm = require('node:vm');
 const crypto = require('node:crypto');
 const root = path.resolve(__dirname, "../../..");
 const ts = require(path.join(root, 'node_modules/typescript'));
-const source = fs.readFileSync(path.join(root, 'apps/web/components/tourOperatorDisbursementPolicyContent.tsx'), 'utf8');
+const source = fs.readFileSync(path.join(root, 'apps/web/components/tourOperatorDisbursementPolicyContent.tsx'), 'utf8').replace(/\r\n/g, '\n'); // LF, so the hash matches on any checkout
 const code = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2020 } }).outputText;
 const output = { exports: {} };
 const jsx = (type, props) => ({ type, props });

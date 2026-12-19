@@ -288,6 +288,10 @@ export async function notifyAdmins(template: string, data: any) {
           title: "Admin verification failed repeatedly",
           body: `Admin account ${data.identifier || `#${data.userId || ""}`} passed the password step but failed passkey or authenticator verification ${data.attempts || 0} times${data.ip ? ` from ${data.ip}` : ""}. The password may be compromised.`
         },
+        security_incident: {
+          title: `${data.severity || "P2"} security incident: ${data.ruleTitle || "rule fired"}`,
+          body: `The Security Centre opened incident ${data.ref || ""} (${data.ruleTitle || "a detection rule"}). Open it to see the evidence and respond.`
+        },
         security_admin_ip_blocked: {
           title: "Admin access blocked by the IP allowlist",
           body: `A request to the admin area from ${data.ip || "an unknown address"} was refused because it is not on the IP allowlist.`

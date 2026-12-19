@@ -2,6 +2,7 @@ import { type Express, type RequestHandler } from "express";
 import { adminAllowlist } from "../middleware/adminAllowlist";
 import requireRole from "../middleware/auth";
 import admin2faRouter from "./admin.2fa.js";
+import adminSecurityRouter from "./admin.security.js";
 import adminLongStayRouter from "./admin.longStay.js";
 import adminAgentsRouter from "./admin.agents";
 import adminActionCenterRouter from "./admin.actionCenter";
@@ -220,6 +221,7 @@ export function registerAdminPostPaymentRoutes(app: Express): void {
   app.use("/api/admin/performance", requireRole("ADMIN") as RequestHandler, adminPerformanceHighlightsRouter as RequestHandler);
   app.use("/api/admin/integrations", adminIntegrationsRouter as RequestHandler);
   app.use("/api/admin/audits", requireRole("ADMIN") as RequestHandler, adminAuditsRouter as RequestHandler);
+  app.use("/api/admin/security", requireRole("ADMIN") as RequestHandler, adminSecurityRouter as RequestHandler);
   app.use("/api/admin/audit-retention", requireRole("ADMIN") as RequestHandler, adminAuditRetentionRouter as RequestHandler);
   app.use("/api/admin/notifications", requireRole("ADMIN") as RequestHandler, adminNotificationsRouter as RequestHandler);
   app.use("/api/admin/observability", requireRole("ADMIN") as RequestHandler, adminObservabilityRouter as RequestHandler);
