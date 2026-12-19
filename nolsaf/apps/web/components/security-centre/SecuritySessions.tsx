@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { KeyRound, Landmark, LogOut, MonitorSmartphone, Search, ShieldOff } from "lucide-react";
+import { Fingerprint, KeyRound, Landmark, Lock, LogOut, MonitorSmartphone, Search, ShieldOff, Unlock } from "lucide-react";
 import apiClient from "@/lib/apiClient";
 import { useFinanceGrant } from "@/lib/useFinanceGrant";
 import { Empty, ErrorNote, Loading, Panel, btn, btnPrimary, field } from "@/components/events/admin/ui";
@@ -119,29 +119,67 @@ export default function SecuritySessions() {
             const p = data.payouts;
             const held = Boolean(p.owner?.held || p.sales?.held);
             const hasPayouts = Boolean(p.owner || p.sales);
-            const row = (label: string, state: React.ReactNode, on: boolean, action: React.ReactNode) => (
-              <li className="flex flex-wrap items-center gap-3 border-0 border-t border-solid border-neutral-100 px-4 py-2.5 first:border-t-0">
-                <span className={`h-2 w-2 shrink-0 rounded-full ${on ? "bg-amber-500" : "bg-neutral-300"}`} aria-hidden />
-                <p className="m-0 min-w-0 flex-1 text-[12.5px]"><span className="font-semibold text-neutral-900">{label}</span> <span className="text-neutral-500">{state}</span></p>
-                {action}
-              </li>
-            );
+            const heldAt = (p.owner?.held ? p.owner.at : p.sales?.at) ?? null;
+            const factors = data.passkeys + (data.user.twoFactorEnabled ? 1 : 0);
+            const c = data.controls;
+            const tiles: Array<{ key: string; icon: typeof KeyRound; label: string; state: string; sub: string; on: boolean; action: React.ReactNode }> = [
+              {
+                key: "password", icon: KeyRound, label: "Password", on: Boolean(c.forceResetAt),
+                state: c.forceResetAt ? "Reset forced" : "Normal",
+                sub: c.forceResetAt ? `Since ${eat(c.forceResetAt)}, waiting for a new password` : "No reset required",
+                action: c.forceResetAt
+                  ? <button type="button" className={btn} onClick={() => setControl("cancel-reset")}>Cancel reset</button>
+                  : <button type="button" className={btn} onClick={() => setControl("force-reset")}><KeyRound className="h-4 w-4" />Force reset</button>,
+              },
+              {
+                key: "stepup", icon: Lock, label: "Step-up", on: Boolean(c.stepUpUntil),
+                state: c.stepUpUntil ? "On" : "Off",
+                sub: c.stepUpUntil ? `Password alone refused until ${eat(c.stepUpUntil)}${c.stepUpSource?.startsWith("rule:") ? `, by rule ${c.stepUpSource.slice(5)}` : ""}` : "Password alone works",
+                action: c.stepUpUntil ? <button type="button" className={btn} onClick={() => setControl("step-up/clear")}>Clear</button> : null,
+              },
+              {
+                key: "factors", icon: Fingerprint, label: "Second factors", on: false,
+                state: String(factors),
+                sub: factors ? `${data.passkeys} passkey${data.passkeys === 1 ? "" : "s"}${data.user.twoFactorEnabled ? ", authenticator app" : ""}` : "No passkey or app",
+                action: factors ? <button type="button" className={btn} onClick={() => setControl("reset-mfa")}><ShieldOff className="h-4 w-4" />Reset</button> : null,
+              },
+              {
+                key: "payouts", icon: Landmark, label: "Payouts", on: held,
+                state: !hasPayouts ? "None" : held ? "On hold" : "Flowing",
+                sub: !hasPayouts ? "No payouts on this account" : held ? `Since ${eat(heldAt)}` : "Withdrawals open",
+                action: !hasPayouts ? null : held
+                  ? <button type="button" className={btn} onClick={() => (finance.unlocked ? setControl("release") : finance.request())}><Unlock className="h-4 w-4" />Release</button>
+                  : <button type="button" className={btn} onClick={() => setControl("hold")}><Landmark className="h-4 w-4" />Hold</button>,
+              },
+            ];
+            const active = tiles.filter((t) => t.on);
             return (
-              <Panel title="Controls" hint="What this account can do right now, and the responses you can take." flush>
-                <ul className="m-0 list-none p-0">
-                  {row("Password reset", data.controls.forceResetAt ? `forced ${eat(data.controls.forceResetAt)}, waiting for a new password` : "not required", Boolean(data.controls.forceResetAt),
-                    data.controls.forceResetAt
-                      ? <button type="button" className={btn} onClick={() => setControl("cancel-reset")}>Cancel</button>
-                      : <button type="button" className={btn} onClick={() => setControl("force-reset")}><KeyRound className="h-4 w-4" />Force reset</button>)}
-                  {row("Step-up", data.controls.stepUpUntil ? `password alone refused until ${eat(data.controls.stepUpUntil)}${data.controls.stepUpSource?.startsWith("rule:") ? ` (rule ${data.controls.stepUpSource.slice(5)})` : ""}` : "off", Boolean(data.controls.stepUpUntil),
-                    data.controls.stepUpUntil ? <button type="button" className={btn} onClick={() => setControl("step-up/clear")}>Clear</button> : null)}
-                  {row("Second factors", `${data.passkeys} passkey${data.passkeys === 1 ? "" : "s"}${data.user.twoFactorEnabled ? ", authenticator app" : ""}`, false,
-                    data.passkeys || data.user.twoFactorEnabled ? <button type="button" className={btn} onClick={() => setControl("reset-mfa")}><ShieldOff className="h-4 w-4" />Reset</button> : null)}
-                  {row("Payouts", !hasPayouts ? "none for this account" : held ? `on hold since ${eat((p.owner?.held ? p.owner.at : p.sales?.at) ?? null)}` : "flowing", held,
-                    !hasPayouts ? null : held
-                      ? <button type="button" className={btn} onClick={() => (finance.unlocked ? setControl("release") : finance.request())}>Release</button>
-                      : <button type="button" className={btn} onClick={() => setControl("hold")}><Landmark className="h-4 w-4" />Hold</button>)}
-                </ul>
+              <Panel title="Controls" hint="What this account can do right now, and the responses you can take.">
+                <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 rounded-lg border border-solid border-neutral-200 px-4 py-3">
+                  <div className="flex gap-1" aria-hidden>
+                    {tiles.map((t) => <span key={t.key} className={`h-1.5 w-7 rounded-full ${t.on ? "bg-amber-500" : "bg-[#02665e]"}`} />)}
+                  </div>
+                  <p className="m-0 text-[14px] font-semibold text-neutral-900">{active.length ? `${tiles.length - active.length} of ${tiles.length} normal` : "All normal"}</p>
+                  <p className="m-0 min-w-0 text-[12.5px] text-neutral-500">
+                    {active.length ? active.map((t) => `${t.label}: ${t.state.toLowerCase()}`).join(" · ") : "No response is applied to this account."}
+                  </p>
+                </div>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                  {tiles.map((t) => {
+                    const Icon = t.icon;
+                    return (
+                      <div key={t.key} className={`flex min-w-0 flex-col gap-2.5 rounded-xl border border-solid px-4 py-3.5 ${t.on ? "border-amber-400 bg-amber-50" : "border-neutral-200 bg-white"}`}>
+                        <div className="flex items-center gap-2.5">
+                          <span className={`grid h-8 w-8 shrink-0 place-items-center rounded-lg ${t.on ? "bg-amber-200 text-amber-900" : "bg-[#02665e]/[0.08] text-[#02665e]"}`}><Icon className="h-4 w-4" aria-hidden /></span>
+                          <p className={`m-0 text-[12px] ${t.on ? "text-amber-800" : "text-neutral-500"}`}>{t.label}</p>
+                        </div>
+                        <p className={`m-0 text-[20px] font-bold leading-tight ${t.on ? "text-amber-900" : "text-neutral-900"}`}>{t.state}</p>
+                        <p className={`m-0 min-h-[2.5em] text-[12px] leading-snug ${t.on ? "text-amber-800" : "text-neutral-500"}`}>{t.sub}</p>
+                        {t.action && <div className="mt-auto">{t.action}</div>}
+                      </div>
+                    );
+                  })}
+                </div>
               </Panel>
             );
           })()}
