@@ -4,11 +4,25 @@ import { auditRetentionFields } from "./auditRetention.js";
 
 type AuditClient = Pick<typeof prisma, "auditLog">;
 
+/** The trusted client address for audit rows: Express's trust-proxy result (and
+ *  the signed-IP override), never the raw forgeable header. IPv4-mapped IPv6 is
+ *  flattened so one client reads the same everywhere. */
+export function requestIp(req: Request): string {
+  const raw = (typeof req.ip === "string" && req.ip) ? req.ip : (req.socket?.remoteAddress || "");
+  return raw.replace(/^::ffff:/, "");
+}
+
 function auditCreateArgs(req: Request, action: string, resource?: string, beforeJson?: any, afterJson?: any, entityId?: number | null) {
   const actorId = (req as any).user?.id as number | undefined;
   let actorRole = (req as any).user?.role as string | undefined;
   if (actorRole && (req as any).user?.imp) actorRole = `${actorRole}:IMP`;
-  const ip = req.headers["x-forwarded-for"]?.toString()?.split(",")[0]?.trim() || req.socket.remoteAddress || "";
+  // Use req.ip, the same trusted address the rate limiter, network blocks and
+  // admin allowlist use: Express resolves it with `trust proxy`, and the signed
+  // client-IP middleware overrides it for browser traffic. The raw leftmost
+  // X-Forwarded-For is attacker-controlled on a direct call, so a forged header
+  // could frame a victim's address or dodge the IP-based rules that read this
+  // field (R1, R2, R5, R16). See red-team attack 5 (2026-12-19).
+  const ip = requestIp(req);
   // The column is VARCHAR(255); a longer header would make the insert fail.
   const ua = String(req.headers["user-agent"] || "").slice(0, 255);
   const createdAt = new Date();
