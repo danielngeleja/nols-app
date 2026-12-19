@@ -1151,6 +1151,13 @@ model Session {
   createdAt  DateTime  @default(now())
   updatedAt  DateTime  @updatedAt
 
+  // Device binding for privileged sessions (SECURITY_CENTRE_SPEC.md, S6 E2).
+  // Set from the first request after sign-in; a later request from a different
+  // network AND device records SESSION_MOVED once and opens R22.
+  bindIpPrefix String?   @db.VarChar(64)
+  bindUaHash   String?   @db.Char(64)
+  movedAt      DateTime?
+
   // Relations
   user User @relation("UserSessions", fields: [userId], references: [id], onDelete: Cascade)
 

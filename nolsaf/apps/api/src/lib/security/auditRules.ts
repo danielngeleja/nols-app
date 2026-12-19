@@ -66,6 +66,7 @@ export const EXPORTS = [
   "COMPANY_PACK_PRINTED",
 ];
 export const STORE_FALLBACKS = ["SECURITY_STORE_FALLBACK"];
+export const SESSION_MOVES = ["SESSION_MOVED"];
 
 /** Every action the worker reads. */
 export const WATCHED_ACTIONS = [
@@ -78,6 +79,7 @@ export const WATCHED_ACTIONS = [
     ...IMPERSONATIONS,
     ...EXPORTS,
     ...STORE_FALLBACKS,
+    ...SESSION_MOVES,
   ]),
 ];
 
@@ -184,6 +186,35 @@ export async function rulePrivilegedSignIn(rows: AuditRow[], db: RuleDb, t: Reco
     });
   }
   return out;
+}
+
+/**
+ * R22: a live admin or owner session used from a new network AND a new device.
+ * The middleware already decided it was a move and wrote one SESSION_MOVED row
+ * per session; this turns each into an incident.
+ */
+export function ruleSessionMoved(rows: AuditRow[]): IncidentCandidate[] {
+  return rows
+    .filter((r) => r.action === "SESSION_MOVED" && r.actorId)
+    .map((r) => {
+      const isOwner = String(r.actorRole || "").toUpperCase() === "OWNER";
+      return {
+        ruleKey: "R22",
+        subjectType: "session",
+        subjectKey: `${r.entity || `user:${r.actorId}`}`,
+        subjectLabel: `${isOwner ? "owner" : "admin"} ${r.actorId}`,
+        eventKeys: [idOf(r)],
+        auditIds: [idOf(r)],
+        summary: {
+          userId: r.actorId,
+          role: r.actorRole,
+          fromNetwork: r.afterJson?.fromIpPrefix ?? null,
+          toNetwork: r.afterJson?.toIpPrefix ?? (r.ip || null),
+          device: r.ua ? r.ua.slice(0, 120) : null,
+          at: at(r),
+        },
+      };
+    });
 }
 
 /** R6: any change to a watched admin's credentials, role or recovery. */

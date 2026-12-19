@@ -93,6 +93,7 @@ export const SECURITY_EVENTS: Record<string, SecurityEventDef> = {
   SALES_PARTNER_PROMOTE: ev("PRIVILEGED", "notice"),
 
   // SESSION
+  SESSION_MOVED: ev("SESSION", "warning", "admin"),
   USER_SESSION_REVOKE: ev("SESSION", "info"),
   USER_SESSION_REVOKE_OTHERS: ev("SESSION", "notice"),
   SIGN_IN_ALERT_SESSION_REVOKED: ev("SESSION", "warning"),

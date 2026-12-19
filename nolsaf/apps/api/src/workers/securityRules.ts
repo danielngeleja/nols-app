@@ -23,6 +23,7 @@ import {
   ruleNewDestinationCashout,
   rulePrivilegedChange,
   rulePrivilegedSignIn,
+  ruleSessionMoved,
   ruleStoreFallback,
   ruleTakeoverChain,
   type AuditRow,
@@ -111,7 +112,7 @@ async function openAll(candidates: IncidentCandidate[]) {
 /** Runs every audit rule over one batch of rows. Exported for tests. */
 export async function evaluateAuditRows(rows: AuditRow[], db: RuleDb = prismaRuleDb) {
   if (!rows.length) return;
-  const [r3, r4, r5, r6, r7, r11, r12] = await Promise.all(["R3", "R4", "R5", "R6", "R7", "R11", "R12"].map((k) => ruleConfig(k)));
+  const [r3, r4, r5, r6, r7, r11, r12, r22] = await Promise.all(["R3", "R4", "R5", "R6", "R7", "R11", "R12", "R22"].map((k) => ruleConfig(k)));
   const run = async (cfg: { mode: string }, fn: () => Promise<IncidentCandidate[]> | IncidentCandidate[]) => {
     if (cfg.mode === "OFF") return;
     try {
@@ -127,6 +128,7 @@ export async function evaluateAuditRows(rows: AuditRow[], db: RuleDb = prismaRul
   await run(r7, () => ruleImpersonation(rows));
   await run(r11, () => ruleExportSpike(rows, db, r11.thresholds));
   await run(r12, () => ruleStoreFallback(rows));
+  await run(r22, () => ruleSessionMoved(rows));
 }
 
 async function auditPass(redis: any) {

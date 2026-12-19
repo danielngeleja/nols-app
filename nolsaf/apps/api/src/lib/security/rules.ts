@@ -108,6 +108,9 @@ export const RULES: Record<string, RuleDef> = {
     "Block the IP for blockMinutes",
     { blockMinutes: 1440 },
     true),
+  R22: rule("R22", "Session moved", "P2",
+    "A live admin or owner session is used from a new network and a new device",
+    null),
 };
 
 export type RuleConfig = { mode: RuleMode; thresholds: Record<string, number> };

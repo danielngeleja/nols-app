@@ -52,6 +52,7 @@ import {
   ruleNewDestinationCashout,
   rulePrivilegedChange,
   rulePrivilegedSignIn,
+  ruleSessionMoved,
   ruleStoreFallback,
   ruleTakeoverChain,
   type AuditRow,
@@ -349,6 +350,19 @@ describe("audit rules", () => {
     const out = ruleImpersonation([row("IMPERSONATE_ISSUE", { actorId: 1, entity: "user:9" }), row("USER_LOGIN")]);
     expect(out).toHaveLength(1);
     expect(out[0].ruleKey).toBe("R7");
+  });
+
+  it("R22 session moved: one incident per SESSION_MOVED row", () => {
+    const moved = row("SESSION_MOVED", {
+      actorId: 1, actorRole: "ADMIN", entity: "session:abc",
+      ip: "203.0.113.5", ua: "curl/8.0 attacker-box",
+      afterJson: { fromIpPrefix: "154.74.192", toIpPrefix: "203.0.113", deviceChanged: true },
+    });
+    const out = ruleSessionMoved([moved, row("USER_LOGIN")]);
+    expect(out).toHaveLength(1);
+    expect(out[0].ruleKey).toBe("R22");
+    expect(out[0].subjectKey).toBe("session:abc");
+    expect((out[0].summary as any).fromNetwork).toBe("154.74.192");
   });
 
   it("R11 export spike: 20 exports by one admin in an hour", async () => {
