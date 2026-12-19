@@ -45,6 +45,7 @@ import { startFinalizeTourCompletionWorker } from "./finalizeTourCompletion.js";
 import { startMobilePushWorker } from "./mobilePush.js";
 import { startBookingPaymentNoResultWorker } from "../lib/bookingPaymentAttempt.js";
 import { startSecurityRulesWorker } from "./securityRules.js";
+import { startAuditChainWorker } from "./auditChain.js";
 
 /**
  * Decide whether this process is *allowed* to run background workers.
@@ -122,6 +123,8 @@ export function startBackgroundWorkers(io: SocketServer): void {
       startMobilePushWorker();
       // Security Centre detection rules over audit events, drift and dormant admins.
       startSecurityRulesWorker();
+      // Tamper-evident audit chain: link new rows, daily anchor, nightly verification (idle until M2).
+      startAuditChainWorker();
       // Expire NEW bookings that were never paid within 30 minutes (anti-squatting).
       startExpireStaleBookings();
       // End room-booking payments the provider never answered (5 min mobile money, 15 min card).

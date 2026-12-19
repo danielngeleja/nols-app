@@ -40,6 +40,7 @@ export const DOOR_PREFIXES: DoorPrefix[] = [
   { prefix: "/webhooks/coralcommerce", door: "webhook", verifiedBy: "Payload encrypted with the shared Coral key" },
   { prefix: "/webhooks/expedia", door: "webhook", verifiedBy: "Expedia HMAC over raw body, rotating secret" },
   { prefix: "/webhooks/meta", door: "webhook", verifiedBy: "Meta X-Hub-Signature-256 over raw body" },
+  { prefix: "/webhooks/security", door: "webhook", verifiedBy: "AWS feed key header (timing-safe) or GitHub X-Hub-Signature-256; refused when unset" },
   { prefix: "/webhooks", door: "webhook", verifiedBy: "Per-provider signature check in the handler" },
 
   // Everything else on the API needs a signed-in user.

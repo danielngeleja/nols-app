@@ -38,6 +38,8 @@ export function registerRouteBodyParsers(app: Express): void {
   app.use("/webhooks/expedia", express.raw({ type: "application/json", limit: "256kb" }));
   // Meta signs the exact Instagram/WhatsApp request bytes.
   app.use("/webhooks/meta", express.raw({ type: "application/json", limit: "512kb" }));
+  // External door feed: the AWS key and GitHub HMAC are checked on raw bytes.
+  app.use("/webhooks/security", express.raw({ type: () => true, limit: "256kb" }));
   // Apply larger body size limit for property routes BEFORE global middleware.
   app.use("/owner/properties", express.json({ limit: "25mb", strict: true }));
   app.use("/owner/properties", express.urlencoded({ extended: true, limit: "25mb", parameterLimit: 200 }));

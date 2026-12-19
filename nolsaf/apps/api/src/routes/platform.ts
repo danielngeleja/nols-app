@@ -22,6 +22,7 @@ import paymentWebhooksRouter from "./webhooks.payments";
 import ownerPaymentWebhooksRouter from "./webhooks.ownerPayments.js";
 import expediaWebhooksRouter from "./webhooks.expedia.js";
 import metaWebhooksRouter from "./webhooks.meta.js";
+import securityFeedRouter from "./webhooks.security.js";
 import metaOAuthRouter from "./meta.oauth.js";
 
 export function registerUploadRoutes(app: Express): void {
@@ -47,6 +48,7 @@ export function registerPaymentRoutes(app: Express): void {
   app.use("/oauth/meta", metaOAuthRouter);
   app.use("/webhooks/expedia", expediaWebhooksRouter);
   app.use("/webhooks/meta", metaWebhooksRouter);
+  app.use("/webhooks/security", securityFeedRouter);
   app.use("/webhooks/coralcommerce/card", coralCommerceCardRouter); // Coral callback/postback aliases
   app.use("/webhooks/azampay/owner", ownerPaymentWebhooksRouter);
   app.use("/webhooks", paymentWebhooksRouter);

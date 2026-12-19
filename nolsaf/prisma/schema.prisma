@@ -876,10 +876,16 @@ model AuditLog {
   legalHoldAt     DateTime?
   legalHoldReason String?   @db.VarChar(500)
   createdAt       DateTime  @default(now())
+  /// Tamper-evident chain (SECURITY, FINANCIAL, COMPLIANCE rows), one chain per
+  /// retention class, filled by the audit chain worker. Null: not chained.
+  chainSeq        BigInt?
+  rowHash         String?   @db.Char(64)
+  prevHash        String?   @db.Char(64)
 
   // Relations
   actor User? @relation(fields: [actorId], references: [id], onDelete: SetNull)
 
+  @@unique([retentionClass, chainSeq], map: "auditlog_chain_unique")
   @@index([actorId])
   @@index([action, createdAt])
   @@index([entity, entityId])
@@ -972,6 +978,54 @@ model SecurityAccountControl {
   @@index([forceResetAt])
   @@index([stepUpUntil])
   @@map("security_account_control")
+}
+
+/// Head of one audit chain (per retention class), and where verification got to.
+model AuditChainHead {
+  chainClass   String    @id @db.VarChar(20)
+  seq          BigInt    @default(0)
+  headHash     String    @db.Char(64)
+  /// Highest auditlog id the chain worker has looked at for this class.
+  lastAuditId  BigInt    @default(0)
+  /// Rows at or below this id predate the chain and are never chained.
+  startAuditId BigInt    @default(0)
+  verifiedSeq  BigInt?
+  verifiedAt   DateTime?
+  brokenSeq    BigInt?
+  brokenReason String?   @db.VarChar(200)
+  updatedAt    DateTime  @default(now()) @updatedAt
+
+  @@map("audit_chain_head")
+}
+
+/// A run of chained rows removed by retention, so the verifier can tell a
+/// lawful purge from a deletion.
+model AuditChainCheckpoint {
+  id            BigInt   @id @default(autoincrement())
+  chainClass    String   @db.VarChar(20)
+  fromSeq       BigInt
+  toSeq         BigInt
+  firstPrevHash String   @db.Char(64)
+  lastHash      String   @db.Char(64)
+  maxCreatedAt  DateTime
+  createdAt     DateTime @default(now())
+
+  @@index([chainClass, fromSeq])
+  @@map("audit_chain_checkpoint")
+}
+
+/// Local copy of each daily anchor. The proof is the copy kept outside the
+/// database (S3 Object Lock and the security email).
+model AuditChainAnchor {
+  id         BigInt    @id @default(autoincrement())
+  anchorDate String    @unique @db.Char(10)
+  digest     String    @db.Char(64)
+  payload    Json
+  s3Key      String?   @db.VarChar(200)
+  emailedAt  DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@map("audit_chain_anchor")
 }
 
 // =========================================================

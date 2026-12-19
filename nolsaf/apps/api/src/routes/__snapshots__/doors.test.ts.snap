@@ -174,5 +174,7 @@ exports[`door manifest > the set of open doors only changes on purpose (review t
   "webhook POST /webhooks/coralcommerce/card/callback",
   "webhook POST /webhooks/expedia/reservations",
   "webhook POST /webhooks/meta",
+  "webhook POST /webhooks/security/aws",
+  "webhook POST /webhooks/security/github",
 ]
 `;

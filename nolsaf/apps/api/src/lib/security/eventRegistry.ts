@@ -21,7 +21,8 @@ export type SecurityCategory =
   | "DATA_ACCESS" // exports, prints, sensitive views
   | "ACCOUNT_STATUS" // suspend, unsuspend
   | "INTEGRATION_SECRET" // third-party credentials
-  | "PLATFORM"; // the security system itself
+  | "PLATFORM" // the security system itself
+  | "EXTERNAL"; // doors outside the app: AWS, GitHub
 
 /** Severity of one occurrence on its own. Rules raise severity by pattern. */
 export type EventWeight = "info" | "notice" | "warning";
@@ -171,6 +172,30 @@ export const SECURITY_EVENTS: Record<string, SecurityEventDef> = {
   SECURITY_PAYOUTS_HELD: ev("MONEY_DESTINATION", "warning"),
   SECURITY_PAYOUTS_RELEASED: ev("MONEY_DESTINATION", "warning"),
   SECURITY_RECOVERY_APPROVAL: ev("PRIVILEGED", "warning"),
+  SECURITY_CHAIN_VERIFY_REQUESTED: ev("PLATFORM", "info", "admin"),
+  SECURITY_RELEASE_WINDOW_OPENED: ev("PLATFORM", "notice", "admin"),
+  SECURITY_RELEASE_WINDOW_CLOSED: ev("PLATFORM", "info", "admin"),
+
+  // Audit integrity (S4)
+  AUDIT_CHAIN_VERIFIED: ev("PLATFORM", "info", "instance"),
+  AUDIT_CHAIN_ANCHORED: ev("PLATFORM", "info", "instance"),
+  AUDIT_CHAIN_ANCHOR_FAILED: ev("PLATFORM", "warning", "instance"),
+
+  // Outside doors (A9): AWS CloudTrail and GitHub
+  EXTERNAL_AWS_ROOT_SIGNIN: ev("EXTERNAL", "warning", "integration"),
+  EXTERNAL_AWS_CONSOLE_SIGNIN: ev("EXTERNAL", "notice", "integration"),
+  EXTERNAL_AWS_ROOT_ACTIVITY: ev("EXTERNAL", "warning", "integration"),
+  EXTERNAL_AWS_IAM_CHANGE: ev("EXTERNAL", "warning", "integration"),
+  EXTERNAL_AWS_MONITORING_CHANGE: ev("EXTERNAL", "warning", "integration"),
+  EXTERNAL_AWS_PORT_OPENED: ev("EXTERNAL", "warning", "integration"),
+  EXTERNAL_AWS_NETWORK_CHANGE: ev("EXTERNAL", "info", "integration"),
+  EXTERNAL_AWS_DATA_COPY: ev("EXTERNAL", "notice", "integration"),
+  EXTERNAL_AWS_DATA_SHARED: ev("EXTERNAL", "warning", "integration"),
+  EXTERNAL_AWS_ENV_CHANGE: ev("EXTERNAL", "notice", "integration"),
+  EXTERNAL_AWS_DEPLOY_CHANGE: ev("EXTERNAL", "info", "integration"),
+  EXTERNAL_AWS_SHELL_ACCESS: ev("EXTERNAL", "notice", "integration"),
+  EXTERNAL_GITHUB_ACCESS_CHANGE: ev("EXTERNAL", "warning", "integration"),
+  EXTERNAL_GITHUB_FEED_CONNECTED: ev("EXTERNAL", "info", "integration"),
 };
 
 /**

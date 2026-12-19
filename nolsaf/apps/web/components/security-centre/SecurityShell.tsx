@@ -4,7 +4,7 @@ import { type ReactNode, useEffect, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Activity, ChevronsLeft, ChevronsRight, Gauge, Globe, KeyRound, Landmark, LogOut, Menu, RefreshCw, ShieldAlert, SlidersHorizontal, UserX, Users, X } from "lucide-react";
+import { Activity, ChevronsLeft, ChevronsRight, Gauge, Globe, KeyRound, Landmark, LogOut, Menu, RefreshCw, ScrollText, ShieldAlert, SlidersHorizontal, UserX, Users, X } from "lucide-react";
 import FinanceGrantPanel from "@/components/FinanceGrantPanel";
 import { SecurityContext, refreshSecurity, useSecurityPulse, type Severity } from "./securityApi";
 
@@ -36,6 +36,7 @@ const NAV: Array<{ title: string; items: NavItem[] }> = [
     items: [
       { href: "/admin/security/rules", label: "Rules and tripwires", icon: SlidersHorizontal, purpose: "Which rules run, in which mode and at which thresholds, with 30 days of incidents to tune them. Decoys nobody real ever touches." },
       { href: "/admin/security/posture", label: "Posture", icon: Gauge, purpose: "Is every control on, the same way, on every live server? Each failed line says what to set." },
+      { href: "/admin/security/audit", label: "Audit integrity", icon: ScrollText, purpose: "Proof the audit log was not changed: hash chains, the daily outside anchor, and AWS and GitHub doors." },
     ],
   },
 ];

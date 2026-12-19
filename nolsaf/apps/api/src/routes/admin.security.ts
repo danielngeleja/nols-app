@@ -28,6 +28,11 @@ import { hasFinanceGrant } from "../lib/financeGrantStore.js";
 import { approveRecovery } from "../lib/privilegedRecovery.js";
 import { buildPostureSnapshot, readFleetPosture } from "../lib/security/posture.js";
 import { proxyClientIpStats } from "../lib/proxyClientIp.js";
+import { SECURITY_EVENTS } from "../lib/security/eventRegistry.js";
+import { CHAIN_CLASSES, isMissingChainSchema } from "../lib/security/auditChain.js";
+import { anchorConfig } from "../lib/security/auditAnchor.js";
+import { verifyAllChains } from "../lib/security/auditChainVerify.js";
+import { MAX_RELEASE_WINDOW_HOURS, closeReleaseWindow, openReleaseWindow, readReleaseWindow } from "../lib/security/externalIngest.js";
 import {
   AccountControlError,
   cancelPasswordReset,
@@ -714,6 +719,111 @@ router.get("/posture", asyncHandler(async (req, res) => {
     // This very request came through the website: was its address verified?
     clientIp: { ...proxyClientIpStats(), thisRequest: (req as any).clientIpVerified === true },
   });
+}));
+
+// ------------------------------------------------------------ audit integrity (D9)
+
+const EXTERNAL_ACTIONS = Object.keys(SECURITY_EVENTS).filter((a) => a.startsWith("EXTERNAL_"));
+
+router.get("/audit", asyncHandler(async (_req, res) => {
+  const anchorCfg = anchorConfig();
+  let chains: any[] | null = null;
+  let anchors: any[] = [];
+  try {
+    const heads = await db.auditChainHead.findMany();
+    chains = CHAIN_CLASSES.map((cls) => {
+      const h = heads.find((x: any) => x.chainClass === cls);
+      return h
+        ? {
+            chain: cls,
+            rows: String(h.seq),
+            verifiedRows: h.verifiedSeq === null ? null : String(h.verifiedSeq),
+            verifiedAt: h.verifiedAt,
+            broken: h.brokenReason ? { row: h.brokenSeq === null ? null : String(h.brokenSeq), reason: h.brokenReason } : null,
+            lastLinkedAt: h.updatedAt,
+          }
+        : { chain: cls, rows: "0", verifiedRows: null, verifiedAt: null, broken: null, lastLinkedAt: null };
+    });
+    anchors = await db.auditChainAnchor.findMany({ orderBy: { anchorDate: "desc" }, take: 7, select: { anchorDate: true, digest: true, s3Key: true, emailedAt: true, createdAt: true } });
+  } catch (err) {
+    if (!isMissingChainSchema(err)) throw err;
+  }
+  const [external, chainIncident, releaseWindow] = await Promise.all([
+    prisma.auditLog.findMany({
+      where: { action: { in: EXTERNAL_ACTIONS } },
+      orderBy: { id: "desc" },
+      take: 20,
+      select: { id: true, action: true, entity: true, ip: true, afterJson: true, createdAt: true },
+    }),
+    db.securityIncident.findFirst({ where: { ruleKey: "R14", status: { in: ["OPEN", "ACKNOWLEDGED"] } }, select: { ref: true } }).catch(() => null),
+    readReleaseWindow(),
+  ]);
+  const lastOf = (prefix: string) => external.find((e) => e.action.startsWith(prefix))?.createdAt ?? null;
+  res.json({
+    migrated: chains !== null,
+    chains: chains ?? [],
+    anchors: anchors.map((a) => ({ date: a.anchorDate, digest: a.digest, s3: Boolean(a.s3Key), emailed: Boolean(a.emailedAt), at: a.createdAt })),
+    anchorTargets: { s3: Boolean(anchorCfg.bucket), email: Boolean(anchorCfg.email), retainDays: anchorCfg.retainDays },
+    chainIncident: chainIncident?.ref ?? null,
+    feeds: {
+      aws: { configured: String(process.env.SECURITY_FEED_AWS_KEY || "").length >= 32, lastEventAt: lastOf("EXTERNAL_AWS_") },
+      github: { configured: String(process.env.SECURITY_FEED_GITHUB_SECRET || "").length >= 20, lastEventAt: lastOf("EXTERNAL_GITHUB_") },
+    },
+    releaseWindow: releaseWindow ? { until: releaseWindow.until, reason: releaseWindow.reason } : null,
+    external: external.map((e) => {
+      const s = (e.afterJson ?? {}) as Record<string, any>;
+      return {
+        id: String(e.id),
+        action: e.action,
+        source: e.entity,
+        event: s.event ?? null,
+        by: s.by ?? null,
+        change: s.change ?? null,
+        ip: e.ip,
+        at: e.createdAt,
+        failed: s.failed ?? null,
+        coveredByReleaseWindow: Boolean(s.releaseWindow),
+      };
+    }),
+  });
+}));
+
+router.post("/audit/verify", requireAct, asyncHandler(async (req, res) => {
+  await recorded(req, "SECURITY_CHAIN_VERIFY_REQUESTED", "AUDIT_CHAIN", {});
+  const run = await verifyAllChains("manual", { actorId: actorOf(req).id });
+  if (!run) return res.status(409).json({ error: "verify_unavailable", message: "Verification is already running, or the audit chain migration is not applied yet." });
+  res.json({
+    at: run.at,
+    anchor: run.anchor,
+    anchorError: run.anchorError,
+    results: run.results.map((r) => ({ chain: r.chain, rows: r.checked, ok: !r.break, row: r.break?.seq ?? null, reason: r.break?.reason ?? null })),
+  });
+}));
+
+const releaseWindowBody = z.object({ hours: z.number().int().min(1).max(MAX_RELEASE_WINDOW_HOURS), reason });
+
+router.post("/release-window", requireAct, asyncHandler(async (req, res) => {
+  const body = parse(releaseWindowBody, req.body, res);
+  if (!body) return;
+  await recorded(req, "SECURITY_RELEASE_WINDOW_OPENED", "RELEASE_WINDOW", { hours: body.hours, reason: body.reason });
+  try {
+    const w = await openReleaseWindow(body.hours, actorOf(req).id, body.reason);
+    res.json({ ok: true, until: w?.until });
+  } catch {
+    res.status(503).json({ error: "redis_unavailable", message: "The shared security store is not ready, so a release window cannot be opened." });
+  }
+}));
+
+router.post("/release-window/close", requireAct, asyncHandler(async (req, res) => {
+  const body = parse(z.object({ reason }), req.body, res);
+  if (!body) return;
+  await recorded(req, "SECURITY_RELEASE_WINDOW_CLOSED", "RELEASE_WINDOW", { reason: body.reason });
+  try {
+    await closeReleaseWindow();
+    res.json({ ok: true });
+  } catch {
+    res.status(503).json({ error: "redis_unavailable", message: "The shared security store is not ready." });
+  }
 }));
 
 router.use((err: any, _req: Request, res: Response, next: NextFunction) => {

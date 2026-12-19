@@ -65,6 +65,16 @@ describe("security event registry", () => {
       // lib/security/incidents.ts transitionIncident picks one of these by status.
       "SECURITY_INCIDENT_ACKNOWLEDGED",
       "SECURITY_INCIDENT_RESOLVED",
+      // lib/security/auditAnchor.ts picks one by whether an outside copy failed.
+      "AUDIT_CHAIN_ANCHORED",
+      "AUDIT_CHAIN_ANCHOR_FAILED",
+      // lib/security/externalFeed.ts picks these by event shape.
+      "EXTERNAL_AWS_ROOT_SIGNIN",
+      "EXTERNAL_AWS_CONSOLE_SIGNIN",
+      "EXTERNAL_AWS_PORT_OPENED",
+      "EXTERNAL_AWS_NETWORK_CHANGE",
+      "EXTERNAL_AWS_ENV_CHANGE",
+      "EXTERNAL_AWS_DEPLOY_CHANGE",
     ]);
     const stale = Object.keys(SECURITY_EVENTS).filter((a) => !actions.has(a) && !writtenIndirectly.has(a));
     expect(stale).toEqual([]);
