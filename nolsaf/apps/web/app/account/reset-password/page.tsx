@@ -1,11 +1,11 @@
 "use client";
 import React, { useEffect, useRef, useState } from "react";
-import Link from "next/link";
-import { AlertCircle, ArrowBigUp, ArrowRight, Check, CheckCircle2, Clock, Eye, EyeOff, KeyRound, Link2Off, Loader2, Lock, LockKeyhole, Mail, MailCheck, ShieldCheck, Smartphone, Sparkles, X } from "lucide-react";
+import { AlertCircle, ArrowBigUp, Check, CheckCircle2, Clock, Eye, EyeOff, KeyRound, Link2Off, Loader2, Lock, LockKeyhole, Mail, MailCheck, ShieldCheck, Smartphone, Sparkles, X } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { validatePasswordAgainstPolicy } from "@/lib/passwordPolicy";
 import { useServerPasswordPolicy } from "@/hooks/useServerPasswordPolicy";
 import ResetSteps from "@/components/auth/ResetSteps";
+import AuthStatusCard from "@/components/auth/AuthStatusCard";
 
 // The token is kept here for the life of the tab once it is taken out of the
 // address bar, so a reload still works but the link does not sit in history.
@@ -227,55 +227,43 @@ export default function ResetPasswordPage() {
           <span>NoLSAF secure account setup</span>
         </div>
 
+        {link.state === "checking" ? (
+          <div className="flex flex-col items-center gap-2.5 py-14 text-center">
+            <span className="grid h-11 w-11 place-items-center rounded-md bg-[#02665e]/10 text-[#02665e]">
+              <Loader2 className="h-5 w-5 animate-spin" aria-hidden />
+            </span>
+            <p className="m-0 text-[13px] text-slate-500">Checking your link</p>
+          </div>
+        ) : link.state === "invalid" ? (
+          <InvalidLink reason={link.reason} isOnboarding={isOnboarding} loginHref={loginHref} />
+        ) : link.state === "valid" && done ? (
+          <AuthStatusCard
+            icon={done === "already_set" ? KeyRound : CheckCircle2}
+            title={done === "already_set" ? "Password already set" : firstPassword ? "Your account is ready" : "Password changed"}
+            line={
+              done === "already_set"
+                ? "This link was used already. Sign in with your password."
+                : firstPassword
+                  ? operatorSetup ? "Sign in to open your operator workspace." : "Sign in with your new password."
+                  : "Other devices were signed out."
+            }
+            primary={{ label: "Go to sign in", onClick: () => router.push(loginHref) }}
+            secondary={done === "already_set" ? { label: "Forgot it? Reset", href: "/account/forgot-password" } : undefined}
+          >
+            {link.login && (
+              <div className="flex items-center justify-between gap-3 rounded-md bg-slate-50 px-3 py-2 text-[12.5px]">
+                <span className="text-slate-500">Sign in as</span>
+                <span className="truncate font-medium text-slate-900">{link.login}</span>
+              </div>
+            )}
+          </AuthStatusCard>
+        ) : (
         <div className="overflow-hidden rounded-lg border border-solid border-slate-200 bg-white shadow-sm">
-          {link.state === "checking" && (
-            <div className="flex flex-col items-center gap-3 px-6 py-14 text-center">
-              <Loader2 className="h-6 w-6 animate-spin text-[#02665e]" aria-hidden />
-              <p className="text-sm text-slate-600">Checking your link…</p>
-            </div>
-          )}
-
-          {link.state === "invalid" && <InvalidLink reason={link.reason} isOnboarding={isOnboarding} loginHref={loginHref} />}
-
           {/* Resets only: the same three steps as the forgot-password screen.
               A first password (onboarding) has no "Account / Verify" before it. */}
-          {link.state === "valid" && !firstPassword && done !== "already_set" && (
+          {link.state === "valid" && !firstPassword && (
             <div className="flex justify-center border-0 border-b border-solid border-slate-100 px-6 pb-4 pt-5">
-              <ResetSteps current={done === "saved" ? 4 : 3} />
-            </div>
-          )}
-
-          {link.state === "valid" && done && (
-            <div className="px-6 py-8">
-              <div className="flex h-11 w-11 items-center justify-center rounded-md bg-emerald-50 text-emerald-700">
-                <CheckCircle2 className="h-6 w-6" aria-hidden />
-              </div>
-              <h1 className="mt-4 text-lg font-semibold text-slate-900">
-                {done === "already_set" ? "Your password is already set" : firstPassword ? "Your account is ready" : "Password changed"}
-              </h1>
-              <p className="mt-1.5 text-sm leading-6 text-slate-600">
-                {done === "already_set"
-                  ? "This link was already used to create a password. Sign in with it, or use Forgot password on the sign-in page."
-                  : firstPassword
-                    ? operatorSetup
-                      ? "Sign in with your new password to open your operator workspace."
-                      : "Sign in with your new password to continue."
-                    : "Sign in with your new password. Other devices were signed out."}
-              </p>
-              {link.login && (
-                <div className="mt-4 flex items-center justify-between gap-3 rounded-md border border-solid border-slate-200 bg-slate-50 px-3 py-2.5 text-sm">
-                  <span className="text-slate-500">Sign in as</span>
-                  <span className="truncate font-medium text-slate-900">{link.login}</span>
-                </div>
-              )}
-              <button
-                type="button"
-                onClick={() => router.push(loginHref)}
-                className="mt-5 inline-flex w-full items-center justify-center gap-2 rounded-md border-0 bg-[#02665e] px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#014e47]"
-              >
-                Go to sign in
-                <ArrowRight className="h-4 w-4" aria-hidden />
-              </button>
+              <ResetSteps current={3} />
             </div>
           )}
 
@@ -494,6 +482,7 @@ export default function ResetPasswordPage() {
             </>
           )}
         </div>
+        )}
 
         <SafetyNote />
       </div>
@@ -511,57 +500,27 @@ function InvalidLink({
   loginHref: string;
 }) {
   const copy = {
-    expired: {
-      title: "This link has expired",
-      body: isOnboarding
-        ? "Setup links work for a limited time. Ask the NoLSAF partnerships team to send you a new one."
-        : "Reset links work for a limited time. Request a new one below.",
-    },
-    invalid: {
-      title: "This link no longer works",
-      body: "It was already used, or a newer link replaced it. If you already created your password, sign in with it.",
-    },
-    missing: {
-      title: "This link is incomplete",
-      body: "Open the link straight from your email. Some email apps cut long links when they are copied.",
-    },
-    unavailable: {
-      title: "We could not check this link",
-      body: "Wait a minute and reload this page. If it keeps happening, contact NoLSAF support.",
-    },
+    expired: { icon: Clock, title: "Link expired", line: isOnboarding ? "Setup links work for a limited time." : "Reset links work for a limited time." },
+    invalid: { icon: Link2Off, title: "Link expired", line: "A newer link replaced it, or it was used." },
+    missing: { icon: Link2Off, title: "Link incomplete", line: "Open it straight from your email." },
+    unavailable: { icon: AlertCircle, title: "Couldn't check this link", line: "Wait a minute, then reload this page." },
   }[reason];
 
+  const primary = reason === "unavailable"
+    ? { label: "Reload", onClick: () => window.location.reload() }
+    : isOnboarding
+      ? { label: "Ask for a new link", href: "mailto:partners@nolsaf.com?subject=New%20password%20setup%20link", external: true }
+      : { label: "Send a new link", href: "/account/forgot-password" };
+
   return (
-    <div className="px-6 py-8">
-      <div className="flex h-11 w-11 items-center justify-center rounded-md bg-amber-50 text-amber-700">
-        {reason === "expired" ? <Clock className="h-5 w-5" aria-hidden /> : <AlertCircle className="h-5 w-5" aria-hidden />}
-      </div>
-      <h1 className="mt-4 text-lg font-semibold text-slate-900">{copy.title}</h1>
-      <p className="mt-1.5 text-sm leading-6 text-slate-600">{copy.body}</p>
-      <div className="mt-5 grid gap-2">
-        {isOnboarding ? (
-          <a
-            href="mailto:partners@nolsaf.com?subject=New%20password%20setup%20link"
-            className="inline-flex w-full items-center justify-center rounded-md bg-[#02665e] px-4 py-2.5 text-sm font-semibold text-white no-underline hover:bg-[#014e47]"
-          >
-            Ask for a new link
-          </a>
-        ) : (
-          <Link
-            href="/account/forgot-password"
-            className="inline-flex w-full items-center justify-center rounded-md bg-[#02665e] px-4 py-2.5 text-sm font-semibold text-white no-underline hover:bg-[#014e47]"
-          >
-            Request a new link
-          </Link>
-        )}
-        <Link
-          href={loginHref}
-          className="inline-flex w-full items-center justify-center rounded-md border border-solid border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 no-underline hover:bg-slate-50"
-        >
-          Go to sign in
-        </Link>
-      </div>
-    </div>
+    <AuthStatusCard
+      tone="amber"
+      icon={copy.icon}
+      title={copy.title}
+      line={copy.line}
+      primary={primary}
+      secondary={{ label: reason === "invalid" ? "Already set it? Sign in" : "Go to sign in", href: loginHref }}
+    />
   );
 }
 
