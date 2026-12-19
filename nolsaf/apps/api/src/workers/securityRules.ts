@@ -14,6 +14,7 @@ import { RULES, ruleConfig } from "../lib/security/rules.js";
 import { approvedModesFromAudit, reconcileRuleModes } from "../lib/security/ruleConfigReconcile.js";
 import { buildEnvFingerprint, diffFingerprint } from "../lib/security/envFingerprint.js";
 import { readReleaseWindow } from "../lib/security/externalIngest.js";
+import { beat } from "../lib/security/heartbeat.js";
 import { auditRetentionFields } from "../lib/auditRetention.js";
 import { readFleetPosture } from "../lib/security/posture.js";
 import { holdPayouts } from "../lib/security/accountControls.js";
@@ -185,6 +186,7 @@ async function ruleConfigPass(redis: any) {
   if (first !== "OK") return;
   const r23 = await ruleConfig("R23");
   if (r23.mode === "OFF") return; // always-on, so never OFF; guard kept for safety
+  await beat("ruleReconcile");
 
   const live = new Map<string, string>();
   for (const row of await prisma.securityRuleConfig.findMany({ select: { ruleKey: true, mode: true } })) {
@@ -226,6 +228,7 @@ async function envFingerprintPass(redis: any) {
   if (first !== "OK") return;
   const r20 = await ruleConfig("R20");
   if (r20.mode === "OFF") return;
+  await beat("envFingerprint");
 
   const current = buildEnvFingerprint();
   const last = await prisma.auditLog.findFirst({

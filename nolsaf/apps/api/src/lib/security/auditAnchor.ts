@@ -19,6 +19,7 @@
 import { prisma } from "@nolsaf/prisma";
 import { CHAIN_CLASSES, canonical, isMissingChainSchema, sha256, type ChainAnchorPoint, type ChainClass } from "./auditChain.js";
 import { auditRetentionFields } from "../auditRetention.js";
+import { beat } from "./heartbeat.js";
 
 export const ANCHOR_PREFIX = "audit-anchors";
 const DEFAULT_RETAIN_DAYS = 2555; // seven years, the longest retention class
@@ -154,6 +155,7 @@ export async function writeHourlyS3Anchor(client: any = prisma, now = new Date()
     } catch (err: any) {
       if (err?.$metadata?.httpStatusCode !== 412) throw err; // 412: another server wrote this hour
     }
+    await beat("auditAnchor", now);
     return { date, hour, digest, written: true };
   } catch (err: any) {
     if (isMissingChainSchema(err)) return null;

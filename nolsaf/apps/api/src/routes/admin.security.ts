@@ -28,6 +28,7 @@ import { hasFinanceGrant } from "../lib/financeGrantStore.js";
 import { approveRecovery } from "../lib/privilegedRecovery.js";
 import { buildPostureSnapshot, readFleetPosture } from "../lib/security/posture.js";
 import { proxyClientIpStats } from "../lib/proxyClientIp.js";
+import { readBeats, type Watchman } from "../lib/security/heartbeat.js";
 import { SECURITY_EVENTS } from "../lib/security/eventRegistry.js";
 import { CHAIN_CLASSES, isMissingChainSchema } from "../lib/security/auditChain.js";
 import { anchorConfig, anchorLabel, latestS3Anchor } from "../lib/security/auditAnchor.js";
@@ -702,8 +703,25 @@ router.post("/privileged/recovery", requireAct, asyncHandler(async (req, res) =>
 
 // ------------------------------------------------------------ posture (D7)
 
+// The always-on watchmen and how long each may go between runs before its tile
+// turns from fresh to stale (a little over its own cadence, to allow one miss).
+const WATCHMEN: Array<{ key: Watchman; label: string; staleMinutes: number }> = [
+  { key: "auditChain", label: "Chain extended", staleMinutes: 5 },
+  { key: "envFingerprint", label: "Env fingerprint", staleMinutes: 8 },
+  { key: "ruleReconcile", label: "Rules reconciled", staleMinutes: 15 },
+  { key: "auditAnchor", label: "Anchored outside", staleMinutes: 130 },
+  { key: "chainVerify", label: "Chain verified", staleMinutes: 1560 },
+];
+
 router.get("/posture", asyncHandler(async (req, res) => {
   const fleet = await readFleetPosture();
+  const beats = await readBeats(WATCHMEN.map((w) => w.key)).catch(() => ({}) as Record<string, string | null>);
+  const now = Date.now();
+  const watchmen = WATCHMEN.map((w) => {
+    const at = beats[w.key] ?? null;
+    const ok = at ? now - new Date(at).getTime() < w.staleMinutes * 60_000 : false;
+    return { key: w.key, label: w.label, at, ok };
+  });
   // Nothing reported yet (just booted, or the reporter is off): show this instance.
   if (!fleet.instances.length) {
     const self = buildPostureSnapshot();
@@ -716,6 +734,7 @@ router.get("/posture", asyncHandler(async (req, res) => {
     alertEmailSet: String(process.env.SECURITY_ALERT_EMAIL || "").trim() !== "",
     tripwireKeySet: String(process.env.SECURITY_TRIPWIRE_KEY || "").trim() !== "",
     auditAnchorS3: Boolean(anchorConfig().bucket),
+    watchmen,
     driftIncident: drift?.ref ?? null,
     // This very request came through the website: was its address verified?
     clientIp: { ...proxyClientIpStats(), thisRequest: (req as any).clientIpVerified === true },

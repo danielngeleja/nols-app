@@ -36,7 +36,7 @@ const NAV: Array<{ title: string; items: NavItem[] }> = [
     items: [
       { href: "/admin/security/rules", label: "Rules and tripwires", icon: SlidersHorizontal, purpose: "Which rules run, in which mode and at which thresholds, with 30 days of incidents to tune them. Decoys nobody real ever touches." },
       { href: "/admin/security/posture", label: "Posture", icon: Gauge, purpose: "Is every control on, the same way, on every live server? Each failed line says what to set." },
-      { href: "/admin/security/audit", label: "Audit integrity", icon: ScrollText, purpose: "Proof the audit log was not changed: hash chains, the daily outside anchor, and AWS and GitHub doors." },
+      { href: "/admin/security/audit", label: "Audit integrity", icon: ScrollText, purpose: "Proof the audit log was not changed: hash chains, the hourly outside anchor, and AWS and GitHub doors." },
     ],
   },
 ];

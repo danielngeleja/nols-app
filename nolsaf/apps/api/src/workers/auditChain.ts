@@ -10,6 +10,7 @@ import { prisma } from "@nolsaf/prisma";
 import { chainPending } from "../lib/security/auditChain.js";
 import { eatDate, eatHour, writeDailyAnchor, writeHourlyS3Anchor } from "../lib/security/auditAnchor.js";
 import { verifyAllChains } from "../lib/security/auditChainVerify.js";
+import { beat } from "../lib/security/heartbeat.js";
 
 const INTERVAL_MS = 60_000;
 const ANCHOR_EVERY_MS = 60 * 60_000;
@@ -32,6 +33,7 @@ export async function auditChainTick(now = new Date()) {
   try {
     const chained = await chainPending(prisma, now);
     if (chained === null) return; // M2 not applied
+    await beat("auditChain", now);
     if (now.getTime() - lastAnchorTry >= ANCHOR_EVERY_MS) {
       lastAnchorTry = now.getTime();
       await writeHourlyS3Anchor(prisma, now).catch((e) => console.error("[audit-chain] S3 anchor failed", e?.message || e));
@@ -39,6 +41,7 @@ export async function auditChainTick(now = new Date()) {
     }
     if (await verificationDue(now)) {
       const run = await verifyAllChains("nightly", { now });
+      await beat("chainVerify", now);
       const broken = run?.results.filter((r) => r.break) ?? [];
       if (broken.length) console.error("[audit-chain] verification found a break", broken.map((b) => `${b.chain}@${b.break?.seq}`).join(", "));
     }

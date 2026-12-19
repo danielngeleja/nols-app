@@ -34,9 +34,26 @@ type Posture = {
   alertEmailSet: boolean;
   tripwireKeySet: boolean;
   auditAnchorS3?: boolean;
+  watchmen?: Array<{ key: string; label: string; at: string | null; ok: boolean }>;
   driftIncident: string | null;
   clientIp?: { configured: boolean; accepted: number; rejected: number; thisRequest: boolean };
 };
+
+/** One always-on guard and when it last ran. Green on watch, amber late, grey waiting. */
+function Watch({ label, at, ok }: { label: string; at: string | null; ok: boolean }) {
+  const tone = ok ? "bg-emerald-500" : at ? "bg-amber-400" : "bg-neutral-300";
+  const state = ok ? "on watch" : at ? "running late" : "waiting";
+  return (
+    <div className="bg-white px-4 py-3">
+      <div className="flex items-center justify-between gap-2">
+        <span className="truncate text-[10.5px] font-semibold uppercase tracking-[0.12em] text-neutral-500">{label}</span>
+        <span className={`h-2 w-2 shrink-0 rounded-full ${tone}`} aria-hidden />
+      </div>
+      <p className="m-0 mt-2 text-[18px] font-bold leading-none tabular-nums text-neutral-900">{at ? ago(at) : "not yet"}</p>
+      <p className="m-0 mt-1 truncate text-[11px] text-neutral-400">{at ? `${state} · ${eat(at)}` : state}</p>
+    </div>
+  );
+}
 
 function Line({ ok, warn, title, fix }: { ok: boolean; warn?: boolean; title: string; fix?: string }) {
   const Icon = ok ? CheckCircle2 : warn ? AlertTriangle : XCircle;
@@ -76,8 +93,30 @@ export default function SecurityPosture() {
   const fallbacks = data.instances.reduce((n, i) => n + Object.values(i.storeFallbacks).reduce((a, b) => a + b, 0), 0);
   const redisDown = data.instances.filter((i) => i.redis !== "ready");
 
+  const watchmen = data.watchmen ?? [];
+  const watching = watchmen.filter((w) => w.ok).length;
+
   return (
     <div className="space-y-3">
+      {watchmen.length > 0 && (
+        <section className="overflow-hidden rounded-lg border border-solid border-neutral-200 bg-white">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-0 border-b border-solid border-neutral-100 px-4 py-2.5">
+            <div className="min-w-0">
+              <p className="m-0 text-[13px] font-bold text-neutral-900">Watchmen</p>
+              <p className="m-0 text-[11.5px] text-neutral-500">When each silent-attack guard last ran. A tile that falls behind is the warning: it means a guard stopped watching.</p>
+            </div>
+            <span className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-semibold ${watching === watchmen.length ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-800"}`}>
+              {watching} of {watchmen.length} on watch
+            </span>
+          </div>
+          <div className="grid grid-cols-2 gap-px bg-neutral-100 sm:grid-cols-3 xl:grid-cols-5">
+            {watchmen.map((w) => (
+              <Watch key={w.key} label={w.label} at={w.at} ok={w.ok} />
+            ))}
+          </div>
+        </section>
+      )}
+
       <div className={`flex items-start gap-3 rounded-lg border border-solid px-4 py-3 ${data.drift ? "border-rose-300 bg-rose-50" : "border-emerald-200 bg-emerald-50"}`}>
         {data.drift ? <XCircle className="mt-0.5 h-5 w-5 shrink-0 text-rose-700" aria-hidden /> : <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-700" aria-hidden />}
         <div className="min-w-0 text-[12.5px] leading-5">
