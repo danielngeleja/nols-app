@@ -113,10 +113,14 @@ async function evidenceView(req: Request, subject: string, what: string) {
 
 // ------------------------------------------------------------ access
 
-router.get("/access", (req, res) => {
+router.get("/access", asyncHandler(async (req, res) => {
   const user = actorOf(req);
-  res.json({ canRead: true, canAct: canActSecurity(user), interimAccess: interim(), passkeyFresh: freshPasskey(user as any) });
-});
+  // With a single admin, interim access changes nothing, so the UI stays quiet.
+  const activeAdmins = await prisma.user
+    .count({ where: { role: "ADMIN", isDisabled: false, suspendedAt: null } as any })
+    .catch(() => null);
+  res.json({ canRead: true, canAct: canActSecurity(user), interimAccess: interim(), activeAdmins, passkeyFresh: freshPasskey(user as any) });
+}));
 
 // ------------------------------------------------------------ incidents
 

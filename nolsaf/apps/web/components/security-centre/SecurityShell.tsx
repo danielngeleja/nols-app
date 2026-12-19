@@ -188,7 +188,8 @@ export default function SecurityShell({ children }: { children: ReactNode }) {
               </div>
               <p className="m-0 text-[11px] text-neutral-400">East Africa Time</p>
             </div>
-            {pulse.access?.interimAccess && (
+            {/* With a single admin there is no one else this could let in. */}
+            {pulse.access?.interimAccess && (pulse.access.activeAdmins ?? 2) > 1 && (
               <p className="m-0 mb-3 rounded-md border border-solid border-amber-200 bg-amber-50 px-3 py-2 text-[12.5px] text-amber-900">
                 Interim access: PRIVILEGED_ADMIN_IDS is not set, so any admin signed in with a passkey can use this workspace.
               </p>

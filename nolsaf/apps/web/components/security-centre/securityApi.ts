@@ -24,7 +24,7 @@ export type IncidentRow = {
   resolution: string | null;
 };
 
-export type Access = { canRead: boolean; canAct: boolean; interimAccess: boolean; passkeyFresh: boolean };
+export type Access = { canRead: boolean; canAct: boolean; interimAccess: boolean; activeAdmins: number | null; passkeyFresh: boolean };
 
 export type SecurityPulse = {
   access: Access | null;
