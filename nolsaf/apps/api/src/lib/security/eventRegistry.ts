@@ -151,6 +151,7 @@ export const SECURITY_EVENTS: Record<string, SecurityEventDef> = {
 
   // PLATFORM
   SECURITY_STORE_FALLBACK: ev("PLATFORM", "warning", "instance"),
+  SECURITY_ENV_FINGERPRINT: ev("PLATFORM", "notice", "instance"),
 
   // The Security Centre's own actions (every one audited before it runs)
   SECURITY_INCIDENT_ACKNOWLEDGED: ev("PLATFORM", "info", "admin"),

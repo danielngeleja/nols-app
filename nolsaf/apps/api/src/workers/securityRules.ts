@@ -12,6 +12,9 @@ import { privilegedIds } from "../lib/privilegedPolicy.js";
 import { openIncident, type IncidentCandidate } from "../lib/security/incidents.js";
 import { RULES, ruleConfig } from "../lib/security/rules.js";
 import { approvedModesFromAudit, reconcileRuleModes } from "../lib/security/ruleConfigReconcile.js";
+import { buildEnvFingerprint, diffFingerprint } from "../lib/security/envFingerprint.js";
+import { readReleaseWindow } from "../lib/security/externalIngest.js";
+import { auditRetentionFields } from "../lib/auditRetention.js";
 import { readFleetPosture } from "../lib/security/posture.js";
 import { holdPayouts } from "../lib/security/accountControls.js";
 import {
@@ -38,6 +41,7 @@ const CURSOR_KEY = "security:rules:cursor";
 const DRIFT_KEY = "security:rules:drift-since";
 const DORMANT_KEY = "security:rules:dormant-checked";
 const RULECONFIG_KEY = "security:rules:config-checked";
+const ENVFP_KEY = "security:rules:envfp-checked";
 
 const SELECT = { id: true, actorId: true, actorRole: true, action: true, entity: true, entityId: true, ip: true, ua: true, afterJson: true, createdAt: true } as const;
 
@@ -211,6 +215,61 @@ async function ruleConfigPass(redis: any) {
   }
 }
 
+/**
+ * Every ~2 minutes: fingerprint the sensitive environment and compare it to the
+ * last fingerprint in the audit log. A changed value outside a release window
+ * opens R20 (host env tampering, red-team attack 4). The fingerprint carries no
+ * secret values, only short salted tags.
+ */
+async function envFingerprintPass(redis: any) {
+  const first = await redis.set(ENVFP_KEY, "1", "EX", 120, "NX");
+  if (first !== "OK") return;
+  const r20 = await ruleConfig("R20");
+  if (r20.mode === "OFF") return;
+
+  const current = buildEnvFingerprint();
+  const last = await prisma.auditLog.findFirst({
+    where: { action: "SECURITY_ENV_FINGERPRINT" },
+    orderBy: { id: "desc" },
+    select: { afterJson: true },
+  });
+  const prev = (last?.afterJson as any)?.fingerprint as Record<string, string> | undefined;
+  if (!prev) {
+    // First run: record the baseline, raise nothing.
+    await writeEnvFingerprint(current, [], false);
+    return;
+  }
+  const changed = diffFingerprint(prev, current);
+  if (!changed.length) return;
+
+  const released = Boolean(await readReleaseWindow());
+  await writeEnvFingerprint(current, changed, released);
+  if (!released) {
+    await openIncident({
+      ruleKey: "R20",
+      subjectType: "instance",
+      subjectKey: "env:host",
+      subjectLabel: "host environment",
+      eventKeys: changed.map((name) => `${name}:${current[name]}`),
+      summary: { changed, note: "A sensitive environment value changed outside a release window." },
+    });
+  }
+}
+
+async function writeEnvFingerprint(fingerprint: Record<string, string>, changed: string[], released: boolean) {
+  await prisma.auditLog.create({
+    data: {
+      actorId: null,
+      actorRole: "SYSTEM",
+      action: "SECURITY_ENV_FINGERPRINT",
+      entity: "env:host",
+      entityId: null,
+      afterJson: { fingerprint, changed: changed.length ? changed : undefined, released: released || undefined },
+      ...auditRetentionFields("SECURITY_ENV_FINGERPRINT", "env:host"),
+    },
+  }).catch(() => undefined);
+}
+
 async function dormantPass(redis: any) {
   const first = await redis.set(DORMANT_KEY, "1", "EX", 3600, "NX");
   if (first !== "OK") return;
@@ -230,6 +289,7 @@ async function tick() {
     await driftPass(redis).catch((e) => console.error("[security-rules] drift pass failed", e?.message || e));
     await dormantPass(redis).catch((e) => console.error("[security-rules] dormant pass failed", e?.message || e));
     await ruleConfigPass(redis).catch((e) => console.error("[security-rules] rule-config pass failed", e?.message || e));
+    await envFingerprintPass(redis).catch((e) => console.error("[security-rules] env fingerprint pass failed", e?.message || e));
   } finally {
     running = false;
   }
