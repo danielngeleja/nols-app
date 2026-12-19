@@ -33,6 +33,7 @@ type Posture = {
   access: { interim: boolean; privilegedCount: number };
   alertEmailSet: boolean;
   tripwireKeySet: boolean;
+  auditAnchorS3?: boolean;
   driftIncident: string | null;
   clientIp?: { configured: boolean; accepted: number; rejected: number; thisRequest: boolean };
 };
@@ -118,6 +119,9 @@ export default function SecurityPosture() {
             <Line ok={first?.azamDisburseCallbackAuth !== "none"} title={`AzamPay payout callbacks: ${first?.azamDisburseCallbackAuth === "none" ? "not protected" : `protected by ${first?.azamDisburseCallbackAuth.replace("_", " ")}`}`} fix="Set AZAMPAY_DISBURSE_CALLBACK_SECRET or AZAMPAY_DISBURSE_CALLBACK_ALLOWED_IPS." />
             <Line ok={!data.access.interim} warn title={data.access.interim ? "PRIVILEGED_ADMIN_IDS not set (interim access)" : `${data.access.privilegedCount} privileged admins`} fix="Set PRIVILEGED_ADMIN_IDS to at least two admin ids to turn on two-person control." />
             <Line ok={data.alertEmailSet} title={data.alertEmailSet ? "P1 alerts go to the security email" : "No security email for P1 alerts"} fix="Set SECURITY_ALERT_EMAIL so P1 incidents reach you outside the app." />
+            {data.auditAnchorS3 !== undefined && (
+              <Line ok={data.auditAnchorS3} title={data.auditAnchorS3 ? "Audit log anchored outside the database every hour" : "Audit log not anchored outside the database"} fix="Set AUDIT_ANCHOR_S3_BUCKET (an S3 bucket with Object Lock). Without it, someone with database access can rewrite the audit log and re-hash it so verification still passes." />
+            )}
             <Line ok={data.tripwireKeySet} warn title={data.tripwireKeySet ? "Tripwires have their own key" : "Tripwires are keyed from the session secret"} fix="Set SECURITY_TRIPWIRE_KEY before arming tripwires, so rotating JWT_SECRET does not disarm them." />
           </ul>
         </Panel>

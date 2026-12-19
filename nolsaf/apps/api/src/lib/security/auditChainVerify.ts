@@ -3,7 +3,7 @@
 // A break opens a P1 incident naming the chain and the first bad row.
 import { prisma } from "@nolsaf/prisma";
 import { CHAIN_CLASSES, isMissingChainSchema, prismaChainStore, verifyChain, type ChainStore, type VerifyResult } from "./auditChain.js";
-import { anchorPointFor, latestS3Anchor, type AnchorPayload } from "./auditAnchor.js";
+import { ANCHOR_STALE_MS, anchorConfig, anchorLabel, anchorPointFor, latestS3Anchor, type AnchorPayload } from "./auditAnchor.js";
 import { openIncident } from "./incidents.js";
 import { auditRetentionFields } from "../auditRetention.js";
 import { getRedis } from "../redis.js";
@@ -40,13 +40,17 @@ export async function verifyAllChains(
     let anchorError: string | null = null;
     try {
       anchor = await latestS3Anchor(now);
-      // The local copy of that anchor must agree with the one in S3.
-      if (anchor) {
-        const local = await client.auditChainAnchor.findUnique({ where: { anchorDate: anchor.date }, select: { digest: true } }).catch(() => null);
-        if (local && local.digest !== anchor.digest) anchorError = `The local copy of the ${anchor.date} anchor differs from S3`;
+      // Stopping the anchoring is how a forger would blind this check.
+      if (anchorConfig().bucket) {
+        if (!anchor) anchorError = "No outside anchor in S3 for the last 7 days";
+        else if (now.getTime() - Date.parse(anchor.at) > ANCHOR_STALE_MS) anchorError = `The outside anchor has not been written since ${anchorLabel(anchor)}`;
       }
     } catch (err: any) {
-      anchorError = `Could not read the S3 anchor: ${String(err?.name || err?.message || err).slice(0, 120)}`;
+      // A digest that does not match its own object is tampering, not an outage.
+      const msg = String(err?.message || "");
+      anchorError = /does not match its own digest/.test(msg)
+        ? msg.slice(0, 160)
+        : `Could not read the S3 anchor: ${String(err?.name || msg || err).slice(0, 120)}`;
     }
 
     const results: VerifyResult[] = [];
@@ -84,7 +88,7 @@ export async function verifyAllChains(
       });
     }
 
-    const run: VerifyRun = { at: now.toISOString(), trigger, anchor: anchor ? { date: anchor.date, source: "s3" } : null, anchorError, results };
+    const run: VerifyRun = { at: now.toISOString(), trigger, anchor: anchor ? { date: anchorLabel(anchor), source: "s3" } : null, anchorError, results };
     await client.auditLog.create({
       data: {
         actorId: opts.actorId ?? null,

@@ -30,7 +30,7 @@ import { buildPostureSnapshot, readFleetPosture } from "../lib/security/posture.
 import { proxyClientIpStats } from "../lib/proxyClientIp.js";
 import { SECURITY_EVENTS } from "../lib/security/eventRegistry.js";
 import { CHAIN_CLASSES, isMissingChainSchema } from "../lib/security/auditChain.js";
-import { anchorConfig } from "../lib/security/auditAnchor.js";
+import { anchorConfig, anchorLabel, latestS3Anchor } from "../lib/security/auditAnchor.js";
 import { verifyAllChains } from "../lib/security/auditChainVerify.js";
 import { MAX_RELEASE_WINDOW_HOURS, closeReleaseWindow, openReleaseWindow, readReleaseWindow } from "../lib/security/externalIngest.js";
 import {
@@ -715,6 +715,7 @@ router.get("/posture", asyncHandler(async (req, res) => {
     access: { interim: interim(), privilegedCount: (() => { try { return privilegedIds().length; } catch { return 0; } })() },
     alertEmailSet: String(process.env.SECURITY_ALERT_EMAIL || "").trim() !== "",
     tripwireKeySet: String(process.env.SECURITY_TRIPWIRE_KEY || "").trim() !== "",
+    auditAnchorS3: Boolean(anchorConfig().bucket),
     driftIncident: drift?.ref ?? null,
     // This very request came through the website: was its address verified?
     clientIp: { ...proxyClientIpStats(), thisRequest: (req as any).clientIpVerified === true },
@@ -725,8 +726,22 @@ router.get("/posture", asyncHandler(async (req, res) => {
 
 const EXTERNAL_ACTIONS = Object.keys(SECURITY_EVENTS).filter((a) => a.startsWith("EXTERNAL_"));
 
+/** Newest S3 anchor, cached a minute so the page does not list S3 on every load. */
+let s3AnchorCache: { at: number; value: { label: string; at: string; seqs: Record<string, string> } | null; error: string | null } | null = null;
+async function outsideAnchor() {
+  if (s3AnchorCache && Date.now() - s3AnchorCache.at < 60_000) return s3AnchorCache;
+  try {
+    const a = await latestS3Anchor();
+    s3AnchorCache = { at: Date.now(), value: a ? { label: anchorLabel(a), at: a.at, seqs: Object.fromEntries(a.chains.map((c) => [c.chain, c.seq])) } : null, error: null };
+  } catch (err: any) {
+    s3AnchorCache = { at: Date.now(), value: null, error: String(err?.name || err?.message || err).slice(0, 120) };
+  }
+  return s3AnchorCache;
+}
+
 router.get("/audit", asyncHandler(async (_req, res) => {
   const anchorCfg = anchorConfig();
+  const outside = anchorCfg.bucket ? await outsideAnchor() : null;
   let chains: any[] | null = null;
   let anchors: any[] = [];
   try {
@@ -741,8 +756,10 @@ router.get("/audit", asyncHandler(async (_req, res) => {
             verifiedAt: h.verifiedAt,
             broken: h.brokenReason ? { row: h.brokenSeq === null ? null : String(h.brokenSeq), reason: h.brokenReason } : null,
             lastLinkedAt: h.updatedAt,
+            // Rows a forger with database access could still rewrite undetected.
+            unanchored: outside?.value ? String(BigInt(h.seq) - BigInt(outside.value.seqs[cls] ?? "0")) : String(h.seq),
           }
-        : { chain: cls, rows: "0", verifiedRows: null, verifiedAt: null, broken: null, lastLinkedAt: null };
+        : { chain: cls, rows: "0", verifiedRows: null, verifiedAt: null, broken: null, lastLinkedAt: null, unanchored: "0" };
     });
     anchors = await db.auditChainAnchor.findMany({ orderBy: { anchorDate: "desc" }, take: 7, select: { anchorDate: true, digest: true, s3Key: true, emailedAt: true, createdAt: true } });
   } catch (err) {
@@ -764,6 +781,8 @@ router.get("/audit", asyncHandler(async (_req, res) => {
     chains: chains ?? [],
     anchors: anchors.map((a) => ({ date: a.anchorDate, digest: a.digest, s3: Boolean(a.s3Key), emailed: Boolean(a.emailedAt), at: a.createdAt })),
     anchorTargets: { s3: Boolean(anchorCfg.bucket), email: Boolean(anchorCfg.email), retainDays: anchorCfg.retainDays },
+    outsideAnchor: outside?.value ? { label: outside.value.label, at: outside.value.at } : null,
+    outsideAnchorError: outside?.error ?? null,
     chainIncident: chainIncident?.ref ?? null,
     feeds: {
       aws: { configured: String(process.env.SECURITY_FEED_AWS_KEY || "").length >= 32, lastEventAt: lastOf("EXTERNAL_AWS_") },

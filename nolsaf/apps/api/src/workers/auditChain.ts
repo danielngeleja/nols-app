@@ -8,7 +8,7 @@
 // Idle until migration M2 is applied.
 import { prisma } from "@nolsaf/prisma";
 import { chainPending } from "../lib/security/auditChain.js";
-import { eatDate, eatHour, writeDailyAnchor } from "../lib/security/auditAnchor.js";
+import { eatDate, eatHour, writeDailyAnchor, writeHourlyS3Anchor } from "../lib/security/auditAnchor.js";
 import { verifyAllChains } from "../lib/security/auditChainVerify.js";
 
 const INTERVAL_MS = 60_000;
@@ -34,7 +34,8 @@ export async function auditChainTick(now = new Date()) {
     if (chained === null) return; // M2 not applied
     if (now.getTime() - lastAnchorTry >= ANCHOR_EVERY_MS) {
       lastAnchorTry = now.getTime();
-      await writeDailyAnchor(prisma, now).catch((e) => console.error("[audit-chain] anchor failed", e?.message || e));
+      await writeHourlyS3Anchor(prisma, now).catch((e) => console.error("[audit-chain] S3 anchor failed", e?.message || e));
+      await writeDailyAnchor(prisma, now).catch((e) => console.error("[audit-chain] daily anchor failed", e?.message || e));
     }
     if (await verificationDue(now)) {
       const run = await verifyAllChains("nightly", { now });

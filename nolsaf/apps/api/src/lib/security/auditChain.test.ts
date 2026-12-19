@@ -10,7 +10,7 @@ import {
   type ChainStore,
   type VerifyRow,
 } from "./auditChain.js";
-import { anchorDigest, anchorPointFor, eatDate, type AnchorPayload } from "./auditAnchor.js";
+import { anchorDigest, anchorKey, anchorPointFor, eatDate, type AnchorPayload } from "./auditAnchor.js";
 
 const NOW = new Date("2026-12-20T00:00:00Z");
 
@@ -166,6 +166,41 @@ describe("verifyChain", () => {
   });
 });
 
+describe("red team: full chain rewrite (2026-12-19)", () => {
+  /** What an attacker with database access does: change a row, re-hash it and every later row, move the head. */
+  function forge(c: ReturnType<typeof buildChain>, seq: number, ip: string) {
+    const rows = c.rows.map((r) => ({ ...r }));
+    rows[seq - 1].ip = ip;
+    let prev = seq === 1 ? genesisHash("SECURITY") : rows[seq - 2].rowHash!;
+    for (let i = seq - 1; i < rows.length; i++) {
+      rows[i].prevHash = prev;
+      const h = rowHashOf(prev, rows[i], rows[i].chainSeq);
+      rows[i].rowHash = h;
+      prev = h;
+    }
+    return { rows, head: { ...c.head, headHash: prev } };
+  }
+
+  it("passes verification when there is no outside anchor (the finding)", async () => {
+    const forged = forge(buildChain(48), 31, "6.6.6.6");
+    expect((await verifyChain(store(forged), "SECURITY", NOW)).break).toBeNull();
+  });
+
+  it("is caught once an outside anchor covers the forged row", async () => {
+    const honest = buildChain(48);
+    const anchor = { seq: 40n, headHash: honest.rows[39].rowHash!, date: "2026-12-19 21:00 EAT" };
+    const forged = forge(honest, 31, "6.6.6.6");
+    const r = await verifyChain(store(forged), "SECURITY", NOW, anchor);
+    expect(r.break).toEqual({ seq: "40", reason: "Differs from the anchor of 2026-12-19 21:00 EAT" });
+  });
+
+  it("is not caught for rows newer than the anchor (why anchoring is hourly)", async () => {
+    const honest = buildChain(48);
+    const anchor = { seq: 30n, headHash: honest.rows[29].rowHash!, date: "2026-12-19 20:00 EAT" };
+    expect((await verifyChain(store(forge(honest, 31, "6.6.6.6")), "SECURITY", NOW, anchor)).break).toBeNull();
+  });
+});
+
 describe("checkpointsFor", () => {
   it("splits purged rows into contiguous runs per class", () => {
     const c = buildChain(6);
@@ -183,6 +218,9 @@ describe("anchors", () => {
     expect(anchorDigest(p)).not.toBe(anchorDigest({ ...p, chains: [{ ...p.chains[0], seq: "8" }] }));
     expect(anchorPointFor(p, "SECURITY")).toEqual({ seq: 9n, headHash: "a".repeat(64), date: "2026-12-19" });
     expect(anchorPointFor(p, "FINANCIAL")).toBeNull();
+    expect(anchorPointFor({ ...p, hour: "21" }, "SECURITY")?.date).toBe("2026-12-19 21:00 EAT");
+    expect(anchorDigest({ ...p, hour: "21" })).not.toBe(anchorDigest(p));
+    expect(anchorKey("2026-12-19", "07")).toBe("audit-anchors/2026/2026-12-19/07.json");
     expect(eatDate(new Date("2026-12-19T20:59:00Z"))).toBe("2026-12-19");
     expect(eatDate(new Date("2026-12-19T21:00:00Z"))).toBe("2026-12-20");
   });

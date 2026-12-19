@@ -15,6 +15,8 @@ type Chain = {
   verifiedAt: string | null;
   broken: { row: string | null; reason: string } | null;
   lastLinkedAt: string | null;
+  /** Rows after the newest outside anchor: not yet proof against a forger. */
+  unanchored: string;
 };
 type Anchor = { date: string; digest: string; s3: boolean; emailed: boolean; at: string };
 type External = { id: string; action: string; source: string; event: string | null; by: string | null; change: string | null; ip: string | null; at: string; failed: string | null; coveredByReleaseWindow: boolean };
@@ -23,6 +25,8 @@ type Audit = {
   chains: Chain[];
   anchors: Anchor[];
   anchorTargets: { s3: boolean; email: boolean; retainDays: number };
+  outsideAnchor: { label: string; at: string } | null;
+  outsideAnchorError: string | null;
   chainIncident: string | null;
   feeds: { aws: { configured: boolean; lastEventAt: string | null }; github: { configured: boolean; lastEventAt: string | null } };
   releaseWindow: { until: string; reason: string } | null;
@@ -96,14 +100,15 @@ export default function SecurityAudit() {
   const total = data.chains.reduce((n, c) => n + Number(c.rows), 0);
   const broken = data.chains.filter((c) => c.broken);
   const lastChecked = data.chains.map((c) => c.verifiedAt).filter(Boolean).sort().pop() ?? null;
-  const outside = data.anchorTargets.s3 || data.anchorTargets.email;
   const latest = data.anchors[0] ?? null;
 
   const band = !data.migrated
     ? { tone: "border-neutral-200 bg-white", icon: <Link2 className="mt-0.5 h-5 w-5 shrink-0 text-neutral-500" aria-hidden />, title: "Audit chain not started", line: "Migration M2 is not applied yet. Once it is, new security, financial and compliance rows are linked within a minute." }
     : broken.length
       ? { tone: "border-rose-300 bg-rose-50", icon: <XCircle className="mt-0.5 h-5 w-5 shrink-0 text-rose-700" aria-hidden />, title: `${CHAIN_LABEL[broken[0].chain].name} chain broken${broken[0].broken?.row ? ` at row ${fmt(broken[0].broken.row)}` : ""}`, line: broken[0].broken?.reason ?? "" }
-      : { tone: "border-emerald-200 bg-emerald-50", icon: <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0 text-emerald-700" aria-hidden />, title: `${fmt(total)} recorded rows, every link intact`, line: lastChecked ? `Last verified ${ago(lastChecked)}. Verification runs every night after 02:00 EAT.` : "Not verified yet. The first nightly check runs after 02:00 EAT, or run it now." };
+      : !data.anchorTargets.s3
+        ? { tone: "border-amber-200 bg-amber-50", icon: <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0 text-amber-700" aria-hidden />, title: `${fmt(total)} recorded rows, links consistent, not forgery-proof`, line: "With no S3 anchor, someone with database access who re-hashes every later row passes this check. Set AUDIT_ANCHOR_S3_BUCKET to close it." }
+        : { tone: "border-emerald-200 bg-emerald-50", icon: <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0 text-emerald-700" aria-hidden />, title: `${fmt(total)} recorded rows, every link intact`, line: `${lastChecked ? `Last verified ${ago(lastChecked)}` : "Not verified yet"}. ${data.outsideAnchor ? `Anchored outside through ${data.outsideAnchor.label}.` : "Waiting for the first S3 anchor."} Verification runs every night after 02:00 EAT.` };
 
   return (
     <div className="space-y-3">
@@ -158,6 +163,11 @@ export default function SecurityAudit() {
                 <p className="m-0 mt-2 text-[11.5px] text-neutral-600">
                   {c.broken ? <span className="font-semibold text-rose-700">{c.broken.reason}</span> : c.verifiedAt ? `Verified ${ago(c.verifiedAt)}` : "Waiting for the first check"}
                 </p>
+                {!c.broken && Number(c.unanchored) > 0 && (
+                  <p className="m-0 mt-0.5 text-[11.5px] text-amber-700">
+                    {data.anchorTargets.s3 ? `${fmt(c.unanchored)} since the last outside anchor` : `${fmt(c.unanchored)} not anchored outside`}
+                  </p>
+                )}
               </div>
             );
           })}
@@ -170,13 +180,21 @@ export default function SecurityAudit() {
             <div className="flex flex-col items-stretch gap-1.5 sm:flex-row sm:items-center">
               <Step on={data.migrated} icon={Database} title="Chain heads" line="Inside the database" />
               <ArrowRight className="hidden h-4 w-4 shrink-0 text-neutral-300 sm:block" aria-hidden />
-              <Step on={data.anchorTargets.s3} icon={Cloud} title="S3 Object Lock" line={data.anchorTargets.s3 ? `Locked ${Math.round(data.anchorTargets.retainDays / 365)} years` : "Not set"} />
+              <Step on={data.anchorTargets.s3 && !data.outsideAnchorError} icon={Cloud} title="S3 Object Lock"
+                line={!data.anchorTargets.s3 ? "Not set" : data.outsideAnchorError ? "Cannot read the bucket" : data.outsideAnchor ? `Hourly, last ${ago(data.outsideAnchor.at)}` : "Hourly, first one pending"} />
               <ArrowRight className="hidden h-4 w-4 shrink-0 text-neutral-300 sm:block" aria-hidden />
               <Step on={data.anchorTargets.email} icon={Mail} title="Security email" line={data.anchorTargets.email ? "Sent daily" : "Not set"} />
             </div>
-            {!outside && (
+            {data.outsideAnchorError && (
+              <p className="m-0 rounded-md border border-solid border-rose-200 bg-rose-50 px-3 py-2 text-[12px] text-rose-800">
+                The S3 anchor bucket could not be read ({data.outsideAnchorError}). Check the bucket name, region and the API's AWS permissions.
+              </p>
+            )}
+            {!data.anchorTargets.s3 && (
               <p className="m-0 rounded-md border border-solid border-amber-200 bg-amber-50 px-3 py-2 text-[12px] text-amber-900">
-                No outside copy yet. Set AUDIT_ANCHOR_S3_BUCKET (a bucket with Object Lock) or AUDIT_ANCHOR_EMAIL, or someone with full database access could rewrite history unnoticed.
+                {data.anchorTargets.email
+                  ? "Only the daily email is outside the database, and a person has to compare it. Set AUDIT_ANCHOR_S3_BUCKET so verification checks an outside copy itself, every hour."
+                  : "No outside copy yet. Set AUDIT_ANCHOR_S3_BUCKET (a bucket with Object Lock), or someone with full database access could rewrite history unnoticed."}
               </p>
             )}
             {data.anchors.length > 0 ? (
