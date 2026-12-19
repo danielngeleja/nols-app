@@ -1,6 +1,6 @@
 "use client";
 import React, { useEffect, useRef, useState } from "react";
-import { AlertCircle, ArrowBigUp, Check, CheckCircle2, Clock, Eye, EyeOff, KeyRound, Link2Off, Loader2, Lock, LockKeyhole, Mail, MailCheck, ShieldCheck, Smartphone, Sparkles, X } from "lucide-react";
+import { AlertCircle, ArrowBigUp, Check, CheckCircle2, Clock, Eye, EyeOff, History, KeyRound, Link2Off, Loader2, Lock, LockKeyhole, Mail, MailCheck, ShieldCheck, Smartphone, Sparkles, X } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { validatePasswordAgainstPolicy } from "@/lib/passwordPolicy";
 import { useServerPasswordPolicy } from "@/hooks/useServerPasswordPolicy";
@@ -75,6 +75,8 @@ export default function ResetPasswordPage() {
   const [error, setError] = useState<string | null>(null);
   const [reasons, setReasons] = useState<string[]>([]);
   const [done, setDone] = useState<"saved" | "already_set" | null>(null);
+  // The server refused this exact password as used before. Cleared on the next keystroke.
+  const [reused, setReused] = useState(false);
   const [capsLock, setCapsLock] = useState(false);
   const [suggested, setSuggested] = useState(false);
   const checked = useRef(false);
@@ -97,6 +99,7 @@ export default function ResetPasswordPage() {
         setConfirm(candidate);
         setShowPassword(true);
         setSuggested(true);
+        setReused(false);
         setError(null);
         setReasons([]);
         return;
@@ -172,6 +175,7 @@ export default function ResetPasswordPage() {
     e.preventDefault();
     setError(null);
     setReasons([]);
+    setReused(false);
     if (!token) return setError("This link is missing its code. Open the link from your email again.");
     if (!policyReady) return setError("Password requirements are still loading.");
     if (!validation.valid) {
@@ -197,9 +201,12 @@ export default function ResetPasswordPage() {
       }
       if (res.status === 429) return setError("Too many attempts. Wait a few minutes and try again.");
       const message = data?.message;
-      if ((message === "weak_password" || message === "password_reused") && Array.isArray(data?.reasons)) {
+      if (message === "password_reused") {
+        // Said once, under the field, with the fix next to it.
+        setReused(true);
+      } else if (message === "weak_password" && Array.isArray(data?.reasons)) {
         setReasons(data.reasons);
-        setError(message === "password_reused" ? "Choose a password you have not used before." : "The password does not meet every requirement yet.");
+        setError("The password does not meet every requirement yet.");
       } else if (message === "password_already_set") {
         storeToken(null);
         setDone("already_set");
@@ -320,6 +327,13 @@ export default function ResetPasswordPage() {
                 />
               ) : null}
 
+              <style>{`
+                @keyframes rp-shake { 0%,100% { transform: none } 25% { transform: translateX(-4px) } 75% { transform: translateX(4px) } }
+                @keyframes rp-fade { from { opacity: 0; transform: translateY(-3px) } to { opacity: 1; transform: none } }
+                .rp-shake { animation: rp-shake .22s ease-in-out 2 }
+                .rp-fade { animation: rp-fade .2s ease-out both }
+                @media (prefers-reduced-motion: reduce) { .rp-shake, .rp-fade { animation: none } }
+              `}</style>
               <form onSubmit={onSubmit} className="space-y-4 px-6 py-5" noValidate>
                 {policyStatus !== "ready" && (
                   <div className="rounded-md border border-solid border-amber-200 bg-amber-50 px-3 py-2.5 text-sm text-amber-800">
@@ -373,7 +387,7 @@ export default function ResetPasswordPage() {
                       id="new-password"
                       type={showPassword ? "text" : "password"}
                       value={password}
-                      onChange={(e) => { setPassword(e.target.value); setSuggested(false); }}
+                      onChange={(e) => { setPassword(e.target.value); setSuggested(false); setReused(false); }}
                       onKeyUp={trackCapsLock}
                       onKeyDown={trackCapsLock}
                       autoComplete="new-password"
@@ -383,8 +397,11 @@ export default function ResetPasswordPage() {
                       autoFocus
                       maxLength={passwordPolicy.maxLength}
                       disabled={!policyReady || loading}
-                      aria-describedby="password-strength"
-                      className="w-full rounded-md border border-solid border-slate-300 bg-white px-3 py-2.5 pr-10 text-sm text-slate-900 outline-none transition focus:border-[#02665e] focus:ring-2 focus:ring-[#02665e]/15 disabled:bg-slate-50"
+                      aria-describedby={reused ? "password-reused password-strength" : "password-strength"}
+                      aria-invalid={reused}
+                      className={`w-full rounded-md border border-solid bg-white px-3 py-2.5 pr-10 text-sm text-slate-900 outline-none transition focus:ring-2 disabled:bg-slate-50 ${
+                        reused ? "rp-shake border-rose-400 focus:border-rose-500 focus:ring-rose-100" : "border-slate-300 focus:border-[#02665e] focus:ring-[#02665e]/15"
+                      }`}
                     />
                     <button
                       type="button"
@@ -395,6 +412,16 @@ export default function ResetPasswordPage() {
                       {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                     </button>
                   </div>
+
+                  {reused && (
+                    <p id="password-reused" role="alert" className="rp-fade m-0 mt-1.5 flex flex-wrap items-center gap-1.5 text-[12.5px] text-rose-700">
+                      <History className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                      You used this password before.
+                      <button type="button" onClick={suggestPassword} className="cursor-pointer border-0 bg-transparent p-0 text-[12.5px] font-semibold text-[#02665e] no-underline hover:text-[#014e47]">
+                        Suggest one
+                      </button>
+                    </p>
+                  )}
 
                   {capsLock && (
                     <p className="m-0 mt-1.5 flex items-center gap-1.5 text-xs font-medium text-amber-700">
@@ -411,17 +438,21 @@ export default function ResetPasswordPage() {
 
                   {policyReady && (
                     <>
-                      <StrengthMeter password={password} requirementsMet={validation.requirements.filter((r) => r.pass).length} requirementsTotal={validation.requirements.length} minLength={passwordPolicy.minLength} />
-                      <ul className="mb-0 mt-2.5 flex list-none flex-wrap gap-1.5 p-0">
-                        {validation.requirements.map((req) => (
-                          <li
+                      <StrengthMeter password={password} reused={reused} requirementsMet={validation.requirements.filter((r) => r.pass).length} requirementsTotal={validation.requirements.length} minLength={passwordPolicy.minLength} />
+                      <ul className="mb-0 mt-3 grid list-none grid-cols-2 gap-1.5 p-0">
+                        {validation.requirements.map((req, i) => (
+                          <RequirementCell
                             key={req.id}
-                            className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11.5px] font-medium transition-colors ${req.pass ? "bg-emerald-50 text-emerald-800" : "bg-slate-100 text-slate-500"}`}
-                          >
-                            {req.pass ? <Check className="h-3 w-3" aria-hidden /> : <span className="h-1 w-1 rounded-full bg-slate-400" aria-hidden />}
-                            {req.label}
-                          </li>
+                            state={req.pass ? "ok" : "idle"}
+                            label={SHORT_REQUIREMENT[req.id]?.(passwordPolicy.minLength) ?? req.label}
+                            fullLabel={req.label}
+                            wide={i === validation.requirements.length - 1 && validation.requirements.length % 2 === 1}
+                          />
                         ))}
+                        {/* Only the server knows past passwords, so this one is settled on save. */}
+                        {!firstPassword && (
+                          <RequirementCell state={reused ? "bad" : "idle"} label="Not used recently" fullLabel="Not one of your recent passwords" note="checked on save" wide />
+                        )}
                       </ul>
                     </>
                   )}
@@ -696,9 +727,44 @@ function ExpiryChip({ expiresAt }: { expiresAt: string }) {
   );
 }
 
-/** Four bars: requirements met first, then length past the minimum. */
-function StrengthMeter({ password, requirementsMet, requirementsTotal, minLength }: { password: string; requirementsMet: number; requirementsTotal: number; minLength: number }) {
+/** Short grid labels by rule id; the full policy wording stays for screen readers. */
+const SHORT_REQUIREMENT: Record<string, (min: number) => string> = {
+  length: (min) => `${min}+ characters`,
+  upper: () => "Uppercase (A-Z)",
+  lower: () => "Lowercase (a-z)",
+  number: () => "Number (0-9)",
+  special: () => "Symbol (!@#$)",
+  spaces: () => "No spaces",
+};
+
+function RequirementCell({ state, label, fullLabel, note, wide }: { state: "ok" | "idle" | "bad"; label: string; fullLabel: string; note?: string; wide?: boolean }) {
+  const tone = state === "ok" ? "bg-emerald-50 text-emerald-900" : state === "bad" ? "bg-rose-50 text-rose-800" : "bg-slate-100 text-slate-500";
+  const dot = state === "ok" ? "border-[#02665e] bg-[#02665e] text-white" : state === "bad" ? "border-rose-500 bg-rose-500 text-white" : "border-slate-300 bg-white text-transparent";
+  return (
+    <li className={`flex h-[34px] min-w-0 items-center gap-2 rounded-md px-2.5 text-[12.5px] font-medium transition-colors duration-200 ${tone} ${wide ? "col-span-2" : ""}`}>
+      <span className={`grid h-[18px] w-[18px] shrink-0 place-items-center rounded-full border border-solid transition-colors duration-200 ${dot}`} aria-hidden>
+        {state === "bad" ? <X className="h-3 w-3" /> : <Check className="h-3 w-3" />}
+      </span>
+      <span className="min-w-0 flex-1 truncate" aria-hidden>{label}</span>
+      <span className="sr-only">{fullLabel}: {state === "ok" ? "met" : state === "bad" ? "not met" : "not yet"}</span>
+      {note && <span className="shrink-0 text-[11px] font-normal opacity-75" aria-hidden>{note}</span>}
+    </li>
+  );
+}
+
+/** Four bars: requirements met first, then length past the minimum. A refused reuse overrides it. */
+function StrengthMeter({ password, reused, requirementsMet, requirementsTotal, minLength }: { password: string; reused?: boolean; requirementsMet: number; requirementsTotal: number; minLength: number }) {
   if (!password) return null;
+  if (reused) {
+    return (
+      <div id="password-strength" className="mt-3 flex items-center gap-3" aria-live="polite">
+        <div className="grid flex-1 grid-cols-4 gap-1" aria-hidden>
+          {[1, 2, 3, 4].map((n) => <span key={n} className="h-1.5 rounded-full bg-rose-400" />)}
+        </div>
+        <span className="w-[84px] shrink-0 text-right text-[11.5px] font-semibold text-rose-700">Used before</span>
+      </div>
+    );
+  }
   const allMet = requirementsTotal > 0 && requirementsMet === requirementsTotal;
   const variety = [/[a-z]/, /[A-Z]/, /[0-9]/, /[^A-Za-z0-9]/].filter((re) => re.test(password)).length;
   let level = 1;
