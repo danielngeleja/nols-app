@@ -1,7 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 // @ts-expect-error Node's native TypeScript runner needs an explicit extension.
-import { leaseSummary, minimumDiscount } from "./leaseSummary.ts";
+import { leaseSummary, minimumDiscount, monthlySavingsPercent } from "./leaseSummary.ts";
+
+test("monthly savings compare the displayed rent with 30 nightly rates", () => {
+  assert.equal(monthlySavingsPercent(110000, 920000, "TZS"), 72);
+  assert.equal(monthlySavingsPercent(110000, 1000000, "TZS"), 69);
+  assert.equal(monthlySavingsPercent(100000, 3000000, "TZS"), 0);
+  assert.equal(monthlySavingsPercent(100000, 3100000, "TZS"), 0);
+  assert.equal(monthlySavingsPercent(null, 920000, "TZS"), 0);
+  assert.equal(monthlySavingsPercent(110000, 0, "TZS"), 0);
+  assert.equal(monthlySavingsPercent(110000, 500, "USD"), 0);
+});
 
 const six = { monthlyRent: 920000, upfrontMonths: 6, bookingAmount: 1140800, balanceDue: 4600000, tenantFee: 220800 };
 test("a six-month discount is applied only once", () => {

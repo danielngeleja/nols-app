@@ -23,6 +23,15 @@ export function leaseSummary(price: LeasePrice, currency: string, listedRent: nu
   };
 }
 
+// Compare displayed rates only. Round down so the badge never overstates savings.
+export function monthlySavingsPercent(nightlyTZS: number | null | undefined, rent: number, currency: string) {
+  if (currency !== "TZS" || nightlyTZS == null || !Number.isFinite(nightlyTZS) || !Number.isFinite(rent)) return 0;
+  const baseline = Math.round(nightlyTZS) * 30;
+  const monthly = Math.round(rent);
+  if (baseline <= 0 || monthly <= 0 || monthly >= baseline) return 0;
+  return Math.floor((baseline - monthly) * 100 / baseline);
+}
+
 export function minimumDiscount(listing: {
   monthlyRent: number; minTermMonths: number; minimumLeasePrice?: LeasePrice | null;
   discounts?: { m6: number | null; m12: number | null } | null;

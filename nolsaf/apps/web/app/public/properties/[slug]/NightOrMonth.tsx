@@ -10,7 +10,7 @@
  */
 import { type ReactNode } from "react";
 import { CalendarRange, Moon, Zap } from "lucide-react";
-import { minimumDiscount } from "./leaseSummary";
+import { monthlySavingsPercent } from "./leaseSummary";
 import LongStayRequestCard, { type PublicLongStay } from "./LongStayRequestCard";
 
 type MonthlyRoom = { code: string; label: string; total?: number; monthly?: number };
@@ -30,7 +30,7 @@ export type PublicMonthlyAddon = PublicLongStay & {
 export function withMonthlyOption(monthly: PublicMonthlyAddon | null | undefined, code: string | null): PublicMonthlyAddon | null {
   if (!monthly) return null;
   const option = code ? monthly.options?.find((o) => o.room?.code === code) : null;
-  return option ? { ...monthly, ...option } as PublicMonthlyAddon : monthly;
+  return option ? { ...monthly, ...option, minimumLeasePrice: option.minimumLeasePrice ?? null } as PublicMonthlyAddon : monthly;
 }
 
 const amount = (value: number | null | undefined, currency: string) =>
@@ -79,7 +79,7 @@ const STYLES = `
 }
 `;
 
-export default function NightOrMonth({ monthly, options, onPick, propertySlug, propertyTitle, children, by, onChange, nightlyFrom }: {
+export default function NightOrMonth({ monthly, options, onPick, propertySlug, propertyTitle, children, by, onChange, nightlyFrom, comparisonNightly }: {
   by: "month" | "night";
   onChange: (value: "month" | "night") => void;
   monthly: PublicMonthlyAddon | null | undefined;
@@ -88,16 +88,18 @@ export default function NightOrMonth({ monthly, options, onPick, propertySlug, p
   onPick?: (code: string) => void;
   propertySlug: string;
   propertyTitle: string;
-  /** The lowest nightly price (TZS), shown on the night tab. */
+  /** Only a verified equivalent unit may supply the savings baseline. */
+  comparisonNightly: number | null;
   nightlyFrom?: number | null;
   children: ReactNode;
 }) {
   if (!monthly) return <>{children}</>;
 
-  const saving = minimumDiscount(monthly);
+  const monthRent = monthly.minimumLeasePrice?.monthlyRent ?? monthly.monthlyRent;
+  const saving = monthlySavingsPercent(comparisonNightly, monthRent, monthly.currency);
   const tabs = [
-    { key: "night" as const, label: "Nightly", Icon: Moon, price: amount(nightlyFrom, "TZS"), unit: "night", badge: null as string | null },
-    { key: "month" as const, label: "Monthly", Icon: CalendarRange, price: amount(monthly.minimumLeasePrice?.monthlyRent ?? monthly.monthlyRent, monthly.currency), unit: "month", badge: saving > 0 ? `Save ${saving}%` : null },
+    { key: "night" as const, label: "Nightly", Icon: Moon, price: amount(comparisonNightly ?? nightlyFrom, "TZS"), unit: "night", badge: null as string | null },
+    { key: "month" as const, label: "Monthly", Icon: CalendarRange, price: amount(monthRent, monthly.currency), unit: "month", badge: saving > 0 ? `Save ${saving}%` : null },
   ];
   const at = by === "month" ? 1 : 0;
 
@@ -126,7 +128,7 @@ export default function NightOrMonth({ monthly, options, onPick, propertySlug, p
               <span className="nom-node mb-1 shrink-0" aria-hidden="true"><Icon className="size-[18px]" /></span>
               <span className="flex flex-wrap items-center justify-center gap-1">
                 <span className={on ? "text-sm font-bold leading-5 text-[#015c54]" : "text-sm font-semibold leading-5 text-slate-600"}>{label}</span>
-                {badge && <span className="nom-saving rounded-full bg-emerald-50 px-1.5 text-[10.5px] font-bold leading-[18px] text-emerald-800 ring-1 ring-inset ring-emerald-200">{badge}</span>}
+                {badge && <span title="Compared with 30 nights in the same unit type, before extra fees" className="nom-saving rounded-full bg-emerald-50 px-1.5 text-[10.5px] font-bold leading-[18px] text-emerald-800 ring-1 ring-inset ring-emerald-200">{badge}<span className="sr-only"> compared with 30 nights in the same unit type, before extra fees</span></span>}
               </span>
               {price && (
                 <span className="nom-price text-[12px] leading-4 tabular-nums text-slate-600">
@@ -137,6 +139,12 @@ export default function NightOrMonth({ monthly, options, onPick, propertySlug, p
           );
         })}
       </div>
+
+      {saving > 0 && (
+        <p className="m-0 break-words px-4 pt-2 text-center text-[11px] leading-4 text-slate-600">
+          {monthly.wholePlace ? "Entire home" : monthly.room?.label || monthly.room?.code} · Monthly rent vs. 30 nights, before extra fees
+        </p>
+      )}
 
       {/* The body enters from the side that was chosen */}
       <div key={by} className="nom-body" style={{ animation: `${at ? "nom-in-right" : "nom-in-left"} 420ms ${SPRING} both` }}>

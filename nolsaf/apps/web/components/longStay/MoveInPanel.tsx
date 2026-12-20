@@ -6,8 +6,20 @@
  * freezes the tenancy for NoLSAF. The server decides what counts as let.
  */
 import { useRef, useState } from "react";
-import { AlertTriangle, Camera, CheckCircle2, Clock3, Home, Loader2, ShieldCheck } from "lucide-react";
+import { AlertTriangle, Camera, Check, CheckCircle2, Clock3, Home, Loader2, ShieldCheck } from "lucide-react";
 import apiClient from "@/lib/apiClient";
+
+function MoveInCheckbox({ checked, onChange, label }: { checked: boolean; onChange: (value: boolean) => void; label: string }) {
+  return (
+    <label className="flex min-h-11 cursor-pointer items-center gap-3 text-sm font-medium text-slate-900">
+      <input type="checkbox" checked={checked} onChange={e => onChange(e.target.checked)} className="peer sr-only" />
+      <span aria-hidden="true" className="grid size-6 shrink-0 place-items-center rounded-md border-2 border-solid border-slate-500 bg-white text-white peer-checked:border-[#00665e] peer-checked:bg-[#00665e] peer-focus-visible:ring-2 peer-focus-visible:ring-teal-700 peer-focus-visible:ring-offset-2">
+        {checked && <Check className="size-4" strokeWidth={3.5} />}
+      </span>
+      {label}
+    </label>
+  );
+}
 
 type Side = "TENANT" | "LANDLORD";
 export type MoveInView = {
@@ -142,9 +154,9 @@ export default function MoveInPanel({ side, view, base, onChanged }: { side: Sid
               </div>
             </div>
             {side === "TENANT" ? (
-              <div className="mt-2 space-y-1.5 text-[13px] text-slate-700">
-                <label className="flex items-start gap-2"><input type="checkbox" checked={keys} onChange={(e) => setKeys(e.target.checked)} className="mt-0.5 h-4 w-4" />I received the keys.</label>
-                <label className="flex items-start gap-2"><input type="checkbox" checked={asListed} onChange={(e) => setAsListed(e.target.checked)} className="mt-0.5 h-4 w-4" />The home matches the listing.</label>
+              <div className="mt-2">
+                <MoveInCheckbox checked={keys} onChange={setKeys} label="I received the keys." />
+                <MoveInCheckbox checked={asListed} onChange={setAsListed} label="The home matches the listing." />
               </div>
             ) : null}
             <div className="mt-3 flex flex-wrap gap-2">

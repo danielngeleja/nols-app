@@ -127,6 +127,7 @@ import { PriceDisplay } from "@/components/PriceDisplay";
 
 import { PropertyGalleryImage, PropertyPhotoGrid } from "@/components/PropertyPhotoGrid";
 import EventHireOffer from "./EventHireOffer";
+import { availableNightlyChoice, comparisonRate, exactMonthlyCode } from "./stayComparison";
 import NightOrMonth, { type PublicMonthlyAddon, withMonthlyOption } from "./NightOrMonth";
 import type { PublicEventHire } from "@/lib/publicEventVenue";
 
@@ -245,6 +246,7 @@ type RoomSpecRow = {
   bathItems: string[];
   bathPrivate?: string; // "yes" | "no" | undefined
   pricePerNight: number | null;
+  hasOwnNightlyRate: boolean;
   /** Guest price before the room's discount; only set when a discount applies. */
   listPricePerNight: number | null;
   discountLabel: string | null;
@@ -828,6 +830,7 @@ function normalizeRoomSpec(
     bathItems,
     bathPrivate,
     pricePerNight,
+    hasOwnNightlyRate: roomHasOwnPrice,
     listPricePerNight,
     discountLabel,
     payActionLabel: "Pay now",
@@ -2488,6 +2491,17 @@ export default function PublicPropertyDetailPage() {
   }, [roomRows]);
 
 
+  const matchedNightly = comparisonRate(roomRows, monthlyOffer, selectedRoomCode, property?.currency);
+  const pickNightlyUnit = (code: string | null) => {
+    setSelectedRoomCode(code);
+    const match = exactMonthlyCode(property?.monthly?.options ?? [], code);
+    if (match) setMonthlyPick(match);
+  };
+  const pickMonthlyUnit = (code: string) => {
+    setMonthlyPick(code);
+    setSelectedRoomCode(availableNightlyChoice(code, availabilityData?.available === true, roomOptionsFrom(availabilityData)));
+  };
+
   const roomOptionInfo = useMemo(() => {
     return (code: string | null | undefined): { title: string; detail: string | null } | null => {
       if (!code || code === "default") return null;
@@ -3651,7 +3665,7 @@ export default function PublicPropertyDetailPage() {
             {property.rentalMode === "LONG_STAY" && property.longStay ? (
               <LongStayRequestCard propertySlug={property.slug} propertyTitle={displayTitle(property.title)} longStay={property.longStay} />
             ) : (
-              <NightOrMonth by={monthlyAddon ? "month" : "night"} onChange={chooseStay} monthly={monthlyOffer} options={property.monthly?.options} onPick={setMonthlyPick} nightlyFrom={finalBasePrice} propertySlug={property.slug} propertyTitle={displayTitle(property.title)}>
+              <NightOrMonth by={monthlyAddon ? "month" : "night"} onChange={chooseStay} monthly={monthlyOffer} options={property.monthly?.options} onPick={pickMonthlyUnit} comparisonNightly={matchedNightly} nightlyFrom={roomNightlyPrice(selectedRoomCode) ?? finalBasePrice} propertySlug={property.slug} propertyTitle={displayTitle(property.title)}>
               {(() => {
               const { checkIn: ci, checkOut: co } = selectedDates;
               const hasDates = Boolean(ci && co);
@@ -3690,7 +3704,7 @@ export default function PublicPropertyDetailPage() {
                       dates={selectedDates}
                       openPickerSignal={datePickerSignal}
                       selectedRoomCode={selectedRoomCode}
-                      onRoomTypeSelect={setSelectedRoomCode}
+                      onRoomTypeSelect={pickNightlyUnit}
                       roomPrice={roomNightlyPrice}
                       roomInfo={roomOptionInfo}
                       entireUnit={entireUnit}
