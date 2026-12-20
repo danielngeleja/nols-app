@@ -85,6 +85,7 @@ export const SECURITY_EVENTS: Record<string, SecurityEventDef> = {
   CONTACT_CHANGED: ev("CREDENTIAL_CHANGE", "notice"),
 
   // PRIVILEGED
+  PROPERTY_LOCATION_UNLOCKED: ev("PRIVILEGED", "notice", "admin"),
   ADMIN_RECOVERY_APPROVED: ev("PRIVILEGED", "warning", "admin"),
   ADMIN_USER_PROMOTED_TO_ADMIN: ev("PRIVILEGED", "warning", "admin"),
   ADMIN_USER_DEMOTED_FROM_ADMIN: ev("PRIVILEGED", "notice", "admin"),

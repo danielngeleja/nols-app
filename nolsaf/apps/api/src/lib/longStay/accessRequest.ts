@@ -153,7 +153,8 @@ export async function revokeLongStayFromCancelledListing(db: any, assistedListin
   if (!approved) return { revoked: false };
   const grant = await db.longStayLandlordGrant.findUnique({ where: { userId: ownerUserId }, select: { note: true } });
   if (!grant || !String(grant.note || "").includes(approved.publicRef)) return { revoked: false };
-  const otherHomes = await db.property.count({ where: { ownerId: ownerUserId, rentalMode: "LONG_STAY", id: { not: propertyId } } });
+  // A nightly listing with a monthly add-on (section 16) counts as a long-stay home too.
+  const otherHomes = await db.property.count({ where: { ownerId: ownerUserId, id: { not: propertyId }, OR: [{ rentalMode: "LONG_STAY" }, { longStayListing: { is: { kind: "ADDON" } } }] } });
   if (otherHomes > 0) return { revoked: false };
   await db.longStayLandlordGrant.delete({ where: { userId: ownerUserId } });
   return { revoked: true };

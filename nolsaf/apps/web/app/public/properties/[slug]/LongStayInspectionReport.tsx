@@ -12,7 +12,7 @@ export type PublicInspectionReport = {
 };
 
 const STATUS_COPY = {
-  PENDING: { label: "Visit pending", detail: "The home is awaiting an on-site visit by a NoLSAF Sales Partner." },
+  PENDING: { label: "Visit pending", detail: "A NoLSAF Sales Partner will visit the home in person." },
   IN_REVIEW: { label: "Report in review", detail: "The home visit is complete. NoLSAF is reviewing the partner’s findings." },
   FOLLOW_UP: { label: "Follow-up needed", detail: "Reservations can open once NoLSAF passes a new inspection." },
   EXPIRED: { label: "Inspection expired", detail: "NoLSAF needs a new inspection before reservations can open." },
@@ -31,26 +31,37 @@ const dayLabel = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "shor
 
 function InspectionProgress({ inReview }: { inReview: boolean }) {
   const steps = [
-    { label: "Home visit", detail: inReview ? "The Sales Partner submitted their findings." : "A Sales Partner checks the home in person.", Icon: House },
-    { label: "NoLSAF review", detail: "NoLSAF reviews the findings and decides if the home passes.", Icon: ShieldCheck },
-    { label: "Report available", detail: "Guests can read the checklist after a pass.", Icon: ClipboardList },
+    { label: "Home visit", detail: inReview ? "Findings submitted" : "An in-person check", Icon: House },
+    { label: "NoLSAF review", detail: "We verify the findings", Icon: ShieldCheck },
+    { label: "Inspection report", detail: "Published after approval", Icon: ClipboardList },
   ];
   const active = inReview ? 1 : 0;
   return (
-    <ol aria-label="Inspection progress" className="m-0 grid list-none gap-x-6 gap-y-3 rounded-md bg-slate-50 px-4 py-3.5 sm:grid-cols-3">
-      {steps.map(({ label, detail, Icon }, index) => (
-        <li key={label} aria-current={index === active ? "step" : undefined} className="flex items-start gap-2.5">
-          <span className={`grid h-8 w-8 shrink-0 place-items-center rounded bg-white ${index <= active ? "text-[#02665e]" : "text-slate-500"}`}>
-            {index < active ? <Check className="h-4 w-4" aria-hidden /> : <Icon className="h-4 w-4" aria-hidden />}
-          </span>
-          <div className="min-w-0">
-            <p className={`m-0 text-[13px] font-semibold ${index === active ? "text-[#02665e]" : "text-slate-900"}`}>
-              {label}{index < active ? <span className="sr-only">, complete</span> : null}
-            </p>
-            <p className="m-0 mt-0.5 text-xs leading-[1.55] text-slate-600">{detail}</p>
-          </div>
-        </li>
-      ))}
+    <ol aria-label="Inspection progress" className="m-0 grid list-none rounded-xl bg-gradient-to-b from-[#f1f9f7] to-[#f8fafc] px-4 py-3.5 sm:grid-cols-3 sm:px-1">
+      {steps.map(({ label, detail, Icon }, index) => {
+        const current = index === active;
+        const done = index < active;
+        const tone = current ? "bg-[#02665e] text-white shadow-sm ring-4 ring-[#cceee5]"
+          : done ? "bg-[#d5f4ec] text-[#02665e] ring-1 ring-[#078575]"
+          : "bg-white text-slate-500 ring-1 ring-[#cfdfdf]";
+        return (
+          <li key={label} aria-current={current ? "step" : undefined}
+            className="relative flex min-w-0 items-start gap-3 pb-4 last:pb-0 sm:flex-col sm:items-center sm:gap-2 sm:px-1 sm:pb-0 sm:text-center">
+            {index < steps.length - 1 && (
+              <span aria-hidden className={"absolute left-4 top-4 h-full w-0.5 sm:left-1/2 sm:h-0.5 sm:w-full " + (done ? "bg-[#078575]" : "bg-[#cbdedb]")} />
+            )}
+            <span className={"relative grid size-8 shrink-0 place-items-center rounded-full " + tone}>
+              {done ? <Check className="size-4" strokeWidth={3} aria-hidden /> : <Icon className="size-4" aria-hidden />}
+            </span>
+            <div className="min-w-0">
+              <p className={"m-0 text-[13px] font-semibold leading-5 " + (current ? "text-[#02665e]" : "text-slate-800")}>
+                {label}{done && <span className="sr-only">, complete</span>}
+              </p>
+              <p className="m-0 text-xs leading-4 text-slate-600">{detail}</p>
+            </div>
+          </li>
+        );
+      })}
     </ol>
   );
 }
@@ -174,7 +185,7 @@ export default function LongStayInspectionReport({ report, inspected, inspector 
   const hasRecorded = score !== null;
 
   return (
-    <section id="long-stay-inspection" aria-labelledby="long-stay-inspection-title" className="scroll-mt-24 rounded-lg border border-solid border-slate-200 bg-white p-4 sm:p-6">
+    <section id="long-stay-inspection" aria-labelledby="long-stay-inspection-title" className="scroll-mt-24 rounded-xl border border-solid border-slate-200 bg-white p-4 sm:p-5">
       <header className="flex flex-wrap items-start gap-x-3 gap-y-2 sm:flex-nowrap">
         <span className="grid h-10 w-10 shrink-0 place-items-center rounded-md bg-emerald-50 text-[#02665e]">
           <ShieldCheck className="h-5 w-5" aria-hidden />
@@ -183,8 +194,8 @@ export default function LongStayInspectionReport({ report, inspected, inspector 
           <h2 id="long-stay-inspection-title" className="m-0 text-lg font-semibold leading-6 tracking-tight text-slate-950">{status === "PASSED" ? "Inspected in person by NoLSAF" : "Home inspection"}</h2>
           <p className="m-0 mt-0.5 max-w-[65ch] text-[13px] leading-5 text-slate-600">{copy.detail}</p>
         </div>
-        <span className={`ml-auto inline-flex min-h-7 shrink-0 items-center gap-1 rounded px-2.5 text-xs font-semibold ${status === "PASSED" ? "bg-emerald-50 text-[#02665e]" : status === "IN_REVIEW" ? "bg-slate-100 text-slate-700" : "bg-amber-50 text-amber-900"}`}>
-          {status === "PASSED" ? <Check className="size-3.5" aria-hidden /> : null}{copy.label}
+        <span className={`ml-auto inline-flex min-h-7 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-xs font-semibold ${status === "PASSED" ? "bg-emerald-50 text-[#02665e]" : status === "IN_REVIEW" ? "bg-slate-100 text-slate-700" : "bg-amber-50 text-amber-900"}`}>
+          {status === "PASSED" ? <Check className="size-3.5" aria-hidden /> : <span aria-hidden className="size-1.5 rounded-full bg-current" />}{copy.label}
         </span>
       </header>
 

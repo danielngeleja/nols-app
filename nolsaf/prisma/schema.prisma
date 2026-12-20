@@ -469,6 +469,11 @@ model Property {
   country    String?  @default("Tanzania") @db.VarChar(120)
   latitude   Decimal? @db.Decimal(10, 6)
   longitude  Decimal? @db.Decimal(10, 6)
+  /// Set when an admin verified the GPS pin is the real place. While set, the
+  /// coordinates are locked: no owner, Sales Partner or support session can
+  /// move them (lib/propertyLocationLock.ts). Only an admin corrects or unlocks.
+  locationVerifiedAt   DateTime?
+  locationVerifiedById Int?
 
   // Media & details
   description  String? @db.Text
@@ -4079,10 +4084,16 @@ model PropertyAvailabilityBlock {
   /// The original block row is retained for audit (doc 10.2: no destructive deletes).
   migratedReservationId Int? @unique
 
+  /// Set when a long-stay lease on a monthly add-on owns this hold
+  /// (source LONG_STAY). Written only by lib/longStay/leaseBlock.ts; owners
+  /// cannot edit or delete it.
+  tenancyId Int? @unique
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   // Relations
+  tenancy              Tenancy?                 @relation(fields: [tenancyId], references: [id], onDelete: Restrict)
   property             Property                 @relation(fields: [propertyId], references: [id], onDelete: Cascade)
   owner                User                     @relation("PropertyAvailabilityBlocks", fields: [ownerId], references: [id], onDelete: Cascade)
   roomUnit             RoomUnit?                @relation(fields: [roomUnitId], references: [id], onDelete: SetNull)
@@ -12214,12 +12225,38 @@ model LongStayListing {
   discounts             Json?
   /// Monthly estimate for each bill the tenant pays, in the listing currency (a guide, never charged).
   billEstimates         Json?
+
+  // Monthly add-on on a NIGHTLY listing (docs/LONG_STAY_RENTALS.md section 16).
+  /// HOME: a LONG_STAY home (whole place, monthly only). ADDON: a NIGHTLY
+  /// listing that also lets some of its rooms by the month, on one calendar.
+  kind            String    @default("HOME") @db.VarChar(8)
+  /// ADDON only: DRAFT | PENDING | APPROVED | PAUSED | REJECTED. Reviewed apart
+  /// from the listing, which stays on sale throughout.
+  addonStatus     String?   @db.VarChar(10)
+  /// Admin's reason when rejecting or pausing an add-on (shown to the owner).
+  addonNote       String?   @db.VarChar(300)
+  addonReviewedAt DateTime?
+  /// ADDON only: the roomsSpec option code let monthly; NULL = the whole place.
+  roomCode        String?   @db.VarChar(60)
+  /// ADDON only: how many rooms of that option may be let at the same time.
+  maxLeases       Int       @default(1)
+  /// ADDON only: every unit type let by the month, [{ roomCode, maxLeases,
+  /// monthlyRent }] (monthlyRent null = monthlyRent above). roomCode and
+  /// maxLeases mirror the first entry. NULL = the whole place, or an add-on
+  /// saved before this column (one type, from roomCode).
+  addonRooms      Json?
+  /// Days kept free after a lease ends (cleaning, move-out walk-through), 0 to 7.
+  turnoverDays    Int       @default(2)
+  /// While true, nightly guests may book this option at most 60 days ahead.
+  monthlyPriority Boolean   @default(false)
+
   createdAt             DateTime @default(now())
   updatedAt             DateTime @updatedAt
 
   property Property @relation(fields: [propertyId], references: [id], onDelete: Cascade)
 
   @@index([availableFrom])
+  @@index([kind, addonStatus])
   @@map("long_stay_listing")
 }
 
@@ -12288,6 +12325,9 @@ model Tenancy {
   landlordId Int
   tenantId   Int
   status     String @default("REQUESTED") @db.VarChar(20)
+  /// Monthly add-on only: the roomsSpec option this lease occupies, copied
+  /// from the listing at reservation. NULL = the whole place.
+  roomCode   String? @db.VarChar(60)
 
   // Viewing
   /// IN_PERSON | VIDEO
@@ -12381,6 +12421,8 @@ model Tenancy {
   tenant   User           @relation("TenancyTenant", fields: [tenantId], references: [id], onDelete: Restrict)
   events   TenancyEvent[]
   claims   TenancyClaim[]
+  /// Monthly add-on: the nightly-calendar hold this lease writes (section 16.4).
+  availabilityBlock PropertyAvailabilityBlock?
 
   @@index([propertyId, status])
   @@index([landlordId, status])

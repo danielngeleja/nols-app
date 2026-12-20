@@ -196,6 +196,10 @@ export async function notifyAdmins(template: string, data: any) {
         title: "Long stay requested for an owner",
         body: `${data.partnerName || "A Sales Partner"} asks to switch on long stay for the owner of "${data.propertyTitle || "an assisted listing"}". Approve or decline it in Long stays, Requests.`
         },
+        long_stay_addon_pending: {
+        title: data.changed ? "Monthly terms changed on a listing" : "Monthly renting to review",
+        body: `"${data.propertyTitle || "A nightly listing"}" ${data.changed ? "changed its monthly terms" : "wants to also rent by the month"}. Review the monthly part on the listing. The nightly listing stays on sale.`
+        },
         long_stay_inspection_needed: {
         title: "Long-stay home to inspect",
         body: `"${data.propertyTitle || "A long-stay home"}" has an on-site inspection request. Assign a Sales Partner in Long stays, Inspections.`
@@ -535,6 +539,12 @@ export async function notifyOwner(ownerId: number, template: string, data: any) 
       : typeof data?.bookingReference === "string" ? data.bookingReference : null;
     // Create notification in database if Notification model exists
     const notificationTemplates: Record<string, { title: string; body: string }> = {
+      long_stay_addon_decided: {
+        title: data.status === "APPROVED" ? "Monthly renting is on" : data.status === "PAUSED" ? "Monthly renting paused" : "Monthly renting not approved",
+        body: data.status === "APPROVED"
+          ? `Tenants can now reserve "${data.propertyTitle || "your listing"}" by the month. Each lease holds its dates on your nightly calendar on its own.`
+          : `${data.status === "PAUSED" ? "New monthly reservations are paused" : "The monthly add-on was not approved"} for "${data.propertyTitle || "your listing"}"${data.note ? `: ${data.note}` : "."} Your nightly listing is not affected.`
+      },
       long_stay_reservation_lapsed_owner: {
         title: "Reservation lapsed",
         body: `A reservation for "${data.propertyTitle || "your home"}" lapsed because it was not confirmed within 24 hours.`
@@ -1204,6 +1214,10 @@ export async function createUserNotification(db: Pick<Prisma.TransactionClient, 
       long_stay_offer_accepted: {
         title: "Reservation confirmed",
         body: `The landlord confirmed your reservation of "${data.propertyTitle || "the home"}". Read and accept the lease in Long stays, then pay within 48 hours.`
+      },
+      long_stay_reservation_closed: {
+        title: "Reservation closed",
+        body: `The landlord stopped renting "${data.propertyTitle || "the home"}" by the month, so your reservation was closed. Nothing was charged.`
       },
       long_stay_reservation_lapsed: {
         title: "Reservation lapsed",

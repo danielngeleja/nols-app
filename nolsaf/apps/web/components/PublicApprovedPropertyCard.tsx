@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import Image from "next/image";
-import { MapPin, ImageIcon, Star } from "lucide-react";
+import { CalendarDays, Moon, MapPin, ImageIcon, Star } from "lucide-react";
 import { motion } from "framer-motion";
 
 import VerifiedIcon from "./VerifiedIcon";
@@ -20,6 +20,8 @@ export type PublicApprovedPropertyCardData = {
   primaryImage: string | null;
   basePrice: number | null;
   currency: string | null;
+  monthly?: { monthlyRent: number; currency: string; inspected: boolean };
+  stayView?: "night" | "month";
   rentalMode?: "NIGHTLY" | "LONG_STAY";
   longStay?: { monthlyRent: number; currency: string; inspected: boolean } | null;
   services?: any;
@@ -74,11 +76,17 @@ export default function PublicApprovedPropertyCard({
     capacity: number;
   };
 }) {
+  const monthlyView = p.stayView === "month" && !!p.monthly;
+  const rent = monthlyView ? p.monthly : p.longStay;
+  const detail = propertyDetailHref(p.slug, resultsHref);
   const href = eventVenue
     ? eventVenueDetailHref(p.slug, resultsHref)
-    : propertyDetailHref(p.slug, resultsHref);
+    : monthlyView ? detail + (detail.includes("?") ? "&" : "?") + "rental=long-stay" : detail;
   const rating = p.rating && p.rating.count > 0 && p.rating.average > 0 ? p.rating : null;
-  const isLongStay = p.rentalMode === "LONG_STAY";
+  const isLongStay = monthlyView || p.rentalMode === "LONG_STAY";
+
+  const dualStay = !eventVenue && Boolean(p.monthly);
+  const stayLabel = dualStay ? "Nightly and monthly stays available" : "Long stay";
 
   // Calculate final price with commission (TZS — money of record).
   const finalPrice = !eventVenue && !isLongStay && p.basePrice
@@ -122,12 +130,22 @@ export default function PublicApprovedPropertyCard({
               <PhotoPlaceholder />
             )}
 
-            {isLongStay || eventVenue?.space ? (
+            {!eventVenue?.space && (isLongStay || dualStay) ? (
+              <span
+                role="img"
+                aria-label={stayLabel}
+                title={stayLabel}
+                className="absolute left-2 top-2 inline-flex h-7 items-center justify-center gap-2 rounded-full bg-[#034d47]/95 px-2.5 text-white shadow-sm ring-1 ring-inset ring-white/20 sm:left-3 sm:top-3"
+              >
+                {dualStay && <Moon aria-hidden className="size-4 fill-white/15" />}
+                <CalendarDays aria-hidden className="size-4" />
+              </span>
+            ) : eventVenue?.space ? (
               <span className="absolute left-2 top-2 rounded-md bg-[#064d46] px-2 py-1 text-[11px] font-semibold text-white sm:left-3 sm:top-3">
-                {eventVenue?.space ?? "Long stay"}
+                {eventVenue.space}
               </span>
             ) : null}
-            {!isLongStay || p.longStay?.inspected ? <VerifiedIcon /> : null}
+            {!isLongStay || rent?.inspected ? <VerifiedIcon /> : null}
           </div>
         </div>
 
@@ -161,7 +179,7 @@ export default function PublicApprovedPropertyCard({
                 </span>
               ) : isLongStay ? (
                 <span className="text-sm font-bold text-[#07574f]">
-                  {p.longStay ? formatMoney(p.longStay.monthlyRent, p.longStay.currency) : "–"}
+                  {rent ? formatMoney(rent.monthlyRent, rent.currency) : "–"}
                 </span>
               ) : (
                 <PriceDisplay amountTzs={finalPrice} className="text-sm font-bold text-slate-900" showNote={false} />

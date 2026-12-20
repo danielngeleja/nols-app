@@ -12,6 +12,7 @@
  *    The tenant must have a verified ID by then. When both have accepted, the
  *    tenant has 48 hours to pay (milestone 6).
  */
+import { createHash } from "node:crypto";
 import { z } from "zod";
 import { LONG_STAY_MAX_TERM_MONTHS, LongStayQuoteError, longStayOpen } from "./fees.js";
 import { buildLease, addMonths, leaseHash, leaseRulesFrom, LEASE_VERSION, type LeaseInput } from "./lease.js";
@@ -21,6 +22,7 @@ import { CONFIRM_WITHIN_HOURS, logEvent, MAX_OPEN_REQUESTS_PER_TENANT, moveTenan
 import { isTenancyStatus, RESERVATION_HOLD_STATUSES, TENANCY_DATE_HOLD_STATUSES } from "./tenancyState.js";
 import { isLongStayPropertyType } from "./fees.js";
 import { inspectionRefusal } from "./inspection.js";
+import { addonContext, addonLineFor, addonLines, addonRoomLabel, clampTurnover, termsForLine, type AddonLine, leaseCalendarRefusal, lockPropertyCalendar, MONTHLY_ON_SALE_WHERE, takesMonthly, type AddonContext } from "./leaseBlock.js";
 
 /** Payment is allowed up to 60 days before move-in, so an offer cannot reach further out. */
 export const MAX_DAYS_TO_MOVE_IN = 60;
@@ -41,13 +43,44 @@ const isoDay = (value: Date | string | null | undefined) => (value ? new Date(va
 async function loadListing(db: any, propertyId: number) {
   const property = await db.property.findUnique({
     where: { id: propertyId },
-    select: { id: true, ownerId: true, status: true, rentalMode: true, title: true, district: true, regionName: true, longStayListing: true, services: true },
+    select: { id: true, ownerId: true, status: true, rentalMode: true, title: true, district: true, regionName: true, roomsSpec: true, longStayListing: true, services: true },
   });
   const terms = rowToTerms(property?.longStayListing);
-  if (!property || property.status !== "APPROVED" || property.rentalMode !== "LONG_STAY" || !terms) {
+  if (!property || property.status !== "APPROVED" || !takesMonthly(property) || !terms) {
     throw new TenancyError("This home is no longer offered for long stays.", 409);
   }
   return { property, terms };
+}
+
+/**
+ * The unit type a tenant rents on a monthly add-on: the one asked for, or the
+ * only one. Null for the whole place.
+ */
+function chosenLine(listing: any, roomCode: string | null | undefined): AddonLine | null {
+  const lines = addonLines(listing);
+  if (!lines) return null;
+  if (!roomCode) {
+    if (lines.length === 1) return lines[0];
+    throw new TenancyError("Choose which unit type to rent.", 400);
+  }
+  const line = addonLineFor(listing, roomCode);
+  if (!line) throw new TenancyError("This unit type is not let by the month.", 409);
+  return line;
+}
+
+/** The lease's [move-in, end + turnover) on the nightly calendar, for the add-on check. */
+function addonRange(listing: { turnoverDays?: number | null }, moveIn: string, end: string) {
+  return { start: moveIn, end: addDays(end, clampTurnover(listing?.turnoverDays ?? 0)) };
+}
+
+/**
+ * Monthly add-on: the lease must fit the shared calendar (nightly bookings,
+ * blocks, NRMS holds, other leases) night by night. A renewal by the same
+ * tenant starts on the previous lease's end with no turnover gap.
+ */
+async function assertAddonCalendarFree(db: any, ctx: AddonContext, listing: any, tenancy: { id: number; tenantId: number }, moveIn: string, end: string) {
+  const refusal = await leaseCalendarRefusal(db, ctx, addonRange(listing, moveIn, end), { tenancyId: tenancy.id || undefined, tenantId: tenancy.tenantId, moveIn });
+  if (refusal) throw new TenancyError(refusal, 409, "HOME_RESERVED");
 }
 
 /** Checks an offer's dates and term against the listing; returns the end date. */
@@ -77,16 +110,26 @@ async function assertDatesFree(db: any, tenancy: { id: number; propertyId: numbe
   if (clash) throw new TenancyError("These dates overlap another tenancy on this home. Choose a later move-in.", 409);
 }
 
+// Only compare values the tenant is asked to accept. Server-computed
+// versions also protect requests made from a stale browser tab.
+function quoteVersion(terms: ReturnType<typeof rowToTerms>, months: number, quote: ReturnType<typeof quoteLongStayTerm>, room: string | null) {
+  return createHash("sha256").update(JSON.stringify([room, months, terms, quote.monthlyRent,
+    quote.upfrontMonths, quote.tenantFee, quote.bookingAmount, quote.balanceDue])).digest("hex");
+}
+
 /** What a term of a home would cost, from the listing and today's rates (before reserving). */
-export async function quoteForHome(db: any, propertyKey: string, termMonths: number) {
-  const property = await db.property.findFirst({ where: { nrmsBookingKey: propertyKey, status: "APPROVED", rentalMode: "LONG_STAY" }, select: { id: true } });
+export async function quoteForHome(db: any, propertyKey: string, termMonths: number, roomCode?: string | null) {
+  const property = await db.property.findFirst({ where: { nrmsBookingKey: propertyKey, status: "APPROVED", ...MONTHLY_ON_SALE_WHERE }, select: { id: true } });
   if (!property) throw new TenancyError("This home is not available for long stays.", 404);
-  const { terms } = await loadListing(db, property.id);
+  const { property: loaded, terms: listingTerms } = await loadListing(db, property.id);
+  const onAddon = Boolean(addonContext(loaded));
+  const line = onAddon ? chosenLine(loaded.longStayListing, roomCode) : null;
+  const terms = termsForLine(listingTerms, line);
   const max = terms.maxTermMonths ?? LONG_STAY_MAX_TERM_MONTHS;
   if (termMonths < terms.minTermMonths || termMonths > max) throw new TenancyError(`Choose a term from ${terms.minTermMonths} to ${max} months.`);
   try {
     const quote = quoteLongStayTerm(terms, termMonths, await currentLongStayRates(db));
-    return { ...quote, listedRent: terms.monthlyRent, discountPercent: discountForTerm(terms, termMonths) };
+    return { ...quote, quoteVersion: quoteVersion(terms, termMonths, quote, onAddon ? line?.roomCode ?? null : null), listedRent: terms.monthlyRent, discountPercent: discountForTerm(terms, termMonths) };
   } catch (error) {
     if (error instanceof LongStayQuoteError) throw new TenancyError(error.message);
     throw error;
@@ -102,11 +145,21 @@ export async function cancelClashingReservations(db: any, confirmed: { id: numbe
   const b = isoDay(confirmed.endDate);
   if (!a || !b) return [];
   const pending = await db.tenancy.findMany({ where: { propertyId: confirmed.propertyId, id: { not: confirmed.id }, status: "OFFERED" } });
+  // Monthly add-on: several rooms may be let at once, so a reservation closes only if it no longer fits the calendar.
+  const property = pending.length
+    ? await db.property.findUnique({ where: { id: confirmed.propertyId }, select: { id: true, rentalMode: true, longStayListing: true } })
+    : null;
   const closed: number[] = [];
   for (const t of pending) {
     const x = isoDay(t.moveInDate);
     const y = isoDay(t.endDate);
-    if (!x || !y || !(x < b && a < y)) continue;
+    if (!x || !y) continue;
+    // Each reservation is checked on its own unit type's share of the calendar.
+    const ctx = property ? addonContext(property, t.roomCode ?? null) : null;
+    if (ctx) {
+      const refusal = await leaseCalendarRefusal(db, ctx, addonRange(property!.longStayListing, x, y), { tenancyId: t.id, tenantId: t.tenantId, moveIn: x });
+      if (!refusal) continue;
+    } else if (!(x < b && a < y)) continue;
     try {
       await moveTenancy(db, t, "CANCELLED", "SYSTEM", null, { cancelledAt: new Date(), cancelledBy: "SYSTEM", cancelReason: "Another tenant was confirmed for these dates." }, { reason: "DATES_TAKEN" });
       closed.push(t.tenantId);
@@ -135,11 +188,35 @@ export async function lapseUnansweredReservations(db: any, now = new Date()): Pr
 
 /** The living rules saved on a listing (services.houseRules), as lease sentences. */
 export function houseRulesOf(services: unknown): string[] {
+  return leaseRulesFrom(rawHouseRulesOf(services));
+}
+
+function rawHouseRulesOf(services: unknown): any {
   let value: any = services;
   if (typeof value === "string") {
-    try { value = JSON.parse(value); } catch { return []; }
+    try { value = JSON.parse(value); } catch { return null; }
   }
-  return leaseRulesFrom(value && typeof value === "object" ? value.houseRules : null);
+  return value && typeof value === "object" && value.houseRules && typeof value.houseRules === "object" ? value.houseRules : null;
+}
+
+/**
+ * The raw living rules the lease uses. A monthly add-on keeps its own on the
+ * add-on (residencyRules), because the nightly listing's house rules are for
+ * nightly guests; a monthly home keeps them in services.houseRules.
+ */
+export function rawLivingRulesFor(listing: { kind?: string | null; residencyRules?: unknown } | null | undefined, services: unknown): any {
+  if (listing?.kind === "ADDON") {
+    const r: any = listing.residencyRules && typeof listing.residencyRules === "object" ? listing.residencyRules : null;
+    if (!r) return null;
+    const { smokingPolicy, overnightGuests, overnightNights, quietHours, other } = r;
+    return { smokingPolicy: smokingPolicy ?? null, overnightGuests: overnightGuests ?? null, overnightNights: overnightNights ?? null, quietHours: quietHours ?? null, other: other ?? null };
+  }
+  return rawHouseRulesOf(services);
+}
+
+/** The living rules for a listing, as lease sentences. */
+export function livingRulesFor(listing: { kind?: string | null; residencyRules?: unknown } | null | undefined, services: unknown): string[] {
+  return leaseRulesFrom(rawLivingRulesFor(listing, services));
 }
 
 /** Whether a reservation is past the landlord's 24 hours to confirm. */
@@ -153,13 +230,16 @@ export function reservationLapsed(tenancy: { status: string; offeredAt?: Date | 
  * public key only (never a row id), must be an approved long-stay home with a
  * current NoLSAF inspection, and the tenant cannot be its landlord.
  */
-export async function createReservation(db: any, input: { tenantId: number; propertyKey: string; moveInDate: string; termMonths: number }, today = todayInEat(), now = new Date()) {
+export async function createReservation(db: any, input: { tenantId: number; propertyKey: string; moveInDate: string; termMonths: number; quoteVersion?: string; roomCode?: string | null }, today = todayInEat(), now = new Date()) {
   if (!longStayOpen()) throw new TenancyError("Long stays are not open yet.", 403);
   const property = await db.property.findFirst({
-    where: { nrmsBookingKey: input.propertyKey, status: "APPROVED", rentalMode: "LONG_STAY" },
-    select: { id: true, ownerId: true, type: true, title: true, longStayListing: true },
+    where: { nrmsBookingKey: input.propertyKey, status: "APPROVED", ...MONTHLY_ON_SALE_WHERE },
+    select: { id: true, ownerId: true, type: true, title: true, rentalMode: true, longStayListing: true },
   });
-  const terms = rowToTerms(property?.longStayListing);
+  const listingTerms = rowToTerms(property?.longStayListing);
+  // On an add-on the tenant rents one unit type, at that type's rent.
+  const line = property && listingTerms && addonContext(property) ? chosenLine(property.longStayListing, input.roomCode) : null;
+  const terms = listingTerms ? termsForLine(listingTerms, line) : null;
   if (!property || !terms || !isLongStayPropertyType(property.type)) throw new TenancyError("This home is not available for long stays.", 404);
   if (property.ownerId === input.tenantId) throw new TenancyError("You cannot reserve your own home.", 403);
   if (landlordGateRefusal(await landlordGate(db, property.ownerId))) throw new TenancyError("This home is not taking reservations right now.", 409);
@@ -173,8 +253,16 @@ export async function createReservation(db: any, input: { tenantId: number; prop
   ]);
   if (mine) throw new TenancyError("You already reserved this home. Open it in your long stays.", 409);
   if (openCount >= MAX_OPEN_REQUESTS_PER_TENANT) throw new TenancyError(`You can hold ${MAX_OPEN_REQUESTS_PER_TENANT} reservations at a time. Close one first.`, 429);
-  await assertDatesFree(db, { id: 0, propertyId: property.id }, input.moveInDate, end);
+  const ctx = addonContext(property, line?.roomCode ?? null);
+  // A reservation holds nothing yet: this is an early answer. The landlord's confirm checks again under the lock.
+  if (ctx) await assertAddonCalendarFree(db, ctx, property.longStayListing, { id: 0, tenantId: input.tenantId }, input.moveInDate, end);
+  else await assertDatesFree(db, { id: 0, propertyId: property.id }, input.moveInDate, end);
 
+  const original = quoteLongStayTerm(terms, input.termMonths, await currentLongStayRates(db));
+  const version = quoteVersion(terms, input.termMonths, original, ctx?.roomCode ?? null);
+  if (input.quoteVersion && input.quoteVersion !== version) {
+    throw new TenancyError("The quote changed. Reload and review the new terms before reserving.", 409, "QUOTE_CHANGED");
+  }
   const tenancy = await db.tenancy.create({
     data: {
       publicRef: newTenancyRef(),
@@ -182,6 +270,8 @@ export async function createReservation(db: any, input: { tenantId: number; prop
       landlordId: property.ownerId,
       tenantId: input.tenantId,
       status: "OFFERED",
+      termsSnapshot: { requestedVersion: version, requestedTerms: terms, requestedQuote: original },
+      roomCode: ctx ? ctx.roomCode : null,
       currency: terms.currency,
       moveInDate: new Date(`${input.moveInDate}T00:00:00Z`),
       termMonths: input.termMonths,
@@ -189,7 +279,7 @@ export async function createReservation(db: any, input: { tenantId: number; prop
       offeredAt: now,
     },
   });
-  await logEvent(db, tenancy.id, input.tenantId, "TENANT", "RESERVATION_REQUESTED", { toStatus: "OFFERED", data: { moveInDate: input.moveInDate, termMonths: input.termMonths } });
+  await logEvent(db, tenancy.id, input.tenantId, "TENANT", "RESERVATION_REQUESTED", { toStatus: "OFFERED", data: { moveInDate: input.moveInDate, termMonths: input.termMonths, quoteVersion: version, currency: terms.currency, monthlyRent: original.monthlyRent, bookingAmount: original.bookingAmount, balanceDue: original.balanceDue } });
   return { tenancy, property };
 }
 
@@ -204,12 +294,23 @@ export async function acceptOffer(db: any, tenancy: any, landlordId: number, tod
   if (reservationLapsed(tenancy)) throw new TenancyError("The 24 hours to confirm this reservation have passed.", 409);
   const refusal = landlordGateRefusal(await landlordGate(db, landlordId));
   if (refusal) throw new TenancyError(refusal, 403);
-  const { property, terms } = await loadListing(db, tenancy.propertyId);
+  const { property, terms: listingTerms } = await loadListing(db, tenancy.propertyId);
+  // The reserved unit type's rent: the lease and the money are frozen at it.
+  const terms = termsForLine(listingTerms, addonLineFor(property.longStayListing, tenancy.roomCode));
   const inspection = await inspectionRefusal(db, tenancy.propertyId, today);
   if (inspection) throw new TenancyError(inspection, 409);
   const moveIn = isoDay(tenancy.moveInDate)!;
   const end = checkOfferTerms(terms, { moveInDate: moveIn, termMonths: tenancy.termMonths }, today);
-  await assertDatesFree(db, tenancy, moveIn, end);
+  const ctx = addonContext(property, tenancy.roomCode ?? null);
+  if (ctx) {
+    // Same row lock as nightly booking: a nightly guest and this lease can never both take the last room.
+    // The lease's block is written by the ACCEPTED move below, inside this transaction.
+    await lockPropertyCalendar(db, property.id);
+    if (tenancy.roomCode !== ctx.roomCode || ctx.maxLeases < 1) throw new TenancyError("The room offered by the month changed since this reservation. Ask the tenant to reserve again.", 409);
+    await assertAddonCalendarFree(db, ctx, property.longStayListing, tenancy, moveIn, end);
+  } else {
+    await assertDatesFree(db, tenancy, moveIn, end);
+  }
 
   const rates = await currentLongStayRates(db);
   let quote;
@@ -219,6 +320,11 @@ export async function acceptOffer(db: any, tenancy: any, landlordId: number, tod
   } catch (error) {
     if (error instanceof LongStayQuoteError) throw new TenancyError(error.message);
     throw error;
+  }
+
+  const requested = tenancy.termsSnapshot?.requestedVersion;
+  if (requested && requested !== quoteVersion(terms, tenancy.termMonths, quote, ctx?.roomCode ?? null)) {
+    throw new TenancyError("The terms changed after this request. Decline it and ask the tenant to review the new quote and reserve again.", 409, "QUOTE_CHANGED");
   }
 
   const [tenant, landlord] = await Promise.all([
@@ -248,7 +354,9 @@ export async function acceptOffer(db: any, tenancy: any, landlordId: number, tod
     petsAllowed: terms.residencyRules?.petsAllowed ?? null,
     maxOccupants: terms.residencyRules?.maxOccupants ?? null,
     ...(discountForTerm(terms, tenancy.termMonths) ? { listedRent: terms.monthlyRent, discountPercent: discountForTerm(terms, tenancy.termMonths) } : {}),
-    ...(houseRulesOf(property.services).length ? { houseRules: houseRulesOf(property.services) } : {}),
+    ...(livingRulesFor(property.longStayListing, property.services).length ? { houseRules: livingRulesFor(property.longStayListing, property.services) } : {}),
+    // One room let by the month: the lease names that room, not the whole property.
+    ...(ctx?.roomCode ? { roomLet: addonRoomLabel(property.roomsSpec, ctx.roomCode) } : {}),
   };
   const text = buildLease(leaseInput);
 
@@ -266,7 +374,7 @@ export async function acceptOffer(db: any, tenancy: any, landlordId: number, tod
     landlordCommission: quote.landlordCommission,
     bookingAmount: quote.bookingAmount,
     balanceDue: quote.balanceDue,
-    termsSnapshot: { listing: terms, lease: leaseInput, landlordPayout: quote.landlordPayout },
+    termsSnapshot: { ...(requested ? tenancy.termsSnapshot : {}), listing: terms, lease: leaseInput, landlordPayout: quote.landlordPayout },
     leaseVersion: LEASE_VERSION,
     leaseHash: leaseHash(text),
     tenantLeaseAcceptedAt: null,

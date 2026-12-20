@@ -11,7 +11,7 @@
  * Rides, distances and long-stay inspections all use this pin.
  */
 import { useEffect, useMemo, useState } from "react";
-import { AlertTriangle, Check, CheckCircle2, Copy, ExternalLink, Loader2, MapPin, Navigation, Pencil, ScanEye } from "lucide-react";
+import { AlertTriangle, Check, CheckCircle2, Copy, ExternalLink, Loader2, Lock, LockOpen, MapPin, Navigation, Pencil, ScanEye } from "lucide-react";
 import { PIN_MISMATCH_KM, addressLine, geocodeTz, haversineKm, type PinAddress } from "./PropertyPinEditor";
 
 type Point = { lat: number; lng: number };
@@ -38,12 +38,20 @@ async function placeOfPin(p: Point): Promise<string | null> {
   }
 }
 
-export default function AdminPinMap({ latitude, longitude, address, onFix }: {
+export default function AdminPinMap({ latitude, longitude, address, onFix, verifiedAt, onVerify, onUnlock, lockBusy }: {
   latitude: number | null;
   longitude: number | null;
   address: PinAddress;
   onFix: () => void;
+  /** Set when an admin verified the pin: locked against owner-side edits. */
+  verifiedAt?: string | null;
+  /** Lock a live listing's pin now (approval can lock it too). */
+  onVerify?: () => void;
+  onUnlock?: (reason: string) => void;
+  lockBusy?: boolean;
 }) {
+  const [unlocking, setUnlocking] = useState(false);
+  const [unlockReason, setUnlockReason] = useState("");
   const pin: Point | null = latitude != null && longitude != null && Number.isFinite(latitude) && Number.isFinite(longitude) && !(latitude === 0 && longitude === 0)
     ? { lat: latitude, lng: longitude }
     : null;
@@ -125,8 +133,15 @@ export default function AdminPinMap({ latitude, longitude, address, onFix }: {
             <p className="m-0 mt-0.5 truncate text-sm text-slate-500">{addr || "No address given"}</p>
           </div>
         </div>
-        <span className={`inline-flex items-center gap-2 self-start rounded-lg px-3 py-1.5 text-[12.5px] font-semibold ring-1 ring-inset sm:self-auto ${status.cls}`}>
-          <status.Icon className={`h-4 w-4 ${tone === "checking" ? "animate-spin" : ""}`} />{status.text}
+        <span className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+          {verifiedAt ? (
+            <span className="inline-flex items-center gap-1.5 rounded-lg bg-[#02665e] px-3 py-1.5 text-[12.5px] font-semibold text-white" title={`Verified ${new Date(verifiedAt).toLocaleString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "Africa/Dar_es_Salaam" })}`}>
+              <Lock className="h-3.5 w-3.5" />Verified, locked
+            </span>
+          ) : null}
+          <span className={`inline-flex items-center gap-2 rounded-lg px-3 py-1.5 text-[12.5px] font-semibold ring-1 ring-inset ${status.cls}`}>
+            <status.Icon className={`h-4 w-4 ${tone === "checking" ? "animate-spin" : ""}`} />{status.text}
+          </span>
         </span>
       </div>
 
@@ -223,6 +238,30 @@ export default function AdminPinMap({ latitude, longitude, address, onFix }: {
               </>
             ) : null}
           </div>
+          {pin && (verifiedAt ? onUnlock : onVerify) ? (
+            <div className="flex flex-wrap items-center gap-2 border-0 border-t border-dashed border-slate-200 pt-3">
+              {verifiedAt && unlocking ? (
+                <>
+                  <input value={unlockReason} onChange={(e) => setUnlockReason(e.target.value)} maxLength={500} autoFocus placeholder="Why unlock? (for the audit log)"
+                    className="h-9 min-w-0 flex-1 rounded-lg border border-solid border-slate-300 px-2.5 text-[13px] outline-none focus:border-[#02665e] [font-family:inherit]" />
+                  <button type="button" disabled={lockBusy || unlockReason.trim().length < 5} onClick={() => { onUnlock?.(unlockReason.trim()); setUnlocking(false); setUnlockReason(""); }}
+                    className={`${btn} cursor-pointer border-0 bg-red-600 text-white hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-50`}>
+                    {lockBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <LockOpen className="h-4 w-4" />}Unlock
+                  </button>
+                  <button type="button" onClick={() => { setUnlocking(false); setUnlockReason(""); }} className={`${btn} cursor-pointer border-0 bg-transparent text-slate-500 hover:text-slate-800`}>Cancel</button>
+                </>
+              ) : verifiedAt ? (
+                <button type="button" disabled={lockBusy} onClick={() => setUnlocking(true)} className={`${btn} cursor-pointer border-0 bg-transparent px-0 text-slate-500 hover:text-red-700 disabled:opacity-50`}>
+                  {lockBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <LockOpen className="h-4 w-4" />}Unlock the pin
+                </button>
+              ) : (
+                <button type="button" disabled={lockBusy || far} onClick={onVerify} title={far ? "Fix the pin first" : undefined}
+                  className={`${btn} cursor-pointer border-0 bg-[#02665e]/10 text-[#02665e] hover:bg-[#02665e]/15 disabled:cursor-not-allowed disabled:opacity-50`}>
+                  {lockBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Lock className="h-4 w-4" />}Verify and lock the pin
+                </button>
+              )}
+            </div>
+          ) : null}
         </div>
       </div>
     </div>

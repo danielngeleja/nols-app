@@ -1,6 +1,9 @@
 import { Router } from "express";
 import { currentLongStayRates, publicLongStayPrice, publicLongStayView, todayInEat } from "../lib/longStay/listing.js";
 import { publicInspectionReport } from "../lib/longStay/inspection.js";
+import { publicAddonOffer } from "../lib/longStay/addon.js";
+import { toBrowseCard } from "../lib/publicPropertyDto.js";
+import { addonOnSale, MONTHLY_ON_SALE_WHERE } from "../lib/longStay/leaseBlock.js";
 import { isLongStayCurrency, LONG_STAY_MAX_TERM_MONTHS, LONG_STAY_TERM_MONTHS, longStayOpen } from "../lib/longStay/fees.js";
 import { extractPublicKeyFromSlug } from "../lib/publicPropertyKey.js";
 import type { RequestHandler } from "express";
@@ -340,27 +343,27 @@ async function resolveLegacyPhotoUrls(propertyId: number, limit = 24): Promise<s
  * GET /api/public/properties
  * Public browse/search endpoint for APPROVED properties only.
  */
-async function browseCards(rows: Array<any>) {
-  const ids = rows.filter((row) => row.rentalMode === "LONG_STAY").map((row) => Number(row.id));
+async function browseCards(rows: Array<any>, monthlySearch: boolean) {
+  const ids = rows.map((row) => Number(row.id));
   if (!ids.length) return attachReviewRatings(rows.map(toPublicCard));
 
   const [terms, inspections] = await Promise.all([
     prisma.longStayListing.findMany({
-      where: { propertyId: { in: ids } },
-      select: { propertyId: true, monthlyRent: true, currency: true },
+      where: { propertyId: { in: ids }, OR: [{ kind: "HOME" }, { kind: "ADDON", addonStatus: "APPROVED" }] },
+      select: { propertyId: true, monthlyRent: true, currency: true, kind: true, addonStatus: true },
     }),
     prisma.longStayInspection.findMany({
       where: { propertyId: { in: ids }, status: "PASSED", validUntil: { gte: new Date(`${todayInEat()}T00:00:00Z`) } },
       select: { propertyId: true },
     }),
   ]);
-  const byProperty = new Map(terms.map((row) => [row.propertyId, row]));
+  const byProperty = new Map<number, (typeof terms)[number]>(terms.map((row) => [row.propertyId, row] as const));
   const inspected = new Set(inspections.map((row) => row.propertyId));
-  return attachReviewRatings(rows.map((row) => toPublicCard({
-    ...row,
-    longStayListing: byProperty.get(Number(row.id)),
-    longStayInspected: inspected.has(Number(row.id)),
-  })));
+  return attachReviewRatings(rows.flatMap(row => {
+    const terms = byProperty.get(Number(row.id));
+    const card = toBrowseCard(row, terms, inspected.has(Number(row.id)), monthlySearch);
+    return card ? [card] : [];
+  }));
 }
 
 const listPublicProperties: RequestHandler = async (req, res) => {
@@ -416,7 +419,7 @@ const listPublicProperties: RequestHandler = async (req, res) => {
 
   const where: any = {
     status: "APPROVED",
-    ...(rental ? { rentalMode: rental } : {}),
+    ...(isLongStay ? { AND: [MONTHLY_ON_SALE_WHERE] } : rental ? { rentalMode: rental } : {}),
   };
 
   // IMPORTANT: Do not filter via relation `tourismSite.slug` here.
@@ -558,7 +561,11 @@ const listPublicProperties: RequestHandler = async (req, res) => {
         ...(noDeposit ? { securityDepositMonths: 0 } : {}),
       } };
     }
-    if (minBedrooms) where.totalBedrooms = { gte: minBedrooms };
+    if (minBedrooms) {
+      where.totalBedrooms = { gte: minBedrooms };
+      // A single room does not include the other bedrooms on the property.
+      if (minBedrooms > 1) where.AND.push({ longStayListing: { is: { roomCode: null } } });
+    }
     if (inspectedOn) {
       where.longStayInspections = { some: { status: "PASSED", validUntil: { gte: new Date(`${inspectedOn}T00:00:00Z`) } } };
     }
@@ -621,7 +628,7 @@ const listPublicProperties: RequestHandler = async (req, res) => {
 
           try {
             const isParkBrowse =
-              !hasLongStayFilters &&
+              !isLongStay && !hasLongStayFilters &&
               !!tourismSiteSlug &&
               !q &&
               !region &&
@@ -639,7 +646,7 @@ const listPublicProperties: RequestHandler = async (req, res) => {
               sort !== "price_desc";
 
             const isSimpleBrowse =
-              !hasLongStayFilters &&
+              !isLongStay && !hasLongStayFilters &&
               !q &&
               !region &&
               !district &&
@@ -657,7 +664,7 @@ const listPublicProperties: RequestHandler = async (req, res) => {
               sort !== "price_desc";
 
             const isLatestApprovedTypeBrowse =
-              !hasLongStayFilters &&
+              !isLongStay && !hasLongStayFilters &&
               sort === "latest_approved" &&
               types.length > 0 &&
               !q &&
@@ -947,7 +954,7 @@ const listPublicProperties: RequestHandler = async (req, res) => {
                 (fbItems as any[]).map((p: any) => Number(p.id)).filter((n: number) => Number.isFinite(n))
               );
               const fbItemsWithImages = applyPrimaryImages(fbItems as any[], fbImgMap);
-              const dto = await browseCards(fbItemsWithImages);
+              const dto = await browseCards(fbItemsWithImages, isLongStay);
               return {
                 items: dto,
                 total: fbCnt as number,
@@ -996,7 +1003,7 @@ const listPublicProperties: RequestHandler = async (req, res) => {
             total = minCnt as number;
           }
 
-          const dto = await browseCards(items);
+          const dto = await browseCards(items, isLongStay);
           return { items: dto, total, page, pageSize };
         },
         {
@@ -1180,6 +1187,16 @@ const getPublicProperty: RequestHandler = async (req, res) => {
             (dto as any).rentalMode = "NIGHTLY";
             // Event hire on this stay, if approved and still on the approved terms (docs/SALES_AGENCY_EVENT_HIRE_STRATEGY.md).
             (dto as any).eventHire = publicEventHireView(p.eventHire, { photos: legacyPhotos, photoAreas: p.photoAreas });
+            // Monthly add-on (docs/LONG_STAY_RENTALS.md section 16): the same listing also lets a room by the month.
+            if (addonOnSale(p.longStayListing)) {
+              try {
+                (dto as any).monthly = await publicAddonOffer(prisma, id, p.longStayListing, p.roomsSpec);
+              } catch (error) {
+                // Never advertise unchecked dates. Nightly reservations still check their own inventory.
+                console.warn("Monthly calendar unavailable", { propertyId: id, error });
+                (dto as any).monthly = null;
+              }
+            }
           }
           return { property: dto };
         },
@@ -1775,7 +1792,7 @@ router.get("/availability", (async (req, res) => {
   const items = await Promise.all(
     ids.map(async (id) => {
       try {
-        const result = await calculateAvailability(id, startDate, endDate, roomCode, roomType);
+        const result = await calculateAvailability(id, startDate, endDate, roomCode, roomType, { marketplace: true });
         // Sellable, not physically free: an owner who closed these dates in
         // NRMS must read as unavailable here, or a guest is walked all the way
         // to payment before anything objects.
@@ -1903,7 +1920,7 @@ router.get("/:idOrSlug/long-stay-payment-guide.pdf", limitPaymentGuide as Reques
   const publicKey = extractPublicKeyFromSlug(String(req.params.idOrSlug ?? ""));
   if (!publicKey) return res.status(404).json({ error: "Property not found." });
   const property = await prisma.property.findFirst({
-    where: { nrmsBookingKey: publicKey, status: "APPROVED", rentalMode: "LONG_STAY" },
+    where: { nrmsBookingKey: publicKey, status: "APPROVED", ...MONTHLY_ON_SALE_WHERE },
     select: { title: true, district: true, regionName: true, longStayListing: true },
   });
   const terms = property?.longStayListing ? publicLongStayView(property.longStayListing, []) : null;

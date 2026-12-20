@@ -11,7 +11,7 @@
  */
 import { createHash } from "node:crypto";
 
-export const LEASE_VERSION = "LS-2026.11c-draft";
+export const LEASE_VERSION = "LS-2026.12a-draft";
 
 export type LeaseInput = {
   tenancyRef: string;
@@ -40,6 +40,13 @@ export type LeaseInput = {
   discountPercent?: number;
   /** The listing's own living rules, already in plain sentences (leaseRulesFrom). */
   houseRules?: string[];
+  /**
+   * Set only when one room of a nightly listing is let by the month (the
+   * monthly add-on): the room type let. The Premises are then that one room,
+   * not the whole property. Absent, the text is unchanged, so leases accepted
+   * before this field existed still match their fingerprint.
+   */
+  roomLet?: string;
 };
 
 /**
@@ -108,7 +115,9 @@ export function buildLease(input: LeaseInput): string {
   const methods = input.balanceMethods.map((x) => (x === "BANK" ? "bank transfer" : "mobile money")).join(" or ") || "bank transfer";
   const prepaidTotal = input.monthlyRent * input.upfrontMonths;
   const depositAmount = input.monthlyRent * input.securityDepositMonths;
-  const home = `${input.homeTitle}${input.homeArea ? `, ${input.homeArea}` : ""}`;
+  const place = `${input.homeTitle}${input.homeArea ? `, ${input.homeArea}` : ""}`;
+  const room = input.roomLet ? input.roomLet.replace(/\s+/g, " ").trim().slice(0, 120) : "";
+  const home = room ? `One ${room} room (or unit) at ${place}, assigned by the Landlord at move-in` : place;
   const rentLine = `${m(input.monthlyRent)} per month${input.discountPercent && input.listedRent ? ` (listed at ${m(input.listedRent)}, less ${input.discountPercent}% for a ${input.termMonths}-month term)` : ""}`;
   const op = LEASE_OPERATOR;
 
@@ -154,6 +163,11 @@ export function buildLease(input: LeaseInput): string {
     `2. Grant of the tenancy`,
     `2.1 In consideration of the Rent and the Tenant's obligations in this Agreement, the Landlord lets the Premises to the Tenant for the Term, for use as a private residence only.`,
     `2.2 This Agreement creates the relationship of landlord and tenant between the Landlord and the Tenant only.`,
+    ...(room ? [
+      `2.3 The Premises are one room (or unit) of the type stated in the Particulars, within a property whose other rooms the Landlord may let to other tenants or to guests by the night. The Landlord shall assign the room at the move-in walk-through under clause 7.1 and record it in the App, and shall not move the Tenant to another room during the Term without the Tenant's written consent.`,
+      `2.4 The Tenant may use the entrances, corridors, stairs, parking and any shared kitchen, lounge or outdoor areas of the property that the listing shows as shared, in common with the Landlord's other tenants and guests, and shall leave them clean and free of the Tenant's belongings. Rooms let to other people are not part of the Premises.`,
+      `2.5 Where a utility payable by the Tenant is not separately metered for the room, the Tenant shall pay a fair share of it, agreed in writing between the Parties before move-in.`,
+    ] : []),
     ``,
     `3. The role of ${op.platform}`,
     `3.1 ${op.platform} is not a party to this Agreement and is not the agent of either Party. ${op.platform} provides the App, receives and holds the Booking Payment until move-in is confirmed under clause 7, pays the first month's rent to the Landlord less its commission, and keeps the records described in clause 15.`,
@@ -239,11 +253,11 @@ export function buildLease(input: LeaseInput): string {
     `15.4 Nothing in this clause limits either Party's rights against the other under this Agreement or the law.`,
     ``,
     `16. Personal data`,
-    `16.1 ${op.legalName} is registered as a data controller with the Personal Data Protection Commission (Registration No. ${op.dataControllerRegistration}) and processes the Parties' personal data in accordance with the Personal Data Protection Act, 2022 and the ${op.platform} Privacy Policy.`,
+    `16.1 ${op.legalName} is registered as a data controller with the Personal Data Protection Commission (Registration No. ${op.dataControllerRegistration}) and processes the Parties' personal data in accordance with the Personal Data Protection Act, 2022 (Act No. 11 of 2022) and the ${op.platform} Privacy Policy.`,
     `16.2 Each Party's name and telephone number are shared with the other Party only after the Booking Payment is made. Each Party shall use the other's personal data only for this tenancy, keep it confidential, and not disclose it except as the law requires.`,
     ``,
     `17. Taxes, stamp duty and registration`,
-    `17.1 The Landlord is responsible for any tax on the rental income from the Premises, including under the Income Tax Act.`,
+    `17.1 The Landlord is responsible for any tax on the rental income from the Premises, including under the Income Tax Act (Cap. 332).`,
     `17.2 Any stamp duty or registration fee payable on this Agreement shall be borne equally by the Parties unless the law provides otherwise. Either Party may present this Agreement for stamping or registration.`,
     ``,
     `18. Notices`,
@@ -252,10 +266,10 @@ export function buildLease(input: LeaseInput): string {
     `19. Disputes`,
     `19.1 The Parties shall first try in good faith to settle any dispute arising out of this Agreement by negotiation, which may be done through the App.`,
     `19.2 Either Party may ask ${op.platform} to help the Parties reach a settlement. ${op.platform} acts only as a facilitator; its view does not bind either Party and does not affect its own decisions under clauses 7, 8 and 15.`,
-    `19.3 A dispute not settled within 30 days may be referred by either Party to the District Land and Housing Tribunal or another court or tribunal of competent jurisdiction under the Land Disputes Courts Act.`,
+    `19.3 A dispute not settled within 30 days may be referred by either Party to the District Land and Housing Tribunal or another court or tribunal of competent jurisdiction under the Land Disputes Courts Act (Cap. 216).`,
     ``,
     `20. Governing law`,
-    `20.1 This Agreement is governed by the laws of the United Republic of Tanzania, including the Land Act, the Law of Contract Act, the Electronic Transactions Act and the Personal Data Protection Act, 2022. The covenants implied into leases by the Land Act apply except where this Agreement lawfully provides otherwise.`,
+    `20.1 This Agreement is governed by the laws of the United Republic of Tanzania, including the Land Act (Cap. 113), the Law of Contract Act (Cap. 345), the Electronic Transactions Act, 2015 (Act No. 13 of 2015) and the Personal Data Protection Act, 2022 (Act No. 11 of 2022). The covenants implied into leases by the Land Act apply except where this Agreement lawfully provides otherwise.`,
     ``,
     `21. Entire agreement`,
     `21.1 This Agreement, with the listing and the ${op.platform} Terms it refers to, is the entire agreement between the Parties about the tenancy, and replaces any earlier understanding about it. A variation is valid only if it is in writing and accepted by both Parties, through the App or otherwise.`,
@@ -268,7 +282,7 @@ export function buildLease(input: LeaseInput): string {
     `23.1 Each Party bears its own costs of preparing and accepting this Agreement, except as clause 17 provides.`,
     ``,
     `24. Electronic execution`,
-    `24.1 Each Party signs this Agreement by accepting it in the App. The Parties agree that this acceptance is an electronic signature under the Electronic Transactions Act and binds them as a handwritten signature would.`,
+    `24.1 Each Party signs this Agreement by accepting it in the App. The Parties agree that this acceptance is an electronic signature under the Electronic Transactions Act, 2015 (Act No. 13 of 2015) and binds them as a handwritten signature would.`,
     `24.2 ${op.platform} records who accepted this Agreement, when, and the SHA-256 fingerprint of this exact text. A copy whose fingerprint does not match is not this Agreement.`,
     ``,
     `EXECUTION`,

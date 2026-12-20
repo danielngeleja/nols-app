@@ -40,12 +40,14 @@ export function livingRuleLines(p: ReturnType<typeof leaseRulesPayload>): string
   return out;
 }
 
-export default function LeasePreviewDialog({ open, onClose, terms, houseRules, homeTitle }: {
+export default function LeasePreviewDialog({ open, onClose, terms, houseRules, homeTitle, roomLet }: {
   open: boolean;
   onClose: () => void;
   terms: unknown;
   houseRules: unknown;
   homeTitle?: string;
+  /** Monthly add-on letting one room: the room type, so the lease names that room. */
+  roomLet?: string | null;
 }) {
   const [text, setText] = useState<string | null>(null);
   const [version, setVersion] = useState("");
@@ -57,7 +59,7 @@ export default function LeasePreviewDialog({ open, onClose, terms, houseRules, h
     let active = true;
     setText(null);
     setError("");
-    apiClient.post<{ text: string; version: string }>(`${apiBase}/lease-preview`, { terms, houseRules, homeTitle: homeTitle || null })
+    apiClient.post<{ text: string; version: string }>(`${apiBase}/lease-preview`, { terms, houseRules, homeTitle: homeTitle || null, ...(roomLet ? { roomLet } : {}) })
       .then((r) => { if (active) { setText(r.data.text); setVersion(r.data.version); } })
       .catch((e) => { if (active) setError(e?.response?.data?.error || "Could not build the lease. Finish the monthly terms and try again."); });
     return () => { active = false; };
@@ -79,6 +81,7 @@ export default function LeasePreviewDialog({ open, onClose, terms, houseRules, h
       filename="NoLSAF lease sample.pdf"
       pdfFormat="a4"
       pdfFlow={LEASE_PDF_FLOW}
+      printOnly
       onClose={onClose}
     />
   );

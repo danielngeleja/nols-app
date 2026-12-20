@@ -17,13 +17,14 @@
  *  - The partner earns a flat fee for every report NoLSAF accepts (PASS or
  *    FAIL), never more for a pass, so passing a bad home pays nothing extra.
  */
-import { randomBytes } from "node:crypto";
+import { effectiveRoomSelectionCode, roomsSpecEntries, roomTypeNameFor } from "../roomSelectionCode.js";
+import { createHash, randomBytes } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { haversineMeters } from "../salesLeadVisits.js";
 import { isContractEarning } from "../salesPartner.js";
 import { sanitizeText } from "../sanitize.js";
-import { todayInEat } from "./listing.js";
+import { MONTHLY_AMENITIES, todayInEat } from "./listing.js";
 
 export class InspectionError extends Error {
   constructor(message: string, readonly status = 400) {
@@ -82,6 +83,54 @@ export const CHECKLIST: Array<{ key: string; label: string; required: boolean }>
   { key: "FURNISHING", label: "Furniture and appliances are as listed", required: false },
   { key: "UTILITIES_AS_LISTED", label: "Utilities included or excluded as listed", required: false },
 ];
+type MonthlyCheck = { key: string; label: string; required: true };
+const featureKey = (item: string) => item.toLowerCase().replace(/\b(free|included|inclusive|complimentary)\b/g, "").replace(/[^a-z0-9]/g, "")
+  .replace(/^(cctvcameras|securitycameras)$/, "cctv").replace(/^ac$/, "airconditioning");
+
+// Only read the selected unit's existing features. A neighbouring unit's CCTV
+// cannot stand in for this one's. Shared facilities apply across the property.
+export function inheritedAmenities(property: any, roomCode: string | null): string[] {
+  const rooms = roomsSpecEntries(property?.roomsSpec);
+  const room: any = roomCode == null ? (rooms.length === 1 ? rooms[0] : null)
+    : rooms.find(entry => effectiveRoomSelectionCode(entry) === roomCode);
+  const services = property?.services;
+  const items = [room?.amenities, room?.otherAmenities, room?.bathItems, services, services?.tags]
+    .flatMap(list => Array.isArray(list) ? list.filter((v): v is string => typeof v === "string") : []);
+  for (const [key, label] of [["cctv", "CCTV"], ["ac", "Air conditioning"]]) {
+    if (["1", "true", "yes"].includes(String(services?.[key]).toLowerCase())) items.push(label);
+  }
+  const existing = new Set(items.map(featureKey));
+  return Object.values(MONTHLY_AMENITIES).flat().filter(item => existing.has(featureKey(item)));
+}
+
+export function monthlyChecks(property: any): MonthlyCheck[] {
+  const listing = property?.longStayListing;
+  const groups = listing?.residencyRules?.monthlyAmenities;
+  if (listing?.kind !== "ADDON" || !Array.isArray(groups)) return [];
+  const checks = new Map<string, MonthlyCheck>();
+  for (const { roomCode, items } of groups) {
+    const inherited = new Set(inheritedAmenities(property, roomCode).map(featureKey));
+    const room = roomsSpecEntries(property.roomsSpec).find(entry => effectiveRoomSelectionCode(entry) === roomCode);
+    const name = roomCode ? roomTypeNameFor(room) || roomCode : "Whole home";
+    const target = roomCode && name !== roomCode ? name + " (" + roomCode + ")" : name;
+    for (const item of items) {
+      if (inherited.has(featureKey(item))) continue;
+      const key = "MONTHLY_" + createHash("sha256").update(JSON.stringify([roomCode, item])).digest("hex").slice(0, 24);
+      checks.set(key, { key, label: target + " · " + item, required: true });
+    }
+  }
+  return [...checks.values()];
+}
+
+export const inspectionPropertySelect = {
+  roomsSpec: true, services: true, longStayListing: { select: { kind: true, residencyRules: true } },
+} as const;
+
+export function coversMonthlyChecks(saved: any, checks: MonthlyCheck[]) {
+  return checks.every(check => saved?.[check.key] === "PASS" &&
+    Array.isArray(saved.monthlyChecks) && saved.monthlyChecks.some((item: any) => item.key === check.key));
+}
+
 const CHECK_KEYS = CHECKLIST.map((c) => c.key);
 const REQUIRED = CHECKLIST.filter((c) => c.required).map((c) => c.key);
 
@@ -101,7 +150,10 @@ export function inspectionEvidence(savedChecklist: unknown, photos: unknown) {
   const checklist: Record<string, z.infer<typeof checkAnswer>> = {};
   const findings: Record<string, z.infer<typeof findingSchema>> = {};
   const savedFindings = saved.findings && typeof saved.findings === "object" ? saved.findings as Record<string, unknown> : {};
-  for (const key of CHECK_KEYS) {
+  const extra = Array.isArray(saved.monthlyChecks) ? saved.monthlyChecks.filter(
+    item => typeof item?.label === "string" && /^MONTHLY_[a-f0-9]{24}$/.test(item.key) && item.required === true,
+  ) : [];
+  for (const key of [...CHECK_KEYS, ...extra.map(item => item.key)]) {
     const answer = checkAnswer.safeParse(saved[key]);
     if (!answer.success) continue;
     checklist[key] = answer.data;
@@ -112,7 +164,7 @@ export function inspectionEvidence(savedChecklist: unknown, photos: unknown) {
   }
   const photoCount = Array.isArray(photos) ? photos.length : 0;
   return {
-    checklist, findings, photoCount,
+    checklist, findings, photoCount, ...(extra.length ? { monthlyChecks: extra } : {}),
     photoLabels: photoCount === INSPECTION_PHOTO_COUNT ? INSPECTION_PHOTO_SLOTS.map(({ label }) => label) : [],
   };
 }
@@ -144,22 +196,24 @@ function addMonthsDay(day: string, months: number): string {
 const dayOf = (v: Date | string | null | undefined) => (v ? new Date(v).toISOString().slice(0, 10) : null);
 
 /** Checks the checklist is complete and consistent with the recommendation. */
-export function checkReport(report: InspectionReport, now = new Date()) {
+export function checkReport(report: InspectionReport, now = new Date(), extra: MonthlyCheck[] = []) {
+  const expected = [...CHECK_KEYS, ...extra.map(c => c.key)];
+  const required = [...REQUIRED, ...extra.map(c => c.key)];
   const keys = Object.keys(report.checklist);
-  if (keys.some((k) => !CHECK_KEYS.includes(k)) || CHECK_KEYS.some((k) => !keys.includes(k))) {
-    throw new InspectionError("Answer every item on the checklist.");
+  if (keys.some((k) => !expected.includes(k)) || expected.some((k) => !keys.includes(k))) {
+    throw new InspectionError(extra.length ? "Answer every item, including monthly amenities. Refresh the visit if the listing changed." : "Answer every item on the checklist.");
   }
-  const failed = REQUIRED.filter((k) => report.checklist[k] !== "PASS");
-  if (REQUIRED.some((k) => report.checklist[k] === "NA")) {
+  const failed = required.filter((k) => report.checklist[k] !== "PASS");
+  if (required.some((k) => report.checklist[k] === "NA")) {
     throw new InspectionError("Required items must be answered Yes or No.");
   }
   if (report.recommendation === "PASS" && failed.length) {
     throw new InspectionError("A home cannot pass while a required item is not met. Recommend FAIL, or check again.");
   }
-  if (Object.keys(report.findings).some((key) => !CHECK_KEYS.includes(key) || report.checklist[key] !== "FAIL")) {
+  if (Object.keys(report.findings).some((key) => !expected.includes(key) || report.checklist[key] !== "FAIL")) {
     throw new InspectionError("Findings can only be recorded for items answered No.");
   }
-  if (CHECK_KEYS.some((key) => report.checklist[key] === "FAIL" && !report.findings[key])) {
+  if (expected.some((key) => report.checklist[key] === "FAIL" && !report.findings[key])) {
     throw new InspectionError("Add a short finding for every item answered No.");
   }
   const captured = new Date(report.capturedAt);
@@ -325,9 +379,9 @@ export async function submitInspection(
   if (inspection.status !== "ASSIGNED" || inspection.salesPartnerId !== partnerId) throw new InspectionError("Not found", 404);
   if (photos.length !== INSPECTION_PHOTO_COUNT) throw new InspectionError(`Add exactly ${INSPECTION_PHOTO_COUNT} photos taken at the home.`);
   if (new Set(photos.map((p) => p.hash)).size !== photos.length) throw new InspectionError("Each photo must be a different picture.");
-  checkReport(report, now);
-
-  const property = await db.property.findUnique({ where: { id: inspection.propertyId }, select: { latitude: true, longitude: true } });
+  const property = await db.property.findUnique({ where: { id: inspection.propertyId }, select: { latitude: true, longitude: true, ...inspectionPropertySelect } });
+  const extra = monthlyChecks(property);
+  checkReport(report, now, extra);
   const { distanceMeters, flags } = evaluatePosition(report, property, now);
   const others = await db.longStayInspection.findMany({ where: { id: { not: inspection.id }, photos: { not: Prisma.DbNull } }, select: { photos: true }, take: 2000, orderBy: { id: "desc" } });
   const seen = new Set<string>(others.flatMap((o: any) => (Array.isArray(o.photos) ? o.photos.map((p: any) => String(p?.hash)) : [])));
@@ -337,7 +391,7 @@ export async function submitInspection(
     where: { id: inspection.id, status: "ASSIGNED", salesPartnerId: partnerId, updatedAt: inspection.updatedAt },
     data: {
       status: "SUBMITTED",
-      checklist: { ...report.checklist, findings: report.findings },
+      checklist: { ...report.checklist, findings: report.findings, ...(extra.length ? { monthlyChecks: extra } : {}) },
       photos,
       recommendation: report.recommendation,
       note: report.note,
@@ -363,6 +417,10 @@ export async function reviewInspection(db: any, inspection: any, adminId: number
   const flags: string[] = Array.isArray(inspection.flags) ? inspection.flags : [];
   if (decision === "PASS") {
     if (inspection.recommendation !== "PASS") throw new InspectionError("The partner recommended FAIL. Fail it, or send it back to redo.", 409);
+    const property = await db.property.findUnique({ where: { id: inspection.propertyId }, select: inspectionPropertySelect });
+    if (!coversMonthlyChecks(inspection.checklist, monthlyChecks(property))) {
+      throw new InspectionError("Monthly amenities need verification. Send the report back for a new check.", 409);
+    }
     const blocking = flags.filter((f) => (BLOCKING_FLAGS as string[]).includes(f));
     if (blocking.length) throw new InspectionError(`This report cannot pass with ${blocking.join(", ")}. Send it back to redo.`, 409);
   }

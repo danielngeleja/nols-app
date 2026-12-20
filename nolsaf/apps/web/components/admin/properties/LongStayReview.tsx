@@ -9,12 +9,14 @@
  *   4. The Sales Partner's on-site inspection: who went, where the phone stood
  *      against the listing pin, the photos taken there, the checklist and the
  *      partner's note, with the pass / fail / redo decision.
- * Renders nothing for nightly listings.
+ * Renders nothing for nightly listings, unless the nightly listing has a
+ * monthly add-on (section 16): then the same review shows, with the add-on's
+ * room split and its own decision (the nightly listing is never touched).
  */
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   AlertTriangle, BadgeCheck, CalendarRange, CheckCircle2, CigaretteOff, ClipboardCheck, Clock3,
-  FileText, History, Loader2, MoonStar, Phone, ShieldAlert, ShieldCheck, Tag, UserRoundCheck, Users, Wallet,
+  FileText, History, Loader2, MoonStar, Pause, Phone, Play, ShieldAlert, ShieldCheck, Tag, UserRoundCheck, Users, Wallet, XCircle,
 } from "lucide-react";
 import apiClient from "@/lib/apiClient";
 import DocumentViewer from "@/components/admin/DocumentViewer";
@@ -32,7 +34,7 @@ type Terms = {
   securityDepositMonths: number;
   noticePeriodDays: number;
   balanceMethods: string[];
-  residencyRules: { petsAllowed: boolean; maxOccupants: number } | null;
+  residencyRules: { monthlyAmenities?: Array<{ roomCode: string | null; items: string[] }>; petsAllowed: boolean; maxOccupants: number } | null;
   availableFrom: string;
 };
 type Quote = { tenantFee: number; landlordCommission: number; bookingAmount: number; balanceDue: number; landlordPayout: number };
@@ -79,10 +81,30 @@ type Candidate = {
   assigned: boolean;
 };
 type RawRules ={ smokingPolicy: string | null; overnightGuests: string | null; overnightNights: number | null; quietHours: string | null; other: string | null } | null;
+type AddonStatus = "DRAFT" | "PENDING" | "APPROVED" | "PAUSED" | "REJECTED";
+/** A monthly add-on on a live nightly listing (section 16): reviewed here, on the nightly property. */
+type Addon = {
+  ref: string;
+  status: AddonStatus;
+  note: string | null;
+  reviewedAt: string | null;
+  roomCode: string | null;
+  room: { code: string; label: string; rooms: number } | null;
+  /** Every unit type let by the month (empty = the whole place). */
+  roomLines?: Array<{ code: string; label: string; rooms: number; maxLeases: number; monthlyRent: number }>;
+  maxLeases: number;
+  turnoverDays: number;
+  monthlyPriority: boolean;
+  bookingsOpen: boolean;
+  runningLeases: number;
+  updatedAt: string;
+};
 type Data = {
+  addon?: Addon | null;
   rentalMode: string;
   terms: Terms | null;
   inspectionRequiredForApproval?: boolean;
+  monthlyVerificationPending?: boolean;
   quote?: Quote | null;
   landlord?: { granted: boolean; paused: boolean; pauseReason: string | null };
   pin?: InspectionPoint | null;
@@ -126,7 +148,7 @@ function longStayChecks(data: Data | null): ReviewCheck[] {
     ...(data.inspectionRequiredForApproval !== false ? [
       { label: "Sales Partner assigned to inspect", ok: Boolean(data.inspection?.partner) },
       { label: "On-site report received", ok: Boolean(data.inspection?.report?.submittedAt) },
-      { label: "Inspection passed and current", ok: Boolean(data.inspection?.current) },
+      { label: "Inspection passed and current", ok: Boolean(data.inspection?.current && !data.monthlyVerificationPending) },
     ] : []),
     { label: "Living rules set", ok: (data.livingRules?.length ?? 0) > 0 },
   ];
@@ -165,7 +187,7 @@ export default function LongStayReview({ propertyId, expectLongStay, onMode, onC
   useEffect(() => { void load(); }, [load]);
 
   if (!data && !loadError && expectLongStay) return <LongStayReviewSkeleton />;
-  if (!data || data.rentalMode !== "LONG_STAY") {
+  if (!data || (data.rentalMode !== "LONG_STAY" && !data.addon)) {
     return loadError ? (
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-solid border-red-200 bg-red-50 px-4 py-2.5 text-sm text-red-700">
         <span>Could not load the long-stay review: {loadError}</span>
@@ -187,13 +209,18 @@ export default function LongStayReview({ propertyId, expectLongStay, onMode, onC
     },
     { ok: Boolean(t), label: "Monthly terms", detail: t ? `${money(t.monthlyRent, t.currency)} a month` : "Not saved yet" },
     {
-      ok: Boolean(inspection?.current),
+      ok: Boolean(inspection?.current && !data.monthlyVerificationPending),
       label: "On-site inspection",
-      detail: inspection?.current ? `Passed, valid to ${day(inspection.validUntil)}` : inspection ? STATUS_TEXT[inspection.status]?.label || inspection.status : "Not opened",
+      detail: data.monthlyVerificationPending ? "Monthly checks pending" : inspection?.current ? `Passed, valid to ${day(inspection.validUntil)}` : inspection ? STATUS_TEXT[inspection.status]?.label || inspection.status : "Not opened",
     },
     { ok: rulesCount > 0, label: "Living rules", detail: rulesCount ? `${rulesCount} set` : "Only the standard lease rules" },
   ];
   const blockers = checks.slice(0, inspectionRequired ? 3 : 2).filter((c) => !c.ok);
+  const addon = data.addon ?? null;
+  const headline = !addon
+    ? (blockers.length ? "Not ready to approve" : "Ready to approve")
+    : addon.status === "PENDING" ? (blockers.length ? "Waiting for a decision, not ready yet" : "Waiting for a decision, ready to approve")
+    : ADDON_HEADLINE[addon.status];
 
   return (
     <div id="ls-review" className="mb-5 space-y-4">
@@ -204,10 +231,15 @@ export default function LongStayReview({ propertyId, expectLongStay, onMode, onC
         <div className="flex flex-wrap items-center gap-3 px-5 py-4">
           <span className="grid h-10 w-10 shrink-0 place-items-center rounded-lg bg-[#02665e]/10 text-[#02665e]"><CalendarRange className="h-5 w-5" /></span>
           <div className="min-w-0 flex-1">
-            <p className="m-0 text-[11px] font-semibold text-slate-500">Long-stay review</p>
-            <h2 className="m-0 text-[17px] font-bold text-slate-900">{blockers.length ? "Not ready to approve" : "Ready to approve"}</h2>
+            <p className="m-0 flex items-center gap-2 text-[11px] font-semibold text-slate-500">
+              {addon ? "Monthly add-on on this nightly listing" : "Long-stay review"}
+              {addon ? <span className={`rounded px-1.5 py-px text-[10.5px] font-bold ${ADDON_STATUS[addon.status].tone}`}>{ADDON_STATUS[addon.status].label}</span> : null}
+            </p>
+            <h2 className="m-0 text-[17px] font-bold text-slate-900">{headline}</h2>
             <p className="m-0 mt-0.5 text-[13px] text-slate-500">
-              {blockers.length
+              {addon && addon.status !== "PENDING"
+                ? "The nightly listing stays as it is. Only the monthly part is decided here."
+                : blockers.length
                 ? `Waiting on: ${blockers.map((b) => b.label.toLowerCase()).join(", ")}. The server refuses approval until these are done.`
                 : inspection?.current
                   ? "The landlord is switched on, the terms are complete and the inspection is current."
@@ -227,6 +259,8 @@ export default function LongStayReview({ propertyId, expectLongStay, onMode, onC
             </div>
           ))}
         </div>
+        {addon ? <AddonSplit addon={addon} /> : null}
+        {addon ? <AddonDecision addon={addon} pendingChecks={data.monthlyVerificationPending} onDecided={load} /> : null}
       </section>
 
       {/* 2 + 3. Terms, money, living rules, lease */}
@@ -245,7 +279,11 @@ export default function LongStayReview({ propertyId, expectLongStay, onMode, onC
                 <Row label="Furnishing" value={FURNISHED_LABEL[t.furnished]} />
                 <Row label="Balance paid by" value={t.balanceMethods.map((m) => (m === "BANK" ? "Bank" : "Mobile money")).join(", ")} />
                 {t.residencyRules ? <Row label="Occupants, pets" value={`Up to ${t.residencyRules.maxOccupants}, pets ${t.residencyRules.petsAllowed ? "allowed" : "not allowed"}`} /> : null}
+                {t.residencyRules?.monthlyAmenities?.map(group => (
+                  <Row key={group.roomCode ?? "whole"} label={"Amenities · " + (addon?.roomLines?.find(line => line.code === group.roomCode)?.label ?? group.roomCode ?? "Whole home")} value={group.items.join(", ")} />
+                ))}
                 <Row label="Bills included" value={Object.entries(t.utilities).filter(([, v]) => v === "INCLUDED").map(([k]) => UTILITY_LABEL[k] || k).join(", ") || "None"} />
+                <Row label="Bills tenant pays" value={Object.entries(t.utilities).filter(([, v]) => v !== "INCLUDED").map(([k]) => UTILITY_LABEL[k] || k).join(", ") || "None"} />
               </dl>
               {data.quote ? (
                 <dl className="m-0 space-y-2 bg-slate-50/60 px-5 py-4 text-[13px]">
@@ -289,6 +327,133 @@ export default function LongStayReview({ propertyId, expectLongStay, onMode, onC
       <InspectionSection propertyId={propertyId} data={data} onChanged={load} />
 
       {leaseOpen ? <AdminLeasePreview propertyId={propertyId} onClose={() => setLeaseOpen(false)} /> : null}
+    </div>
+  );
+}
+
+const ADDON_STATUS: Record<AddonStatus, { label: string; tone: string }> = {
+  DRAFT: { label: "Draft", tone: "bg-slate-100 text-slate-700" },
+  PENDING: { label: "Waiting", tone: "bg-amber-100 text-amber-900" },
+  APPROVED: { label: "On sale", tone: "bg-emerald-100 text-emerald-800" },
+  PAUSED: { label: "Paused", tone: "bg-slate-200 text-slate-700" },
+  REJECTED: { label: "Sent back", tone: "bg-red-100 text-red-700" },
+};
+const ADDON_HEADLINE: Record<AddonStatus, string> = {
+  DRAFT: "The owner is still setting it up",
+  PENDING: "Waiting for a decision",
+  APPROVED: "On sale by the month",
+  PAUSED: "Paused: no new monthly reservations",
+  REJECTED: "Sent back to the owner",
+};
+
+/** What monthly takes from nightly on the one calendar: room tiles, gap, priority. */
+function AddonSplit({ addon }: { addon: Addon }) {
+  // One row per unit type let by the month; the whole place is one row of one.
+  const lines = addon.roomLines?.length
+    ? addon.roomLines
+    : addon.roomCode
+      ? [{ code: addon.roomCode, label: addon.room?.label || addon.roomCode, rooms: addon.room?.rooms ?? 1, maxLeases: addon.maxLeases, monthlyRent: 0 }]
+      : null;
+  const several = (lines?.length ?? 0) > 1;
+  return (
+    <div className="grid border-0 border-t border-solid border-slate-100 sm:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_minmax(0,1fr)]">
+      <div className="space-y-2.5 px-5 py-3">
+        {(lines ?? [null]).map((line) => {
+          const capacity = line ? Math.max(line.rooms, line.maxLeases) : 1;
+          const monthly = line ? Math.min(line.maxLeases, capacity) : 1;
+          const tiles = Math.min(capacity, 8);
+          return (
+            <div key={line?.code ?? "whole"} className="flex items-center gap-3">
+              <div className="grid shrink-0 gap-1" style={{ gridTemplateColumns: `repeat(${tiles}, 22px)` }} aria-hidden>
+                {Array.from({ length: tiles }, (_, i) => (
+                  <span key={i} className={`grid h-[22px] w-[22px] place-items-center rounded-[5px] ${i < monthly ? "bg-[#02665e] text-white" : "border border-dashed border-slate-300 bg-white text-slate-400"}`}>
+                    {i < monthly ? <CalendarRange className="h-3 w-3" /> : <MoonStar className="h-3 w-3" />}
+                  </span>
+                ))}
+              </div>
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-[13px] font-semibold text-slate-800">{line ? line.label : "The whole place"}</span>
+                <span className="block text-[12px] text-slate-500">{line ? `${monthly} by the month, ${Math.max(0, capacity - monthly)} stay nightly` : "One tenant at a time"}</span>
+              </span>
+              {several && line?.monthlyRent ? <span className="shrink-0 text-[12.5px] font-bold tabular-nums text-slate-900">{line.monthlyRent.toLocaleString("en-US")}<span className="font-medium text-slate-500"> / mo</span></span> : null}
+            </div>
+          );
+        })}
+        {addon.runningLeases ? <span className="block text-[12px] text-slate-500">{addon.runningLeases} lease{addon.runningLeases === 1 ? "" : "s"} running</span> : null}
+      </div>
+      <div className="border-0 border-t border-solid border-slate-100 px-5 py-3 sm:border-l sm:border-t-0">
+        <span className="block text-[13px] font-semibold text-slate-800">{addon.turnoverDays ? `${addon.turnoverDays} day${addon.turnoverDays === 1 ? "" : "s"}` : "No gap"}</span>
+        <span className="block text-[12px] text-slate-500">between tenants</span>
+      </div>
+      <div className="border-0 border-t border-solid border-slate-100 px-5 py-3 sm:border-l sm:border-t-0">
+        <span className="block text-[13px] font-semibold text-slate-800">{addon.monthlyPriority ? "Monthly first" : "First come"}</span>
+        <span className="block text-[12px] text-slate-500">{addon.monthlyPriority ? "nightly up to 60 days ahead" : "nightly and monthly equal"}</span>
+      </div>
+    </div>
+  );
+}
+
+const ADDON_ACTIONS: Record<AddonStatus, Array<{ action: "APPROVE" | "REJECT" | "PAUSE" | "RESUME"; label: string; primary?: boolean; needsNote?: boolean }>> = {
+  PENDING: [{ action: "REJECT", label: "Send back", needsNote: true }, { action: "APPROVE", label: "Approve monthly", primary: true }],
+  APPROVED: [{ action: "PAUSE", label: "Pause monthly", needsNote: true }],
+  PAUSED: [{ action: "RESUME", label: "Resume monthly", primary: true }],
+  DRAFT: [],
+  REJECTED: [],
+};
+
+/** The add-on decision, on the nightly property: never changes the nightly listing. */
+function AddonDecision({ addon, pendingChecks, onDecided }: { addon: Addon; pendingChecks?: boolean; onDecided: () => void }) {
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+  const [done, setDone] = useState("");
+  const actions = ADDON_ACTIONS[addon.status];
+
+  const decide = async (action: string, needsNote?: boolean) => {
+    if (needsNote && note.trim().length < 5) { setError("Write the owner a reason (at least 5 characters)."); return; }
+    setBusy(action);
+    setError("");
+    try {
+      await apiClient.post(`/api/admin/long-stay/addons/${encodeURIComponent(addon.ref)}/decide`, { action, note: note.trim() || null });
+      setNote("");
+      setDone({ APPROVE: "Approved. It now also rents by the month; the owner was told.", REJECT: "Sent back. The owner was told why.", PAUSE: "Paused. Running leases continue.", RESUME: "Resumed." }[action] || "Saved.");
+      onDecided();
+    } catch (e: any) {
+      setError(e?.response?.data?.error || "Could not save the decision.");
+    } finally {
+      setBusy("");
+    }
+  };
+
+  return (
+    <div className="space-y-2.5 border-0 border-t border-solid border-slate-100 bg-slate-50/60 px-5 py-3.5">
+      {pendingChecks && <p role="status" className="m-0 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">A Sales Partner must verify the monthly amenities before approval. Check the on-site inspection below.</p>}
+      {addon.note && addon.status !== "PENDING" ? <p className="m-0 text-[12.5px] text-slate-600"><b className="text-slate-800">Last note to the owner:</b> {addon.note}</p> : null}
+      {!addon.bookingsOpen && (addon.status === "PENDING" || addon.status === "PAUSED") ? (
+        <p className="m-0 rounded-md bg-amber-50 px-3 py-2 text-[12.5px] text-amber-900">Long stays are closed (LONG_STAY_OPEN is off), so approving is refused for now.</p>
+      ) : null}
+      {done ? <p role="status" className="m-0 flex items-center gap-1.5 text-[12.5px] font-semibold text-emerald-700"><CheckCircle2 className="h-4 w-4" />{done}</p> : null}
+      {actions.length ? (
+        <div className="flex flex-wrap items-start gap-2">
+          {actions.some((a) => a.needsNote) ? (
+            <textarea value={note} onChange={(e) => { setNote(e.target.value); setError(""); }} maxLength={300} rows={1}
+              placeholder="Note to the owner (needed to send back or pause)"
+              className="min-h-10 min-w-[220px] flex-1 resize-y rounded-md border border-solid border-slate-300 bg-white px-3 py-2 text-sm outline-none focus:border-[#02665e] [font-family:inherit]" />
+          ) : null}
+          {actions.map((a) => (
+            <button key={a.action} type="button" disabled={Boolean(busy) || (pendingChecks && ["APPROVE", "RESUME"].includes(a.action))} onClick={() => decide(a.action, a.needsNote)}
+              className={`inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-md px-4 text-sm font-semibold disabled:opacity-50 [font-family:inherit] ${a.primary ? "border-0 bg-[#02665e] text-white hover:bg-[#014e47]" : "border border-solid border-slate-300 bg-white text-slate-700 hover:bg-slate-50"}`}>
+              {busy === a.action ? <Loader2 className="h-4 w-4 animate-spin" />
+                : a.action === "APPROVE" ? <CheckCircle2 className="h-4 w-4" />
+                : a.action === "REJECT" ? <XCircle className="h-4 w-4" />
+                : a.action === "PAUSE" ? <Pause className="h-4 w-4" />
+                : <Play className="h-4 w-4" />}
+              {a.label}
+            </button>
+          ))}
+        </div>
+      ) : null}
+      {error ? <p role="alert" className="m-0 text-[12.5px] text-red-700">{error}</p> : null}
     </div>
   );
 }
@@ -371,7 +536,7 @@ function AdminLeasePreview({ propertyId, onClose }: { propertyId: number; onClos
   const html = useMemo(() => (text ? leaseDocumentHtml({ text, version, reference: "SAMPLE", sample: true }) : ""), [text, version]);
   return (
     <DocumentViewer open title="The lease a tenant would sign" subtitle={version ? `Sample · version ${version}` : "Sample"} html={html}
-      loading={!text && !error} error={error || null} filename="NoLSAF lease sample.pdf" pdfFormat="a4" pdfFlow={LEASE_PDF_FLOW} onClose={onClose} />
+      loading={!text && !error} error={error || null} filename="NoLSAF lease sample.pdf" pdfFormat="a4" pdfFlow={LEASE_PDF_FLOW} printOnly onClose={onClose} />
   );
 }
 
@@ -424,6 +589,12 @@ function InspectionSection({ propertyId, data, onChanged }: { propertyId: number
         </div>
       ) : (
         <>
+          {data.monthlyVerificationPending && ["PASSED", "FAILED", "EXPIRED"].includes(item.status) && (
+            <button type="button" disabled={busy !== null} onClick={() => run("open", "/api/admin/long-stay/properties/" + propertyId + "/inspection", {})}
+              className="mx-4 my-3 rounded-lg border-0 bg-[#02665e] px-3 py-2 text-sm font-semibold text-white disabled:opacity-50">
+              Request monthly amenity inspection
+            </button>
+          )}
           {/* Inspector, onboarding and the visit timeline, as cards */}
           <div className="grid gap-3 bg-slate-50/70 p-4 lg:grid-cols-3">
             <MiniCard title="Inspector" icon={<UserRoundCheck className="h-3.5 w-3.5" />}>

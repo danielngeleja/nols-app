@@ -1,0 +1,318 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { addonLivingRulesRefusal, addonRoomRefusal, reviewAddon, saveAddon, submitAddon, turnOffAddon, updateAddonSettings, withdrawAddon } from "./addon.js";
+import { monthlyChecks } from "./inspection.js";
+import { livingRulesFor } from "./offerService.js";
+import { termsToRow, validateRentalMode } from "./listing.js";
+import { addonContext, addonLineFor, addonLines, monthlyPriorityRefusal, termsForLine } from "./leaseBlock.js";
+
+const ROOMS = [
+  { code: "Studio", roomType: "Studio", rooms: 3, bookingMode: "ROOM" },
+  { code: "Penthouse", roomType: "Penthouse", rooms: 1, bookingMode: "ROOM" },
+];
+const WHOLE = [{ code: "Apartment", roomType: "Apartment", rooms: 1, bookingMode: "ENTIRE_UNIT" }];
+
+const TERMS = {
+  monthlyRent: 1_200_000, currency: "TZS", minTermMonths: 3, upfrontMonths: 3, furnished: "FURNISHED",
+  utilities: { water: "INCLUDED", electricity: "TENANT", internet: "INCLUDED", security: "INCLUDED", serviceCharge: "INCLUDED" },
+  securityDepositMonths: 1, noticePeriodDays: 30, balanceMethods: ["MOBILE_MONEY"], residencyRules: { petsAllowed: false, maxOccupants: 2, smokingPolicy: "outside", overnightGuests: "limited", overnightNights: 5 },
+  availableFrom: new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10),
+};
+
+import { addonInventoryRefusal } from "./addon.js";
+
+it("protects the monthly room on ordinary nightly edits", () => {
+  const addon = { kind: "ADDON", roomCode: "Studio", maxLeases: 1 };
+  expect(addonInventoryRefusal(addon, ROOMS, [], "APARTMENT")).toBeTruthy();
+  expect(addonInventoryRefusal(addon, ROOMS, ROOMS.map(r => ({ ...r, price: 55 })), "APARTMENT")).toBeNull();
+  expect(addonInventoryRefusal(addon, ROOMS, ROOMS.map(r => ({ ...r, rooms: 1 })), "APARTMENT")).toBeTruthy();
+});
+
+const property = { id: 9, ownerId: 3, type: "APARTMENT", status: "APPROVED", rentalMode: "NIGHTLY", roomsSpec: ROOMS, title: "Nairobi Apartments" };
+
+function fakeDb(existing: any = null, held: any[] = []) {
+  let row = existing;
+  const db: any = {
+    longStayLandlordGrant: { findUnique: vi.fn(async () => ({ enabledAt: new Date(), pausedAt: null })) },
+    longStayListing: {
+      findUnique: vi.fn(async () => row),
+      create: vi.fn(async ({ data }: any) => (row = { ...data })),
+      update: vi.fn(async ({ data }: any) => (row = { ...row, ...data })),
+      updateMany: vi.fn(async ({ data }: any) => { row = { ...row, ...data }; return { count: 1 }; }),
+      delete: vi.fn(async () => { row = null; }),
+    },
+    property: { findUnique: vi.fn(async () => ({ ...property, longStayListing: row })) },
+    tenancy: {
+      findMany: vi.fn(async ({ where }: any) => (where.status === "OFFERED" ? [] : held)),
+      findFirst: vi.fn(async () => null),
+      findUnique: vi.fn(async () => null),
+      count: vi.fn(async () => 0),
+    },
+    propertyAvailabilityBlock: { findUnique: vi.fn(async () => null) },
+    booking: { count: vi.fn(async () => 0) },
+  };
+  return { db, current: () => row };
+}
+
+beforeEach(() => { vi.stubEnv("LONG_STAY_OPEN", "1"); });
+afterEach(() => { vi.unstubAllEnvs(); });
+
+describe("addonRoomRefusal on a listing of identical units", () => {
+  const UNITS = [{ code: "TwoBed", roomType: "2-bedroom apartment", rooms: 3, bookingMode: "ENTIRE_UNIT", unitStyle: "UNIT" }];
+  it("lets one unit monthly and keeps the others for nightly guests, but never the whole building at once", () => {
+    expect(addonRoomRefusal(UNITS, "TwoBed", 1)).toBeNull();
+    expect(addonRoomRefusal(UNITS, "TwoBed", 3)).toBeNull();
+    expect(addonRoomRefusal(UNITS, "TwoBed", 4)).toMatch(/at most 3/);
+    expect(addonRoomRefusal(UNITS, null, 1)).toMatch(/Choose which room/);
+  });
+});
+
+describe("addonRoomRefusal", () => {
+  it("needs a real room with enough of it, or the whole place on a whole-home set-up", () => {
+    expect(addonRoomRefusal(ROOMS, "Studio", 3)).toBeNull();
+    expect(addonRoomRefusal(ROOMS, "Studio", 4)).toMatch(/at most 3/);
+    expect(addonRoomRefusal(ROOMS, "Garden", 1)).toMatch(/Choose one/);
+    expect(addonRoomRefusal(ROOMS, null, 1)).toMatch(/Choose which room/);
+    expect(addonRoomRefusal(WHOLE, null, 1)).toBeNull();
+    expect(addonRoomRefusal(WHOLE, null, 2)).toMatch(/one tenant/);
+  });
+});
+
+describe("saveAddon", () => {
+  const input = { terms: TERMS, roomCode: "Studio", maxLeases: 2, turnoverDays: 2, monthlyPriority: false };
+
+  it("saves a draft add-on on a live nightly listing without touching the listing", async () => {
+    const { db, current } = fakeDb();
+    await saveAddon(db, property, 3, input);
+    expect(current()).toMatchObject({ kind: "ADDON", addonStatus: "DRAFT", roomCode: "Studio", maxLeases: 2, turnoverDays: 2 });
+    expect(db.property.update).toBeUndefined();
+  });
+
+  it("refuses another owner's listing, a listing not yet live and a monthly-only home", async () => {
+    await expect(saveAddon(fakeDb().db, property, 4, input)).rejects.toMatchObject({ status: 404 });
+    await expect(saveAddon(fakeDb().db, { ...property, status: "PENDING" }, 3, input)).rejects.toThrow(/once the nightly listing is live/);
+    await expect(saveAddon(fakeDb().db, { ...property, rentalMode: "LONG_STAY" }, 3, input)).rejects.toThrow(/by the month only/);
+  });
+
+  it("sends an approved add-on back to review when the money changes, not when only the turnover does", async () => {
+    const approved = { ...termsToRow(TERMS as any), kind: "ADDON", addonStatus: "APPROVED", roomCode: "Studio", maxLeases: 2, turnoverDays: 2, monthlyPriority: false };
+    const same = fakeDb({ ...approved });
+    await saveAddon(same.db, property, 3, { ...input, turnoverDays: 4 });
+    expect(same.current().addonStatus).toBe("APPROVED");
+
+    const changed = fakeDb({ ...approved });
+    const { resubmitted } = await saveAddon(changed.db, property, 3, { ...input, terms: { ...TERMS, monthlyRent: 1_500_000 } });
+    expect(changed.current().addonStatus).toBe("PENDING");
+    expect(resubmitted).toBe(true);
+  });
+
+  it("keeps the room while a lease runs on it", async () => {
+    const approved = { ...termsToRow(TERMS as any), kind: "ADDON", addonStatus: "APPROVED", roomCode: "Studio", maxLeases: 2, turnoverDays: 2 };
+    const { db } = fakeDb(approved, [{ id: 1, roomCode: "Studio" }]);
+    await expect(saveAddon(db, property, 3, { ...input, roomCode: "Penthouse", maxLeases: 1 })).rejects.toThrow(/lease is running/);
+  });
+});
+
+describe("several unit types let by the month", () => {
+  const TYPES = [
+    { code: "ThreeBed", roomType: "3-bedroom apartment", rooms: 4, bookingMode: "ENTIRE_UNIT", unitStyle: "UNIT" },
+    { code: "TwoBed", roomType: "2-bedroom apartment", rooms: 2, bookingMode: "ENTIRE_UNIT", unitStyle: "UNIT" },
+  ];
+  const listing = { ...property, roomsSpec: TYPES };
+  const both = { terms: TERMS, rooms: [{ roomCode: "ThreeBed", maxLeases: 4, monthlyRent: 1_500_000 }, { roomCode: "TwoBed", maxLeases: 2, monthlyRent: null }], roomCode: null, maxLeases: 1, turnoverDays: 2, monthlyPriority: false };
+
+  it("reviews monthly-only amenities per type and rejects invalid selections", async () => {
+    const approved = { ...termsToRow(TERMS as any), kind: "ADDON", addonStatus: "APPROVED", roomCode: "ThreeBed", maxLeases: 4, addonRooms: both.rooms, turnoverDays: 2 };
+    const request = (roomCode: string, items: string[]) => ({ ...both, terms: { ...TERMS, residencyRules: {
+      ...TERMS.residencyRules, monthlyAmenities: [{ roomCode, items }],
+    } } });
+    const { db, current } = fakeDb(approved);
+    await saveAddon(db, listing, 3, request("TwoBed", ["Own LUKU meter", "CCTV"]));
+    expect(current().addonStatus).toBe("PENDING");
+    expect(current().residencyRules.monthlyAmenities).toEqual([{ roomCode: "TwoBed", items: ["Own LUKU meter", "CCTV"] }]);
+    await expect(saveAddon(fakeDb().db, listing, 3, request("Garden", ["CCTV"]))).rejects.toThrow(/monthly unit type/);
+    await expect(saveAddon(fakeDb().db, listing, 3, request("TwoBed", ["Free rent"]))).rejects.toThrow();
+  });
+
+  it("saves every type with its own count and rent; roomCode mirrors the first", async () => {
+    const { db, current } = fakeDb();
+    await saveAddon(db, listing, 3, both);
+    expect(current()).toMatchObject({ roomCode: "ThreeBed", maxLeases: 4 });
+    expect(addonLines(current())).toEqual([
+      { roomCode: "ThreeBed", maxLeases: 4, monthlyRent: 1_500_000 },
+      { roomCode: "TwoBed", maxLeases: 2, monthlyRent: null },
+    ]);
+  });
+
+  it("refuses more than a type has, a type listed twice, or a type that is not on the listing", async () => {
+    await expect(saveAddon(fakeDb().db, listing, 3, { ...both, rooms: [{ roomCode: "TwoBed", maxLeases: 3 }] })).rejects.toThrow(/at most 2/);
+    await expect(saveAddon(fakeDb().db, listing, 3, { ...both, rooms: [{ roomCode: "TwoBed", maxLeases: 1 }, { roomCode: "twobed", maxLeases: 1 }] })).rejects.toThrow(/once/);
+    await expect(saveAddon(fakeDb().db, listing, 3, { ...both, rooms: [{ roomCode: "Garden", maxLeases: 1 }] })).rejects.toThrow(/Choose one/);
+  });
+
+  it("reads an add-on saved before types as one type", () => {
+    expect(addonLines({ roomCode: "Studio", maxLeases: 2, addonRooms: null })).toEqual([{ roomCode: "Studio", maxLeases: 2, monthlyRent: null }]);
+    expect(addonLines({ roomCode: null, addonRooms: null })).toBeNull();
+  });
+
+  it("checks each type on its own count, and refuses a type that is not let monthly", () => {
+    const p = { id: 9, rentalMode: "NIGHTLY", longStayListing: { kind: "ADDON", roomCode: "ThreeBed", maxLeases: 4, addonRooms: both.rooms } };
+    expect(addonContext(p, "TwoBed")).toEqual({ propertyId: 9, roomCode: "TwoBed", maxLeases: 2 });
+    expect(addonContext(p, "ThreeBed")).toEqual({ propertyId: 9, roomCode: "ThreeBed", maxLeases: 4 });
+    expect(addonContext(p, "Penthouse")?.maxLeases).toBe(0);
+    expect(termsForLine({ monthlyRent: 1_200_000 }, addonLineFor(p.longStayListing, "ThreeBed")).monthlyRent).toBe(1_500_000);
+    expect(termsForLine({ monthlyRent: 1_200_000 }, addonLineFor(p.longStayListing, "TwoBed")).monthlyRent).toBe(1_200_000);
+  });
+
+  it("keeps a type, and room for its leases, while leases run on it", async () => {
+    const approved = { ...termsToRow(TERMS as any), kind: "ADDON", addonStatus: "APPROVED", roomCode: "ThreeBed", maxLeases: 4, addonRooms: both.rooms, turnoverDays: 2 };
+    const held = [{ id: 1, roomCode: "TwoBed" }, { id: 2, roomCode: "TwoBed" }];
+    await expect(saveAddon(fakeDb(approved, held).db, listing, 3, { ...both, rooms: [both.rooms[0]] })).rejects.toThrow(/2-bedroom apartment/);
+    await expect(saveAddon(fakeDb(approved, held).db, listing, 3, { ...both, rooms: [both.rooms[0], { roomCode: "TwoBed", maxLeases: 1 }] })).rejects.toThrow(/below the leases already running/);
+    await expect(saveAddon(fakeDb(approved, held).db, listing, 3, { ...both, rooms: [{ roomCode: "ThreeBed", maxLeases: 1 }, both.rooms[1]] })).resolves.toBeTruthy();
+  });
+
+  it("sends a live add-on back to review when a type's rent changes", async () => {
+    const approved = { ...termsToRow(TERMS as any), kind: "ADDON", addonStatus: "APPROVED", roomCode: "ThreeBed", maxLeases: 4, addonRooms: both.rooms, turnoverDays: 2, monthlyPriority: false };
+    const same = fakeDb({ ...approved });
+    await saveAddon(same.db, listing, 3, both);
+    expect(same.current().addonStatus).toBe("APPROVED");
+    const changed = fakeDb({ ...approved });
+    await saveAddon(changed.db, listing, 3, { ...both, rooms: [{ ...both.rooms[0], monthlyRent: 1_600_000 }, both.rooms[1]] });
+    expect(changed.current().addonStatus).toBe("PENDING");
+  });
+
+  it("keeps nightly guests to 60 days ahead on every monthly type, and leaves the others alone", () => {
+    const l = { kind: "ADDON", addonStatus: "APPROVED", monthlyPriority: true, roomCode: "ThreeBed", addonRooms: [both.rooms[1]] };
+    const far = new Date(Date.now() + 120 * 86_400_000);
+    expect(monthlyPriorityRefusal(l, { checkOut: far, roomCode: "TwoBed" }, TYPES)).toBeTruthy();
+    expect(monthlyPriorityRefusal(l, { checkOut: far, roomCode: "ThreeBed" }, TYPES)).toBeNull();
+  });
+});
+
+describe("living rules of an add-on", () => {
+  beforeEach(() => { process.env.LONG_STAY_OPEN = "1"; });
+  afterEach(() => { delete process.env.LONG_STAY_OPEN; });
+
+  it("needs smoking and overnight visitors before it goes to NoLSAF", async () => {
+    expect(addonLivingRulesRefusal({ petsAllowed: false, maxOccupants: 2 })).toMatch(/smoking and overnight visitors/);
+    expect(addonLivingRulesRefusal({ smokingPolicy: "none" })).toMatch(/overnight visitors/);
+    expect(addonLivingRulesRefusal({ smokingPolicy: "none", overnightGuests: "allowed" })).toBeNull();
+
+    const { db, current } = fakeDb();
+    await saveAddon(db, property, 3, { terms: { ...TERMS, residencyRules: { petsAllowed: false, maxOccupants: 2 } }, roomCode: "Studio", maxLeases: 1, turnoverDays: 2, monthlyPriority: false });
+    await expect(submitAddon(db, property, 3)).rejects.toThrow(/living rules/);
+    await saveAddon(db, property, 3, { terms: TERMS, roomCode: "Studio", maxLeases: 1, turnoverDays: 2, monthlyPriority: false });
+    await submitAddon(db, property, 3);
+    expect(current().addonStatus).toBe("PENDING");
+  });
+
+  it("puts the add-on's own rules in the lease, never the nightly guests' house rules", () => {
+    const row = termsToRow({ ...TERMS, residencyRules: { ...TERMS.residencyRules, quietHours: "22:00 to 06:00" } } as any);
+    const services = { houseRules: { smokingPolicy: "allowed", overnightGuests: "allowed" } };
+    const rules = livingRulesFor({ kind: "ADDON", residencyRules: row.residencyRules }, services);
+    expect(rules).toEqual([
+      "No smoking inside the home; smoking outside is allowed.",
+      "Overnight visitors up to 5 nights a month in total, within the maximum number of occupants.",
+      "Quiet hours: 22:00 to 06:00.",
+    ]);
+    expect(livingRulesFor({ kind: "HOME", residencyRules: row.residencyRules }, services)).toEqual(["Smoking is allowed.", "Overnight visitors are allowed, within the maximum number of occupants."]);
+  });
+});
+
+describe("while NoLSAF reviews it", () => {
+  const pending = () => ({ ...termsToRow(TERMS as any), kind: "ADDON", addonStatus: "PENDING", roomCode: "Studio", maxLeases: 2, turnoverDays: 2, monthlyPriority: false });
+  const input = { terms: TERMS, roomCode: "Studio", maxLeases: 2, turnoverDays: 2, monthlyPriority: false };
+
+  it("is locked: no edits to terms or settings", async () => {
+    const { db } = fakeDb(pending());
+    await expect(saveAddon(db, property, 3, { ...input, terms: { ...TERMS, monthlyRent: 2_000_000 } })).rejects.toMatchObject({ status: 409 });
+    await expect(updateAddonSettings(db, property, 3, { monthlyPriority: true })).rejects.toThrow(/Withdraw it from review/);
+    expect(db.longStayListing.update).not.toHaveBeenCalled();
+  });
+
+  it("can be withdrawn back to a draft, then edited", async () => {
+    const { db, current } = fakeDb(pending());
+    await withdrawAddon(db, property, 3);
+    expect(current().addonStatus).toBe("DRAFT");
+    await saveAddon(db, property, 3, { ...input, terms: { ...TERMS, monthlyRent: 2_000_000 } });
+    expect(current()).toMatchObject({ addonStatus: "DRAFT", monthlyRent: 2_000_000 });
+  });
+
+  it("refuses to withdraw what is not in review, or someone else's", async () => {
+    await expect(withdrawAddon(fakeDb({ ...pending(), addonStatus: "APPROVED" }).db, property, 3)).rejects.toMatchObject({ status: 409 });
+    await expect(withdrawAddon(fakeDb(pending()).db, property, 4)).rejects.toMatchObject({ status: 404 });
+  });
+
+  it("says so when NoLSAF decided at the same moment", async () => {
+    const { db } = fakeDb(pending());
+    db.longStayListing.updateMany = vi.fn(async () => ({ count: 0 }));
+    await expect(withdrawAddon(db, property, 3)).rejects.toThrow(/decided on it a moment ago/);
+  });
+});
+
+describe("updateAddonSettings", () => {
+  it("changes turnover and monthly priority with no review", async () => {
+    const { db, current } = fakeDb({ kind: "ADDON", addonStatus: "APPROVED", turnoverDays: 2, monthlyPriority: false });
+    await updateAddonSettings(db, property, 3, { turnoverDays: 9 as any, monthlyPriority: true });
+    expect(current()).toMatchObject({ addonStatus: "APPROVED", turnoverDays: 7, monthlyPriority: true });
+  });
+});
+
+describe("turnOffAddon", () => {
+  it("is refused while a lease holds dates, and removes the add-on once none does", async () => {
+    const held = fakeDb({ kind: "ADDON", addonStatus: "APPROVED" }, [{ id: 1 }]);
+    await expect(turnOffAddon(held.db, property, 3)).rejects.toThrow(/every lease has ended/);
+    expect(held.current()).not.toBeNull();
+
+    const free = fakeDb({ kind: "ADDON", addonStatus: "APPROVED" });
+    await turnOffAddon(free.db, property, 3);
+    expect(free.current()).toBeNull();
+  });
+});
+
+describe("reviewAddon", () => {
+  it.each(["APPROVE", "RESUME"] as const)("requires current unit evidence for %s even with optional inspections", async action => {
+    vi.stubEnv("LONG_STAY_REQUIRE_INSPECTION", "0");
+    const row = { kind: "ADDON", addonStatus: action === "APPROVE" ? "PENDING" : "PAUSED", roomCode: "Studio", maxLeases: 1,
+      residencyRules: { monthlyAmenities: [{ roomCode: "Studio", items: ["Borehole"] }] } };
+    const { db } = fakeDb(row);
+    const checks = monthlyChecks({ ...property, longStayListing: row });
+    const now = new Date("2027-01-01");
+    const valid = { status: "PASSED", validUntil: new Date("2027-07-01"), checklist: { monthlyChecks: checks, [checks[0].key]: "PASS" } };
+    for (const stale of [null, { ...valid, checklist: {} }, { ...valid, status: "SUBMITTED" },
+      { ...valid, validUntil: new Date("2026-12-25") }, { ...valid, checklist: { ...valid.checklist, [checks[0].key]: "FAIL" } }]) {
+      db.longStayInspection = { findFirst: async () => stale };
+      await expect(reviewAddon(db, 9, action, null, now)).rejects.toThrow(/verify every new monthly amenity/);
+    }
+    expect(db.longStayListing.updateMany).not.toHaveBeenCalled();
+    db.longStayInspection = { findFirst: async () => valid };
+    expect((await reviewAddon(db, 9, action, null, now)).to).toBe("APPROVED");
+  });
+
+  it("approves a pending add-on, needs a reason to reject, and refuses while long stays are closed", async () => {
+    const pending = fakeDb({ kind: "ADDON", addonStatus: "PENDING", roomCode: "Studio", maxLeases: 1 });
+    await expect(reviewAddon(pending.db, 9, "REJECT", null)).rejects.toThrow(/reason/);
+    expect(await reviewAddon(pending.db, 9, "APPROVE", null)).toEqual({ from: "PENDING", to: "APPROVED" });
+
+    vi.stubEnv("LONG_STAY_OPEN", "");
+    const closed = fakeDb({ kind: "ADDON", addonStatus: "PENDING", roomCode: "Studio", maxLeases: 1 });
+    await expect(reviewAddon(closed.db, 9, "APPROVE", null)).rejects.toThrow(/not open/);
+  });
+});
+
+describe("saving the nightly listing keeps its add-on", () => {
+  const base = { propertyId: 9, ownerId: 3, propertyType: "APARTMENT", terms: null, assisted: false };
+
+  it("saves as nightly while add-on leases are open, and refuses monthly-only while the add-on exists", async () => {
+    const { db } = fakeDb({ kind: "ADDON", addonStatus: "APPROVED" });
+    db.tenancy.findMany = vi.fn(async () => [{ status: "ACTIVE" }]);
+    await expect(validateRentalMode(db, { ...base, rentalMode: "NIGHTLY" })).resolves.toEqual({ rentalMode: "NIGHTLY", terms: null });
+    await expect(validateRentalMode(db, { ...base, rentalMode: "LONG_STAY" })).rejects.toThrow(/Turn off monthly renting/);
+  });
+
+  it("still keeps a monthly-only home with an open tenancy from going nightly", async () => {
+    const { db } = fakeDb({ kind: "HOME" });
+    db.tenancy.findMany = vi.fn(async () => [{ status: "ACTIVE" }]);
+    await expect(validateRentalMode(db, { ...base, rentalMode: "NIGHTLY" })).rejects.toThrow(/open tenancy/);
+  });
+});

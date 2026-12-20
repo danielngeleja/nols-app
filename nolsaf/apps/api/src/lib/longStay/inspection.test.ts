@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   acceptInspection, accrueInspectionFee, assignInspection, CHECKLIST, declineInspection, lapseInspectionInvitations, checkReport, endInspectionAfterDispute, evaluatePosition, inspectionCurrent,
-  inspectionEvidence, inspectionRefusal, isInspectionRef, newInspectionRef, partnerConflict, prepareInspectionForApproval, publicInspectionReport, publicInspectionView, reportSchema, requestInspection, reviewInspection, submitInspection,
+  monthlyChecks, inspectionEvidence, inspectionRefusal, isInspectionRef, newInspectionRef, partnerConflict, prepareInspectionForApproval, publicInspectionReport, publicInspectionView, reportSchema, requestInspection, reviewInspection, submitInspection,
 } from "./inspection.js";
 import { checkVisitSlot, createEnquiry } from "./enquiry.js";
 
@@ -232,6 +232,50 @@ describe("the partner's report", () => {
     const out = await submitInspection(db, assigned, 7, report, photos, NOW);
     expect(out.flags).toContain("DUPLICATE_PHOTO");
     expect(db.longStayInspection.updateMany.mock.calls[0][0]).toMatchObject({ where: { id: 1, status: "ASSIGNED", salesPartnerId: 7 }, data: { status: "SUBMITTED", distanceMeters: 16 } });
+  });
+});
+
+describe("monthly amenity evidence", () => {
+  const property = {
+    latitude: report.latitude, longitude: report.longitude, services: { ac: true },
+    roomsSpec: [{ code: "A", roomType: "Suite", otherAmenities: ["CCTV"] }, { code: "B", roomType: "Suite" }],
+    longStayListing: { kind: "ADDON", residencyRules: { monthlyAmenities: [
+      { roomCode: "A", items: ["CCTV", "Air conditioning", "Water tank"] },
+      { roomCode: "B", items: ["CCTV", "Water tank"] },
+    ] } },
+  };
+  const extra = monthlyChecks(property);
+  const assigned = { id: 1, propertyId: 9, status: "ASSIGNED", salesPartnerId: 7 };
+  const answers: typeof allPass = Object.fromEntries(extra.map(c => [c.key, "PASS" as const]));
+  const dbForHome = () => fakeDb({ property: { findUnique: vi.fn(async () => property) } });
+  it("excludes inherited unit and property features while keeping the same item distinct across units", () => {
+    expect(extra.map(c => c.label)).toEqual(["Suite (A) · Water tank", "Suite (B) · CCTV", "Suite (B) · Water tank"]);
+    expect(new Set(extra.map(c => c.key)).size).toBe(3);
+    expect(monthlyChecks({ ...property, services: { tags: ["Security cameras"], ac: true } })).toHaveLength(2);
+    const whole = { roomsSpec: [property.roomsSpec[0]], longStayListing: { kind: "ADDON",
+      residencyRules: { monthlyAmenities: [{ roomCode: null, items: ["CCTV", "Stove"] }] } } };
+    expect(monthlyChecks(whole).map(c => c.label)).toEqual(["Whole home · Stove"]);
+  });
+  it("requires every answer and disallows NA, fabricated items and unjustified failures", async () => {
+    const db = dbForHome();
+    await expect(submitInspection(db, assigned, 7, report, photos, NOW)).rejects.toThrow(/every item/);
+    const overrides: Array<typeof allPass> = [{ [extra[0].key]: "NA" }, { [extra[0].key]: "FAIL" }, { MONTHLY_fake: "PASS" }];
+    for (const override of overrides) {
+      await expect(submitInspection(db, assigned, 7, { ...report, checklist: { ...allPass, ...answers, ...override } }, photos, NOW)).rejects.toThrow();
+    }
+    const key = extra[1].key;
+    const failed = { ...report, recommendation: "FAIL" as const, checklist: { ...allPass, ...answers, [key]: "FAIL" as const } };
+    await expect(submitInspection(db, assigned, 7, failed, photos, NOW)).rejects.toThrow(/finding/);
+    await submitInspection(db, assigned, 7, { ...failed, findings: { [key]: { note: "No camera installed" } } }, photos, NOW);
+    const saved = db.longStayInspection.updateMany.mock.calls[0][0].data.checklist;
+    expect(inspectionEvidence(saved, photos)).toMatchObject({ monthlyChecks: extra, checklist: { [key]: "FAIL" }, findings: { [key]: { note: "No camera installed" } } });
+  });
+  it("saves server labels and refuses stale reports before accepting a PASS", async () => {
+    const db = dbForHome();
+    await submitInspection(db, assigned, 7, { ...report, checklist: { ...allPass, ...answers } }, photos, NOW);
+    const submitted = { ...assigned, ...db.longStayInspection.updateMany.mock.calls[0][0].data };
+    await expect(reviewInspection(db, { ...submitted, checklist: allPass }, 1, "PASS", "Reviewed", TODAY, NOW)).rejects.toThrow(/verification/);
+    expect((await reviewInspection(db, submitted, 1, "PASS", "Reviewed", TODAY, NOW)).status).toBe("PASSED");
   });
 });
 

@@ -39,7 +39,7 @@ Each listing (or each unit inside a property) declares how it rents:
 |---|---|
 | `NIGHTLY` | Today's behaviour. Price per night. |
 | `LONG_STAY` | Monthly rent, minimum term in months. |
-| `BOTH` (later) | Same unit offered both ways. Long-stay occupancy blocks nightly dates. Not in v1. |
+| Monthly add-on (later) | A `NIGHTLY` listing also offers chosen units monthly, on one shared calendar. Replaces the earlier `BOTH` idea. See section 16. |
 
 Long-stay fields (owned by the landlord):
 
@@ -62,7 +62,7 @@ Nightly listings use a date calendar. Long stay uses **tenancy periods**, not ni
 - A tenancy occupies a contiguous block: move-in date to `moveIn + termMonths`.
 - Before the current tenancy ends, the listing can reopen for "available from {end date}" so the next tenant can be lined up. The sitting tenant gets first right to renew until `noticePeriodDays` before the end.
 - Search shows "Available now" or "Available from {date}", never a night calendar.
-- If `BOTH` mode arrives later, a tenancy writes a hard block onto the nightly calendar for its whole period.
+- With the monthly add-on (section 16), a tenancy writes a hard block onto the nightly calendar for its whole period.
 - NRMS: if the property is NRMS-activated, a let unit shows as occupied (long-stay) so it is not sold twice.
 
 ### 3.3 Booking flow (replaces instant book)
@@ -318,7 +318,7 @@ All public references opaque (for example `tn_` prefix). MySQL 8 and MariaDB 11.
 
 1. **Pilot:** Dar es Salaam, hand-picked verified landlords, entire apartments and houses only, admin-assisted viewings, all payouts reviewed by hand. Prove demand and the fee level.
 2. **v1:** self-serve listing with rental mode, viewing requests, lease acceptance, booking payment, move-in walk-through with balance confirmations, payouts, renewal reminders, claims and recovery.
-3. **Later:** `BOTH` mode on the same unit, rooms and shared housing, rent protection add-on, landlord tax statements, NRMS integration for serviced apartments.
+3. **Later:** the monthly add-on on a nightly listing (section 16), rooms and shared housing, rent protection add-on, landlord tax statements, NRMS integration for serviced apartments.
 
 ## 11. Decisions
 
@@ -470,3 +470,121 @@ The partner types the rent and terms, so the owner agrees them before the home c
 - **Admin approve** is refused with `OWNER_RENT_UNCONFIRMED` until confirmed. An admin who called the owner can approve with `ownerRentConfirmedByPhone: true` (recorded as `ADMIN_CALL`, audited as `PROPERTY_OWNER_RENT_CONFIRMED_BY_PHONE`).
 - **Partner** sees "Waiting for the owner to confirm the rent" or "The owner confirmed the rent" on the lead and gets `sales_assisted_owner_rent_confirmed`.
 - Migrations `20261126160000_add_assisted_owner_rent_confirmation` (five nullable columns on `sales_assisted_listing`) and `20261127090000_add_assisted_rent_link_opened` (`rentLinkOpenedAt`, for the admin's "link opened" step). Apply both before deploying the API.
+
+## 16. Nightly and monthly on one listing: the monthly add-on (spec 2026-12-20, API built)
+
+This replaces the `BOTH` mode idea in 3.1 and 10. Status: **API built 2026-12-20 (uncommitted), migration `20261220100000_long_stay_monthly_addon` prepared, NOT applied.** The web screens and search integration are in the working tree. See 16.13 for release checks.
+
+### 16.1 The problem
+
+`Property.rentalMode` is either `NIGHTLY` or `LONG_STAY`, and `LongStayListing` and `Tenancy` belong to the whole property. An owner with a live nightly listing who also wants monthly tenants has to add a second listing from scratch. Nightly availability (`lib/bookingAvailability.ts`, `lib/availabilityCalculator.ts`, `routes/public.availability.ts`) never looks at tenancies. That is safe only because the two modes cannot meet on one property. The moment they can, the two calendars could sell the same dates.
+
+Example owner: an apartment building that sells some units by the night and wants some (or the same) units let by the month.
+
+### 16.2 The rule
+
+**One calendar for each unit. A lease is a very long booking.** Nightly and monthly read and write the same availability, so a date can never be sold twice.
+
+### 16.3 Switching it on (no new listing)
+
+- On a live `NIGHTLY` listing of a home type, an owner with an active `LongStayLandlordGrant` sees **Also rent monthly**.
+- They pick the units to offer monthly (a whole-place home has one unit: the place) and fill in the monthly terms for each (section 3.1 fields, same wizard card and quote).
+- Admin reviews **only the add-on**, the way `PropertyEventHire` is reviewed. The nightly listing stays on sale throughout and is never sent back for review. Extra monthly photos, if any, sit on the add-on.
+- Assisted listings: the partner can prepare the add-on; the owner rent confirmation (15.1) applies unchanged.
+- Monthly-only homes keep `rentalMode = LONG_STAY` as today. The add-on is for `NIGHTLY` listings only.
+- Hotels, lodges and guest houses stay nightly only (decision 9 still holds).
+
+### 16.4 How a lease holds dates
+
+A tenancy holds its dates with a `PropertyAvailabilityBlock`, `source = "LONG_STAY"`, `kind = "OPERATIONAL"` (never billable in NRMS), `bedsBlocked = 1`, on the room option the nightly side sells (`roomCode`, the roomsSpec option code; NULL = the whole place), the same pattern as paid group stays (`lib/groupStayAvailabilityBlocks.ts`). Every existing reader then respects it with no extra code: public availability, nightly booking, the owner calendar, NRMS availability, and iCal export to other channels.
+
+| Lease stage | Nightly calendar for that unit |
+|---|---|
+| `REQUESTED`, `VIEWING`, offer made | Open |
+| `ACCEPTED` / `AWAITING_PAYMENT` (48 hours to pay) | Blocked. If unpaid, the `longStayPayments` worker removes the block when it closes the lease |
+| `RESERVED`, `MOVE_IN`, active | Blocked from move-in to end date plus the turnover days |
+| Renewed | Block end moved to the new end date plus turnover |
+| Notice served, ended early | Block end moved to the agreed last day plus turnover |
+| Cancelled, declined, closed before move-in | Block removed |
+
+- **Turnover days:** 2 by default (cleaning, check-out walk-through), set by the owner on the add-on (0 to 7).
+- The block is **derived** from the tenancy: `syncLeaseBlock()` (`lib/longStay/leaseBlock.ts`) recomputes it from status and dates. `moveTenancy()` calls it after every status move, inside the caller's transaction where there is one. The `longStayPayments` worker re-derives every add-on lease's block every 15 minutes (`reconcileLeaseBlocks`), which repairs any drift and extends OVERDUE leases day by day.
+- One block row per tenancy, linked by `tenancyId` (unique), never matched by dates. The note on the calendar says "Let by the month (lease tn_...)": no tenant name or contact.
+- Owners cannot edit or delete a lease's block (`owner.availability.ts` answers 409 `LEASE_HOLD`).
+- A same-tenant renewal starts on the previous end with no turnover gap, on both sides of the check.
+
+### 16.5 The other direction: nightly blocks monthly
+
+- The lease check (`leaseCalendarRefusal`) reads exactly what nightly booking reads, counted **night by night** for the room option: paid nightly bookings (with `roomsQty`), every `PropertyAvailabilityBlock` (manual, iCal, paid group stay, other leases), NRMS marketplace holds. It also counts unpaid nightly bookings younger than 30 minutes (still at checkout), so a guest mid-payment is never overtaken. A lease fits when on every night `used + 1 <= rooms of the option` and `leases + 1 <= maxLeases`. Event hire blocks are not counted, because nightly booking does not count them either.
+- Bookings or blocks with no room code on a multi-room listing are counted against the option: they cannot be shown to be elsewhere.
+- The tenant's move-in picker greys out dates that cannot start a lease, and **earliest move-in** is the first date with a free run of at least `minTermMonths`.
+- Nightly bookings that exist when the add-on is switched on are **never cancelled**. They simply shape the earliest move-in.
+
+### 16.6 Races
+
+Nightly booking already takes `SELECT id FROM property WHERE id = ? FOR UPDATE` and re-counts blocks before creating a booking. The landlord's lease confirm (`acceptOffer`, in a Serializable transaction) takes **the same property row lock**, re-checks the calendar, and writes the lease's block in the same transaction. So either the lease's block exists before the nightly guest's check (nightly refused), or the nightly booking exists before the lease's check (lease refused). The block is held from ACCEPTED, so lease payment needs no second check. Works on MySQL 8 (staging) and MariaDB 11.8 (prod).
+
+### 16.7 Monthly priority (optional, for each unit)
+
+A single night booked far ahead can make a long lease impossible. **Keep free for monthly tenants** (off by default): while on, nightly guests can book that unit no more than 60 days ahead (the same limit as lease move-in). Nights already booked beyond 60 days stay booked.
+
+### 16.8 Search and listing page
+
+- Nightly search shows the unit with its price per night. `?rental=long-stay` shows it with the monthly rent and **Request a viewing**.
+- On the listing page, a toggle **By the night / By the month** switches the side card. One set of photos and reviews for the property.
+
+### 16.9 Money
+
+Unchanged on both sides: nightly bookings go through invoices, nightly commission and the wallet; tenancies go through the long-stay fees (section 4), the tenancy payout and the revenue rule in `lib/longStay/revenueFigures.ts`. Nothing is charged twice. The owner dashboard shows both under the one property.
+
+### 16.10 Switching it off
+
+- The owner can turn monthly off for a unit when no tenancy on it is `ACCEPTED` or later. Open requests are withdrawn with a notice to the tenant.
+- A running lease always continues to its end date; the unit returns to nightly only after the block ends.
+- Pausing or removing the owner's grant stops new monthly requests but never touches running leases or their blocks.
+
+### 16.11 Data changes (migration `20261220100000_long_stay_monthly_addon`, prepared, apply only with Daniel's yes)
+
+- `long_stay_listing`: `kind` (`HOME` default, `ADDON`), `addonStatus` (`DRAFT`, `PENDING`, `APPROVED`, `PAUSED`, `REJECTED`), `addonNote`, `addonReviewedAt`, `roomCode` (roomsSpec option, NULL = whole place), `maxLeases` (default 1), `turnoverDays` (default 2), `monthlyPriority` (default false). `propertyId` stays unique: **one add-on per listing, letting one room option** in v1 (up to `maxLeases` rooms of it at once). Different rents for different room types is a later step.
+- `tenancy.roomCode`: the option the lease occupies, copied at reservation (and onto a renewal).
+- `propertyavailabilityblock.tenancyId`: unique, FK to `tenancy`.
+- Additive. Every existing row becomes `kind = HOME`, so live long stays behave exactly as before.
+- The add-on uses roomsSpec option codes, not `room_unit`, because that is what nightly bookings and blocks count against.
+
+### 16.12a API (built)
+
+- Owner (`/api/owner/long-stay/addon/:key`, `:key` = the listing's public key): `GET` (eligibility, room options, add-on), `PUT` (save terms, room, `maxLeases`, turnover, priority), `PATCH /settings` (turnover, priority, no review), `POST /submit`, `DELETE` (turn off).
+- Admin (`/api/admin/long-stay/addons?status=`, `POST /addons/:key/decide` with `APPROVE | REJECT | PAUSE | RESUME` and a note). Approve and resume are refused while `LONG_STAY_OPEN` is off, like long-stay listing approval.
+- Changing rent, terms, room or `maxLeases` on an approved add-on sends it back to `PENDING` (no new reservations until approved again). Running leases are never touched.
+- Notifications: admin `long_stay_addon_pending` (settles itself once decided), owner `long_stay_addon_decided`, tenant `long_stay_reservation_closed`.
+- Saving the nightly listing never deletes the add-on (`writeRentalMode` deletes only `kind = HOME` rows) and is not blocked by add-on leases. Switching a listing with an add-on to monthly-only is refused until the add-on is turned off.
+- Reservation, confirm, renewal and Ask NoLSAF accept either a `LONG_STAY` home or a `NIGHTLY` listing with an `APPROVED` add-on (`MONTHLY_ON_SALE_WHERE`). The NoLSAF inspection rule is the same for both.
+- Public property detail: an add-on listing keeps `rentalMode: "NIGHTLY"` and gains `monthly` (terms, room, earliest move-in from the shared calendar, minimum lease price, inspection, `open`).
+- Nightly booking: refused with `MONTHLY_PRIORITY` beyond 60 days when priority is on; a lease hold shows as "held by a monthly lease".
+
+### 16.12 Tests before it ships
+
+- Every row of the table in 16.4 writes, moves or removes exactly one block.
+- Nightly booking refused on a leased unit; lease offer refused over a nightly booking, a manual block, an iCal block and a group stay.
+- Two concurrent buyers (nightly vs lease, lease vs lease) on the same dates: one wins.
+- Monthly priority caps nightly booking at 60 days; turning it on keeps existing far bookings.
+- Switching off with a running lease is refused; the lease and its block continue.
+- iCal export shows the lease block.
+
+The automated checks cover lease holds, turnover, shared inventory, room changes, stale quotes and monthly search results. A real two-connection race and external calendar synchronization still need verification.
+
+### 16.13 Shared listing behaviour and release checks
+
+- An approved monthly add-on keeps the nightly listing's identity. A combined search shows one card. Monthly search shows monthly rent and opens the monthly view. The owner can see the review status on the approved listing.
+- The selected view controls the booking form, terms, services and inspection information. The monthly calendar checks each supported term and includes the turnover period. Availability is checked again when the landlord confirms.
+- Public nightly inventory counts simultaneous demand and preserves assigned rooms across the stay. A whole-home lease reserves all bedrooms. A room lease consumes one unit of the chosen option.
+- New reservation requests record the quote and terms. A changed quote requires a fresh request. Older requests without a version remain compatible.
+- Before release, verify the migration on staging with approval, test a competing nightly booking and lease on separate database connections, and verify the exported calendar. Production rollout requires separate approval.
+
+### 16.14 Several unit types, sold on demand (decided 2026-12-20)
+
+- Policy: NoLSAF sets no fixed monthly quota. The owner decides, for each unit type they declared, whether it is let by the month and how many units at most at the same time (1 to all). Monthly sells on demand up to that number; nightly sells everything else. A new add-on starts at every unit of every type; the owner lowers or switches off what they keep for nightly.
+- Each type has its own count and may have its own rent (empty = the add-on's rent). Lease length, deposit, notice, bills, living rules, turnover and Monthly first are shared by every type.
+- One review for the whole add-on: a change to any type's count or rent sends a live add-on back to NoLSAF; running leases keep their terms. A type cannot be switched off, or lowered below its running leases, while leases run on it.
+- The tenant picks one type on the Monthly tab; the quote, the reservation, the landlord's confirm and the lease all use that type's rent and its own share of the calendar. Monthly first applies to every monthly type.
+- Data: `long_stay_listing.addonRooms` JSON `[{ roomCode, maxLeases, monthlyRent }]`; `roomCode`/`maxLeases` mirror the first type. An add-on without it is read as one type. Migration `20261220130000_long_stay_addon_rooms`, prepared, apply only with Daniel's yes (after 20261220100000).

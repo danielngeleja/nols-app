@@ -417,6 +417,11 @@ router.put("/blocks/:id", (async (req: AuthedRequest, res: Response) => {
       res.status(404).json({ error: "Availability block not found or access denied" });
       return;
     }
+    // A lease's hold follows the tenancy (docs/LONG_STAY_RENTALS.md 16.4); it is never edited by hand.
+    if ((existingBlock as any).tenancyId != null) {
+      res.status(409).json({ error: "LEASE_HOLD", message: "These dates are held by a monthly lease. They change only through the lease (notice, renewal or move-out)." });
+      return;
+    }
 
     // Prepare update data
     const updateData: any = {};
@@ -570,6 +575,10 @@ router.delete("/blocks/:id", (async (req: AuthedRequest, res: Response) => {
 
     if (!block) {
       res.status(404).json({ error: "Availability block not found or access denied" });
+      return;
+    }
+    if ((block as any).tenancyId != null) {
+      res.status(409).json({ error: "LEASE_HOLD", message: "These dates are held by a monthly lease. They change only through the lease (notice, renewal or move-out)." });
       return;
     }
 

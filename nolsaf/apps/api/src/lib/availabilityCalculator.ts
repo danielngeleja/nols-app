@@ -34,6 +34,9 @@
  *    - Availability percentage = (Available rooms / Total rooms) * 100
  */
 
+import { applyStayCapacity, roomCount } from "./stayCapacity.js";
+import { filterPayableAvailabilityBlocks } from "./groupStayAvailabilityBlocks.js";
+import { monthlyPriorityRefusal } from "./longStay/leaseBlock.js";
 import { prisma } from "@nolsaf/prisma";
 import { AVAILABILITY_BLOCKING_BOOKING_STATUSES } from "./bookingStatus.js";
 import { getNrmsMarketplaceHolds } from "./nrmsAvailability.js";
@@ -112,6 +115,7 @@ export type AvailabilityCalculationResult = {
 };
 
 export type CalculateAvailabilityOptions = {
+  marketplace?: boolean;
   /** When editing a block, exclude it from the blocks count so capacity is correct */
   excludeBlockId?: number;
 };
@@ -165,6 +169,7 @@ export async function calculateAvailability(
       id: true,
       roomsSpec: true,
       layout: true,
+      ...(options?.marketplace ? { rentalMode: true, longStayListing: { select: { kind: true, addonStatus: true, monthlyPriority: true, roomCode: true, maxLeases: true, addonRooms: true } } } : {}),
     },
   });
 
@@ -194,6 +199,7 @@ export async function calculateAvailability(
       checkOut: true,
       status: true,
       guestName: true,
+      roomsQty: true,
       roomCode: true,
       totalAmount: true,
     },
@@ -201,7 +207,7 @@ export async function calculateAvailability(
   });
 
   // Get all overlapping availability blocks (external bookings)
-  const blocks: any[] = await prisma.propertyAvailabilityBlock.findMany({
+  const rawBlocks: any[] = await prisma.propertyAvailabilityBlock.findMany({
     where: {
       propertyId,
       // A block NRMS migrated into a reservation is counted as that reservation.
@@ -219,9 +225,11 @@ export async function calculateAvailability(
       roomCode: true,
       source: true,
       bedsBlocked: true,
+      notes: true,
     },
     orderBy: { startDate: 'asc' },
   });
+  const blocks = options?.marketplace ? await filterPayableAvailabilityBlocks(rawBlocks) : rawBlocks;
   const nrmsHolds = await getNrmsMarketplaceHolds(prisma, propertyId, startDate, endDate);
   // Count NRMS holds under their room type: an assigned room's code is a unit
   // code ("101") that would never match a roomsSpec type name.
@@ -316,10 +324,24 @@ export async function calculateAvailability(
     });
 
     // Count booked rooms (each booking = 1 room)
-    const bookedRooms = typeBookings.length;
+    let bookedRooms = typeBookings.length;
 
     // Count blocked rooms (sum of bedsBlocked, default 1)
-    const blockedRooms = typeBlocks.reduce((sum, b) => sum + (b.bedsBlocked || 1), 0);
+    let blockedRooms = typeBlocks.reduce((sum, b) => sum + (b.bedsBlocked || 1), 0);
+
+    if (options?.marketplace) {
+      // Keep the owner activity log intact. Guest search needs capacity over the complete stay.
+      const bucket = { totalRooms, totalBeds: totalRooms, bookedRooms: 0, bookedBeds: 0,
+        blockedRooms: 0, blockedBeds: 0, availableRooms: 0, availableBeds: 0 };
+      const key = roomCode || typeName;
+      const matches = (code: string) => {
+        if (matchingRoomSelectionCodes(code, [key, ...roomType.codes], property.roomsSpec).length) return [key];
+        return !roomCode && code.startsWith(typeName + " ") ? [key] : [];
+      };
+      applyStayCapacity({ [key]: bucket }, bookings, blocks, startDate, endDate, matches);
+      bookedRooms = bucket.bookedRooms;
+      blockedRooms = bucket.blockedRooms;
+    }
 
     // Calculate available rooms
     const availableRooms = Math.max(0, totalRooms - bookedRooms - blockedRooms);
@@ -416,13 +438,17 @@ export async function calculateAvailability(
     blocks,
     narrowedSelection,
   );
-  const totalAvailableRooms = totalRooms - totalBookedRooms - totalBlockedRooms;
+  const totalAvailableRooms = options?.marketplace
+    ? Object.values(byRoomType).reduce((sum, bucket) => sum + bucket.availableRooms, 0)
+    : totalRooms - totalBookedRooms - totalBlockedRooms;
   const overallAvailabilityPercentage = totalRooms > 0
     ? Math.round((totalAvailableRooms / totalRooms) * 100)
     : 0;
   // Sellable is summed from the room-type buckets, so a control closing one
   // type leaves the others sellable instead of shutting the whole property.
-  const totalSellableRooms = propertyWideRestriction
+  const monthlyOnly = options?.marketplace && (property.rentalMode === "LONG_STAY" ||
+    monthlyPriorityRefusal(property.longStayListing, { checkOut: endDate, roomCode: roomCode ?? null }, property.roomsSpec));
+  const totalSellableRooms = propertyWideRestriction || monthlyOnly
     ? 0
     : Math.max(0, Math.min(totalAvailableRooms, Object.values(byRoomType).reduce((sum, bucket) => sum + bucket.sellableRooms, 0)));
 
@@ -547,7 +573,7 @@ export function extractRoomTypes(
     try {
       for (const room of specRooms) {
         const roomType = room.roomType || room.type || 'Room';
-        const count = Number(room.roomsCount || room.count || 1);
+        const count = roomCount(room);
         
         if (!roomTypes[roomType]) {
           roomTypes[roomType] = { count: 0, codes: [] };

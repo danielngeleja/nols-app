@@ -28,6 +28,7 @@ import {
   Trees
 } from "lucide-react";
 import VerifiedIcon from "@/components/VerifiedIcon";
+import MonthlyAddonDialog from "@/components/longStay/MonthlyAddonDialog";
 
 // Use same-origin calls + secure httpOnly cookie session.
 const api = apiClient;
@@ -45,6 +46,7 @@ type Property = {
   ward?: string | null;
   country?: string | null;
   basePrice?: number | null;
+  monthlyStatus?: string | null;
   rentalMode?: "NIGHTLY" | "LONG_STAY";
   offersEventHire?: boolean;
   longStay?: { monthlyRent: number; currency: string; minTermMonths: number } | null;
@@ -125,6 +127,9 @@ export default function ApprovedProps() {
   const [selectedPropertyId, setSelectedPropertyId] = useState<number | null>(null);
   // The card whose extra actions (public page, sticker, events) are open.
   const [moreFor, setMoreFor] = useState<number | null>(null);
+  // The nightly listing whose "Also rent monthly" popup is open (section 16).
+  const [revision, setRevision] = useState(0);
+  const [monthlyFor, setMonthlyFor] = useState<Property | null>(null);
   const [reviewsMap, setReviewsMap] = useState<Record<number, ReviewsData>>({});
   const [query, setQuery] = useState("");
   const loadingReviewsRef = useRef<Record<number, boolean>>({});
@@ -206,7 +211,7 @@ export default function ApprovedProps() {
       mounted = false;
       clearTimeout(timer);
     };
-  }, [loadReviewsForProperty]);
+  }, [loadReviewsForProperty, revision]);
 
   // If a property is selected, show PropertyPreview
   if (selectedPropertyId) {
@@ -520,6 +525,19 @@ export default function ApprovedProps() {
                             </Link>
                           </li>
                         ))}
+                        {!isLongStay ? (
+                          <li className="border-0 border-t border-solid border-slate-100">
+                            <button
+                              type="button"
+                              onClick={() => setMonthlyFor(property)}
+                              className="flex w-full cursor-pointer items-center gap-2.5 border-0 bg-white px-3 py-2.5 text-left text-sm font-medium text-slate-700 transition hover:bg-slate-50 hover:text-[#02665e]"
+                            >
+                              <CalendarRange className="h-4 w-4 shrink-0 text-slate-400" aria-hidden />
+                              <span className="min-w-0 flex-1 truncate">{property.monthlyStatus ? "Manage monthly · " + property.monthlyStatus.toLowerCase() : "Also rent monthly"}</span>
+                              <ArrowRight className="h-3.5 w-3.5 shrink-0 text-slate-300" aria-hidden />
+                            </button>
+                          </li>
+                        ) : null}
                       </ul>
                     ) : null}
                   </div>
@@ -529,6 +547,9 @@ export default function ApprovedProps() {
           })}
         </ul>
       )}
+      {monthlyFor ? (
+        <MonthlyAddonDialog propertyKey={monthlyFor.nrmsBookingKey} propertyTitle={monthlyFor.title} onClose={() => { setMonthlyFor(null); setRevision(n => n + 1); }} />
+      ) : null}
     </div>
   );
 }

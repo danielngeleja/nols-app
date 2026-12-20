@@ -7,6 +7,7 @@ export type InspectionPoint = { latitude: number; longitude: number };
 export type InspectionCheck = { key: string; label: string; required: boolean };
 export type InspectionDecision = "PASS" | "FAIL" | "REDO";
 export type InspectionReport = {
+  monthlyChecks?: InspectionCheck[];
   checklist: Record<string, "PASS" | "FAIL" | "NA">;
   findings?: Record<string, { note: string; photoIndex?: number }>;
   photoCount: number;
@@ -38,7 +39,7 @@ const coordinates = ({ latitude, longitude }: InspectionPoint) => `${latitude.to
 const mapPoint = ({ latitude, longitude }: InspectionPoint) => `${latitude},${longitude}`;
 const visitTime = (value: string) => `${new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short", timeZone: "Africa/Dar_es_Salaam" }).format(new Date(value))} EAT`;
 
-export default function InspectionReportReview({ inspectionRef, report, checklist, pin, busy, error, onDecision }: {
+export default function InspectionReportReview({ inspectionRef, report, checklist: standards, pin, busy, error, onDecision }: {
   inspectionRef: string;
   report: InspectionReport;
   checklist: InspectionCheck[];
@@ -59,6 +60,9 @@ export default function InspectionReportReview({ inspectionRef, report, checklis
   const [note, setNote] = useState("");
   const [checksFilter, setChecksFilter] = useState<"all" | "findings">("all");
   const [scrollEdges, setScrollEdges] = useState({ above: false, below: false });
+  const checklist = [...standards, ...(report.monthlyChecks ?? []).map(check => ({
+    ...check, label: "Monthly · " + check.label,
+  }))];
   const required = checklist.filter((item) => item.required);
   const requiredMet = required.filter((item) => report.checklist[item.key] === "PASS").length;
   const hasBlockingFlag = report.flags.some((flag) => blockingFlags.has(flag));

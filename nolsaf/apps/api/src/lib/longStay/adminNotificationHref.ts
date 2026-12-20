@@ -1,3 +1,5 @@
+import { adminRecordReferenceOrNull as recordRef } from "../adminRecordReference.js";
+
 function destination(page: string, key: string, value: unknown, view?: string) {
   const params = new URLSearchParams();
   if (view) params.set("view", view);
@@ -12,6 +14,11 @@ export function longStayAdminNotificationHref(kind: string, meta: Record<string,
       return destination("tenants", "id", meta.tenantProfileId);
     case "long_stay_access_requested":
       return destination("requests", "ref", meta.accessRequestRef);
+    case "long_stay_addon_pending": {
+      // Reviewed on the nightly property itself, where the long-stay review shows the add-on.
+      const ref = typeof meta.propertyId === "number" ? recordRef("property", meta.propertyId) : null;
+      return ref ? `/admin/properties/previews?previewId=${encodeURIComponent(ref)}` : destination("addons", "ref", meta.propertyKey);
+    }
     case "long_stay_inspection_needed":
     case "long_stay_inspection_report":
       return destination("inspections", "ref", meta.inspectionRef, kind.endsWith("_report") ? "review" : "todo");

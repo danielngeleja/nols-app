@@ -1,7 +1,7 @@
 "use client";
 
 import type { Dispatch, MutableRefObject, SetStateAction } from "react";
-import { Building2, Check, ChevronDown, HelpCircle, Home, LayoutGrid, MapPin, AlertCircle, Pencil, X } from "lucide-react";
+import { Building2, Check, ChevronDown, HelpCircle, Home, LayoutGrid, Lock, MapPin, AlertCircle, Pencil, X } from "lucide-react";
 import { PropertyLocationMap, type PropertyLocationDetectionMeta } from "./PropertyLocationMap";
 import { forwardRef, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
@@ -65,6 +65,8 @@ export type BasicsStepProps = {
   setLatitude: Dispatch<SetStateAction<number | "">>;
   longitude: number | "";
   setLongitude: Dispatch<SetStateAction<number | "">>;
+  /** NoLSAF verified the pin: shown locked, never editable here. */
+  locationLocked?: boolean;
 
   districts: string[];
   wards: string[];
@@ -135,6 +137,7 @@ export const BasicsStep = forwardRef<HTMLElement, BasicsStepProps>(function Basi
   setLatitude,
   longitude,
   setLongitude,
+  locationLocked = false,
 
   districts,
   wards,
@@ -1018,7 +1021,19 @@ const handleSectionRef = useCallback(
                 </div>
               </section>
 
-              {(() => {
+              {locationLocked ? (
+                // NoLSAF verified this pin: it is locked (the server refuses any change).
+                <section className="flex items-start gap-3 rounded-xl border border-solid border-[#02665e]/30 bg-[#02665e]/[0.04] p-4">
+                  <span className="grid h-10 w-10 shrink-0 place-items-center rounded-lg bg-[#02665e] text-white"><Lock className="h-4 w-4" aria-hidden /></span>
+                  <div className="min-w-0">
+                    <p className="m-0 text-[14px] font-bold text-slate-900">Location verified by NoLSAF</p>
+                    <p className="m-0 mt-0.5 font-mono text-[12.5px] text-slate-600">
+                      {typeof latitude === "number" ? latitude.toFixed(6) : "-"}, {typeof longitude === "number" ? longitude.toFixed(6) : "-"}
+                    </p>
+                    <p className="m-0 mt-1 text-[12.5px] text-slate-500">The pin is locked. If the property has really moved, contact NoLSAF support.</p>
+                  </div>
+                </section>
+              ) : (() => {
                 const locationDetected = typeof latitude === "number" && Number.isFinite(latitude) && typeof longitude === "number" && Number.isFinite(longitude) && locationAccuracy !== null && locationAccuracy <= 100;
                 return (
                   <PropertyLocationMap

@@ -51,6 +51,7 @@ export default function DatePicker({
   onCloseAction,
   allowRange = true,
   allowPast = false,
+  allowedDays,
   minDate,
   maxDate,
   twoMonths = false,
@@ -63,6 +64,7 @@ export default function DatePicker({
   onCloseAction?: () => void;
   allowRange?: boolean;
   allowPast?: boolean; // if true, allow selecting dates before today (unless limited by minDate)
+  allowedDays?: readonly string[];
   minDate?: string; // ISO date string (YYYY-MM-DD)
   maxDate?: string; // ISO date string (YYYY-MM-DD)
   twoMonths?: boolean; // show current month and next month side by side
@@ -257,7 +259,8 @@ export default function DatePicker({
       else if (cellDateY === maxY && cellDateM === maxM && cellDateD > maxD) isAfterMax = true;
     }
 
-    const isDisabled = isPast || isBeforeMin || isAfterMax;
+    const unavailable = allowedDays != null && !allowedDays.includes(isoKey);
+    const isDisabled = unavailable || isPast || isBeforeMin || isAfterMax;
     const hasCount = perDayCounts[isoKey] && perDayCounts[isoKey].total > 0;
     return (
       <button
@@ -309,7 +312,7 @@ export default function DatePicker({
           ${hasCount && !sel ? "font-semibold" : ""}
         `}
         title={perDayCounts[isoKey] ? Object.entries(perDayCounts[isoKey].statuses).map(([k, v]) => `${k}: ${v}`).join(", ") : undefined}
-        disabled={isDisabled && !sel}
+        disabled={unavailable || (isDisabled && !sel)}
       >
         <span className="relative z-10">{cell.d}</span>
         {hasCount && !sel && <span className="absolute bottom-1 left-1/2 -translate-x-1/2 w-1 h-1 rounded-full bg-emerald-500" />}

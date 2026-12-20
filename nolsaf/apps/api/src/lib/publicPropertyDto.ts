@@ -22,6 +22,8 @@ export type PublicPropertyCard = {
   basePrice: number | null;
   currency: string | null;
   rentalMode: "NIGHTLY" | "LONG_STAY";
+  monthly?: { monthlyRent: number; currency: string; inspected: boolean };
+  stayView?: "month" | "night";
   longStay: { monthlyRent: number; currency: string; inspected: boolean } | null;
   maxGuests: number | null;
   totalBedrooms: number | null;
@@ -339,6 +341,15 @@ export function formatLocation(p: {
     .map((s) => (typeof s === "string" ? s.trim() : ""))
     .filter(Boolean);
   return parts.join(", ");
+}
+
+export function toBrowseCard(row: any, terms: any, inspected: boolean, monthlySearch: boolean): PublicPropertyCard | null {
+  const dual = row.rentalMode === "NIGHTLY" && terms?.kind === "ADDON" && terms.addonStatus === "APPROVED";
+  if (monthlySearch && row.rentalMode !== "LONG_STAY" && !dual) return null;
+  const card = toPublicCard({ ...row, longStayListing: terms, longStayInspected: inspected });
+  if (!dual) return card;
+  return { ...card, monthly: { monthlyRent: Number(terms.monthlyRent), currency: terms.currency, inspected },
+    stayView: monthlySearch ? "month" : "night" };
 }
 
 export function toPublicCard(p: any): PublicPropertyCard {

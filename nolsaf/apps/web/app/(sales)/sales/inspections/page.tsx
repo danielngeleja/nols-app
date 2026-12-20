@@ -27,6 +27,7 @@ type Finding = { note: string; photoIndex?: number };
 type Answer = "PASS" | "FAIL" | "NA";
 type Position = { lat: number; lng: number; accuracy: number; at: string };
 type Inspection = {
+  monthlyChecks?: CheckItem[];
   ref: string;
   status: "INVITED" | "ASSIGNED" | "SUBMITTED" | "PASSED" | "FAILED";
   reason: string;
@@ -34,7 +35,7 @@ type Inspection = {
   dueBy: string | null;
   /** Set while INVITED: accept or decline before this time. */
   replyBy?: string | null;
-  home: { title: string | null; type: string | null; area: string; pin: { lat: number; lng: number } | null; listing: { monthlyRent: number; currency: string; furnished: string; utilities: Record<string, string> } | null };
+  home: { title: string | null; type: string | null; area: string; pin: { lat: number; lng: number } | null; listing: { monthlyRent: number; currency: string; furnished: string; utilities: Record<string, string>; letMonthly?: { room: string | null; count: number } | null } | null };
   landlord: { name: string | null; phone: string | null };
   reviewNote: string | null;
   submittedAt: string | null;
@@ -64,9 +65,16 @@ const SHORT: Record<string, string> = {
 
 const mapsLink = (pin: { lat: number; lng: number }) => `https://www.google.com/maps/dir/?api=1&destination=${pin.lat},${pin.lng}`;
 const tzs = (n: number) => `TZS ${Math.round(n).toLocaleString("en-US")}`;
+/** A nightly listing that also rents monthly: the part a tenant gets, which is what to inspect. */
+const monthlyPart = (item: Inspection) => {
+  const let_ = item.home.listing?.letMonthly;
+  if (!let_) return null;
+  return let_.room ? `inspect the ${let_.room} room${let_.count > 1 ? ` (${let_.count} let monthly)` : ""}` : "inspect the whole place";
+};
 const rentLine = (item: Inspection) => [
   item.home.area,
   item.home.listing ? `${item.home.listing.currency} ${item.home.listing.monthlyRent.toLocaleString("en-US")} a month` : null,
+  monthlyPart(item),
   item.reason === "AFTER_DISPUTE" ? "after a tenant complaint" : item.reason === "YEARLY" ? "yearly check" : null,
 ].filter(Boolean).join(" · ");
 const isRedo = (item: Inspection) => item.status === "ASSIGNED" && !!item.reviewedAt;
@@ -321,6 +329,7 @@ function InvitationCard({ item, fee, emphasized, onChanged }: { item: Inspection
           <p className="m-0 mt-0.5 text-[12.5px] text-slate-500">
             {item.home.type ? `${item.home.type.replace(/_/g, " ").toLowerCase().replace(/^\w/, (c) => c.toUpperCase())} · ` : ""}
             {item.home.listing ? `${item.home.listing.currency} ${item.home.listing.monthlyRent.toLocaleString("en-US")} a month` : "Monthly rental"}
+            {monthlyPart(item) ? ` · ${monthlyPart(item)}` : ""}
             {item.reason === "AFTER_DISPUTE" ? " · after a tenant complaint" : item.reason === "YEARLY" ? " · yearly check" : " · first inspection"}
           </p>
         </div>
@@ -400,11 +409,12 @@ function VisitCard({ item, data, open, emphasized, onOpen, onClose, onDone }: { 
   // The draft is read when the card is shown and again after the form closes.
   const [draft, setDraft] = useState<Draft | null>(null);
   useEffect(() => { if (!open) setDraft(readDraft(item.ref)); }, [open, item.ref]);
+  const checklist = useMemo(() => [...data.checklist, ...(item.monthlyChecks ?? [])], [data.checklist, item.monthlyChecks]);
   const summary: Progress = useMemo(() => {
     const checks = draft?.checks ?? {};
-    const answered = data.checklist.filter((c) => checks[c.key]).length;
-    return { position: !!draft?.position, photos: 0, answered, total: data.checklist.length, standardsDone: answered === data.checklist.length, verdict: false };
-  }, [draft, data.checklist]);
+    const answered = checklist.filter((c) => checks[c.key]).length;
+    return { position: !!draft?.position, photos: 0, answered, total: checklist.length, standardsDone: answered === checklist.length, verdict: false };
+  }, [draft, checklist]);
   const started = !!draft && (summary.position || summary.answered > 0 || !!draft.note);
 
   return (
@@ -552,16 +562,17 @@ function ReportForm({ item, data, onDone, onCancel }: { item: Inspection; data: 
   const thumbs = useMemo(() => photos.map((p) => (p ? URL.createObjectURL(p) : null)), [photos]);
   useEffect(() => () => thumbs.forEach((u) => { if (u) URL.revokeObjectURL(u); }), [thumbs]);
 
-  const required = data.checklist.filter((c) => c.required);
-  const optional = data.checklist.filter((c) => !c.required);
+  const checklist = [...data.checklist, ...(item.monthlyChecks ?? [])];
+  const required = checklist.filter((c) => c.required);
+  const optional = checklist.filter((c) => !c.required);
   const requiredFailed = required.filter((c) => checks[c.key] && checks[c.key] !== "PASS");
-  const answered = data.checklist.filter((c) => checks[c.key]).length;
-  const failedChecks = data.checklist.filter(({ key }) => checks[key] === "FAIL");
+  const answered = checklist.filter((c) => checks[c.key]).length;
+  const failedChecks = checklist.filter(({ key }) => checks[key] === "FAIL");
   const findingsOk = failedChecks.every(({ key }) => (findings[key]?.note.trim().length ?? 0) >= 3);
   const photoCount = photos.filter(Boolean).length;
-  const standardsDone = answered === data.checklist.length && findingsOk;
+  const standardsDone = answered === checklist.length && findingsOk;
   const verdictDone = !!recommendation && note.trim().length >= 10 && !(recommendation === "PASS" && requiredFailed.length);
-  const progress: Progress = { position: !!position, photos: photoCount, answered, total: data.checklist.length, standardsDone, verdict: verdictDone };
+  const progress: Progress = { position: !!position, photos: photoCount, answered, total: checklist.length, standardsDone, verdict: verdictDone };
   const states = stepStates(progress, data.photoSlots.length);
   const doneCount = states.filter((s) => s === "done").length;
   const current = states.indexOf("current");
@@ -600,7 +611,7 @@ function ReportForm({ item, data, onDone, onCancel }: { item: Inspection; data: 
     setError("");
     if (!position) return setError("Capture your position at the home first.");
     if (photoCount !== data.photoSlots.length) return setError("Take exactly three photos at the home, one for each slot.");
-    if (answered !== data.checklist.length) return setError("Answer every item on the checklist.");
+    if (answered !== checklist.length) return setError("Answer every item on the checklist.");
     if (!findingsOk) return setError("Add a short finding for every item answered No.");
     if (!recommendation) return setError("Recommend pass or fail.");
     if (recommendation === "PASS" && requiredFailed.length) return setError("A home cannot pass while a required item is not met.");
@@ -611,7 +622,7 @@ function ReportForm({ item, data, onDone, onCancel }: { item: Inspection; data: 
     form.append("longitude", String(position.lng));
     form.append("accuracyMeters", String(position.accuracy));
     form.append("capturedAt", position.at);
-    form.append("checklist", JSON.stringify(checks));
+    form.append("checklist", JSON.stringify(Object.fromEntries(checklist.map(({ key }) => [key, checks[key]]))));
     form.append("findings", JSON.stringify(Object.fromEntries(failedChecks.map(({ key }) => [key, findings[key]]))));
     form.append("recommendation", recommendation);
     form.append("note", note.trim());
@@ -746,11 +757,18 @@ function ReportForm({ item, data, onDone, onCancel }: { item: Inspection; data: 
       <div className={section(2)}>
         <StepHead n={3} state={states[2]} title="Standards" onClick={() => toggleOpen(2)}
           sub={failedChecks.length ? `${failedChecks.length} answered No` : "Tap Yes or No for each"}
-          right={<span className="text-[13px] font-bold tabular-nums text-slate-900">{answered} of {data.checklist.length}</span>} />
+          right={<span className="text-[13px] font-bold tabular-nums text-slate-900">{answered} of {checklist.length}</span>} />
         {isOpen(2) ? (
           <div className="mt-2 pl-10">
-            <p className="m-0 mt-1 text-[11.5px] font-semibold text-slate-500">Must pass <span className="font-normal text-slate-400">· {required.length}</span></p>
-            <ul className="m-0 list-none divide-y divide-slate-100 p-0">{required.map(standardRow)}</ul>
+            <p className="m-0 mt-1 text-[11.5px] font-semibold text-slate-500">Required home checks</p>
+            <ul className="m-0 list-none divide-y divide-slate-100 p-0">{data.checklist.filter(c => c.required).map(standardRow)}</ul>
+            {item.monthlyChecks?.length ? (
+              <section className="mt-3 rounded-xl border border-solid border-[#cbe5dd] bg-[#f4faf8] px-3 py-2">
+                <h4 className="m-0 text-sm font-semibold text-[#02665e]">Monthly amenities · {item.monthlyChecks.length}</h4>
+                <p className="m-0 mt-1 text-xs text-slate-600">Check each feature in the named unit. Confirm it works and tenants can use it throughout the lease.</p>
+                <ul className="m-0 list-none divide-y divide-[#dcece7] p-0">{item.monthlyChecks.map(standardRow)}</ul>
+              </section>
+            ) : null}
             {optional.length ? (
               <>
                 <p className="m-0 mt-3 text-[11.5px] font-semibold text-slate-500">Good to know <span className="font-normal text-slate-400">· {optional.length}</span></p>
