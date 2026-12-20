@@ -152,6 +152,7 @@ describe("acceptOffer", () => {
     expect(data).toMatchObject({ status: "ACCEPTED", currency: "USD", monthlyRent: 4500, tenantFee: 1080, landlordCommission: 1350, bookingAmount: 5580, balanceDue: 22500, leaseVersion: LEASE_VERSION });
     expect(data.termsSnapshot.landlordPayout).toBe(3150);
     expect(data.leaseHash).toBe(result.leaseHash);
+    expect(data.termsSnapshot.leaseText).toBe(buildLease(data.termsSnapshot.lease));
     expect(leaseTextOf({ termsSnapshot: data.termsSnapshot, leaseHash: data.leaseHash })).toContain("USD 22,500");
   });
 
@@ -233,6 +234,28 @@ describe("lease", () => {
     expect(clauses).toEqual(Array.from({ length: 24 }, (_, i) => i + 1));
     // Every cross-reference points at a clause that exists.
     for (const ref of text.matchAll(/clauses? (\d+)(?:\.(\d+))?/g)) expect(Number(ref[1])).toBeLessThanOrEqual(24);
+  });
+
+  it("reproduces the original 11c agreement from release 4f5f30c2a", () => {
+    const record = { leaseVersion: "LS-2026.11c-draft", termsSnapshot: { lease: input },
+      leaseHash: "bbadbfb60b78e92d6b8c6115c190a4cff744b8874f48807bb49445a1f32f1ca3" };
+    expect(leaseTextOf(record)).toContain("Version LS-2026.11c-draft.");
+    expect(leaseTextOf({ ...record, leaseVersion: "unknown" })).toBeNull();
+    expect(leaseTextOf({ ...record, leaseHash: "0".repeat(64) })).toBeNull();
+  });
+
+  it("uses the verified saved document without regenerating altered text", () => {
+    const text = buildLease(input);
+    const record = { leaseHash: leaseHash(text), leaseVersion: "archived" };
+    expect(leaseTextOf({ ...record, termsSnapshot: { leaseText: text } })).toBe(text);
+    expect(leaseTextOf({ ...record, termsSnapshot: { lease: input, leaseText: text + "!" }, leaseVersion: LEASE_VERSION })).toBeNull();
+  });
+
+  it("restores listing utility order only when the original fingerprint matches", () => {
+    const utilities = { water: "INCLUDED", electricity: "TENANT", internet: "TENANT" };
+    const reordered = { water: "INCLUDED", internet: "TENANT", electricity: "TENANT" };
+    const record = { leaseHash: leaseHash(buildLease({ ...input, utilities })), termsSnapshot: { lease: { ...input, utilities: reordered } } };
+    expect(leaseTextOf(record)).toBe(buildLease({ ...input, utilities }));
   });
 
   it("states no deposit and no balance plainly when there are none", () => {

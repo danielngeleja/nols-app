@@ -15,7 +15,7 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { LONG_STAY_MAX_TERM_MONTHS, LongStayQuoteError, longStayOpen } from "./fees.js";
-import { buildLease, addMonths, leaseHash, leaseRulesFrom, LEASE_VERSION, type LeaseInput } from "./lease.js";
+import { buildLease, rebuildLease, addMonths, leaseHash, leaseRulesFrom, LEASE_VERSION, type LeaseInput } from "./lease.js";
 import { currentLongStayRates, discountForTerm, landlordGate, landlordGateRefusal, quoteLongStayTerm, rowToTerms, todayInEat } from "./listing.js";
 import { tenantPaymentRefusal } from "./tenantIdentity.js";
 import { CONFIRM_WITHIN_HOURS, logEvent, MAX_OPEN_REQUESTS_PER_TENANT, moveTenancy, newTenancyRef, TenancyError } from "./tenancyService.js";
@@ -374,7 +374,7 @@ export async function acceptOffer(db: any, tenancy: any, landlordId: number, tod
     landlordCommission: quote.landlordCommission,
     bookingAmount: quote.bookingAmount,
     balanceDue: quote.balanceDue,
-    termsSnapshot: { ...(requested ? tenancy.termsSnapshot : {}), listing: terms, lease: leaseInput, landlordPayout: quote.landlordPayout },
+    termsSnapshot: { ...(requested ? tenancy.termsSnapshot : {}), listing: terms, lease: leaseInput, leaseText: text, landlordPayout: quote.landlordPayout },
     leaseVersion: LEASE_VERSION,
     leaseHash: leaseHash(text),
     tenantLeaseAcceptedAt: null,
@@ -383,14 +383,35 @@ export async function acceptOffer(db: any, tenancy: any, landlordId: number, tod
   return { leaseHash: leaseHash(text) };
 }
 
-/** The lease text of an accepted offer, rebuilt from its frozen inputs and checked against the stored hash. */
+/** Both reading and signing require the exact text fingerprinted at offer acceptance. */
 export function leaseTextOf(tenancy: any): string | null {
-  const input = (tenancy?.termsSnapshot as any)?.lease as LeaseInput | undefined;
-  if (!input || !tenancy.leaseHash) return null;
-  const text = buildLease(input);
-  // A wording change in code must never silently change a lease someone accepted.
-  if (leaseHash(text) !== tenancy.leaseHash) return null;
-  return text;
+  const snapshot = tenancy?.termsSnapshot;
+  if (!snapshot || !tenancy.leaseHash) return null;
+  if (snapshot.leaseText !== undefined) {
+    const text = snapshot.leaseText;
+    return typeof text === "string" && leaseHash(text) === tenancy.leaseHash ? text : null;
+  }
+
+  const input = snapshot.lease as LeaseInput | undefined;
+  if (!input) return null;
+  const version = tenancy.leaseVersion ?? LEASE_VERSION;
+  try {
+    const text = rebuildLease(input, version);
+    if (!text) return null;
+    if (leaseHash(text) === tenancy.leaseHash) return text;
+
+    // JSON storage can reorder keys. Restore the original listing schema's utility order.
+    const utilities = { ...input.utilities };
+    const ordered: Record<string, string> = {};
+    for (const key of ["water", "electricity", "internet", "security", "serviceCharge"]) {
+      if (key in utilities) ordered[key] = utilities[key]!;
+    }
+    const restored = rebuildLease({ ...input, utilities: { ...ordered, ...utilities } }, version);
+    return restored && leaseHash(restored) === tenancy.leaseHash ? restored : null;
+  } catch {
+    // Malformed historical inputs cannot be displayed or signed.
+    return null;
+  }
 }
 
 /**

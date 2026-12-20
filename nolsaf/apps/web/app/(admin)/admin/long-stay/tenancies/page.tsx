@@ -481,9 +481,13 @@ function TenancyCard({ item, onChanged, onClose }: { item: Item; onChanged: () =
           <label className="block text-xs font-semibold text-slate-700 sm:col-span-2">Decision note (kept on record)
             <textarea value={note} onChange={(e) => setNote(e.target.value)} maxLength={500} className="mt-1 min-h-16 w-full resize-y rounded-md border border-solid border-slate-300 px-2.5 py-2 text-sm font-normal outline-none focus:border-[#02665e] [font-family:inherit]" />
           </label>
-          <label className="flex items-start gap-2 text-xs text-slate-700 sm:col-span-2">
-            <input type="checkbox" checked={reinspect} onChange={(e) => setReinspect(e.target.checked)} className="mt-0.5 h-4 w-4 accent-[#02665e]" />
-            End this home’s current inspection and request another visit. New reservations pause until the home passes again.
+          <label className="flex cursor-pointer items-center gap-4 rounded-lg border border-solid border-slate-300 bg-slate-50 px-3 py-2.5 text-xs text-slate-700 has-[:checked]:border-amber-500 has-[:checked]:bg-amber-50 sm:col-span-2">
+            <span className="min-w-0 flex-1">
+              <span className="block text-sm font-semibold text-slate-900">End this home’s current inspection and request another visit</span>
+              <span className="mt-0.5 block leading-5">New reservations pause until the home passes again.</span>
+            </span>
+            <input type="checkbox" role="switch" checked={reinspect} onChange={(e) => setReinspect(e.target.checked)} className="peer sr-only" />
+            <span aria-hidden="true" className="relative inline-flex h-6 w-11 shrink-0 items-center rounded-full bg-slate-500 transition-colors after:absolute after:left-1 after:size-4 after:rounded-full after:bg-white after:shadow-sm after:transition-transform after:content-[''] peer-checked:bg-[#02665e] peer-checked:after:translate-x-5 peer-focus-visible:ring-2 peer-focus-visible:ring-[#02665e] peer-focus-visible:ring-offset-2" />
           </label>
           <div className="flex gap-2 sm:col-span-2">
             <button type="button" disabled={busy || note.trim().length < 10} onClick={() => call("resolve", { to, payout, note: note.trim(), reinspect }, "Decision saved.")} className={`${btn} border-0 bg-[#02665e] text-white hover:bg-[#014e47]`}>Save decision</button>
@@ -524,22 +528,46 @@ function TenancyCard({ item, onChanged, onClose }: { item: Item; onChanged: () =
           ) : events.length === 0 ? (
             <p className="m-0 p-3.5 text-sm text-slate-600">No activity recorded.</p>
           ) : (
-            <ol className="m-0 max-h-[min(24rem,50dvh)] list-none divide-y divide-slate-100 overflow-auto p-0">
-              {events.map((event, index) => {
-                const statusTitle = event.type.startsWith("STATUS_") && event.toStatus ? EVENT_TITLE[event.toStatus] ?? STAY_LABEL[event.toStatus] : undefined;
-                const title = EVENT_TITLE[event.type] ?? statusTitle ?? event.type.replace(/_/g, " ").toLowerCase();
-                const actor = event.actorRole === "SYSTEM" ? "NoLSAF system" : event.actorRole === "ADMIN" ? "NoLSAF admin" : event.actorRole.toLowerCase();
-                return (
-                  <li key={`${event.createdAt}:${index}`} className="grid gap-x-3 gap-y-1 px-3.5 py-2.5 sm:grid-cols-[minmax(0,1fr)_10rem]">
-                    <div className="min-w-0">
-                      <p className="m-0 text-sm font-semibold text-slate-900 first-letter:uppercase">{title} <span className="ml-1 text-xs font-medium capitalize text-slate-600">· {actor}</span></p>
-                      {(event.data?.reason || event.data?.note) && <p className="m-0 mt-1 break-words text-xs text-slate-600">{event.data.reason || event.data.note}</p>}
-                    </div>
-                    <time dateTime={event.createdAt} className="flex items-center gap-1.5 text-xs tabular-nums text-slate-600"><CalendarDays className="size-3.5 shrink-0 text-[#02665e]" aria-hidden />{new Date(event.createdAt).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Africa/Dar_es_Salaam" })} EAT</time>
-                  </li>
-                );
-              })}
-            </ol>
+            <div className="max-h-[min(24rem,50dvh)] overflow-auto">
+              <table aria-label="Tenancy activity" className="block w-full border-collapse text-left sm:table sm:table-fixed">
+                <thead className="sr-only bg-slate-50 text-xs font-semibold text-slate-600 sm:not-sr-only sm:sticky sm:top-0 sm:z-10">
+                  <tr>
+                    <th scope="col" className="px-3.5 py-2">Activity</th>
+                    <th scope="col" className="w-36 px-3 py-2">Respondent</th>
+                    <th scope="col" className="w-44 px-3 py-2">Date and time</th>
+                  </tr>
+                </thead>
+                <tbody className="block sm:table-row-group">
+                  {events.map((event, index) => {
+                    const status = event.type.startsWith("STATUS_") ? event.toStatus || event.type.slice(7) : event.type;
+                    const problem = status === "DISPUTED";
+                    const title = EVENT_TITLE[event.type] ?? EVENT_TITLE[status] ?? STAY_LABEL[status] ?? event.type.replace(/_/g, " ").toLowerCase();
+                    const actor = event.actorRole === "SYSTEM" ? "NoLSAF System" : event.actorRole === "ADMIN" ? "NoLSAF Admin" : event.actorRole.toLowerCase();
+                    const badge = problem ? "bg-red-100 text-red-900" : event.actorRole === "TENANT" ? "bg-teal-50 text-teal-800" : event.actorRole === "LANDLORD" ? "bg-indigo-50 text-indigo-800" : "bg-slate-100 text-slate-700";
+                    return (
+                      <tr key={event.createdAt + ":" + index} className={`flex flex-wrap items-center justify-between gap-2 border-0 border-t border-solid border-slate-100 px-3 py-3 sm:table-row sm:p-0 ${problem ? "bg-red-50 text-red-800 shadow-[inset_3px_0_0_#dc2626]" : "bg-white text-slate-600"}`}>
+                        <td className="w-full break-words sm:w-auto sm:px-3.5 sm:py-2.5">
+                          <div className={`flex items-center gap-1.5 text-sm font-semibold ${problem ? "text-red-800" : "text-slate-900"}`}>
+                            {problem && <AlertTriangle aria-hidden className="size-4 shrink-0" />}
+                            <span className="first-letter:uppercase">{title}</span>
+                          </div>
+                          {(event.data?.reason || event.data?.note) && <p className="m-0 mt-1 text-xs leading-5">{event.data.reason || event.data.note}</p>}
+                        </td>
+                        <td className="sm:px-3 sm:py-2">
+                          <span className={`inline-block rounded-md px-2 py-1 text-xs font-semibold capitalize ${badge}`}>{actor}</span>
+                        </td>
+                        <td className="sm:px-3 sm:py-2">
+                          <time dateTime={event.createdAt} className="flex items-center gap-1.5 text-xs tabular-nums">
+                            <CalendarDays aria-hidden className={problem ? "size-3.5 shrink-0 text-red-700" : "size-3.5 shrink-0 text-[#02665e]"} />
+                            {new Date(event.createdAt).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Africa/Dar_es_Salaam" })} EAT
+                          </time>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
           )}
         </section>
       ) : null}

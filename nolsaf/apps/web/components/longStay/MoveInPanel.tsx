@@ -87,10 +87,8 @@ export default function MoveInPanel({ side, view, base, onChanged }: { side: Sid
     void post("confirm", "move-in/confirm", side === "TENANT" ? { balanceAmount: value, method, keysReceived: true, matchesListing: true } : { balanceAmount: value, method });
   };
 
-  const savedPhotos = (view.events ?? [])
-    .filter(event => event.type === "CONDITION_PHOTOS" && event.by === "YOU")
-    .sort((a, b) => Date.parse(b.at) - Date.parse(a.at))
-    .flatMap(event => event.photos ?? []);
+  const photoCount = (view.events ?? []).reduce((count, event) =>
+    event.type === "CONDITION_PHOTOS" && event.by === "YOU" ? count + (event.photos?.length ?? 0) : count, 0);
 
   const uploadPhotos = async (files: FileList | null) => {
     if (!files?.length) return;
@@ -197,28 +195,17 @@ export default function MoveInPanel({ side, view, base, onChanged }: { side: Sid
         <div className="flex flex-wrap items-center gap-2">
           <input ref={fileRef} type="file" accept="image/jpeg,image/png" multiple className="hidden" onChange={(e) => void uploadPhotos(e.target.files)} />
           <button type="button" disabled={uploading || busy === "photos"} onClick={() => fileRef.current?.click()} className={outline}>
-            {uploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Camera className="h-4 w-4" />} {uploading ? "Saving photos…" : savedPhotos.length ? "Add more photos" : "Add condition photos"}
+            {uploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Camera className="h-4 w-4" />} {uploading ? "Saving photos…" : photoCount ? "Add more photos" : "Add condition photos"}
           </button>
           <span className="text-xs text-slate-600">Up to 12 JPG or PNG photos at a time, 2 MB each.</span>
           <div role="status" className="w-full text-[13px] font-medium text-[#02665e]">
-            {savedPhotos.length ? (
+            {photoCount ? (
               <span className="flex items-center gap-1.5">
                 <CheckCircle2 className="size-4 shrink-0" aria-hidden />
-                {savedPhotos.length} {savedPhotos.length === 1 ? "photo" : "photos"} added by you · Saved in tenancy history
+                {photoCount} {photoCount === 1 ? "photo" : "photos"} uploaded · Saved in tenancy history
               </span>
-            ) : <span className="font-normal text-slate-600">Your move-in photos will appear here and in your tenancy history.</span>}
+            ) : <span className="font-normal text-slate-600">You can view your photos in tenancy history.</span>}
           </div>
-          {savedPhotos.length > 0 && (
-            <div className="flex max-h-56 w-full flex-wrap gap-2 overflow-y-auto p-1" aria-label="Your condition photos" role="group">
-              {savedPhotos.map((src, index) => (
-                <a key={src + index} href={src} target="_blank" rel="noopener noreferrer"
-                  className="block size-16 overflow-hidden rounded-lg border border-solid border-slate-200 bg-white focus-visible:ring-2 focus-visible:ring-teal-700 sm:size-20">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={src} alt={`Open condition photo ${index + 1} in a new tab`} className="size-full object-cover" loading="lazy" />
-                </a>
-              ))}
-            </div>
-          )}
         </div>
       ) : null}
 

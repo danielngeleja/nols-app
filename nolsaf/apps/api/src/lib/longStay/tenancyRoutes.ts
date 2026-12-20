@@ -143,7 +143,8 @@ export function getLease(side: TenancySide): RequestHandler {
   return guard(async (req, res) => {
     const tenancy = await loadOwnTenancy(prisma, String(req.params.ref), side, req.user!.id);
     const text = leaseTextOf(tenancy);
-    if (!text) return res.status(404).json({ error: "There is no lease for this request yet." });
+    if (!text && !tenancy.leaseHash) return res.status(404).json({ error: "There is no lease for this request yet." });
+    if (!text) return res.status(409).json({ error: "We could not verify the original agreement. Contact NoLSAF support with your tenancy reference." });
     res.setHeader("Cache-Control", "private, no-store");
     res.json({ version: tenancy.leaseVersion, hash: tenancy.leaseHash, text });
   });
