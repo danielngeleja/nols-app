@@ -839,13 +839,13 @@ export async function clearSalesPayoutHold(partnerId: number, adminId: number, r
   void notifyUser(before.userId, "sales_partner_payout_hold_cleared", {}).catch(() => {});
 }
 
-/** Admin: freeze a partner's withdrawals by hand. */
-export async function placeSalesPayoutHold(partnerId: number, adminId: number, reason: string, now = new Date()) {
+/** Admin: freeze a partner's withdrawals by hand. adminId null: a security rule placed it. */
+export async function placeSalesPayoutHold(partnerId: number, adminId: number | null, reason: string, now = new Date()) {
   const flags: PolicyFlag[] = [{ code: "ADMIN_HOLD", severity: "SUSPICIOUS", message: reason }];
   const changed = await db.salesPartnerProfile.updateMany({
     where: { id: partnerId, payoutHoldAt: null },
     data: { payoutHoldAt: now, payoutHoldReason: reason.slice(0, 300), payoutHoldFlags: flags },
   });
   if (changed.count !== 1) throw new SalesWithdrawalError("ALREADY_ON_HOLD", "This partner's withdrawals are already paused.");
-  await audit("SALES_PAYOUT_HOLD_PLACED", "SALES_PARTNER_PROFILE", partnerId, { by: "ADMIN", reason }, { id: adminId, role: "ADMIN" }, now);
+  await audit("SALES_PAYOUT_HOLD_PLACED", "SALES_PARTNER_PROFILE", partnerId, { by: adminId ? "ADMIN" : "SECURITY_RULE", reason }, { id: adminId, role: adminId ? "ADMIN" : "SYSTEM" }, now);
 }

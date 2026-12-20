@@ -163,8 +163,9 @@ router.get("/quote", asyncHandler(async (req: AuthedRequest, res: Response) => {
   if (!key) return res.status(404).json({ error: "This home is not available for long stays." });
   if (!Number.isInteger(term) || term < 1) return res.status(400).json({ error: "Choose how many months." });
   try {
-    const quote = await quoteForHome(prisma, key, term);
-    return res.json({ quote: { currency: quote.currency, monthlyRent: quote.monthlyRent, listedRent: quote.listedRent, discountPercent: quote.discountPercent, upfrontMonths: quote.upfrontMonths, tenantFee: quote.tenantFee, bookingAmount: quote.bookingAmount, balanceDue: quote.balanceDue } });
+    const room = typeof req.query.room === "string" && req.query.room.trim() ? req.query.room.trim().slice(0, 60) : null;
+    const quote = await quoteForHome(prisma, key, term, room);
+    return res.json({ quote: { quoteVersion: quote.quoteVersion, currency: quote.currency, monthlyRent: quote.monthlyRent, listedRent: quote.listedRent, discountPercent: quote.discountPercent, upfrontMonths: quote.upfrontMonths, tenantFee: quote.tenantFee, bookingAmount: quote.bookingAmount, balanceDue: quote.balanceDue } });
   } catch (error) {
     if (sendTenancyError(res, error)) return;
     throw error;
@@ -180,7 +181,7 @@ router.post("/reservations", blockImpersonated as RequestHandler, limitReservati
   if (!(await tenantGate(req, res))) return;
   try {
     const { tenancy, notification, propertyTitle } = await prisma.$transaction(async (tx) => {
-      const { tenancy, property } = await createReservation(tx, { tenantId: req.user!.id, propertyKey, moveInDate: body.data.moveInDate, termMonths: body.data.termMonths });
+      const { tenancy, property } = await createReservation(tx, { tenantId: req.user!.id, propertyKey, moveInDate: body.data.moveInDate, termMonths: body.data.termMonths, quoteVersion: body.data.quoteVersion, roomCode: body.data.roomCode ?? null });
       const notification = await createOwnerReservationNotification(tx, property.ownerId, {
         tenancyRef: tenancy.publicRef, propertyTitle: property.title, moveInDate: body.data.moveInDate, termMonths: body.data.termMonths,
       });

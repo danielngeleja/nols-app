@@ -16,6 +16,7 @@ import AdminMfaLoginGate, { type AdminMfaStart } from "@/components/security/Adm
 import AccountMfaLoginGate, { type AccountMfaStart } from "@/components/security/AccountMfaLoginGate";
 import DriverGetAppScreen from "@/components/driver/DriverGetAppScreen";
 import ResetSteps from "@/components/auth/ResetSteps";
+import SignInSecurityPrompt, { type SecurityPromptKind } from "@/components/auth/SignInSecurityPrompt";
 import { formatOtpCountdown, getOtpRetryAfterSeconds, getOtpSendErrorMessage } from "@/lib/otpRateLimit";
 import { CountryCodePicker, joinPhoneByCountry, stripTrunkZero, getPhoneLengthHint, getPhoneMaxLength, getPhonePlaceholder, isPhoneLengthValid, sanitizePhoneInput } from "@/components/auth/phoneCountry";
 
@@ -138,6 +139,7 @@ export default function RegisterPage() {
   const [accountMfa, setAccountMfa] = useState<AccountMfaStart | null>(null);
   /** Account has the authenticator on but nothing to verify against: needs a support reset. */
   const [mfaResetNeeded, setMfaResetNeeded] = useState(false);
+  const [securityPrompt, setSecurityPrompt] = useState<SecurityPromptKind | null>(null);
   const [blockedAccount, setBlockedAccount] = useState<null | { name: string; email?: string | null; caseRef?: string | null; reason: string; nextSteps: string; payoutMessage: string }>(null);
   const [blockedRefCopied, setBlockedRefCopied] = useState(false);
   // An approved driver signed in on the website: show the Driver app, no session was made.
@@ -1149,6 +1151,16 @@ export default function RegisterPage() {
             );
           })()}
 
+          {securityPrompt && (
+            <SignInSecurityPrompt
+              kind={securityPrompt}
+              identifier={loginIdentifier}
+              onClose={() => setSecurityPrompt(null)}
+              onUseCode={() => { setSecurityPrompt(null); selectLoginMethod('phone'); }}
+              onOpenForgot={() => { setSecurityPrompt(null); setAuthMode('forgot'); }}
+            />
+          )}
+
           {isLockedOut || blockedAccount ? null : mfaResetNeeded ? (
             <div className="mb-4 overflow-hidden rounded-lg border border-solid border-amber-200 bg-amber-50">
               <div className="flex items-start gap-3 p-3.5">
@@ -1380,6 +1392,14 @@ export default function RegisterPage() {
                             if (isDriverAppOnly(r.status, data)) {
                               setLoginPassword('');
                               setDriverAppOnly({ firstName: (data as any)?.firstName ?? null });
+                              setError(null);
+                              return;
+                            }
+
+                            // Security Centre control on the account: a calm popup with the way forward.
+                            if (r.status === 403 && (code === 'PASSWORD_RESET_REQUIRED' || code === 'STEP_UP_REQUIRED')) {
+                              setLoginPassword('');
+                              setSecurityPrompt(code === 'PASSWORD_RESET_REQUIRED' ? 'reset' : 'stepUp');
                               setError(null);
                               return;
                             }

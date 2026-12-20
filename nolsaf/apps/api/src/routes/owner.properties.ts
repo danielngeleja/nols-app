@@ -1,7 +1,10 @@
 // apps/api/src/routes/owner.properties.ts
 import { Router, RequestHandler } from "express";
+import { lockPropertyCalendar } from "../lib/longStay/leaseBlock.js";
+import { addonInventoryRefusal } from "../lib/longStay/addon.js";
 import { prisma } from "@nolsaf/prisma";
 import { isEventHireAvailable } from "../lib/eventHire.js";
+import { isLocationLocked, locationLockRefusal } from "../lib/propertyLocationLock.js";
 import { AuthedRequest, requireAuth, requireRole } from "../middleware/auth.js";
 import { cleanHtml } from "../lib/sanitize";
 import { smartTitleCase } from "../lib/propertyTitle.js";
@@ -377,6 +380,8 @@ async function findOwnerPropertyById(ownerId: number, id: number) {
     country: true,
     latitude: true,
     longitude: true,
+    // Verified by NoLSAF: the edit form shows the pin as locked.
+    locationVerifiedAt: true,
     totalBedrooms: true,
     totalBathrooms: true,
     maxGuests: true,
@@ -506,7 +511,7 @@ router.get("/mine", (async (req: AuthedRequest, res) => {
     const listSelectWithStructureAndTourism: any = {
       ...listSelectWithStructure,
       rentalMode: true,
-      longStayListing: { select: { monthlyRent: true, currency: true, minTermMonths: true } },
+      longStayListing: { select: { kind: true, addonStatus: true, monthlyRent: true, currency: true, minTermMonths: true } },
       tourismSiteId: true,
       parkPlacement: true,
       tourismSite: {
@@ -686,6 +691,7 @@ router.get("/mine", (async (req: AuthedRequest, res) => {
     // Attach suspension reason where applicable.
     const processedItems = items.map((item) => {
       const { longStayListing, ...out } = item;
+      if (item.rentalMode === "NIGHTLY" && longStayListing?.kind === "ADDON") out.monthlyStatus = longStayListing.addonStatus;
       if (item.rentalMode === "LONG_STAY") out.longStay = longStayListing ? {
         monthlyRent: Number(longStayListing.monthlyRent),
         currency: longStayListing.currency,
@@ -1179,7 +1185,7 @@ export const updateListingProperty = (async (req: AuthedRequest, res) => {
 
     const exists = await prisma.property.findFirst({
       where: { id, ownerId },
-      select: { id: true, tourismSiteId: true, parkPlacement: true, status: true, rentalMode: true },
+      select: { id: true, tourismSiteId: true, parkPlacement: true, status: true, rentalMode: true, latitude: true, longitude: true, locationVerifiedAt: true },
     });
     if (!exists) return res.status(404).json({ error: "Property not found" });
 
@@ -1188,6 +1194,12 @@ export const updateListingProperty = (async (req: AuthedRequest, res) => {
     });
 
     const parsed = baseBodySchema.parse(req.body);
+
+    // A pin NoLSAF verified is locked for every owner-side editor: the owner,
+    // a Sales Partner on an assisted listing, and support sessions.
+    const lockRefusal = locationLockRefusal(exists, { latitude: parsed.latitude, longitude: parsed.longitude });
+    if (lockRefusal) return res.status(409).json({ error: lockRefusal, code: "LOCATION_LOCKED" });
+    const locationLocked = isLocationLocked(exists);
 
     // Long stay is checked before anything is written, so a refusal leaves the
     // listing untouched.
@@ -1259,8 +1271,9 @@ export const updateListingProperty = (async (req: AuthedRequest, res) => {
         city: parsed.city,
         zip: parsed.zip,
         country: parsed.country,
-        latitude: typeof parsed.latitude === "undefined" ? undefined : parsed.latitude ?? null,
-        longitude: typeof parsed.longitude === "undefined" ? undefined : parsed.longitude ?? null,
+        // Locked pins are never written from here, even with the same value.
+        latitude: locationLocked || typeof parsed.latitude === "undefined" ? undefined : parsed.latitude ?? null,
+        longitude: locationLocked || typeof parsed.longitude === "undefined" ? undefined : parsed.longitude ?? null,
         // counts …
         totalBedrooms: parsed.totalBedrooms,
         totalBathrooms: parsed.totalBathrooms,
@@ -1295,21 +1308,38 @@ export const updateListingProperty = (async (req: AuthedRequest, res) => {
       updateData.status = "DRAFT";
     }
 
+    const saveProperty = () => prisma.$transaction(async tx => {
+      await lockPropertyCalendar(tx, id);
+      const current = await tx.property.findUnique({ where: { id }, select: {
+        ownerId: true, rentalMode: true, roomsSpec: true, type: true, longStayListing: true,
+      } });
+      if (!current || current.ownerId !== ownerId || current.rentalMode !== exists.rentalMode) {
+        throw new LongStayListingError("The listing changed. Refresh and try again.", 409);
+      }
+      const refused = addonInventoryRefusal(current.longStayListing, current.roomsSpec,
+        updateData.roomsSpec ?? current.roomsSpec, updateData.type ?? current.type);
+      if (refused) throw new LongStayListingError(refused, 409);
+      if (rentalChange) await validateRentalMode(tx, { propertyId: id, ownerId, propertyType: parsed.type,
+        rentalMode: rentalChange.rentalMode, terms: parsed.longStay, assisted: Boolean(listingScopeOf(req)) });
+      const saved = await tx.property.update({ where: { id }, data: updateData });
+      if (rentalChange) await writeRentalMode(tx, id, rentalChange);
+      return saved;
+    });
     let updated: any;
     try {
-      updated = await prisma.property.update({ where: { id }, data: updateData });
+      updated = await saveProperty();
     } catch (err: any) {
       if (isSchemaMismatchError(err)) {
         delete updateData.tourismSiteId;
         delete updateData.parkPlacement;
-        updated = await prisma.property.update({ where: { id }, data: updateData });
+        updated = await saveProperty();
       } else {
         throw err;
       }
     }
 
     if (rentalChange) {
-      await writeRentalMode(prisma, id, rentalChange);
+
       updated.rentalMode = rentalChange.rentalMode;
     }
 
@@ -1360,6 +1390,7 @@ export const updateListingProperty = (async (req: AuthedRequest, res) => {
 
     res.json({ id: updated.id, status: updated.status, statusChanged: updated.status !== exists.status });
   } catch (e: any) {
+    if (sendLongStayError(res, e)) return;
     console.error("Error in PUT /api/owner/properties/:id:", e);
     console.error("Error details:", {
       message: e?.message,

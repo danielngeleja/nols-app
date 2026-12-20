@@ -66,6 +66,15 @@ export const SETTLE_RULES: Record<string, Rule> = {
       (s) => (s === "PENDING" ? null : `The request was ${lower(s)}.`), "The request no longer exists.",
     ),
   },
+  // Closes "Monthly renting to review" once the add-on is decided or removed.
+  long_stay_addon_pending: {
+    field: "propertyId",
+    check: async (client, ids) => byStatus(
+      (await client.longStayListing.findMany({ where: { propertyId: { in: ids }, kind: "ADDON" }, select: { propertyId: true, addonStatus: true } }))
+        .map((r: any) => ({ id: r.propertyId, status: r.addonStatus })), ids,
+      (s) => (s === "PENDING" ? null : `The add-on is ${lower(s)}.`), "The add-on was turned off.",
+    ),
+  },
   long_stay_inspection_needed: {
     field: "inspectionId",
     check: async (client, ids) => byStatus(

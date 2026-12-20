@@ -8,6 +8,8 @@ import { rateLimitWithRedis as rateLimit } from "../lib/redisRateLimitStore.js";
 import crypto from "crypto";
 import jwt from "jsonwebtoken";
 import { checkPropertyAvailability, checkGuestCapacity } from "../lib/bookingAvailability.js";
+import { applyStayCapacity, roomCount } from "../lib/stayCapacity.js";
+import { monthlyPriorityRefusal } from "../lib/longStay/leaseBlock.js";
 import { sanitizeText } from "../lib/sanitize.js";
 import { maybeAuth } from "../middleware/auth.js";
 import { AUTO_DISPATCH_LOOKAHEAD_MS, MIN_TRANSPORT_LEAD_MS } from "../lib/transportPolicy.js";
@@ -56,6 +58,7 @@ function formatBlockSourceSummary(blocks: Array<{ source?: string | null }>): st
   for (const block of blocks) {
     const source = String(block.source || "OTHER").toUpperCase();
     if (source === "GROUP_STAY") labels.set(source, "confirmed group-stay reservations");
+    else if (source === "LONG_STAY") labels.set(source, "a monthly lease");
     else if (source === "AIRBNB") labels.set(source, "Airbnb reservations");
     else if (source === "BOOKING_COM") labels.set(source, "Booking.com reservations");
     else if (source === "WALK_IN") labels.set(source, "walk-in reservations");
@@ -448,6 +451,7 @@ router.post("/", bookingLimiter, maybeAuth as any, async (req: Request, res: Res
         id: true,
         status: true,
         rentalMode: true,
+        longStayListing: { select: { kind: true, addonStatus: true, monthlyPriority: true, roomCode: true, maxLeases: true, addonRooms: true } },
         title: true,
         basePrice: true,
         currency: true,
@@ -497,6 +501,12 @@ router.post("/", bookingLimiter, maybeAuth as any, async (req: Request, res: Res
         code: "ROOM_CATEGORY_REQUIRED",
         requestId,
       });
+    }
+
+    // Monthly add-on with monthly priority: this room sells by the night only up to 60 days ahead (docs/LONG_STAY_RENTALS.md 16.7).
+    const priorityRefusal = monthlyPriorityRefusal(property.longStayListing, { checkOut, roomCode: data.roomCode ?? null }, property.roomsSpec);
+    if (priorityRefusal) {
+      return res.status(409).json({ error: priorityRefusal, code: "MONTHLY_PRIORITY", requestId });
     }
 
     // Agency Desk quote: refuse unless this is exactly the quoted option of an open quote.
@@ -591,6 +601,7 @@ router.post("/", bookingLimiter, maybeAuth as any, async (req: Request, res: Res
       // Check availability blocks (external bookings); fetch all overlapping to count by room TYPE
       const rawConflictingBlocks = await tx.propertyAvailabilityBlock.findMany({
         where: {
+          migratedReservationId: null,
           propertyId: data.propertyId,
           AND: [
             { startDate: { lt: checkOut } },
@@ -652,7 +663,7 @@ router.post("/", bookingLimiter, maybeAuth as any, async (req: Request, res: Res
         }
         if (roomType) {
           const code = roomTypeKeyFromSpec(roomType) || typeFromCode;
-          const totalRooms = Math.max(1, toFiniteInt(roomType.rooms ?? roomType.roomsCount ?? 1, 1));
+          const totalRooms = roomCount(roomType);
           const bedsPerRoom = bedsPerSellableUnit(roomType);
           availabilityByRoomType[code] = {
             totalRooms,
@@ -668,7 +679,7 @@ router.post("/", bookingLimiter, maybeAuth as any, async (req: Request, res: Res
           roomTypes.forEach((rt) => {
             const code = roomTypeKeyFromSpec(rt);
             if (!availabilityByRoomType[code]) {
-              const totalRooms = Math.max(1, toFiniteInt(rt.rooms ?? rt.roomsCount ?? propertyForCheck.totalBedrooms ?? 1, 1));
+              const totalRooms = roomCount(rt);
               const bedsPerRoom = bedsPerSellableUnit(rt);
               availabilityByRoomType[code] = {
                 totalRooms,
@@ -688,7 +699,7 @@ router.post("/", bookingLimiter, maybeAuth as any, async (req: Request, res: Res
         if (roomTypes.length > 0) {
           roomTypes.forEach((rt) => {
             const code = roomTypeKeyFromSpec(rt);
-            const totalRooms = Math.max(1, toFiniteInt(rt.rooms ?? propertyForCheck.totalBedrooms ?? 1, 1));
+            const totalRooms = roomCount(rt);
             const bedsPerRoom = bedsPerSellableUnit(rt);
             availabilityByRoomType[code] = {
               totalRooms,
@@ -717,45 +728,9 @@ router.post("/", bookingLimiter, maybeAuth as any, async (req: Request, res: Res
         }
       }
 
-      const bedsPerRoomFor = (key: string) => {
-        const v = availabilityByRoomType[key];
-        if (!v) return 1;
-        return Math.max(1, Math.round((v.totalBeds || 1) / Math.max(1, v.totalRooms || 1)));
-      };
-
-      // Count bookings by room TYPE (e.g. "Suite-1","Suite-2" -> "Suite") so capacity is per type
       const keys = Object.keys(availabilityByRoomType);
-      conflictingBookings.forEach((booking: any) => {
-        const codes = findBucketKeys(booking.roomCode, keys, propertyForCheck.roomsSpec);
-        const targets = codes.length ? codes : (booking.roomCode ? [] : keys.slice(0, 1));
-        for (const code of targets) {
-          if (!availabilityByRoomType[code]) continue;
-          const bedsPerRoom = bedsPerRoomFor(code);
-          const bookedRooms = Math.max(1, Number((booking as any).roomsQty ?? 1));
-          availabilityByRoomType[code].bookedRooms += bookedRooms;
-          availabilityByRoomType[code].bookedBeds += bedsPerRoom * bookedRooms;
-        }
-      });
-
-      // Count blocks by room TYPE; use bedsBlocked for rooms (not just += 1)
-      conflictingBlocks.forEach((block: any) => {
-        const codes = findBucketKeys(block.roomCode, keys, propertyForCheck.roomsSpec);
-        const targets = codes.length ? codes : (block.roomCode ? [] : keys.slice(0, 1));
-        for (const code of targets) {
-          if (!availabilityByRoomType[code]) continue;
-          const roomsBlocked = Number(block.bedsBlocked ?? 1) || 1;
-          const bedsPerRoom = bedsPerRoomFor(code);
-          availabilityByRoomType[code].blockedRooms += roomsBlocked;
-          availabilityByRoomType[code].blockedBeds += roomsBlocked * bedsPerRoom;
-        }
-      });
-
-      // Calculate available counts
-      Object.keys(availabilityByRoomType).forEach((code) => {
-        const avail = availabilityByRoomType[code];
-        avail.availableRooms = Math.max(0, avail.totalRooms - avail.bookedRooms - avail.blockedRooms);
-        avail.availableBeds = Math.max(0, avail.totalBeds - avail.bookedBeds - avail.blockedBeds);
-      });
+      applyStayCapacity(availabilityByRoomType, conflictingBookings, conflictingBlocks, checkIn, checkOut,
+        code => findBucketKeys(code, keys, propertyForCheck.roomsSpec));
 
       const totalAvailableRooms = Object.values(availabilityByRoomType).reduce((sum, a) => sum + (Number.isFinite(a.availableRooms) ? a.availableRooms : 0), 0);
       const totalAvailableBeds = Object.values(availabilityByRoomType).reduce((sum, a) => sum + (Number.isFinite(a.availableBeds) ? a.availableBeds : 0), 0);
@@ -776,7 +751,7 @@ router.post("/", bookingLimiter, maybeAuth as any, async (req: Request, res: Res
           !isRoomIndexSelection &&
           data.roomCode &&
           isExplicitRoomUnitCode(data.roomCode) &&
-          (conflictingBookings.some((b: any) => b.roomCode === data.roomCode) || nrmsHolds.some((row) => row.roomUnitCode === data.roomCode))
+          (conflictingBookings.some((b: any) => b.roomCode === data.roomCode) || conflictingBlocks.some((row: any) => (row.roomUnitCode ?? row.roomCode) === data.roomCode))
         );
 
       // Type-level capacity: when roomCode is set, the selected TYPE must have at least 1 room available
@@ -785,7 +760,7 @@ router.post("/", bookingLimiter, maybeAuth as any, async (req: Request, res: Res
         !sameRoomConflict &&
         (data.roomCode
           ? !!(typeKey && (availabilityByRoomType[typeKey]?.availableRooms ?? 0) >= roomsQty)
-          : totalAvailableRooms >= roomsQty || totalAvailableBeds > 0);
+          : totalAvailableRooms >= roomsQty);
 
       return {
         available: isAvailable,
@@ -974,6 +949,7 @@ router.post("/", bookingLimiter, maybeAuth as any, async (req: Request, res: Res
 
       const rawFinalConflictingBlocks = await tx.propertyAvailabilityBlock.findMany({
         where: {
+          migratedReservationId: null,
           propertyId: data.propertyId,
           AND: [{ startDate: { lt: checkOut } }, { endDate: { gt: checkIn } }],
         },
@@ -988,8 +964,14 @@ router.post("/", bookingLimiter, maybeAuth as any, async (req: Request, res: Res
         select: {
           roomsSpec: true,
           totalBedrooms: true,
+          rentalMode: true,
+          longStayListing: { select: { kind: true, addonStatus: true, monthlyPriority: true, roomCode: true, maxLeases: true, addonRooms: true } },
         },
       });
+      const priority = propertyForFinalCheck && monthlyPriorityRefusal(propertyForFinalCheck.longStayListing, { checkOut, roomCode: data.roomCode ?? null }, propertyForFinalCheck.roomsSpec);
+      if (propertyForFinalCheck?.rentalMode === "LONG_STAY" || priority) {
+        throw new AvailabilityConflictError({ error: "Property not available", code: priority ? "MONTHLY_PRIORITY" : "AVAILABILITY_CONFLICT", message: priority || "This home is no longer available by the night." });
+      }
 
       if (!propertyForFinalCheck) {
         throw new Error("Property not found");
@@ -1035,7 +1017,7 @@ router.post("/", bookingLimiter, maybeAuth as any, async (req: Request, res: Res
         }
         if (roomType) {
           const code = roomTypeKeyFromSpec(roomType) || typeFromCode;
-          const totalRooms = Math.max(1, toFiniteInt(roomType.rooms ?? roomType.roomsCount ?? 1, 1));
+          const totalRooms = roomCount(roomType);
           const bedsPerRoom = bedsPerSellableUnit(roomType);
           finalAvailabilityByRoomType[code] = {
             totalRooms,
@@ -1051,7 +1033,7 @@ router.post("/", bookingLimiter, maybeAuth as any, async (req: Request, res: Res
           roomTypes.forEach((rt) => {
             const code = roomTypeKeyFromSpec(rt);
             if (!finalAvailabilityByRoomType[code]) {
-              const totalRooms = Math.max(1, toFiniteInt(rt.rooms ?? rt.roomsCount ?? propertyForFinalCheck.totalBedrooms ?? 1, 1));
+              const totalRooms = roomCount(rt);
               const bedsPerRoom = bedsPerSellableUnit(rt);
               finalAvailabilityByRoomType[code] = {
                 totalRooms,
@@ -1070,7 +1052,7 @@ router.post("/", bookingLimiter, maybeAuth as any, async (req: Request, res: Res
         if (roomTypes.length > 0) {
           roomTypes.forEach((rt) => {
             const code = roomTypeKeyFromSpec(rt);
-            const totalRooms = Math.max(1, toFiniteInt(rt.rooms ?? propertyForFinalCheck.totalBedrooms ?? 1, 1));
+            const totalRooms = roomCount(rt);
             const bedsPerRoom = bedsPerSellableUnit(rt);
             finalAvailabilityByRoomType[code] = {
               totalRooms,
@@ -1098,42 +1080,9 @@ router.post("/", bookingLimiter, maybeAuth as any, async (req: Request, res: Res
         }
       }
 
-      const finalBedsPerRoomFor = (key: string) => {
-        const v = finalAvailabilityByRoomType[key];
-        if (!v) return 1;
-        return Math.max(1, Math.round((v.totalBeds || 1) / Math.max(1, v.totalRooms || 1)));
-      };
-
-      // Count by room TYPE; blocks use bedsBlocked for rooms
       const finalKeys = Object.keys(finalAvailabilityByRoomType);
-      finalConflictingBookings.forEach((booking: any) => {
-        const codes = findBucketKeys(booking.roomCode, finalKeys, propertyForFinalCheck.roomsSpec);
-        const targets = codes.length ? codes : (booking.roomCode ? [] : finalKeys.slice(0, 1));
-        for (const code of targets) {
-          if (!finalAvailabilityByRoomType[code]) continue;
-          const bedsPerRoom = finalBedsPerRoomFor(code);
-          const bookedRooms = Math.max(1, Number((booking as any).roomsQty ?? 1));
-          finalAvailabilityByRoomType[code].bookedRooms += bookedRooms;
-          finalAvailabilityByRoomType[code].bookedBeds += bedsPerRoom * bookedRooms;
-        }
-      });
-      finalConflictingBlocks.forEach((block: any) => {
-        const codes = findBucketKeys(block.roomCode, finalKeys, propertyForFinalCheck.roomsSpec);
-        const targets = codes.length ? codes : (block.roomCode ? [] : finalKeys.slice(0, 1));
-        for (const code of targets) {
-          if (!finalAvailabilityByRoomType[code]) continue;
-          const roomsBlocked = Number(block.bedsBlocked ?? 1) || 1;
-          const bedsPerRoom = finalBedsPerRoomFor(code);
-          finalAvailabilityByRoomType[code].blockedRooms += roomsBlocked;
-          finalAvailabilityByRoomType[code].blockedBeds += roomsBlocked * bedsPerRoom;
-        }
-      });
-
-      Object.keys(finalAvailabilityByRoomType).forEach((code) => {
-        const avail = finalAvailabilityByRoomType[code];
-        avail.availableRooms = Math.max(0, avail.totalRooms - avail.bookedRooms - avail.blockedRooms);
-        avail.availableBeds = Math.max(0, avail.totalBeds - avail.bookedBeds - avail.blockedBeds);
-      });
+      applyStayCapacity(finalAvailabilityByRoomType, finalConflictingBookings, finalConflictingBlocks, checkIn, checkOut,
+        code => findBucketKeys(code, finalKeys, propertyForFinalCheck.roomsSpec));
 
       const finalTotalAvailableRooms = Object.values(finalAvailabilityByRoomType).reduce((sum, a) => sum + (Number.isFinite(a.availableRooms) ? a.availableRooms : 0), 0);
       const finalTotalAvailableBeds = Object.values(finalAvailabilityByRoomType).reduce((sum, a) => sum + (Number.isFinite(a.availableBeds) ? a.availableBeds : 0), 0);
@@ -1153,11 +1102,11 @@ router.post("/", bookingLimiter, maybeAuth as any, async (req: Request, res: Res
           !finalIsRoomIndexSelection &&
           data.roomCode &&
           isExplicitRoomUnitCode(data.roomCode) &&
-          (finalConflictingBookings.some((b: any) => b.roomCode === data.roomCode) || finalNrmsHolds.some((row) => row.roomUnitCode === data.roomCode))
+          (finalConflictingBookings.some((b: any) => b.roomCode === data.roomCode) || finalConflictingBlocks.some((row: any) => (row.roomUnitCode ?? row.roomCode) === data.roomCode))
         );
       const finalTypeKey = data.roomCode ? findBucketKey(finalRoomCodeForBucket, finalKeys) : null;
       const finalTypeOk = data.roomCode ? !!(finalTypeKey && (finalAvailabilityByRoomType[finalTypeKey]?.availableRooms ?? 0) >= roomsQty) : true;
-      const finalTotalOk = finalTotalAvailableRooms >= roomsQty || finalTotalAvailableBeds > 0;
+      const finalTotalOk = finalTotalAvailableRooms >= roomsQty;
 
       if (finalSameRoom || !finalTypeOk || !finalTotalOk) {
         const selAvail = finalTypeKey != null ? (finalAvailabilityByRoomType[finalTypeKey]?.availableRooms ?? 0) : undefined;

@@ -90,6 +90,16 @@ export async function assistedLongStayDraftRefusal(db: any, propertyId: number |
 
 // ---------- Terms ----------
 
+// Shared with the owner form. These are physical features, separate from who pays each bill.
+export const MONTHLY_AMENITIES = {
+  "Water and power": ["Running water", "Water tank", "Borehole", "Own water meter", "Own LUKU meter", "Backup generator", "Solar power", "Fibre internet ready"],
+  "Kitchen and dining": ["Private kitchen", "Kitchenette", "Stove", "Oven", "Refrigerator", "Freezer", "Microwave", "Kitchen cupboards", "Sink and worktop", "Dining table"],
+  "Living and storage": ["Sitting room", "Dining area", "Balcony", "Store room", "Laundry area", "Servant quarter (DSQ)", "Private entrance", "Garden or courtyard", "Beds and mattresses", "Sofa set", "Wardrobes", "Curtains", "Washing machine", "TV", "Air conditioning", "Ceiling fans", "Water heater", "Mosquito nets"],
+  "Security": ["Gated compound", "CCTV", "Burglar bars", "Electric fence", "Alarm system"],
+  "Access and services": ["All-weather road", "Near public transport", "Near shops", "Rubbish collection"],
+};
+const monthlyItems = new Set(Object.values(MONTHLY_AMENITIES).flat());
+
 const UTILITY = z.enum(["INCLUDED", "TENANT"]);
 const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -127,6 +137,19 @@ export const longStayTermsSchema = z.object({
   residencyRules: z.object({
     petsAllowed: z.boolean(),
     maxOccupants: z.coerce.number().int().min(1).max(30),
+    // Living rules of a monthly add-on (section 16). A monthly home keeps its
+    // own in services.houseRules; an add-on cannot, because the nightly listing
+    // shares those with its guests. Read through livingRulesFor().
+    monthlyAmenities: z.array(z.object({
+      roomCode: z.string().trim().min(1).max(60).nullable(),
+      items: z.array(z.string().refine(item => monthlyItems.has(item), "Choose a listed monthly amenity."))
+        .min(1).max(monthlyItems.size).refine(items => new Set(items).size === items.length, "Choose each amenity once."),
+    }).strict()).max(20).optional(),
+    smokingPolicy: z.enum(["outside", "none", "allowed"]).nullable().optional(),
+    overnightGuests: z.enum(["allowed", "limited", "none"]).nullable().optional(),
+    overnightNights: z.coerce.number().int().min(1).max(30).nullable().optional(),
+    quietHours: z.string().trim().max(40).nullable().optional(),
+    other: z.string().trim().max(300).nullable().optional(),
   }).strict().nullable().optional(),
   availableFrom: z.string().regex(ISO_DAY, "Use a date like 2027-01-01."),
   /** Percent off the monthly rent for leases of 6+ and 12+ months (1 to 30). */
@@ -353,6 +376,11 @@ export async function validateRentalMode(db: any, input: {
     if (!isLongStayPropertyType(input.propertyType)) throw new LongStayListingError(HOME_TYPES_ONLY);
     // An existing nightly home keeps its guests: it can turn monthly only once no nightly stay is still to come.
     if (input.propertyId != null) {
+      // A nightly listing with a monthly add-on already rents by the month on its own calendar (section 16).
+      const current = await db.longStayListing.findUnique({ where: { propertyId: input.propertyId }, select: { kind: true } });
+      if (current?.kind === "ADDON") {
+        throw new LongStayListingError("This listing already rents some rooms by the month. Turn off monthly renting on it before making the whole home monthly only.", 409);
+      }
       const upcoming = await upcomingNightlyBookings(db, input.propertyId);
       if (upcoming > 0) {
         throw new LongStayListingError(`This home has ${upcoming} nightly ${upcoming === 1 ? "booking" : "bookings"} still to come. It can turn monthly once ${upcoming === 1 ? "that guest has" : "those guests have"} checked out.`, 409);
@@ -362,8 +390,12 @@ export async function validateRentalMode(db: any, input: {
     if (input.terms == null) return { rentalMode: "LONG_STAY", terms: null };
     return { rentalMode: "LONG_STAY", terms: parseLongStayTerms(input.terms) };
   }
-  if (input.propertyId != null && (await hasOpenTenancy(db, input.propertyId))) {
-    throw new LongStayListingError("This home has an open tenancy, so it stays a long-stay listing until that ends.", 409);
+  if (input.propertyId != null) {
+    // A monthly add-on keeps its leases on the nightly listing: saving the listing as nightly is its normal state.
+    const current = await db.longStayListing.findUnique({ where: { propertyId: input.propertyId }, select: { kind: true } });
+    if (current?.kind !== "ADDON" && (await hasOpenTenancy(db, input.propertyId))) {
+      throw new LongStayListingError("This home has an open tenancy, so it stays a long-stay listing until that ends.", 409);
+    }
   }
   return { rentalMode: "NIGHTLY", terms: null };
 }
@@ -374,7 +406,8 @@ export async function writeRentalMode(db: any, propertyId: number, change: Renta
     const row = termsToRow(change.terms);
     await db.longStayListing.upsert({ where: { propertyId }, create: { propertyId, ...row }, update: row });
   } else if (change.rentalMode === "NIGHTLY") {
-    await db.longStayListing.deleteMany({ where: { propertyId } });
+    // Only a monthly-only home's terms go; a monthly add-on (kind ADDON) belongs to the nightly listing.
+    await db.longStayListing.deleteMany({ where: { propertyId, kind: "HOME" } });
   }
   // LONG_STAY without terms: keep any terms already saved, only the mode is set.
   await db.property.update({ where: { id: propertyId }, data: { rentalMode: change.rentalMode } });

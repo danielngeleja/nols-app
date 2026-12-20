@@ -422,12 +422,12 @@ function MonthlyReview({ ls }: { ls: NonNullable<ReviewData["longStay"]> }) {
     ["Lease", `${t.minTermMonths} ${t.maxTermMonths ? `to ${t.maxTermMonths}` : "or more"} months`],
     ["Paid before move-in", `${t.upfrontMonths} month${t.upfrontMonths === 1 ? "" : "s"} (1 through NoLSAF)`],
     ["Available from", t.availableFrom ? new Date(`${t.availableFrom}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }) : <span className="text-amber-300">Not set</span>],
-    ["Deposit, to you", t.securityDepositMonths ? `${t.securityDepositMonths} month${t.securityDepositMonths === 1 ? "" : "s"}${rent ? `, ${fmt(rent * t.securityDepositMonths)}` : ""}` : "None"],
-    ["Notice to leave", `${t.noticePeriodDays} days`],
+    ["Deposit, to you", t.securityDepositMonths == null ? <span className="text-amber-300">Not chosen</span> : t.securityDepositMonths ? `${t.securityDepositMonths} month${t.securityDepositMonths === 1 ? "" : "s"}${rent ? `, ${fmt(rent * t.securityDepositMonths)}` : ""}` : "None"],
+    ["Notice to leave", t.noticePeriodDays == null ? <span className="text-amber-300">Not chosen</span> : `${t.noticePeriodDays} days`],
     ["In the rent", inRent.length ? inRent.join(", ") : "No bills"],
     ["Tenant pays", tenantPays.length ? tenantPays.join(", ") : "Nothing extra"],
     ["Parking", ls.parking],
-    ["People and pets", `Up to ${Number(t.maxOccupants) || "?"} people, pets ${t.petsAllowed ? "allowed" : "not allowed"}`],
+    ["People and pets", `Up to ${Number(t.maxOccupants) || "?"} people, pets ${t.petsAllowed == null ? "not chosen" : t.petsAllowed ? "allowed" : "not allowed"}`],
   ];
   const steps: Array<{ Icon: typeof Check; title: string; text: string; lease?: boolean }> = [
     { Icon: ClipboardCheck, title: "NoLSAF reviews, a Sales Partner inspects", text: "A partner visits the home and checks it against the listing. It goes live once it passes." },

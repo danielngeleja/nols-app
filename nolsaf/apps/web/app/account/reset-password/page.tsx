@@ -1,11 +1,11 @@
 "use client";
 import React, { useEffect, useRef, useState } from "react";
-import Link from "next/link";
-import { AlertCircle, ArrowBigUp, ArrowRight, Check, CheckCircle2, Clock, Eye, EyeOff, KeyRound, Link2Off, Loader2, Lock, LockKeyhole, Mail, MailCheck, ShieldCheck, Smartphone, Sparkles, X } from "lucide-react";
+import { AlertCircle, ArrowBigUp, Check, CheckCircle2, Clock, Eye, EyeOff, History, KeyRound, Link2Off, Loader2, Lock, LockKeyhole, Mail, MailCheck, ShieldCheck, Smartphone, Sparkles, X } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { validatePasswordAgainstPolicy } from "@/lib/passwordPolicy";
 import { useServerPasswordPolicy } from "@/hooks/useServerPasswordPolicy";
 import ResetSteps from "@/components/auth/ResetSteps";
+import AuthStatusCard from "@/components/auth/AuthStatusCard";
 
 // The token is kept here for the life of the tab once it is taken out of the
 // address bar, so a reload still works but the link does not sit in history.
@@ -75,6 +75,8 @@ export default function ResetPasswordPage() {
   const [error, setError] = useState<string | null>(null);
   const [reasons, setReasons] = useState<string[]>([]);
   const [done, setDone] = useState<"saved" | "already_set" | null>(null);
+  // The server refused this exact password as used before. Cleared on the next keystroke.
+  const [reused, setReused] = useState(false);
   const [capsLock, setCapsLock] = useState(false);
   const [suggested, setSuggested] = useState(false);
   const checked = useRef(false);
@@ -97,6 +99,7 @@ export default function ResetPasswordPage() {
         setConfirm(candidate);
         setShowPassword(true);
         setSuggested(true);
+        setReused(false);
         setError(null);
         setReasons([]);
         return;
@@ -172,6 +175,7 @@ export default function ResetPasswordPage() {
     e.preventDefault();
     setError(null);
     setReasons([]);
+    setReused(false);
     if (!token) return setError("This link is missing its code. Open the link from your email again.");
     if (!policyReady) return setError("Password requirements are still loading.");
     if (!validation.valid) {
@@ -197,9 +201,12 @@ export default function ResetPasswordPage() {
       }
       if (res.status === 429) return setError("Too many attempts. Wait a few minutes and try again.");
       const message = data?.message;
-      if ((message === "weak_password" || message === "password_reused") && Array.isArray(data?.reasons)) {
+      if (message === "password_reused") {
+        // Said once, under the field, with the fix next to it.
+        setReused(true);
+      } else if (message === "weak_password" && Array.isArray(data?.reasons)) {
         setReasons(data.reasons);
-        setError(message === "password_reused" ? "Choose a password you have not used before." : "The password does not meet every requirement yet.");
+        setError("The password does not meet every requirement yet.");
       } else if (message === "password_already_set") {
         storeToken(null);
         setDone("already_set");
@@ -227,55 +234,43 @@ export default function ResetPasswordPage() {
           <span>NoLSAF secure account setup</span>
         </div>
 
+        {link.state === "checking" ? (
+          <div className="flex flex-col items-center gap-2.5 py-14 text-center">
+            <span className="grid h-11 w-11 place-items-center rounded-md bg-[#02665e]/10 text-[#02665e]">
+              <Loader2 className="h-5 w-5 animate-spin" aria-hidden />
+            </span>
+            <p className="m-0 text-[13px] text-slate-500">Checking your link</p>
+          </div>
+        ) : link.state === "invalid" ? (
+          <InvalidLink reason={link.reason} isOnboarding={isOnboarding} loginHref={loginHref} />
+        ) : link.state === "valid" && done ? (
+          <AuthStatusCard
+            icon={done === "already_set" ? KeyRound : CheckCircle2}
+            title={done === "already_set" ? "Password already set" : firstPassword ? "Your account is ready" : "Password changed"}
+            line={
+              done === "already_set"
+                ? "This link was used already. Sign in with your password."
+                : firstPassword
+                  ? operatorSetup ? "Sign in to open your operator workspace." : "Sign in with your new password."
+                  : "Other devices were signed out."
+            }
+            primary={{ label: "Go to sign in", onClick: () => router.push(loginHref) }}
+            secondary={done === "already_set" ? { label: "Forgot it? Reset", href: "/account/forgot-password" } : undefined}
+          >
+            {link.login && (
+              <div className="flex items-center justify-between gap-3 rounded-md bg-slate-50 px-3 py-2 text-[12.5px]">
+                <span className="text-slate-500">Sign in as</span>
+                <span className="truncate font-medium text-slate-900">{link.login}</span>
+              </div>
+            )}
+          </AuthStatusCard>
+        ) : (
         <div className="overflow-hidden rounded-lg border border-solid border-slate-200 bg-white shadow-sm">
-          {link.state === "checking" && (
-            <div className="flex flex-col items-center gap-3 px-6 py-14 text-center">
-              <Loader2 className="h-6 w-6 animate-spin text-[#02665e]" aria-hidden />
-              <p className="text-sm text-slate-600">Checking your link…</p>
-            </div>
-          )}
-
-          {link.state === "invalid" && <InvalidLink reason={link.reason} isOnboarding={isOnboarding} loginHref={loginHref} />}
-
           {/* Resets only: the same three steps as the forgot-password screen.
               A first password (onboarding) has no "Account / Verify" before it. */}
-          {link.state === "valid" && !firstPassword && done !== "already_set" && (
+          {link.state === "valid" && !firstPassword && (
             <div className="flex justify-center border-0 border-b border-solid border-slate-100 px-6 pb-4 pt-5">
-              <ResetSteps current={done === "saved" ? 4 : 3} />
-            </div>
-          )}
-
-          {link.state === "valid" && done && (
-            <div className="px-6 py-8">
-              <div className="flex h-11 w-11 items-center justify-center rounded-md bg-emerald-50 text-emerald-700">
-                <CheckCircle2 className="h-6 w-6" aria-hidden />
-              </div>
-              <h1 className="mt-4 text-lg font-semibold text-slate-900">
-                {done === "already_set" ? "Your password is already set" : firstPassword ? "Your account is ready" : "Password changed"}
-              </h1>
-              <p className="mt-1.5 text-sm leading-6 text-slate-600">
-                {done === "already_set"
-                  ? "This link was already used to create a password. Sign in with it, or use Forgot password on the sign-in page."
-                  : firstPassword
-                    ? operatorSetup
-                      ? "Sign in with your new password to open your operator workspace."
-                      : "Sign in with your new password to continue."
-                    : "Sign in with your new password. Other devices were signed out."}
-              </p>
-              {link.login && (
-                <div className="mt-4 flex items-center justify-between gap-3 rounded-md border border-solid border-slate-200 bg-slate-50 px-3 py-2.5 text-sm">
-                  <span className="text-slate-500">Sign in as</span>
-                  <span className="truncate font-medium text-slate-900">{link.login}</span>
-                </div>
-              )}
-              <button
-                type="button"
-                onClick={() => router.push(loginHref)}
-                className="mt-5 inline-flex w-full items-center justify-center gap-2 rounded-md border-0 bg-[#02665e] px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#014e47]"
-              >
-                Go to sign in
-                <ArrowRight className="h-4 w-4" aria-hidden />
-              </button>
+              <ResetSteps current={3} />
             </div>
           )}
 
@@ -332,6 +327,13 @@ export default function ResetPasswordPage() {
                 />
               ) : null}
 
+              <style>{`
+                @keyframes rp-shake { 0%,100% { transform: none } 25% { transform: translateX(-4px) } 75% { transform: translateX(4px) } }
+                @keyframes rp-fade { from { opacity: 0; transform: translateY(-3px) } to { opacity: 1; transform: none } }
+                .rp-shake { animation: rp-shake .22s ease-in-out 2 }
+                .rp-fade { animation: rp-fade .2s ease-out both }
+                @media (prefers-reduced-motion: reduce) { .rp-shake, .rp-fade { animation: none } }
+              `}</style>
               <form onSubmit={onSubmit} className="space-y-4 px-6 py-5" noValidate>
                 {policyStatus !== "ready" && (
                   <div className="rounded-md border border-solid border-amber-200 bg-amber-50 px-3 py-2.5 text-sm text-amber-800">
@@ -385,7 +387,7 @@ export default function ResetPasswordPage() {
                       id="new-password"
                       type={showPassword ? "text" : "password"}
                       value={password}
-                      onChange={(e) => { setPassword(e.target.value); setSuggested(false); }}
+                      onChange={(e) => { setPassword(e.target.value); setSuggested(false); setReused(false); }}
                       onKeyUp={trackCapsLock}
                       onKeyDown={trackCapsLock}
                       autoComplete="new-password"
@@ -395,8 +397,11 @@ export default function ResetPasswordPage() {
                       autoFocus
                       maxLength={passwordPolicy.maxLength}
                       disabled={!policyReady || loading}
-                      aria-describedby="password-strength"
-                      className="w-full rounded-md border border-solid border-slate-300 bg-white px-3 py-2.5 pr-10 text-sm text-slate-900 outline-none transition focus:border-[#02665e] focus:ring-2 focus:ring-[#02665e]/15 disabled:bg-slate-50"
+                      aria-describedby={reused ? "password-reused password-strength" : "password-strength"}
+                      aria-invalid={reused}
+                      className={`w-full rounded-md border border-solid bg-white px-3 py-2.5 pr-10 text-sm text-slate-900 outline-none transition focus:ring-2 disabled:bg-slate-50 ${
+                        reused ? "rp-shake border-rose-400 focus:border-rose-500 focus:ring-rose-100" : "border-slate-300 focus:border-[#02665e] focus:ring-[#02665e]/15"
+                      }`}
                     />
                     <button
                       type="button"
@@ -407,6 +412,16 @@ export default function ResetPasswordPage() {
                       {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                     </button>
                   </div>
+
+                  {reused && (
+                    <p id="password-reused" role="alert" className="rp-fade m-0 mt-1.5 flex flex-wrap items-center gap-1.5 text-[12.5px] text-rose-700">
+                      <History className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                      You used this password before.
+                      <button type="button" onClick={suggestPassword} className="cursor-pointer border-0 bg-transparent p-0 text-[12.5px] font-semibold text-[#02665e] no-underline hover:text-[#014e47]">
+                        Suggest one
+                      </button>
+                    </p>
+                  )}
 
                   {capsLock && (
                     <p className="m-0 mt-1.5 flex items-center gap-1.5 text-xs font-medium text-amber-700">
@@ -423,17 +438,21 @@ export default function ResetPasswordPage() {
 
                   {policyReady && (
                     <>
-                      <StrengthMeter password={password} requirementsMet={validation.requirements.filter((r) => r.pass).length} requirementsTotal={validation.requirements.length} minLength={passwordPolicy.minLength} />
-                      <ul className="mb-0 mt-2.5 flex list-none flex-wrap gap-1.5 p-0">
-                        {validation.requirements.map((req) => (
-                          <li
+                      <StrengthMeter password={password} reused={reused} requirementsMet={validation.requirements.filter((r) => r.pass).length} requirementsTotal={validation.requirements.length} minLength={passwordPolicy.minLength} />
+                      <ul className="mb-0 mt-3 grid list-none grid-cols-2 gap-1.5 p-0">
+                        {validation.requirements.map((req, i) => (
+                          <RequirementCell
                             key={req.id}
-                            className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11.5px] font-medium transition-colors ${req.pass ? "bg-emerald-50 text-emerald-800" : "bg-slate-100 text-slate-500"}`}
-                          >
-                            {req.pass ? <Check className="h-3 w-3" aria-hidden /> : <span className="h-1 w-1 rounded-full bg-slate-400" aria-hidden />}
-                            {req.label}
-                          </li>
+                            state={req.pass ? "ok" : "idle"}
+                            label={SHORT_REQUIREMENT[req.id]?.(passwordPolicy.minLength) ?? req.label}
+                            fullLabel={req.label}
+                            wide={i === validation.requirements.length - 1 && validation.requirements.length % 2 === 1}
+                          />
                         ))}
+                        {/* Only the server knows past passwords, so this one is settled on save. */}
+                        {!firstPassword && (
+                          <RequirementCell state={reused ? "bad" : "idle"} label="Not used recently" fullLabel="Not one of your recent passwords" note="checked on save" wide />
+                        )}
                       </ul>
                     </>
                   )}
@@ -494,6 +513,7 @@ export default function ResetPasswordPage() {
             </>
           )}
         </div>
+        )}
 
         <SafetyNote />
       </div>
@@ -511,57 +531,27 @@ function InvalidLink({
   loginHref: string;
 }) {
   const copy = {
-    expired: {
-      title: "This link has expired",
-      body: isOnboarding
-        ? "Setup links work for a limited time. Ask the NoLSAF partnerships team to send you a new one."
-        : "Reset links work for a limited time. Request a new one below.",
-    },
-    invalid: {
-      title: "This link no longer works",
-      body: "It was already used, or a newer link replaced it. If you already created your password, sign in with it.",
-    },
-    missing: {
-      title: "This link is incomplete",
-      body: "Open the link straight from your email. Some email apps cut long links when they are copied.",
-    },
-    unavailable: {
-      title: "We could not check this link",
-      body: "Wait a minute and reload this page. If it keeps happening, contact NoLSAF support.",
-    },
+    expired: { icon: Clock, title: "Link expired", line: isOnboarding ? "Setup links work for a limited time." : "Reset links work for a limited time." },
+    invalid: { icon: Link2Off, title: "Link expired", line: "A newer link replaced it, or it was used." },
+    missing: { icon: Link2Off, title: "Link incomplete", line: "Open it straight from your email." },
+    unavailable: { icon: AlertCircle, title: "Couldn't check this link", line: "Wait a minute, then reload this page." },
   }[reason];
 
+  const primary = reason === "unavailable"
+    ? { label: "Reload", onClick: () => window.location.reload() }
+    : isOnboarding
+      ? { label: "Ask for a new link", href: "mailto:partners@nolsaf.com?subject=New%20password%20setup%20link", external: true }
+      : { label: "Send a new link", href: "/account/forgot-password" };
+
   return (
-    <div className="px-6 py-8">
-      <div className="flex h-11 w-11 items-center justify-center rounded-md bg-amber-50 text-amber-700">
-        {reason === "expired" ? <Clock className="h-5 w-5" aria-hidden /> : <AlertCircle className="h-5 w-5" aria-hidden />}
-      </div>
-      <h1 className="mt-4 text-lg font-semibold text-slate-900">{copy.title}</h1>
-      <p className="mt-1.5 text-sm leading-6 text-slate-600">{copy.body}</p>
-      <div className="mt-5 grid gap-2">
-        {isOnboarding ? (
-          <a
-            href="mailto:partners@nolsaf.com?subject=New%20password%20setup%20link"
-            className="inline-flex w-full items-center justify-center rounded-md bg-[#02665e] px-4 py-2.5 text-sm font-semibold text-white no-underline hover:bg-[#014e47]"
-          >
-            Ask for a new link
-          </a>
-        ) : (
-          <Link
-            href="/account/forgot-password"
-            className="inline-flex w-full items-center justify-center rounded-md bg-[#02665e] px-4 py-2.5 text-sm font-semibold text-white no-underline hover:bg-[#014e47]"
-          >
-            Request a new link
-          </Link>
-        )}
-        <Link
-          href={loginHref}
-          className="inline-flex w-full items-center justify-center rounded-md border border-solid border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 no-underline hover:bg-slate-50"
-        >
-          Go to sign in
-        </Link>
-      </div>
-    </div>
+    <AuthStatusCard
+      tone="amber"
+      icon={copy.icon}
+      title={copy.title}
+      line={copy.line}
+      primary={primary}
+      secondary={{ label: reason === "invalid" ? "Already set it? Sign in" : "Go to sign in", href: loginHref }}
+    />
   );
 }
 
@@ -737,9 +727,44 @@ function ExpiryChip({ expiresAt }: { expiresAt: string }) {
   );
 }
 
-/** Four bars: requirements met first, then length past the minimum. */
-function StrengthMeter({ password, requirementsMet, requirementsTotal, minLength }: { password: string; requirementsMet: number; requirementsTotal: number; minLength: number }) {
+/** Short grid labels by rule id; the full policy wording stays for screen readers. */
+const SHORT_REQUIREMENT: Record<string, (min: number) => string> = {
+  length: (min) => `${min}+ characters`,
+  upper: () => "Uppercase (A-Z)",
+  lower: () => "Lowercase (a-z)",
+  number: () => "Number (0-9)",
+  special: () => "Symbol (!@#$)",
+  spaces: () => "No spaces",
+};
+
+function RequirementCell({ state, label, fullLabel, note, wide }: { state: "ok" | "idle" | "bad"; label: string; fullLabel: string; note?: string; wide?: boolean }) {
+  const tone = state === "ok" ? "bg-emerald-50 text-emerald-900" : state === "bad" ? "bg-rose-50 text-rose-800" : "bg-slate-100 text-slate-500";
+  const dot = state === "ok" ? "border-[#02665e] bg-[#02665e] text-white" : state === "bad" ? "border-rose-500 bg-rose-500 text-white" : "border-slate-300 bg-white text-transparent";
+  return (
+    <li className={`flex h-[34px] min-w-0 items-center gap-2 rounded-md px-2.5 text-[12.5px] font-medium transition-colors duration-200 ${tone} ${wide ? "col-span-2" : ""}`}>
+      <span className={`grid h-[18px] w-[18px] shrink-0 place-items-center rounded-full border border-solid transition-colors duration-200 ${dot}`} aria-hidden>
+        {state === "bad" ? <X className="h-3 w-3" /> : <Check className="h-3 w-3" />}
+      </span>
+      <span className="min-w-0 flex-1 truncate" aria-hidden>{label}</span>
+      <span className="sr-only">{fullLabel}: {state === "ok" ? "met" : state === "bad" ? "not met" : "not yet"}</span>
+      {note && <span className="shrink-0 text-[11px] font-normal opacity-75" aria-hidden>{note}</span>}
+    </li>
+  );
+}
+
+/** Four bars: requirements met first, then length past the minimum. A refused reuse overrides it. */
+function StrengthMeter({ password, reused, requirementsMet, requirementsTotal, minLength }: { password: string; reused?: boolean; requirementsMet: number; requirementsTotal: number; minLength: number }) {
   if (!password) return null;
+  if (reused) {
+    return (
+      <div id="password-strength" className="mt-3 flex items-center gap-3" aria-live="polite">
+        <div className="grid flex-1 grid-cols-4 gap-1" aria-hidden>
+          {[1, 2, 3, 4].map((n) => <span key={n} className="h-1.5 rounded-full bg-rose-400" />)}
+        </div>
+        <span className="w-[84px] shrink-0 text-right text-[11.5px] font-semibold text-rose-700">Used before</span>
+      </div>
+    );
+  }
   const allMet = requirementsTotal > 0 && requirementsMet === requirementsTotal;
   const variety = [/[a-z]/, /[A-Z]/, /[0-9]/, /[^A-Za-z0-9]/].filter((re) => re.test(password)).length;
   let level = 1;

@@ -15,6 +15,7 @@ import {
 import { prisma } from "@nolsaf/prisma";
 import * as passkeysDb from "./passkeysDb";
 import { getWebAuthnRp } from "./webauthnRp.js";
+import { flagRemaining, setFlag, type LockoutPolicy } from "./securityCounter.js";
 
 // In-memory fallbacks so this module works even when Prisma models are not
 // present (useful for demo/dev environments). Prefer DB-backed storage if
@@ -188,7 +189,9 @@ export async function persistPasskey(userId: string | number, credential: any) {
       signCount: credential.signCount || 0,
     } as any);
   } catch (e) {
-    // fallback to existing in-memory behavior
+    // A credential that exists only in one process's memory is a phantom:
+    // other instances cannot verify it and it vanishes on restart.
+    if (process.env.NODE_ENV === "production") throw e;
   }
 
   passkeyStore.set(String(credential.credentialId), { ...credential, userId: String(userId) });
@@ -285,21 +288,27 @@ export async function addPasswordToHistory(userId: string | number, newHash: str
 // ----- Password change cooldown (shared across /account/password/change and OTP-based reset) -----
 // Prevents a user from changing/resetting their password again too soon, regardless of which
 // flow (authenticated change vs. forgot-password OTP) they use.
+// Shared across API instances (securityCounter), so switching servers or a
+// restart cannot skip it.
 const PASSWORD_CHANGE_COOLDOWN_MS = 30 * 60 * 1000; // 30 minutes
-const passwordChangeSuccess = new Map<string, number>();
 
 /** Returns the remaining cooldown in ms (0 if none) since the user last changed their password. */
-export function getPasswordChangeCooldownRemaining(userId: string | number): number {
-  const last = passwordChangeSuccess.get(String(userId));
-  if (!last) return 0;
-  const remaining = PASSWORD_CHANGE_COOLDOWN_MS - (Date.now() - last);
-  return remaining > 0 ? remaining : 0;
+export async function getPasswordChangeCooldownRemaining(userId: string | number): Promise<number> {
+  return flagRemaining("password-change-cooldown", String(userId));
 }
 
 /** Records a successful password change/reset, starting the cooldown window. */
-export function recordPasswordChangeSuccess(userId: string | number) {
-  passwordChangeSuccess.set(String(userId), Date.now());
+export async function recordPasswordChangeSuccess(userId: string | number): Promise<void> {
+  await setFlag("password-change-cooldown", String(userId), PASSWORD_CHANGE_COOLDOWN_MS);
 }
+
+/** Wrong current password on a signed-in password change: 3 tries, then 5 minutes. */
+export const PASSWORD_CHANGE_LOCKOUT: LockoutPolicy = {
+  name: "password-change",
+  limit: 3,
+  windowMs: 60 * 60 * 1000,
+  lockMs: 5 * 60 * 1000,
+};
 
 export default {
   hashPassword,

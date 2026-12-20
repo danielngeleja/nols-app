@@ -273,6 +273,7 @@ const eventHireDetails: Item[] = [
 const longStayDetails: Item[] = [
   { href: "/admin/long-stay", label: "Dashboard", Icon: LayoutDashboard },
   { href: "/admin/long-stay/requests", label: "Partner requests", Icon: Handshake },
+  { href: "/admin/long-stay/addons", label: "Monthly add-ons", Icon: CalendarRange },
   { href: "/admin/long-stay/tenancies", label: "Tenancies", Icon: Home },
   { href: "/admin/long-stay/payments", label: "Payments", Icon: Wallet },
   { href: "/admin/long-stay/inspections", label: "Inspections", Icon: ClipboardCheck },
@@ -385,6 +386,7 @@ export const ADMIN_NAV_PAGES: Array<{ href: string; label: string; section: stri
   { href: "/admin/channels", label: "Channels", section: "Pages" },
   { href: "/admin/expenses", label: "Expenses", section: "Pages" },
   { href: "/admin/goals", label: "Goals and Route", section: "Pages" },
+  { href: "/admin/security", label: "Security Centre", section: "Pages" },
   { href: "/admin/action-center", label: "Action Center", section: "Pages" },
   { href: "/admin/disbursements", label: "Disbursements", section: "Pages" },
   ...([
@@ -417,12 +419,13 @@ export default function AdminNav({ variant = "light", collapsed = false }: { var
   const twigaWaiting = useTwigaQueueCount();
   const nav = useAdminNavCounts();
   const ownerQueueCount = nav?.listings ?? 0;
-  const longStayQueueCount = (nav?.tenantIds ?? 0) + (nav?.longStays ?? 0) + (nav?.inspections ?? 0) + (nav?.enquiries ?? 0) + (nav?.longStayRequests ?? 0);
+  const longStayQueueCount = (nav?.tenantIds ?? 0) + (nav?.longStays ?? 0) + (nav?.inspections ?? 0) + (nav?.enquiries ?? 0) + (nav?.longStayRequests ?? 0) + (nav?.longStayAddons ?? 0);
   const [longStayOpen, setLongStayOpen] = useState(false);
   const badges: Record<string, number> = {
     "/admin/agents/ai": twigaWaiting,
     "/admin/properties/previews": nav?.listings ?? 0,
     "/admin/long-stay/requests": nav?.longStayRequests ?? 0,
+    "/admin/long-stay/addons": nav?.longStayAddons ?? 0,
     "/admin/long-stay/tenants": nav?.tenantIds ?? 0,
     "/admin/long-stay/tenancies": nav?.longStays ?? 0,
     "/admin/long-stay/inspections": nav?.inspections ?? 0,
@@ -759,6 +762,9 @@ export default function AdminNav({ variant = "light", collapsed = false }: { var
 
         {/* Event hire: a self-contained workspace like Sales (opens its own page), so it sits beside it. */}
         <Item href="/admin/event-hire" label="Event hire" Icon={PartyPopper} collapsed={collapsed} path={path} variant={variant} />
+
+        {/* Security Centre: incidents, accounts at risk, sessions, rules. A self-contained workspace like Sales. */}
+        <Item href="/admin/security" label="Security Centre" Icon={ShieldCheck} collapsed={collapsed} path={path} variant={variant} />
 
         {/* Unified business operations queue; specialist workflows remain in their existing sections. */}
         <Item href="/admin/action-center" label="Action Center" Icon={AlertTriangle} collapsed={collapsed} path={path} variant={variant} />

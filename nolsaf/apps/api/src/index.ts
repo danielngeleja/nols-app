@@ -37,7 +37,14 @@ function shouldStartSocketServer(): boolean {
 }
 
 import { validatePrivilegedPolicy } from "./lib/privilegedPolicy.js";
+import { runBootGuards } from "./lib/security/bootGuards.js";
+import { startPostureReporter } from "./lib/security/posture.js";
+import { securityGate } from "./lib/security/inline.js";
+import { proxyClientIp } from "./lib/proxyClientIp.js";
+import { checkDoorChanges } from "./lib/security/doorChanges.js";
 validatePrivilegedPolicy();
+// Unsafe configuration checks (warn by default; SECURITY_BOOT_GUARD=enforce refuses to start).
+if (process.env.NODE_ENV !== "test") runBootGuards();
 const app = express();
 
 morgan.token("safe-url", (req) =>
@@ -48,6 +55,9 @@ morgan.token("safe-url", (req) =>
 app.disable("x-powered-by");
 
 app.use(requestIdMiddleware);
+// The visitor's real address for traffic proxied by the website. Must run
+// before anything reads req.ip (rate limits, IP blocks, allowlist, rules).
+app.use(proxyClientIp);
 registerEarlyRoutes(app);
 
 // ─── MAINTENANCE MODE ───
@@ -78,6 +88,9 @@ if (io) {
 
 // Global security middleware (CSP, CORS, HPP, rate limit).
 configureSecurity(app);
+// Security Centre gate: temporary IP blocks, tripwires, and response-time rules
+// (admin probing, callback forgery, signed link abuse).
+app.use(securityGate);
 
 // Admin CSRF mitigation (production): block cross-site state-changing requests.
 app.use(adminOriginGuard as express.RequestHandler);
@@ -122,6 +135,10 @@ if (process.env.NODE_ENV !== "test") {
   // Eagerly initialize Redis so the client reaches "ready" before the first
   // request; otherwise lazyConnect keeps it at "wait" and cache checks are bypassed.
   getRedis();
+  // Publish this instance's security posture so drift between instances is visible.
+  startPostureReporter();
+  // R17: compare the open doors of this build with the last one seen.
+  setTimeout(() => void checkDoorChanges(app), 30_000).unref();
 
   const PORT = Number(process.env.PORT) || 4000;
   const HOST = process.env.HOST;

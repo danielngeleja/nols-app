@@ -36,6 +36,7 @@ import {
   ImageIcon,
   Eye,
   FileText,
+  Quote,
   Tag,
   Car,
   UtensilsCrossed,
@@ -56,6 +57,7 @@ import {
   Route,
   ExternalLink,
   Plane,
+  TrainFront,
   Tags,
   DoorClosed,
   X,
@@ -125,6 +127,8 @@ import { PriceDisplay } from "@/components/PriceDisplay";
 
 import { PropertyGalleryImage, PropertyPhotoGrid } from "@/components/PropertyPhotoGrid";
 import EventHireOffer from "./EventHireOffer";
+import { availableNightlyChoice, comparisonRate, exactMonthlyCode } from "./stayComparison";
+import NightOrMonth, { type PublicMonthlyAddon, withMonthlyOption } from "./NightOrMonth";
 import type { PublicEventHire } from "@/lib/publicEventVenue";
 
 type PublicPropertyDetail = {
@@ -132,6 +136,8 @@ type PublicPropertyDetail = {
   /** NIGHTLY or LONG_STAY (docs/LONG_STAY_RENTALS.md). */
   rentalMode?: "NIGHTLY" | "LONG_STAY";
   longStay?: PublicLongStay | null;
+  /** A nightly listing that also rents by the month (section 16). */
+  monthly?: PublicMonthlyAddon | null;
   /** Event hire on this stay, present only when NoLSAF approved it (nightly stays). */
   eventHire?: PublicEventHire | null;
   slug: string;
@@ -240,6 +246,7 @@ type RoomSpecRow = {
   bathItems: string[];
   bathPrivate?: string; // "yes" | "no" | undefined
   pricePerNight: number | null;
+  hasOwnNightlyRate: boolean;
   /** Guest price before the room's discount; only set when a discount applies. */
   listPricePerNight: number | null;
   discountLabel: string | null;
@@ -307,6 +314,7 @@ function normalizeOwnerDeclaredServices(servicesObj: any, servicesArray: string[
   if (normalizeBoolean(servicesObj?.roomService)) addAmenity("Room service");
   if (normalizeBoolean(servicesObj?.privateChef)) addAmenity("Private chef");
   if (normalizeBoolean(servicesObj?.security24)) addAmenity("24h security");
+  if (normalizeBoolean(servicesObj?.cctv)) addAmenity("CCTV");
   if (normalizeBoolean(servicesObj?.firstAid)) addAmenity("First aid");
   if (normalizeBoolean(servicesObj?.fireExtinguisher)) addAmenity("Fire extinguisher");
   if (normalizeBoolean(servicesObj?.onSiteShop)) addAmenity("On-site shop");
@@ -822,6 +830,7 @@ function normalizeRoomSpec(
     bathItems,
     bathPrivate,
     pricePerNight,
+    hasOwnNightlyRate: roomHasOwnPrice,
     listPricePerNight,
     discountLabel,
     payActionLabel: "Pay now",
@@ -2075,6 +2084,26 @@ export default function PublicPropertyDetailPage() {
   }, []);
   // Currency display context — presentation only, never affects charges.
   const [property, setProperty] = useState<PublicPropertyDetail | null>(null);
+  const [monthlySelected, setMonthlySelected] = useState(false);
+  useEffect(() => {
+    const readMode = () => setMonthlySelected(new URLSearchParams(window.location.search).get("rental") === "long-stay");
+    readMode();
+    window.addEventListener("popstate", readMode);
+    return () => window.removeEventListener("popstate", readMode);
+  }, [slug]);
+  const chooseStay = (mode: "month" | "night") => {
+    const url = new URL(window.location.href);
+    if (mode === "month") url.searchParams.set("rental", "long-stay");
+    else url.searchParams.delete("rental");
+    window.history.replaceState(window.history.state, "", url);
+    setMonthlySelected(mode === "month");
+  };
+  // Several unit types let by the month: the visitor picks one; the page and the card follow it.
+  const [monthlyPick, setMonthlyPick] = useState<string | null>(null);
+  const monthlyOffer = useMemo(() => withMonthlyOption(property?.monthly, monthlyPick), [property?.monthly, monthlyPick]);
+  const monthlyAddon = monthlySelected ? monthlyOffer : null;
+  const activeTerms = monthlyAddon || property?.longStay;
+  const isLongStay = property?.rentalMode === "LONG_STAY" || !!monthlyAddon;
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [missing, setMissing] = useState(false);
@@ -2427,6 +2456,24 @@ export default function PublicPropertyDetailPage() {
   const roomRows = useMemo(() => property
     ? normalizeRoomsSpec(property.roomsSpec, property.currency, property.basePrice, property, systemCommission)
     : [], [property, systemCommission]);
+  // Monthly add-on on one room or unit type: only that one is the tenant's, with how many the
+  // listing has of it and how many go by the month (the nightly room list is hidden on Monthly).
+  const monthlyRoomRows = useMemo(() => {
+    const room = monthlyAddon?.room;
+    if (!room) return [];
+    const same = (a: unknown, b: unknown) => String(a ?? "").trim().toLowerCase() === String(b ?? "").trim().toLowerCase();
+    const exact = roomRows.find(row => row.roomCode && same(row.roomCode, room.code));
+    const named = roomRows.filter(row => same(row.roomType, room.label));
+    const row = exact ?? (named.length === 1 && !named[0].roomCode ? named[0] : undefined);
+    return row ? [{ ...row, roomsCount: room.total ?? row.roomsCount, monthlyCount: room.monthly ?? 1 }] : [];
+  }, [roomRows, monthlyAddon?.room]);
+  const monthlyExtras = monthlyAddon?.residencyRules?.monthlyAmenities?.find(group =>
+    group.roomCode === (monthlyAddon.room?.code ?? null))?.items;
+  const layoutRows = useMemo(() => {
+    const rows = monthlyAddon?.room ? monthlyRoomRows : roomRows;
+    if (!monthlyExtras?.length) return rows;
+    return rows.map(row => ({ ...row, amenities: [...new Set([...row.amenities, ...monthlyExtras])] }));
+  }, [monthlyAddon?.room, monthlyRoomRows, roomRows, monthlyExtras]);
 
   // Guest-facing nightly price per room type, matched the same way the confirm
   // page matches it (room code first, then room type name), so the base stay
@@ -2443,6 +2490,17 @@ export default function PublicPropertyDetailPage() {
     };
   }, [roomRows]);
 
+
+  const matchedNightly = comparisonRate(roomRows, monthlyOffer, selectedRoomCode, property?.currency);
+  const pickNightlyUnit = (code: string | null) => {
+    setSelectedRoomCode(code);
+    const match = exactMonthlyCode(property?.monthly?.options ?? [], code);
+    if (match) setMonthlyPick(match);
+  };
+  const pickMonthlyUnit = (code: string) => {
+    setMonthlyPick(code);
+    setSelectedRoomCode(availableNightlyChoice(code, availabilityData?.available === true, roomOptionsFrom(availabilityData)));
+  };
 
   const roomOptionInfo = useMemo(() => {
     return (code: string | null | undefined): { title: string; detail: string | null } | null => {
@@ -2466,7 +2524,9 @@ export default function PublicPropertyDetailPage() {
     const text = raw ? raw : fallback;
     const limit = 260;
     const hasMore = raw.length > limit;
-    const collapsed = hasMore ? raw.slice(0, limit).trimEnd() + "..." : text;
+    const preview = raw.slice(0, limit);
+    const boundary = preview.search(/\s+\S*$/);
+    const collapsed = hasMore ? (boundary > 0 && !/\s/.test(raw[limit]) ? preview.slice(0, boundary) : preview.trimEnd()) + "…" : text;
     return { raw, text, hasMore, collapsed };
   }, [property?.description]);
   const images = useMemo(() => {
@@ -2667,9 +2727,9 @@ export default function PublicPropertyDetailPage() {
     const freeCancellation = servicesArray.some((s) => s.toLowerCase() === "free cancellation");
     const groupStay = servicesArray.some((s) => s.toLowerCase() === "group stay");
     const nearby = servicesArray.filter((s) => /^near\s+/i.test(s));
-    const { amenities, included, available } = normalizeOwnerDeclaredServices(servicesObj, servicesArray, property?.rentalMode === "LONG_STAY");
+    const { amenities, included, available } = normalizeOwnerDeclaredServices(servicesObj, servicesArray, isLongStay);
     return { paymentModes: finalPaymentModes, freeCancellation, groupStay, nearby, amenities, included, available };
-  }, [servicesArray, servicesObj, property?.rentalMode]);
+  }, [servicesArray, servicesObj, isLongStay]);
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [activeIdx, setActiveIdx] = useState(0);
   const [allPhotosOpen, setAllPhotosOpen] = useState(false);
@@ -2946,7 +3006,7 @@ export default function PublicPropertyDetailPage() {
       </main>
     );
   }
-  const isLongStay = property.rentalMode === "LONG_STAY";
+
   return (
     <main className="min-h-screen bg-white text-slate-900 header-offset">
       <div className="public-container pb-8 pt-3 sm:py-8">
@@ -3232,7 +3292,7 @@ export default function PublicPropertyDetailPage() {
                             <Sparkles className="h-3 w-3" aria-hidden /> New on NoLSAF
                           </span>
                         )}
-                        {isLongStay && roomRows.length > 0 ? (
+                        {isLongStay && !monthlyAddon?.room && roomRows.length > 0 ? (
                           <a href="#roomsSection" className="inline-flex min-h-8 items-center gap-1.5 rounded-sm px-2 text-[13px] font-semibold text-[#28645a] underline underline-offset-4 hover:bg-[#edf6f3] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#39796d]">
                             <LayoutGrid className="size-3.5" aria-hidden /> View home layout
                           </a>
@@ -3246,8 +3306,8 @@ export default function PublicPropertyDetailPage() {
                   <a href="#long-stay-inspection" className="box-border flex w-full min-w-0 max-w-full flex-none items-center gap-3 rounded-[5px] border border-solid border-slate-200 bg-white px-4 py-3 text-slate-900 no-underline hover:border-[#02665e]/50 sm:w-auto">
                     <ShieldCheck className="h-5 w-5 shrink-0 text-[#02665e]" aria-hidden />
                     <span className="min-w-0 flex-1">
-                      <span className="block text-sm font-semibold">{property.longStay?.inspected ? "Inspected by NoLSAF" : "On-site inspection"}</span>
-                      <span className="block text-xs text-slate-600">{property.longStay?.inspected ? "View the inspection report" : "View inspection status"}</span>
+                      <span className="block text-sm font-semibold">{activeTerms?.inspected ? "Inspected by NoLSAF" : "On-site inspection"}</span>
+                      <span className="block text-xs text-slate-600">{activeTerms?.inspected ? "View the inspection report" : "View inspection status"}</span>
                     </span>
                     <ChevronDown className="h-4 w-4 shrink-0 text-[#02665e]" aria-hidden />
                   </a>
@@ -3356,18 +3416,39 @@ export default function PublicPropertyDetailPage() {
         <div className="mt-6 grid grid-cols-1 lg:grid-cols-3 gap-6">
           {/* Main */}
           <div className="lg:col-span-2 space-y-6">
-            {isLongStay && roomRows.length > 0 ? (
+            {isLongStay && !monthlyAddon?.room && roomRows.length > 0 ? (
               <LongStayHomeLayout
-                homes={roomRows}
+                homes={layoutRows}
                 totalBedrooms={property.totalBedrooms}
                 totalBathrooms={property.totalBathrooms}
-                maxOccupants={property.longStay?.residencyRules?.maxOccupants}
+                maxOccupants={activeTerms?.residencyRules?.maxOccupants}
               />
             ) : null}
             {/* Key facts. A hotel is booked by the room, so building-wide guest and
                 bathroom totals mean nothing to a guest there: show rooms and room
                 types. A home is booked whole: show guests, bedrooms, bathrooms. */}
-            {(!isLongStay || roomRows.length === 0) && (() => {
+            {monthlyAddon?.room && !monthlyRoomRows.length && (
+              <section aria-label="Monthly accommodation" className="flex items-center gap-3 rounded-xl border border-solid border-[#d9e9e6] bg-[#f4faf8] p-3">
+                <Building2 className="size-5 shrink-0 text-[#02665e]" aria-hidden />
+                <div className="min-w-0">
+                  <h2 className="m-0 break-words text-[15px] font-semibold leading-5 text-slate-900">{monthlyAddon.room.label}</h2>
+                  <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs text-slate-700">
+                    <span>{(monthlyAddon.room.total ?? 0) > 1 ? <>Up to {monthlyAddon.room.monthly ?? 1} of {monthlyAddon.room.total} offered monthly</> : "Monthly stay"}</span>
+                    {monthlyAddon.residencyRules && <span className="inline-flex items-center gap-1"><UsersRound className="size-4 text-[#02665e]" aria-hidden />Up to {monthlyAddon.residencyRules.maxOccupants}</span>}
+                  </div>
+                </div>
+              </section>
+            )}
+            {/* The room or unit let by the month: its bedrooms and beds, as a monthly home shows them */}
+            {monthlyAddon?.room && monthlyRoomRows.length > 0 ? (
+              <LongStayHomeLayout
+                homes={layoutRows}
+                totalBedrooms={null}
+                totalBathrooms={null}
+                maxOccupants={activeTerms?.residencyRules?.maxOccupants}
+              />
+            ) : null}
+            {(!isLongStay || (!monthlyAddon?.room && roomRows.length === 0)) && (() => {
               const roomTypeCount = Array.isArray(property.roomsSpec) ? property.roomsSpec.length : 0;
               const style = listingBookingStyle(property.roomsSpec);
               const entireUnit = style === "ENTIRE";
@@ -3416,112 +3497,86 @@ export default function PublicPropertyDetailPage() {
               );
             })()}
             {/* Description */}
-            <div className="overflow-hidden rounded-2xl border border-solid border-slate-200 bg-white shadow-sm">
-              <div className="border-b border-slate-100 bg-slate-50/70 px-4 py-3 sm:px-5">
-                <div className="flex items-center justify-between gap-3">
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-3">
-                      <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-white text-[#02665e] shadow-sm ring-1 ring-[#02665e]/10">
-                        <FileText className="h-[18px] w-[18px]" aria-hidden />
-                      </span>
-                      <div>
-                        <div className="text-[11px] font-bold tracking-[0.08em] text-[#02665e]">Host overview</div>
-                        <h2 className="text-base font-semibold leading-5 text-slate-950">About this place</h2>
-                      </div>
-                    </div>
-                  </div>
-                  {about.hasMore ? (
-                    <button
-                      type="button"
-                      onClick={() => setAboutExpanded((v) => !v)}
-                      className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-solid border-slate-200 bg-white text-slate-700 shadow-sm hover:bg-slate-50"
-                      aria-label={aboutExpanded ? "Show less" : "Read more"}
-                    >
-                      {aboutExpanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
-                    </button>
-                  ) : null}
-                </div>
-              </div>
-
-              <div className="px-4 py-4 sm:px-5">
-                <p className="whitespace-pre-wrap text-[15px] leading-6 text-slate-700">
-                  {aboutExpanded ? about.text : about.collapsed}
-                </p>
-              </div>
-            </div>
-            {isLongStay ? (
-              <LongStayInspectionReport report={property.longStay?.inspectionReport} inspected={property.longStay?.inspected} />
-            ) : (
-            <div className="overflow-hidden rounded-2xl border border-solid border-[#02665e]/15 bg-white shadow-sm">
-              <div className="relative bg-[#02665e]/5 px-5 py-5 sm:px-6">
-                <div className="flex justify-center">
-                  <div className="flex min-w-0 max-w-2xl flex-col items-center gap-3 text-center">
-                    <span className="inline-flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-xl bg-white text-[#02665e] shadow-sm ring-1 ring-[#02665e]/10">
-                      <ShieldCheck className="w-5 h-5" aria-hidden />
-                    </span>
-                    <div className="min-w-0">
-                      <div className="text-xs font-bold tracking-[0.08em] text-[#02665e]">NoLSAF trust check</div>
-                      <h2 className="mt-1 text-lg sm:text-xl font-semibold text-slate-950">Physical verification</h2>
-                      <div className="mt-3 flex w-full flex-nowrap items-center justify-center gap-1 text-[11px] font-semibold text-slate-700 sm:gap-2 sm:text-xs">
-                        {[
-                          { label: "Reviewed", Icon: FileText },
-                          { label: "Verified", Icon: ShieldCheck },
-                          { label: "Approved", Icon: BadgeCheck },
-                        ].map(({ label, Icon }, idx, steps) => (
-                          <div key={label} className="flex min-w-0 flex-shrink items-center gap-1 sm:gap-2">
-                            <span className="inline-flex items-center gap-1 rounded-full bg-white px-2 py-1 text-[#02665e] ring-1 ring-[#02665e]/15 sm:gap-1.5 sm:px-2.5">
-                              <Icon className="h-3.5 w-3.5" aria-hidden />
-                              {label}
-                            </span>
-                            {idx < steps.length - 1 ? <span className="h-px w-3 bg-[#02665e]/30 sm:w-6" aria-hidden /> : null}
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="absolute right-5 top-5 flex shrink-0 items-center gap-2 sm:right-6">
-                    <button
-                      type="button"
-                      onClick={() => setVerificationDetailsOpen((open) => !open)}
-                      className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-solid border-[#02665e]/20 bg-white text-[#02665e] shadow-sm hover:bg-[#02665e]/5"
-                      aria-label={verificationDetailsOpen ? "Hide verification details" : "Show verification details"}
-                      aria-expanded={verificationDetailsOpen}
-                      aria-controls="property-verification-details"
-                    >
-                      {verificationDetailsOpen ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
-                    </button>
-                  </div>
-                </div>
-              </div>
-
-              <div className="p-5 sm:p-6">
-                {verificationRecord.verificationUrl ? (
-                  <a
-                    href={verificationRecord.verificationUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="flex items-center gap-4 rounded-2xl border border-solid border-[#02665e]/20 bg-[#02665e]/5 px-4 py-4 text-slate-950 no-underline transition hover:border-[#02665e]/30 hover:bg-[#02665e]/10"
+            <section aria-labelledby="property-about-title" className="rounded-xl border border-solid border-slate-200 bg-white px-3.5 py-3 sm:px-4">
+              <div className="flex items-center justify-between gap-2">
+                <h2 id="property-about-title" className="m-0 flex items-center gap-2 text-[15px] font-semibold leading-5 text-slate-900">
+                  <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-[#e4f6f1] text-[#02665e]">
+                    <Quote className="size-3.5 rotate-180 fill-current" aria-hidden />
+                  </span>
+                  About this place
+                </h2>
+                {about.hasMore && (
+                  <button
+                    type="button"
+                    onClick={() => setAboutExpanded(v => !v)}
+                    aria-expanded={aboutExpanded}
+                    aria-controls="property-about-description"
+                    className="-my-1 inline-flex min-h-9 shrink-0 cursor-pointer items-center gap-1 rounded-lg border-0 bg-transparent px-2 text-[12px] font-semibold text-[#02665e] hover:bg-[#eaf8f5] focus-visible:outline-2 focus-visible:outline-[#02665e]"
                   >
-                    <span className="inline-flex h-12 w-12 flex-shrink-0 items-center justify-center rounded-xl border border-solid border-[#02665e]/20 bg-white text-[#02665e]">
-                      <QrCode className="h-5 w-5" aria-hidden />
-                    </span>
-                    <span className="min-w-0 flex-1">
-                      <span className="block text-base font-semibold">View verification certificate</span>
-                      <span className="mt-1 block text-sm leading-5 text-slate-600">Scan or open the public NoLSAF certificate.</span>
-                    </span>
-                    <ExternalLinkIcon className="h-5 w-5 flex-shrink-0 text-[#02665e]" aria-hidden />
-                  </a>
-                ) : null}
+                    {aboutExpanded ? "Show less" : "Read more"}
+                    <ChevronDown aria-hidden className={aboutExpanded ? "size-4 rotate-180" : "size-4"} />
+                  </button>
+                )}
+              </div>
+              <p id="property-about-description" className="m-0 mt-2 whitespace-pre-wrap break-words text-[14px] leading-[1.6] text-slate-700">
+                {aboutExpanded ? about.text : about.collapsed}
+              </p>
+            </section>
+            {isLongStay ? (
+              <LongStayInspectionReport report={activeTerms?.inspectionReport} inspected={activeTerms?.inspected} />
+            ) : (
+            <div className="@container overflow-hidden rounded-xl border border-solid border-[#d5e7e2] bg-white">
+              <div className="flex flex-col gap-3 bg-gradient-to-r from-[#eff9f6] to-white px-4 py-3 @min-[620px]:flex-row @min-[620px]:items-center @min-[620px]:justify-between">
+                <div className="flex items-center gap-2.5">
+                  <ShieldCheck className="size-6 shrink-0 text-[#02665e]" aria-hidden />
+                  <div>
+                    <h2 className="m-0 text-base font-semibold leading-6 text-slate-950">Physical verification</h2>
+                  </div>
+                </div>
+                {verificationRecord.status === "VERIFIED" ? (
+                  <ol aria-label="Verification progress" className="m-0 flex list-none items-center justify-between gap-1 p-0 text-[11px] font-semibold text-[#025d55] @min-[400px]:gap-2 @min-[400px]:text-xs">
+                    {[
+                      { label: "Reviewed", Icon: FileText },
+                      { label: "Verified", Icon: ShieldCheck },
+                      { label: "Approved", Icon: BadgeCheck },
+                    ].map(({ label, Icon }, index) => (
+                      <li key={label} className="flex flex-1 items-center gap-1 first:flex-none @min-[400px]:gap-2">
+                        {index > 0 && <span aria-hidden className="h-px min-w-2 flex-1 bg-[#81bcb0] @min-[400px]:min-w-6" />}
+                        <span className="flex flex-col items-center gap-1 @min-[350px]:flex-row">
+                          <Icon className="size-4 shrink-0" aria-hidden />{label}
+                        </span>
+                      </li>
+                    ))}
+                  </ol>
+                ) : (
+                  <span className="w-fit rounded-full bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-800">Verification pending</span>
+                )}
+              </div>
+              <div className="border-0 border-t border-solid border-[#dcece7] px-3 py-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-x-2">
+                  {verificationRecord.verificationUrl && (
+                    <a href={verificationRecord.verificationUrl} target="_blank" rel="noopener noreferrer"
+                      className="inline-flex min-h-11 items-center gap-1.5 rounded-lg px-1 text-[13px] font-semibold text-[#02665e] no-underline hover:underline focus-visible:outline-[#02665e]">
+                      <QrCode className="size-4" aria-hidden />View certificate
+                      <ExternalLinkIcon className="size-3.5" aria-hidden />
+                    </a>
+                  )}
+                  <button type="button" onClick={() => setVerificationDetailsOpen(open => !open)}
+                    className="inline-flex min-h-11 cursor-pointer items-center gap-1 rounded-lg border-0 bg-transparent px-1 text-xs font-semibold text-slate-700 hover:text-[#02665e] focus-visible:outline-[#02665e]"
+                    aria-expanded={verificationDetailsOpen} aria-controls="property-verification-details">
+                    {verificationDetailsOpen ? "Hide details" : "Details"}
+                    {verificationDetailsOpen ? <ChevronUp className="size-4" aria-hidden /> : <ChevronDown className="size-4" aria-hidden />}
+                  </button>
+                </div>
 
                 {verificationDetailsOpen ? (
-                  <div id="property-verification-details" className="mt-5">
+                  <div id="property-verification-details" className="px-1 py-2">
                     <div>
-                      <div className="text-sm font-semibold text-slate-950">What NoLSAF checked</div>
+                      <div className="text-sm font-semibold text-slate-950">{verificationRecord.status === "VERIFIED" ? "What NoLSAF checked" : "What NoLSAF checks"}</div>
                       <div className="mt-3 grid gap-2 sm:grid-cols-2">
                         {verificationRecord.checklist.map((item: string) => (
                           <div key={item} className="flex items-center gap-2 rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-700 ring-1 ring-slate-200">
-                            <CheckCircle2 className="h-4 w-4 flex-shrink-0 text-emerald-600" />
+                            {verificationRecord.status === "VERIFIED" && <CheckCircle2 className="size-4 shrink-0 text-emerald-600" aria-hidden />}
                             <span>{item}</span>
                           </div>
                         ))}
@@ -3553,7 +3608,7 @@ export default function PublicPropertyDetailPage() {
             </div>
             )}
             {isLongStay ? (
-              <PropertyOfferings included={servicesByCategory.included} available={servicesByCategory.available} units={roomRows} />
+              <PropertyOfferings included={servicesByCategory.included} available={servicesByCategory.available} key={monthlyAddon?.room?.code ?? "home"} units={layoutRows.length || !monthlyExtras?.length ? layoutRows : [{ roomType: monthlyAddon?.room?.label ?? "Whole home", amenities: monthlyExtras, bathItems: [] }]} selectedUnit={!!monthlyAddon?.room} />
             ) : (
               <ShortStayServices included={servicesByCategory.included} available={servicesByCategory.available} />
             )}
@@ -3595,10 +3650,10 @@ export default function PublicPropertyDetailPage() {
                 {servicesByCategory.paymentModes.slice(0, 6).map((m) => (
                   <PaymentModePill key={m} mode={m} />
                 ))}
-                {servicesByCategory.freeCancellation ? (
+                {!isLongStay && servicesByCategory.freeCancellation ? (
                   <PolicyCard tone="success" icon={<BadgeCheck className="w-4 h-4" aria-hidden />} label="Free cancellation" />
                 ) : null}
-                {servicesByCategory.groupStay ? (
+                {!isLongStay && servicesByCategory.groupStay ? (
                   <PolicyCard tone="neutral" icon={<UsersRound className="w-4 h-4" aria-hidden />} label="Group stay" />
                 ) : null}
               </div>
@@ -3609,7 +3664,9 @@ export default function PublicPropertyDetailPage() {
             {/* Booking card: price, dates, live availability and the next step, in reading order */}
             {property.rentalMode === "LONG_STAY" && property.longStay ? (
               <LongStayRequestCard propertySlug={property.slug} propertyTitle={displayTitle(property.title)} longStay={property.longStay} />
-            ) : (() => {
+            ) : (
+              <NightOrMonth by={monthlyAddon ? "month" : "night"} onChange={chooseStay} monthly={monthlyOffer} options={property.monthly?.options} onPick={pickMonthlyUnit} comparisonNightly={matchedNightly} nightlyFrom={roomNightlyPrice(selectedRoomCode) ?? finalBasePrice} propertySlug={property.slug} propertyTitle={displayTitle(property.title)}>
+              {(() => {
               const { checkIn: ci, checkOut: co } = selectedDates;
               const hasDates = Boolean(ci && co);
               const nights = hasDates
@@ -3647,7 +3704,7 @@ export default function PublicPropertyDetailPage() {
                       dates={selectedDates}
                       openPickerSignal={datePickerSignal}
                       selectedRoomCode={selectedRoomCode}
-                      onRoomTypeSelect={setSelectedRoomCode}
+                      onRoomTypeSelect={pickNightlyUnit}
                       roomPrice={roomNightlyPrice}
                       roomInfo={roomOptionInfo}
                       entireUnit={entireUnit}
@@ -3728,6 +3785,8 @@ export default function PublicPropertyDetailPage() {
                 </div>
               );
             })()}
+              </NightOrMonth>
+            )}
             {/* Payment Methods (large screens: right column, touches the right layout frame) */}
             <div className="hidden lg:block rounded-2xl border border-solid border-slate-200 bg-white p-5">
               <div className="flex items-center gap-2">
@@ -3740,10 +3799,10 @@ export default function PublicPropertyDetailPage() {
                 {servicesByCategory.paymentModes.slice(0, 6).map((m) => (
                   <PaymentModePill key={m} mode={m} />
                 ))}
-                {servicesByCategory.freeCancellation ? (
+                {!isLongStay && servicesByCategory.freeCancellation ? (
                   <PolicyCard tone="success" icon={<BadgeCheck className="w-4 h-4" aria-hidden />} label="Free cancellation" />
                 ) : null}
-                {servicesByCategory.groupStay ? (
+                {!isLongStay && servicesByCategory.groupStay ? (
                   <PolicyCard tone="neutral" icon={<UsersRound className="w-4 h-4" aria-hidden />} label="Group stay" />
                 ) : null}
               </div>
@@ -3751,7 +3810,7 @@ export default function PublicPropertyDetailPage() {
           </aside>
         </div>
         {/* Building visualization (owner-declared) */}
-        {property.roomsSpec && property.roomsSpec.length > 0 && !property.roomsSpec.some((room: any) => room?.bookingMode === "ENTIRE_UNIT") && (
+        {!isLongStay && property.roomsSpec && property.roomsSpec.length > 0 && !property.roomsSpec.some((room: any) => room?.bookingMode === "ENTIRE_UNIT") && (
           <div className="mt-6 rounded-2xl border border-solid border-slate-200 bg-white shadow-sm overflow-hidden">
             {/* Content (the component draws the section header with live totals) */}
             <div className="p-4 sm:p-5">
@@ -4414,8 +4473,8 @@ export default function PublicPropertyDetailPage() {
             );
           })()}
         </div>
-        {/* House rules: four rules at a glance, then the host's own words */}
-        <div className="overflow-hidden rounded-2xl border border-solid border-slate-200 bg-white shadow-sm nols-entrance">
+        {/* Nightly guest rules */}
+        {!isLongStay && <div className="overflow-hidden rounded-2xl border border-solid border-slate-200 bg-white shadow-sm nols-entrance">
           <div className="flex items-center justify-between gap-3 border-0 border-b border-solid border-slate-100 px-5 py-4 sm:px-6">
             <div className="flex items-center gap-3">
               <span className="inline-flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl bg-[#02665e]/10 text-[#02665e]">
@@ -4650,7 +4709,7 @@ export default function PublicPropertyDetailPage() {
               <div className="text-sm text-slate-400">House rules will be available soon. The owner is setting up the rules for this property.</div>
             </div>
           )}
-        </div>
+        </div>}
         {/* Location and what is around it: one card, map left, nearby places right */}
         {property.latitude && property.longitude && (() => {
           const lat = Number(property.latitude);
@@ -4690,6 +4749,7 @@ export default function PublicPropertyDetailPage() {
             if (v.includes("airport")) return Plane;
             if (v.includes("petrol") || v.includes("fuel")) return Fuel;
             if (v.includes("bus")) return Bus;
+            if (/train|railway/.test(v)) return TrainFront;
             if (v.includes("road")) return Route;
             if (v.includes("police")) return Shield;
             if (v.includes("conference")) return Landmark;
@@ -4727,239 +4787,116 @@ export default function PublicPropertyDetailPage() {
             .forEach((f: any) => pushExtra(typeof f === "string" ? f : f?.label || String(f)));
           servicesByCategory.nearby.forEach((item: string) => pushExtra(item));
 
+          const filters = [
+            { key: "all" as const, label: "All", list: places },
+            { key: "medical" as const, label: "Medical", list: places.filter(p => kindOf(p.type) === "medical") },
+            { key: "transport" as const, label: "Transport", list: places.filter(p => kindOf(p.type) === "transport") },
+            { key: "public" as const, label: "Public places", list: places.filter(p => kindOf(p.type) === "public") },
+          ].filter(group => group.key === "all" || group.list.length);
+          const active = filters.find(group => group.key === nearbyKind) ?? filters[0]!;
+          const areaTags = extras.length > 0 && (
+            <div className="flex flex-wrap gap-2">
+              {extras.map(({ Icon, text }) => (
+                <span key={text} className="inline-flex items-center gap-1.5 rounded-lg bg-[#eff7f5] px-2.5 py-1.5 text-xs font-medium text-[#205f57]">
+                  <Icon className="size-4 shrink-0" aria-hidden />{text}
+                </span>
+              ))}
+            </div>
+          );
           return (
-            <section className="mt-6 overflow-hidden rounded-2xl border border-solid border-slate-200 bg-white">
-              {/* Header: where it is, and the two actions people take */}
-              <div className="flex flex-col gap-3 border-0 border-b border-solid border-slate-100 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
-                <div className="flex min-w-0 items-center gap-3">
-                  <span className="inline-flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl bg-[#02665e]/10 text-[#02665e]">
-                    <MapPin className="h-5 w-5" aria-hidden />
-                  </span>
-                  <div className="min-w-0">
-                    <h2 className="m-0 text-lg font-semibold text-slate-900">Location and surroundings</h2>
-                    <p className="m-0 mt-0.5 truncate text-sm text-slate-500">{location || "Location on the map"}</p>
+            <section aria-labelledby="area-title" className="mt-6 overflow-hidden rounded-2xl border border-solid border-[#dce8e5] bg-white shadow-[0_8px_28px_-22px_rgba(3,65,56,0.3)]">
+              <header className="flex flex-wrap items-center justify-between gap-3 bg-gradient-to-r from-[#f2faf8] to-white px-4 py-4 sm:px-6">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.14em] text-[#02665e]">
+                    <MapPin className="size-4" aria-hidden />Location
                   </div>
+                  <h2 id="area-title" className="m-0 mt-1 break-words text-lg font-semibold leading-tight tracking-tight text-slate-950 sm:text-xl">{location || "Explore the area"}</h2>
                 </div>
-                {!approximateLocation && (
-                <div className="flex flex-shrink-0 items-center gap-2">
-                  <a
-                    href={directionsUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#02665e] px-3.5 text-[13px] font-semibold text-white no-underline shadow-sm transition-colors hover:bg-[#014e47]"
-                  >
-                    <Navigation className="h-4 w-4" aria-hidden />
-                    Directions
-                  </a>
-                  <a
-                    href={mapsUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-solid border-slate-200 bg-white px-3.5 text-[13px] font-semibold text-slate-700 no-underline transition-colors hover:border-[#02665e]/40 hover:text-[#02665e]"
-                  >
-                    Open in Maps
-                    <ExternalLink className="h-3.5 w-3.5" aria-hidden />
-                  </a>
-                </div>
+                {approximateLocation ? (
+                  <div className="flex items-center gap-2.5 text-[#02665e]">
+                    <Lock className="size-4 shrink-0" aria-hidden />
+                    <div className="text-xs leading-5">
+                      <strong className="block font-semibold">Approximate location</strong>
+                      <span className="text-slate-600">The shaded area protects the home’s exact address.</span>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <a href={directionsUrl} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-10 items-center gap-2 rounded-xl bg-[#02665e] px-3.5 text-[13px] font-semibold text-white no-underline transition-colors hover:bg-[#014e47]">
+                      <Navigation className="size-4" aria-hidden />Directions
+                    </a>
+                    <a href={mapsUrl} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-10 items-center gap-2 rounded-xl bg-white px-3 text-[13px] font-semibold text-[#02665e] no-underline ring-1 ring-inset ring-[#d1e2df] hover:bg-[#eff8f6]">
+                      Open in Maps <ExternalLink className="size-3.5" aria-hidden />
+                    </a>
+                  </div>
                 )}
-              </div>
-
-              <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)]">
-                {/* Map */}
-                <div className="p-4">
-                  <div className="overflow-hidden rounded-xl border border-solid border-slate-200">
-                    <PropertyMap latitude={property.latitude} longitude={property.longitude} propertyTitle={property.title} approximateRadiusM={approximateRadiusM} />
-                  </div>
+              </header>
+              <div className={places.length ? "grid grid-cols-1 border-0 border-t border-solid border-[#e3ece9] lg:grid-cols-[minmax(0,1.55fr)_minmax(360px,1fr)]" : "border-0 border-t border-solid border-[#e3ece9]"}>
+                <div className="min-w-0 overflow-hidden">
+                  <PropertyMap latitude={property.latitude} longitude={property.longitude} propertyTitle={property.title} approximateRadiusM={approximateRadiusM} />
                 </div>
-
-                {/* What is nearby: category tiles filter a route that scrolls inside a
-                    panel as tall as the map; a chevron glides to the next stop */}
-                {(() => {
-                  const kinds = [
-                    { key: "all" as const, label: "All", Icon: Navigation, list: places },
-                    { key: "medical" as const, label: "Medical", Icon: Hospital, list: places.filter((p) => kindOf(p.type) === "medical") },
-                    { key: "transport" as const, label: "Transport", Icon: Plane, list: places.filter((p) => kindOf(p.type) === "transport") },
-                    { key: "public" as const, label: "Public places", Icon: Landmark, list: places.filter((p) => kindOf(p.type) === "public") },
-                  ].filter((k) => k.key === "all" || k.list.length > 0);
-                  const active = kinds.find((k) => k.key === nearbyKind) || kinds[0]!;
-                  const list = active.list;
-                  const far = Math.max(1, ...places.map((x) => x.distanceKm ?? 0));
-                  return (
-                    <div className="p-4 pt-0 lg:pl-0 lg:pt-4">
-                    <div className="relative flex flex-col overflow-hidden rounded-md border border-solid border-white/10 bg-[#0a1110] p-4 text-white shadow-[0_18px_40px_-24px_rgba(0,0,0,0.6)] lg:h-[340px]" style={{ isolation: "isolate" }}>
-                      <div
-                        aria-hidden
-                        className="pointer-events-none absolute -right-24 -top-24 -z-10 h-72 w-72 rounded-full"
-                        style={{ background: "radial-gradient(closest-side, rgba(2,102,94,0.55), rgba(2,102,94,0))" }}
-                      />
-                      <div
-                        aria-hidden
-                        className="pointer-events-none absolute inset-0 -z-10 opacity-[0.06]"
-                        style={{ backgroundImage: "radial-gradient(circle, white 1px, transparent 1px)", backgroundSize: "18px 18px" }}
-                      />
-
-                      {/* Header */}
-                      <div className="mb-3 flex items-center justify-between gap-3">
-                        <div className="flex items-center gap-2.5">
-                          <span className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-[#02665e] text-white">
-                            <Navigation className="h-4 w-4" aria-hidden />
-                          </span>
-                          <h3 className="m-0 text-[16px] font-bold text-white">What is nearby</h3>
-                        </div>
-                        {places.length ? (
-                          <span className="rounded-full border border-solid border-white/15 bg-white/5 px-2.5 py-1 text-[11px] font-semibold text-white/75">
-                            {places.length} {places.length === 1 ? "place" : "places"} · nearest first
-                          </span>
-                        ) : null}
+                {places.length > 0 ? (
+                  <aside className="relative flex min-w-0 flex-col gap-3 border-0 border-t border-solid border-[#bcdad5] bg-gradient-to-br from-[#e9f6f3] via-[#f5faf9] to-[#edf4f6] px-3 py-4 sm:p-5 lg:box-border lg:h-[400px] lg:border-l lg:border-t-0">
+                    <span aria-hidden className="absolute left-1/2 top-0 h-1 w-14 -translate-x-1/2 rounded-b-full bg-[#08766c] lg:left-0 lg:top-1/2 lg:h-14 lg:w-1 lg:translate-x-0 lg:-translate-y-1/2 lg:rounded-none lg:rounded-r-full" />
+                    <div className="flex items-center justify-between gap-2 px-1">
+                      <h3 className="m-0 flex items-center gap-2 text-base font-semibold tracking-tight text-slate-950"><Route aria-hidden className="size-5 text-[#02665e]" />Nearby places <span className="rounded-full bg-[#d6ede7] px-2 py-0.5 text-xs tabular-nums text-[#065d54]">{active.list.length}</span></h3>
+                      {places.some(p => p.distanceKm !== null) && <span className="text-[11px] font-medium text-[#436863]">Nearest first</span>}
+                    </div>
+                    {filters.length > 2 && (
+                      <div role="group" aria-label="Nearby categories" className="flex shrink-0 gap-1 overflow-x-auto pb-1 [scrollbar-width:thin]">
+                        {filters.map(group => (
+                          <button key={group.key} type="button" aria-pressed={group.key === active.key} onClick={() => setNearbyKind(group.key)}
+                            className="min-h-9 shrink-0 cursor-pointer rounded-full border-0 bg-slate-50 px-3 text-xs font-semibold text-slate-600 transition-colors hover:bg-[#e8f4ef] aria-pressed:bg-[#02665e] aria-pressed:text-white focus-visible:-outline-offset-2">
+                            {group.label}
+                          </button>
+                        ))}
                       </div>
-
-                      {places.length ? (
-                        <>
-                          {/* Category tiles: the quick facts, and the filter */}
-                          <div role="tablist" aria-label="Nearby categories" className="mb-3 grid flex-shrink-0 gap-2" style={{ gridTemplateColumns: `repeat(${kinds.length}, minmax(0, 1fr))` }}>
-                            {kinds.map((k) => {
-                              const on = k.key === active.key;
-                              const nearestKm = k.list.find((p) => p.distanceKm !== null)?.distanceKm ?? null;
-                              return (
-                                <button
-                                  key={k.key}
-                                  type="button"
-                                  role="tab"
-                                  aria-selected={on}
-                                  onClick={() => setNearbyKind(k.key)}
-                                  className={[
-                                    "min-w-0 cursor-pointer rounded-sm border border-solid px-2.5 py-2 text-left transition-colors",
-                                    on ? "border-[#02665e] bg-[#02665e]/35" : "border-white/10 bg-white/[0.05] hover:bg-white/[0.09]",
-                                  ].join(" ")}
-                                >
-                                  <span className={`flex items-center gap-1.5 truncate text-[10px] font-bold uppercase tracking-[0.08em] ${on ? "text-white" : "text-[#5ec8bb]"}`}>
-                                    <k.Icon className="h-3.5 w-3.5 flex-shrink-0" aria-hidden />
-                                    <span className="truncate">{k.label}</span>
-                                  </span>
-                                  <span className="mt-1 flex items-baseline gap-1">
-                                    <span className="text-[18px] font-extrabold leading-none tabular-nums text-white">{nearestKm ?? "-"}</span>
-                                    {nearestKm !== null ? <span className="text-[10.5px] font-semibold text-white/55">km</span> : null}
-                                  </span>
-                                  <span className="mt-0.5 block truncate text-[10.5px] text-white/50">
-                                    {k.key === "all" ? "nearest of all" : `${k.list.length} ${k.list.length === 1 ? "place" : "places"}`}
-                                  </span>
-                                </button>
-                              );
-                            })}
-                          </div>
-
-                          {/* The route, scrolling inside the panel */}
-                          <div className="relative min-h-0 flex-1">
-                            <div
-                              ref={nearbyListRef}
-                              onScroll={measureNearbyList}
-                              className="h-full overflow-y-auto pr-1 [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.18)_transparent]"
-                            >
-                              <ol className="relative m-0 flex list-none flex-col gap-2 p-0">
-                                <span aria-hidden className="absolute bottom-6 left-[17px] top-6 border-0 border-l-2 border-dashed border-white/15" />
-                                {list.map((p, i) => {
-                                  const Icon = iconFor(p.type);
-                                  const eta = travel(p);
-                                  const pct = p.distanceKm !== null ? Math.max(6, Math.round((p.distanceKm / far) * 100)) : 0;
-                                  return (
-                                    <li key={`${p.name}-${i}`} className="relative flex items-center gap-3">
-                                      <span className={`relative z-[1] inline-flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full ring-4 ring-[#0a1110] ${i === 0 ? "bg-[#02665e] text-white" : "bg-[#132422] text-[#5ec8bb]"}`}>
-                                        <Icon className="h-4 w-4" aria-hidden />
-                                      </span>
-                                      <div className="min-w-0 flex-1 rounded-sm border border-solid border-white/[0.08] bg-white/[0.04] px-3 py-2 transition-colors hover:bg-white/[0.07]">
-                                        <div className="flex items-start justify-between gap-3">
-                                          <div className="min-w-0">
-                                            <div className="flex min-w-0 items-center gap-1.5">
-                                              <span className="truncate text-[13.5px] font-semibold leading-tight text-white" title={p.name}>{p.name}</span>
-                                              {p.url ? (
-                                                <a href={p.url} target="_blank" rel="noopener noreferrer" className="flex-shrink-0 text-white/45 hover:text-white" aria-label={`More about ${p.name}`}>
-                                                  <ExternalLink className="h-3 w-3" />
-                                                </a>
-                                              ) : null}
-                                            </div>
-                                            <div className="mt-0.5 truncate text-[11.5px] text-white/55">
-                                              {p.type}{p.ownership ? ` · ${p.ownership === "Public/Government" ? "Public" : p.ownership}` : ""}
-                                            </div>
-                                          </div>
-                                          <div className="flex-shrink-0 text-right leading-tight">
-                                            {p.distanceKm !== null ? (
-                                              <div className="text-[14.5px] font-bold tabular-nums text-white">
-                                                {p.distanceKm}<span className="ml-0.5 text-[10.5px] font-semibold text-white/55">km</span>
-                                              </div>
-                                            ) : null}
-                                            {p.distanceKind === "straight_line" ? <div className="text-[10px] text-white/50">straight line</div> : null}
-                                            {eta ? <div className="mt-0.5 text-[10.5px] text-[#5ec8bb]">{eta}</div> : null}
-                                          </div>
-                                        </div>
-                                        <div className="mt-1.5 flex items-center gap-2.5">
-                                          {p.distanceKm !== null ? (
-                                            <span className="block h-1 min-w-0 flex-1 overflow-hidden rounded-full bg-white/10" aria-hidden>
-                                              <span className="block h-full rounded-full bg-gradient-to-r from-[#02665e] to-[#5ec8bb]" style={{ width: `${pct}%` }} />
-                                            </span>
-                                          ) : (
-                                            <span className="flex-1" />
-                                          )}
-                                          {p.reachableBy.length ? (
-                                            <span className="inline-flex flex-shrink-0 items-center gap-1">
-                                              {p.reachableBy.map((m) => {
-                                                const M = modeIcon[m];
-                                                return M ? (
-                                                  <span key={m} title={m} aria-label={m} className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-white/[0.08] text-white/75">
-                                                    <M className="h-3 w-3" />
-                                                  </span>
-                                                ) : null;
-                                              })}
-                                            </span>
-                                          ) : null}
-                                        </div>
-                                      </div>
-                                    </li>
-                                  );
-                                })}
-                              </ol>
-
-                              {active.key === "all" && extras.length ? (
-                                <div className="mt-3 border-0 border-t border-solid border-white/10 pt-3">
-                                  <div className="mb-2 text-[10.5px] font-bold uppercase tracking-[0.08em] text-white/45">Also in the area</div>
-                                  <div className="flex flex-wrap gap-1.5">
-                                    {extras.slice(0, 12).map(({ Icon, text }) => (
-                                      <span key={text} className="inline-flex items-center gap-1.5 rounded-lg border border-solid border-white/10 bg-white/[0.05] px-2.5 py-1 text-xs text-white/80">
-                                        <Icon className="h-3.5 w-3.5 text-[#5ec8bb]" aria-hidden />
-                                        {text}
-                                      </span>
-                                    ))}
-                                  </div>
+                    )}
+                    <div ref={nearbyListRef} onScroll={measureNearbyList} className="max-h-80 min-h-0 overflow-y-auto rounded-2xl border border-solid border-[#d8e8e5] bg-white px-3 shadow-[0_4px_12px_-8px_rgba(5,65,59,0.22)] sm:px-4 [scrollbar-width:thin] lg:max-h-none">
+                      <ol className="m-0 list-none p-0">
+                        {active.list.map((place, i) => {
+                          const Icon = iconFor(place.type);
+                          const eta = travel(place);
+                          return (
+                            <li key={place.name + i} className="relative flex items-start gap-2.5 py-4 sm:gap-3">
+                              {i < active.list.length - 1 && <span className="absolute -bottom-4 left-[17px] top-12 border-0 border-l border-dashed border-[#8bbeb5]" aria-hidden />}
+                              {i > 0 && <span aria-hidden className="absolute left-12 right-0 top-0 h-px bg-[#e8efee]" />}
+                              <span className="relative grid size-9 shrink-0 place-items-center rounded-full bg-[#eef8f5] text-[#02665e] ring-1 ring-inset ring-[#d4eae4]">
+                                <Icon className="size-[18px]" aria-hidden />
+                              </span>
+                              <div className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] gap-x-2">
+                                <div className="min-w-0 break-words text-[13px] sm:text-sm font-semibold leading-5 text-slate-900">
+                                  {place.url ? <a href={place.url} target="_blank" rel="noopener noreferrer" className="break-words text-[#02665e] no-underline hover:underline">{place.name} <ExternalLink className="inline size-3" aria-hidden /></a> : <span className="break-words">{place.name}</span>}
                                 </div>
-                              ) : null}
-
-                              <p className="m-0 mt-3 flex items-center gap-1.5 pb-1 text-[11px] text-white/40">
-                                <MapPin className="h-3 w-3" aria-hidden />
-                                Distances are shared by the host. Travel times are rough estimates.
-                              </p>
-                            </div>
-
-                            {/* More below: a chevron that glides to the next stop */}
-                            {nearbyHasMore ? (
-                              <button
-                                type="button"
-                                onClick={() => nearbyListRef.current?.scrollBy({ top: 120, behavior: "smooth" })}
-                                aria-label="Show more nearby places"
-                                className="absolute bottom-1 right-2 z-[2] inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border border-solid border-white/25 bg-[#02665e] text-white shadow-[0_8px_20px_-8px_rgba(0,0,0,0.9)] transition-transform hover:translate-y-0.5"
-                              >
-                                <ChevronDown className="h-4 w-4" />
-                              </button>
-                            ) : null}
-                          </div>
-                        </>
-                      ) : (
-                        <p className="m-0 rounded-xl border border-solid border-white/10 bg-white/[0.04] px-3 py-3 text-sm text-white/65">
-                          The host has not listed nearby places yet. Use Directions to explore the area.
-                        </p>
-                      )}
+                                {place.distanceKm !== null && (
+                                  <div className="col-start-2 row-start-1 row-span-2 flex flex-col items-end gap-1">
+                                    <span className="whitespace-nowrap rounded-lg bg-[#e7f6f1] px-2 py-1 text-[13px] font-bold leading-4 tabular-nums text-[#005c51]">{place.distanceKm} km</span>
+                                    {place.distanceKind === "straight_line" && <span className="text-[10px] leading-4 text-slate-500">Straight line</span>}
+                                  </div>
+                                )}
+                                <div className="col-start-1 mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs leading-5 text-slate-600">
+                                  <span>{place.type}{place.ownership ? " · " + (place.ownership === "Public/Government" ? "Public" : place.ownership) : ""}</span>
+                                  {eta && <span>· {eta}</span>}
+                                  {place.reachableBy.length > 0 && <span className="inline-flex items-center gap-2 border-0 border-l border-solid border-[#d1e3df] pl-2 text-[#34746d]">{place.reachableBy.map(mode => {
+                                    const Mode = modeIcon[mode];
+                                    return Mode ? <span key={mode} title={mode} aria-label={mode}><Mode className="size-3.5" /></span> : null;
+                                  })}</span>}
+                                </div>
+                              </div>
+                            </li>
+                          );
+                        })}
+                      </ol>
+                      {active.key === "all" && areaTags && <div className="pb-3">{areaTags}</div>}
                     </div>
-                    </div>
-                  );
-                })()}
+                    <p className="m-0 px-1 text-[11px] leading-4 text-slate-600">Distances provided by the host. Travel times are estimates.</p>
+                    {nearbyHasMore && <button type="button" aria-label="Show more nearby places" onClick={() => nearbyListRef.current?.scrollBy({ top: 120, behavior: "smooth" })} className="absolute bottom-14 right-6 grid size-9 cursor-pointer place-items-center rounded-full border-0 bg-[#02665e] text-white shadow-md"><ChevronDown className="size-4" /></button>}
+                  </aside>
+                ) : areaTags ? (
+                  <div className="flex flex-wrap items-center gap-3 px-4 py-3 sm:px-6">
+                    <h3 className="m-0 text-sm font-semibold text-slate-900">Nearby</h3>{areaTags}
+                  </div>
+                ) : null}
               </div>
             </section>
           );

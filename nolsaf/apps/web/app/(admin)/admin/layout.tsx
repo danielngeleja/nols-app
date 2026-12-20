@@ -62,7 +62,8 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
   // Sales (partners, teams, their payouts) is the same kind of workspace.
   // Event hire (venues, date requests, bookings, deposits, payouts) too.
   // Goals and Route (company goals, monthly seals, the printed pack) too.
-  if (pathname.startsWith("/admin/disbursements") || pathname.startsWith("/admin/expenses") || pathname.startsWith("/admin/sales") || pathname === "/admin/event-hire" || pathname.startsWith("/admin/event-hire/") || pathname === "/admin/goals" || pathname.startsWith("/admin/goals/")) {
+  // Security Centre (incidents, accounts at risk, sessions, rules) too.
+  if (pathname.startsWith("/admin/disbursements") || pathname.startsWith("/admin/expenses") || pathname.startsWith("/admin/sales") || pathname === "/admin/event-hire" || pathname.startsWith("/admin/event-hire/") || pathname === "/admin/goals" || pathname.startsWith("/admin/goals/") || pathname === "/admin/security" || pathname.startsWith("/admin/security/")) {
     return <div className="min-h-screen min-w-0 bg-neutral-100"><WorkspaceTransition />{children}</div>;
   }
 

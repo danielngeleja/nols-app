@@ -4,7 +4,13 @@ export const ApprovePropertyInput = z.object({
   note: z.string().max(1000).optional(),
   /** Assisted long stay: the admin called the owner, who agreed the rent the partner set. */
   ownerRentConfirmedByPhone: z.boolean().optional(),
+  /** The admin checked the GPS pin is the real place: lock the coordinates (lib/propertyLocationLock.ts). */
+  verifyLocation: z.boolean().optional(),
 });
+
+export const UnlockLocationInput = z.object({
+  reason: z.string().trim().min(5).max(500),
+}).strict();
 
 export const RejectPropertyInput = z.object({
   reasons: z.array(z.string().min(2).max(200)).min(1),

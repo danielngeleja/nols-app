@@ -14,7 +14,8 @@ import { referralCodeFor, referralKindForRole } from "../lib/referralCode.js";
 import { hashPassword, verifyPassword, encrypt, decrypt, hashCode, verifyCode } from "../lib/crypto.js";
 import { generate6 } from "../lib/otp.js";
 import { otpAuditDestinationFields, otpAuditEntity } from "../lib/otpAudit.js";
-import { PASSWORD_MAX_LENGTH, validatePasswordStrength, isPasswordReused, addPasswordToHistory, getPasswordChangeCooldownRemaining, recordPasswordChangeSuccess } from "../lib/security.js";
+import { PASSWORD_MAX_LENGTH, validatePasswordStrength, isPasswordReused, addPasswordToHistory, getPasswordChangeCooldownRemaining, recordPasswordChangeSuccess, PASSWORD_CHANGE_LOCKOUT } from "../lib/security.js";
+import { clearFailures, isLocked, recordFailure } from "../lib/securityCounter.js";
 import { validatePasswordWithSettings } from "../lib/securitySettings.js";
 import { authenticator } from "otplib";
 import { backupCodeCandidates, generateBackupCodes, verifyTotp as verifyTotpCode } from "../lib/totp.js";
@@ -328,38 +329,6 @@ const changePasswordSchema = z.object({
   currentPassword: z.string().min(1),
   newPassword: z.string().min(8).max(PASSWORD_MAX_LENGTH),
 }).strict();
-
-// DoS protection: Track password change attempts and cooldowns
-interface PasswordChangeAttempt {
-  failures: number;
-  lastFailure: number;
-  lockedUntil: number | null;
-}
-
-const passwordChangeAttempts = new Map<number, PasswordChangeAttempt>();
-
-// Get or create attempt tracker for user
-function getPasswordChangeAttempt(userId: number): PasswordChangeAttempt {
-  if (!passwordChangeAttempts.has(userId)) {
-    passwordChangeAttempts.set(userId, { failures: 0, lastFailure: 0, lockedUntil: null });
-  }
-  return passwordChangeAttempts.get(userId)!;
-}
-
-// Clean up old entries (older than 1 hour)
-setInterval(() => {
-  const now = Date.now();
-  for (const [userId, attempt] of passwordChangeAttempts.entries()) {
-    if (attempt.lockedUntil && now > attempt.lockedUntil) {
-      attempt.failures = 0;
-      attempt.lockedUntil = null;
-    }
-    // Remove entries with no recent activity (older than 1 hour)
-    if (!attempt.lockedUntil && now - attempt.lastFailure > 3600000) {
-      passwordChangeAttempts.delete(userId);
-    }
-  }
-}, 60000); // Clean up every minute
 
 const totpVerifySchema = z.object({
   code: z.string().length(6).regex(/^\d+$/),
@@ -2086,21 +2055,22 @@ const changePassword: RequestHandler = async (req, res) => {
       return sendError(res, 400, "No password set for this account");
     }
 
-    // DoS protection: Check for timeout/lockout
-    const attempt = getPasswordChangeAttempt(userId);
+    // Brute-force protection on the current password, shared across API instances.
+    const lockSubject = String(userId);
+    const lock = await isLocked(PASSWORD_CHANGE_LOCKOUT, lockSubject);
     const now = Date.now();
-    
-    if (attempt.lockedUntil && now < attempt.lockedUntil) {
-      const remaining = Math.ceil((attempt.lockedUntil - now) / 1000);
+
+    if (lock.locked && lock.lockedUntil) {
+      const remaining = Math.ceil((lock.lockedUntil - now) / 1000);
       return sendError(res, 429, `Too many failed attempts. Please wait ${remaining} seconds.`, {
         reasons: [`Account temporarily locked. Try again in ${remaining} seconds.`],
-        lockedUntil: attempt.lockedUntil
+        lockedUntil: lock.lockedUntil
       });
     }
 
     // DoS protection: Check 30-minute cooldown after successful password change, shared with
     // the OTP-based forgot-password reset flow so the cooldown can't be bypassed by switching flows.
-    const cooldownRemaining = getPasswordChangeCooldownRemaining(user.id);
+    const cooldownRemaining = await getPasswordChangeCooldownRemaining(user.id);
     if (cooldownRemaining > 0) {
       const remaining = Math.ceil(cooldownRemaining / 60000);
       return sendError(res, 429, `Password was recently changed. Please wait ${remaining} minute(s) before changing it again.`, {
@@ -2112,29 +2082,24 @@ const changePassword: RequestHandler = async (req, res) => {
     // Verify current password
     const isValid = await verifyPassword(user.passwordHash, currentPassword);
     if (!isValid) {
-      // Track failure
-      attempt.failures += 1;
-      attempt.lastFailure = now;
+      const failure = await recordFailure(PASSWORD_CHANGE_LOCKOUT, lockSubject);
       if (user.role === "OWNER") await audit(req, "USER_PASSWORD_CHANGE_FAILED", `user:${userId}`, null, null, userId);
-      
+
       // Lock after 3 consecutive failures for 5 minutes
-      if (attempt.failures >= 3) {
-        attempt.lockedUntil = now + (5 * 60 * 1000); // 5 minutes
-        attempt.failures = 0; // Reset counter after lockout
+      if (failure.lockedNow || failure.lockedUntil) {
         return sendError(res, 429, "Too many failed attempts. Account locked for 5 minutes.", {
           reasons: ['Account temporarily locked due to multiple failed password change attempts.'],
-          lockedUntil: attempt.lockedUntil
+          lockedUntil: failure.lockedUntil
         });
       }
-      
+
       return sendError(res, 400, "Current password incorrect", {
-        reasons: [`Incorrect current password. ${3 - attempt.failures} attempt(s) remaining before lockout.`]
+        reasons: [`Incorrect current password. ${Math.max(0, PASSWORD_CHANGE_LOCKOUT.limit - failure.failures)} attempt(s) remaining before lockout.`]
       });
     }
 
     // Reset failure counter on successful password verification
-    attempt.failures = 0;
-    attempt.lockedUntil = null;
+    await clearFailures(PASSWORD_CHANGE_LOCKOUT, lockSubject);
 
     // Enforce policy: Prevent reusing the current/existing password
     const isCurrentPassword = await verifyPassword(user.passwordHash, newPassword);
@@ -2185,9 +2150,7 @@ const changePassword: RequestHandler = async (req, res) => {
     }
 
     // Record successful password change and set cooldown
-    attempt.failures = 0;
-    attempt.lockedUntil = null;
-    recordPasswordChangeSuccess(user.id);
+    await recordPasswordChangeSuccess(user.id);
 
     // Check if force logout on password change is enabled
     const { shouldForceLogout, clearAuthCookie } = await import('../lib/sessionManager.js');

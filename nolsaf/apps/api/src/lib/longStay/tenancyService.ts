@@ -15,10 +15,12 @@ import { randomBytes } from "node:crypto";
 import type { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { rowToTerms } from "./listing.js";
+import { syncLeaseBlocksAfterMove } from "./leaseBlock.js";
+import { EMERGENCY_NUMBER, ISSUE_OUTCOMES, problemLabel, reasonOf, reportableReasons } from "./problemReasons.js";
 import { holdsBookingPayment, isTerminalTenancyStatus, isTenancyStatus, tenancyTransitionUpdate, type TenancyActor, type TenancyStatus } from "./tenancyState.js";
 
 export class TenancyError extends Error {
-  constructor(message: string, readonly status = 400, readonly code?: "HOME_RESERVED") {
+  constructor(message: string, readonly status = 400, readonly code?: "HOME_RESERVED" | "QUOTE_CHANGED") {
     super(message);
     this.name = "TenancyError";
   }
@@ -68,9 +70,13 @@ export function contactsShared(status: string): boolean {
 // ---------- Input ----------
 
 export const reserveSchema = z.object({
+  salesPortfolioToken: z.string().max(2048).nullish(),
+  quoteVersion: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   property: z.string().trim().min(8).max(200),
   moveInDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   termMonths: z.coerce.number().int().min(1).max(24),
+  /** Monthly add-on with several unit types: the one reserved. */
+  roomCode: z.string().trim().min(1).max(60).nullish(),
 }).strict();
 
 export const messageSchema = z.object({ text: z.string().trim().min(1).max(1000) }).strict();
@@ -90,6 +96,8 @@ export async function moveTenancy(db: any, tenancy: { id: number; status: string
   const result = await db.tenancy.updateMany(update);
   if (result.count !== 1) throw new TenancyError("This request changed a moment ago. Refresh and try again.", 409);
   await logEvent(db, tenancy.id, actorId, actor, `STATUS_${to}`, { fromStatus: tenancy.status, toStatus: to, data: eventData });
+  // Monthly add-on: the lease's hold on the nightly calendar follows every move (section 16.4).
+  await syncLeaseBlocksAfterMove(db, tenancy.id);
 }
 
 // ---------- Loading on one side ----------
@@ -192,6 +200,24 @@ export async function tenancyView(db: any, tenancy: any, side: TenancySide) {
     },
     // The landlord follows the payout; the tenant does not need it.
     payout: side === "LANDLORD" ? { status: tenancy.payoutStatus, releasedAt: tenancy.payoutReleasedAt ?? null } : null,
+    // Report a problem: the reasons this side can pick now, and what became of its own reports.
+    problems: {
+      reasons: reportableReasons(side, tenancy.status),
+      emergencyNumber: EMERGENCY_NUMBER,
+      mine: (() => {
+        const outcomes = new Map<string, string>();
+        for (const e of events) if (e.type === "ISSUE_RESOLVED" && (e.data as any)?.ref) outcomes.set((e.data as any).ref, String((e.data as any).outcome));
+        return events
+          .filter((e: any) => e.actorRole === side && (e.type === "ISSUE_REPORTED" || (e.type === "STATUS_DISPUTED" && (e.data as any)?.code)))
+          .map((e: any) => {
+            const d = e.data as any;
+            const outcome = d?.ref ? outcomes.get(d.ref) : undefined;
+            return { label: problemLabel(d?.code) ?? "Problem", severity: reasonOf(d?.code ?? "")?.severity ?? "ISSUE", at: e.createdAt, held: e.type === "STATUS_DISPUTED", closed: Boolean(outcome), outcome: outcome ? ISSUE_OUTCOMES[outcome as keyof typeof ISSUE_OUTCOMES] ?? null : null };
+          })
+          .reverse()
+          .slice(0, 10);
+      })(),
+    },
     createdAt: tenancy.createdAt,
     events: events.filter((e: any) => PUBLIC_EVENT_TYPES.has(e.type)).map((e: any) => ({
       by: e.actorRole === side ? "YOU" : e.actorRole === "TENANT" || e.actorRole === "LANDLORD" ? "THEM" : "NOLSAF",

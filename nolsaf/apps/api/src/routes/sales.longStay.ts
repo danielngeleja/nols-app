@@ -26,7 +26,8 @@ import { audit } from "../lib/audit.js";
 import { notifyAdmins } from "../lib/notifications.js";
 import { deleteVisitPhoto, uploadVisitPhoto } from "../lib/salesVisitPhotos.js";
 import { z } from "zod";
-import { acceptInspection, CHECKLIST, checkReport, declineInspection, INSPECTION_PHOTO_COUNT, INSPECTION_PHOTO_SLOTS, InspectionError, isInspectionRef, reportSchema, submitInspection } from "../lib/longStay/inspection.js";
+import { addonLines, addonRoomLabel } from "../lib/longStay/leaseBlock.js";
+import { acceptInspection, CHECKLIST, checkReport, monthlyChecks, inspectionPropertySelect, declineInspection, INSPECTION_PHOTO_COUNT, INSPECTION_PHOTO_SLOTS, InspectionError, isInspectionRef, reportSchema, submitInspection } from "../lib/longStay/inspection.js";
 
 const router = Router();
 const db = prisma as any;
@@ -98,9 +99,9 @@ router.get("/long-stay/inspections", limitSalesLeadRead as any, asyncHandler(asy
   const include = {
     property: {
       select: {
-        title: true, district: true, regionName: true, latitude: true, longitude: true, type: true,
+        title: true, district: true, regionName: true, latitude: true, longitude: true, type: true, roomsSpec: true, services: true,
         owner: { select: { name: true, fullName: true, phone: true } },
-        longStayListing: { select: { monthlyRent: true, currency: true, furnished: true, utilities: true } },
+        longStayListing: { select: { monthlyRent: true, currency: true, furnished: true, utilities: true, kind: true, residencyRules: true, roomCode: true, maxLeases: true, addonRooms: true } },
       },
     },
   };
@@ -139,6 +140,7 @@ router.get("/long-stay/inspections", limitSalesLeadRead as any, asyncHandler(asy
     maxPhotos: INSPECTION_PHOTO_COUNT,
     photoSlots: INSPECTION_PHOTO_SLOTS,
     items: rows.map((r: any) => ({
+      monthlyChecks: r.status === "ASSIGNED" ? monthlyChecks(r.property) : [],
       ref: r.publicRef,
       status: r.status,
       reason: r.reason,
@@ -157,6 +159,12 @@ router.get("/long-stay/inspections", limitSalesLeadRead as any, asyncHandler(asy
           currency: r.property.longStayListing.currency,
           furnished: r.property.longStayListing.furnished,
           utilities: r.property.longStayListing.utilities,
+          // A nightly listing that also rents monthly: what the tenant gets, so that is what the partner inspects.
+          letMonthly: r.property.longStayListing.kind === "ADDON"
+            ? ((lines) => lines
+              ? { room: lines.map((l) => addonRoomLabel(r.property.roomsSpec, l.roomCode)).join(" and "), count: lines.reduce((n, l) => n + l.maxLeases, 0) }
+              : { room: null, count: 1 })(addonLines(r.property.longStayListing))
+            : null,
         } : null,
       },
       landlord: r.status === "ASSIGNED"
@@ -255,7 +263,8 @@ router.post(
     const uploaded: Array<{ publicId: string; hash: string; bytes: number }> = [];
     let outcome: Awaited<ReturnType<typeof submitInspection>>;
     try {
-      checkReport(parsed.data);
+      const home = await db.property.findUnique({ where: { id: inspection.propertyId }, select: inspectionPropertySelect });
+      checkReport(parsed.data, new Date(), monthlyChecks(home));
       for (const file of files) {
         const hash = createHash("sha256").update(file.buffer).digest("hex");
         const publicId = await uploadVisitPhoto(file.buffer, partnerId);

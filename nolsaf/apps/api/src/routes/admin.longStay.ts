@@ -40,8 +40,9 @@ import { asyncHandler } from "../middleware/errorHandler.js";
 import { audit, auditOrThrow } from "../lib/audit.js";
 import { sanitizeText } from "../lib/sanitize.js";
 import { computeLongStayQuote, longStayOpen } from "../lib/longStay/fees.js";
-import { currentLongStayRates, landlordGate, rentForTerm, rowToTerms, todayInEat } from "../lib/longStay/listing.js";
-import { assignInspection, CHECKLIST, endInspectionAfterDispute, InspectionError, inspectionCurrent, inspectionEvidence, isInspectionRef, latestPassedInspection, longStayInspectionRequiredForApproval, requestInspection, reviewInspection, reviewSchema as inspectionReviewSchema } from "../lib/longStay/inspection.js";
+import { currentLongStayRates, landlordGate, LongStayListingError, rentForTerm, rowToTerms, todayInEat } from "../lib/longStay/listing.js";
+import { ADDON_STATUSES, addonRoomOptions, addonView, reviewAddon } from "../lib/longStay/addon.js";
+import { assignInspection, CHECKLIST, monthlyChecks, coversMonthlyChecks, endInspectionAfterDispute, InspectionError, inspectionCurrent, inspectionEvidence, isInspectionRef, latestPassedInspection, longStayInspectionRequiredForApproval, prepareInspectionForApproval, requestInspection, reviewInspection, reviewSchema as inspectionReviewSchema } from "../lib/longStay/inspection.js";
 import { answerSchema as enquiryAnswerSchema, isEnquiryRef } from "../lib/longStay/enquiry.js";
 import { signedVisitPhotoUrl } from "../lib/salesVisitPhotos.js";
 import { createUserNotification, notifyAdmins, notifyOwner, notifyUser, publishUserNotification } from "../lib/notifications.js";
@@ -54,9 +55,13 @@ import { claimCloseSchema, claimSchema, closeClaim, openClaim } from "../lib/lon
 import { syncLongStayRevenue } from "../lib/revenueRecognition.js";
 import { addDaysToDay, ageOn, dayOf, eatToday, ID_TYPES, idExpiring, isIsoCountry, nameAgreement, RENEW_WINDOW_DAYS, requiredPhotoSides } from "../lib/longStay/tenantIdentity.js";
 import { requestDisbursement } from "../services/payouts/ledger.js";
-import { houseRulesOf } from "../lib/longStay/offerService.js";
+import { livingRulesFor, rawLivingRulesFor } from "../lib/longStay/offerService.js";
 import { LEASE_VERSION } from "../lib/longStay/lease.js";
 import { sampleLeaseText } from "../lib/longStay/leasePreview.js";
+import { adminRecordReferenceOrNull as recordRef } from "../lib/adminRecordReference.js";
+import { addonLineFor, addonLines, addonRoomLabel, MONTHLY_ON_SALE_WHERE, termsForLine } from "../lib/longStay/leaseBlock.js";
+import { closeReport, closeReportSchema, currentDisputeReason, HOLD_OUTCOMES, holdDecisionRefusal, openReports, problemOfEvent, type HoldOutcome } from "../lib/longStay/problems.js";
+import { TENANCY_DATE_HOLD_STATUSES } from "../lib/longStay/tenancyState.js";
 import { ledgerRow } from "../lib/longStay/paymentLedger.js";
 import { sendSms } from "../lib/sms.js";
 import { gatewayFeeRates } from "../lib/gatewayFees.js";
@@ -98,7 +103,7 @@ async function landlordSummary(ownerId: number) {
   const [gate, listings] = await Promise.all([
     landlordGate(prisma, ownerId),
     prisma.property.findMany({
-      where: { ownerId, rentalMode: "LONG_STAY" },
+      where: { ownerId, OR: [{ rentalMode: "LONG_STAY" }, { longStayListing: { is: { kind: "ADDON" } } }] },
       select: { id: true, title: true, status: true },
       orderBy: { id: "desc" },
       take: 50,
@@ -284,6 +289,76 @@ router.post("/access-requests/:ref/decide", asyncHandler(async (req: AuthedReque
     await notifySettledRequests(settled);
   }
   return res.json({ ok: true, status: body.data.decision, ownerTold, alsoSettled });
+}) as RequestHandler);
+
+// ---------- Monthly add-ons on nightly listings (docs/LONG_STAY_RENTALS.md section 16) ----------
+// Listings are addressed by their public key, never a row id.
+
+const addonDecisionSchema = z.object({
+  action: z.enum(["APPROVE", "REJECT", "PAUSE", "RESUME"]),
+  note: z.string().trim().max(300).optional().nullable(),
+}).strict();
+
+router.get("/addons", asyncHandler(async (req: AuthedRequest, res: Response) => {
+  const status = String(req.query.status || "PENDING").toUpperCase();
+  const where: any = { kind: "ADDON", ...(ADDON_STATUSES.includes(status as any) ? { addonStatus: status } : {}) };
+  const rows = await prisma.longStayListing.findMany({
+    where,
+    orderBy: { updatedAt: "desc" },
+    take: 100,
+    include: { property: { select: { id: true, nrmsBookingKey: true, title: true, type: true, status: true, regionName: true, district: true, roomsSpec: true, owner: { select: { fullName: true, name: true } } } } },
+  });
+  const [counts, leases] = await Promise.all([
+    prisma.longStayListing.groupBy({ by: ["addonStatus"], where: { kind: "ADDON" }, _count: { _all: true } }),
+    rows.length
+      ? prisma.tenancy.groupBy({ by: ["propertyId"], where: { propertyId: { in: rows.map((r) => r.propertyId) }, status: { in: ["ACCEPTED", "AWAITING_PAYMENT", "RESERVED", "MOVE_IN", "ACTIVE", "ENDING", "OVERDUE", "DISPUTED"] } }, _count: { _all: true } })
+      : Promise.resolve([] as any[]),
+  ]);
+  const leaseCount = new Map(leases.map((l: any) => [l.propertyId, l._count._all]));
+  res.setHeader("Cache-Control", "no-store");
+  return res.json({
+    counts: Object.fromEntries(counts.map((c) => [c.addonStatus ?? "NONE", c._count._all])),
+    items: rows.map((r) => ({
+      ref: r.property.nrmsBookingKey,
+      /** Opens the nightly property in Previews, where the add-on is reviewed. */
+      previewRef: recordRef("property", r.property.id),
+      title: r.property.title,
+      type: r.property.type,
+      listingStatus: r.property.status,
+      area: [r.property.district, r.property.regionName].filter(Boolean).join(", "),
+      owner: r.property.owner?.fullName || r.property.owner?.name || null,
+      room: addonRoomOptions(r.property.roomsSpec).find((o) => o.code === r.roomCode) ?? (r.roomCode ? { code: r.roomCode, label: r.roomCode, rooms: 0 } : null),
+      runningLeases: leaseCount.get(r.propertyId) ?? 0,
+      updatedAt: r.updatedAt,
+      ...addonView(r),
+    })),
+  });
+}) as RequestHandler);
+
+router.post("/addons/:ref/decide", asyncHandler(async (req: AuthedRequest, res: Response) => {
+  const ref = String(req.params.ref || "");
+  if (!/^[A-Za-z0-9_-]{6,80}$/.test(ref)) return res.status(404).json({ error: "Not found" });
+  const body = addonDecisionSchema.safeParse(req.body ?? {});
+  if (!body.success) return res.status(400).json({ error: "Choose approve, reject, pause or resume." });
+  const property = await prisma.property.findFirst({ where: { nrmsBookingKey: ref }, select: { id: true, ownerId: true, title: true } });
+  if (!property) return res.status(404).json({ error: "Not found" });
+  const note = body.data.note ? sanitizeText(body.data.note) : null;
+  if (body.data.action === "APPROVE") {
+    // Same rule as a monthly-only home: an inspection is opened if missing, and required when the policy says so.
+    const { refusal: notInspected, opened } = await prepareInspectionForApproval(prisma, property.id, todayInEat());
+    if (opened) await notifyAdmins("long_stay_inspection_needed", { inspectionId: opened.id, inspectionRef: opened.publicRef, propertyTitle: property.title }).catch(() => undefined);
+    if (notInspected) return res.status(409).json({ error: `${notInspected} Assign a partner in the inspection section below.` });
+  }
+  let result;
+  try {
+    result = await prisma.$transaction(tx => reviewAddon(tx, property.id, body.data.action, note), { isolationLevel: "Serializable" });
+  } catch (error) {
+    if (error instanceof LongStayListingError) return res.status(error.status).json({ error: error.message });
+    throw error;
+  }
+  await audit(req as any, "LONG_STAY_ADDON_DECIDED", "PROPERTY", { addonStatus: result.from }, { addonStatus: result.to, note }, property.id);
+  await notifyOwner(property.ownerId, "long_stay_addon_decided", { propertyTitle: property.title, status: result.to, note }).catch(() => undefined);
+  return res.json({ ok: true, status: result.to });
 }) as RequestHandler);
 
 // ---------- Tenant identity checks (decision 10) ----------
@@ -711,7 +786,8 @@ router.post("/inspections/:ref/review", asyncHandler(async (req: AuthedRequest, 
 router.post("/properties/:id/inspection", asyncHandler(async (req: AuthedRequest, res: Response) => {
   const params = idParam.safeParse(req.params);
   if (!params.success) return res.status(400).json({ error: "Invalid property" });
-  const property = await prisma.property.findFirst({ where: { id: params.data.id, rentalMode: "LONG_STAY" }, select: { id: true, title: true } });
+  // A monthly-only home, or a nightly listing with a monthly add-on: both need the visit.
+  const property = await prisma.property.findFirst({ where: { id: params.data.id, OR: [{ rentalMode: "LONG_STAY" }, { longStayListing: { is: { kind: "ADDON" } } }] }, select: { id: true, title: true } });
   if (!property) return res.status(404).json({ error: "Not a long-stay home" });
   const passed = await latestPassedInspection(prisma, property.id);
   const { inspection, created } = await requestInspection(prisma, property.id, passed ? "YEARLY" : "FIRST");
@@ -818,6 +894,8 @@ async function propertyTitleOf(propertyId: number) {
 const TENANCY_VIEWS: Record<string, any> = {
   payouts: { payoutStatus: { in: ["READY", "REVIEW", "APPROVED"] } },
   disputes: { status: "DISPUTED" },
+  // Open reports that freeze nothing (repairs, late rent, danger): filled in per request from problems.ts.
+  reports: { id: { in: [] as number[] } },
   refunds: { payoutStatus: "REFUND_DUE" },
   ending: { status: { in: ["ENDING", "OVERDUE"] } },
   movein: { status: { in: ["RESERVED", "MOVE_IN"] } },
@@ -834,7 +912,10 @@ router.get("/tenancies", asyncHandler(async (req: AuthedRequest, res: Response) 
   if (!Object.prototype.hasOwnProperty.call(TENANCY_VIEWS, view)) return res.status(400).json({ error: "Unknown view" });
   const ref = req.query.ref;
   if (ref != null && !isTenancyRef(ref)) return res.status(400).json({ error: "Invalid tenancy reference" });
-  const where = ref == null ? TENANCY_VIEWS[view] : { publicRef: ref };
+  const allOpenReports = await openReports(prisma);
+  const reportTenancyIds = [...new Set(allOpenReports.map((r) => r.tenancyId))];
+  const viewWhere = (k: string) => (k === "reports" ? { id: { in: reportTenancyIds } } : TENANCY_VIEWS[k]);
+  const where = ref == null ? viewWhere(view) : { publicRef: ref };
   const rows = await prisma.tenancy.findMany({
     where,
     orderBy: { updatedAt: "desc" },
@@ -858,14 +939,22 @@ router.get("/tenancies", asyncHandler(async (req: AuthedRequest, res: Response) 
   // Counts for the header and tabs, from the same filters as the views.
   const countKeys = Object.keys(TENANCY_VIEWS).filter((k) => k !== "all");
   const [viewCounts, openClaims] = await Promise.all([
-    Promise.all(countKeys.map(async (k) => [k, await prisma.tenancy.count({ where: TENANCY_VIEWS[k] })] as const)),
+    Promise.all(countKeys.map(async (k) => [k, k === "reports" ? reportTenancyIds.length : await prisma.tenancy.count({ where: TENANCY_VIEWS[k] })] as const)),
     prisma.tenancyClaim.count({ where: { OR: [{ status: { in: ["OPEN", "RECOVERING"] } }, { status: "RECOVERED", closedAt: null }] } as any }),
   ]);
+  // What was reported, so every decision answers it.
+  const disputes = new Map<number, Awaited<ReturnType<typeof currentDisputeReason>>>();
+  await Promise.all(rows.filter((t: any) => t.status === "DISPUTED").map(async (t: any) => disputes.set(t.id, await currentDisputeReason(prisma, t.id))));
   res.setHeader("Cache-Control", "private, no-store");
   return res.json({
     counts: { ...Object.fromEntries(viewCounts), claims: openClaims },
     items: rows.map((t: any) => ({
       ref: t.publicRef,
+      reports: allOpenReports.filter((r) => r.tenancyId === t.id).map(({ tenancyId: _id, ...r }) => r),
+      dispute: (() => {
+        const d = disputes.get(t.id);
+        return d ? { code: d.code, label: d.label, note: d.note, side: d.side, statusBefore: d.statusBefore, aboutHome: d.aboutHome, outcomes: d.code ? d.outcomes.map((o) => ({ code: o, ...HOLD_OUTCOMES[o] })) : null } : null;
+      })(),
       status: t.status,
       payoutStatus: t.payoutStatus,
       home: t.property?.title ?? null,
@@ -926,7 +1015,8 @@ router.get("/tenancies/:ref/events", asyncHandler(async (req: AuthedRequest, res
   const events = await prisma.tenancyEvent.findMany({ where: { tenancyId: tenancy.id }, orderBy: { id: "asc" }, take: 500, select: { actorRole: true, type: true, fromStatus: true, toStatus: true, data: true, createdAt: true } });
   await audit(req as any, "LONG_STAY_TENANCY_VIEW", "TENANCY", null, { ref: tenancy.publicRef }, tenancy.id).catch(() => undefined);
   res.setHeader("Cache-Control", "private, no-store");
-  return res.json({ events });
+  // Name every problem, report and decision so screens and the printed record read words, not codes.
+  return res.json({ events: events.map((e: any) => ({ ...e, problem: problemOfEvent(e) })) });
 }) as RequestHandler);
 
 router.post("/tenancies/:ref/payout/approve", asyncHandler(async (req: AuthedRequest, res: Response) => {
@@ -983,6 +1073,8 @@ const resolveSchema = z.object({
   note: z.string().trim().min(10).max(500),
   /** The dispute showed the home itself falls short: end its inspection now. */
   reinspect: z.boolean().optional(),
+  /** problems.ts HOLD_OUTCOMES: must answer the reason reported (required when it has one). */
+  outcome: z.enum(Object.keys(HOLD_OUTCOMES) as [HoldOutcome, ...HoldOutcome[]]).optional(),
 }).strict();
 router.post("/tenancies/:ref/resolve", asyncHandler(async (req: AuthedRequest, res: Response) => {
   const body = resolveSchema.safeParse(req.body ?? {});
@@ -994,6 +1086,10 @@ router.post("/tenancies/:ref/resolve", asyncHandler(async (req: AuthedRequest, r
     return res.status(409).json({ error: "The money already moved; leave the payout for review." });
   }
   const note = sanitizeText(body.data.note).slice(0, 500);
+  if (tenancy.status === "DISPUTED") {
+    const refusal = holdDecisionRefusal(await currentDisputeReason(prisma, tenancy.id), body.data);
+    if (refusal) return res.status(400).json({ error: refusal });
+  }
   try {
     const fromMoveIn = tenancy.status === "MOVE_IN" && body.data.to === "ACTIVE";
     if (fromMoveIn) {
@@ -1005,7 +1101,7 @@ router.post("/tenancies/:ref/resolve", asyncHandler(async (req: AuthedRequest, r
         ...(body.data.to === "CANCELLED" ? { cancelledAt: new Date(), cancelledBy: "ADMIN", cancelReason: note.slice(0, 300) } : {}),
         ...(body.data.to === "ENDED" ? { endedAt: new Date() } : {}),
         ...(body.data.to === "ACTIVE" && !tenancy.moveInConfirmedAt ? { moveInConfirmedAt: new Date(), moveInConfirmedBy: "ADMIN" } : {}),
-      }, { note, payout: body.data.payout });
+      }, { note, payout: body.data.payout, ...(body.data.outcome ? { outcome: body.data.outcome } : {}), ...(body.data.reinspect ? { reinspect: true } : {}) });
     }
   } catch (error) {
     if (error instanceof TenancyError) return res.status(error.status).json({ error: error.message });
@@ -1024,6 +1120,24 @@ router.post("/tenancies/:ref/resolve", asyncHandler(async (req: AuthedRequest, r
   }
   await audit(req as any, "LONG_STAY_RESOLVE", "TENANCY", { status: tenancy.status, payoutStatus: tenancy.payoutStatus }, { ...body.data, note }, tenancy.id);
   return res.json({ ok: true });
+}) as RequestHandler);
+
+/** Closes a report that froze nothing (repairs, late rent, danger) with an outcome that fits it. */
+router.post("/tenancies/:ref/reports/close", asyncHandler(async (req: AuthedRequest, res: Response) => {
+  const body = closeReportSchema.safeParse(req.body ?? {});
+  if (!body.success) return res.status(400).json({ error: "Choose the outcome and write a note of at least 10 characters." });
+  const tenancy = await adminTenancyByRef(String(req.params.ref));
+  if (!tenancy) return res.status(404).json({ error: "Not found" });
+  if (tenancy.landlordId === req.user!.id || tenancy.tenantId === req.user!.id) return res.status(403).json({ error: "You cannot decide your own tenancy." });
+  const note = sanitizeText(body.data.note).slice(0, 500);
+  try {
+    const result = await closeReport(prisma, tenancy, req.user!.id, { ...body.data, note });
+    await audit(req as any, "LONG_STAY_REPORT_CLOSE", "TENANCY", { report: result.report.code }, { outcome: body.data.outcome, note, frozen: result.frozen }, tenancy.id);
+    return res.json({ ok: true, frozen: result.frozen, next: result.frozen ? "Frozen. Decide it under Problems." : "Report closed." });
+  } catch (error) {
+    if (error instanceof TenancyError) return res.status(error.status).json({ error: error.message });
+    throw error;
+  }
 }) as RequestHandler);
 
 // ---------- Claims (milestone 8) ----------
@@ -1197,16 +1311,18 @@ router.get("/properties/:id", asyncHandler(async (req: AuthedRequest, res: Respo
     where: { id: params.data.id },
     select: {
       id: true, ownerId: true, rentalMode: true, longStayListing: true, title: true, district: true, regionName: true,
-      latitude: true, longitude: true, services: true,
+      latitude: true, longitude: true, services: true, roomsSpec: true, nrmsBookingKey: true,
       owner: { select: { fullName: true, name: true } },
     },
   });
   if (!property) return res.status(404).json({ error: "Property not found" });
-  if (property.rentalMode !== "LONG_STAY") return res.json({ rentalMode: property.rentalMode, terms: null });
+  // A nightly listing with a monthly add-on gets the same review, plus the add-on (section 16).
+  const isAddon = property.rentalMode === "NIGHTLY" && property.longStayListing?.kind === "ADDON";
+  if (property.rentalMode !== "LONG_STAY" && !isAddon) return res.json({ rentalMode: property.rentalMode, terms: null });
   const today = todayInEat();
   const inspections = await prisma.longStayInspection.findMany({
     where: { propertyId: property.id },
-    orderBy: { createdAt: "desc" },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
     take: 10,
     include: {
       salesPartner: { select: { agentCode: true, user: { select: { name: true, fullName: true, phone: true } } } },
@@ -1220,11 +1336,13 @@ router.get("/properties/:id", asyncHandler(async (req: AuthedRequest, res: Respo
   const candidates = needsPartner
     ? await inspectorCandidates(property.ownerId, property.regionName, property.district, new Set(onboardedBy.map((p) => p.partnerId)), latest?.salesPartnerId ?? null)
     : [];
-  let servicesObj: any = property.services;
-  if (typeof servicesObj === "string") { try { servicesObj = JSON.parse(servicesObj); } catch { servicesObj = null; } }
-  const rawRules = servicesObj && typeof servicesObj === "object" ? servicesObj.houseRules ?? null : null;
+  // An add-on keeps its own living rules; a monthly home keeps them in services.houseRules.
+  const rawRules = rawLivingRulesFor(property.longStayListing, property.services);
+  const requiredAmenities = monthlyChecks(property);
   const longStayExtra = {
-    inspectionRequiredForApproval: longStayInspectionRequiredForApproval(),
+    monthlyVerificationPending: requiredAmenities.length > 0 &&
+      (!inspectionCurrent(latest, today) || !coversMonthlyChecks(latest?.checklist, requiredAmenities)),
+    inspectionRequiredForApproval: requiredAmenities.length > 0 || longStayInspectionRequiredForApproval(),
     pin: property.latitude != null && property.longitude != null ? { latitude: Number(property.latitude), longitude: Number(property.longitude) } : null,
     checklist: CHECKLIST,
     inspection: latest ? inspectionDetail(latest, today) : null,
@@ -1234,7 +1352,7 @@ router.get("/properties/:id", asyncHandler(async (req: AuthedRequest, res: Respo
     })),
     onboardedBy: onboardedBy.map(({ partnerId: _partnerId, ...rest }) => rest),
     candidates,
-    livingRules: houseRulesOf(property.services),
+    livingRules: livingRulesFor(property.longStayListing, property.services),
     rawRules: rawRules && typeof rawRules === "object" ? {
       smokingPolicy: rawRules.smokingPolicy ?? null,
       overnightGuests: rawRules.overnightGuests ?? null,
@@ -1258,8 +1376,25 @@ router.get("/properties/:id", asyncHandler(async (req: AuthedRequest, res: Respo
       quote = null;
     }
   }
+  let addon: Record<string, unknown> | null = null;
+  if (isAddon) {
+    const row = property.longStayListing!;
+    const runningLeases = await prisma.tenancy.count({ where: { propertyId: property.id, status: { in: [...TENANCY_DATE_HOLD_STATUSES] as any } } });
+    addon = {
+      ...addonView(row),
+      ref: property.nrmsBookingKey,
+      room: row.roomCode ? addonRoomOptions(property.roomsSpec).find((o) => o.code === row.roomCode) ?? { code: row.roomCode, label: row.roomCode, rooms: 0 } : null,
+      // Every unit type let by the month: on the listing, most at once, and its rent.
+      roomLines: (addonLines(row) ?? []).map((line) => {
+        const option = addonRoomOptions(property.roomsSpec).find((o) => o.code === line.roomCode);
+        return { code: line.roomCode, label: option?.label ?? line.roomCode, rooms: option?.rooms ?? 0, maxLeases: line.maxLeases, monthlyRent: line.monthlyRent ?? Number(row.monthlyRent) };
+      }),
+      runningLeases,
+      updatedAt: row.updatedAt,
+    };
+  }
   res.setHeader("Cache-Control", "private, no-store");
-  return res.json({ rentalMode: "LONG_STAY", terms, quote, landlord: await landlordGate(prisma, property.ownerId), ...longStayExtra });
+  return res.json({ rentalMode: property.rentalMode, terms, quote, landlord: await landlordGate(prisma, property.ownerId), ...longStayExtra, addon });
 }) as RequestHandler);
 
 /**
@@ -1286,7 +1421,7 @@ router.get("/overview", asyncHandler(async (_req: AuthedRequest, res: Response) 
     group("tenancy", "payoutStatus", { payoutStatus: { in: ["HELD", "READY", "REVIEW"] } }),
     group("longStayInspection", "status"),
     group("longStayTenantProfile", "status"),
-    group("property", "status", { rentalMode: "LONG_STAY" }),
+    group("property", "status", MONTHLY_ON_SALE_WHERE),
     group("longStayEnquiry", "status"),
     group("tenancyClaim", "status"),
     safeCount("longStayInspection", { status: "ASSIGNED", dueBy: { lt: now } }),
@@ -1494,19 +1629,25 @@ router.get("/properties/:id/lease-preview", asyncHandler(async (req: AuthedReque
   if (!params.success) return res.status(400).json({ error: "Invalid property" });
   const property = await prisma.property.findUnique({
     where: { id: params.data.id },
-    select: { rentalMode: true, longStayListing: true, title: true, district: true, regionName: true, services: true, owner: { select: { fullName: true, name: true } } },
+    select: { rentalMode: true, longStayListing: true, title: true, district: true, regionName: true, services: true, roomsSpec: true, owner: { select: { fullName: true, name: true } } },
   });
-  if (!property || property.rentalMode !== "LONG_STAY") return res.status(404).json({ error: "Not a long-stay home" });
-  const terms = rowToTerms(property.longStayListing);
+  const isAddon = property?.rentalMode === "NIGHTLY" && property.longStayListing?.kind === "ADDON";
+  if (!property || (property.rentalMode !== "LONG_STAY" && !isAddon)) return res.status(404).json({ error: "Not a long-stay home" });
+  // One room of a nightly listing let by the month: the lease names that room, at its rent (?room= picks the type).
+  const lines = isAddon ? addonLines(property.longStayListing) : null;
+  const asked = typeof req.query.room === "string" ? req.query.room : null;
+  const line = lines ? (asked ? addonLineFor(property.longStayListing, asked) : null) ?? lines[0] : null;
+  const addonRoom = line ? addonRoomLabel(property.roomsSpec, line.roomCode) : null;
+  const listingTerms = rowToTerms(property.longStayListing);
+  const terms = listingTerms ? termsForLine(listingTerms, line) : null;
   if (!terms) return res.status(409).json({ error: "The landlord has not saved monthly terms yet." });
-  let servicesObj: any = property.services;
-  if (typeof servicesObj === "string") { try { servicesObj = JSON.parse(servicesObj); } catch { servicesObj = null; } }
   const { text } = await sampleLeaseText(prisma, {
     terms,
-    houseRules: servicesObj && typeof servicesObj === "object" ? servicesObj.houseRules : null,
+    houseRules: rawLivingRulesFor(property.longStayListing, property.services),
     landlordName: property.owner?.fullName || property.owner?.name || "[The landlord's name]",
     homeTitle: property.title || "[This home]",
     homeArea: [property.district, property.regionName].filter(Boolean).join(", "),
+    roomLet: addonRoom,
     today: todayInEat(),
   });
   res.setHeader("Cache-Control", "private, no-store");

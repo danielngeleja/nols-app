@@ -6,7 +6,7 @@ const { calculateAvailabilityMock, db } = vi.hoisted(() => ({
   calculateAvailabilityMock: vi.fn(),
   db: {
     $queryRaw: vi.fn(),
-    property: { count: vi.fn() },
+    property: { count: vi.fn(), findMany: vi.fn() },
     propertyReview: { groupBy: vi.fn() },
     longStayListing: { findMany: vi.fn() },
     longStayInspection: { findMany: vi.fn() },
@@ -55,6 +55,7 @@ describe("public property availability room identity", () => {
       expect.any(Date),
       "Double 1 Full",
       undefined,
+      { marketplace: true },
     );
   });
 
@@ -70,6 +71,22 @@ describe("public property availability room identity", () => {
 });
 
 describe("approved browse cards", () => {
+  it("includes approved add-ons through the monthly filter with the monthly rate", async () => {
+    const app = express();
+    app.use("/api/public/properties", publicPropertiesRouter);
+    db.property.count.mockResolvedValue(1);
+    db.property.findMany.mockResolvedValue([{ id: 10, title: "Diary Hotel", rentalMode: "NIGHTLY", basePrice: 110000, nrmsBookingKey: "xyz7t4q9v0001abcd2efghijk" }]);
+    db.propertyReview.groupBy.mockResolvedValue([]);
+    db.longStayListing.findMany.mockResolvedValue([{ propertyId: 10, kind: "ADDON", addonStatus: "APPROVED", monthlyRent: "450000", currency: "TZS" }]);
+    db.longStayInspection.findMany.mockResolvedValue([{ propertyId: 10 }]);
+    const response = await request(app).get("/api/public/properties?rental=long-stay");
+    expect(response.status).toBe(200);
+    expect(response.body.items).toMatchObject([{ id: 10, stayView: "month", monthly: { monthlyRent: 450000, inspected: true } }]);
+    expect(db.property.findMany.mock.calls.at(-1)?.[0].where.AND[0].OR).toContainEqual({
+      rentalMode: "NIGHTLY", longStayListing: { is: { kind: "ADDON", addonStatus: "APPROVED" } },
+    });
+  });
+
   it("returns the nightly rate and the monthly rate with a public slug in the same result", async () => {
     const app = express();
     app.use("/api/public/properties", publicPropertiesRouter);

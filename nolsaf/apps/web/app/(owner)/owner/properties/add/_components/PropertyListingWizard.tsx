@@ -404,6 +404,7 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
               const _lng = parseFloat(String(property.longitude));
               if (Number.isFinite(_lat)) setLatitude(_lat);
               if (Number.isFinite(_lng)) setLongitude(_lng);
+              setLocationLocked(Boolean(property.locationVerifiedAt));
               if (property.description) setDesc(property.description);
               if (property.totalBedrooms) setTotalBedrooms(property.totalBedrooms);
               if (property.totalBathrooms) setTotalBathrooms(property.totalBathrooms);
@@ -719,6 +720,8 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
   const [buildingType, setBuildingType] = useState<string>("");
   const [totalFloors, setTotalFloors] = useState<number | "">("");
   const [latitude, setLatitude] = useState<number | "">("");
+  /** NoLSAF verified the pin: shown locked; the server refuses any move. */
+  const [locationLocked, setLocationLocked] = useState(false);
   const [longitude, setLongitude] = useState<number | "">("");
   // pin/region consistency
   const [pinRegionMismatch, setPinRegionMismatch] = useState<string | null>(null);
@@ -2389,6 +2392,7 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
           setLatitude={setLatitude}
           longitude={longitude}
           setLongitude={setLongitude}
+          locationLocked={locationLocked}
           districts={districts}
           wards={wards}
           streets={streets}

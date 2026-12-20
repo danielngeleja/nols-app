@@ -1,3 +1,5 @@
+import { addonLines, addonRoomLabel } from "./longStay/leaseBlock.js";
+
 export function toAdminPropertyDTO(p: any) {
   return {
     id: p.id,
@@ -13,6 +15,8 @@ export function toAdminPropertyDTO(p: any) {
       regionId: p.regionId, regionName: p.regionName, district: p.district,
       street: p.street, apartment: p.apartment ?? null, city: p.city, zip: p.zip, country: p.country,
       lat: p.latitude, lng: p.longitude, ward: p.ward ?? null,
+      /** Set when an admin verified the pin: it is then locked against owner-side edits. */
+      verifiedAt: p.locationVerifiedAt instanceof Date ? p.locationVerifiedAt.toISOString() : (p.locationVerifiedAt ?? null),
     },
     photos: p.photos ?? [],
     roomsSpec: p.roomsSpec ?? [],
@@ -28,5 +32,17 @@ export function toAdminPropertyDTO(p: any) {
     updatedAt: p.updatedAt instanceof Date ? p.updatedAt.toISOString() : p.updatedAt,
     lastSubmittedAt: p.lastSubmittedAt instanceof Date ? p.lastSubmittedAt.toISOString() : (p.lastSubmittedAt ?? null),
     rejectionReasons: p.rejectionReasons ?? [],
+    /** A monthly add-on on this nightly listing (section 16): which room, how many, where it stands. */
+    monthlyAddon: p.longStayListing?.kind === "ADDON"
+      ? {
+          status: p.longStayListing.addonStatus ?? "DRAFT",
+          roomCode: p.longStayListing.roomCode ?? null,
+          /** null = the whole place */
+          room: p.longStayListing.roomCode ? addonRoomLabel(p.roomsSpec, p.longStayListing.roomCode) : null,
+          maxLeases: Number(p.longStayListing.maxLeases) || 1,
+          /** Every unit type let by the month (empty = the whole place). */
+          rooms: (addonLines(p.longStayListing) ?? []).map((l) => ({ roomCode: l.roomCode, room: addonRoomLabel(p.roomsSpec, l.roomCode), maxLeases: l.maxLeases })),
+        }
+      : null,
   };
 }

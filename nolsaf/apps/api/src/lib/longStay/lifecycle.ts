@@ -9,6 +9,7 @@ import { addMonths } from "./lease.js";
 import { LONG_STAY_MAX_TERM_MONTHS } from "./fees.js";
 import { moveTenancy, newTenancyRef, TenancyError, type TenancySide } from "./tenancyService.js";
 import { cancellationOf, type LongStayCancellation } from "./revenueFigures.js";
+import { takesMonthly } from "./leaseBlock.js";
 
 /** Cancelling this many days or fewer before move-in costs the tenant the first month (less 5%). */
 export const LATE_CANCEL_DAYS = 14;
@@ -166,7 +167,7 @@ export async function startRenewal(db: any, tenancy: any, tenantId: number, term
   if (refusal) throw new TenancyError("This landlord cannot take renewals right now. Contact NoLSAF.", 409);
   const property = await db.property.findUnique({ where: { id: tenancy.propertyId }, select: { status: true, rentalMode: true, longStayListing: true } });
   const terms = rowToTerms(property?.longStayListing);
-  if (!property || property.status !== "APPROVED" || property.rentalMode !== "LONG_STAY" || !terms) {
+  if (!property || property.status !== "APPROVED" || !takesMonthly(property) || !terms) {
     throw new TenancyError("This home is no longer offered for long stays.", 409);
   }
   const open = await db.tenancy.findFirst({ where: { propertyId: tenancy.propertyId, tenantId, id: { not: tenancy.id }, status: { in: ["OFFERED", "ACCEPTED", "AWAITING_PAYMENT", "RESERVED"] } }, select: { publicRef: true } });
@@ -182,6 +183,8 @@ export async function startRenewal(db: any, tenancy: any, tenantId: number, term
       landlordId: tenancy.landlordId,
       tenantId,
       status: "OFFERED",
+      // Monthly add-on: the renewal stays in the same room option.
+      roomCode: tenancy.roomCode ?? null,
       currency: terms.currency,
       moveInDate: new Date(`${end}T00:00:00Z`),
       termMonths: term,

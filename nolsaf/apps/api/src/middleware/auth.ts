@@ -6,8 +6,10 @@ import { getRoleSessionMaxMinutes, getSessionIdleMinutes } from '../lib/security
 import { clearAuthCookie } from '../lib/sessionManager.js';
 import { touchActiveUser } from '../lib/activePresence.js';
 import { adminMethodAllowed } from "../lib/privilegedPolicy.js";
+import { applySessionBinding } from "../lib/security/sessionBinding.js";
 import { accountMfaSessionAllowed } from '../lib/accountMfaPolicy.js';
 import { supportImpersonatorActive } from '../lib/supportImpersonation.js';
+import { markDoorGuard } from '../lib/security/doorGuard.js';
 
 export type Role = 'ADMIN' | 'OWNER' | 'USER' | 'DRIVER' | 'AGENT' | 'NRMS_AGENT';
 
@@ -196,8 +198,16 @@ export function getTokenFromRequest(req: Request): string | null {
   );
 }
 
+/** The device a request comes from, for privileged session binding (S6 E2). */
+export type DeviceContext = { ip?: string | null; ua?: string | null };
+
+export function deviceContextOf(req: Request): DeviceContext {
+  const ua = req.headers["user-agent"];
+  return { ip: (req as any).ip ?? null, ua: typeof ua === "string" ? ua : null };
+}
+
 // Verify JWT token and extract user info
-export async function verifyToken(token: string): Promise<AuthedUser | null> {
+export async function verifyToken(token: string, device?: DeviceContext): Promise<AuthedUser | null> {
   try {
     const secret =
       process.env.JWT_SECRET ||
@@ -235,6 +245,7 @@ export async function verifyToken(token: string): Promise<AuthedUser | null> {
               agentProfile: { select: { status: true } },
             },
           },
+          bindIpPrefix: true, bindUaHash: true, movedAt: true,
         },
       });
     } catch (error: any) {
@@ -260,6 +271,7 @@ export async function verifyToken(token: string): Promise<AuthedUser | null> {
               agentProfile: { select: { status: true } },
             },
           },
+          bindIpPrefix: true, bindUaHash: true, movedAt: true,
         },
       });
       if (activeSession?.user) activeSession.user.nrmsFinanceRole = "NONE";
@@ -348,6 +360,20 @@ export async function verifyToken(token: string): Promise<AuthedUser | null> {
       }).catch(() => {});
     }
     
+    // S6 E2: tie a privileged session to its device. First use binds it; a
+    // later request from a new network AND a new device records one
+    // SESSION_MOVED, which the rules worker turns into R22. Never blocks the
+    // request, and never reaches non-privileged sessions.
+    if (device && (rawRole === "ADMIN" || rawRole === "OWNER")) {
+      await applySessionBinding(
+        sessionId,
+        user.id,
+        rawRole,
+        { bindIpPrefix: activeSession.bindIpPrefix ?? null, bindUaHash: activeSession.bindUaHash ?? null, movedAt: activeSession.movedAt ?? null },
+        device,
+      ).catch(() => undefined);
+    }
+
     const authedUser: AuthedUser = {
       id: user.id,
       role,
@@ -375,7 +401,7 @@ export const maybeAuth: RequestHandler = async (req, res, next) => {
   const token = getTokenFromRequest(req);
   if (token) {
     try {
-      const user = await verifyToken(token);
+      const user = await verifyToken(token, deviceContextOf(req));
       if (user) {
         (req as AuthedRequest).user = user;
         (req as AuthedRequest).sessionId = user.sessionId;
@@ -413,7 +439,7 @@ export const requireAuth: RequestHandler = async (req, res, next) => {
   const token = getTokenFromRequest(req);
   if (token) {
     try {
-      const user = await verifyToken(token);
+      const user = await verifyToken(token, deviceContextOf(req));
       if (user) {
         (req as AuthedRequest).user = user;
         (req as AuthedRequest).sessionId = user.sessionId;
@@ -455,6 +481,7 @@ export const requireAuth: RequestHandler = async (req, res, next) => {
 
   return res.status(401).json({ error: "Unauthorized" });
 };
+markDoorGuard(requireAuth, { authenticates: true, role: "ANY" });
 
 // Role gate. If no role required, just ensure user exists.
 export function requireRole(required?: Role) {
@@ -464,7 +491,7 @@ export function requireRole(required?: Role) {
       const token = getTokenFromRequest(req);
       if (token) {
         try {
-          const verified = await verifyToken(token);
+          const verified = await verifyToken(token, deviceContextOf(req));
           if (verified) {
             (req as AuthedRequest).user = verified;
             (req as AuthedRequest).sessionId = verified.sessionId;
@@ -516,7 +543,7 @@ export function requireRole(required?: Role) {
     return next();
   };
 
-  return handler;
+  return markDoorGuard(handler, { authenticates: true, role: required ?? "ANY" });
 }
 
 // Deny the request when the session comes from an admin impersonation token

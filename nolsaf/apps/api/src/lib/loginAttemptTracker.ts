@@ -2,6 +2,7 @@ import { recordLoginProtection } from "./loginProtectionAudit.js";
 import { getMaxLoginAttempts, getAccountLockoutDurationMinutes, shouldLogFailedLoginAttempts } from './securitySettings.js';
 import { getRedis } from './redis.js';
 import { raiseSecurityAlert } from './securityAlerts.js';
+import { onFailedSignIn } from './security/inline.js';
 
 // Failed attempts from one address within an hour that raise an admin alert.
 const IP_BURST_ALERT_THRESHOLD = 20;
@@ -75,6 +76,8 @@ export async function recordFailedAttempt(email: string, ip: string, context: Lo
   // single-line so a forged user agent cannot inject a fake security event.
   const requestId = String(context.requestId || "").replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 64);
   const userAgent = String(context.userAgent || "").replace(/[\x00-\x1f\x7f]/g, " ").slice(0, 100);
+  // Security Centre rules R1, R2 and identifier tripwires (fire and forget).
+  try { onFailedSignIn(email, ip, { userAgent }); } catch { /* detection never blocks sign-in */ }
   try {
     const maxAttempts = await getMaxLoginAttempts();
     const lockoutSec  = (await getAccountLockoutDurationMinutes()) * 60;

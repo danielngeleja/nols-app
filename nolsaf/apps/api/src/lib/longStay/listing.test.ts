@@ -8,6 +8,7 @@ import {
   longStayTypeRefusal,
   parseLongStayTerms,
   publicLongStayPrice,
+  quoteLongStayTerm,
   publicLongStayView,
   termsToRow,
   validateRentalMode,
@@ -45,6 +46,19 @@ describe("public reservation status", () => {
     expect(publicLongStayView(termsToRow(terms as any), [{ status: "ACTIVE", endDate: new Date("2027-06-10") }], TODAY))
       .toMatchObject({ reserved: false, availableFrom: "2027-06-10" });
   });
+});
+
+it("matches the six-month public price to the reservation, including fees and the payment split", () => {
+  const listing = parseLongStayTerms({ ...terms, monthlyRent: 1_000_000, securityDepositMonths: 0, discounts: { m6: 8 } }, TODAY);
+  const view = publicLongStayView(termsToRow(listing), [], TODAY)!;
+  const rates = normalizeLongStayRates({});
+  const quote = quoteLongStayTerm(listing, 6, rates);
+  expect(view.depositAmount).toBe(0);
+  expect(publicLongStayPrice(view, rates)).toEqual({
+    monthlyRent: 920_000, upfrontMonths: 6, tenantFee: 220_800, bookingAmount: 1_140_800, balanceDue: 4_600_000,
+  });
+  expect(quote).toMatchObject({ ...publicLongStayPrice(view, rates), termRent: 5_520_000 });
+  expect(quote.bookingAmount + quote.balanceDue).toBe(5_740_800);
 });
 
 it("publishes the discounted minimum lease and its configured tenant fee without landlord commission", () => {
@@ -144,7 +158,8 @@ describe("writeRentalMode", () => {
     expect(db.longStayListing.upsert).toHaveBeenCalledWith(expect.objectContaining({ where: { propertyId: 9 } }));
     expect(db.property.update).toHaveBeenCalledWith({ where: { id: 9 }, data: { rentalMode: "LONG_STAY" } });
     await writeRentalMode(db, 9, { rentalMode: "NIGHTLY", terms: null });
-    expect(db.longStayListing.deleteMany).toHaveBeenCalledWith({ where: { propertyId: 9 } });
+    // Only monthly-only terms go: a monthly add-on (kind ADDON) belongs to the nightly listing.
+    expect(db.longStayListing.deleteMany).toHaveBeenCalledWith({ where: { propertyId: 9, kind: "HOME" } });
   });
 });
 

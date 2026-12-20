@@ -53,6 +53,8 @@ import {
   CigaretteOff,
   AlertCircle,
   Zap,
+  CalendarRange,
+  Moon,
 } from "lucide-react";
 import LogoSpinner from "@/components/LogoSpinner";
 import OwnerRentDialog, { type OwnerRentBlock } from "@/components/admin/properties/OwnerRentDialog";
@@ -283,9 +285,11 @@ function roomReviewEntries(rooms: RoomSpec[]) {
   return entries;
 }
 
-function RoomReviewRow({ row: r, nightly }: {
+function RoomReviewRow({ row: r, nightly, monthly }: {
   row: RoomSpecRow;
   nightly?: { currency?: string | null; code?: string; duplicate: boolean; listingDescription?: string; smoking?: string };
+  /** Monthly add-on: how many of this room are also let by the month. */
+  monthly?: number;
 }) {
   const [open, setOpen] = useState(false);
   const description = r.description.trim();
@@ -307,6 +311,11 @@ function RoomReviewRow({ row: r, nightly }: {
         <p className="m-0 flex flex-wrap items-center gap-2 break-words text-[15px] font-semibold text-slate-900">
           {r.roomType}
           {typeof r.roomsCount === "number" && r.roomsCount > (nightly ? 0 : 1) ? <span className="shrink-0 rounded-full border border-solid border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-semibold text-slate-700">{nightly ? `${r.roomsCount} ${r.roomsCount === 1 ? "room" : "rooms"}` : `x${r.roomsCount}`}</span> : null}
+          {monthly ? (
+            <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#02665e] px-2 py-0.5 text-[11px] font-semibold text-white">
+              <CalendarRange className="h-3 w-3" aria-hidden />{typeof r.roomsCount === "number" && r.roomsCount > 1 ? `${monthly} also monthly` : "Also monthly"}
+            </span>
+          ) : null}
         </p>
         {nightly?.code ? <p className="m-0 break-words text-[11px] text-slate-500">{nightly.code}</p> : null}
         {nightly ? (
@@ -487,6 +496,9 @@ export default function PropertyPreview({
   const [rejectReasons, setRejectReasons] = useState("");
   const [showRejectDialog, setShowRejectDialog] = useState(false);
   const [showApproveDialog, setShowApproveDialog] = useState(false);
+  /** Approve dialog: the admin checked the GPS pin is the real place, so lock it. */
+  const [verifyLocationOnApprove, setVerifyLocationOnApprove] = useState(false);
+  const [lockBusy, setLockBusy] = useState(false);
   const [suspendReason, setSuspendReason] = useState("");
   const [showSuspendDialog, setShowSuspendDialog] = useState(false);
   const [notifyOwnerOnSuspend, setNotifyOwnerOnSuspend] = useState(true);
@@ -682,6 +694,7 @@ export default function PropertyPreview({
 
   function handleApprove() {
     setAdminNotice(null);
+    setVerifyLocationOnApprove(false);
     setShowApproveDialog(true);
   }
 
@@ -690,7 +703,11 @@ export default function PropertyPreview({
     setShowApproveDialog(false);
     try {
       setSaving(true);
-      await api.post(`/api/admin/properties/${propertyId}/approve`, { note: "", ...(ownerRentConfirmedByPhone ? { ownerRentConfirmedByPhone: true } : {}) });
+      await api.post(`/api/admin/properties/${propertyId}/approve`, {
+        note: "",
+        ...(ownerRentConfirmedByPhone ? { ownerRentConfirmedByPhone: true } : {}),
+        ...(verifyLocationOnApprove && pinCoords ? { verifyLocation: true } : {}),
+      });
       setOwnerRentBlock(null);
       await loadProperty();
       await loadAuditHistory();
@@ -788,6 +805,23 @@ export default function PropertyPreview({
     setCoordinateLongitude(Number.isFinite(longitude) ? longitude.toFixed(6) : "");
     setCoordinateReason("");
     setShowCoordinateDialog(true);
+  }
+
+  /** Verify and lock the GPS pin, or unlock it (admin only, audited). */
+  async function setLocationLock(action: "verify" | "unlock", reason?: string) {
+    try {
+      setLockBusy(true);
+      await api.post(`/api/admin/properties/${propertyId}/location/${action}`, action === "unlock" ? { reason } : {});
+      await loadProperty();
+      await loadAuditHistory();
+      setAdminNotice(action === "verify"
+        ? { kind: "success", title: "Pin verified and locked", body: "The owner, Sales Partners and support sessions can no longer move it." }
+        : { kind: "success", title: "Pin unlocked", body: "Owner-side edits can move it until it is verified again." });
+    } catch (err: any) {
+      setAdminNotice({ kind: "error", title: action === "verify" ? "Could not lock the pin" : "Could not unlock the pin", body: err?.response?.data?.error || "Please try again." });
+    } finally {
+      setLockBusy(false);
+    }
   }
 
   async function handleCoordinateCorrection(next?: { latitude: number; longitude: number; reason: string }) {
@@ -1324,8 +1358,10 @@ export default function PropertyPreview({
     { label: isLongStay ? "The home's units described" : "Rooms and prices", ok: rooms.length > 0 },
     { label: "Map pin on the home", ok: Boolean(pinCoords && pinCoords.lat && pinCoords.lng) },
     { label: "Amenities listed", ok: amenities.length > 0 || effectiveServicesArray.length > 0 },
-    ...(isLongStay ? [] : [{ label: "House rules set", ok: Boolean(houseRules && (houseRules.checkInFrom || houseRules.checkInTo || houseRules.checkOutFrom || houseRules.checkOutTo || houseRules.petsAllowed != null || houseRules.smokingNotAllowed != null || String(houseRules.other || "").trim())) }]),
+    ...(isLongStay ? [] : [{ label: mode === "admin" && (property as any).monthlyAddon ? "House rules set (nightly guests)" : "House rules set", ok: Boolean(houseRules && (houseRules.checkInFrom || houseRules.checkInTo || houseRules.checkOutFrom || houseRules.checkOutTo || houseRules.petsAllowed != null || houseRules.smokingNotAllowed != null || String(houseRules.other || "").trim())) }]),
   ];
+  // A nightly listing that also rents monthly: this bar is the nightly part only.
+  const mergedListing = mode === "admin" && !isLongStay && Boolean((property as any).monthlyAddon);
   const progressChecks = [...listingChecks, ...(reviewChecks ?? [])];
   const progressDone = progressChecks.filter((c) => c.ok).length;
   const progressPct = progressChecks.length ? Math.round((progressDone / progressChecks.length) * 100) : 0;
@@ -1389,9 +1425,11 @@ export default function PropertyPreview({
                 {showChecks ? (
                   <div className="absolute left-0 top-full z-40 mt-2 w-[min(380px,calc(100vw-2rem))] rounded-xl border border-solid border-slate-200 bg-white p-3 shadow-lg">
                     <p className="m-0 mb-2 flex items-center justify-between text-[12px] font-semibold text-slate-700">
-                      Review progress
+                      {/* Merged listing: this is the nightly part; the monthly checks sit on the add-on card. */}
+                      {mergedListing ? "Nightly listing" : "Review progress"}
                       <span className="text-slate-500">{progressDone} of {progressChecks.length} done</span>
                     </p>
+                    {mergedListing ? <p className="m-0 mb-2 text-[11.5px] text-slate-500">Monthly checks are on the add-on card below.</p> : null}
                     <ul className="m-0 list-none space-y-1.5 p-0">
                       {[...progressChecks].sort((a, b) => Number(a.ok) - Number(b.ok)).map((c) => (
                         <li key={c.label} className="flex items-center gap-2 text-[12.5px]">
@@ -1959,6 +1997,11 @@ export default function PropertyPreview({
               const rows = normalizeRoomsSpec(rooms, property.currency ?? null, property.basePrice ?? null);
               if (!rows.length) return null;
               const nightlyRooms = isLongStay ? null : roomReviewEntries(rooms);
+              // A merged listing: these are the nightly prices; mark the room also let by the month.
+              const addon = mode === "admin" && !isLongStay ? ((property as any).monthlyAddon as { room: string | null; maxLeases: number; rooms?: Array<{ room: string; maxLeases: number }> } | null) : null;
+              const addonTypes = addon ? (addon.rooms?.length ? addon.rooms : addon.room ? [{ room: addon.room, maxLeases: addon.maxLeases }] : []) : [];
+              const monthlyFor = (roomType: string) => !addon ? 0 : !addonTypes.length ? (rows.length === 1 ? 1 : 0)
+                : addonTypes.find((t) => comparableRoomText(roomType) === comparableRoomText(t.room))?.maxLeases ?? 0;
               return (
                 <section className="border-b border-gray-200 pb-10">
                   <div className="overflow-hidden rounded-2xl border border-solid border-slate-200 bg-white">
@@ -1967,7 +2010,8 @@ export default function PropertyPreview({
                         <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-[#02665e]/10 text-[#02665e]"><DoorClosed className="h-5 w-5" aria-hidden /></span>
                         <div>
                           <h2 className="m-0 text-lg font-semibold text-slate-900">{isLongStay ? "The home" : "Rooms & Pricing"}</h2>
-                          {isLongStay ? <p className="m-0 text-[12.5px] text-slate-500">Let whole, by the month. Everything the tenant gets for the lease.</p> : null}
+                          {isLongStay ? <p className="m-0 text-[12.5px] text-slate-500">Let whole, by the month. Everything the tenant gets for the lease.</p>
+                            : addon ? <p className="m-0 text-[12.5px] text-slate-500">Nightly prices. {addonTypes.length ? addonTypes.map((t) => `${t.room}: ${t.maxLeases}`).join(", ") + " also let by the month" : "The whole place is also let by the month"}, on the monthly add-on above.</p> : null}
                         </div>
                       </div>
                     </div>
@@ -1975,6 +2019,7 @@ export default function PropertyPreview({
                       <RoomReviewRow
                         key={`${row.roomType}-${index}`}
                         row={row}
+                        monthly={monthlyFor(row.roomType)}
                         nightly={nightlyRooms ? {
                           ...nightlyRooms[index],
                           currency: property.currency,
@@ -2650,7 +2695,13 @@ export default function PropertyPreview({
               return (
                 <section className="pb-10">
                   <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-                    <h2 className="m-0 text-xl font-bold text-slate-900 sm:text-2xl">House rules</h2>
+                    <h2 className="m-0 flex flex-wrap items-center gap-2 text-xl font-bold text-slate-900 sm:text-2xl">
+                      House rules
+                      {/* A merged listing: these are for nightly guests; tenants follow the add-on's living rules. */}
+                      {mode === "admin" && (property as any).monthlyAddon ? (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-[11.5px] font-semibold text-slate-600"><Moon className="h-3 w-3" aria-hidden />Nightly guests only</span>
+                      ) : null}
+                    </h2>
                     {(mode === "admin" || mode === "owner") && missing > 0 && (
                       <span className="inline-flex items-center gap-1.5 rounded-md bg-amber-50 px-2 py-1 text-[12px] font-semibold text-amber-800 ring-1 ring-inset ring-amber-200">
                         <AlertCircle className="h-3.5 w-3.5" />
@@ -2880,6 +2931,10 @@ export default function PropertyPreview({
                   longitude={pinCoords?.lng ?? null}
                   address={{ street: location.street, ward: location.ward, district: location.district, regionName: location.regionName, city: location.city }}
                   onFix={openCoordinateEditor}
+                  verifiedAt={(location as any).verifiedAt ?? null}
+                  lockBusy={lockBusy}
+                  onVerify={() => void setLocationLock("verify")}
+                  onUnlock={(reason) => void setLocationLock("unlock", reason)}
                 />
               </section>
             ) : (
@@ -3129,6 +3184,16 @@ export default function PropertyPreview({
                 <X className="h-5 w-5" />
               </button>
             </div>
+
+            {pinCoords ? (
+              <label className={`mt-4 flex cursor-pointer items-start gap-3 rounded-lg border border-solid p-3 transition ${verifyLocationOnApprove ? "border-[#02665e] bg-[#02665e]/[0.05]" : "border-slate-200 hover:border-slate-300"}`}>
+                <input type="checkbox" checked={verifyLocationOnApprove} onChange={(e) => setVerifyLocationOnApprove(e.target.checked)} className="mt-0.5 h-4 w-4 accent-[#02665e]" />
+                <span className="min-w-0">
+                  <span className="flex items-center gap-1.5 text-sm font-semibold text-slate-900"><Lock className="h-3.5 w-3.5 text-[#02665e]" />The GPS pin is the real place</span>
+                  <span className="mt-0.5 block text-xs text-slate-500">Lock it: no owner, Sales Partner or support edit can move it. Only an admin can.</span>
+                </span>
+              </label>
+            ) : null}
 
             <div className="mt-4 flex flex-col sm:flex-row gap-2 justify-end">
               <button

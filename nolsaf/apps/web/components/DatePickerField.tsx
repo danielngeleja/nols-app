@@ -12,6 +12,7 @@ type Props = {
   placeholder?: string;
   value: string;
   onChangeAction: (nextIso: string) => void;
+  allowedDays?: readonly string[];
   min?: string;
   max?: string;
   widthClassName?: string;
@@ -90,6 +91,7 @@ export default function DatePickerField({
   placeholder,
   value,
   onChangeAction,
+  allowedDays,
   min,
   max,
   widthClassName = "sm:w-[220px]",
@@ -253,6 +255,7 @@ export default function DatePickerField({
                         selected={value || undefined}
                         allowRange={false}
                         allowPast={allowPast ?? true}
+                        allowedDays={allowedDays}
                         minDate={min}
                         maxDate={max}
                         twoMonths={twoMonths}

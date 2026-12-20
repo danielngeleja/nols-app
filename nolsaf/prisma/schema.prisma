@@ -469,6 +469,11 @@ model Property {
   country    String?  @default("Tanzania") @db.VarChar(120)
   latitude   Decimal? @db.Decimal(10, 6)
   longitude  Decimal? @db.Decimal(10, 6)
+  /// Set when an admin verified the GPS pin is the real place. While set, the
+  /// coordinates are locked: no owner, Sales Partner or support session can
+  /// move them (lib/propertyLocationLock.ts). Only an admin corrects or unlocks.
+  locationVerifiedAt   DateTime?
+  locationVerifiedById Int?
 
   // Media & details
   description  String? @db.Text
@@ -876,17 +881,156 @@ model AuditLog {
   legalHoldAt     DateTime?
   legalHoldReason String?   @db.VarChar(500)
   createdAt       DateTime  @default(now())
+  /// Tamper-evident chain (SECURITY, FINANCIAL, COMPLIANCE rows), one chain per
+  /// retention class, filled by the audit chain worker. Null: not chained.
+  chainSeq        BigInt?
+  rowHash         String?   @db.Char(64)
+  prevHash        String?   @db.Char(64)
 
   // Relations
   actor User? @relation(fields: [actorId], references: [id], onDelete: SetNull)
 
+  @@unique([retentionClass, chainSeq], map: "auditlog_chain_unique")
   @@index([actorId])
+  @@index([action, createdAt])
   @@index([entity, entityId])
   @@index([entity, entityId, id], map: "idx_AuditLog_entity_entityId_id")
   @@index([createdAt])
   @@index([expiresAt, legalHoldAt])
   @@index([retentionClass, expiresAt])
   @@map("auditlog")
+}
+
+// =========================================================
+//  SECURITY CENTRE (docs/SECURITY_CENTRE_SPEC.md, B1)
+// =========================================================
+
+/// One incident per rule and subject while it is open; repeats add to it.
+/// openKey is set while OPEN or ACKNOWLEDGED and cleared on close, so the
+/// unique index enforces "one open incident per rule and subject".
+model SecurityIncident {
+  id               Int       @id @default(autoincrement())
+  ref              String    @unique @db.VarChar(40)
+  ruleKey          String    @db.VarChar(40)
+  severity         String    @db.VarChar(4) // P1, P2, P3
+  subjectType      String    @db.VarChar(20) // user, identifier, ip, admin, destination, instance, provider, fleet
+  subjectKey       String    @db.VarChar(128) // hashed where it is personal data
+  subjectLabel     String?   @db.VarChar(191) // masked, for display
+  status           String    @default("OPEN") @db.VarChar(20) // OPEN, ACKNOWLEDGED, RESOLVED, FALSE_POSITIVE
+  openKey          String?   @unique @db.VarChar(191)
+  firstSeenAt      DateTime
+  lastSeenAt       DateTime
+  eventCount       Int       @default(1)
+  evidence         Json?
+  autoResponse     Json?
+  acknowledgedById Int?
+  acknowledgedAt   DateTime?
+  resolvedById     Int?
+  resolvedAt       DateTime?
+  resolution       String?   @db.VarChar(20)
+  note             String?   @db.Text
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  @@index([status, severity, lastSeenAt])
+  @@index([ruleKey, firstSeenAt])
+  @@index([subjectType, subjectKey])
+  @@map("security_incident")
+}
+
+/// Mode and thresholds for a detection rule. No row means the rule's
+/// defaults, which are OBSERVE.
+model SecurityRuleConfig {
+  ruleKey     String   @id @db.VarChar(40)
+  mode        String   @db.VarChar(10) // OFF, OBSERVE, ENFORCE
+  thresholds  Json?
+  updatedById Int?
+  updatedAt   DateTime @updatedAt
+
+  @@map("security_rule_config")
+}
+
+/// Decoys no real user touches (A7). Only a keyed hash of the value is kept.
+model SecurityTripwire {
+  id          Int       @id @default(autoincrement())
+  kind        String    @db.VarChar(20) // IDENTIFIER, SECRET, LINK
+  valueHash   String    @unique @db.Char(64)
+  label       String    @db.VarChar(120)
+  active      Boolean   @default(true)
+  hitCount    Int       @default(0)
+  lastHitAt   DateTime?
+  createdById Int?
+  createdAt   DateTime  @default(now())
+
+  @@map("security_tripwire")
+}
+
+/// Security Centre account controls (docs/SECURITY_CENTRE_SPEC.md, S3, M4).
+/// forceResetAt: password sign-in is refused while the password hash still
+/// matches forceResetFrom (sha256 of the hash when the reset was forced), so
+/// a new password set by any flow lifts it without other code knowing.
+/// stepUpUntil: until then a password alone is not enough to sign in; the
+/// person uses a one-time code or a passkey (rule R2 in ENFORCE, or an admin).
+model SecurityAccountControl {
+  userId         Int       @id
+  forceResetAt   DateTime?
+  forceResetFrom String?   @db.Char(64)
+  forceResetById Int?
+  stepUpUntil    DateTime?
+  stepUpSource   String?   @db.VarChar(40)
+  updatedAt      DateTime  @default(now()) @updatedAt
+
+  @@index([forceResetAt])
+  @@index([stepUpUntil])
+  @@map("security_account_control")
+}
+
+/// Head of one audit chain (per retention class), and where verification got to.
+model AuditChainHead {
+  chainClass   String    @id @db.VarChar(20)
+  seq          BigInt    @default(0)
+  headHash     String    @db.Char(64)
+  /// Highest auditlog id the chain worker has looked at for this class.
+  lastAuditId  BigInt    @default(0)
+  /// Rows at or below this id predate the chain and are never chained.
+  startAuditId BigInt    @default(0)
+  verifiedSeq  BigInt?
+  verifiedAt   DateTime?
+  brokenSeq    BigInt?
+  brokenReason String?   @db.VarChar(200)
+  updatedAt    DateTime  @default(now()) @updatedAt
+
+  @@map("audit_chain_head")
+}
+
+/// A run of chained rows removed by retention, so the verifier can tell a
+/// lawful purge from a deletion.
+model AuditChainCheckpoint {
+  id            BigInt   @id @default(autoincrement())
+  chainClass    String   @db.VarChar(20)
+  fromSeq       BigInt
+  toSeq         BigInt
+  firstPrevHash String   @db.Char(64)
+  lastHash      String   @db.Char(64)
+  maxCreatedAt  DateTime
+  createdAt     DateTime @default(now())
+
+  @@index([chainClass, fromSeq])
+  @@map("audit_chain_checkpoint")
+}
+
+/// Local copy of each daily anchor. The proof is the copy kept outside the
+/// database (S3 Object Lock and the security email).
+model AuditChainAnchor {
+  id         BigInt    @id @default(autoincrement())
+  anchorDate String    @unique @db.Char(10)
+  digest     String    @db.Char(64)
+  payload    Json
+  s3Key      String?   @db.VarChar(200)
+  emailedAt  DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@map("audit_chain_anchor")
 }
 
 // =========================================================
@@ -1011,6 +1155,13 @@ model Session {
   lastSeenAt DateTime  @default(now())
   createdAt  DateTime  @default(now())
   updatedAt  DateTime  @updatedAt
+
+  // Device binding for privileged sessions (SECURITY_CENTRE_SPEC.md, S6 E2).
+  // Set from the first request after sign-in; a later request from a different
+  // network AND device records SESSION_MOVED once and opens R22.
+  bindIpPrefix String?   @db.VarChar(64)
+  bindUaHash   String?   @db.Char(64)
+  movedAt      DateTime?
 
   // Relations
   user User @relation("UserSessions", fields: [userId], references: [id], onDelete: Cascade)
@@ -3933,10 +4084,16 @@ model PropertyAvailabilityBlock {
   /// The original block row is retained for audit (doc 10.2: no destructive deletes).
   migratedReservationId Int? @unique
 
+  /// Set when a long-stay lease on a monthly add-on owns this hold
+  /// (source LONG_STAY). Written only by lib/longStay/leaseBlock.ts; owners
+  /// cannot edit or delete it.
+  tenancyId Int? @unique
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   // Relations
+  tenancy              Tenancy?                 @relation(fields: [tenancyId], references: [id], onDelete: Restrict)
   property             Property                 @relation(fields: [propertyId], references: [id], onDelete: Cascade)
   owner                User                     @relation("PropertyAvailabilityBlocks", fields: [ownerId], references: [id], onDelete: Cascade)
   roomUnit             RoomUnit?                @relation(fields: [roomUnitId], references: [id], onDelete: SetNull)
@@ -12068,12 +12225,38 @@ model LongStayListing {
   discounts             Json?
   /// Monthly estimate for each bill the tenant pays, in the listing currency (a guide, never charged).
   billEstimates         Json?
+
+  // Monthly add-on on a NIGHTLY listing (docs/LONG_STAY_RENTALS.md section 16).
+  /// HOME: a LONG_STAY home (whole place, monthly only). ADDON: a NIGHTLY
+  /// listing that also lets some of its rooms by the month, on one calendar.
+  kind            String    @default("HOME") @db.VarChar(8)
+  /// ADDON only: DRAFT | PENDING | APPROVED | PAUSED | REJECTED. Reviewed apart
+  /// from the listing, which stays on sale throughout.
+  addonStatus     String?   @db.VarChar(10)
+  /// Admin's reason when rejecting or pausing an add-on (shown to the owner).
+  addonNote       String?   @db.VarChar(300)
+  addonReviewedAt DateTime?
+  /// ADDON only: the roomsSpec option code let monthly; NULL = the whole place.
+  roomCode        String?   @db.VarChar(60)
+  /// ADDON only: how many rooms of that option may be let at the same time.
+  maxLeases       Int       @default(1)
+  /// ADDON only: every unit type let by the month, [{ roomCode, maxLeases,
+  /// monthlyRent }] (monthlyRent null = monthlyRent above). roomCode and
+  /// maxLeases mirror the first entry. NULL = the whole place, or an add-on
+  /// saved before this column (one type, from roomCode).
+  addonRooms      Json?
+  /// Days kept free after a lease ends (cleaning, move-out walk-through), 0 to 7.
+  turnoverDays    Int       @default(2)
+  /// While true, nightly guests may book this option at most 60 days ahead.
+  monthlyPriority Boolean   @default(false)
+
   createdAt             DateTime @default(now())
   updatedAt             DateTime @updatedAt
 
   property Property @relation(fields: [propertyId], references: [id], onDelete: Cascade)
 
   @@index([availableFrom])
+  @@index([kind, addonStatus])
   @@map("long_stay_listing")
 }
 
@@ -12142,6 +12325,9 @@ model Tenancy {
   landlordId Int
   tenantId   Int
   status     String @default("REQUESTED") @db.VarChar(20)
+  /// Monthly add-on only: the roomsSpec option this lease occupies, copied
+  /// from the listing at reservation. NULL = the whole place.
+  roomCode   String? @db.VarChar(60)
 
   // Viewing
   /// IN_PERSON | VIDEO
@@ -12235,6 +12421,8 @@ model Tenancy {
   tenant   User           @relation("TenancyTenant", fields: [tenantId], references: [id], onDelete: Restrict)
   events   TenancyEvent[]
   claims   TenancyClaim[]
+  /// Monthly add-on: the nightly-calendar hold this lease writes (section 16.4).
+  availabilityBlock PropertyAvailabilityBlock?
 
   @@index([propertyId, status])
   @@index([landlordId, status])

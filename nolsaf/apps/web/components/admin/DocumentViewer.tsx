@@ -65,6 +65,8 @@ export type DocumentViewerProps = {
   activeTab?: string;
   onTabChange?: (key: string) => void;
   onClose: () => void;
+  /** Print only: no Save menu (PDF/HTML download). */
+  printOnly?: boolean;
 };
 
 const ZOOM_STEPS = [0.5, 0.75, 1, 1.25, 1.5, 2];
@@ -129,6 +131,35 @@ function Divider() {
   return <span className="mx-1 h-5 w-px shrink-0 bg-neutral-200" aria-hidden="true" />;
 }
 
+/**
+ * A toolbar dropdown. The toolbar scrolls sideways on narrow screens, which
+ * clips anything absolutely placed below it, so the menu is fixed to the
+ * viewport under its button instead. It stays inside the button's wrapper in
+ * the DOM, so the wrapper's outside-click dismiss still works.
+ */
+function ToolMenu({ children, align = "left", width }: { children: ReactNode; align?: "left" | "right"; width: number }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
+  useEffect(() => {
+    const place = () => {
+      const anchor = ref.current?.parentElement?.getBoundingClientRect();
+      if (!anchor) return;
+      const raw = align === "right" ? anchor.right - width : anchor.left;
+      setPos({ top: anchor.bottom + 4, left: Math.max(8, Math.min(raw, window.innerWidth - width - 8)) });
+    };
+    place();
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", place, true);
+    return () => { window.removeEventListener("resize", place); window.removeEventListener("scroll", place, true); };
+  }, [align, width]);
+  return (
+    <div ref={ref} role="menu" style={{ position: "fixed", top: pos?.top ?? 0, left: pos?.left ?? 0, width, visibility: pos ? "visible" : "hidden" }}
+      className="z-[10] rounded-lg border border-solid border-neutral-200 bg-white p-1 shadow-lg">
+      {children}
+    </div>
+  );
+}
+
 function MenuItem({ children, onClick, selected }: { children: ReactNode; onClick: () => void; selected?: boolean }) {
   return (
     <button
@@ -158,6 +189,7 @@ export default function DocumentViewer({
   activeTab,
   onTabChange,
   onClose,
+  printOnly = false,
 }: DocumentViewerProps) {
   const frameRef = useRef<HTMLIFrameElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
@@ -408,7 +440,7 @@ export default function DocumentViewer({
         <div className="flex shrink-0 items-center gap-0.5 overflow-x-auto border-0 border-b border-solid border-neutral-200 bg-neutral-50 px-2 py-1">
           <ToolButton label="Print" showLabel icon={<Printer className="h-4 w-4" />} onClick={print} disabled={!ready} />
 
-          <div className="relative" ref={saveRef}>
+          {printOnly ? null : <div className="relative" ref={saveRef}>
             <ToolButton
               label="Save"
               showLabel
@@ -419,12 +451,12 @@ export default function DocumentViewer({
               active={saveOpen}
             />
             {saveOpen ? (
-              <div role="menu" className="absolute left-0 top-9 z-10 w-44 rounded-lg border border-solid border-neutral-200 bg-white p-1 shadow-lg">
+              <ToolMenu width={176}>
                 <MenuItem onClick={() => void savePdf()}><FileDown className="h-3.5 w-3.5 text-neutral-500" /> Save as PDF</MenuItem>
                 <MenuItem onClick={saveHtml}><FileCode2 className="h-3.5 w-3.5 text-neutral-500" /> Save as HTML</MenuItem>
-              </div>
+              </ToolMenu>
             ) : null}
-          </div>
+          </div>}
 
           <Divider />
           <ToolButton label={copied ? "Text copied" : "Copy text"} icon={copied ? <Check className="h-4 w-4 text-[#02665e]" /> : <Copy className="h-4 w-4" />} onClick={() => void copyText()} disabled={!ready} />
@@ -462,13 +494,13 @@ export default function DocumentViewer({
               active={zoomOpen}
             />
             {zoomOpen ? (
-              <div role="menu" className="absolute left-0 top-9 z-10 w-36 rounded-lg border border-solid border-neutral-200 bg-white p-1 shadow-lg">
+              <ToolMenu width={144}>
                 {ZOOM_STEPS.map((step) => (
                   <MenuItem key={step} selected={mode === "actual" && Math.abs(zoom - step) < 0.01} onClick={() => { setZoom(step); setMode("actual"); setZoomOpen(false); }}>
                     {Math.round(step * 100)}%
                   </MenuItem>
                 ))}
-              </div>
+              </ToolMenu>
             ) : null}
           </div>
           <ToolButton label="Zoom in" icon={<Plus className="h-4 w-4" />} onClick={() => stepZoom(1)} disabled={!ready || scale >= ZOOM_STEPS[ZOOM_STEPS.length - 1] - 0.01} />
@@ -485,13 +517,13 @@ export default function DocumentViewer({
               active={viewOpen}
             />
             {viewOpen ? (
-              <div role="menu" className="absolute right-0 top-9 z-10 w-40 rounded-lg border border-solid border-neutral-200 bg-white p-1 shadow-lg">
+              <ToolMenu width={160} align="right">
                 {(Object.keys(VIEW_LABEL) as ViewMode[]).map((key) => (
                   <MenuItem key={key} selected={mode === key} onClick={() => { if (key === "actual") setZoom(1); setMode(key); setViewOpen(false); }}>
                     {VIEW_LABEL[key]}
                   </MenuItem>
                 ))}
-              </div>
+              </ToolMenu>
             ) : null}
           </div>
         </div>

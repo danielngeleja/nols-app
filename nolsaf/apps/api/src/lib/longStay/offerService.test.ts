@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { acceptLease, acceptOffer, cancelClashingReservations, checkOfferTerms, createReservation, lapseUnansweredReservations, leaseTextOf, reservationLapsed } from "./offerService.js";
+import { reserveSchema } from "./tenancyService.js";
+import { quoteForHome, acceptLease, acceptOffer, cancelClashingReservations, checkOfferTerms, createReservation, lapseUnansweredReservations, leaseTextOf, reservationLapsed } from "./offerService.js";
 import { addMonths, buildLease, leaseHash, leaseRulesFrom, LEASE_VERSION } from "./lease.js";
 import { houseRulesOf } from "./offerService.js";
 import { termsToRow } from "./listing.js";
@@ -60,6 +61,19 @@ describe("createReservation", () => {
   const input = { tenantId: 20, propertyKey: "abcdefghijklmnopqrstu", moveInDate: "2027-01-01", termMonths: 6 };
   const NOW = new Date("2026-11-21T08:00:00Z");
 
+  it("accepts the browser referral field and checks the displayed quote twice", async () => {
+    const db = fakeDb();
+    const shown = await quoteForHome(db, input.propertyKey, 6);
+    expect(reserveSchema.safeParse({ property: input.propertyKey, termMonths: 6, moveInDate: input.moveInDate,
+      salesPortfolioToken: null, quoteVersion: shown.quoteVersion }).success).toBe(true);
+    await expect(createReservation(db, { ...input, quoteVersion: "0".repeat(64) }, TODAY, NOW)).rejects.toMatchObject({ code: "QUOTE_CHANGED" });
+    const { tenancy } = await createReservation(db, { ...input, quoteVersion: shown.quoteVersion }, TODAY, new Date());
+    db.property.findUnique.mockResolvedValue({ id: 9, ownerId: 3, status: "APPROVED", rentalMode: "LONG_STAY",
+      longStayListing: { ...listing, monthlyRent: 5000 } });
+    await expect(acceptOffer(db, tenancy, 3, TODAY)).rejects.toMatchObject({ code: "QUOTE_CHANGED" });
+    expect(db.tenancy.updateMany).not.toHaveBeenCalled();
+  });
+
   it("reserves at the listed terms, straight to the landlord's 24 hours", async () => {
     const db = fakeDb();
     const { tenancy } = await createReservation(db, input, TODAY, NOW);
@@ -67,7 +81,12 @@ describe("createReservation", () => {
     expect(db.tenancy.create.mock.calls[0][0].data).toMatchObject({ status: "OFFERED", tenantId: 20, landlordId: 3, propertyId: 9, termMonths: 6, currency: "USD", offeredAt: NOW });
     expect(db.tenancy.create.mock.calls[0][0].data.endDate).toEqual(new Date("2027-07-01T00:00:00Z"));
     expect(db.tenancyEvent.create.mock.calls[0][0].data).toMatchObject({ type: "RESERVATION_REQUESTED", toStatus: "OFFERED" });
-    expect((db.property.findFirst as any).mock.calls[0][0].where).toEqual({ nrmsBookingKey: input.propertyKey, status: "APPROVED", rentalMode: "LONG_STAY" });
+    // A monthly-only home, or a nightly listing with an approved monthly add-on (section 16).
+    expect((db.property.findFirst as any).mock.calls[0][0].where).toEqual({
+      nrmsBookingKey: input.propertyKey,
+      status: "APPROVED",
+      OR: [{ rentalMode: "LONG_STAY" }, { rentalMode: "NIGHTLY", longStayListing: { is: { kind: "ADDON", addonStatus: "APPROVED" } } }],
+    });
   });
 
   it("needs long stays open, a current inspection and a term the listing allows", async () => {
@@ -133,7 +152,43 @@ describe("acceptOffer", () => {
     expect(data).toMatchObject({ status: "ACCEPTED", currency: "USD", monthlyRent: 4500, tenantFee: 1080, landlordCommission: 1350, bookingAmount: 5580, balanceDue: 22500, leaseVersion: LEASE_VERSION });
     expect(data.termsSnapshot.landlordPayout).toBe(3150);
     expect(data.leaseHash).toBe(result.leaseHash);
+    expect(data.termsSnapshot.leaseText).toBe(buildLease(data.termsSnapshot.lease));
     expect(leaseTextOf({ termsSnapshot: data.termsSnapshot, leaseHash: data.leaseHash })).toContain("USD 22,500");
+  });
+
+  describe("on a monthly add-on (section 16)", () => {
+    const addonListing = { ...listing, kind: "ADDON", addonStatus: "APPROVED", roomCode: "Studio", maxLeases: 1, turnoverDays: 2 };
+    const addonDb = (bookings: any[]) => {
+      const calls: string[] = [];
+      const db = fakeDb({
+        property: {
+          findUnique: vi.fn(async () => ({ id: 9, ownerId: 3, status: "APPROVED", rentalMode: "NIGHTLY", title: "Nairobi Apartments", district: "Westlands", regionName: "Nairobi", roomsSpec: [{ code: "Studio", roomType: "Studio", rooms: 1 }], longStayListing: addonListing })),
+        },
+        booking: { findMany: vi.fn(async () => { calls.push("calendar"); return bookings; }) },
+        propertyAvailabilityBlock: { findMany: vi.fn(async () => []), findUnique: vi.fn(async () => null), create: vi.fn(async () => { calls.push("block"); return {}; }) },
+        $executeRaw: vi.fn(async () => { calls.push("lock"); return 0; }),
+      });
+      db.tenancy.updateMany = vi.fn(async () => { calls.push("accept"); return { count: 1 }; });
+      return { db, calls };
+    };
+    const studioOffer = { ...offered, roomCode: "Studio" };
+
+    it("locks the calendar, checks it, then accepts", async () => {
+      const { db, calls } = addonDb([]);
+      await acceptOffer(db, studioOffer, 3, TODAY);
+      expect(calls.slice(0, 3)).toEqual(["lock", "calendar", "accept"]);
+    });
+
+    it("refuses when a nightly guest holds the room inside the lease", async () => {
+      const { db } = addonDb([{ status: "CONFIRMED", checkIn: new Date("2027-03-01T00:00:00Z"), checkOut: new Date("2027-03-03T00:00:00Z"), roomCode: "Studio", roomsQty: 1 }]);
+      await expect(acceptOffer(db, studioOffer, 3, TODAY)).rejects.toThrow(/2027-03-01/);
+      expect(db.tenancy.updateMany).not.toHaveBeenCalled();
+    });
+
+    it("refuses a reservation made for a different room than the add-on now lets", async () => {
+      const { db } = addonDb([]);
+      await expect(acceptOffer(db, { ...offered, roomCode: "Penthouse" }, 3, TODAY)).rejects.toThrow(/room offered by the month changed/);
+    });
   });
 
   it("refuses when the landlord's switch is off or there is no offer", async () => {
@@ -179,6 +234,28 @@ describe("lease", () => {
     expect(clauses).toEqual(Array.from({ length: 24 }, (_, i) => i + 1));
     // Every cross-reference points at a clause that exists.
     for (const ref of text.matchAll(/clauses? (\d+)(?:\.(\d+))?/g)) expect(Number(ref[1])).toBeLessThanOrEqual(24);
+  });
+
+  it("reproduces the original 11c agreement from release 4f5f30c2a", () => {
+    const record = { leaseVersion: "LS-2026.11c-draft", termsSnapshot: { lease: input },
+      leaseHash: "bbadbfb60b78e92d6b8c6115c190a4cff744b8874f48807bb49445a1f32f1ca3" };
+    expect(leaseTextOf(record)).toContain("Version LS-2026.11c-draft.");
+    expect(leaseTextOf({ ...record, leaseVersion: "unknown" })).toBeNull();
+    expect(leaseTextOf({ ...record, leaseHash: "0".repeat(64) })).toBeNull();
+  });
+
+  it("uses the verified saved document without regenerating altered text", () => {
+    const text = buildLease(input);
+    const record = { leaseHash: leaseHash(text), leaseVersion: "archived" };
+    expect(leaseTextOf({ ...record, termsSnapshot: { leaseText: text } })).toBe(text);
+    expect(leaseTextOf({ ...record, termsSnapshot: { lease: input, leaseText: text + "!" }, leaseVersion: LEASE_VERSION })).toBeNull();
+  });
+
+  it("restores listing utility order only when the original fingerprint matches", () => {
+    const utilities = { water: "INCLUDED", electricity: "TENANT", internet: "TENANT" };
+    const reordered = { water: "INCLUDED", internet: "TENANT", electricity: "TENANT" };
+    const record = { leaseHash: leaseHash(buildLease({ ...input, utilities })), termsSnapshot: { lease: { ...input, utilities: reordered } } };
+    expect(leaseTextOf(record)).toBe(buildLease({ ...input, utilities }));
   });
 
   it("states no deposit and no balance plainly when there are none", () => {
@@ -258,5 +335,27 @@ describe("living rules in the lease", () => {
     expect(ruled).toContain("(a) No overnight visitors.\n(b) Quiet hours: 22:00 to 06:00.");
     expect(ruled).not.toContain("No rules in addition");
     expect(plain).not.toContain("—");
+  });
+
+  it("names the one room when a room of a nightly listing is let, and leaves whole-home leases word for word", () => {
+    const base = {
+      tenancyRef: "tn_x", tenantName: "Sarah", landlordName: "Mr Juma", homeTitle: "Sea View Flats", homeArea: "Kinondoni",
+      moveInDate: "2027-01-01", endDate: "2027-07-01", termMonths: 6, upfrontMonths: 1, currency: "TZS", monthlyRent: 900_000,
+      firstMonthViaNolsaf: 900_000, tenantFee: 50_000, balanceDue: 0, securityDepositMonths: 1, noticePeriodDays: 30, furnished: "FURNISHED",
+      utilities: { water: "INCLUDED", electricity: "TENANT" }, balanceMethods: ["MOBILE_MONEY"], petsAllowed: false, maxOccupants: 2,
+    };
+    const whole = buildLease(base);
+    expect(buildLease({ ...base, roomLet: undefined })).toBe(whole);
+    expect(whole).toContain("Premises\tSea View Flats, Kinondoni, let furnished");
+    expect(whole).not.toContain("2.3 ");
+
+    const room = buildLease({ ...base, roomLet: "Studio" });
+    expect(room).toContain("Premises\tOne Studio room (or unit) at Sea View Flats, Kinondoni, assigned by the Landlord at move-in, let furnished");
+    expect(room).toContain("2.3 The Premises are one room");
+    expect(room).toContain("shall not move the Tenant to another room");
+    expect(room).toContain("2.4 The Tenant may use the entrances");
+    expect(room).toContain("Rooms let to other people are not part of the Premises.");
+    expect(room).toContain("2.5 Where a utility payable by the Tenant is not separately metered");
+    expect(room).not.toContain("—");
   });
 });

@@ -6,6 +6,7 @@ import { AuthedRequest, requireAuth } from "../middleware/auth.js";
 import { requireAdmin } from "../middleware/admin.js";
 import {
   ApprovePropertyInput,
+  UnlockLocationInput,
   RejectPropertyInput,
   SuspendPropertyInput,
   UnsuspendPropertyInput,
@@ -208,6 +209,9 @@ const adminPropertyDTOSelect = {
   country: true,
   latitude: true,
   longitude: true,
+  locationVerifiedAt: true,
+  // A nightly listing that also rents monthly: the preview marks its nightly-only parts.
+  longStayListing: { select: { kind: true, addonStatus: true, roomCode: true, maxLeases: true, addonRooms: true } },
   ward: true,
   photos: true,
   roomsSpec: true,
@@ -1151,6 +1155,11 @@ router.patch("/:id", (async (req: AuthedRequest, res) => {
 
       updateData.latitude = latitudeNumber;
       updateData.longitude = longitudeNumber;
+      // An admin correcting a verified pin re-verifies it: it stays locked, under this admin.
+      if (property.locationVerifiedAt) {
+        updateData.locationVerifiedAt = new Date();
+        updateData.locationVerifiedById = req.user!.id;
+      }
     }
 
     // Store commission and discount rules in services JSON field
@@ -1346,9 +1355,13 @@ router.post("/:id/approve", (async (req: AuthedRequest, res) => {
 
   const before = await prisma.property.findFirst({
     where: { id },
-    select: { status: true, ownerId: true, title: true, type: true, rentalMode: true, tourismSiteId: true, parkPlacement: true },
+    select: { status: true, ownerId: true, title: true, type: true, rentalMode: true, tourismSiteId: true, parkPlacement: true, latitude: true, longitude: true },
   });
   if (!before) { res.status(404).json({ error: "Not found" }); return; }
+  if (parse.data.verifyLocation && (before.latitude == null || before.longitude == null)) {
+    res.status(400).json({ error: "This listing has no GPS pin to verify. Set the pin first, or approve without locking it." });
+    return;
+  }
   // Long stay (docs/LONG_STAY_RENTALS.md): the landlord's switch, the home type
   // and the terms are checked again here, since any of them may have changed
   // since submit. Long-stay listings stay off sale until tenants can book them
@@ -1443,6 +1456,8 @@ router.post("/:id/approve", (async (req: AuthedRequest, res) => {
         ...(before.tourismSiteId && !(before.parkPlacement === "INSIDE" || before.parkPlacement === "NEARBY")
           ? { parkPlacement: "NEARBY" }
           : {}),
+        // Verified on approval: the pin is locked from here on.
+        ...(parse.data.verifyLocation ? { locationVerifiedAt: new Date(), locationVerifiedById: req.user!.id } : {}),
       },
       select: { id: true, status: true },
     });
@@ -1533,7 +1548,7 @@ router.post("/:id/approve", (async (req: AuthedRequest, res) => {
       adminId: req.user!.id,
       targetUserId: before.ownerId,
       action: "PROPERTY_APPROVE",
-      details: { propertyId: id, title: before.title, fromStatus: before.status, toStatus: "APPROVED" },
+      details: { propertyId: id, title: before.title, fromStatus: before.status, toStatus: "APPROVED", locationVerified: Boolean(parse.data.verifyLocation) },
     }),
     auditLog({
       actorId: req.user!.id,
@@ -1542,7 +1557,7 @@ router.post("/:id/approve", (async (req: AuthedRequest, res) => {
       entity: "PROPERTY",
       entityId: id,
       before,
-      after: { status: "APPROVED" },
+      after: { status: "APPROVED", ...(parse.data.verifyLocation ? { locationVerified: true, latitude: before.latitude, longitude: before.longitude } : {}) },
       ip: req.ip,
       ua: req.headers["user-agent"] as string,
     }),
@@ -1555,6 +1570,47 @@ router.post("/:id/approve", (async (req: AuthedRequest, res) => {
 }) as RequestHandler);
 
 /** POST /admin/properties/:id/reject { reasons: string[], note?: string } */
+/**
+ * POST /admin/properties/:id/location/verify: an admin checked the GPS pin is
+ * the real place on a listing already approved; the coordinates are locked.
+ * POST /admin/properties/:id/location/unlock { reason }: admin only, audited;
+ * owner-side edits can move the pin again until it is verified again.
+ */
+router.post("/:id/location/verify", (async (req: AuthedRequest, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isFinite(id)) { res.status(400).json({ error: "Invalid id" }); return; }
+  const before = await prisma.property.findUnique({ where: { id }, select: { latitude: true, longitude: true, locationVerifiedAt: true } });
+  if (!before) { res.status(404).json({ error: "Not found" }); return; }
+  if (before.latitude == null || before.longitude == null) { res.status(400).json({ error: "This listing has no GPS pin to verify." }); return; }
+  if (before.locationVerifiedAt) { res.json({ verifiedAt: before.locationVerifiedAt }); return; }
+  const updated = await prisma.property.update({ where: { id }, data: { locationVerifiedAt: new Date(), locationVerifiedById: req.user!.id }, select: { locationVerifiedAt: true } });
+  await invalidateCache(cacheKeys.property(id)).catch(() => {});
+  await auditLog({
+    actorId: req.user!.id, actorRole: req.user!.role, action: "PROPERTY_LOCATION_VERIFIED", entity: "PROPERTY", entityId: id,
+    before: { locationVerifiedAt: null }, after: { locationVerifiedAt: updated.locationVerifiedAt, latitude: before.latitude, longitude: before.longitude },
+    ip: req.ip, ua: req.headers["user-agent"] as string,
+  });
+  res.json({ verifiedAt: updated.locationVerifiedAt });
+}) as RequestHandler);
+
+router.post("/:id/location/unlock", (async (req: AuthedRequest, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isFinite(id)) { res.status(400).json({ error: "Invalid id" }); return; }
+  const parse = UnlockLocationInput.safeParse(req.body ?? {});
+  if (!parse.success) { res.status(400).json({ error: "Give a reason for unlocking (5 to 500 characters)." }); return; }
+  const before = await prisma.property.findUnique({ where: { id }, select: { latitude: true, longitude: true, locationVerifiedAt: true, locationVerifiedById: true } });
+  if (!before) { res.status(404).json({ error: "Not found" }); return; }
+  if (!before.locationVerifiedAt) { res.json({ verifiedAt: null }); return; }
+  await prisma.property.update({ where: { id }, data: { locationVerifiedAt: null, locationVerifiedById: null } });
+  await invalidateCache(cacheKeys.property(id)).catch(() => {});
+  await auditLog({
+    actorId: req.user!.id, actorRole: req.user!.role, action: "PROPERTY_LOCATION_UNLOCKED", entity: "PROPERTY", entityId: id,
+    before, after: { locationVerifiedAt: null, reason: parse.data.reason },
+    ip: req.ip, ua: req.headers["user-agent"] as string,
+  });
+  res.json({ verifiedAt: null });
+}) as RequestHandler);
+
 router.post("/:id/reject", (async (req: AuthedRequest, res) => {
   const id = Number(req.params.id);
   if (!Number.isFinite(id)) return res.status(400).json({ error: "Invalid property ID" });

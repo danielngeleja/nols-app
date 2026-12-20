@@ -1,6 +1,7 @@
 import { prisma } from "@nolsaf/prisma";
 import { retentionFields } from "../lib/auditRetention.js";
 import { runNrmsWorker } from "../lib/nrmsWorkerHealth.js";
+import { recordPurgeCheckpoints } from "../lib/security/auditChain.js";
 
 const db = prisma as any;
 
@@ -13,7 +14,8 @@ async function deleteExpiredInBatches(
   delegate: any,
   where: Record<string, unknown>,
   batchSize: number,
-  maxBatches: number
+  maxBatches: number,
+  beforeDelete?: (ids: Array<number | bigint>) => Promise<unknown>
 ): Promise<{ count: number; batches: number; limitReached: boolean }> {
   let count = 0;
   let batches = 0;
@@ -27,6 +29,7 @@ async function deleteExpiredInBatches(
       take: batchSize,
     });
     if (rows.length === 0) break;
+    if (beforeDelete) await beforeDelete(rows.map((row: { id: number | bigint }) => row.id));
 
     const result = await delegate.deleteMany({
       where: {
@@ -54,7 +57,11 @@ export async function runAuditRetention(
 
   // Keep every select and delete as a short independent database operation.
   // Models are drained sequentially so one connection never receives concurrent work.
-  const auditLogs = await deleteExpiredInBatches(client.auditLog, due, batchSize, maxBatches);
+  // Chained rows leave a checkpoint first, so the verifier can tell a lawful
+  // purge from a deletion (docs/SECURITY_CENTRE_SPEC.md, A4).
+  const auditLogs = await deleteExpiredInBatches(client.auditLog, due, batchSize, maxBatches, (ids) =>
+    client.auditChainCheckpoint ? recordPurgeCheckpoints(client, ids) : Promise.resolve(0)
+  );
   const adminAudits = await deleteExpiredInBatches(client.adminAudit, due, batchSize, maxBatches);
   const workItems = await deleteExpiredInBatches(
     client.adminWorkItem,

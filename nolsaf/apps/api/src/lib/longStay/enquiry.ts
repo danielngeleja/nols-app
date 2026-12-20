@@ -11,6 +11,7 @@ import { randomBytes } from "node:crypto";
 import { z } from "zod";
 import { isLongStayPropertyType, longStayOpen } from "./fees.js";
 import { maskContacts } from "./tenancyService.js";
+import { MONTHLY_ON_SALE_WHERE } from "./leaseBlock.js";
 
 export class EnquiryError extends Error {
   constructor(message: string, readonly status = 400) {
@@ -51,7 +52,7 @@ export function checkVisitSlot(iso: string, now = new Date()): Date {
 export async function createEnquiry(db: any, input: { userId: number; propertyKey: string; kind: "QUESTION" | "VISIT"; text: string; slots?: string[] | null }, now = new Date()) {
   if (!longStayOpen()) throw new EnquiryError("Long stays are not open yet.", 403);
   const property = await db.property.findFirst({
-    where: { nrmsBookingKey: input.propertyKey, status: "APPROVED", rentalMode: "LONG_STAY" },
+    where: { nrmsBookingKey: input.propertyKey, status: "APPROVED", ...MONTHLY_ON_SALE_WHERE },
     select: { id: true, ownerId: true, type: true, title: true },
   });
   if (!property || !isLongStayPropertyType(property.type)) throw new EnquiryError("This home is not available for long stays.", 404);

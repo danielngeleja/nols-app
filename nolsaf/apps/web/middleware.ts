@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { buildAuthLoginRedirect } from "./lib/authLoginRedirect";
 import { signedInLoginDestination } from "./lib/postAuthRouting";
+import { withSignedClientIp } from "./lib/signedClientIp";
 
 function buildContentSecurityPolicy(nonce: string): string {
   const isProduction = process.env.NODE_ENV === "production";
@@ -64,16 +65,25 @@ function buildContentSecurityPolicy(nonce: string): string {
 
 // Browser API requests must retain the API's normal CSRF protections.
 // This middleware only allows the Next.js rewrite to proxy the request.
-// It deliberately adds no trusted headers to browser traffic.
+// The one header it adds is the visitor's own address, signed so the API can
+// tell it from anything a browser might send; it grants no other trust.
+async function proxyToApi(req: NextRequest) {
+  const headers = await withSignedClientIp(req.headers, {
+    secret: process.env.INTERNAL_PROXY_SECRET,
+    onEdge: Boolean(process.env.VERCEL),
+  });
+  return NextResponse.next({ request: { headers } });
+}
+
 export function middleware(req: NextRequest) {
   // API traffic is proxied by Next.js rewrites without a CSRF bypass.
-  // The rewrite runs after middleware and forwards the original request headers.
+  // The rewrite runs after middleware and forwards these request headers.
   const isApiProxy =
     req.nextUrl.pathname.startsWith("/api/") ||
     req.nextUrl.pathname.startsWith("/uploads/") ||
     req.nextUrl.pathname.startsWith("/webhooks/");
 
-  if (isApiProxy) return NextResponse.next();
+  if (isApiProxy) return proxyToApi(req);
 
   // Next reads the nonce from the request CSP and applies it to framework
   // scripts. The matching response header lets the browser enforce it. A new

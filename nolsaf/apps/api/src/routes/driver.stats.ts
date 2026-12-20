@@ -12,7 +12,9 @@ import {
   getPasswordChangeCooldownRemaining,
   isPasswordReused,
   recordPasswordChangeSuccess,
+  PASSWORD_CHANGE_LOCKOUT,
 } from '../lib/security.js';
+import { clearFailures, isLocked, recordFailure } from '../lib/securityCounter.js';
 import { validatePasswordWithSettings } from '../lib/securitySettings.js';
 import { hashPassword, verifyPassword, encrypt, decrypt, hashCode, verifyCode } from '../lib/crypto.js';
 import { backupCodeCandidates, generateBackupCodes, verifyTotp } from '../lib/totp.js';
@@ -1148,34 +1150,6 @@ const updateDriverProfile: RequestHandler = async (req, res) => {
 };
 router.put('/profile', updateDriverProfile as unknown as RequestHandler);
 
-interface DriverPasswordChangeAttempt {
-  failures: number;
-  lastFailure: number;
-  lockedUntil: number | null;
-}
-
-const driverPasswordChangeAttempts = new Map<number, DriverPasswordChangeAttempt>();
-
-function getDriverPasswordChangeAttempt(userId: number): DriverPasswordChangeAttempt {
-  const existing = driverPasswordChangeAttempts.get(userId);
-  if (existing) return existing;
-  const created = { failures: 0, lastFailure: 0, lockedUntil: null };
-  driverPasswordChangeAttempts.set(userId, created);
-  return created;
-}
-
-const driverPasswordAttemptCleanup = setInterval(() => {
-  const now = Date.now();
-  for (const [userId, attempt] of driverPasswordChangeAttempts.entries()) {
-    if (attempt.lockedUntil && now >= attempt.lockedUntil) {
-      driverPasswordChangeAttempts.delete(userId);
-    } else if (!attempt.lockedUntil && now - attempt.lastFailure > 60 * 60 * 1000) {
-      driverPasswordChangeAttempts.delete(userId);
-    }
-  }
-}, 60 * 1000);
-driverPasswordAttemptCleanup.unref?.();
-
 /** Security endpoints for drivers. */
 const postChangePassword: RequestHandler = async (req, res) => {
   const user = (req as AuthedRequest).user!;
@@ -1195,19 +1169,20 @@ const postChangePassword: RequestHandler = async (req, res) => {
   }
 
   try {
-    const attempt = getDriverPasswordChangeAttempt(user.id);
+    const lockSubject = String(user.id);
+    const lock = await isLocked(PASSWORD_CHANGE_LOCKOUT, lockSubject);
     const now = Date.now();
 
-    if (attempt.lockedUntil && now < attempt.lockedUntil) {
-      const remaining = Math.ceil((attempt.lockedUntil - now) / 1000);
+    if (lock.locked && lock.lockedUntil) {
+      const remaining = Math.ceil((lock.lockedUntil - now) / 1000);
       return res.status(429).json({
         error: `Too many failed attempts. Please wait ${remaining} seconds.`,
         reasons: [`Account temporarily locked. Try again in ${remaining} seconds.`],
-        lockedUntil: attempt.lockedUntil,
+        lockedUntil: lock.lockedUntil,
       });
     }
 
-    const cooldownRemaining = getPasswordChangeCooldownRemaining(user.id);
+    const cooldownRemaining = await getPasswordChangeCooldownRemaining(user.id);
     if (cooldownRemaining > 0) {
       const remaining = Math.ceil(cooldownRemaining / 60000);
       return res.status(429).json({
@@ -1226,25 +1201,21 @@ const postChangePassword: RequestHandler = async (req, res) => {
 
     const currentPasswordValid = await verifyPassword(account.passwordHash, currentPassword);
     if (!currentPasswordValid) {
-      attempt.failures += 1;
-      attempt.lastFailure = now;
-      if (attempt.failures >= 3) {
-        attempt.lockedUntil = now + 5 * 60 * 1000;
-        attempt.failures = 0;
+      const failure = await recordFailure(PASSWORD_CHANGE_LOCKOUT, lockSubject);
+      if (failure.lockedNow || failure.lockedUntil) {
         return res.status(429).json({
           error: 'Too many failed attempts. Account locked for 5 minutes.',
           reasons: ['Account temporarily locked due to multiple failed password change attempts.'],
-          lockedUntil: attempt.lockedUntil,
+          lockedUntil: failure.lockedUntil,
         });
       }
       return res.status(400).json({
         error: 'current password is incorrect',
-        reasons: [`Incorrect current password. ${3 - attempt.failures} attempt(s) remaining before lockout.`],
+        reasons: [`Incorrect current password. ${Math.max(0, PASSWORD_CHANGE_LOCKOUT.limit - failure.failures)} attempt(s) remaining before lockout.`],
       });
     }
 
-    attempt.failures = 0;
-    attempt.lockedUntil = null;
+    await clearFailures(PASSWORD_CHANGE_LOCKOUT, lockSubject);
 
     if (await verifyPassword(account.passwordHash, newPassword)) {
       return res.status(400).json({
@@ -1271,8 +1242,7 @@ const postChangePassword: RequestHandler = async (req, res) => {
       console.warn('driver.security.password history write failed', error);
     });
 
-    recordPasswordChangeSuccess(account.id);
-    driverPasswordChangeAttempts.delete(account.id);
+    await recordPasswordChangeSuccess(account.id);
     return res.json({
       ok: true,
       message: 'Password changed successfully',

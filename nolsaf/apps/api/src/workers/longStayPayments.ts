@@ -15,6 +15,7 @@ import { escalateOverdueClaims } from "../lib/longStay/claims.js";
 import { notifyAdmins } from "../lib/notifications.js";
 import { todayInEat } from "../lib/longStay/listing.js";
 import { lapseInspectionInvitations } from "../lib/longStay/inspection.js";
+import { reconcileLeaseBlocks } from "../lib/longStay/leaseBlock.js";
 
 const DEFAULT_INTERVAL_MS = 15 * 60 * 1000;
 
@@ -64,6 +65,8 @@ export async function runLongStayPayments(now = new Date()) {
       if (partner) await notifyUser(partner.userId, "long_stay_inspection_invite_lapsed", { propertyTitle: title }).catch(() => undefined);
     }
   }
+  // Monthly add-on: every lease's hold on the nightly calendar matches its tenancy (section 16.4).
+  await reconcileLeaseBlocks(prisma, todayInEat(now)).catch((err) => console.error("[longStayPayments] lease blocks:", err?.message));
   // Claims unpaid past 14 days: pause the landlord, recover from future payouts.
   await escalateOverdueClaims(prisma, now, async (claim) => {
     await notifyAdmins("long_stay_claim_overdue", { claimId: claim.id }).catch(() => undefined);
