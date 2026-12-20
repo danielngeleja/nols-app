@@ -23,6 +23,7 @@ function MoveInCheckbox({ checked, onChange, label }: { checked: boolean; onChan
 
 type Side = "TENANT" | "LANDLORD";
 export type MoveInView = {
+  events?: Array<{ by: string; type: string; at: string; photos?: string[] }>;
   ref: string;
   status: string;
   money: { currency: string; balanceDue: number } | null;
@@ -86,9 +87,16 @@ export default function MoveInPanel({ side, view, base, onChanged }: { side: Sid
     void post("confirm", "move-in/confirm", side === "TENANT" ? { balanceAmount: value, method, keysReceived: true, matchesListing: true } : { balanceAmount: value, method });
   };
 
+  const savedPhotos = (view.events ?? [])
+    .filter(event => event.type === "CONDITION_PHOTOS" && event.by === "YOU")
+    .sort((a, b) => Date.parse(b.at) - Date.parse(a.at))
+    .flatMap(event => event.photos ?? []);
+
   const uploadPhotos = async (files: FileList | null) => {
     if (!files?.length) return;
-    const picked = Array.from(files).slice(0, 12);
+    const picked = Array.from(files);
+    if (fileRef.current) fileRef.current.value = "";
+    if (picked.length > 12) { setError("Choose up to 12 photos at a time."); return; }
     if (picked.some((f) => !["image/jpeg", "image/png"].includes(f.type) || f.size > 2 * 1024 * 1024)) { setError("Use JPG or PNG photos up to 2MB each."); return; }
     setUploading(true);
     setError("");
@@ -106,7 +114,6 @@ export default function MoveInPanel({ side, view, base, onChanged }: { side: Sid
       setError("Could not upload the photos. Try again.");
     } finally {
       setUploading(false);
-      if (fileRef.current) fileRef.current.value = "";
     }
   };
 
@@ -190,9 +197,28 @@ export default function MoveInPanel({ side, view, base, onChanged }: { side: Sid
         <div className="flex flex-wrap items-center gap-2">
           <input ref={fileRef} type="file" accept="image/jpeg,image/png" multiple className="hidden" onChange={(e) => void uploadPhotos(e.target.files)} />
           <button type="button" disabled={uploading || busy === "photos"} onClick={() => fileRef.current?.click()} className={outline}>
-            {uploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Camera className="h-4 w-4" />} Add condition photos
+            {uploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Camera className="h-4 w-4" />} {uploading ? "Saving photos…" : savedPhotos.length ? "Add more photos" : "Add condition photos"}
           </button>
-          <span className="text-[12px] text-slate-500">Photos of each room on move-in day are your record if anything is disputed later.</span>
+          <span className="text-xs text-slate-600">Up to 12 JPG or PNG photos at a time, 2 MB each.</span>
+          <div role="status" className="w-full text-[13px] font-medium text-[#02665e]">
+            {savedPhotos.length ? (
+              <span className="flex items-center gap-1.5">
+                <CheckCircle2 className="size-4 shrink-0" aria-hidden />
+                {savedPhotos.length} {savedPhotos.length === 1 ? "photo" : "photos"} added by you · Saved in tenancy history
+              </span>
+            ) : <span className="font-normal text-slate-600">Your move-in photos will appear here and in your tenancy history.</span>}
+          </div>
+          {savedPhotos.length > 0 && (
+            <div className="flex max-h-56 w-full flex-wrap gap-2 overflow-y-auto p-1" aria-label="Your condition photos" role="group">
+              {savedPhotos.map((src, index) => (
+                <a key={src + index} href={src} target="_blank" rel="noopener noreferrer"
+                  className="block size-16 overflow-hidden rounded-lg border border-solid border-slate-200 bg-white focus-visible:ring-2 focus-visible:ring-teal-700 sm:size-20">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={src} alt={`Open condition photo ${index + 1} in a new tab`} className="size-full object-cover" loading="lazy" />
+                </a>
+              ))}
+            </div>
+          )}
         </div>
       ) : null}
 
