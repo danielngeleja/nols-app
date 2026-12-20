@@ -7,7 +7,7 @@ function db() {
   let id = 0;
   return {
     events,
-    tenancy: { updateMany: vi.fn(async () => ({ count: 1 })), findUnique: vi.fn(async () => null) },
+    tenancy: { updateMany: vi.fn(async (_args: any) => ({ count: 1 })), findUnique: vi.fn(async () => null) },
     propertyAvailabilityBlock: { deleteMany: vi.fn(), findMany: vi.fn(async () => []), create: vi.fn(), updateMany: vi.fn() },
     tenancyEvent: {
       create: vi.fn(async ({ data }: any) => { events.push({ id: ++id, createdAt: new Date(), ...data }); return data; }),

@@ -16,7 +16,7 @@ import type { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { rowToTerms } from "./listing.js";
 import { syncLeaseBlocksAfterMove } from "./leaseBlock.js";
-import { EMERGENCY_NUMBER, ISSUE_OUTCOMES, problemLabel, reportableReasons } from "./problemReasons.js";
+import { EMERGENCY_NUMBER, ISSUE_OUTCOMES, problemLabel, reasonOf, reportableReasons } from "./problemReasons.js";
 import { holdsBookingPayment, isTerminalTenancyStatus, isTenancyStatus, tenancyTransitionUpdate, type TenancyActor, type TenancyStatus } from "./tenancyState.js";
 
 export class TenancyError extends Error {
@@ -212,7 +212,7 @@ export async function tenancyView(db: any, tenancy: any, side: TenancySide) {
           .map((e: any) => {
             const d = e.data as any;
             const outcome = d?.ref ? outcomes.get(d.ref) : undefined;
-            return { label: problemLabel(d?.code) ?? "Problem", at: e.createdAt, held: e.type === "STATUS_DISPUTED", closed: Boolean(outcome), outcome: outcome ? ISSUE_OUTCOMES[outcome as keyof typeof ISSUE_OUTCOMES] ?? null : null };
+            return { label: problemLabel(d?.code) ?? "Problem", severity: reasonOf(d?.code ?? "")?.severity ?? "ISSUE", at: e.createdAt, held: e.type === "STATUS_DISPUTED", closed: Boolean(outcome), outcome: outcome ? ISSUE_OUTCOMES[outcome as keyof typeof ISSUE_OUTCOMES] ?? null : null };
           })
           .reverse()
           .slice(0, 10);

@@ -33,7 +33,7 @@ export type MoveInView = {
   problems?: {
     reasons: Array<{ code: string; label: string; severity: Severity }>;
     emergencyNumber: string;
-    mine: Array<{ label: string; at: string; held: boolean; closed: boolean; outcome: string | null }>;
+    mine: Array<{ label: string; severity?: Severity; at: string; held: boolean; closed: boolean; outcome: string | null }>;
   };
 };
 type Severity = "ISSUE" | "HOLD" | "EMERGENCY";
@@ -81,6 +81,10 @@ export default function MoveInPanel({ side, view, base, onChanged }: { side: Sid
   const picked = reasons.find((r) => r.code === code) ?? null;
   const police = view.problems?.emergencyNumber ?? "112";
   const canDispute = view.problems ? reasons.length > 0 : ["RESERVED", "MOVE_IN", "ACTIVE", "ENDING", "OVERDUE"].includes(view.status);
+  const myReports = view.problems?.mine ?? [];
+  const openCount = myReports.filter((r) => !r.closed).length;
+  const openDanger = myReports.some((r) => !r.closed && r.severity === "EMERGENCY");
+  const canReport = canDispute && view.status !== "MOVE_IN";
   const submitProblem = async () => {
     if (!picked) return;
     if (await post("dispute", "dispute", { code: picked.code, note: reason.trim() })) {
@@ -153,6 +157,12 @@ export default function MoveInPanel({ side, view, base, onChanged }: { side: Sid
             {mi.confirmedBy === "BOTH" ? "Both of you confirmed move-in." : mi.confirmedBy === "ADMIN" ? "NoLSAF confirmed move-in." : "Confirmed by one side after 72 hours with no reply."}
             {mi.balanceMismatch ? " The balance confirmed did not match the lease; NoLSAF is checking it." : ""}
           </p>
+          {mi.confirmedBy ? (
+            <p className="m-0 mt-2 flex flex-wrap gap-x-3 gap-y-1 border-0 border-t border-solid border-emerald-200/70 pt-2 text-[12px] text-emerald-800/80">
+              <span>Balance, landlord: <b className="font-semibold">{mi.landlordBalanceAmount != null ? money(mi.landlordBalanceAmount, m.currency) : "not confirmed"}</b></span>
+              <span>Tenant: <b className="font-semibold">{mi.tenantBalanceAmount != null ? money(mi.tenantBalanceAmount, m.currency) : "not confirmed"}</b></span>
+            </p>
+          ) : null}
         </div>
       ) : view.status === "DISPUTED" ? (
         <p className="m-0 flex items-start gap-2 rounded-md bg-amber-50 px-3 py-2.5 text-[13px] text-amber-900">
@@ -266,53 +276,70 @@ export default function MoveInPanel({ side, view, base, onChanged }: { side: Sid
             <button type="button" onClick={() => setProblem(false)} className={outline}>Back</button>
           </div>
         </div>
-      ) : canDispute && view.status !== "MOVE_IN" ? (
-        <button type="button" onClick={() => setProblem(true)} className="cursor-pointer border-0 bg-transparent p-0 text-[13px] font-semibold text-red-700 hover:underline [font-family:inherit]">Report a problem</button>
       ) : null}
 
-      {/* Just reported: in danger, the police number stays one tap away */}
-      {reported ? (
-        <div className={`flex flex-wrap items-center gap-2 rounded-md px-3 py-2.5 text-[13px] ${reported === "EMERGENCY" ? "bg-red-50 text-red-900" : "bg-emerald-50 text-emerald-900"}`}>
-          <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden />
-          <span className="min-w-0 flex-1">{reported === "HOLD" ? "Reported. Everything is on hold while NoLSAF talks to both of you." : reported === "EMERGENCY" ? "Reported. NoLSAF has been alerted and will call you." : "Reported. NoLSAF will follow it up with both of you."}</span>
-          {reported === "EMERGENCY" ? <a href={`tel:${police}`} className="inline-flex h-8 items-center gap-1.5 rounded-md bg-red-600 px-3 text-[13px] font-bold text-white no-underline"><PhoneCall className="h-3.5 w-3.5" aria-hidden />{police}</a> : null}
-        </div>
-      ) : null}
+      {/* Problems: report button, the just-reported note and every report with where it stands, in one card */}
+      {!problem && (canReport || reported || myReports.length) ? (
+        <section aria-label="Problems" className={`overflow-hidden rounded-lg border border-solid bg-white ${reported === "EMERGENCY" || openDanger ? "border-red-200" : "border-slate-200"}`}>
+          <header className="flex items-center gap-2 px-3 py-2.5">
+            <span className={`grid size-7 shrink-0 place-items-center rounded-md ${openDanger ? "bg-red-50 text-red-600" : "bg-slate-100 text-slate-500"}`}><AlertTriangle className="h-3.5 w-3.5" aria-hidden /></span>
+            <p className="m-0 min-w-0 flex-1 text-[13px] font-semibold text-slate-900">
+              Problems{myReports.length ? <span className="ml-1.5 font-normal text-slate-500">{openCount ? `${openCount} open` : "all closed"}</span> : null}
+            </p>
+            {canReport ? (
+              <button type="button" onClick={() => { setProblem(true); setReported(null); }} className={`${btn} h-8 border border-solid border-red-200 bg-white px-2.5 text-red-700 hover:bg-red-50`}>Report a problem</button>
+            ) : null}
+          </header>
 
-      {/* Your reports and what became of them */}
-      {view.problems?.mine.length ? (
-        <ul className="m-0 list-none space-y-1 p-0">
-          {view.problems.mine.map((r, i) => (
-            <li key={r.at + i} className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12.5px]">
-              <span className={`inline-block h-2 w-2 shrink-0 rounded-full ${r.closed ? "bg-emerald-500" : r.held ? "bg-amber-500" : "bg-sky-500"}`} aria-hidden />
-              <span className="font-semibold text-slate-800">{r.label}</span>
-              <span className="text-slate-500">{r.closed ? `Closed: ${r.outcome ?? "done"}` : r.held ? "On hold for NoLSAF" : "NoLSAF is following up"} · {day(r.at)}</span>
-            </li>
-          ))}
-        </ul>
+          {/* Just reported: in danger, the police number stays one tap away */}
+          {reported ? (
+            <div className={`flex flex-col gap-2 border-0 border-t border-solid px-3 py-2.5 text-[13px] sm:flex-row sm:items-center ${reported === "EMERGENCY" ? "border-red-100 bg-red-50 text-red-900" : "border-emerald-100 bg-emerald-50 text-emerald-900"}`}>
+              <span className="flex min-w-0 flex-1 items-start gap-2"><CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />{reported === "HOLD" ? "Reported. Everything is on hold while NoLSAF talks to both of you." : reported === "EMERGENCY" ? "Reported. NoLSAF has been alerted and will call you." : "Reported. NoLSAF will follow it up with both of you."}</span>
+              {reported === "EMERGENCY" ? <a href={`tel:${police}`} className="inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-md bg-red-600 px-3 text-[13px] font-bold text-white no-underline hover:bg-red-700"><PhoneCall className="h-3.5 w-3.5" aria-hidden />Police {police}</a> : null}
+            </div>
+          ) : null}
+
+          {myReports.length ? (
+            <ul className="m-0 list-none divide-y divide-slate-100 border-0 border-t border-solid border-slate-100 p-0">
+              {myReports.map((r, i) => {
+                const danger = r.severity === "EMERGENCY";
+                const Icon = danger ? Siren : r.held ? Lock : Wrench;
+                const pill = r.closed ? "bg-emerald-50 text-emerald-800" : r.held ? "bg-amber-50 text-amber-800" : danger ? "bg-red-50 text-red-700" : "bg-sky-50 text-sky-800";
+                return (
+                  <li key={r.at + i} className="flex items-start gap-2.5 px-3 py-2.5">
+                    <Icon className={`mt-0.5 h-4 w-4 shrink-0 ${r.closed ? "text-slate-400" : danger ? "text-red-600" : r.held ? "text-amber-600" : "text-sky-600"}`} aria-hidden />
+                    <div className="min-w-0 flex-1 sm:flex sm:items-center sm:gap-3">
+                      <div className="min-w-0 sm:flex-1">
+                        <p className={`m-0 text-[13px] font-semibold ${r.closed ? "text-slate-600" : "text-slate-900"}`}>{r.label}</p>
+                        <p className="m-0 text-[11.5px] text-slate-500">{day(r.at)}</p>
+                      </div>
+                      <span className={`mt-1 inline-flex w-fit max-w-full rounded-full px-2 py-0.5 text-[11.5px] font-semibold sm:mt-0 ${pill}`}>
+                        {r.closed ? r.outcome ?? "Closed" : r.held ? "On hold" : "Following up"}
+                      </span>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          ) : null}
+        </section>
       ) : null}
 
       {/* Condition photos */}
       {canPhoto ? (
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-col gap-2 rounded-lg border border-solid border-slate-200 px-3 py-2.5 sm:flex-row sm:items-center">
           <input ref={fileRef} type="file" accept="image/jpeg,image/png" multiple className="hidden" onChange={(e) => void uploadPhotos(e.target.files)} />
-          <button type="button" disabled={uploading || busy === "photos"} onClick={() => fileRef.current?.click()} className={outline}>
-            {uploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Camera className="h-4 w-4" />} {uploading ? "Saving photos…" : photoCount ? "Add more photos" : "Add condition photos"}
-          </button>
-          <span className="text-xs text-slate-600">Up to 12 JPG or PNG photos at a time, 2 MB each.</span>
-          <div role="status" className="w-full text-[13px] font-medium text-[#02665e]">
-            {photoCount ? (
-              <span className="flex items-center gap-1.5">
-                <CheckCircle2 className="size-4 shrink-0" aria-hidden />
-                {photoCount} {photoCount === 1 ? "photo" : "photos"} uploaded · Saved in tenancy history
-              </span>
-            ) : <span className="font-normal text-slate-600">You can view your photos in tenancy history.</span>}
+          <div role="status" className="min-w-0 flex-1">
+            <p className={`m-0 flex items-center gap-1.5 text-[13px] font-semibold ${photoCount ? "text-[#02665e]" : "text-slate-900"}`}>
+              {photoCount ? <CheckCircle2 className="size-4 shrink-0" aria-hidden /> : <Camera className="size-4 shrink-0 text-slate-500" aria-hidden />}
+              {photoCount ? `${photoCount} condition ${photoCount === 1 ? "photo" : "photos"} saved` : "Condition photos"}
+            </p>
+            <p className="m-0 mt-0.5 text-[11.5px] text-slate-500">JPG or PNG, up to 12 at a time, 2 MB each. Kept in tenancy history.</p>
           </div>
+          <button type="button" disabled={uploading || busy === "photos"} onClick={() => fileRef.current?.click()} className={`${outline} w-full shrink-0 sm:w-auto`}>
+            {uploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Camera className="h-4 w-4" />} {uploading ? "Saving photos…" : photoCount ? "Add more" : "Add photos"}
+          </button>
         </div>
-      ) : null}
-
-      {view.status === "ACTIVE" && mi.confirmedBy ? (
-        <p className="m-0 flex items-center gap-1.5 text-[12px] text-slate-500"><CheckCircle2 className="h-3.5 w-3.5" />Balance confirmed: {mi.landlordBalanceAmount != null ? `landlord ${money(mi.landlordBalanceAmount, m.currency)}` : "landlord not confirmed"} · {mi.tenantBalanceAmount != null ? `tenant ${money(mi.tenantBalanceAmount, m.currency)}` : "tenant not confirmed"}</p>
       ) : null}
 
       {error ? <p className="m-0 text-[13px] text-red-700">{error}</p> : null}
