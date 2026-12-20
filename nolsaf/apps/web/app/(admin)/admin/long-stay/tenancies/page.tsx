@@ -10,10 +10,12 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import AdminNotificationTarget from "@/components/longStay/AdminNotificationTarget";
 import Link from "next/link";
-import { AlertTriangle, ArrowUpRight, CalendarDays, CalendarX2, CheckCircle2, HandCoins, History, Home, Inbox, KeyRound, List, Loader2, Phone, RefreshCw, ShieldCheck, Undo2, Users, Wallet, X } from "lucide-react";
+import { AlertTriangle, ArrowUpRight, CalendarDays, CalendarX2, CheckCircle2, HandCoins, History, Home, Inbox, KeyRound, List, Loader2, Lock, Phone, PhoneCall, Printer, RefreshCw, ShieldCheck, Siren, Undo2, Users, Wallet, Wrench, X } from "lucide-react";
+import { adminReportPrintStyles, buildAdminReportHeader, openAdminReportPrintWindow, renderAndPrintAdminReport } from "@/lib/adminReportPrint";
+import { escapeHtml } from "@/utils/html";
 import apiClient from "@/lib/apiClient";
 
-type View = "payouts" | "disputes" | "refunds" | "movein" | "ending" | "claims" | "all";
+type View = "payouts" | "disputes" | "reports" | "refunds" | "movein" | "ending" | "claims" | "all";
 type Item = {
   ref: string;
   status: string;
@@ -47,7 +49,12 @@ type Item = {
   moveIn?: { landlordMethod: string | null; tenantMethod: string | null; keysReceived: boolean | null; matchesListing: boolean | null };
   cancel?: { by: string | null; reason: string | null } | null;
   tenantId?: { status: string; idType: string; expiresOn: string | null } | null;
+  /** Open reports that froze nothing (problems.ts): reason, who, note, the outcomes that fit. */
+  reports?: Report[];
+  /** What the current dispute is about, and the decisions that answer it (null outcomes = older free-text dispute). */
+  dispute?: { code: string | null; label: string | null; note: string | null; side: string | null; statusBefore: string | null; aboutHome: boolean; outcomes: Array<{ code: string; label: string; to: string[]; payout: string }> | null } | null;
 };
+type Report = { ref: string; code: string; label: string; severity: "ISSUE" | "HOLD" | "EMERGENCY"; side: string; note: string; at: string; outcomes: Array<{ code: string; label: string }> };
 
 /** The journey every tenancy follows; the card shows where this one is. */
 const JOURNEY: Array<{ key: string; label: string; at: (i: Item) => string | null | undefined }> = [
@@ -109,6 +116,7 @@ function Journey({ item }: { item: Item }) {
 const TABS: Array<{ key: View; label: string; Icon: typeof Wallet }> = [
   { key: "payouts", label: "Payouts", Icon: Wallet },
   { key: "disputes", label: "Problems", Icon: AlertTriangle },
+  { key: "reports", label: "Reports", Icon: Siren },
   { key: "refunds", label: "Refunds owed", Icon: Undo2 },
   { key: "movein", label: "Moving in", Icon: KeyRound },
   { key: "ending", label: "Ending", Icon: CalendarX2 },
@@ -117,7 +125,7 @@ const TABS: Array<{ key: View; label: string; Icon: typeof Wallet }> = [
 ];
 const PAYOUT_LABEL: Record<string, string> = { NONE: "Not paid", HELD: "Held", READY: "Ready to approve", REVIEW: "Needs review", APPROVED: "In Disbursements", RELEASED: "Sent", REFUND_DUE: "Refund owed", REFUNDED: "Refunded" };
 const STAY_LABEL: Record<string, string> = { OFFERED: "Awaiting landlord", ACCEPTED: "Lease to sign", AWAITING_PAYMENT: "Awaiting payment", RESERVED: "Reserved", MOVE_IN: "Moving in", ACTIVE: "Active", ENDING: "Ending", ENDED: "Ended", CANCELLED: "Cancelled", DISPUTED: "Problem reported", OVERDUE: "Overdue" };
-const EVENT_TITLE: Record<string, string> = { RESERVATION_REQUESTED: "Reservation requested", ACCEPTED: "Landlord confirmed", LEASE_ACCEPTED: "Lease signed", AWAITING_PAYMENT: "Both signatures received", RESERVED: "Card payment received", MOVE_IN: "Move-in opened", ACTIVE: "Move-in confirmed", PAYOUT_PAID: "Payout sent", PAYOUT_RECORDED: "Bank payout recorded" };
+const EVENT_TITLE: Record<string, string> = { RESERVATION_REQUESTED: "Reservation requested", ACCEPTED: "Landlord confirmed", LEASE_ACCEPTED: "Lease signed", AWAITING_PAYMENT: "Both signatures received", RESERVED: "Card payment received", MOVE_IN: "Move-in opened", ACTIVE: "Move-in confirmed", PAYOUT_PAID: "Payout sent", PAYOUT_RECORDED: "Bank payout recorded", ISSUE_REPORTED: "Problem reported (nothing frozen)", ISSUE_RESOLVED: "Report closed" };
 
 function PayoutStatus({ status }: { status: string }) {
   const tone = status === "REVIEW" || status === "REFUND_DUE" ? "bg-amber-50 text-amber-900"
@@ -135,6 +143,7 @@ function day(iso: string | null) {
 const EMPTY: Record<View, { title: string; text: string }> = {
   payouts: { title: "No payouts waiting", text: "A landlord's first month shows here once the tenant has moved in." },
   disputes: { title: "No problems reported", text: "When a tenant or landlord reports a problem, the money is held here for your decision." },
+  reports: { title: "No reports to follow up", text: "Repairs, late rent, danger and other reports that freeze nothing show here until you close them." },
   refunds: { title: "No refunds owed", text: "Cancelled bookings that owe the tenant money show here until you pay them back." },
   movein: { title: "Nobody moving in", text: "Paid bookings waiting for move-in day and both confirmations." },
   ending: { title: "No stays ending", text: "Stays with notice given or past their end date show here." },
@@ -188,7 +197,7 @@ function TenancyQueue({ initialView, target, claim }: { initialView: View; targe
     ]);
   };
 
-  const attention = (counts.payouts ?? 0) + (counts.disputes ?? 0) + (counts.refunds ?? 0);
+  const attention = (counts.payouts ?? 0) + (counts.disputes ?? 0) + (counts.reports ?? 0) + (counts.refunds ?? 0);
   return (
     <div id="ls-tenancies" className="w-full min-w-0 space-y-4">
       <style>{`#ls-tenancies, #ls-tenancies * { box-sizing: border-box; }`}</style>
@@ -223,14 +232,15 @@ function TenancyQueue({ initialView, target, claim }: { initialView: View; targe
       ) : (
         /* Queue track: pick what to work on; the urgent ones say so */
         <section className="rounded-lg border border-solid border-neutral-200 bg-white p-2">
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 xl:grid-cols-7">
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 xl:grid-cols-8">
             {TABS.map((t) => {
               const on = view === t.key;
               const value = t.key === "all" ? null : counts[t.key];
-              const urgent = (t.key === "payouts" || t.key === "disputes" || t.key === "refunds" || t.key === "claims") && (value ?? 0) > 0;
+              const urgent = (t.key === "payouts" || t.key === "disputes" || t.key === "reports" || t.key === "refunds" || t.key === "claims") && (value ?? 0) > 0;
               const hint: Record<View, string> = {
                 payouts: "First month to approve",
                 disputes: "Money held for a decision",
+                reports: "To follow up, nothing frozen",
                 refunds: "Owed back to tenants",
                 movein: "Paid, moving in soon",
                 ending: "Notice given or overdue",
@@ -316,6 +326,97 @@ function TenancyDialog({ item, onClose, onChanged }: { item: Item; onClose: () =
 
 type TenancyEvent = { actorRole: string; type: string; toStatus?: string | null; createdAt: string; data?: { reason?: string; note?: string } | null };
 
+function activityDetails(event: TenancyEvent) {
+  const status = event.type.startsWith("STATUS_") ? event.toStatus || event.type.slice(7) : event.type;
+  const problem = status === "DISPUTED";
+  const title = EVENT_TITLE[event.type] ?? EVENT_TITLE[status] ?? STAY_LABEL[status] ?? event.type.replace(/_/g, " ").toLowerCase();
+  const actor = event.actorRole === "SYSTEM" ? "NoLSAF System" : event.actorRole === "ADMIN" ? "NoLSAF Admin" : softenCaps(event.actorRole);
+  const badge = problem ? "bg-red-100 text-red-900" : event.actorRole === "TENANT" ? "bg-teal-50 text-teal-800" : event.actorRole === "LANDLORD" ? "bg-indigo-50 text-indigo-800" : "bg-slate-100 text-slate-700";
+  return { title, actor, problem, badge };
+}
+
+function tenancyReport(i: Item, events: TenancyEvent[]) {
+  const t = i.timeline ?? {};
+  const stamp = (value?: string | null) => value ? new Date(value).toLocaleString("en-GB", {
+    timeZone: "Africa/Dar_es_Salaam", day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit",
+  }) + " EAT" : "—";
+  const now = new Date();
+  const generatedAt = stamp(now.toISOString());
+  const amount = (value?: number | null) => money(value, i.currency);
+  const yes = (value?: boolean | null) => value == null ? "—" : value ? "Yes" : "No";
+  const label = (value?: string | null) => value ? softenCaps(value.replace(/_/g, " ")) : "—";
+  const header = buildAdminReportHeader({
+    logoUrl: new URL("/assets/NoLS2025-04.png", window.location.origin).href,
+    eyebrow: "NoLSAF · Long stays", title: "Tenancy record",
+    description: [i.home, i.area].filter(Boolean).join(" · "),
+    reportRef: i.ref, reportId: "TEN-" + now.getTime(), generatedAt,
+    classification: "Confidential · Admin only", periodLabel: "Lease period",
+    from: day(i.moveInDate), to: day(i.endDate ?? null),
+    scope: [
+      { label: "Tenancy status", value: STAY_LABEL[i.status] ?? i.status },
+      { label: "Monthly rent", value: amount(i.monthlyRent) },
+      { label: "Landlord payout status", value: PAYOUT_LABEL[i.payoutStatus] ?? i.payoutStatus },
+    ],
+  });
+  const section = (title: string, fields: [string, string | number | null | undefined][]) =>
+    `<section><h2>${escapeHtml(title)}</h2><dl>${fields.map(([name, value]) =>
+      `<div><dt>${escapeHtml(name)}</dt><dd>${escapeHtml(String(value ?? "—"))}</dd></div>`).join("")}</dl></section>`;
+  const rows = events.map(event => {
+    const { title, actor, problem } = activityDetails(event);
+    const details = [event.data?.reason, event.data?.note].filter(Boolean).map(note => `<p>${escapeHtml(note)}</p>`).join("");
+    return `<tr class="${problem ? "problem" : ""}"><td><strong>${escapeHtml(title)}</strong>${details}</td><td>${escapeHtml(actor)}</td><td>${escapeHtml(stamp(event.createdAt))}</td></tr>`;
+  }).join("");
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>NoLSAF tenancy ${escapeHtml(i.ref)}</title>
+    <style>${adminReportPrintStyles("portrait")}
+      .reportDocument {overflow-wrap:anywhere}
+      .facts {display:grid; grid-template-columns:1fr 1fr; gap:12px; margin:14px 0}
+      .facts section {break-inside:avoid; border:1px solid var(--line); border-radius:7px; padding:10px}
+      .reportDocument h2 {font-size:13px; color:var(--brand); margin:0 0 5px; break-after:avoid}
+      dl,dd {margin:0} dl div {display:grid;grid-template-columns:44% 1fr;gap:6px;padding:4px 0;border-top:1px solid var(--line-soft)}
+      dt {color:var(--muted)} dd {text-align:right;font-weight:bold}
+      thead {display:table-header-group} tr,footer {break-inside:avoid}
+      thead th {font-size:9px} tbody td {font-size:10px} td p {white-space:pre-wrap;margin-top:3px}
+      .problem td,.warning {background:#fff1f2;color:#991b1b}
+      .warning {padding:7px;margin-bottom:8px;border-left:3px solid #be123c}
+      footer {margin-top:14px;padding-top:8px;border-top:1px solid var(--line);color:var(--muted)}
+    </style></head><body><main class="reportPage"><div class="reportDocument">${header}
+    <div class="facts">
+    ${section("Parties and terms", [
+      ["Tenant", i.tenant.name], ["Tenant phone", i.tenant.phone], ["Landlord", i.landlord.name], ["Landlord phone", i.landlord.phone],
+      ["Tenant ID", i.tenantId ? label(i.tenantId.idType) + " · " + label(i.tenantId.status) : "None on file"],
+      ["ID expires", day(i.tenantId?.expiresOn ?? null)], ["Term (months)", i.termMonths], ["Months upfront", i.upfrontMonths],
+      ["Lease version", i.leaseVersion], ["Lease fingerprint", i.leaseFingerprint],
+    ])}
+    ${section("Payments and payout", [
+      ["Booking amount", amount(i.bookingAmount)], ["Paid to NoLSAF", amount(i.paidAmount)], ["Tenant fee", amount(i.tenantFee)],
+      ["Payment due", stamp(t.paymentDueAt)], ["Payment received", stamp(t.paidAt)], ["Move-in balance", amount(i.balanceDue)],
+      ["Landlord commission", amount(i.landlordCommission)], ["Payout deduction", amount(i.payoutDeduction)],
+      ["Landlord payout", amount(i.landlordPayout)], ["Payout released", stamp(i.payoutReleasedAt)],
+    ])}
+    ${section("Lease timeline", [
+      ["Reserved", stamp(t.offeredAt)], ["Landlord confirmed", stamp(t.offerAcceptedAt)],
+      ["Landlord signed", stamp(t.landlordLeaseAcceptedAt)], ["Tenant signed", stamp(t.tenantLeaseAcceptedAt)],
+      ["Move-in confirmed", stamp(t.moveInConfirmedAt)], ["Problem reported", stamp(i.disputedAt)],
+      ["Notice given", stamp(t.noticeGivenAt)], ["Ended", stamp(t.endedAt)], ["Cancelled", stamp(t.cancelledAt)],
+      ["Cancelled by", label(i.cancel?.by)], ["Cancellation reason", i.cancel?.reason],
+    ])}
+    ${section("Move-in checks", [
+      ["Confirmed by", label(i.moveInConfirmedBy)], ["Tenant confirmed", stamp(t.tenantConfirmedAt)],
+      ["Tenant reported", amount(i.tenantBalanceAmount)], ["Tenant method", label(i.moveIn?.tenantMethod)],
+      ["Landlord confirmed", stamp(t.landlordConfirmedAt)], ["Landlord reported", amount(i.landlordBalanceAmount)],
+      ["Landlord method", label(i.moveIn?.landlordMethod)], ["Keys received", yes(i.moveIn?.keysReceived)],
+      ["Matches listing", yes(i.moveIn?.matchesListing)], ["Balance mismatch", yes(i.balanceMismatch)],
+    ])}
+    </div>
+    ${i.balanceMismatch ? '<p class="warning">Reported balance differs from the lease. Check with both parties before payout.</p>' : ""}
+    <h2>Tenancy activity</h2>
+    ${events.length >= 500 ? '<p class="warning">Only the first 500 activity records are available in this report.</p>' : ""}
+    <table><thead><tr><th>Activity and notes</th><th style="width:20%">Respondent</th><th style="width:26%">Date and time</th></tr></thead>
+    <tbody>${rows || '<tr><td colspan="3">No activity recorded.</td></tr>'}</tbody></table>
+    <footer>NoLSAF · Confidential tenancy record · ${escapeHtml(i.ref)} · Generated ${escapeHtml(generatedAt)}<br>All times are East Africa Time. A dash indicates a value that was not recorded or does not apply.</footer>
+    </div></main></body></html>`;
+}
+
 function TenancyCard({ item, onChanged, onClose }: { item: Item; onChanged: () => Promise<void>; onClose?: () => void }) {
   const [mode, setMode] = useState<"manual" | "resolve" | "history" | "claim" | null>(null);
   const [claimKind, setClaimKind] = useState("UNUSED_RENT");
@@ -326,6 +427,10 @@ function TenancyCard({ item, onChanged, onClose }: { item: Item; onChanged: () =
   const [payout, setPayout] = useState("READY");
   const [note, setNote] = useState("");
   const [reinspect, setReinspect] = useState(false);
+  const [outcome, setOutcome] = useState("");
+  const [closing, setClosing] = useState<Report | null>(null);
+  const [reportOutcome, setReportOutcome] = useState("");
+  const [reportNote, setReportNote] = useState("");
   const [events, setEvents] = useState<TenancyEvent[] | null>(null);
   const [historyError, setHistoryError] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -346,11 +451,36 @@ function TenancyCard({ item, onChanged, onClose }: { item: Item; onChanged: () =
     }
   };
 
+  const fetchEvents = () => apiClient.get<{ events: TenancyEvent[] }>(`/api/admin/long-stay/tenancies/${encodeURIComponent(item.ref)}/events`);
+  const [printing, setPrinting] = useState(false);
+  const printRecord = async () => {
+    const popup = openAdminReportPrintWindow({ heading: "Preparing tenancy record", hideSteps: true });
+    if (!popup) {
+      setMessage({ tone: "error", text: "Allow pop-ups for NoLSAF to print this tenancy." });
+      return;
+    }
+    setPrinting(true);
+    try {
+      const [record, history] = await Promise.all([
+        apiClient.get<{ items: Item[] }>("/api/admin/long-stay/tenancies", { params: { view: "all", ref: item.ref } }),
+        fetchEvents(),
+      ]);
+      const current = record.data.items.find(entry => entry.ref === item.ref);
+      if (!current || !Array.isArray(history.data.events)) throw new Error("Incomplete report");
+      if (!popup.closed) await renderAndPrintAdminReport(popup, tenancyReport(current, history.data.events));
+    } catch {
+      popup.close();
+      setMessage({ tone: "error", text: "Could not prepare the tenancy record. Please retry." });
+    } finally {
+      setPrinting(false);
+    }
+  };
+
   const loadHistory = async () => {
     setHistoryError(false);
     setEvents(null);
     try {
-      const response = await apiClient.get<{ events: TenancyEvent[] }>(`/api/admin/long-stay/tenancies/${encodeURIComponent(item.ref)}/events`);
+      const response = await fetchEvents();
       setEvents(response.data.events);
     } catch {
       setHistoryError(true);
@@ -361,6 +491,19 @@ function TenancyCard({ item, onChanged, onClose }: { item: Item; onChanged: () =
     setMode("history");
     void loadHistory();
   };
+
+  // A dispute with a reason is decided by an outcome that answers it; the outcome fixes the payout and limits where the tenancy goes.
+  const fits = item.status === "DISPUTED" ? item.dispute?.outcomes ?? null : null;
+  const chosen = fits?.find((o) => o.code === outcome) ?? null;
+  const pickOutcome = (o: NonNullable<typeof fits>[number]) => {
+    setOutcome(o.code);
+    setPayout(o.payout);
+    const back = item.dispute?.statusBefore;
+    setTo(back && o.to.includes(back) ? back : o.to[0]);
+    setReinspect(o.code === "CANCEL_REFUND" && Boolean(item.dispute?.aboutHome));
+  };
+  const openReports = item.reports ?? [];
+  const emergency = openReports.some((r) => r.severity === "EMERGENCY");
 
   const payable = ["READY", "REVIEW"].includes(item.payoutStatus) || item.payoutStatus === "APPROVED";
   const btn = "inline-flex h-8 cursor-pointer items-center justify-center gap-1.5 rounded-md px-3 text-[13px] font-semibold disabled:opacity-50 [font-family:inherit]";
@@ -389,6 +532,11 @@ function TenancyCard({ item, onChanged, onClose }: { item: Item; onChanged: () =
             );
           })()}
           <span className="hidden font-mono text-[10.5px] text-white/40 md:inline" title={item.ref}>{item.ref.slice(0, 11)}…</span>
+          <button type="button" disabled={printing || busy} onClick={() => void printRecord()} aria-label="Print tenancy record"
+            className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-md border border-solid border-white/30 bg-white/10 px-2.5 text-xs font-semibold text-white hover:bg-white/20 disabled:opacity-60">
+            {printing ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Printer className="size-4" aria-hidden />}
+            {printing ? "Preparing…" : "Print"}
+          </button>
           {onClose && <button type="button" onClick={onClose} aria-label="Close tenancy" className="ml-1 grid size-7 shrink-0 cursor-pointer place-items-center rounded border border-solid border-white/20 bg-white/5 text-white hover:bg-white/15"><X className="size-3.5" aria-hidden /></button>}
         </div>
       </header>
@@ -451,6 +599,65 @@ function TenancyCard({ item, onChanged, onClose }: { item: Item; onChanged: () =
         </section>
       </div>
 
+      {/* What was reported: the reason, who said it, and the calls to make */}
+      {(item.status === "DISPUTED" && item.dispute) || openReports.length ? (
+        <section aria-label="Reported problems" className={`mx-4 mb-4 overflow-hidden rounded-lg border border-solid sm:mx-5 ${emergency ? "border-red-300" : "border-slate-200"}`}>
+          {emergency ? (
+            <div className="flex flex-wrap items-center gap-2 bg-red-600 px-3.5 py-2.5 text-white">
+              <Siren className="size-4 shrink-0" aria-hidden />
+              <span className="min-w-0 flex-1 text-[13px] font-bold">Danger reported. Call now.</span>
+              {[{ who: "Tenant", phone: item.tenant.phone }, { who: "Landlord", phone: item.landlord.phone }].filter((p) => p.phone).map((p) => (
+                <a key={p.who} href={`tel:${p.phone}`} className="inline-flex h-8 items-center gap-1.5 rounded-md bg-white px-2.5 text-xs font-bold text-red-700 no-underline hover:bg-red-50"><PhoneCall className="size-3.5" aria-hidden />{p.who}</a>
+              ))}
+              <a href="tel:112" className="inline-flex h-8 items-center gap-1.5 rounded-md border border-solid border-white/50 px-2.5 text-xs font-bold text-white no-underline hover:bg-white/10"><Siren className="size-3.5" aria-hidden />Police 112</a>
+            </div>
+          ) : null}
+          <ul className="m-0 list-none divide-y divide-slate-100 p-0">
+            {item.status === "DISPUTED" && item.dispute ? (
+              <li className="flex items-start gap-3 bg-amber-50/60 px-3.5 py-3">
+                <span className="grid size-8 shrink-0 place-items-center rounded-md bg-amber-100 text-amber-800"><Lock className="size-4" aria-hidden /></span>
+                <div className="min-w-0 flex-1">
+                  <p className="m-0 text-sm font-bold text-slate-950">{item.dispute.label ?? "Problem reported"}<span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-semibold text-amber-900">Frozen</span></p>
+                  {item.dispute.note ? <p className="m-0 mt-0.5 break-words text-[13px] text-slate-700">{item.dispute.note}</p> : null}
+                  <p className="m-0 mt-0.5 text-[11.5px] text-slate-500">By the {item.dispute.side === "ADMIN" ? "NoLSAF team" : (item.dispute.side ?? "party").toLowerCase()}{item.disputedAt ? ` · ${whenEat(item.disputedAt)}` : ""}</p>
+                </div>
+              </li>
+            ) : null}
+            {openReports.map((r) => (
+              <li key={r.ref} className="px-3.5 py-3">
+                <div className="flex items-start gap-3">
+                  <span className={`grid size-8 shrink-0 place-items-center rounded-md ${r.severity === "EMERGENCY" ? "bg-red-100 text-red-700" : "bg-sky-50 text-sky-800"}`}>{r.severity === "EMERGENCY" ? <Siren className="size-4" aria-hidden /> : <Wrench className="size-4" aria-hidden />}</span>
+                  <div className="min-w-0 flex-1">
+                    <p className="m-0 text-sm font-bold text-slate-950">{r.label}</p>
+                    <p className="m-0 mt-0.5 break-words text-[13px] text-slate-700">{r.note}</p>
+                    <p className="m-0 mt-0.5 text-[11.5px] text-slate-500">By the {r.side.toLowerCase()} · {whenEat(r.at)} · nothing frozen</p>
+                  </div>
+                  {closing?.ref !== r.ref ? <button type="button" onClick={() => { setClosing(r); setReportOutcome(""); setReportNote(""); }} className={outline}>Close</button> : null}
+                </div>
+                {closing?.ref === r.ref ? (
+                  <div className="mt-3 pl-11">
+                    <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Outcome">
+                      {r.outcomes.map((o) => (
+                        <button key={o.code} type="button" role="radio" aria-checked={reportOutcome === o.code} onClick={() => setReportOutcome(o.code)}
+                          className={`h-8 cursor-pointer rounded-md border border-solid px-2.5 text-xs font-semibold [font-family:inherit] ${reportOutcome === o.code ? (o.code === "FREEZE" || o.code === "POLICE" ? "border-red-600 bg-red-600 text-white" : "border-[#02665e] bg-[#02665e] text-white") : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"}`}>
+                          {o.label}
+                        </button>
+                      ))}
+                    </div>
+                    <textarea value={reportNote} onChange={(e) => setReportNote(e.target.value)} maxLength={500} rows={2} aria-label="What was done (kept on record)" placeholder="What was done (kept on record)"
+                      className="mt-2 w-full resize-y rounded-md border border-solid border-slate-300 px-2.5 py-2 text-sm outline-none focus:border-[#02665e] [font-family:inherit]" />
+                    <div className="mt-2 flex gap-2">
+                      <button type="button" disabled={busy || !reportOutcome || reportNote.trim().length < 10} onClick={() => call("reports/close", { ref: r.ref, outcome: reportOutcome, note: reportNote.trim() }, "Report closed.")} className={`${btn} border-0 bg-[#02665e] text-white hover:bg-[#014e47]`}>Save outcome</button>
+                      <button type="button" onClick={() => setClosing(null)} className={outline}>Cancel</button>
+                    </div>
+                  </div>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
+
       {mode === "manual" ? (
         <div className="border-0 border-t border-solid border-slate-100 p-4">
           <label htmlFor={`ref-${item.ref}`} className="block text-xs font-semibold text-slate-700">Bank transfer reference for {money(item.landlordPayout, item.currency)}</label>
@@ -462,22 +669,38 @@ function TenancyCard({ item, onChanged, onClose }: { item: Item; onChanged: () =
         </div>
       ) : mode === "resolve" ? (
         <div className="grid gap-2 border-0 border-t border-solid border-slate-100 p-4 sm:grid-cols-2">
-          <label className="block text-xs font-semibold text-slate-700">Tenancy goes to
-            <select value={to} onChange={(e) => setTo(e.target.value)} className="mt-1 h-9 w-full rounded-md border border-solid border-slate-300 bg-white px-2 text-sm font-normal">
-              <option value="ACTIVE">Let (move-in stands)</option>
-              <option value="MOVE_IN">Back to move-in confirmations</option>
-              <option value="RESERVED">Back to reserved</option>
-              <option value="CANCELLED">Cancelled</option>
-              <option value="ENDED">Ended</option>
-            </select>
-          </label>
-          <label className="block text-xs font-semibold text-slate-700">First month
-            <select value={payout} onChange={(e) => setPayout(e.target.value)} className="mt-1 h-9 w-full rounded-md border border-solid border-slate-300 bg-white px-2 text-sm font-normal">
-              <option value="READY">Pay the landlord</option>
-              <option value="REVIEW">Keep holding for review</option>
-              <option value="REFUND_DUE">Refund the tenant</option>
-            </select>
-          </label>
+          {fits ? (
+            <div className="sm:col-span-2">
+              <p className="m-0 text-xs font-semibold text-slate-700">Answer to "{item.dispute?.label}"</p>
+              <div className="mt-1.5 grid gap-1.5 sm:grid-cols-3" role="radiogroup" aria-label="Outcome">
+                {fits.map((o) => (
+                  <button key={o.code} type="button" role="radio" aria-checked={outcome === o.code} onClick={() => pickOutcome(o)}
+                    className={`min-h-12 cursor-pointer rounded-md border border-solid px-3 py-2 text-left text-[13px] font-semibold [font-family:inherit] ${outcome === o.code ? "border-[#02665e] bg-[#02665e]/[0.06] text-[#02665e] ring-1 ring-[#02665e]" : "border-slate-200 bg-white text-slate-800 hover:border-slate-300"}`}>
+                    {o.label}
+                    <span className="mt-0.5 block text-[11.5px] font-normal text-slate-500">{o.payout === "READY" ? "Landlord paid" : o.payout === "REFUND_DUE" ? "Tenant refunded" : "Money held"}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : null}
+          {!fits || chosen ? (
+            <>
+              <label className="block text-xs font-semibold text-slate-700">Tenancy goes to
+                <select value={to} onChange={(e) => setTo(e.target.value)} className="mt-1 h-9 w-full rounded-md border border-solid border-slate-300 bg-white px-2 text-sm font-normal">
+                  {[["ACTIVE", "Let (move-in stands)"], ["MOVE_IN", "Back to move-in confirmations"], ["RESERVED", "Back to reserved"], ["CANCELLED", "Cancelled"], ["ENDED", "Ended"]]
+                    .filter(([v]) => !chosen || chosen.to.includes(v))
+                    .map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+                </select>
+              </label>
+              <label className="block text-xs font-semibold text-slate-700">First month
+                <select value={payout} onChange={(e) => setPayout(e.target.value)} disabled={Boolean(chosen)} className="mt-1 h-9 w-full rounded-md border border-solid border-slate-300 bg-white px-2 text-sm font-normal disabled:bg-slate-50 disabled:text-slate-600">
+                  <option value="READY">Pay the landlord</option>
+                  <option value="REVIEW">Keep holding for review</option>
+                  <option value="REFUND_DUE">Refund the tenant</option>
+                </select>
+              </label>
+            </>
+          ) : null}
           <label className="block text-xs font-semibold text-slate-700 sm:col-span-2">Decision note (kept on record)
             <textarea value={note} onChange={(e) => setNote(e.target.value)} maxLength={500} className="mt-1 min-h-16 w-full resize-y rounded-md border border-solid border-slate-300 px-2.5 py-2 text-sm font-normal outline-none focus:border-[#02665e] [font-family:inherit]" />
           </label>
@@ -490,7 +713,7 @@ function TenancyCard({ item, onChanged, onClose }: { item: Item; onChanged: () =
             <span aria-hidden="true" className="relative inline-flex h-6 w-11 shrink-0 items-center rounded-full bg-slate-500 transition-colors after:absolute after:left-1 after:size-4 after:rounded-full after:bg-white after:shadow-sm after:transition-transform after:content-[''] peer-checked:bg-[#02665e] peer-checked:after:translate-x-5 peer-focus-visible:ring-2 peer-focus-visible:ring-[#02665e] peer-focus-visible:ring-offset-2" />
           </label>
           <div className="flex gap-2 sm:col-span-2">
-            <button type="button" disabled={busy || note.trim().length < 10} onClick={() => call("resolve", { to, payout, note: note.trim(), reinspect }, "Decision saved.")} className={`${btn} border-0 bg-[#02665e] text-white hover:bg-[#014e47]`}>Save decision</button>
+            <button type="button" disabled={busy || note.trim().length < 10 || (Boolean(fits) && !chosen)} onClick={() => call("resolve", { to, payout, note: note.trim(), reinspect, ...(chosen ? { outcome: chosen.code } : {}) }, "Decision saved.")} className={`${btn} border-0 bg-[#02665e] text-white hover:bg-[#014e47]`}>Save decision</button>
             <button type="button" onClick={() => setMode(null)} className={outline}>Cancel</button>
           </div>
         </div>
@@ -539,11 +762,7 @@ function TenancyCard({ item, onChanged, onClose }: { item: Item; onChanged: () =
                 </thead>
                 <tbody className="block sm:table-row-group">
                   {events.map((event, index) => {
-                    const status = event.type.startsWith("STATUS_") ? event.toStatus || event.type.slice(7) : event.type;
-                    const problem = status === "DISPUTED";
-                    const title = EVENT_TITLE[event.type] ?? EVENT_TITLE[status] ?? STAY_LABEL[status] ?? event.type.replace(/_/g, " ").toLowerCase();
-                    const actor = event.actorRole === "SYSTEM" ? "NoLSAF System" : event.actorRole === "ADMIN" ? "NoLSAF Admin" : event.actorRole.toLowerCase();
-                    const badge = problem ? "bg-red-100 text-red-900" : event.actorRole === "TENANT" ? "bg-teal-50 text-teal-800" : event.actorRole === "LANDLORD" ? "bg-indigo-50 text-indigo-800" : "bg-slate-100 text-slate-700";
+                    const { title, actor, problem, badge } = activityDetails(event);
                     return (
                       <tr key={event.createdAt + ":" + index} className={`flex flex-wrap items-center justify-between gap-2 border-0 border-t border-solid border-slate-100 px-3 py-3 sm:table-row sm:p-0 ${problem ? "bg-red-50 text-red-800 shadow-[inset_3px_0_0_#dc2626]" : "bg-white text-slate-600"}`}>
                         <td className="w-full break-words sm:w-auto sm:px-3.5 sm:py-2.5">

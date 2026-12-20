@@ -6,7 +6,7 @@
  * freezes the tenancy for NoLSAF. The server decides what counts as let.
  */
 import { useRef, useState } from "react";
-import { AlertTriangle, Camera, Check, CheckCircle2, Clock3, Home, Loader2, ShieldCheck } from "lucide-react";
+import { AlertTriangle, Camera, Check, CheckCircle2, Clock3, Home, Loader2, Lock, PhoneCall, ShieldCheck, Siren, Wrench } from "lucide-react";
 import apiClient from "@/lib/apiClient";
 
 function MoveInCheckbox({ checked, onChange, label }: { checked: boolean; onChange: (value: boolean) => void; label: string }) {
@@ -29,6 +29,20 @@ export type MoveInView = {
   money: { currency: string; balanceDue: number } | null;
   moveIn?: { landlordConfirmedAt: string | null; tenantConfirmedAt: string | null; landlordBalanceAmount: number | null; tenantBalanceAmount: number | null; confirmedAt: string | null; confirmedBy: string | null; balanceMismatch: boolean };
   payout?: { status: string; releasedAt: string | null } | null;
+  /** Report a problem: reasons this side can pick now, and its own reports. */
+  problems?: {
+    reasons: Array<{ code: string; label: string; severity: Severity }>;
+    emergencyNumber: string;
+    mine: Array<{ label: string; at: string; held: boolean; closed: boolean; outcome: string | null }>;
+  };
+};
+type Severity = "ISSUE" | "HOLD" | "EMERGENCY";
+
+/** What picking a reason does, said once, short. */
+const CONSEQUENCE: Record<Severity, string> = {
+  ISSUE: "Nothing is frozen. NoLSAF follows it up with both of you.",
+  HOLD: "The tenancy and the first month are frozen until NoLSAF decides.",
+  EMERGENCY: "NoLSAF is alerted at once. If anyone is in danger, call the police first.",
 };
 
 function money(value: number | null | undefined, currency: string) {
@@ -52,6 +66,8 @@ export default function MoveInPanel({ side, view, base, onChanged }: { side: Sid
   const [asListed, setAsListed] = useState(false);
   const [problem, setProblem] = useState(false);
   const [reason, setReason] = useState("");
+  const [code, setCode] = useState("");
+  const [reported, setReported] = useState<Severity | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [uploading, setUploading] = useState(false);
@@ -61,7 +77,19 @@ export default function MoveInPanel({ side, view, base, onChanged }: { side: Sid
   const mine = side === "TENANT" ? mi.tenantConfirmedAt : mi.landlordConfirmedAt;
   const theirs = side === "TENANT" ? mi.landlordConfirmedAt : mi.tenantConfirmedAt;
   const canConfirm = view.status === "MOVE_IN" && !mine;
-  const canDispute = ["RESERVED", "MOVE_IN", "ACTIVE", "ENDING", "OVERDUE"].includes(view.status);
+  const reasons = view.problems?.reasons ?? [];
+  const picked = reasons.find((r) => r.code === code) ?? null;
+  const police = view.problems?.emergencyNumber ?? "112";
+  const canDispute = view.problems ? reasons.length > 0 : ["RESERVED", "MOVE_IN", "ACTIVE", "ENDING", "OVERDUE"].includes(view.status);
+  const submitProblem = async () => {
+    if (!picked) return;
+    if (await post("dispute", "dispute", { code: picked.code, note: reason.trim() })) {
+      setReported(picked.severity);
+      setProblem(false);
+      setCode("");
+      setReason("");
+    }
+  };
   const canPhoto = ["MOVE_IN", "ACTIVE", "ENDING", "DISPUTED"].includes(view.status);
 
   const post = async (key: string, path: string, body: unknown) => {
@@ -175,12 +203,64 @@ export default function MoveInPanel({ side, view, base, onChanged }: { side: Sid
       ) : null}
 
       {/* Problem */}
-      {problem ? (
+      {problem && view.problems ? (
+        <div className="overflow-hidden rounded-lg border border-solid border-slate-200 bg-white">
+          {/* 1. What is it: one reason from the list */}
+          <div className="p-3">
+            <p className="m-0 text-[13px] font-semibold text-slate-900">What is the problem?</p>
+            <div className="mt-2 grid gap-1.5 sm:grid-cols-2" role="radiogroup" aria-label="Problem">
+              {reasons.map((r) => {
+                const on = r.code === code;
+                const tone = r.severity === "EMERGENCY"
+                  ? on ? "border-red-600 bg-red-600 text-white" : "border-red-200 bg-red-50/60 text-red-800 hover:border-red-400"
+                  : on ? "border-[#02665e] bg-[#02665e]/[0.06] text-[#02665e] ring-1 ring-[#02665e]" : "border-slate-200 bg-white text-slate-800 hover:border-slate-300";
+                const Icon = r.severity === "EMERGENCY" ? Siren : r.severity === "HOLD" ? Lock : Wrench;
+                return (
+                  <button key={r.code} type="button" role="radio" aria-checked={on} onClick={() => setCode(r.code)}
+                    className={`flex min-h-10 cursor-pointer items-center gap-2 rounded-md border border-solid px-2.5 py-2 text-left text-[13px] font-semibold transition [font-family:inherit] ${tone}`}>
+                    <Icon className="h-4 w-4 shrink-0" aria-hidden />{r.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {picked ? (
+            <div className={`border-0 border-t border-solid p-3 ${picked.severity === "EMERGENCY" ? "border-red-100 bg-red-50/50" : "border-slate-100 bg-slate-50/60"}`}>
+              {picked.severity === "EMERGENCY" ? (
+                <a href={`tel:${police}`} className="mb-2.5 flex h-11 items-center justify-center gap-2 rounded-md bg-red-600 text-[14px] font-bold text-white no-underline hover:bg-red-700">
+                  <PhoneCall className="h-4 w-4" aria-hidden />Call the police {police}
+                </a>
+              ) : null}
+              <p className={`m-0 flex items-center gap-1.5 text-[12.5px] font-medium ${picked.severity === "HOLD" ? "text-amber-800" : picked.severity === "EMERGENCY" ? "text-red-800" : "text-slate-600"}`}>
+                {picked.severity === "HOLD" ? <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden /> : picked.severity === "EMERGENCY" ? <Siren className="h-3.5 w-3.5 shrink-0" aria-hidden /> : <Clock3 className="h-3.5 w-3.5 shrink-0" aria-hidden />}
+                {CONSEQUENCE[picked.severity]}
+              </p>
+              {/* 2. A short account in their words */}
+              <label htmlFor="dispute-reason" className="mt-2.5 block text-[12.5px] font-semibold text-slate-700">In a few words, what happened?</label>
+              <textarea id="dispute-reason" value={reason} onChange={(e) => setReason(e.target.value)} maxLength={500} rows={2}
+                className="mt-1 w-full resize-y rounded-md border border-solid border-slate-300 bg-white px-3 py-2 text-sm outline-none focus:border-[#02665e] [font-family:inherit]" />
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                <button type="button" disabled={reason.trim().length < 10 || busy === "dispute"} onClick={() => void submitProblem()}
+                  className={`${btn} border-0 text-white ${picked.severity === "ISSUE" ? "bg-[#02665e] hover:bg-[#014e47]" : "bg-red-600 hover:bg-red-700"}`}>
+                  {busy === "dispute" ? <Loader2 className="h-4 w-4 animate-spin" /> : null}Report to NoLSAF
+                </button>
+                <button type="button" onClick={() => { setProblem(false); setCode(""); }} className={outline}>Back</button>
+                <span className="ml-auto text-[11.5px] tabular-nums text-slate-400">{reason.trim().length}/500</span>
+              </div>
+            </div>
+          ) : (
+            <div className="border-0 border-t border-solid border-slate-100 px-3 py-2">
+              <button type="button" onClick={() => setProblem(false)} className={outline}>Back</button>
+            </div>
+          )}
+        </div>
+      ) : problem ? (
+        // Older API without the reason list: the free-text report.
         <div className="rounded-md border border-solid border-red-200 bg-red-50/40 p-3">
           <label htmlFor="dispute-reason" className="block text-[13px] font-semibold text-red-800">What is wrong?</label>
-          <textarea id="dispute-reason" value={reason} onChange={(e) => setReason(e.target.value)} maxLength={1000} placeholder={side === "TENANT" ? "e.g. no keys handed over, or the home is not the one listed" : "e.g. the tenant did not pay the balance"}
+          <textarea id="dispute-reason" value={reason} onChange={(e) => setReason(e.target.value)} maxLength={1000}
             className="mt-1.5 min-h-20 w-full resize-y rounded-md border border-solid border-red-200 bg-white px-3 py-2 text-sm outline-none focus:border-red-400 [font-family:inherit]" />
-          <p className="m-0 mt-1 text-[12px] text-slate-500">This freezes the tenancy and the payout until NoLSAF has spoken to both of you.</p>
           <div className="mt-2 flex gap-2">
             <button type="button" disabled={reason.trim().length < 10 || busy === "dispute"} onClick={async () => { if (await post("dispute", "dispute", { reason: reason.trim() })) setProblem(false); }} className={`${btn} border-0 bg-red-600 text-white hover:bg-red-700`}>Report to NoLSAF</button>
             <button type="button" onClick={() => setProblem(false)} className={outline}>Back</button>
@@ -188,6 +268,28 @@ export default function MoveInPanel({ side, view, base, onChanged }: { side: Sid
         </div>
       ) : canDispute && view.status !== "MOVE_IN" ? (
         <button type="button" onClick={() => setProblem(true)} className="cursor-pointer border-0 bg-transparent p-0 text-[13px] font-semibold text-red-700 hover:underline [font-family:inherit]">Report a problem</button>
+      ) : null}
+
+      {/* Just reported: in danger, the police number stays one tap away */}
+      {reported ? (
+        <div className={`flex flex-wrap items-center gap-2 rounded-md px-3 py-2.5 text-[13px] ${reported === "EMERGENCY" ? "bg-red-50 text-red-900" : "bg-emerald-50 text-emerald-900"}`}>
+          <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden />
+          <span className="min-w-0 flex-1">{reported === "HOLD" ? "Reported. Everything is on hold while NoLSAF talks to both of you." : reported === "EMERGENCY" ? "Reported. NoLSAF has been alerted and will call you." : "Reported. NoLSAF will follow it up with both of you."}</span>
+          {reported === "EMERGENCY" ? <a href={`tel:${police}`} className="inline-flex h-8 items-center gap-1.5 rounded-md bg-red-600 px-3 text-[13px] font-bold text-white no-underline"><PhoneCall className="h-3.5 w-3.5" aria-hidden />{police}</a> : null}
+        </div>
+      ) : null}
+
+      {/* Your reports and what became of them */}
+      {view.problems?.mine.length ? (
+        <ul className="m-0 list-none space-y-1 p-0">
+          {view.problems.mine.map((r, i) => (
+            <li key={r.at + i} className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12.5px]">
+              <span className={`inline-block h-2 w-2 shrink-0 rounded-full ${r.closed ? "bg-emerald-500" : r.held ? "bg-amber-500" : "bg-sky-500"}`} aria-hidden />
+              <span className="font-semibold text-slate-800">{r.label}</span>
+              <span className="text-slate-500">{r.closed ? `Closed: ${r.outcome ?? "done"}` : r.held ? "On hold for NoLSAF" : "NoLSAF is following up"} · {day(r.at)}</span>
+            </li>
+          ))}
+        </ul>
       ) : null}
 
       {/* Condition photos */}

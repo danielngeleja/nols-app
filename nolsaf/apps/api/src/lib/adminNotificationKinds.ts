@@ -98,6 +98,8 @@ export const ADMIN_NOTIFICATION_KINDS: Record<string, AdminKind> = {
   long_stay_overdue_admin: act("attention", "support"),
   long_stay_claim_overdue: act("critical", "money"),
   long_stay_dispute_opened: act("critical", "support"),
+  long_stay_emergency_reported: act("critical", "support"),
+  long_stay_issue_reported: act("attention", "support"),
   long_stay_move_in_silent: act("attention", "support"),
   property_approved: info("properties"),
   property_rejected: info("properties"),

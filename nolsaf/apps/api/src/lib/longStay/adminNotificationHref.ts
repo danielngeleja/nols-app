@@ -37,6 +37,9 @@ export function longStayAdminNotificationHref(kind: string, meta: Record<string,
       return destination("tenancies", "ref", meta.tenancyRef, "movein");
     case "long_stay_dispute_opened":
       return destination("tenancies", "ref", meta.tenancyRef, "disputes");
+    case "long_stay_emergency_reported":
+    case "long_stay_issue_reported":
+      return destination("tenancies", "ref", meta.tenancyRef, "reports");
     case "long_stay_payment_review":
     case "long_stay_reservation_created":
       return destination("tenancies", "ref", meta.tenancyRef, "all");

@@ -182,6 +182,14 @@ export async function notifyAdmins(template: string, data: any) {
         title: "Long-stay problem reported",
         body: `The ${data.side === "TENANT" ? "tenant" : "landlord"} of "${data.propertyTitle || "a home"}" reported a problem: "${data.reason || ""}". The tenancy and payout are frozen. Decide it in Long stays, Tenancies.`
         },
+        long_stay_emergency_reported: {
+        title: "Long-stay emergency reported",
+        body: `The ${data.side === "TENANT" ? "tenant" : "landlord"} of "${data.propertyTitle || "a home"}" reported danger: "${data.reason || ""}". They were shown the police number. Call them now, then record the outcome in Long stays, Tenancies.`
+        },
+        long_stay_issue_reported: {
+        title: "Long-stay issue to follow up",
+        body: `The ${data.side === "TENANT" ? "tenant" : "landlord"} of "${data.propertyTitle || "a home"}" reported: "${data.reason || ""}". Nothing is frozen. Follow it up in Long stays, Tenancies.`
+        },
         long_stay_move_in_silent: {
         title: "Long-stay move-in not confirmed",
         body: `Nobody has confirmed move-in a week after the date (${data.tenancyRef || ""}). Call both sides, then decide it in Long stays, Tenancies.`

@@ -10,6 +10,7 @@ import { asyncHandler } from "../../middleware/errorHandler.js";
 import { notifyAdmins, notifyOwner, notifyUser } from "../notifications.js";
 import { isTrustedUserDocumentUrl } from "../userDocumentSecurity.js";
 import { addConditionPhotos, confirmMoveIn, disputeSchema, ensureMoveInDay, landlordConfirmSchema, openDispute, photosSchema, tenantConfirmSchema } from "./moveIn.js";
+import { EMERGENCY_NUMBER, reportProblem, reportSchema } from "./problems.js";
 import { todayInEat } from "./listing.js";
 import { cancelReserved, cancelSchema, cancellationTerms, confirmMoveOut, giveNotice, noticeSchema, startRenewal } from "./lifecycle.js";
 import { closeClaim } from "./claims.js";
@@ -197,8 +198,19 @@ export function confirmMoveInRoute(side: TenancySide): RequestHandler {
 
 export function disputeRoute(side: TenancySide): RequestHandler {
   return guard(async (req, res) => {
+    // A reason from the list plus a short note (problems.ts). The older free-text body still freezes, for app versions in the field.
+    const report = reportSchema.safeParse(req.body ?? {});
+    if (report.success) {
+      const tenancy = await loadOwnTenancy(prisma, String(req.params.ref), side, req.user!.id);
+      const note = sanitizeText(report.data.note).slice(0, 500);
+      const result = await reportProblem(prisma, tenancy, side, req.user!.id, { code: report.data.code, note });
+      const meta = { tenancyRef: tenancy.publicRef, propertyTitle: await propertyTitle(tenancy.propertyId), side, reason: `${result.label}: ${note.slice(0, 160)}` };
+      const kind = result.severity === "HOLD" ? "long_stay_dispute_opened" : result.severity === "EMERGENCY" ? "long_stay_emergency_reported" : "long_stay_issue_reported";
+      await notifyAdmins(kind, meta).catch(() => undefined);
+      return res.json({ ok: true, severity: result.severity, frozen: result.frozen, status: result.frozen ? "DISPUTED" : tenancy.status, emergencyNumber: result.severity === "EMERGENCY" ? EMERGENCY_NUMBER : null });
+    }
     const body = disputeSchema.safeParse(req.body ?? {});
-    if (!body.success) return res.status(400).json({ error: "Tell NoLSAF what is wrong (at least 10 characters)." });
+    if (!body.success) return res.status(400).json({ error: "Choose what the problem is and say what happened (at least 10 characters)." });
     const tenancy = await loadOwnTenancy(prisma, String(req.params.ref), side, req.user!.id);
     const reason = sanitizeText(body.data.reason).slice(0, 1000);
     await openDispute(prisma, tenancy, side, req.user!.id, reason);

@@ -60,6 +60,7 @@ import { LEASE_VERSION } from "../lib/longStay/lease.js";
 import { sampleLeaseText } from "../lib/longStay/leasePreview.js";
 import { adminRecordReferenceOrNull as recordRef } from "../lib/adminRecordReference.js";
 import { addonLineFor, addonLines, addonRoomLabel, MONTHLY_ON_SALE_WHERE, termsForLine } from "../lib/longStay/leaseBlock.js";
+import { closeReport, closeReportSchema, currentDisputeReason, HOLD_OUTCOMES, holdDecisionRefusal, openReports, type HoldOutcome } from "../lib/longStay/problems.js";
 import { TENANCY_DATE_HOLD_STATUSES } from "../lib/longStay/tenancyState.js";
 import { ledgerRow } from "../lib/longStay/paymentLedger.js";
 import { sendSms } from "../lib/sms.js";
@@ -893,6 +894,8 @@ async function propertyTitleOf(propertyId: number) {
 const TENANCY_VIEWS: Record<string, any> = {
   payouts: { payoutStatus: { in: ["READY", "REVIEW", "APPROVED"] } },
   disputes: { status: "DISPUTED" },
+  // Open reports that freeze nothing (repairs, late rent, danger): filled in per request from problems.ts.
+  reports: { id: { in: [] as number[] } },
   refunds: { payoutStatus: "REFUND_DUE" },
   ending: { status: { in: ["ENDING", "OVERDUE"] } },
   movein: { status: { in: ["RESERVED", "MOVE_IN"] } },
@@ -909,7 +912,10 @@ router.get("/tenancies", asyncHandler(async (req: AuthedRequest, res: Response) 
   if (!Object.prototype.hasOwnProperty.call(TENANCY_VIEWS, view)) return res.status(400).json({ error: "Unknown view" });
   const ref = req.query.ref;
   if (ref != null && !isTenancyRef(ref)) return res.status(400).json({ error: "Invalid tenancy reference" });
-  const where = ref == null ? TENANCY_VIEWS[view] : { publicRef: ref };
+  const allOpenReports = await openReports(prisma);
+  const reportTenancyIds = [...new Set(allOpenReports.map((r) => r.tenancyId))];
+  const viewWhere = (k: string) => (k === "reports" ? { id: { in: reportTenancyIds } } : TENANCY_VIEWS[k]);
+  const where = ref == null ? viewWhere(view) : { publicRef: ref };
   const rows = await prisma.tenancy.findMany({
     where,
     orderBy: { updatedAt: "desc" },
@@ -933,14 +939,22 @@ router.get("/tenancies", asyncHandler(async (req: AuthedRequest, res: Response) 
   // Counts for the header and tabs, from the same filters as the views.
   const countKeys = Object.keys(TENANCY_VIEWS).filter((k) => k !== "all");
   const [viewCounts, openClaims] = await Promise.all([
-    Promise.all(countKeys.map(async (k) => [k, await prisma.tenancy.count({ where: TENANCY_VIEWS[k] })] as const)),
+    Promise.all(countKeys.map(async (k) => [k, k === "reports" ? reportTenancyIds.length : await prisma.tenancy.count({ where: TENANCY_VIEWS[k] })] as const)),
     prisma.tenancyClaim.count({ where: { OR: [{ status: { in: ["OPEN", "RECOVERING"] } }, { status: "RECOVERED", closedAt: null }] } as any }),
   ]);
+  // What was reported, so every decision answers it.
+  const disputes = new Map<number, Awaited<ReturnType<typeof currentDisputeReason>>>();
+  await Promise.all(rows.filter((t: any) => t.status === "DISPUTED").map(async (t: any) => disputes.set(t.id, await currentDisputeReason(prisma, t.id))));
   res.setHeader("Cache-Control", "private, no-store");
   return res.json({
     counts: { ...Object.fromEntries(viewCounts), claims: openClaims },
     items: rows.map((t: any) => ({
       ref: t.publicRef,
+      reports: allOpenReports.filter((r) => r.tenancyId === t.id).map(({ tenancyId: _id, ...r }) => r),
+      dispute: (() => {
+        const d = disputes.get(t.id);
+        return d ? { code: d.code, label: d.label, note: d.note, side: d.side, statusBefore: d.statusBefore, aboutHome: d.aboutHome, outcomes: d.code ? d.outcomes.map((o) => ({ code: o, ...HOLD_OUTCOMES[o] })) : null } : null;
+      })(),
       status: t.status,
       payoutStatus: t.payoutStatus,
       home: t.property?.title ?? null,
@@ -1058,6 +1072,8 @@ const resolveSchema = z.object({
   note: z.string().trim().min(10).max(500),
   /** The dispute showed the home itself falls short: end its inspection now. */
   reinspect: z.boolean().optional(),
+  /** problems.ts HOLD_OUTCOMES: must answer the reason reported (required when it has one). */
+  outcome: z.enum(Object.keys(HOLD_OUTCOMES) as [HoldOutcome, ...HoldOutcome[]]).optional(),
 }).strict();
 router.post("/tenancies/:ref/resolve", asyncHandler(async (req: AuthedRequest, res: Response) => {
   const body = resolveSchema.safeParse(req.body ?? {});
@@ -1069,6 +1085,10 @@ router.post("/tenancies/:ref/resolve", asyncHandler(async (req: AuthedRequest, r
     return res.status(409).json({ error: "The money already moved; leave the payout for review." });
   }
   const note = sanitizeText(body.data.note).slice(0, 500);
+  if (tenancy.status === "DISPUTED") {
+    const refusal = holdDecisionRefusal(await currentDisputeReason(prisma, tenancy.id), body.data);
+    if (refusal) return res.status(400).json({ error: refusal });
+  }
   try {
     const fromMoveIn = tenancy.status === "MOVE_IN" && body.data.to === "ACTIVE";
     if (fromMoveIn) {
@@ -1099,6 +1119,24 @@ router.post("/tenancies/:ref/resolve", asyncHandler(async (req: AuthedRequest, r
   }
   await audit(req as any, "LONG_STAY_RESOLVE", "TENANCY", { status: tenancy.status, payoutStatus: tenancy.payoutStatus }, { ...body.data, note }, tenancy.id);
   return res.json({ ok: true });
+}) as RequestHandler);
+
+/** Closes a report that froze nothing (repairs, late rent, danger) with an outcome that fits it. */
+router.post("/tenancies/:ref/reports/close", asyncHandler(async (req: AuthedRequest, res: Response) => {
+  const body = closeReportSchema.safeParse(req.body ?? {});
+  if (!body.success) return res.status(400).json({ error: "Choose the outcome and write a note of at least 10 characters." });
+  const tenancy = await adminTenancyByRef(String(req.params.ref));
+  if (!tenancy) return res.status(404).json({ error: "Not found" });
+  if (tenancy.landlordId === req.user!.id || tenancy.tenantId === req.user!.id) return res.status(403).json({ error: "You cannot decide your own tenancy." });
+  const note = sanitizeText(body.data.note).slice(0, 500);
+  try {
+    const result = await closeReport(prisma, tenancy, req.user!.id, { ...body.data, note });
+    await audit(req as any, "LONG_STAY_REPORT_CLOSE", "TENANCY", { report: result.report.code }, { outcome: body.data.outcome, note, frozen: result.frozen }, tenancy.id);
+    return res.json({ ok: true, frozen: result.frozen, next: result.frozen ? "Frozen. Decide it under Problems." : "Report closed." });
+  } catch (error) {
+    if (error instanceof TenancyError) return res.status(error.status).json({ error: error.message });
+    throw error;
+  }
 }) as RequestHandler);
 
 // ---------- Claims (milestone 8) ----------
