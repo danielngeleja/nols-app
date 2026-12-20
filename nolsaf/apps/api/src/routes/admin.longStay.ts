@@ -60,7 +60,7 @@ import { LEASE_VERSION } from "../lib/longStay/lease.js";
 import { sampleLeaseText } from "../lib/longStay/leasePreview.js";
 import { adminRecordReferenceOrNull as recordRef } from "../lib/adminRecordReference.js";
 import { addonLineFor, addonLines, addonRoomLabel, MONTHLY_ON_SALE_WHERE, termsForLine } from "../lib/longStay/leaseBlock.js";
-import { closeReport, closeReportSchema, currentDisputeReason, HOLD_OUTCOMES, holdDecisionRefusal, openReports, type HoldOutcome } from "../lib/longStay/problems.js";
+import { closeReport, closeReportSchema, currentDisputeReason, HOLD_OUTCOMES, holdDecisionRefusal, openReports, problemOfEvent, type HoldOutcome } from "../lib/longStay/problems.js";
 import { TENANCY_DATE_HOLD_STATUSES } from "../lib/longStay/tenancyState.js";
 import { ledgerRow } from "../lib/longStay/paymentLedger.js";
 import { sendSms } from "../lib/sms.js";
@@ -1015,7 +1015,8 @@ router.get("/tenancies/:ref/events", asyncHandler(async (req: AuthedRequest, res
   const events = await prisma.tenancyEvent.findMany({ where: { tenancyId: tenancy.id }, orderBy: { id: "asc" }, take: 500, select: { actorRole: true, type: true, fromStatus: true, toStatus: true, data: true, createdAt: true } });
   await audit(req as any, "LONG_STAY_TENANCY_VIEW", "TENANCY", null, { ref: tenancy.publicRef }, tenancy.id).catch(() => undefined);
   res.setHeader("Cache-Control", "private, no-store");
-  return res.json({ events });
+  // Name every problem, report and decision so screens and the printed record read words, not codes.
+  return res.json({ events: events.map((e: any) => ({ ...e, problem: problemOfEvent(e) })) });
 }) as RequestHandler);
 
 router.post("/tenancies/:ref/payout/approve", asyncHandler(async (req: AuthedRequest, res: Response) => {
@@ -1100,7 +1101,7 @@ router.post("/tenancies/:ref/resolve", asyncHandler(async (req: AuthedRequest, r
         ...(body.data.to === "CANCELLED" ? { cancelledAt: new Date(), cancelledBy: "ADMIN", cancelReason: note.slice(0, 300) } : {}),
         ...(body.data.to === "ENDED" ? { endedAt: new Date() } : {}),
         ...(body.data.to === "ACTIVE" && !tenancy.moveInConfirmedAt ? { moveInConfirmedAt: new Date(), moveInConfirmedBy: "ADMIN" } : {}),
-      }, { note, payout: body.data.payout });
+      }, { note, payout: body.data.payout, ...(body.data.outcome ? { outcome: body.data.outcome } : {}), ...(body.data.reinspect ? { reinspect: true } : {}) });
     }
   } catch (error) {
     if (error instanceof TenancyError) return res.status(error.status).json({ error: error.message });

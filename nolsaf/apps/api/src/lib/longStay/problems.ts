@@ -153,6 +153,24 @@ export async function closeReport(db: any, tenancy: any, adminId: number, input:
   return { report, frozen: input.outcome === "FREEZE" };
 }
 
+/** Words for a tenancy event that reports, freezes or decides a problem (null for any other event). */
+export function problemOfEvent(event: { type: string; fromStatus?: string | null; actorRole?: string; data?: any }) {
+  const d = event.data ?? {};
+  const reason = d.code ? reasonOf(String(d.code)) : null;
+  if (event.type === "ISSUE_REPORTED" || (event.type === "STATUS_DISPUTED")) {
+    return { kind: "REPORT" as const, ref: d.ref ?? null, label: reason?.label ?? (d.reason ? "Problem reported" : "Tenancy frozen"), severity: reason?.severity ?? "HOLD", note: d.note ?? d.reason ?? null, frozen: event.type === "STATUS_DISPUTED" };
+  }
+  if (event.type === "ISSUE_RESOLVED") {
+    return { kind: "OUTCOME" as const, ref: d.ref ?? null, label: reason?.label ?? null, outcome: ISSUE_OUTCOMES[d.outcome as IssueOutcome] ?? d.outcome ?? null, note: d.note ?? null };
+  }
+  if (event.type.startsWith("STATUS_") && event.fromStatus === "DISPUTED" && event.actorRole === "ADMIN") {
+    const rule = d.outcome ? HOLD_OUTCOMES[d.outcome as HoldOutcome] : null;
+    const payout = d.payout === "READY" ? "Landlord paid" : d.payout === "REFUND_DUE" ? "Tenant refunded" : d.payout === "REVIEW" ? "Money held for review" : null;
+    return { kind: "DECISION" as const, ref: null, label: null, outcome: rule?.label ?? "Decided by NoLSAF", payout, reinspect: Boolean(d.reinspect), note: d.note ?? null };
+  }
+  return null;
+}
+
 export const closeReportSchema = z.object({
   ref: z.string().regex(/^rp_[A-Za-z0-9_-]{8,20}$/),
   outcome: z.enum(Object.keys(ISSUE_OUTCOMES) as [IssueOutcome, ...IssueOutcome[]]),

@@ -11,7 +11,7 @@ import { useSearchParams } from "next/navigation";
 import AdminNotificationTarget from "@/components/longStay/AdminNotificationTarget";
 import Link from "next/link";
 import { AlertTriangle, ArrowUpRight, CalendarDays, CalendarX2, CheckCircle2, HandCoins, History, Home, Inbox, KeyRound, List, Loader2, Lock, Phone, PhoneCall, Printer, RefreshCw, ShieldCheck, Siren, Undo2, Users, Wallet, Wrench, X } from "lucide-react";
-import { adminReportPrintStyles, buildAdminReportHeader, openAdminReportPrintWindow, renderAndPrintAdminReport } from "@/lib/adminReportPrint";
+import { adminReportPrintStyles, buildAdminReportFooter, buildAdminReportHeader, buildAdminReportWatermark, openAdminReportPrintWindow, renderAndPrintAdminReport } from "@/lib/adminReportPrint";
 import { escapeHtml } from "@/utils/html";
 import apiClient from "@/lib/apiClient";
 
@@ -324,7 +324,11 @@ function TenancyDialog({ item, onClose, onChanged }: { item: Item; onClose: () =
   );
 }
 
-type TenancyEvent = { actorRole: string; type: string; toStatus?: string | null; createdAt: string; data?: { reason?: string; note?: string } | null };
+type TenancyEvent = {
+  actorRole: string; type: string; toStatus?: string | null; createdAt: string; data?: { reason?: string; note?: string } | null;
+  /** Named by the server for reports, freezes and decisions (problems.ts problemOfEvent). */
+  problem?: { kind: "REPORT" | "OUTCOME" | "DECISION"; ref?: string | null; label?: string | null; severity?: string; note?: string | null; frozen?: boolean; outcome?: string | null; payout?: string | null; reinspect?: boolean } | null;
+};
 
 function activityDetails(event: TenancyEvent) {
   const status = event.type.startsWith("STATUS_") ? event.toStatus || event.type.slice(7) : event.type;
@@ -335,86 +339,157 @@ function activityDetails(event: TenancyEvent) {
   return { title, actor, problem, badge };
 }
 
-function tenancyReport(i: Item, events: TenancyEvent[]) {
+function tenancyReport(i: Item, events: TenancyEvent[], printedBy: string) {
   const t = i.timeline ?? {};
   const stamp = (value?: string | null) => value ? new Date(value).toLocaleString("en-GB", {
     timeZone: "Africa/Dar_es_Salaam", day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit",
-  }) + " EAT" : "—";
+  }) + " EAT" : "-";
   const now = new Date();
   const generatedAt = stamp(now.toISOString());
+  const reportId = "TEN-" + now.getTime();
   const amount = (value?: number | null) => money(value, i.currency);
-  const yes = (value?: boolean | null) => value == null ? "—" : value ? "Yes" : "No";
-  const label = (value?: string | null) => value ? softenCaps(value.replace(/_/g, " ")) : "—";
+  const yes = (value?: boolean | null) => value == null ? "-" : value ? "Yes" : "No";
+  const label = (value?: string | null) => value ? softenCaps(value.replace(/_/g, " ")) : "-";
+  const who = (role?: string | null) => role === "ADMIN" ? "NoLSAF" : role === "SYSTEM" ? "NoLSAF system" : role === "TENANT" ? `Tenant${i.tenant.name ? ` (${softenCaps(i.tenant.name)})` : ""}` : role === "LANDLORD" ? `Landlord${i.landlord.name ? ` (${softenCaps(i.landlord.name)})` : ""}` : label(role);
+  const esc = (value: unknown) => escapeHtml(String(value ?? "-"));
+
+  // Problems: every report (frozen or not), what was said, and how NoLSAF closed it.
+  type Case = { ref: string | null; at: string; by: string; label: string; severity: string; note: string | null; frozenAt?: string; outcome?: string | null; payout?: string | null; reinspect?: boolean; decisionNote?: string | null; closedAt?: string; closedBy?: string };
+  const cases: Case[] = [];
+  for (const e of events) {
+    const p = e.problem;
+    if (!p) continue;
+    if (p.kind === "REPORT") {
+      const earlier = p.ref ? cases.find((c) => c.ref === p.ref) : undefined;
+      if (earlier && p.frozen) { earlier.frozenAt = e.createdAt; continue; } // NoLSAF froze a report it was following
+      cases.push({ ref: p.ref ?? null, at: e.createdAt, by: e.actorRole, label: p.label ?? "Problem reported", severity: p.severity ?? "HOLD", note: p.note ?? null, frozenAt: p.frozen ? e.createdAt : undefined });
+    } else {
+      const open = p.kind === "OUTCOME" ? cases.find((c) => c.ref && c.ref === p.ref && !c.closedAt) : [...cases].reverse().find((c) => c.frozenAt && !c.closedAt);
+      if (!open) continue;
+      Object.assign(open, { outcome: p.outcome, payout: p.payout ?? null, reinspect: p.reinspect, decisionNote: p.note, closedAt: e.createdAt, closedBy: e.actorRole });
+    }
+  }
+  const openCases = cases.filter((c) => !c.closedAt).length;
+  const dangerCases = cases.filter((c) => c.severity === "EMERGENCY").length;
+  const SEVERITY: Record<string, [string, string]> = { EMERGENCY: ["Danger", "sevDanger"], HOLD: ["Froze tenancy", "sevHold"], ISSUE: ["Issue", "sevIssue"] };
+
   const header = buildAdminReportHeader({
     logoUrl: new URL("/assets/NoLS2025-04.png", window.location.origin).href,
     eyebrow: "NoLSAF · Long stays", title: "Tenancy record",
-    description: [i.home, i.area].filter(Boolean).join(" · "),
-    reportRef: i.ref, reportId: "TEN-" + now.getTime(), generatedAt,
+    description: [softenCaps(i.home), softenCaps(i.area)].filter(Boolean).join(" · "),
+    reportRef: i.ref, reportId, generatedAt, preparedBy: printedBy,
     classification: "Confidential · Admin only", periodLabel: "Lease period",
     from: day(i.moveInDate), to: day(i.endDate ?? null),
     scope: [
       { label: "Tenancy status", value: STAY_LABEL[i.status] ?? i.status },
       { label: "Monthly rent", value: amount(i.monthlyRent) },
-      { label: "Landlord payout status", value: PAYOUT_LABEL[i.payoutStatus] ?? i.payoutStatus },
+      { label: "Landlord payout", value: PAYOUT_LABEL[i.payoutStatus] ?? i.payoutStatus },
     ],
   });
-  const section = (title: string, fields: [string, string | number | null | undefined][]) =>
-    `<section><h2>${escapeHtml(title)}</h2><dl>${fields.map(([name, value]) =>
-      `<div><dt>${escapeHtml(name)}</dt><dd>${escapeHtml(String(value ?? "—"))}</dd></div>`).join("")}</dl></section>`;
-  const rows = events.map(event => {
-    const { title, actor, problem } = activityDetails(event);
-    const details = [event.data?.reason, event.data?.note].filter(Boolean).map(note => `<p>${escapeHtml(note)}</p>`).join("");
-    return `<tr class="${problem ? "problem" : ""}"><td><strong>${escapeHtml(title)}</strong>${details}</td><td>${escapeHtml(actor)}</td><td>${escapeHtml(stamp(event.createdAt))}</td></tr>`;
+  const sectionHead = (n: number | string, title: string, sub: string) =>
+    `<div class="sectionHead"><span class="sectionNumber">${esc(n)}</span><div><h2>${esc(title)}</h2><p>${esc(sub)}</p></div></div>`;
+  const panel = (title: string, fields: [string, string | number | null | undefined][]) =>
+    `<div class="reportPanel"><div class="panelTitle">${esc(title)}</div><dl class="facts">${fields.map(([name, value]) =>
+      `<div><dt>${esc(name)}</dt><dd>${esc(value ?? "-")}</dd></div>`).join("")}</dl></div>`;
+  const metric = (name: string, value: string, sub: string, tone = "") =>
+    `<div class="metricCard ${tone}"><span class="metricLabel">${esc(name)}</span><strong>${esc(value)}</strong><small>${esc(sub)}</small></div>`;
+
+  const problemRows = cases.map((c, n) => {
+    const [sevLabel, sevClass] = SEVERITY[c.severity] ?? SEVERITY.ISSUE;
+    const closed = c.closedAt
+      ? `<strong>${esc(c.outcome ?? "Closed")}</strong>${c.payout ? `<span class="muted"> · ${esc(c.payout)}</span>` : ""}${c.reinspect ? `<span class="muted"> · home sent for re-inspection</span>` : ""}${c.decisionNote ? `<p>${esc(c.decisionNote)}</p>` : ""}<p class="muted">${esc(who(c.closedBy))} · ${esc(stamp(c.closedAt))}</p>`
+      : `<span class="openTag">Open</span>${c.frozenAt ? `<p class="muted">Frozen ${esc(stamp(c.frozenAt))}</p>` : ""}`;
+    return `<tr class="${c.severity === "EMERGENCY" ? "rowDanger" : ""}">
+      <td class="num">${n + 1}</td>
+      <td><span class="sev ${sevClass}">${esc(sevLabel)}</span><strong class="block">${esc(c.label)}</strong><p class="muted">${esc(who(c.by))} · ${esc(stamp(c.at))}</p>
+        ${c.severity === "EMERGENCY" ? `<p class="dangerNote">Police number 112 shown to the reporter. NoLSAF alerted as critical.</p>` : ""}</td>
+      <td>${c.note ? `<p class="quote">${esc(c.note)}</p>` : '<span class="muted">No note</span>'}</td>
+      <td>${closed}</td></tr>`;
   }).join("");
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>NoLSAF tenancy ${escapeHtml(i.ref)}</title>
+
+  const activityRows = events.map((event, n) => {
+    const { title, actor, problem } = activityDetails(event);
+    const p = event.problem;
+    const tag = p?.kind === "REPORT" ? `<span class="sev ${(SEVERITY[p.severity ?? "ISSUE"] ?? SEVERITY.ISSUE)[1]}">${esc((SEVERITY[p.severity ?? "ISSUE"] ?? SEVERITY.ISSUE)[0])}</span>` : "";
+    const headline = p?.kind === "REPORT" && p.label ? `${title}: ${p.label}` : (p?.kind === "OUTCOME" || p?.kind === "DECISION") && p.outcome ? `${title}: ${p.outcome}` : title;
+    const notes = [p?.note ?? event.data?.reason, p ? null : event.data?.note].filter(Boolean).map((note) => `<p>${esc(note)}</p>`).join("");
+    const danger = p?.kind === "REPORT" && p.severity === "EMERGENCY";
+    return `<tr class="${danger ? "rowDanger" : problem || p?.kind === "REPORT" ? "rowProblem" : ""}"><td class="num">${n + 1}</td><td>${tag}<strong class="first">${esc(headline)}</strong>${notes}</td><td>${esc(actor)}</td><td class="nowrap">${esc(stamp(event.createdAt))}</td></tr>`;
+  }).join("");
+
+  const footerLine = `NoLSAF · Confidential tenancy record · ${i.ref} · ${reportId} · Printed by ${printedBy} · ${generatedAt}`;
+
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>NoLSAF tenancy ${esc(i.ref)}</title>
     <style>${adminReportPrintStyles("portrait")}
       .reportDocument {overflow-wrap:anywhere}
-      .facts {display:grid; grid-template-columns:1fr 1fr; gap:12px; margin:14px 0}
-      .facts section {break-inside:avoid; border:1px solid var(--line); border-radius:7px; padding:10px}
-      .reportDocument h2 {font-size:13px; color:var(--brand); margin:0 0 5px; break-after:avoid}
-      dl,dd {margin:0} dl div {display:grid;grid-template-columns:44% 1fr;gap:6px;padding:4px 0;border-top:1px solid var(--line-soft)}
-      dt {color:var(--muted)} dd {text-align:right;font-weight:bold}
-      thead {display:table-header-group} tr,footer {break-inside:avoid}
-      thead th {font-size:9px} tbody td {font-size:10px} td p {white-space:pre-wrap;margin-top:3px}
-      .problem td,.warning {background:#fff1f2;color:#991b1b}
-      .warning {padding:7px;margin-bottom:8px;border-left:3px solid #be123c}
-      footer {margin-top:14px;padding-top:8px;border-top:1px solid var(--line);color:var(--muted)}
-    </style></head><body><main class="reportPage"><div class="reportDocument">${header}
-    <div class="facts">
-    ${section("Parties and terms", [
-      ["Tenant", i.tenant.name], ["Tenant phone", i.tenant.phone], ["Landlord", i.landlord.name], ["Landlord phone", i.landlord.phone],
-      ["Tenant ID", i.tenantId ? label(i.tenantId.idType) + " · " + label(i.tenantId.status) : "None on file"],
-      ["ID expires", day(i.tenantId?.expiresOn ?? null)], ["Term (months)", i.termMonths], ["Months upfront", i.upfrontMonths],
-      ["Lease version", i.leaseVersion], ["Lease fingerprint", i.leaseFingerprint],
-    ])}
-    ${section("Payments and payout", [
-      ["Booking amount", amount(i.bookingAmount)], ["Paid to NoLSAF", amount(i.paidAmount)], ["Tenant fee", amount(i.tenantFee)],
-      ["Payment due", stamp(t.paymentDueAt)], ["Payment received", stamp(t.paidAt)], ["Move-in balance", amount(i.balanceDue)],
-      ["Landlord commission", amount(i.landlordCommission)], ["Payout deduction", amount(i.payoutDeduction)],
-      ["Landlord payout", amount(i.landlordPayout)], ["Payout released", stamp(i.payoutReleasedAt)],
-    ])}
-    ${section("Lease timeline", [
-      ["Reserved", stamp(t.offeredAt)], ["Landlord confirmed", stamp(t.offerAcceptedAt)],
-      ["Landlord signed", stamp(t.landlordLeaseAcceptedAt)], ["Tenant signed", stamp(t.tenantLeaseAcceptedAt)],
-      ["Move-in confirmed", stamp(t.moveInConfirmedAt)], ["Problem reported", stamp(i.disputedAt)],
-      ["Notice given", stamp(t.noticeGivenAt)], ["Ended", stamp(t.endedAt)], ["Cancelled", stamp(t.cancelledAt)],
-      ["Cancelled by", label(i.cancel?.by)], ["Cancellation reason", i.cancel?.reason],
-    ])}
-    ${section("Move-in checks", [
-      ["Confirmed by", label(i.moveInConfirmedBy)], ["Tenant confirmed", stamp(t.tenantConfirmedAt)],
-      ["Tenant reported", amount(i.tenantBalanceAmount)], ["Tenant method", label(i.moveIn?.tenantMethod)],
-      ["Landlord confirmed", stamp(t.landlordConfirmedAt)], ["Landlord reported", amount(i.landlordBalanceAmount)],
-      ["Landlord method", label(i.moveIn?.landlordMethod)], ["Keys received", yes(i.moveIn?.keysReceived)],
-      ["Matches listing", yes(i.moveIn?.matchesListing)], ["Balance mismatch", yes(i.balanceMismatch)],
-    ])}
+      .block {display:block} .first::first-letter {text-transform:uppercase} .nowrap {white-space:nowrap}
+      .facts {margin:0; padding:4px 10px 8px}
+      .facts div {display:grid; grid-template-columns:46% 1fr; gap:8px; padding:4px 0; border-top:1px solid var(--line-soft)}
+      .facts div:first-child {border-top:0}
+      .facts dt {color:var(--muted)} .facts dd {margin:0; text-align:right; font-weight:700}
+      .metricGrid {grid-template-columns:repeat(4,1fr)}
+      .metricCardDanger {border-color:#f5c2c7; background:#fff1f2; color:#9f1239}
+      td p {margin-top:3px; white-space:pre-wrap}
+      .quote {margin:0; padding-left:7px; border-left:2px solid #cbd5d1; color:#26302d; font-style:italic}
+      .sev {display:inline-block; margin-bottom:3px; border-radius:999px; padding:1px 6px; font-size:6.5px; font-weight:900; letter-spacing:.3px; text-transform:uppercase}
+      .sevDanger {background:#be123c; color:#fff} .sevHold {background:#fef3c7; color:#92400e} .sevIssue {background:#e0f2fe; color:#075985}
+      .openTag {display:inline-block; border-radius:999px; padding:1px 6px; background:#fef3c7; color:#92400e; font-size:7px; font-weight:900}
+      .rowDanger td {background:#fff1f2} .rowProblem td {background:#fffbeb}
+      .dangerNote {color:#9f1239; font-weight:700}
+      .warning {margin-top:8px; padding:7px 9px; border-left:3px solid #be123c; background:#fff1f2; color:#991b1b; break-inside:avoid}
+      /* A frame whose footer row repeats on every printed page and leaves room for the running footer. */
+      .pageFrame {table-layout:auto} .pageFrame > tbody > tr, .pageFrame > tfoot > tr {break-inside:auto; page-break-inside:auto}
+      .pageFrame > tbody > tr > td, .pageFrame > tfoot > tr > td {padding:0; border:0; font-size:inherit}
+      .footSpace {height:9mm}
+      .runningFooter {position:fixed; left:0; right:0; bottom:0; z-index:2; display:flex; justify-content:space-between; gap:12px; padding-top:4px; border-top:1px solid var(--line); background:#fff; color:var(--muted); font-size:6.6px}
+      @media screen {.runningFooter {position:static; margin-top:14px} .footSpace {display:none}}
+    </style></head><body><div class="reportPage">
+    ${buildAdminReportWatermark({ printedBy, role: "Administrator", reportRef: i.ref, printedAt: generatedAt, classification: "NoLSAF confidential" })}
+    <div class="reportDocument"><table class="pageFrame"><tfoot><tr><td><div class="footSpace"></div></td></tr></tfoot><tbody><tr><td>
+    ${header}
+    <div class="metricGrid">
+      ${metric("Tenancy", STAY_LABEL[i.status] ?? i.status, `${day(i.moveInDate)} to ${day(i.endDate ?? null)}`)}
+      ${metric("Tenant paid NoLSAF", amount(i.paidAmount ?? i.bookingAmount), t.paidAt ? `Paid ${stamp(t.paidAt)}` : "Not paid yet")}
+      ${metric("Landlord payout", amount(i.landlordPayout), PAYOUT_LABEL[i.payoutStatus] ?? i.payoutStatus, i.payoutStatus === "RELEASED" ? "metricCardGood" : i.payoutStatus === "REVIEW" ? "metricCardWarn" : "")}
+      ${metric("Problems", String(cases.length), cases.length ? `${openCases} open${dangerCases ? ` · ${dangerCases} danger` : ""}` : "None reported", dangerCases ? "metricCardDanger" : openCases ? "metricCardWarn" : "metricCardGood")}
     </div>
-    ${i.balanceMismatch ? '<p class="warning">Reported balance differs from the lease. Check with both parties before payout.</p>' : ""}
-    <h2>Tenancy activity</h2>
-    ${events.length >= 500 ? '<p class="warning">Only the first 500 activity records are available in this report.</p>' : ""}
-    <table><thead><tr><th>Activity and notes</th><th style="width:20%">Respondent</th><th style="width:26%">Date and time</th></tr></thead>
-    <tbody>${rows || '<tr><td colspan="3">No activity recorded.</td></tr>'}</tbody></table>
-    <footer>NoLSAF · Confidential tenancy record · ${escapeHtml(i.ref)} · Generated ${escapeHtml(generatedAt)}<br>All times are East Africa Time. A dash indicates a value that was not recorded or does not apply.</footer>
-    </div></main></body></html>`;
+    ${i.balanceMismatch ? '<p class="warning">The reported move-in balance differs from the lease. Check with both parties before payout.</p>' : ""}
+
+    <section class="reportSection">${sectionHead(1, "Parties and lease", "Who is bound by this tenancy and on which signed lease.")}
+      <div class="panelGrid panelGridTwo">
+        ${panel("People", [["Tenant", softenCaps(i.tenant.name)], ["Tenant phone", i.tenant.phone], ["Tenant ID", i.tenantId ? `${label(i.tenantId.idType)} · ${label(i.tenantId.status)}` : "None on file"], ["ID expires", day(i.tenantId?.expiresOn ?? null)], ["Landlord", softenCaps(i.landlord.name)], ["Landlord phone", i.landlord.phone]])}
+        ${panel("Lease", [["Home", softenCaps(i.home)], ["Area", softenCaps(i.area)], ["Term", i.termMonths ? `${i.termMonths} months` : null], ["Months prepaid", i.upfrontMonths], ["Lease version", i.leaseVersion], ["Fingerprint", i.leaseFingerprint]])}
+      </div></section>
+
+    <section class="reportSection">${sectionHead(2, "Money", "What the tenant paid, what NoLSAF kept and what the landlord receives.")}
+      <div class="panelGrid panelGridTwo">
+        ${panel("Tenant payment", [["Monthly rent", amount(i.monthlyRent)], ["Booking amount", amount(i.bookingAmount)], ["Paid to NoLSAF", amount(i.paidAmount)], ["of which tenant fee", amount(i.tenantFee)], ["Payment due", stamp(t.paymentDueAt)], ["Payment received", stamp(t.paidAt)], ["Balance due at move-in", amount(i.balanceDue)]])}
+        ${panel("Landlord payout", [["First month held", amount(i.monthlyRent)], ["Landlord commission", amount(i.landlordCommission)], ["Recovered for claims", amount(i.payoutDeduction)], ["Landlord payout", amount(i.landlordPayout)], ["Payout status", PAYOUT_LABEL[i.payoutStatus] ?? i.payoutStatus], ["Payout sent", stamp(i.payoutReleasedAt)], ["NoLSAF keeps", i.tenantFee != null && i.landlordCommission != null ? amount(i.tenantFee + i.landlordCommission) : null]])}
+      </div></section>
+
+    <section class="reportSection">${sectionHead(3, "Lease and move-in", "Each step of the tenancy and the checks both sides confirmed.")}
+      <div class="panelGrid panelGridTwo">
+        ${panel("Timeline", [["Reserved", stamp(t.offeredAt)], ["Landlord confirmed", stamp(t.offerAcceptedAt)], ["Landlord signed", stamp(t.landlordLeaseAcceptedAt)], ["Tenant signed", stamp(t.tenantLeaseAcceptedAt)], ["Move-in confirmed", stamp(t.moveInConfirmedAt)], ["Problem frozen", stamp(i.disputedAt)], ["Notice given", stamp(t.noticeGivenAt)], ["Ended", stamp(t.endedAt)], ["Cancelled", t.cancelledAt ? `${stamp(t.cancelledAt)}${i.cancel?.by ? ` by ${label(i.cancel.by)}` : ""}` : "-"], ["Cancellation reason", i.cancel?.reason]])}
+        ${panel("Move-in checks", [["Confirmed by", label(i.moveInConfirmedBy)], ["Tenant confirmed", stamp(t.tenantConfirmedAt)], ["Tenant paid balance", `${amount(i.tenantBalanceAmount)} · ${label(i.moveIn?.tenantMethod)}`], ["Landlord confirmed", stamp(t.landlordConfirmedAt)], ["Landlord received", `${amount(i.landlordBalanceAmount)} · ${label(i.moveIn?.landlordMethod)}`], ["Keys received", yes(i.moveIn?.keysReceived)], ["Matches listing", yes(i.moveIn?.matchesListing)], ["Balance mismatch", yes(i.balanceMismatch)]])}
+      </div></section>
+
+    <section class="reportSection">${sectionHead(4, "Problems and reports", "Every problem raised by either side, what they said, and how NoLSAF closed it.")}
+      ${cases.length ? `<div class="tableWrap"><table class="details"><thead><tr><th style="width:5%">#</th><th style="width:29%">Problem</th><th style="width:33%">What they said</th><th>Outcome</th></tr></thead><tbody>${problemRows}</tbody></table></div>`
+        : '<p class="reportNote">No problems were reported on this tenancy.</p>'}
+      ${dangerCases ? '<p class="warning">This tenancy has a danger report. Keep this record with any police reference given by either party.</p>' : ""}
+    </section>
+
+    <section class="reportSection">${sectionHead(5, "Full activity log", "Every recorded step, message type and decision, oldest first.")}
+      ${events.length >= 500 ? '<p class="warning">Only the first 500 activity records are included.</p>' : ""}
+      <div class="tableWrap"><table class="details"><thead><tr><th style="width:5%">#</th><th>Activity and notes</th><th style="width:19%">By</th><th style="width:22%">Date and time</th></tr></thead>
+      <tbody>${activityRows || '<tr><td colspan="4">No activity recorded.</td></tr>'}</tbody></table></div>
+    </section>
+
+    ${buildAdminReportFooter({ reportRef: i.ref, purpose: "This record was compiled from the tenancy's audited activity at the time of printing.", signatureLabel: "Reviewed by" })}
+    <p class="reportNote">All times are East Africa Time. A dash means the value was not recorded or does not apply.</p>
+    </td></tr></tbody></table></div>
+    <div class="runningFooter"><span>${escapeHtml(footerLine).replace(/NoLSAF/g, '<span class="brandName">NoLSAF</span>')}</span><span>Confidential · Admin only</span></div>
+    </div></body></html>`;
 }
 
 function TenancyCard({ item, onChanged, onClose }: { item: Item; onChanged: () => Promise<void>; onClose?: () => void }) {
@@ -461,13 +536,17 @@ function TenancyCard({ item, onChanged, onClose }: { item: Item; onChanged: () =
     }
     setPrinting(true);
     try {
-      const [record, history] = await Promise.all([
+      const [record, history, me] = await Promise.all([
         apiClient.get<{ items: Item[] }>("/api/admin/long-stay/tenancies", { params: { view: "all", ref: item.ref } }),
         fetchEvents(),
+        apiClient.get("/api/account/me").catch(() => null),
       ]);
       const current = record.data.items.find(entry => entry.ref === item.ref);
       if (!current || !Array.isArray(history.data.events)) throw new Error("Incomplete report");
-      if (!popup.closed) await renderAndPrintAdminReport(popup, tenancyReport(current, history.data.events));
+      // The watermark and footer name whoever printed this copy.
+      const user = (me as any)?.data?.data ?? (me as any)?.data;
+      const printedBy = softenCaps(user?.fullName || user?.name || user?.email) || "NoLSAF administrator";
+      if (!popup.closed) await renderAndPrintAdminReport(popup, tenancyReport(current, history.data.events, printedBy));
     } catch {
       popup.close();
       setMessage({ tone: "error", text: "Could not prepare the tenancy record. Please retry." });
