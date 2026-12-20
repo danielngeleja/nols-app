@@ -214,6 +214,8 @@ export default function OwnerSidebar({ collapsed = false, unreadCount = 0 }: { c
           ? "revenue"
           : "frontDesk";
   const [propOpen, setPropOpen] = useState(startIn === "properties");
+  const [longStayOpen, setLongStayOpen] = useState(initialPath.startsWith("/owner/long-stays"));
+  useEffect(() => { if (initialPath.startsWith("/owner/long-stays")) setLongStayOpen(true); }, [initialPath]);
   const [bookOpen, setBookOpen] = useState(startIn === "frontDesk");
   const [revenueOpen, setRevenueOpen] = useState(startIn === "revenue");
   const [groupStaysOpen, setGroupStaysOpen] = useState(startIn === "groupStays");
@@ -431,7 +433,15 @@ export default function OwnerSidebar({ collapsed = false, unreadCount = 0 }: { c
           <TopItem href="/owner/partner-confirmations" label="Partner confirmations" Icon={ShieldCheck} count={partnerConfirmations.pending} />
         )}
         <TopItem href="/owner/nrms" label="NRMS workspace" Icon={BedDouble} />
-        {longStaysOn && <TopItem href="/owner/long-stays" label="Long stays" Icon={CalendarRange} />}
+        {longStaysOn && (
+          <Section label="Long stays" Icon={CalendarRange} isOpen={longStayOpen} active={path.startsWith("/owner/long-stays")} onClick={() => setLongStayOpen(open => !open)}>
+            <SubItem href="/owner/long-stays" label="Long-stay actions" Icon={Clock} exact />
+            <SubItem href="/owner/long-stays/bookings" label="Bookings" Icon={FileText} match={p => /^\/owner\/long-stays\/tn_[^/]+$/.test(p)} />
+            <SubItem href="/owner/long-stays/homes" label="Homes & availability" Icon={Building2} />
+            <SubItem href="/owner/long-stays/payments" label="Payments & payouts" Icon={Wallet} />
+            <SubItem href="/owner/long-stays/support" label="Problems & support" Icon={HandHeart} />
+          </Section>
+        )}
         <Divider />
 
         <Section label="Front desk" Icon={Calendar} isOpen={bookOpen} active={sectionActive.bookings} onClick={() => setBookOpen(v => !v)}>

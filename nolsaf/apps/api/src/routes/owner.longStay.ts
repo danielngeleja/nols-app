@@ -40,7 +40,7 @@ import {
 import { applyDiscount, currentLongStayRates, landlordGate, landlordGateRefusal, LongStayListingError, parseLongStayTerms, todayInEat } from "../lib/longStay/listing.js";
 import { lockPropertyCalendar } from "../lib/longStay/leaseBlock.js";
 import { MONTHLY_AMENITIES } from "../lib/longStay/listing.js";
-import { inheritedAmenities } from "../lib/longStay/inspection.js";
+import { inheritedAmenities, publicInspectionReport } from "../lib/longStay/inspection.js";
 import { addonEligibilityRefusal, addonRoomOptions, addonSaveSchema, addonSettingsSchema, addonView, saveAddon, submitAddon, turnOffAddon, updateAddonSettings, withdrawAddon } from "../lib/longStay/addon.js";
 import { audit as writeAudit } from "../lib/audit.js";
 import { notifyAdmins, notifyUser } from "../lib/notifications.js";
@@ -183,6 +183,9 @@ router.get("/addon/:key", asyncHandler(async (req: AuthedRequest, res: Response)
   res.setHeader("Cache-Control", "no-store");
   return res.json({
     eligibility: await addonEligibilityRefusal(prisma, property, req.user!.id),
+    ...(req.query.inspection === "1" ? {
+      inspection: (await publicInspectionReport(prisma, property.id, todayInEat())).report,
+    } : {}),
     amenityGroups: MONTHLY_AMENITIES,
     rooms: addonRoomOptions(property.roomsSpec).map(room => ({ ...room, inherited: inheritedAmenities(property, room.code) })),
     addon: addonView(property.longStayListing),

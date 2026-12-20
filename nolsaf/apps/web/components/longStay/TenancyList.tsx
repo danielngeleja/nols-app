@@ -9,10 +9,14 @@ import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { AlarmClock, ArrowRight, ArrowUpDown, BadgeCheck, CalendarCheck, CalendarRange, ChevronRight, ClipboardCheck, FileSignature, Home, KeyRound, Loader2, ReceiptText, Search, SlidersHorizontal, Wallet } from "lucide-react";
 import apiClient from "@/lib/apiClient";
+import OwnerLongStayHeader from "./OwnerLongStayHeader";
 import TablePagination from "@/components/TablePagination";
 
 type Side = "TENANT" | "LANDLORD";
+import { ownerNextStep } from "./ownerNextStep";
+
 type Item = {
+  landlordMoveInConfirmed?: boolean;
   ref: string;
   status: string;
   homeTitle: string | null;
@@ -71,13 +75,10 @@ function money(value: number | null, currency: string | null) {
 function nextStep(item: Item, side: Side): { text: string; urgent: boolean } | null {
   const s = item.status;
   if (side === "LANDLORD") {
-    if (s === "OFFERED") return { text: `Confirm or decline, ${left(item.confirmBy)}`, urgent: true };
-    if (s === "ACCEPTED") return item.leaseSigned?.landlord ? { text: "Waiting for the tenant to sign", urgent: false } : { text: "Read and sign the lease", urgent: true };
-    if (s === "AWAITING_PAYMENT") return { text: `Tenant pays, ${left(item.paymentDueAt)}`, urgent: false };
-    if (s === "MOVE_IN") return { text: "Confirm the balance and keys", urgent: true };
-    if (s === "OVERDUE") return { text: "Confirm the tenant moved out", urgent: true };
-    return null;
+    const step = ownerNextStep(item);
+    return { text: step.text + (step.deadline ? ` · ${left(step.deadline)}` : ""), urgent: step.who === "You" };
   }
+
   if (s === "OFFERED") return { text: item.confirmBy ? `Response window · ${left(item.confirmBy)}` : "The landlord will respond next", urgent: false };
   if (s === "ACCEPTED") return item.leaseSigned?.tenant ? { text: "Waiting for the landlord to sign", urgent: false } : { text: "Read and sign the lease", urgent: true };
   if (s === "AWAITING_PAYMENT") return { text: item.paymentDueAt ? `Pay the first month · ${left(item.paymentDueAt)}` : "Pay the first month", urgent: true };
@@ -85,7 +86,7 @@ function nextStep(item: Item, side: Side): { text: string; urgent: boolean } | n
   return null;
 }
 
-type ListProps = { side: Side; detailBase: string; intro?: string; extra?: React.ReactNode; hideHeading?: boolean };
+type ListProps = { side: Side; detailBase: string; intro?: string; extra?: React.ReactNode; hideHeading?: boolean; ownerActions?: boolean };
 
 export default function TenancyList(props: ListProps) {
   if (props.side === "TENANT" && props.hideHeading) return <TenantBookings detailBase={props.detailBase} />;
@@ -217,7 +218,146 @@ function TenantBookings({ detailBase }: { detailBase: string }) {
   );
 }
 
-function TenancyOverview({ side, detailBase, intro, extra, hideHeading = false }: ListProps) {
+
+const actionFilters = [
+  { key: "all", label: "All actions", Icon: CalendarCheck },
+  { key: "overview", label: "Requests", Icon: ClipboardCheck },
+  { key: "agreement", label: "Agreements", Icon: FileSignature },
+  { key: "handover", label: "Handovers", Icon: KeyRound },
+] as const;
+
+const actionColumns = "@4xl:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)_minmax(0,1.2fr)_9rem] @4xl:gap-x-5";
+
+function OwnerActions({ items, loading, error, capped, detailBase }: {
+  items: Item[]; loading: boolean; error: string; capped: boolean; detailBase: string;
+}) {
+  const [filter, setFilter] = useState<(typeof actionFilters)[number]["key"]>("all");
+  const [search, setSearch] = useState("");
+  const query = search.trim().toLowerCase();
+  const rows = items.map(item => ({ item, step: ownerNextStep(item) }));
+  const visible = rows.filter(({ item, step }) =>
+    (filter === "all" || step.tab === filter) &&
+    [item.homeTitle, item.otherPartyName, item.ref].join(" ").toLowerCase().includes(query)
+  ).sort((a, b) => {
+    const dueA = a.step.deadline ? Date.parse(a.step.deadline) : Infinity;
+    const dueB = b.step.deadline ? Date.parse(b.step.deadline) : Infinity;
+    return dueA - dueB || (a.item.homeTitle ?? "").localeCompare(b.item.homeTitle ?? "");
+  });
+
+  return (
+    <section aria-labelledby="owner-queue" className="@container my-2 overflow-hidden rounded-md border border-solid border-[#d7e4df] bg-white">
+      <header className="flex flex-wrap items-center justify-between gap-2 px-3 py-3 @lg:px-5 @lg:py-4">
+        <div className="flex items-center gap-3">
+          <span className="grid size-9 shrink-0 place-items-center rounded bg-[#e8f4ef] text-[#02665e]"><CalendarRange className="size-5" aria-hidden /></span>
+          <h1 id="owner-queue" className="m-0 text-lg font-semibold tracking-tight text-slate-950 @lg:text-xl">Long-stay actions</h1>
+        </div>
+        <Link href="/owner/long-stays/bookings" className="inline-flex min-h-9 items-center gap-2 text-[13px] font-semibold text-[#02665e] no-underline hover:underline focus-visible:outline-teal-700">
+          All bookings <ArrowRight className="size-4" aria-hidden />
+        </Link>
+      </header>
+
+      {error ? (
+        <p role="alert" className="m-0 bg-red-50 px-5 py-4 text-sm text-red-800">{error}</p>
+      ) : loading ? (
+        <p role="status" className="m-0 flex items-center gap-2 bg-slate-50 px-5 py-4 text-sm text-slate-600">
+          <Loader2 className="size-4 animate-spin text-[#02665e]" aria-hidden />Loading actions…
+        </p>
+      ) : !rows.length ? (
+        <div role="status" className="flex items-center gap-3 border-0 border-t border-solid border-[#dcebe5] bg-[#f4faf7] px-3 py-4 @lg:px-5">
+          <BadgeCheck className="size-5 shrink-0 text-[#02665e]" aria-hidden />
+          <p className="m-0 text-[13px] leading-5 text-slate-600">
+            <strong className="mr-1 block font-semibold text-[#104b42] @2xl:inline">You’re all caught up.</strong>
+            No requests, agreements or handovers need your attention.
+          </p>
+        </div>
+      ) : (
+        <>
+          <div className="flex flex-col-reverse justify-between gap-2 px-3 @lg:px-5 @5xl:flex-row @5xl:items-center">
+            <div role="group" aria-label="Filter actions" className="grid grid-cols-2 gap-x-2 @2xl:flex @2xl:gap-x-5">
+              {actionFilters.map(({ key, label, Icon }) => {
+                const count = key === "all" ? rows.length : rows.filter(row => row.step.tab === key).length;
+                return (
+                  <button key={key} type="button" aria-pressed={filter === key} onClick={() => setFilter(key)}
+                    className="inline-flex min-h-11 cursor-pointer items-center gap-1.5 border-0 border-b-2 border-solid border-transparent bg-transparent px-0 text-xs font-semibold text-slate-600 hover:text-[#02665e] focus-visible:outline-teal-700 aria-pressed:border-[#02665e] aria-pressed:text-[#02665e] @lg:text-[13px]">
+                    <Icon className="hidden size-4 @lg:block" aria-hidden />{label}
+                    <span className={"rounded px-1.5 py-0.5 text-[11px] tabular-nums " + (key === filter ? "bg-[#e5f3ee]" : "bg-slate-100")}>{count}</span>
+                  </button>
+                );
+              })}
+            </div>
+            <label className="relative w-full @5xl:mb-2 @5xl:w-64">
+              <Search aria-hidden className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-slate-500" />
+              <input type="search" value={search} onChange={event => setSearch(event.target.value)} aria-label="Search by property, tenant or reference" placeholder="Property, tenant or reference"
+                className="h-9 w-full rounded border border-solid border-[#d7e4df] bg-white pl-9 pr-2 text-[13px] text-slate-900 placeholder:text-slate-500 focus-visible:outline-teal-700" />
+            </label>
+          </div>
+          <span className="sr-only" role="status">{visible.length} actions shown</span>
+          {!visible.length ? (
+            <div className="flex flex-wrap items-center gap-3 bg-slate-50 px-5 py-4 text-[13px] text-slate-600">
+              {query ? "No matching bookings." : "No pending actions in this category."}
+              <button type="button" className="cursor-pointer border-0 bg-transparent p-0 font-semibold text-[#02665e] hover:underline"
+                onClick={() => { setFilter("all"); setSearch(""); }}>Show all actions</button>
+            </div>
+          ) : (
+            <>
+              <div aria-hidden className={"hidden border-0 border-t border-solid border-[#dce8e3] bg-[#f4f8f6] px-5 py-2.5 text-[11px] font-semibold uppercase tracking-[0.08em] text-[#506961] @4xl:grid " + actionColumns}>
+                <span>Property / tenant</span><span>Lease details</span><span>Next step</span><span className="text-right">Action</span>
+              </div>
+              <ul className="m-0 list-none p-0">
+                {visible.map(({ item, step }) => {
+                  const request = step.tab === "overview";
+                  const signing = step.tab === "agreement";
+                  const movingIn = item.status === "MOVE_IN";
+                  const Icon = request ? ClipboardCheck : signing ? FileSignature : KeyRound;
+                  const action = request ? "Review request" : signing ? "Review lease" : movingIn ? "Move-in" : "Move-out";
+                  const rent = money(item.monthlyRent, item.currency);
+                  const term = item.termMonths ? item.termMonths + (item.termMonths === 1 ? " month" : " months") : "";
+                  const moveOut = step.tab === "handover" && !movingIn;
+                  const date = dayLabel(moveOut ? item.endDate : item.moveInDate);
+                  return (
+                    <li key={item.ref} className="border-0 border-t border-solid border-[#e5ecea]">
+                      <Link href={detailBase + "/" + encodeURIComponent(item.ref) + "?tab=" + step.tab}
+                        className={"group grid min-w-0 grid-cols-1 items-center gap-2 px-3 py-3 text-slate-900 no-underline transition-colors hover:bg-[#f7fbfa] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#02665e] @lg:px-5 @2xl:grid-cols-2 " + actionColumns}>
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          <span className={"grid size-9 shrink-0 place-items-center rounded " + (request ? "bg-amber-50 text-amber-800" : signing ? "bg-indigo-50 text-indigo-700" : "bg-[#e8f4ef] text-[#02665e]")}>
+                            <Icon className="size-4" aria-hidden />
+                          </span>
+                          <div className="min-w-0 [overflow-wrap:anywhere]">
+                            <p className="m-0 text-sm font-semibold leading-5 text-slate-950">{item.homeTitle || "Long stay"}</p>
+                            <p className="mb-0 mt-0.5 text-xs leading-4 text-slate-600">{[item.otherPartyName, item.ref].filter(Boolean).join(" · ")}</p>
+                          </div>
+                        </div>
+                        <div className="min-w-0 text-xs leading-5 text-slate-600 [overflow-wrap:anywhere]">
+                          {rent && <p className="m-0 text-[13px] font-semibold tabular-nums text-slate-900">{rent} <span className="text-xs font-normal text-slate-500">/ month</span></p>}
+                          {[date && (moveOut ? "Ends " : "Starts ") + date, term].filter(Boolean).join(" · ") || (!rent && "Lease details pending")}
+                        </div>
+                        <div className="min-w-0">
+                          <p className="m-0 text-[13px] font-medium leading-5 text-slate-800">{step.text}</p>
+                          {step.deadline && (
+                            <time dateTime={step.deadline} className="mt-1 flex items-center gap-1 text-xs font-medium tabular-nums text-amber-800">
+                              <AlarmClock className="size-3.5 shrink-0" aria-hidden />
+                              Due {new Date(step.deadline).toLocaleString("en-GB", { timeZone: "Africa/Dar_es_Salaam", dateStyle: "medium", timeStyle: "short" })} EAT
+                            </time>
+                          )}
+                        </div>
+                        <span className="inline-flex min-h-9 items-center justify-center gap-1.5 justify-self-start rounded bg-[#02665e] px-3 text-xs font-semibold text-white group-hover:bg-[#014e47] @2xl:justify-self-end">
+                          {action}<ChevronRight className="size-4" aria-hidden />
+                        </span>
+                      </Link>
+                    </li>
+                  );
+                })}
+              </ul>
+            </>
+          )}
+        </>
+      )}
+      {capped && <p className="m-0 px-5 py-2 text-xs text-slate-600">Showing up to 100 bookings. Refresh after completing an action to update the list.</p>}
+    </section>
+  );
+}
+
+function TenancyOverview({ side, detailBase, intro, extra, hideHeading = false, ownerActions = false }: ListProps) {
   const [scope, setScope] = useState<"open" | "closed">("open");
   const [open, setOpen] = useState<Item[] | null>(null);
   const [closed, setClosed] = useState<Item[] | null>(null);
@@ -228,13 +368,13 @@ function TenancyOverview({ side, detailBase, intro, extra, hideHeading = false }
   useEffect(() => {
     let active = true;
     Promise.all([
-      apiClient.get<{ items: Item[] }>(`${base}/long-stay/tenancies?scope=open`),
-      apiClient.get<{ items: Item[] }>(`${base}/long-stay/tenancies?scope=closed`),
+      apiClient.get<{ items: Item[] }>(`${base}/long-stay/tenancies?scope=${ownerActions ? "action" : "open"}`),
+      ownerActions ? Promise.resolve(null) : apiClient.get<{ items: Item[] }>(`${base}/long-stay/tenancies?scope=closed`),
     ])
-      .then(([a, b]) => { if (active) { setOpen(a.data.items); setClosed(b.data.items); } })
+      .then(([a, b]) => { if (active) { setOpen(a.data.items); setClosed(b?.data.items ?? []); } })
       .catch(() => { if (active) { setError("Could not load your long stays."); setOpen([]); setClosed([]); } });
     return () => { active = false; };
-  }, [base]);
+  }, [base, ownerActions]);
 
   const counts = useMemo(() => {
     const list = open ?? [];
@@ -250,7 +390,7 @@ function TenancyOverview({ side, detailBase, intro, extra, hideHeading = false }
   const needsYou = (open ?? []).filter((i) => nextStep(i, side)?.urgent);
   const shown = (scope === "open" ? open : closed) ?? [];
   const needle = q.trim().toLowerCase();
-  const filtered = needle ? shown.filter((i) => `${i.homeTitle ?? ""} ${i.otherPartyName ?? ""}`.toLowerCase().includes(needle)) : shown;
+  const filtered = needle ? shown.filter((i) => `${i.homeTitle ?? ""} ${i.otherPartyName ?? ""} ${i.ref}`.toLowerCase().includes(needle)) : shown;
   const loading = open === null;
 
   const tiles = side === "LANDLORD"
@@ -267,29 +407,29 @@ function TenancyOverview({ side, detailBase, intro, extra, hideHeading = false }
       { label: "Living there", value: counts.living, Icon: Home, hint: "your homes now", warn: false },
     ];
 
+  if (ownerActions) return (
+    <OwnerActions items={needsYou} loading={open === null} error={error} capped={(open?.length ?? 0) >= 100} detailBase={detailBase} />
+  );
+
   return (
     <div id="tenancy-list" className="w-full py-2">
       <style>{`#tenancy-list, #tenancy-list * { box-sizing: border-box; }`}</style>
 
-      <header className="flex flex-wrap items-end justify-between gap-3">
-        <div className="min-w-0">
-          {!hideHeading && <>
-            <p className="m-0 text-[11px] font-semibold uppercase tracking-[0.14em] text-[#02665e]">{side === "LANDLORD" ? "Monthly rentals" : "Your monthly stays"}</p>
-            <h1 className="m-0 mt-1 text-2xl font-bold tracking-tight text-slate-900">Long stays</h1>
-            {intro && <p className="m-0 mt-1 max-w-2xl text-sm text-slate-600">{intro}</p>}
-          </>}
-          {extra}
-        </div>
-        {side === "LANDLORD" ? (
-          <Link href="/owner/properties/approved" className="inline-flex h-9 items-center gap-1.5 rounded-md border border-solid border-slate-300 bg-white px-3 text-[13px] font-semibold text-slate-700 no-underline hover:bg-slate-50">
-            <Home className="h-4 w-4" />My homes
-          </Link>
-        ) : (
-          <Link href="/public/properties" className="inline-flex h-9 items-center gap-1.5 rounded-md bg-[#02665e] px-3 text-[13px] font-semibold text-white no-underline hover:bg-[#014e47]">
-            <Search className="h-4 w-4" />Find a home
-          </Link>
-        )}
-      </header>
+      {side === "LANDLORD" ? <OwnerLongStayHeader title="Long-stay bookings" description={intro} Icon={CalendarRange} link={{ href: "/owner/long-stays", label: "Long-stay actions" }} /> : (
+        <header className="flex flex-wrap items-end justify-between gap-3">
+          <div className="min-w-0">
+            {!hideHeading && <>
+              <p className="m-0 text-[11px] font-semibold uppercase tracking-[0.14em] text-[#02665e]">Your monthly stays</p>
+              <h1 className="m-0 mt-1 text-2xl font-bold tracking-tight text-slate-900">Long stays</h1>
+              {intro && <p className="m-0 mt-1 max-w-2xl text-sm text-slate-600">{intro}</p>}
+            </>}
+            {extra}
+          </div>
+            <Link href="/public/properties" className="inline-flex h-9 items-center gap-1.5 rounded-md bg-[#02665e] px-3 text-[13px] font-semibold text-white no-underline hover:bg-[#014e47]">
+              <Search className="h-4 w-4" />Find a home
+            </Link>
+        </header>
+      )}
 
       <div className="mt-4 grid grid-cols-2 gap-2 lg:grid-cols-4">
         {tiles.map(({ label, value, Icon, hint, warn }) => (
@@ -301,7 +441,7 @@ function TenancyOverview({ side, detailBase, intro, extra, hideHeading = false }
         ))}
       </div>
 
-      {needsYou.length ? (
+      {side === "TENANT" && needsYou.length ? (
         <section className="mt-4 overflow-hidden rounded-lg border border-solid border-amber-200 bg-amber-50/50" aria-label="Needs you">
           <p className="m-0 border-0 border-b border-solid border-amber-100 px-4 py-2 text-[12px] font-bold uppercase tracking-wide text-amber-800">Needs you now ({needsYou.length})</p>
           <ul className="m-0 list-none p-0">

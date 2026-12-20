@@ -27,6 +27,7 @@ export type OfferLeaseView = {
   paymentDueAt: string | null;
   paidAt?: string | null;
   moveIn?: MoveInView["moveIn"];
+  problems?: MoveInView["problems"];
   payout?: MoveInView["payout"];
   endDate?: LifecycleView["endDate"];
   notice?: LifecycleView["notice"];
@@ -46,7 +47,7 @@ const btn = "inline-flex h-9 cursor-pointer items-center justify-center gap-1.5 
 const primary = `${btn} border-0 bg-[#02665e] text-white hover:bg-[#014e47]`;
 const outline = `${btn} border border-solid border-slate-300 bg-white text-slate-700 hover:bg-slate-50`;
 
-export default function OfferLeasePanel({ side, view, base, onChanged }: { side: Side; view: OfferLeaseView; base: string; onChanged: () => Promise<void> | void }) {
+export default function OfferLeasePanel({ side, view, base, onChanged, section }: { side: Side; view: OfferLeaseView; base: string; section?: "overview" | "agreement" | "handover"; onChanged: () => Promise<void> | void }) {
   const ref = encodeURIComponent(view.ref);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState("");
@@ -78,22 +79,25 @@ export default function OfferLeasePanel({ side, view, base, onChanged }: { side:
       <section aria-label={status === "RESERVED" ? "Booking support" : "Move-in confirmation"} className="mt-4 space-y-2 rounded-lg border border-solid border-slate-200 bg-slate-50 p-3.5">
         {status === "RESERVED" && <h3 className="m-0 text-sm font-bold text-slate-900">Booking support</h3>}
         <MoveInPanel side={side} view={view} base={base} onChanged={onChanged} />
-        {status === "RESERVED" && <StayLifecyclePanel side={side} view={view} base={base} onChanged={onChanged} />}
+        {status === "RESERVED" && <StayLifecyclePanel section={section === "handover" ? "handover" : undefined} side={side} view={view} base={base} onChanged={onChanged} />}
       </section>
     </>
   );
-  else if (["ACTIVE", "ENDING", "OVERDUE", "DISPUTED"].includes(status) && view.money) body = <><MoveInPanel side={side} view={view} base={base} onChanged={onChanged} /><div className="mt-3"><StayLifecyclePanel side={side} view={view} base={base} onChanged={onChanged} /></div></>;
-  else if ((status === "ENDED" || (status === "CANCELLED" && view.cancellation)) && view.money) body = <StayLifecyclePanel side={side} view={view} base={base} onChanged={onChanged} />;
-  if (!body && !archivedLease) return null;
+  else if (["ACTIVE", "ENDING", "OVERDUE", "DISPUTED"].includes(status) && view.money) body = <><MoveInPanel side={side} view={view} base={base} onChanged={onChanged} /><div className="mt-3"><StayLifecyclePanel section={section === "handover" ? "handover" : undefined} side={side} view={view} base={base} onChanged={onChanged} /></div></>;
+  else if ((status === "ENDED" || (status === "CANCELLED" && view.cancellation)) && view.money) body = <StayLifecyclePanel section={section === "handover" ? "handover" : undefined} side={side} view={view} base={base} onChanged={onChanged} />;
+  const bodySection = status === "OFFERED" ? "overview" : ["ACCEPTED", "AWAITING_PAYMENT"].includes(status) ? "agreement" : "handover";
+  const showBody = Boolean(body && (!section || section === bodySection));
+  const showArchive = archivedLease && (!section || section === "agreement");
+  if (!showBody && !showArchive) return null;
 
   return (
     <div className="border-0 border-t border-solid border-slate-100 px-5 py-4">
-      {archivedLease && view.lease && (
-        <div className={body ? "mb-4" : undefined}>
+      {showArchive && view.lease && (
+        <div className={showBody ? "mb-4" : undefined}>
           <LeaseBlock key={`${view.ref}:${view.lease.hash}:document`} side={side} view={view} base={base} post={post} busy={busy} readOnly />
         </div>
       )}
-      {body}
+      {showBody && body}
       {error ? <p role="alert" className="m-0 mt-2 text-[13px] text-red-700">{error}</p> : null}
     </div>
   );

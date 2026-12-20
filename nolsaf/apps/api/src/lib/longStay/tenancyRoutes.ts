@@ -75,6 +75,28 @@ export function listTenancies(side: TenancySide): RequestHandler {
       return res.json(await tenantBookingPage(prisma, req.user!.id, parsed.data));
     }
     const scope = String(req.query.scope || "open");
+    if (side === "LANDLORD" && scope === "action") {
+      const today = new Date(new Date().toISOString().slice(0, 10) + "T00:00:00Z");
+      const items = await tenancyListItems(prisma, {
+        landlordId: req.user!.id,
+        OR: [
+          { status: "OFFERED" },
+          { status: "ACCEPTED", landlordLeaseAcceptedAt: null },
+          { status: "MOVE_IN", landlordConfirmedAt: null },
+          { status: { in: ["ACTIVE", "ENDING", "OVERDUE"] }, endDate: { lte: today } },
+        ],
+      }, side);
+      res.setHeader("Cache-Control", "private, no-store");
+      return res.json({ items });
+    }
+    if (side === "LANDLORD" && (scope === "payments" || scope === "problems")) {
+      const conditions = scope === "payments"
+        ? [{ status: "AWAITING_PAYMENT" }, { paidAt: { not: null } }, { payoutStatus: { not: "NONE" } }, { claims: { some: {} } }]
+        : [{ status: "DISPUTED" }, { disputedAt: { not: null } }, { events: { some: { actorRole: "LANDLORD", type: { in: ["ISSUE_REPORTED", "STATUS_DISPUTED"] } } } }];
+      const items = await tenancyListItems(prisma, { landlordId: req.user!.id, OR: conditions }, side, scope === "problems");
+      res.setHeader("Cache-Control", "private, no-store");
+      return res.json({ items });
+    }
     const statusFilter = scope === "closed" ? { in: ["CANCELLED", "ENDED"] } : { notIn: ["CANCELLED", "ENDED"] };
     const where = { ...(side === "TENANT" ? { tenantId: req.user!.id } : { landlordId: req.user!.id }), status: statusFilter };
     res.setHeader("Cache-Control", "private, no-store");

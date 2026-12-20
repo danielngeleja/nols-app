@@ -6,8 +6,9 @@ export default function OwnerLongStaysPage() {
   return (
     <TenancyList
       side="LANDLORD"
+      ownerActions
       detailBase="/owner/long-stays"
-      intro="Reservations for your long-stay homes, at your listed terms. Confirm or decline each within 24 hours; tenant questions come through NoLSAF."
+      intro="Review bookings that need your response, signature or handover confirmation."
     />
   );
 }

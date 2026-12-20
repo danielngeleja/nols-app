@@ -158,6 +158,7 @@ export async function tenancyView(db: any, tenancy: any, side: TenancySide) {
       phone: shared ? other?.phone ?? null : null,
     },
     contactsShared: shared,
+    ...(side === "LANDLORD" ? { roomLabel: tenancy.termsSnapshot?.lease?.roomLet ?? tenancy.roomCode ?? null } : {}),
     cancelReason: tenancy.cancelReason,
     offer: tenancy.moveInDate && tenancy.termMonths ? {
       moveInDate: new Date(tenancy.moveInDate).toISOString().slice(0, 10),
@@ -231,9 +232,43 @@ export async function tenancyView(db: any, tenancy: any, side: TenancySide) {
 }
 
 /** One line per tenancy for lists. */
-export async function tenancyListItems(db: any, where: Record<string, unknown>, side: TenancySide) {
-  const rows = await db.tenancy.findMany({ where, orderBy: { updatedAt: "desc" }, take: 100 });
-  return presentTenancyRows(db, rows, side);
+export async function tenancyListItems(db: any, where: Record<string, unknown>, side: TenancySide, includeOwnerReports = false) {
+  const support = includeOwnerReports && side === "LANDLORD";
+  const rows = await db.tenancy.findMany({
+    where, orderBy: { updatedAt: "desc" }, take: 100,
+    ...(support ? { include: { events: {
+      where: { OR: [
+        { actorRole: "LANDLORD", type: { in: ["ISSUE_REPORTED", "STATUS_DISPUTED"] } },
+        { type: "ISSUE_RESOLVED" },
+      ] },
+      select: { type: true, createdAt: true, data: true },
+      orderBy: { id: "desc" },
+    } } } : {}),
+  });
+  const items = await presentTenancyRows(db, rows, side);
+  if (!support) return items;
+  // Only expose owner-visible labels and decisions. Notes and raw event data stay private.
+  return items.map((item, index) => {
+    const events: Array<{ type: string; createdAt: Date; data: { ref?: string; code?: string; outcome?: string } | null }> = rows[index].events;
+    const decisions = new Map<string, { outcome: string; at: Date }>();
+    for (const event of events) {
+      if (event.type === "ISSUE_RESOLVED" && event.data?.ref && event.data.outcome) {
+        decisions.set(event.data.ref, { outcome: event.data.outcome, at: event.createdAt });
+      }
+    }
+    const ownerReports = events.filter(event => event.type !== "ISSUE_RESOLVED").map(event => {
+      const code = event.data?.code || "";
+      const decision = event.data?.ref ? decisions.get(event.data.ref) : undefined;
+      return {
+        label: problemLabel(code) ?? "Reported problem", at: event.createdAt,
+        held: event.type === "STATUS_DISPUTED",
+        severity: reasonOf(code)?.severity ?? "ISSUE",
+        closedAt: decision?.at ?? null,
+        outcome: decision ? ISSUE_OUTCOMES[decision.outcome as keyof typeof ISSUE_OUTCOMES] ?? "Closed" : null,
+      };
+    });
+    return { ...item, ownerReports };
+  });
 }
 
 export const tenantBookingListQuery = z.object({
@@ -318,6 +353,17 @@ async function presentTenancyRows(db: any, rows: any[], side: TenancySide) {
     // What the next deadline is, so a list can say "confirm by" or "pay by".
     confirmBy: r.status === "OFFERED" && r.offeredAt ? new Date(new Date(r.offeredAt).getTime() + CONFIRM_WITHIN_HOURS * 3_600_000) : null,
     paymentDueAt: r.status === "AWAITING_PAYMENT" ? r.paymentDueAt ?? null : null,
+    ...(side === "LANDLORD" ? {
+      landlordMoveInConfirmed: Boolean(r.landlordConfirmedAt),
+      landlordPayment: {
+        paidAt: r.paidAt ?? null,
+        balanceDue: r.balanceDue != null ? Number(r.balanceDue) : null,
+        payoutStatus: r.payoutStatus ?? null,
+        payoutAmount: r.payoutAmount != null && r.payoutStatus === "RELEASED" ? Number(r.payoutAmount) : null,
+        releasedAt: r.payoutReleasedAt ?? null,
+      },
+      disputedAt: r.disputedAt ?? null,
+    } : {}),
     leaseSigned: r.status === "ACCEPTED" ? { tenant: Boolean(r.tenantLeaseAcceptedAt), landlord: Boolean(r.landlordLeaseAcceptedAt) } : null,
     currency: r.currency ?? null,
     monthlyRent: r.monthlyRent != null ? Number(r.monthlyRent) : null,

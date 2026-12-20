@@ -12,6 +12,18 @@ import { ArrowLeft, ArrowUpRight, CheckCircle2, ChevronDown, House, Loader2, Loc
 import apiClient from "@/lib/apiClient";
 import OfferLeasePanel, { type OfferLeaseView } from "./OfferLeasePanel";
 
+import StayLifecyclePanel from "./StayLifecyclePanel";
+import { ownerNextStep, type OwnerBookingTab } from "./ownerNextStep";
+
+const OWNER_TABS: [OwnerBookingTab, string][] = [
+  ["overview", "Overview"], ["agreement", "Agreement"], ["handover", "Move-in & move-out"],
+  ["money", "Money"], ["activity", "Messages & activity"],
+];
+
+function ownerDay(iso?: string | null) {
+  return iso ? new Date(iso.slice(0, 10) + "T00:00:00Z").toLocaleDateString("en-GB", { dateStyle: "medium", timeZone: "UTC" }) : "Pending";
+}
+
 type Side = "TENANT" | "LANDLORD";
 type View = OfferLeaseView & {
   ref: string;
@@ -19,6 +31,7 @@ type View = OfferLeaseView & {
   home: { title: string; key: string; area: string; terms?: { minTermMonths: number; maxTermMonths: number | null; availableFrom: string } | null } | null;
   otherParty: { name: string | null; phone: string | null };
   contactsShared: boolean;
+  roomLabel?: string | null;
   receiptAmount?: number | null;
   cancelReason: string | null;
   events: Array<{ by: "YOU" | "THEM" | "NOLSAF"; type: string; text: string | null; masked: boolean; at: string; photos?: string[] }>;
@@ -59,7 +72,7 @@ const EVENT_LABEL: Record<string, string> = {
   RENEWAL_REMINDER: "Renewal window open",
 };
 
-const OWNER_PAYOUT: Record<string, { label: string; detail: string }> = {
+export const OWNER_PAYOUT: Record<string, { label: string; detail: string }> = {
   HELD: { label: "Held by NoLSAF", detail: "Released after move-in is confirmed and the payout is approved." },
   READY: { label: "Awaiting approval", detail: "NoLSAF will approve the payout before it is sent." },
   REVIEW: { label: "Under review", detail: "NoLSAF is reviewing this payout." },
@@ -76,6 +89,12 @@ export function eatDateTime(iso: string | null) {
 
 export default function TenancyDetail({ side, tenancyRef, backHref }: { side: Side; tenancyRef: string; backHref: string }) {
   const base = side === "TENANT" ? "/api/customer/long-stay" : "/api/owner/long-stay";
+  const [ownerTab, setOwnerTab] = useState<OwnerBookingTab>("overview");
+  useEffect(() => {
+    if (side !== "LANDLORD") return;
+    const requested = new URLSearchParams(window.location.search).get("tab");
+    setOwnerTab(OWNER_TABS.find(([key]) => key === requested)?.[0] ?? "overview");
+  }, [side, tenancyRef]);
   const [view, setView] = useState<View | null>(null);
   const [loadError, setLoadError] = useState("");
   const [text, setText] = useState("");
@@ -155,6 +174,39 @@ export default function TenancyDetail({ side, tenancyRef, backHref }: { side: Si
   const receiptHref = tenant && view.receiptAmount != null ? `/account/bookings/long-stays/${encodeURIComponent(view.ref)}/receipt` : null;
   const ownerPayout = !tenant && view.payout ? OWNER_PAYOUT[view.payout.status] : undefined;
   const paidWorkspace = Boolean(receiptHref || view.contactsShared || (!openBeforeLease && ownerPayout));
+  const ownerStep = ownerNextStep({
+    ...view, leaseSigned: view.lease ? { landlord: Boolean(view.lease.landlordAcceptedAt) } : null,
+    landlordMoveInConfirmed: Boolean(view.moveIn?.landlordConfirmedAt),
+  });
+  const ownerAmount = (value?: number | null) => value == null ? "—" : view.money?.currency + " " + value.toLocaleString("en-US", { maximumFractionDigits: 2 });
+  const payoutCard = ownerPayout && <section aria-label="First-month payout" className="rounded-xl border border-solid border-[#d5e6df] bg-white p-4 sm:p-5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="m-0 flex items-center gap-2 text-sm font-bold text-slate-950"><Wallet className="size-4 text-[#02665e]" aria-hidden />First-month payout</h2>
+                <span className={`rounded-md px-2 py-1 text-xs font-semibold ${view.payout?.status === "REVIEW" || view.payout?.status === "REFUND_DUE" ? "bg-amber-50 text-amber-900" : "bg-[#edf6f2] text-[#215b50]"}`}>{ownerPayout.label}</span>
+              </div>
+              {view.money?.landlordPayout != null && !view.payout?.status.startsWith("REFUND") && <p className="m-0 mt-3 text-2xl font-bold tabular-nums tracking-tight text-slate-950">{view.money.currency} {view.money.landlordPayout.toLocaleString("en-US", { maximumFractionDigits: 2 })}</p>}
+              <p className="m-0 mt-2 text-sm leading-relaxed text-slate-600">{ownerPayout.detail}</p>
+              {view.payout?.releasedAt && <p className="m-0 mt-2 text-xs text-slate-600">{eatDateTime(view.payout.releasedAt)}</p>}
+            </section>;
+  const earlyClose = openBeforeLease && !ownerReviewsOffer ? (
+            <div className="border-0 border-t border-solid border-slate-100 px-5 py-3">
+              {closing ? (
+                <div>
+                  <label htmlFor="close-reason" className="block text-xs font-semibold text-slate-700">{side === "TENANT" ? "Why are you withdrawing?" : "Why are you declining? (the tenant sees this)"}</label>
+                  <input id="close-reason" value={reason} onChange={(event) => { setReason(event.target.value); setError(""); }} maxLength={300} autoFocus
+                    className="mt-1 h-9 w-full rounded-md border border-solid border-slate-300 px-2.5 text-sm outline-none focus:border-[#02665e]" />
+                  <div className="mt-2 flex gap-2">
+                    <button type="button" disabled={busy === "close"} onClick={close} className={`${btn} border-0 bg-red-600 text-white hover:bg-red-700`}>{side === "TENANT" ? "Withdraw" : "Decline"}</button>
+                    <button type="button" onClick={() => { setClosing(false); setReason(""); setError(""); }} className={outline}>Cancel</button>
+                  </div>
+                </div>
+              ) : (
+                <button type="button" onClick={() => setClosing(true)} className={tenant ? `${btn} border-0 bg-transparent px-0 text-rose-800 hover:text-rose-950` : "inline-flex cursor-pointer items-center gap-1.5 border-0 bg-transparent p-0 text-[13px] font-semibold text-red-700 hover:underline [font-family:inherit]"}>
+                  <XCircle className="h-4 w-4" />{side === "TENANT" ? "Withdraw this reservation" : "Decline this reservation"}
+                </button>
+              )}
+            </div>
+          ) : null;
   const compactActivity = tenant && !view.contactsShared;
   const Activity = compactActivity ? "details" : "div";
   const statusLabel = TENANCY_STATUS_LABEL[view.status] || view.status;
@@ -184,10 +236,11 @@ export default function TenancyDetail({ side, tenancyRef, backHref }: { side: Si
   );
 
   function renderHistoryEvent(event: View["events"][number], index: number) {
+    const problem = !tenant && event.type === "STATUS_DISPUTED";
     return (
-      <li key={index} className="relative min-w-0 pb-1 pl-4 before:absolute before:left-0 before:top-1.5 before:size-1.5 before:rounded-full before:bg-[#548d81]">
+      <li key={index} className={problem ? "min-w-0 rounded-md border-0 border-l-4 border-solid border-red-600 bg-red-50 px-3 py-2" : "relative min-w-0 pb-1 pl-4 before:absolute before:left-0 before:top-1.5 before:size-1.5 before:rounded-full before:bg-[#548d81]"}>
         <p className="m-0 text-sm font-semibold text-slate-800">{EVENT_LABEL[event.type] || event.type.replace(/_/g, " ").toLowerCase()}{event.by === "YOU" && event.type === "CONDITION_PHOTOS" ? " by you" : ""}</p>
-        <time dateTime={event.at} className="block text-xs text-slate-600">{eatDateTime(event.at)}</time>
+        <time dateTime={event.at} className="block text-xs text-slate-600">{!tenant && `${event.by === "YOU" ? "Landlord" : event.by === "THEM" ? "Tenant" : "NoLSAF"} · `}{eatDateTime(event.at)}</time>
         {event.photos?.length ? (
           <span className="mt-1.5 flex flex-wrap gap-1.5">
             {event.photos.map((src) => (
@@ -232,7 +285,7 @@ export default function TenancyDetail({ side, tenancyRef, backHref }: { side: Si
   }
 
   return (
-    <Shell backHref={backHref} tenant={tenant} workspace={paidWorkspace} heading={tenant ? (
+    <Shell backHref={backHref} tenant={tenant} workspace={!tenant || paidWorkspace} heading={tenant ? (
       <header className="flex flex-wrap items-center gap-x-4 gap-y-3 rounded-lg border border-solid border-[#cfe2da] bg-[#eaf4ef] px-4 py-4 sm:px-6">
         <span className="grid size-11 shrink-0 place-items-center rounded-md bg-[#02665e] text-white"><House className="size-5" aria-hidden /></span>
         <div className="min-w-0 flex-1 basis-48">
@@ -261,6 +314,9 @@ export default function TenancyDetail({ side, tenancyRef, backHref }: { side: Si
               <h1 className="m-0 mt-0.5 break-words text-2xl font-bold leading-tight tracking-tight text-white sm:text-3xl">{view.home?.title || "Long stay"}</h1>
               <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-white/75">
                 {view.home?.area && <span className="inline-flex items-center gap-1"><MapPin className="size-3.5 shrink-0 text-emerald-300" aria-hidden />{view.home.area}</span>}
+                {view.roomLabel && <span>{view.roomLabel}</span>}
+                {view.contactsShared && view.otherParty.name && <span>{view.otherParty.name}</span>}
+                {view.offer && <span>{ownerDay(view.offer.moveInDate)} – {ownerDay(view.endDate ?? view.offer.endDate)}</span>}
                 <span className="font-mono [overflow-wrap:anywhere]">{view.ref}</span>
               </div>
             </div>
@@ -270,22 +326,81 @@ export default function TenancyDetail({ side, tenancyRef, backHref }: { side: Si
       </header>
     )}>
 
-      {paidWorkspace ? (
+      {!tenant ? (
+        <div className="space-y-4">
+          <section aria-label="Next step" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-solid border-[#cfe2da] bg-[#f4f8f6] px-4 py-3.5">
+            <div>
+              <p className="m-0 text-xs font-semibold text-[#02665e]">{ownerStep.who === "You" ? "Your next action" : ownerStep.who === "Tenant" || ownerStep.who === "NoLSAF" ? "Next · " + ownerStep.who : ownerStep.who}</p>
+              <p className="mb-0 mt-1 text-sm font-semibold text-slate-900">{ownerStep.text}</p>
+              {ownerStep.deadline && <p className="mb-0 mt-1 text-xs text-slate-600">Due {eatDateTime(ownerStep.deadline)}</p>}
+            </div>
+            {ownerStep.who === "You" && ownerTab !== ownerStep.tab && <button type="button" className={primary} onClick={() => setOwnerTab(ownerStep.tab)}>Open action</button>}
+          </section>
+          <nav aria-label="Booking sections" className="flex flex-wrap gap-1 rounded-xl border border-solid border-slate-200 bg-white p-1.5">
+            {OWNER_TABS.map(([id, label]) => (
+              <button key={id} type="button" aria-pressed={ownerTab === id} aria-controls={"owner-booking-" + id} onClick={() => setOwnerTab(id)}
+                className={`${btn} border-0 ${ownerTab === id ? "bg-[#02665e] text-white" : "bg-white text-slate-700 hover:bg-slate-100"}`}>
+                {label}
+              </button>
+            ))}
+          </nav>
+          <div className="overflow-hidden rounded-xl border border-solid border-[#d9e7e2] bg-white">
+            <section id="owner-booking-overview" aria-label="Overview" hidden={ownerTab !== "overview"}>
+              {view.offer && <div className="flex flex-wrap gap-x-8 gap-y-3 px-5 py-4 text-sm">
+                <p className="m-0"><strong className="block text-xs text-slate-600">Move-in</strong>{ownerDay(view.offer.moveInDate)}</p>
+                <p className="m-0"><strong className="block text-xs text-slate-600">End date</strong>{ownerDay(view.endDate ?? view.offer.endDate)}</p>
+                <p className="m-0"><strong className="block text-xs text-slate-600">Lease term</strong>{view.offer.termMonths} months</p>
+              </div>}
+              <OfferLeasePanel side={side} view={view} base={base} onChanged={load} section="overview" />
+              {earlyClose}
+              {view.status === "CANCELLED" && view.cancelReason && <p className="mx-5 text-sm text-slate-700">{view.cancelReason}</p>}
+              {contactPanel}
+            </section>
+            <section id="owner-booking-agreement" aria-label="Agreement" hidden={ownerTab !== "agreement"}>
+              {view.lease ? <OfferLeasePanel side={side} view={view} base={base} onChanged={load} section="agreement" />
+                : <p className="m-0 p-5 text-sm text-slate-600">No agreement is available for this booking yet.</p>}
+            </section>
+            <section id="owner-booking-handover" aria-label="Move-in and move-out" hidden={ownerTab !== "handover"}>
+              {["RESERVED", "MOVE_IN", "ACTIVE", "ENDING", "OVERDUE", "DISPUTED"].includes(view.status) ? (
+                <OfferLeasePanel side={side} view={view} base={base} onChanged={load} section="handover" />
+              ) : <p className="m-0 p-5 text-sm text-slate-600">{closed ? "This booking is closed. See activity for the recorded handover events." : "Handover opens after the first payment."}</p>}
+            </section>
+            <section id="owner-booking-money" aria-label="Money" hidden={ownerTab !== "money"} className="space-y-4 p-5">
+              {view.money ? <dl className="m-0 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <div><dt className="text-xs text-slate-600">Monthly rent</dt><dd className="m-0 font-semibold">{ownerAmount(view.money.monthlyRent)}</dd></div>
+                <div><dt className="text-xs text-slate-600">First month through NoLSAF</dt><dd className="m-0 text-sm font-semibold">{view.paidAt ? "Paid · " + eatDateTime(view.paidAt) : view.status === "AWAITING_PAYMENT" ? "Awaiting tenant payment" : "No payment recorded"}</dd></div>
+                <div><dt className="text-xs text-slate-600">Lease balance due directly at move-in</dt><dd className="m-0 font-semibold">{ownerAmount(view.money.balanceDue)}</dd></div>
+                <div><dt className="text-xs text-slate-600">Landlord commission</dt><dd className="m-0 font-semibold">{ownerAmount(view.money.landlordCommission)}</dd></div>
+              </dl> : <p className="m-0 text-sm text-slate-600">Payment details become available when the lease is prepared.</p>}
+              {payoutCard}
+              {(Boolean(view.claims?.length) || view.cancellation) && <StayLifecyclePanel side={side} view={view} base={base} onChanged={load} section="money" />}
+            </section>
+            <section id="owner-booking-activity" aria-label="Messages and activity" hidden={ownerTab !== "activity"}>
+              <h2 className="m-0 px-5 pt-4 text-sm font-bold text-slate-900">Messages with your tenant</h2>
+              {view.contactsShared ? messagesPanel(true) : <p className="mx-5 text-sm text-slate-600">Messaging opens after the first payment.</p>}
+              <div className="border-0 border-t border-solid border-slate-100 px-5 py-4">
+                <h2 className="m-0 text-sm font-bold text-slate-900">Booking activity</h2>
+                {view.problems?.mine.length ? <ul aria-label="Your reported problems" className="m-0 mt-3 list-none space-y-2 p-0">
+                  {view.problems.mine.map((report, index) => (
+                    <li key={report.at + index} className="rounded-md border-0 border-l-4 border-solid border-red-600 bg-red-50 px-3 py-2 text-sm text-red-800">
+                      <strong>{report.label}</strong>
+                      <p className="m-0 text-xs">{report.closed ? report.outcome ?? "Closed by NoLSAF" : report.held ? "Under review by NoLSAF" : "Reported to NoLSAF"} · {eatDateTime(report.at)}</p>
+                    </li>
+                  ))}
+                </ul> : null}
+                {history.length ? <ol className="mb-0 mt-3 list-none space-y-2 p-0">{history.map(renderHistoryEvent)}</ol>
+                  : <p className="mb-0 text-sm text-slate-600">No booking activity yet.</p>}
+              </div>
+            </section>
+          </div>
+        </div>
+      ) : paidWorkspace ? (
         <div className="grid min-w-0 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(19rem,32%)]">
           <section aria-label="Stay details" className="min-w-0 rounded-lg border border-solid border-[#d9e7e2] bg-white lg:col-start-1 lg:row-start-1">
             <OfferLeasePanel side={side} view={view} base={base} onChanged={load} />
             {view.cancelReason && view.status === "CANCELLED" && <p className="m-4 rounded-md bg-slate-50 p-3 text-sm text-slate-700">Closed: {view.cancelReason}</p>}
           </section>
           <aside aria-label="Payment and booking activity" className={`min-w-0 space-y-4 lg:col-start-2 lg:row-start-1 ${view.contactsShared ? "lg:row-span-2" : ""}`}>
-            {ownerPayout && <section aria-label="First-month payout" className="rounded-xl border border-solid border-[#d5e6df] bg-white p-4 sm:p-5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="m-0 flex items-center gap-2 text-sm font-bold text-slate-950"><Wallet className="size-4 text-[#02665e]" aria-hidden />First-month payout</h2>
-                <span className={`rounded-md px-2 py-1 text-xs font-semibold ${view.payout?.status === "REVIEW" || view.payout?.status === "REFUND_DUE" ? "bg-amber-50 text-amber-900" : "bg-[#edf6f2] text-[#215b50]"}`}>{ownerPayout.label}</span>
-              </div>
-              {view.money?.landlordPayout != null && !view.payout?.status.startsWith("REFUND") && <p className="m-0 mt-3 text-2xl font-bold tabular-nums tracking-tight text-slate-950">{view.money.currency} {view.money.landlordPayout.toLocaleString("en-US", { maximumFractionDigits: 2 })}</p>}
-              <p className="m-0 mt-2 text-sm leading-relaxed text-slate-600">{ownerPayout.detail}</p>
-              {view.payout?.releasedAt && <p className="m-0 mt-2 text-xs text-slate-600">{eatDateTime(view.payout.releasedAt)}</p>}
-            </section>}
             {receiptHref && view.money && view.receiptAmount != null && <section aria-label="NoLSAF payment" className="rounded-lg border border-solid border-[#d9e7e2] bg-white p-4 sm:p-5">
               <h2 className="m-0 flex items-center gap-2 text-sm font-bold text-[#215b50]"><CheckCircle2 className="size-4" aria-hidden />Paid to NoLSAF</h2>
               <p className="m-0 mt-2 text-2xl font-bold tracking-tight text-slate-950">{view.money.currency} {view.receiptAmount.toLocaleString("en-US", { maximumFractionDigits: 2 })}</p>
@@ -317,26 +432,7 @@ export default function TenancyDetail({ side, tenancyRef, backHref }: { side: Si
           {(view.events.length > 0 || view.contactsShared) && messagesPanel(false)}
           {view.status === "CANCELLED" && view.cancelReason ? <p className="mx-5 my-3 rounded-md bg-slate-50 px-3 py-2 text-[13px] text-slate-600">Closed: {view.cancelReason}</p> : null}
 
-          {/* Close */}
-          {openBeforeLease && !ownerReviewsOffer ? (
-            <div className="border-0 border-t border-solid border-slate-100 px-5 py-3">
-              {closing ? (
-                <div>
-                  <label htmlFor="close-reason" className="block text-xs font-semibold text-slate-700">{side === "TENANT" ? "Why are you withdrawing?" : "Why are you declining? (the tenant sees this)"}</label>
-                  <input id="close-reason" value={reason} onChange={(event) => { setReason(event.target.value); setError(""); }} maxLength={300} autoFocus
-                    className="mt-1 h-9 w-full rounded-md border border-solid border-slate-300 px-2.5 text-sm outline-none focus:border-[#02665e]" />
-                  <div className="mt-2 flex gap-2">
-                    <button type="button" disabled={busy === "close"} onClick={close} className={`${btn} border-0 bg-red-600 text-white hover:bg-red-700`}>{side === "TENANT" ? "Withdraw" : "Decline"}</button>
-                    <button type="button" onClick={() => { setClosing(false); setReason(""); setError(""); }} className={outline}>Cancel</button>
-                  </div>
-                </div>
-              ) : (
-                <button type="button" onClick={() => setClosing(true)} className={tenant ? `${btn} border-0 bg-transparent px-0 text-rose-800 hover:text-rose-950` : "inline-flex cursor-pointer items-center gap-1.5 border-0 bg-transparent p-0 text-[13px] font-semibold text-red-700 hover:underline [font-family:inherit]"}>
-                  <XCircle className="h-4 w-4" />{side === "TENANT" ? "Withdraw this reservation" : "Decline this reservation"}
-                </button>
-              )}
-            </div>
-          ) : null}
+          {earlyClose}
         </>
       )}
       {error ? <p className="m-0 px-5 pb-4 text-[13px] text-red-700">{error}</p> : null}

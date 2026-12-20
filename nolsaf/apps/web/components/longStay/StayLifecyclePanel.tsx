@@ -38,7 +38,7 @@ function addDays(days: number) {
   return new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
 }
 
-export default function StayLifecyclePanel({ side, view, base, onChanged }: { side: Side; view: LifecycleView; base: string; onChanged: () => Promise<void> | void }) {
+export default function StayLifecyclePanel({ side, view, base, onChanged, section }: { side: Side; view: LifecycleView; base: string; section?: "handover" | "money"; onChanged: () => Promise<void> | void }) {
   const router = useRouter();
   const ref = encodeURIComponent(view.ref);
   const currency = view.money?.currency ?? "TZS";
@@ -84,7 +84,7 @@ export default function StayLifecyclePanel({ side, view, base, onChanged }: { si
   return (
     <div className="space-y-3">
       {/* A cancelled paid booking: what happened to the money */}
-      {view.status === "CANCELLED" && view.cancellation ? (
+      {section !== "handover" && view.status === "CANCELLED" && view.cancellation ? (
         <div className="rounded-md bg-slate-50 px-3 py-2.5 text-[13px] text-slate-700">
           <p className="m-0 flex items-center gap-2 font-semibold text-slate-900"><XCircle className="h-4 w-4 text-slate-400" />Cancelled by the {view.cancellation.by === "LANDLORD" ? "landlord" : "tenant"}</p>
           <p className="m-0 mt-1">
@@ -96,7 +96,7 @@ export default function StayLifecyclePanel({ side, view, base, onChanged }: { si
       ) : null}
 
       {/* End of stay */}
-      {(view.status === "ENDING" || view.status === "OVERDUE") && view.endDate ? (
+      {section !== "money" && (view.status === "ENDING" || view.status === "OVERDUE") && view.endDate ? (
         <p className="m-0 flex items-start gap-2 rounded-md bg-amber-50 px-3 py-2.5 text-[13px] text-amber-900">
           <CalendarX2 className="mt-0.5 h-4 w-4 shrink-0" />
           {view.status === "OVERDUE" ? `The lease ended on ${day(view.endDate)} and move-out is not confirmed.` : `Notice given by the ${view.notice?.givenBy === "LANDLORD" ? "landlord" : "tenant"}: the stay ends on ${day(view.endDate)}.`}
@@ -105,7 +105,7 @@ export default function StayLifecyclePanel({ side, view, base, onChanged }: { si
       ) : null}
 
       {/* Money owed under the lease */}
-      {claims.length ? (
+      {section !== "handover" && claims.length ? (
         <div className="rounded-md border border-solid border-slate-200">
           <p className="m-0 flex items-center gap-2 border-0 border-b border-solid border-slate-100 px-3 py-2 text-[13px] font-semibold text-slate-900"><HandCoins className="h-4 w-4 text-[#02665e]" />Money owed under the lease</p>
           <ul className="m-0 list-none p-0">
@@ -130,7 +130,7 @@ export default function StayLifecyclePanel({ side, view, base, onChanged }: { si
       ) : null}
 
       {/* Actions */}
-      {mode === "cancel" ? (
+      {section === "money" ? null : mode === "cancel" ? (
         <div className="rounded-md border border-solid border-red-200 bg-red-50/40 p-3 text-[13px]">
           {terms ? (
             <p className="m-0 text-slate-800">
