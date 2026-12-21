@@ -1,0 +1,168 @@
+"use client";
+
+import Link from "next/link";
+import { useState } from "react";
+import { ArrowUpRight, Check, CheckCircle2, Wallet } from "lucide-react";
+import apiClient from "@/lib/apiClient";
+
+export type PayoutTrail = {
+  requestedAt: string | null;
+  receivedAt: string | null;
+  approvedAt: string | null;
+  transfer: {
+    status: string; reference: string; amount: number; createdAt: string;
+    approvedAt: string | null; batchedAt: string | null; authorizedAt: string | null;
+    submittedAt: string | null; paidAt: string | null; failedAt: string | null; updatedAt: string;
+  } | null;
+  previousFailures: { reference: string; at: string }[];
+};
+
+export type PayoutTracking = PayoutTrail & {
+  currency: string; amount: number | null; deduction: number; sent: number | null;
+  status: string; canAsk: boolean; changed: boolean;
+  paidAt: string | null; movedAt: string | null; releasedAt: string | null;
+  account: { id: number; provider: string; suffix: string; changedAt: string; availableAt: string | null } | null;
+};
+
+const labels: Record<string, string> = {
+  REQUESTED: "Finance approval", APPROVED: "Awaiting batch", BATCHED: "Awaiting release",
+  AUTHORIZED: "Authorized", SUBMITTED: "Submitted to provider", PROCESSING: "Processing",
+  PAID: "Provider paid", FAILED: "Transfer failed", SECURITY_REVIEW: "Security review",
+  RECOVERY_PENDING: "Recovery pending", RECOVERED: "Recovered",
+};
+export function trailLabel(trail: PayoutTrail) {
+  const t = trail.transfer;
+  if (t && t.status !== "PAID") return labels[t.status] ?? "Finance review";
+  if (trail.receivedAt) return "Receipt confirmed";
+  if (t) return "Provider paid";
+  if (trail.requestedAt) return "Owner requested";
+  return null;
+}
+export function receiptDue(t: PayoutTracking) {
+  return t.currency === "TZS" && t.status === "RELEASED" && t.transfer?.status === "PAID" &&
+    !t.receivedAt && t.sent != null && t.sent > 0 && t.transfer.amount === t.sent;
+}
+export function payoutStage(t: PayoutTracking) {
+  if (t.status.startsWith("REFUND")) return null;
+  if (t.currency !== "TZS") return t.status === "RELEASED" ? "Historical record" : "TZS only";
+  if (t.status === "RELEASED" && t.sent === 0) return "No transfer due";
+  if (t.canAsk) return !t.account ? "Set up account" : t.account.availableAt ? "Security wait" : t.changed ? "Renew request" : "Request payout";
+  if (!t.transfer && t.status === "RELEASED") return "Recorded payout";
+  if (!t.transfer && t.status === "REVIEW") return t.requestedAt ? "Requested · Under review" : "Under review";
+  return trailLabel(t);
+}
+const date = (value: string) => new Date(value).toLocaleString("en-GB", { timeZone: "Africa/Dar_es_Salaam", dateStyle: "medium", timeStyle: "short" }) + " EAT";
+const amount = (n: number) => "TZS " + n.toLocaleString("en-US");
+const button = "inline-flex min-h-9 cursor-pointer items-center justify-center gap-2 rounded-md border-0 bg-[#02665e] px-3 text-xs font-bold text-white no-underline transition hover:bg-[#014e47] hover:text-white disabled:opacity-60";
+const providers: Record<string, string> = { mpesa: "M-Pesa", vodacom: "M-Pesa", airtel: "Airtel Money", tigo: "Mixx by Yas", yas: "Mixx by Yas", halopesa: "HaloPesa", azampesa: "AzamPesa" };
+
+export function TransferTimeline({ trail }: { trail: PayoutTrail }) {
+  const t = trail.transfer;
+  const steps = [
+    ["Requested", trail.requestedAt], ["Admin approved", trail.approvedAt], ["Finance queue", t?.createdAt],
+    ["Finance approved", t?.approvedAt], ["Batched", t?.batchedAt], ["Authorized", t?.authorizedAt],
+    ["Submitted", t?.submittedAt], ["Provider paid", t?.paidAt], ["Received", trail.receivedAt],
+  ] as const;
+  return <div className="mt-3">
+    {t && <p className="mb-2 mt-0 flex flex-wrap items-center gap-2 text-xs text-neutral-600">
+      Transfer reference <code className="select-all break-all font-semibold text-neutral-900">{t.reference}</code>
+    </p>}
+    <details>
+      <summary className="cursor-pointer text-xs font-semibold text-teal-800">Transfer history · East Africa time</summary>
+      <ol className="mb-0 mt-2 list-none p-0">
+        {steps.map(([label, at]) => at && <li key={label} className="flex flex-wrap items-center justify-between gap-1 py-1 text-xs text-neutral-700">
+          <span className="inline-flex items-center gap-1.5"><Check className="size-3.5 text-emerald-700" aria-hidden />{label}</span>
+          <time dateTime={at} className="tabular-nums">{date(at)}</time>
+        </li>)}
+        {t && t.status !== "PAID" && <li className="py-1 text-xs font-semibold">{trailLabel(trail)} · {date(t.failedAt || t.updatedAt)}</li>}
+      </ol>
+      {trail.previousFailures.map(f => <p key={f.reference} className="text-xs text-amber-900">Previous attempt failed · {f.reference} · {date(f.at)}</p>)}
+    </details>
+  </div>;
+}
+
+export default function OwnerPayoutProgress({ tracking: t, bookingRef, onChanged }: {
+  tracking: PayoutTracking; bookingRef: string; onChanged: () => void;
+}) {
+  const [confirm, setConfirm] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  if (t.status.startsWith("REFUND") || t.status === "NONE") return null;
+  if (t.currency !== "TZS") return <p className="my-2 rounded-md bg-amber-50 p-3 text-xs leading-5 text-amber-900">
+    This lease is in {t.currency}. Only TZS mobile money payouts are supported. <Link href="/owner/support" className="font-semibold underline">Contact support</Link>
+  </p>;
+  const transfer = t.transfer;
+  const account = t.account;
+  const receipt = receiptDue(t);
+  const available = t.canAsk && account && !account.availableAt;
+  const key = receipt ? transfer?.reference : available && account ? String(account.id) + account.changedAt + t.amount : "";
+  const action = receipt ? "Confirm receipt" : t.changed ? "Renew request" : "Request payout";
+  const label = payoutStage(t) ?? (t.status === "HELD" ? "Held until handover" : "Awaiting review");
+  const failed = transfer?.status === "FAILED";
+  const security = transfer?.status === "SECURITY_REVIEW";
+  const paid = t.status === "RELEASED" && t.sent != null;
+  const value = paid ? t.sent : transfer?.amount ?? t.amount;
+  const step = t.receivedAt ? 5 : transfer?.status === "PAID" ? 4 : transfer?.submittedAt ? 3 :
+    transfer ? 2 : t.requestedAt && !t.changed ? 1 : 0;
+  async function submit() {
+    if (!key || key !== confirm || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      await apiClient.post("/api/owner/long-stay/tenancies/" + encodeURIComponent(bookingRef) + "/payout/" + (receipt ? "receive" : "request"),
+        receipt ? { reference: transfer?.reference } : { accountId: account?.id, changedAt: account?.changedAt });
+      setConfirm("");
+      onChanged();
+    } catch (err) {
+      const message = (err as { response?: { data?: { error?: unknown } } })?.response?.data?.error;
+      setError(typeof message === "string" ? message : "Could not confirm the update. Refresh the booking before retrying.");
+    } finally { setBusy(false); }
+  }
+  return <section aria-label="Payout tracking" className="@container my-3 rounded-md border border-solid border-neutral-200 bg-white p-3.5">
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <p className="m-0 text-[10px] font-bold uppercase tracking-[0.12em] text-neutral-500">{paid ? "Settlement" : transfer ? "Transfer amount" : "Before claim deductions"}</p>
+        <p className="mb-0 mt-1 text-lg font-bold tabular-nums text-neutral-950">{value == null || (!paid && !value) ? "Amount pending" : amount(value)}</p>
+      </div>
+      <span className={"inline-flex items-center gap-1.5 rounded px-2 py-1 text-xs font-semibold " + (failed || security || t.status === "REVIEW" ? "bg-amber-50 text-amber-900" : "bg-emerald-50 text-emerald-800")}>
+        {t.receivedAt ? <CheckCircle2 className="size-4" aria-hidden /> : <Wallet className="size-4" aria-hidden />}{label}
+      </span>
+    </div>
+    {t.deduction > 0 && <p className="mb-0 mt-1 text-xs text-neutral-600">{amount(t.deduction)} applied to claims</p>}
+    {(!paid || transfer) && <ol className="my-3 grid list-none grid-cols-5 gap-1 p-0">
+      {["Request", "Review", "Finance", "Transfer", "Receipt"].map((name, i) =>
+        <li key={name} aria-current={step === i ? "step" : undefined} className="min-w-0 text-[10px] font-semibold text-neutral-600 @lg:text-xs">
+          <span className={"mb-1.5 block h-1 rounded-sm " + (i < step ? "bg-emerald-600" : i === step ? failed || security ? "bg-amber-500" : "bg-teal-400" : "bg-neutral-200")} />
+          {name}
+        </li>)}
+    </ol>}
+    <div className="text-xs leading-5 text-neutral-600">
+      {t.canAsk ? !account ? <Link className="font-semibold text-teal-800 underline" href="/owner/payouts/account">Verify a mobile money account to request this payout</Link>
+        : <>
+          <p className="m-0 font-semibold text-neutral-900">{providers[account.provider.toLowerCase()] ?? account.provider} · •••• {account.suffix}</p>
+          {account.availableAt ? "Security wait until " + date(account.availableAt) : t.changed ? "The payout account changed. Review the new destination before renewing." : "NoLSAF reviews requests before finance releases funds. Outstanding claims may reduce the amount."}
+        </>
+        : failed ? "Transfer failed. NoLSAF must review the failed attempt before retrying."
+        : security ? "Finance is checking this transfer. No new request is needed."
+        : t.receivedAt ? "You confirmed receipt on " + date(t.receivedAt)
+        : receipt ? "Check your mobile money balance. Confirm only after the funds arrive."
+        : paid && t.sent === 0 ? "No funds remain to transfer."
+        : t.status === "HELD" ? "The first month is held until move-in is confirmed."
+        : transfer ? "Last transfer update · " + date(transfer.updatedAt)
+        : t.requestedAt ? "Request submitted · " + date(t.requestedAt)
+        : "Open the booking for settlement details."}
+    </div>
+    {(available || receipt) && <div className="mt-3">
+      {confirm && confirm === key ? <div className="space-y-2 rounded bg-neutral-50 p-3">
+        <p className="m-0 text-xs leading-5 text-neutral-800">{receipt ? "I have received " + amount(t.sent!) + " for transfer " + transfer?.reference + "." : "Send this request for " + bookingRef + " to NoLSAF for review using the account above?"}</p>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" onClick={submit} disabled={busy} className={button}>{busy ? "Saving…" : receipt ? "Yes, received" : "Submit request"}</button>
+          <button type="button" disabled={busy} className="cursor-pointer border-0 bg-transparent px-2 text-xs font-semibold" onClick={() => setConfirm("")}>Cancel</button>
+        </div>
+      </div> : <button type="button" className={button} onClick={() => setConfirm(key || "")}>{action}<ArrowUpRight className="size-4" aria-hidden /></button>}
+    </div>}
+    {error && <p role="alert" className="text-xs text-red-800">{error}</p>}
+    {(t.requestedAt || transfer) && <TransferTimeline trail={t} />}
+    {(failed || receipt) && <Link href="/owner/support" className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-teal-800">Get transfer help <ArrowUpRight className="size-3" aria-hidden /></Link>}
+  </section>;
+}

@@ -42,6 +42,7 @@ import { sanitizeText } from "../lib/sanitize.js";
 import { computeLongStayQuote, longStayOpen } from "../lib/longStay/fees.js";
 import { currentLongStayRates, landlordGate, LongStayListingError, rentForTerm, rowToTerms, todayInEat } from "../lib/longStay/listing.js";
 import { ADDON_STATUSES, addonRoomOptions, addonView, reviewAddon } from "../lib/longStay/addon.js";
+import { inspectionHistory } from "../lib/longStay/inspectionHistory.js";
 import { assignInspection, CHECKLIST, monthlyChecks, coversMonthlyChecks, endInspectionAfterDispute, InspectionError, inspectionCurrent, inspectionEvidence, isInspectionRef, latestPassedInspection, longStayInspectionRequiredForApproval, prepareInspectionForApproval, requestInspection, reviewInspection, reviewSchema as inspectionReviewSchema } from "../lib/longStay/inspection.js";
 import { answerSchema as enquiryAnswerSchema, isEnquiryRef } from "../lib/longStay/enquiry.js";
 import { signedVisitPhotoUrl } from "../lib/salesVisitPhotos.js";
@@ -49,7 +50,8 @@ import { createUserNotification, notifyAdmins, notifyOwner, notifyUser, publishU
 import { CONTRACT_EARNING_STATUSES, isContractEarning } from "../lib/salesPartner.js";
 import { isTravellerDocumentPublicId, signedTravellerDocumentUrl } from "../lib/travellerDocuments.js";
 import { isTenancyRef, moveTenancy, TenancyError } from "../lib/longStay/tenancyService.js";
-import { approveTenancyPayout, landlordPayoutAccount, landlordPayoutOf, recordManualPayout } from "../lib/longStay/payout.js";
+import { checkRequestedDestination, payoutTrail } from "../lib/longStay/payoutTracking.js";
+import { approveTenancyPayout, landlordPayoutAccount, landlordPayoutOf } from "../lib/longStay/payout.js";
 import { finishMoveIn } from "../lib/longStay/moveIn.js";
 import { claimCloseSchema, claimSchema, closeClaim, openClaim } from "../lib/longStay/claims.js";
 import { syncLongStayRevenue } from "../lib/revenueRecognition.js";
@@ -594,10 +596,10 @@ const inspectionQueueRelations = {
 } as const;
 const inspectionDetailRelations = {
   ...inspectionQueueRelations,
-  property: { select: { ...inspectionQueueRelations.property.select, owner: { select: { name: true, fullName: true, phone: true } } } },
+  property: { select: { ...inspectionQueueRelations.property.select, ownerId: true, owner: { select: { name: true, fullName: true, phone: true } } } },
 } as const;
 const inspectionQueueSelect = {
-  ...inspectionQueueRelations, publicRef: true, status: true, reason: true, assignedAt: true, dueBy: true,
+  ...inspectionQueueRelations, _count: { select: { corrections: true } }, followUps: { where: { status: { not: "CANCELLED" } }, select: { status: true }, orderBy: { id: "desc" }, take: 1 }, publicRef: true, status: true, reason: true, assignedAt: true, dueBy: true,
   submittedAt: true, reviewedAt: true, validUntil: true, createdAt: true,
 } as const;
 const inspectionPageSize = 25;
@@ -606,6 +608,8 @@ const inspectionDateFields = { todo: "createdAt", review: "submittedAt", passed:
 
 function inspectionQueueRow(r: any, today: string) {
   return {
+    correctionCount: r._count?.corrections ?? 0,
+    followUp: r.followUps?.[0]?.status ?? null,
     ref: r.publicRef,
     status: r.status,
     reason: r.reason,
@@ -680,13 +684,46 @@ router.get("/inspections/:ref", asyncHandler(async (req: AuthedRequest, res: Res
   const row = await prisma.longStayInspection.findUnique({ where: { publicRef: ref }, include: inspectionDetailRelations });
   if (!row) return res.status(404).json({ error: "Not found" });
   res.setHeader("Cache-Control", "private, no-store");
-  return res.json({ item: inspectionQueueDetail(row, todayInEat()), checklist: CHECKLIST });
+  const needsPartner = ["REQUESTED", "INVITED", "ASSIGNED"].includes(row.status);
+  const [history, candidates] = await Promise.all([
+    inspectionHistory(row.propertyId),
+    needsPartner ? onboardingPartners(row.propertyId).then(excluded =>
+      inspectorCandidates(row.property.ownerId, row.property.regionName, row.property.district,
+        new Set(excluded.map(p => p.partnerId)), row.salesPartnerId)).catch(() => []) : [],
+  ]);
+  return res.json({ item: { ...inspectionQueueDetail(row, todayInEat()), history, candidates }, checklist: CHECKLIST });
 }) as RequestHandler);
 
 async function inspectionByRef(ref: string) {
   if (!isInspectionRef(ref)) return null;
   return prisma.longStayInspection.findUnique({ where: { publicRef: ref } });
 }
+
+router.post("/inspections/:ref/reinspect", asyncHandler(async (req: AuthedRequest, res: Response) => {
+  const failed = await inspectionByRef(String(req.params.ref));
+  if (!failed) return res.status(404).json({ error: "Inspection not found." });
+  if (failed.status !== "FAILED") return res.status(409).json({ error: "Open the failed visit to request a reinspection." });
+  const home = await prisma.property.findFirst({
+    where: { id: failed.propertyId, OR: [{ rentalMode: "LONG_STAY" }, { longStayListing: { is: { kind: "ADDON" } } }] },
+    select: { ownerId: true, title: true },
+  });
+  if (!home) return res.status(404).json({ error: "Not a long-stay home." });
+  if (home.ownerId === req.user!.id) return res.status(403).json({ error: "You cannot request an inspection of your own home as admin." });
+  try {
+    const { inspection, created } = await requestInspection(prisma, failed.propertyId, "REINSPECTION", failed.publicRef);
+    if (created) {
+      await audit(req as any, "LONG_STAY_REINSPECTION_REQUEST", "PROPERTY", { ref: failed.publicRef }, { ref: inspection.publicRef }, failed.propertyId);
+      await Promise.allSettled([
+        notifyAdmins("long_stay_inspection_needed", { inspectionId: inspection.id, inspectionRef: inspection.publicRef, propertyTitle: home.title }),
+        notifyOwner(home.ownerId, "long_stay_reinspection_requested", { propertyTitle: home.title }),
+      ]);
+    }
+    return res.json({ ref: inspection.publicRef, created });
+  } catch (error) {
+    if (error instanceof InspectionError) return res.status(error.status).json({ error: error.message });
+    throw error;
+  }
+}) as RequestHandler);
 
 router.post("/inspections/:ref/assign", asyncHandler(async (req: AuthedRequest, res: Response) => {
   const body = z.object({ partnerCode: z.string().trim().min(3).max(30) }).strict().safeParse(req.body ?? {});
@@ -892,6 +929,7 @@ async function propertyTitleOf(propertyId: number) {
 // ---------- Tenancies: move-in, disputes and payouts (milestone 7) ----------
 
 const TENANCY_VIEWS: Record<string, any> = {
+  requested: { currency: "TZS", payoutStatus: { in: ["READY", "REVIEW"] }, events: { some: { type: "OWNER_PAYOUT_REQUESTED", actorRole: "LANDLORD" } } },
   payouts: { payoutStatus: { in: ["READY", "REVIEW", "APPROVED"] } },
   disputes: { status: "DISPUTED" },
   // Open reports that freeze nothing (repairs, late rent, danger): filled in per request from problems.ts.
@@ -915,7 +953,17 @@ router.get("/tenancies", asyncHandler(async (req: AuthedRequest, res: Response) 
   const allOpenReports = await openReports(prisma);
   const reportTenancyIds = [...new Set(allOpenReports.map((r) => r.tenancyId))];
   const viewWhere = (k: string) => (k === "reports" ? { id: { in: reportTenancyIds } } : TENANCY_VIEWS[k]);
-  const where = ref == null ? viewWhere(view) : { publicRef: ref };
+  let where = ref == null ? viewWhere(view) : { publicRef: ref };
+  if (req.query.transfer != null) {
+    const transfer = req.query.transfer;
+    if (ref != null || typeof transfer !== "string" || !transfer || transfer.length > 30) {
+      return res.status(400).json({ error: "Invalid transfer reference" });
+    }
+    const record = await prisma.disbursement.findFirst({
+      where: { sourceType: "TENANCY", externalReferenceId: transfer }, select: { sourceId: true },
+    });
+    where = record ? { id: record.sourceId } : { id: { in: [] } };
+  }
   const rows = await prisma.tenancy.findMany({
     where,
     orderBy: { updatedAt: "desc" },
@@ -926,6 +974,7 @@ router.get("/tenancies", asyncHandler(async (req: AuthedRequest, res: Response) 
       tenant: { select: { name: true, fullName: true, phone: true } },
     },
   });
+  const payoutStates = await payoutTrail(rows.map((t: { id: number }) => t.id));
   // Tenant ID status for each tenant on the page (one query).
   const tenantIdStatus = new Map<number, { status: string; idType: string; expiresOn: string | null }>();
   try {
@@ -950,6 +999,7 @@ router.get("/tenancies", asyncHandler(async (req: AuthedRequest, res: Response) 
     counts: { ...Object.fromEntries(viewCounts), claims: openClaims },
     items: rows.map((t: any) => ({
       ref: t.publicRef,
+      tracking: { ...payoutStates.get(t.id), request: undefined },
       reports: allOpenReports.filter((r) => r.tenancyId === t.id).map(({ tenancyId: _id, ...r }) => r),
       dispute: (() => {
         const d = disputes.get(t.id);
@@ -1024,20 +1074,21 @@ router.post("/tenancies/:ref/payout/approve", asyncHandler(async (req: AuthedReq
   if (!tenancy) return res.status(404).json({ error: "Not found" });
   if (tenancy.landlordId === req.user!.id || tenancy.tenantId === req.user!.id) return res.status(403).json({ error: "You cannot approve a payout on your own tenancy." });
   try {
+    const expectedAccountId = await checkRequestedDestination(tenancy);
     let result;
     if (tenancy.payoutStatus === "APPROVED") {
       // A failed disbursement releases its source: request a fresh one.
       const live = await prisma.disbursement.findFirst({ where: { sourceType: "TENANCY", sourceId: tenancy.id, status: { not: "FAILED" } }, select: { id: true } });
       if (live) return res.status(409).json({ error: "A payout for this tenancy is already in Disbursements." });
       const account = await landlordPayoutAccount(prisma, tenancy.landlordId);
-      if (!account) return res.status(409).json({ error: "The landlord has no verified mobile money account to pay into." });
+      if (!account || account.id !== expectedAccountId) throw new TenancyError("The payout destination changed. Refresh.", 409);
       const disbursement = await requestDisbursement({ sourceType: "TENANCY", sourceId: tenancy.id, payoutAccountId: account.id, requestedById: req.user!.id, remarks: `Long stay ${tenancy.publicRef}` });
       result = { disbursementId: disbursement.id };
     } else {
-      result = await approveTenancyPayout(prisma, tenancy, req.user!.id, requestDisbursement as any);
+      result = await approveTenancyPayout(prisma, tenancy, req.user!.id, requestDisbursement as any, expectedAccountId);
     }
     await audit(req as any, "LONG_STAY_PAYOUT_APPROVE", "TENANCY", { payoutStatus: tenancy.payoutStatus }, { payoutStatus: "APPROVED", ...result }, tenancy.id);
-    return res.json({ ok: true, ...result, next: "Approve and release it in Disbursements." });
+    return res.json({ ok: true, ...result, next: result.disbursementId == null ? "Applied to outstanding claims. No transfer due." : "Approve and release it in Disbursements." });
   } catch (error: any) {
     if (error instanceof TenancyError) return res.status(error.status).json({ error: error.message });
     if (error?.name === "PayoutStateError" || error?.name === "PayoutIneligibleError") return res.status(409).json({ error: error.message });
@@ -1045,23 +1096,9 @@ router.post("/tenancies/:ref/payout/approve", asyncHandler(async (req: AuthedReq
   }
 }) as RequestHandler);
 
-const manualPayoutSchema = z.object({ reference: z.string().trim().min(4).max(120) }).strict();
-router.post("/tenancies/:ref/payout/manual", asyncHandler(async (req: AuthedRequest, res: Response) => {
-  const body = manualPayoutSchema.safeParse(req.body ?? {});
-  if (!body.success) return res.status(400).json({ error: "Enter the bank transfer reference." });
-  const tenancy = await adminTenancyByRef(String(req.params.ref));
-  if (!tenancy) return res.status(404).json({ error: "Not found" });
-  if (tenancy.landlordId === req.user!.id || tenancy.tenantId === req.user!.id) return res.status(403).json({ error: "You cannot record a payout on your own tenancy." });
-  try {
-    const result = await recordManualPayout(prisma, tenancy, req.user!.id, sanitizeText(body.data.reference).slice(0, 120));
-    await audit(req as any, "LONG_STAY_PAYOUT_MANUAL", "TENANCY", { payoutStatus: tenancy.payoutStatus }, { payoutStatus: "RELEASED", reference: body.data.reference, amount: result.amount }, tenancy.id);
-    await notifyUser(tenancy.landlordId, "long_stay_payout_paid", { amount: result.amount, reference: body.data.reference }).catch(() => undefined);
-    return res.json({ ok: true, ...result });
-  } catch (error) {
-    if (error instanceof TenancyError) return res.status(error.status).json({ error: error.message });
-    throw error;
-  }
-}) as RequestHandler);
+router.post("/tenancies/:ref/payout/manual", (_req, res) => {
+  res.status(410).json({ error: "Manual payouts are disabled. Use TZS disbursements." });
+});
 
 /**
  * Admin decision on a dispute, or a move-in nobody confirmed. `to` is where
@@ -1320,6 +1357,7 @@ router.get("/properties/:id", asyncHandler(async (req: AuthedRequest, res: Respo
   const isAddon = property.rentalMode === "NIGHTLY" && property.longStayListing?.kind === "ADDON";
   if (property.rentalMode !== "LONG_STAY" && !isAddon) return res.json({ rentalMode: property.rentalMode, terms: null });
   const today = todayInEat();
+  res.setHeader("Cache-Control", "private, no-store");
   const inspections = await prisma.longStayInspection.findMany({
     where: { propertyId: property.id },
     orderBy: [{ createdAt: "desc" }, { id: "desc" }],
@@ -1346,6 +1384,7 @@ router.get("/properties/:id", asyncHandler(async (req: AuthedRequest, res: Respo
     pin: property.latitude != null && property.longitude != null ? { latitude: Number(property.latitude), longitude: Number(property.longitude) } : null,
     checklist: CHECKLIST,
     inspection: latest ? inspectionDetail(latest, today) : null,
+    inspectionVisits: await inspectionHistory(property.id),
     history: older.map((r: any) => ({
       ref: r.publicRef, status: r.status, reason: r.reason, partnerCode: r.salesPartner?.agentCode ?? null,
       reviewedAt: r.reviewedAt, validUntil: r.validUntil ? new Date(r.validUntil).toISOString().slice(0, 10) : null, createdAt: r.createdAt,

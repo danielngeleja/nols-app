@@ -40,14 +40,19 @@ import {
 import { applyDiscount, currentLongStayRates, landlordGate, landlordGateRefusal, LongStayListingError, parseLongStayTerms, todayInEat } from "../lib/longStay/listing.js";
 import { lockPropertyCalendar } from "../lib/longStay/leaseBlock.js";
 import { MONTHLY_AMENITIES } from "../lib/longStay/listing.js";
-import { inheritedAmenities, publicInspectionReport } from "../lib/longStay/inspection.js";
+import multer from "multer";
+import { sanitizeText } from "../lib/sanitize.js";
+import { deleteVisitPhoto, uploadVisitPhoto } from "../lib/salesVisitPhotos.js";
+import { inspectionHistory } from "../lib/longStay/inspectionHistory.js";
+import { InspectionError, isInspectionRef, inheritedAmenities, publicInspectionReport } from "../lib/longStay/inspection.js";
 import { addonEligibilityRefusal, addonRoomOptions, addonSaveSchema, addonSettingsSchema, addonView, saveAddon, submitAddon, turnOffAddon, updateAddonSettings, withdrawAddon } from "../lib/longStay/addon.js";
 import { audit as writeAudit } from "../lib/audit.js";
 import { notifyAdmins, notifyUser } from "../lib/notifications.js";
 import { LEASE_VERSION } from "../lib/longStay/lease.js";
 import { sampleLeaseText } from "../lib/longStay/leasePreview.js";
 import { rawLivingRulesFor } from "../lib/longStay/offerService.js";
-import { acceptLeaseRoute, acceptOfferRoute, cancelReservedRoute, cancelTermsRoute, closeRequest, confirmMoveInRoute, disputeRoute, getLease, getTenancy, listTenancies, moveOutRoute, noticeRoute, photosRoute, sendMessage } from "../lib/longStay/tenancyRoutes.js";
+import { requireOwnerStrongSession } from "../lib/ownerMfaPolicy.js";
+import { ownerSettlement, acceptLeaseRoute, acceptOfferRoute, cancelReservedRoute, cancelTermsRoute, closeRequest, confirmMoveInRoute, disputeRoute, getLease, getTenancy, listTenancies, moveOutRoute, noticeRoute, photosRoute, sendMessage } from "../lib/longStay/tenancyRoutes.js";
 
 const router = Router();
 router.use(requireAuth as unknown as RequestHandler, requireRole("OWNER") as unknown as RequestHandler);
@@ -177,6 +182,93 @@ function sendListingError(res: Response, error: unknown): boolean {
   return false;
 }
 
+// Include pending homes here. The approved-home calendar cannot show a failed first visit.
+router.get("/inspections", asyncHandler(async (req: AuthedRequest, res: Response) => {
+  const visits = await prisma.longStayInspection.findMany({
+    where: { property: { ownerId: req.user!.id } },
+    orderBy: { id: "desc" },
+    select: { propertyId: true, publicRef: true, status: true, reason: true, property: { select: { title: true, district: true } },
+      corrections: { where: { ownerId: req.user!.id }, select: { id: true }, take: 1 } },
+  });
+  const failedHomes = new Set<number>();
+  const seen = new Set<number>();
+  const items = [];
+  for (const visit of [...visits].reverse()) {
+    if (visit.status === "PASSED") failedHomes.delete(visit.propertyId);
+    if (visit.status === "FAILED") failedHomes.add(visit.propertyId);
+  }
+  for (const visit of [...visits.filter(v => v.status !== "CANCELLED"), ...visits.filter(v => v.status === "CANCELLED")]) {
+    if (seen.has(visit.propertyId)) continue;
+    seen.add(visit.propertyId);
+    items.push({ ref: visit.publicRef, title: visit.property.title, district: visit.property.district,
+      status: visit.status, reason: visit.reason, hasFailure: failedHomes.has(visit.propertyId), corrected: visit.corrections.length > 0 });
+  }
+  res.setHeader("Cache-Control", "private, no-store");
+  return res.json({ items });
+}) as RequestHandler);
+
+router.get("/inspections/:ref", asyncHandler(async (req: AuthedRequest, res: Response) => {
+  const ref = String(req.params.ref);
+  const visit = isInspectionRef(ref) && await prisma.longStayInspection.findFirst({
+    where: { publicRef: ref, property: { ownerId: req.user!.id } }, select: { propertyId: true },
+  });
+  if (!visit) return res.status(404).json({ error: "Inspection not found." });
+  res.setHeader("Cache-Control", "private, no-store");
+  return res.json({ history: await inspectionHistory(visit.propertyId, req.user!.id) });
+}) as RequestHandler);
+
+const correctionUpload = multer({ storage: multer.memoryStorage(), limits: {
+  files: 4, fields: 1, fieldSize: 8000, fileSize: 4 * 1024 * 1024,
+} }).array("photos", 4);
+const parseCorrection: RequestHandler = (req, res, next) => {
+  correctionUpload(req, res, error => {
+    if (error) return res.status(400).json({ error: "Use up to four photos, 4 MB each." });
+    next();
+  });
+};
+router.post("/inspections/:ref/corrections", noSupportSession, parseCorrection, asyncHandler(async (req: AuthedRequest, res: Response) => {
+  const ref = String(req.params.ref);
+  const ownerId = req.user!.id;
+  const visit = isInspectionRef(ref) && await prisma.longStayInspection.findFirst({
+    where: { publicRef: ref, property: { ownerId }, status: "FAILED" },
+    select: { id: true, propertyId: true, property: { select: { title: true } } },
+  });
+  if (!visit) return res.status(404).json({ error: "Failed inspection not found." });
+  const note = typeof req.body?.note === "string" ? sanitizeText(req.body.note).trim() : "";
+  if (note.length < 5 || note.length > 1500) return res.status(400).json({ error: "Describe the corrections in 5 to 1,500 characters." });
+  const files = ((req as any).files ?? []) as { buffer: Buffer; mimetype: string }[];
+  if (files.some(f => !(f.mimetype === "image/jpeg" && f.buffer.subarray(0,3).toString("hex") === "ffd8ff") &&
+      !(f.mimetype === "image/png" && f.buffer.subarray(0,8).toString("hex") === "89504e470d0a1a0a"))) {
+    return res.status(400).json({ error: "Use JPEG or PNG photos." });
+  }
+  const photos: string[] = [];
+  try {
+    for (const file of files) photos.push(await uploadVisitPhoto(file.buffer, ownerId));
+    await prisma.$transaction(async tx => {
+      await tx.$queryRaw`SELECT id FROM property WHERE id = ${visit.propertyId} FOR UPDATE`;
+      const latest = await tx.longStayInspection.findMany({
+        where: { propertyId: visit.propertyId, property: { ownerId }, status: { not: "CANCELLED" } },
+        orderBy: { id: "desc" }, select: { id: true, status: true },
+      });
+      if (latest[0]?.status === "SUBMITTED" || latest.find(v => ["PASSED","FAILED"].includes(v.status))?.id !== visit.id) {
+        throw new InspectionError("The inspection has moved on. Refresh to see the latest report.", 409);
+      }
+      const where = { inspectionId: visit.id, ownerId };
+      const previous = await tx.longStayInspectionCorrection.findFirst({ where, orderBy: { id: "desc" } });
+      if (previous?.note === note && !photos.length) throw new InspectionError("This correction is already saved.", 409);
+      await tx.longStayInspectionCorrection.create({ data: { ...where, note, photos } });
+    }, { isolationLevel: "Serializable" });
+  } catch (error) {
+    await Promise.all(photos.map(deleteVisitPhoto));
+    if (error instanceof InspectionError) return res.status(error.status).json({ error: error.message });
+    throw error;
+  }
+  await notifyAdmins("long_stay_inspection_needed", { inspectionRef: ref,
+    propertyTitle: visit.property.title, corrections: true }).catch(() => undefined);
+  return res.json({ ok: true });
+}) as RequestHandler);
+
+
 router.get("/addon/:key", asyncHandler(async (req: AuthedRequest, res: Response) => {
   const property = await ownListing(req, res);
   if (!property) return;
@@ -278,6 +370,8 @@ router.post("/tenancies/:ref/offer/accept", noSupportSession, acceptOfferRoute);
 router.post("/tenancies/:ref/offer/decline", noSupportSession, closeRequest("LANDLORD"));
 router.get("/tenancies/:ref/lease", getLease("LANDLORD"));
 router.post("/tenancies/:ref/lease/accept", noSupportSession, acceptLeaseRoute("LANDLORD"));
+router.post("/tenancies/:ref/payout/request", noSupportSession, requireOwnerStrongSession, ownerSettlement("request"));
+router.post("/tenancies/:ref/payout/receive", noSupportSession, requireOwnerStrongSession, ownerSettlement("receive"));
 router.post("/tenancies/:ref/move-in/confirm", noSupportSession, confirmMoveInRoute("LANDLORD"));
 router.post("/tenancies/:ref/dispute", noSupportSession, disputeRoute("LANDLORD"));
 router.post("/tenancies/:ref/photos", noSupportSession, photosRoute("LANDLORD"));

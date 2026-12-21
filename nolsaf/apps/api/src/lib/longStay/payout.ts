@@ -8,12 +8,10 @@
  *   REVIEW   a mismatch or a dispute: an admin must look first
  *   APPROVED an admin approved it; a TENANCY disbursement goes through the
  *            shared payout ledger (batching, fingerprint, authorisation)
- *   RELEASED the landlord was paid (by the ledger, or recorded by hand)
+ *   RELEASED settled by ledger payment or fully applied to claims
  *   REFUND_DUE / REFUNDED   the money goes back to the tenant instead
  *
- * During the pilot every long-stay payout is approved by an admin. AzamPay
- * pays out TZS to mobile money only, so a USD tenancy is paid by bank outside
- * NoLSAF and recorded here by hand, with its reference.
+ * All transfers require admin approval and TZS mobile money disbursement.
  */
 import { TenancyError } from "./tenancyService.js";
 import { cancellationOf } from "./revenueFigures.js";
@@ -22,7 +20,7 @@ import { applyClaimRecovery, planClaimRecovery, revertClaimRecovery } from "./cl
 const PAYABLE_TENANCY_STATUSES = ["ACTIVE", "ENDING", "ENDED", "OVERDUE"];
 
 /** Moved in, or cancelled late by the tenant (the landlord keeps the first month less 5%). */
-function payable(tenancy: any): boolean {
+export function payable(tenancy: any): boolean {
   if (PAYABLE_TENANCY_STATUSES.includes(tenancy.status)) return true;
   const c = cancellationOf(tenancy);
   return tenancy.status === "CANCELLED" && Boolean(c && c.landlordPayout > 0);
@@ -65,13 +63,15 @@ export async function approveTenancyPayout(
   tenancy: any,
   adminId: number,
   requestDisbursement: (params: { sourceType: "TENANCY"; sourceId: number; payoutAccountId: number; requestedById: number; remarks?: string }) => Promise<{ id: number }>,
+  expectedAccountId?: number,
 ) {
   if (!payable(tenancy)) throw new TenancyError("Move-in is not confirmed yet.", 409);
   if (!["READY", "REVIEW"].includes(tenancy.payoutStatus)) throw new TenancyError(`The payout is ${String(tenancy.payoutStatus).toLowerCase()}, not waiting for approval.`, 409);
   const gross = landlordPayoutGross(tenancy);
   if (!(gross > 0)) throw new TenancyError("There is no payout amount on this tenancy.", 409);
-  if (String(tenancy.currency).toUpperCase() !== "TZS") throw new TenancyError("USD payouts go by bank outside NoLSAF. Pay it, then record it by hand.", 409);
+  if (String(tenancy.currency).toUpperCase() !== "TZS") throw new TenancyError("Only TZS mobile money payouts are supported.", 409);
   const account = await landlordPayoutAccount(db, tenancy.landlordId);
+  if (expectedAccountId != null && account?.id !== expectedAccountId) throw new TenancyError("Payout account changed. Refresh.", 409);
   if (!account) throw new TenancyError("The landlord has no verified mobile money account to pay into.", 409);
 
   // The landlord's unpaid claims on other tenancies come out of this payout first.
@@ -101,22 +101,9 @@ export async function approveTenancyPayout(
   }
 }
 
-/** A payout made outside NoLSAF (USD by bank), recorded with its reference. */
-export async function recordManualPayout(db: any, tenancy: any, adminId: number, reference: string, now = new Date()) {
-  if (!payable(tenancy)) throw new TenancyError("Move-in is not confirmed yet.", 409);
-  if (!["READY", "REVIEW"].includes(tenancy.payoutStatus)) throw new TenancyError("This payout is not waiting.", 409);
-  const gross = landlordPayoutGross(tenancy);
-  if (!(gross > 0)) throw new TenancyError("There is no payout amount on this tenancy.", 409);
-  const recovery = await planClaimRecovery(db, tenancy.landlordId, tenancy.currency, gross, tenancy.id);
-  const amount = Math.round((gross - recovery.total) * 100) / 100;
-  const done = await db.tenancy.updateMany({
-    where: { id: tenancy.id, payoutStatus: tenancy.payoutStatus, version: tenancy.version },
-    data: { payoutStatus: "RELEASED", payoutAmount: amount, payoutDeduction: recovery.total || null, payoutReleasedAt: now, version: { increment: 1 } },
-  });
-  if (done.count !== 1) throw new TenancyError("This payout changed a moment ago. Refresh.", 409);
-  await applyClaimRecovery(db, recovery.allocations);
-  await db.tenancyEvent.create({ data: { tenancyId: tenancy.id, actorId: adminId, actorRole: "ADMIN", type: "PAYOUT_RECORDED", data: { reference, amount, recovered: recovery.total, allocations: recovery.allocations, currency: tenancy.currency } } });
-  return { amount, recovered: recovery.total };
+/** Retain the old entry point only to fail closed for older callers. */
+export async function recordManualPayout(..._args: unknown[]): Promise<never> {
+  throw new TenancyError("Manual payouts are disabled. Use TZS disbursements.", 409);
 }
 
 /** Payout-ledger eligibility for a TENANCY disbursement (services/payouts/eligibility.ts). */
@@ -134,7 +121,7 @@ export async function tenancyPayoutSource(db: any, tenancyId: number) {
 /** Ledger write-back when a TENANCY disbursement is PAID. Idempotent. */
 export async function markTenancyPayoutPaid(tx: any, tenancyId: number, amount: number, reference: string, now: Date) {
   const updated = await tx.tenancy.updateMany({
-    where: { id: tenancyId, payoutStatus: "APPROVED" },
+    where: { id: tenancyId, currency: "TZS", payoutStatus: "APPROVED" },
     data: { payoutStatus: "RELEASED", payoutAmount: amount, payoutReleasedAt: now },
   });
   if (updated.count === 1) {

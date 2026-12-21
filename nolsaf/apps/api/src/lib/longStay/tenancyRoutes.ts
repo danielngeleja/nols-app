@@ -3,6 +3,7 @@
  * (/api/owner/long-stay) sides, so both run the same checks. Each handler is
  * built for one side and only ever loads that side's tenancies.
  */
+import { ownerPayoutAction, ownerPayouts } from "./payoutTracking.js";
 import { type RequestHandler, type Response } from "express";
 import { prisma } from "@nolsaf/prisma";
 import type { AuthedRequest } from "../../middleware/auth.js";
@@ -98,6 +99,10 @@ export function listTenancies(side: TenancySide): RequestHandler {
         : [{ status: "DISPUTED" }, { disputedAt: { not: null } }, { events: { some: { actorRole: "LANDLORD", type: { in: ["ISSUE_REPORTED", "STATUS_DISPUTED"] } } } }];
       const items = await tenancyListItems(prisma, { landlordId: req.user!.id, OR: conditions }, side, scope === "problems");
       res.setHeader("Cache-Control", "private, no-store");
+      if (scope === "payments") {
+        const tracking = await ownerPayouts(req.user!.id, items.map(item => item.ref));
+        return res.json({ items: items.map(item => ({ ...item, tracking: tracking.get(item.ref) })) });
+      }
       return res.json({ items });
     }
     const statusFilter = scope === "closed" ? { in: ["CANCELLED", "ENDED"] } : { notIn: ["CANCELLED", "ENDED"] };
@@ -111,7 +116,28 @@ export function getTenancy(side: TenancySide): RequestHandler {
   return guard(async (req, res) => {
     const tenancy = await loadOwnTenancy(prisma, String(req.params.ref), side, req.user!.id);
     res.setHeader("Cache-Control", "private, no-store");
-    res.json(await tenancyView(prisma, tenancy, side));
+    const view = await tenancyView(prisma, tenancy, side);
+    if (side === "LANDLORD") {
+      const tracking = await ownerPayouts(req.user!.id, [tenancy.publicRef]);
+      return res.json({ ...view, tracking: tracking.get(tenancy.publicRef) });
+    }
+    res.json(view);
+  });
+}
+
+export function ownerSettlement(action: "request" | "receive"): RequestHandler {
+  return guard(async (req, res) => {
+    const ref = String(req.params.ref);
+    const body = req.body ?? {};
+    if (action === "request" ? !Number.isSafeInteger(body.accountId) || typeof body.changedAt !== "string"
+      : typeof body.reference !== "string" || !body.reference.trim()) {
+      throw new TenancyError("Refresh the payout details and try again.");
+    }
+    const created = await ownerPayoutAction(req.user!.id, ref, action, body);
+    if (created && action === "request") {
+      await notifyAdmins("long_stay_payout_ready", { tenancyRef: ref, ownerRequest: true }).catch(() => undefined);
+    }
+    res.json({ ok: true, created });
   });
 }
 

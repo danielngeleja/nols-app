@@ -13,6 +13,7 @@ import apiClient from "@/lib/apiClient";
 import OfferLeasePanel, { type OfferLeaseView } from "./OfferLeasePanel";
 
 import StayLifecyclePanel from "./StayLifecyclePanel";
+import OwnerPayoutProgress, { payoutStage, type PayoutTracking } from "./OwnerPayoutProgress";
 import { ownerNextStep, type OwnerBookingTab } from "./ownerNextStep";
 
 const OWNER_TABS: [OwnerBookingTab, string][] = [
@@ -26,6 +27,7 @@ function ownerDay(iso?: string | null) {
 
 type Side = "TENANT" | "LANDLORD";
 type View = OfferLeaseView & {
+  tracking?: PayoutTracking;
   payout?: (NonNullable<OfferLeaseView["payout"]> & { amount?: number | null; deduction?: number | null }) | null;
   ref: string;
   status: string;
@@ -126,17 +128,23 @@ export default function TenancyDetail({ side, tenancyRef, backHref }: { side: Si
     }
   }, []);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (silent = false) => {
     try {
       const response = await apiClient.get<View>(`${base}/tenancies/${encodeURIComponent(tenancyRef)}`);
       setView(response.data);
       setLoadError("");
     } catch (requestError: any) {
-      setLoadError(requestError?.response?.status === 404 ? "This long stay was not found." : "Could not load this long stay.");
+      if (!silent) setLoadError(requestError?.response?.status === 404 ? "This long stay was not found." : "Could not load this long stay.");
     }
   }, [base, tenancyRef]);
 
   useEffect(() => { void load(); }, [load]);
+  const followPayout = side === "LANDLORD" && ownerTab === "money" && Boolean(view?.tracking?.requestedAt || view?.tracking?.transfer || view?.tracking?.account?.availableAt) && !view?.tracking?.receivedAt;
+  useEffect(() => {
+    if (!followPayout) return;
+    const timer = window.setInterval(() => { if (!document.hidden) void load(true); }, 45000);
+    return () => window.clearInterval(timer);
+  }, [followPayout, load]);
   const waitingForCard = (cardReturn === "success" || cardReturn === "pending") && view?.status === "AWAITING_PAYMENT";
   useEffect(() => {
     if (!waitingForCard) return;
@@ -195,7 +203,7 @@ export default function TenancyDetail({ side, tenancyRef, backHref }: { side: Si
   const ownerAmount = (value?: number | null) => value == null || !view.money?.currency ? "—" : view.money.currency + " " + value.toLocaleString("en-US", { maximumFractionDigits: 2 });
   const released = view.payout?.status === "RELEASED";
   const noTransfer = released && view.payout?.amount === 0;
-  const payoutLabel = noTransfer ? "No transfer" : ownerPayout?.label;
+  const payoutLabel = view.tracking ? payoutStage(view.tracking) ?? ownerPayout?.label : noTransfer ? "No transfer" : ownerPayout?.label;
   const isRefund = view.payout?.status.startsWith("REFUND");
   const needsReview = view.payout?.status === "REVIEW" || view.payout?.status === "REFUND_DUE";
   const showStep = ownerStep.who !== "Complete" && !(ownerStep.who === "Scheduled" && view.status === "ACTIVE");
@@ -447,19 +455,20 @@ export default function TenancyDetail({ side, tenancyRef, backHref }: { side: Si
                 <div className="min-w-0 border-0 border-t border-solid border-neutral-200 bg-[#f8faf9] p-4 @lg:p-5 @3xl:border-l @3xl:border-t-0">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <h2 className="m-0 flex items-center gap-2 text-sm font-bold text-neutral-950"><Wallet className="size-4 text-emerald-700" aria-hidden />First-month payout</h2>
-                    {ownerPayout && <span className={"inline-flex items-center gap-1.5 rounded px-2 py-1 text-[11px] font-semibold " + (needsReview ? "bg-amber-100 text-amber-900" : "bg-emerald-50 text-emerald-800")}>
+                    {ownerPayout && (!view.tracking || isRefund) && <span className={"inline-flex items-center gap-1.5 rounded px-2 py-1 text-[11px] font-semibold " + (needsReview ? "bg-amber-100 text-amber-900" : "bg-emerald-50 text-emerald-800")}>
                       <span className="size-1.5 rounded-full bg-current" />{payoutLabel}
                     </span>}
                   </div>
                   {view.money && !isRefund && <dl className="mb-0 mt-3 text-[13px]">
                     <div className="flex flex-wrap items-center justify-between gap-2 py-2.5"><dt className="text-neutral-600">First month</dt><dd className="m-0 font-semibold tabular-nums">{ownerAmount(view.money.firstMonth ?? view.money.monthlyRent)}</dd></div>
                     <div className="flex flex-wrap items-center justify-between gap-2 py-2.5"><dt className="text-neutral-600">Landlord commission</dt><dd className="m-0 font-semibold tabular-nums">{view.money.landlordCommission != null && view.money.landlordCommission > 0 ? "− " : ""}{ownerAmount(view.money.landlordCommission)}</dd></div>
-                    {view.money.landlordPayout != null && !view.cancellation && (!released || view.money.landlordPayout !== view.payout?.amount) && <div className="mt-1 flex flex-wrap items-center justify-between gap-2 border-0 border-t border-solid border-neutral-200 pt-3">
+                    {!view.tracking && view.money.landlordPayout != null && !view.cancellation && (!released || view.money.landlordPayout !== view.payout?.amount) && <div className="mt-1 flex flex-wrap items-center justify-between gap-2 border-0 border-t border-solid border-neutral-200 pt-3">
                       <dt className="font-semibold text-neutral-800">Payout before adjustments</dt>
                       <dd className={released ? "m-0 font-semibold tabular-nums" : "m-0 text-lg font-bold tabular-nums tracking-tight text-emerald-900"}>{ownerAmount(view.money.landlordPayout)}</dd>
                     </div>}
                   </dl>}
-                  {released && view.payout?.amount != null && (
+                  {view.tracking && <OwnerPayoutProgress tracking={view.tracking} bookingRef={view.ref} onChanged={load} />}
+                  {!view.tracking && released && view.payout?.amount != null && (
                     <dl className="mb-0 mt-3 space-y-2 text-[13px]">
                       {view.payout.deduction != null && view.payout.deduction > 0 && (
                         <div className="flex flex-wrap justify-between gap-2 text-neutral-700">
@@ -472,8 +481,8 @@ export default function TenancyDetail({ side, tenancyRef, backHref }: { side: Si
                       </div>
                     </dl>
                   )}
-                  <p className="mb-0 mt-3 text-xs leading-5 text-neutral-600">{noTransfer ? "No funds were transferred to your account." : ownerPayout?.detail ?? "No payout recorded yet."}</p>
-                  {view.payout?.releasedAt && <p className="m-0 text-xs text-neutral-600">{moneyDate(view.payout.releasedAt)}</p>}
+                  {(!view.tracking || isRefund || !ownerPayout) && <p className="mb-0 mt-3 text-xs leading-5 text-neutral-600">{noTransfer ? "No funds were transferred to your account." : ownerPayout?.detail ?? "No payout recorded yet."}</p>}
+                  {!view.tracking && view.payout?.releasedAt && <p className="m-0 text-xs text-neutral-600">{moneyDate(view.payout.releasedAt)}</p>}
                   <Link href="/owner/long-stays/payments" className="mt-2 inline-flex min-h-8 items-center gap-1 text-xs font-semibold text-emerald-800 no-underline hover:underline">Payments &amp; payouts <ArrowUpRight className="size-3.5" aria-hidden /></Link>
                 </div>
               </div>

@@ -286,10 +286,30 @@ export async function prepareInspectionForApproval(db: any, propertyId: number, 
  * Opens an inspection request for a home unless one is already open.
  * Returns the open or new row.
  */
-export async function requestInspection(db: any, propertyId: number, reason: "FIRST" | "YEARLY" | "AFTER_DISPUTE" | "RELISTED") {
+export async function requestInspection(
+  db: any, propertyId: number, reason: "FIRST" | "YEARLY" | "AFTER_DISPUTE" | "RELISTED" | "REINSPECTION",
+  failedRef?: string,
+): Promise<{ inspection: any; created: boolean }> {
+  // Every opening path uses the same property lock, including approval and disputes.
+  if (typeof db.$transaction === "function") {
+    return db.$transaction((tx: Prisma.TransactionClient) => requestInspection(tx, propertyId, reason, failedRef));
+  }
+  await db.$queryRaw`SELECT id FROM property WHERE id = ${propertyId} FOR UPDATE`;
   const open = await db.longStayInspection.findFirst({ where: { propertyId, status: { in: [...OPEN_INSPECTION_STATUSES] } } });
+  const last = await db.longStayInspection.findFirst({
+    where: { propertyId, status: { in: ["PASSED", "FAILED"] } }, orderBy: { id: "desc" },
+    select: { id: true, publicRef: true, status: true },
+  });
+  if (failedRef && (last?.status !== "FAILED" || last.publicRef !== failedRef)) {
+    throw new InspectionError("A newer inspection decision exists. Open the latest visit.", 409);
+  }
   if (open) return { inspection: open, created: false };
-  const inspection = await db.longStayInspection.create({ data: { publicRef: newInspectionRef(), propertyId, reason, status: "REQUESTED" } });
+  const followUp = last?.status === "FAILED";
+  const inspection = await db.longStayInspection.create({ data: {
+    publicRef: newInspectionRef(), propertyId, status: "REQUESTED",
+    reason: followUp && reason !== "AFTER_DISPUTE" ? "REINSPECTION" : reason,
+    ...(followUp ? { followUpOfId: last.id } : {}),
+  } });
   return { inspection, created: true };
 }
 

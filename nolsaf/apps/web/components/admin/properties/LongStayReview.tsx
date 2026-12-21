@@ -16,8 +16,9 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   AlertTriangle, BadgeCheck, CalendarRange, CheckCircle2, CigaretteOff, ClipboardCheck, Clock3,
-  FileText, History, Loader2, MoonStar, Pause, Phone, Play, ShieldAlert, ShieldCheck, Tag, UserRoundCheck, Users, Wallet, XCircle,
+  FileText, Loader2, MoonStar, Pause, Phone, Play, ShieldAlert, ShieldCheck, Tag, UserRoundCheck, Users, Wallet, XCircle,
 } from "lucide-react";
+import { InspectionHistory, type Visit } from "@/components/longStay/InspectionHistory";
 import apiClient from "@/lib/apiClient";
 import DocumentViewer from "@/components/admin/DocumentViewer";
 import InspectionReportReview, { type InspectionCheck, type InspectionPoint, type InspectionReport } from "./InspectionReportReview";
@@ -111,6 +112,7 @@ type Data = {
   checklist?: InspectionCheck[];
   inspection?: Inspection | null;
   history?: HistoryRow[];
+  inspectionVisits?: Visit[];
   onboardedBy?: OnboardedBy[];
   candidates?: Candidate[];
   livingRules?: string[];
@@ -119,7 +121,7 @@ type Data = {
 
 const UTILITY_LABEL: Record<string, string> = { water: "Water", electricity: "Electricity", internet: "Internet", security: "Security", serviceCharge: "Service charge" };
 const FURNISHED_LABEL = { FURNISHED: "Furnished", SEMI: "Semi-furnished", UNFURNISHED: "Unfurnished" } as const;
-const REASON_TEXT: Record<string, string> = { FIRST: "First inspection", YEARLY: "Yearly check", AFTER_DISPUTE: "After an upheld complaint", RELISTED: "Relisted home" };
+const REASON_TEXT: Record<string, string> = { REINSPECTION: "Reinspection", FIRST: "First inspection", YEARLY: "Yearly check", AFTER_DISPUTE: "After an upheld complaint", RELISTED: "Relisted home" };
 const STATUS_TEXT: Record<string, { label: string; tone: string }> = {
   REQUESTED: { label: "No partner yet", tone: "bg-amber-50 text-amber-800 ring-amber-200" },
   INVITED: { label: "Invited, awaiting reply", tone: "bg-violet-50 text-violet-800 ring-violet-200" },
@@ -589,7 +591,7 @@ function InspectionSection({ propertyId, data, onChanged }: { propertyId: number
         </div>
       ) : (
         <>
-          {data.monthlyVerificationPending && ["PASSED", "FAILED", "EXPIRED"].includes(item.status) && (
+          {data.monthlyVerificationPending && ["PASSED", "EXPIRED"].includes(item.status) && (
             <button type="button" disabled={busy !== null} onClick={() => run("open", "/api/admin/long-stay/properties/" + propertyId + "/inspection", {})}
               className="mx-4 my-3 rounded-lg border-0 bg-[#02665e] px-3 py-2 text-sm font-semibold text-white disabled:opacity-50">
               Request monthly amenity inspection
@@ -721,21 +723,8 @@ function InspectionSection({ propertyId, data, onChanged }: { propertyId: number
         </>
       )}
 
-      {(data.history?.length ?? 0) > 0 ? (
-        <div className="border-0 border-t border-solid border-slate-100 px-5 py-3.5">
-          <p className="m-0 mb-2 flex items-center gap-1.5 text-[12.5px] font-bold text-slate-700"><History className="h-3.5 w-3.5" />Earlier inspections</p>
-          <ul className="m-0 list-none space-y-1 p-0">
-            {data.history!.map((h) => (
-              <li key={h.ref} className="flex flex-wrap items-center gap-x-3 text-[12.5px] text-slate-600">
-                <span className={`rounded px-1.5 py-px text-[11px] font-semibold ring-1 ring-inset ${STATUS_TEXT[h.status]?.tone || "bg-slate-100 text-slate-600 ring-slate-200"}`}>{STATUS_TEXT[h.status]?.label || h.status}</span>
-                <span>{REASON_TEXT[h.reason] || h.reason}</span>
-                {h.partnerCode ? <span className="font-mono text-slate-500">{h.partnerCode}</span> : null}
-                <span className="text-slate-400">{h.reviewedAt ? `decided ${day(h.reviewedAt)}` : `opened ${day(h.createdAt)}`}</span>
-              </li>
-            ))}
-          </ul>
-        </div>
-      ) : null}
+      {data.inspectionVisits?.length ? <InspectionHistory visits={data.inspectionVisits} selected={item?.ref}
+        onView={ref => { window.location.assign("/admin/long-stay/inspections?ref=" + encodeURIComponent(ref)); }} /> : null}
 
       {error && !canReview ? <p role="alert" className="m-0 border-0 border-t border-solid border-red-100 bg-red-50 px-5 py-2.5 text-[12.5px] text-red-700">{error}</p> : null}
     </section>

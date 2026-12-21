@@ -173,8 +173,8 @@ export async function notifyAdmins(template: string, data: any) {
         body: `A landlord did not pay a long-stay claim within 14 days. Their long stays are paused and the claim will be taken from their next long-stay payout. See Long stays, Claims.`
         },
         long_stay_payout_ready: {
-        title: data.lateHandover ? "Check a late handover balance" : data.mismatch ? "Long-stay payout to review" : "Long-stay payout to approve",
-        body: data.lateHandover ? `A confirmation after move-in differs from the lease balance (${data.tenancyRef}). Review both declarations and check the existing payout status.` : data.auto
+        title: data.ownerRequest ? "Owner requested a TZS payout" : data.lateHandover ? "Check a late handover balance" : data.mismatch ? "Long-stay payout to review" : "Long-stay payout to approve",
+        body: data.ownerRequest ? `Review the owner request for ${data.tenancyRef} in Long stays, Tenancies, Payouts.` : data.lateHandover ? `A confirmation after move-in differs from the lease balance (${data.tenancyRef}). Review both declarations and check the existing payout status.` : data.auto
           ? `${data.count || 1} long-stay move-in${Number(data.count) === 1 ? " was" : "s were"} confirmed by one side after 72 hours. Review and approve the landlord payouts in Long stays, Tenancies.`
           : `Move-in is confirmed for "${data.propertyTitle || "a home"}".${data.mismatch ? " The balance confirmed did not match the lease, so check it first." : ""} Approve the landlord payout in Long stays, Tenancies.`
         },
@@ -209,8 +209,8 @@ export async function notifyAdmins(template: string, data: any) {
         body: `"${data.propertyTitle || "A nightly listing"}" ${data.changed ? "changed its monthly terms" : "wants to also rent by the month"}. Review the monthly part on the listing. The nightly listing stays on sale.`
         },
         long_stay_inspection_needed: {
-        title: "Long-stay home to inspect",
-        body: `"${data.propertyTitle || "A long-stay home"}" has an on-site inspection request. Assign a Sales Partner in Long stays, Inspections.`
+        title: data.corrections ? "Owner submitted inspection corrections" : "Long-stay home to inspect",
+        body: data.corrections ? `Review the corrections for ${data.propertyTitle || "this home"} in Long stays, Inspections.` : `"${data.propertyTitle || "A long-stay home"}" has an on-site inspection request. Assign a Sales Partner in Long stays, Inspections.`
         },
         long_stay_inspection_report: {
         title: "Inspection report to review",
@@ -561,9 +561,13 @@ export async function notifyOwner(ownerId: number, template: string, data: any) 
         title: "Your home passed inspection",
         body: `"${data.propertyTitle || "Your home"}" passed the NoLSAF inspection. It shows as inspected by NoLSAF for a year.`
       },
+      long_stay_reinspection_requested: {
+        title: "Reinspection requested",
+        body: `NoLSAF opened a follow-up visit for ${data.propertyTitle || "your home"}. Follow progress in Long stays, Homes & availability.`
+      },
       long_stay_inspection_failed: {
         title: "Your home did not pass inspection",
-        body: `"${data.propertyTitle || "Your home"}" did not pass the NoLSAF inspection.${data.note ? ` ${data.note}` : ""} Fix it and NoLSAF will inspect it again.`
+        body: `"${data.propertyTitle || "Your home"}" did not pass the NoLSAF inspection.${data.note ? ` ${data.note}` : ""} Open Long stays, Homes & availability to submit corrections and photos.`
       },
       long_stay_cancelled_owner: {
         title: "Long stay cancelled by the tenant",

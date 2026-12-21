@@ -10,6 +10,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import AdminNotificationTarget from "@/components/longStay/AdminNotificationTarget";
 import { ArrowDown, ArrowUp, ArrowUpDown, CheckCircle2, ClipboardCheck, Clock3, Eye, Loader2, MapPin, Phone, UserRoundCheck, X, XCircle } from "lucide-react";
+import { InspectionHistory, type Visit } from "@/components/longStay/InspectionHistory";
 import apiClient from "@/lib/apiClient";
 import SalesAdminHeader from "@/components/admin/sales/SalesAdminHeader";
 import TablePagination from "@/components/TablePagination";
@@ -19,6 +20,8 @@ type View = "todo" | "review" | "passed" | "failed";
 type SortKey = "property" | "landlord" | "partner" | "status" | "date";
 type Sort = { key: SortKey; direction: "asc" | "desc" };
 type QueueRow = {
+  correctionCount?: number;
+  followUp?: string | null;
   ref: string;
   status: "REQUESTED" | "INVITED" | "ASSIGNED" | "SUBMITTED" | "PASSED" | "FAILED" | "CANCELLED";
   reason: string;
@@ -35,6 +38,8 @@ type QueueRow = {
   createdAt: string;
 };
 type Item = QueueRow & {
+  history: Visit[];
+  candidates: { code: string; name: string | null; region: string | null; territory: string | null; openVisits: number; assigned: boolean }[];
   landlord: { name: string | null; phone: string | null };
   pin: InspectionPoint | null;
   report: InspectionReport | null;
@@ -213,6 +218,8 @@ function InspectionQueue({ target, initialView }: { target: string | null | unde
                         </td>
                         <td className="px-3 py-2.5 sm:px-4">
                           <span className={`inline-flex whitespace-nowrap rounded-sm px-2 py-1 text-xs font-semibold ${status.tone}`}>{status.label}</span>
+                          {item.status === "FAILED" && <span className="mt-1 block text-[11px] font-semibold text-teal-800">{item.followUp ? "Follow-up · " + item.followUp.toLowerCase() : item.correctionCount ? "Corrections submitted" : "Review for reinspection"}</span>}
+                          {item.reason === "REINSPECTION" && item.status !== "FAILED" && <span className="mt-1 block text-[11px] text-slate-500">Reinspection</span>}
                           {item.status === "ASSIGNED" && item.dueBy ? <time dateTime={item.dueBy} className="mt-0.5 block whitespace-nowrap text-xs text-slate-600">Due {eat(item.dueBy)}</time> : null}
                         </td>
                         <td className="whitespace-nowrap px-3 py-2.5 text-slate-700 sm:px-4">
@@ -241,6 +248,7 @@ function InspectionQueue({ target, initialView }: { target: string | null | unde
 
 function InspectionDialog({ row, onClose, onChanged }: { row: QueueRow; onClose: () => void; onChanged: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const [activeRef, setActiveRef] = useState(row.ref);
   const [detail, setDetail] = useState<Detail | null>(null);
   const [version, setVersion] = useState(0);
   const [error, setError] = useState("");
@@ -248,11 +256,11 @@ function InspectionDialog({ row, onClose, onChanged }: { row: QueueRow; onClose:
   useEffect(() => { if (dialog.current && !dialog.current.open) dialog.current.showModal(); }, []);
   useEffect(() => {
     const controller = new AbortController();
-    void apiClient.get<Detail>(`/api/admin/long-stay/inspections/${encodeURIComponent(row.ref)}`, { signal: controller.signal })
+    void apiClient.get<Detail>(`/api/admin/long-stay/inspections/${encodeURIComponent(activeRef)}`, { signal: controller.signal })
       .then(({ data }) => { if (!controller.signal.aborted) setDetail(data); })
       .catch((failure) => { if (!controller.signal.aborted) setError(failure?.response?.data?.error || "Could not load inspection details."); });
     return () => controller.abort();
-  }, [row.ref, version]);
+  }, [activeRef, version]);
 
   return (
     <dialog ref={dialog} onClose={onClose} aria-labelledby="inspection-dialog-title"
@@ -264,7 +272,12 @@ function InspectionDialog({ row, onClose, onChanged }: { row: QueueRow; onClose:
             className="grid size-8 cursor-pointer place-items-center rounded-md border border-solid border-slate-200 bg-white text-slate-600 hover:bg-slate-50"><X className="size-4" aria-hidden /></button>
         </header>
         <div className="min-h-0 overflow-y-auto overscroll-y-contain [scrollbar-color:#86a89f_#edf3f1] [scrollbar-gutter:stable]">
-          {detail ? <InspectionCard item={detail.item} checklist={detail.checklist} onChanged={() => { reload(); onChanged(); }} /> : error ? (
+          {detail ? <InspectionCard key={detail.item.ref} onView={ref => {
+            setActiveRef(ref);
+            reload();
+            onChanged();
+            dialog.current?.querySelector(".overflow-y-auto")?.scrollTo(0,0);
+          }} item={detail.item} checklist={detail.checklist} onChanged={() => { reload(); onChanged(); }} /> : error ? (
             <div className="p-4"><p role="alert" className="m-0 text-sm text-red-700">{error}</p><button type="button" onClick={reload} className="mt-2 min-h-8 cursor-pointer rounded-md border border-solid border-slate-200 bg-white px-2.5 text-sm font-semibold text-[#02665e] hover:bg-slate-50">Try again</button></div>
           ) : <p role="status" className="m-0 p-4 text-sm text-slate-600">Loading inspection details</p>}
         </div>
@@ -273,7 +286,9 @@ function InspectionDialog({ row, onClose, onChanged }: { row: QueueRow; onClose:
   );
 }
 
-function InspectionCard({ item, checklist, onChanged }: { item: Item; checklist: InspectionCheck[]; onChanged: () => void }) {
+function InspectionCard({ item, checklist, onChanged, onView }: { onView: (ref: string) => void; item: Item; checklist: InspectionCheck[]; onChanged: () => void }) {
+  const visit = item.history.find(v => v.ref === item.ref);
+  const previous = item.history.find(v => v.ref === visit?.parent)?.partner;
   const [partnerCode, setPartnerCode] = useState(item.partner?.code ?? "");
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState("");
@@ -303,7 +318,7 @@ function InspectionCard({ item, checklist, onChanged }: { item: Item; checklist:
         <div className="min-w-0 flex-1">
           <p className="m-0 truncate text-[15px] font-bold text-slate-900">{item.home.title || "Long-stay home"}</p>
           <p className="m-0 mt-0.5 text-[13px] text-slate-500">
-            {item.home.area}{!item.home.hasPin ? " · no map pin" : ""} · {item.reason === "AFTER_DISPUTE" ? "after an upheld complaint" : item.reason === "YEARLY" ? "yearly check" : "first inspection"}
+            {item.home.area}{!item.home.hasPin ? " · no map pin" : ""} · {visit?.reason === "REINSPECTION" ? "reinspection" : item.reason === "RELISTED" ? "relisted" : item.reason === "AFTER_DISPUTE" ? "after an upheld complaint" : item.reason === "YEARLY" ? "yearly check" : "first inspection"}
           </p>
           <p className="m-0 mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[13px] text-slate-600">
             <span>Landlord: {item.landlord.name || "-"}</span>
@@ -320,6 +335,21 @@ function InspectionCard({ item, checklist, onChanged }: { item: Item; checklist:
 
       {(item.status === "REQUESTED" || item.status === "INVITED" || item.status === "ASSIGNED") ? (
         <div className="flex flex-wrap items-end gap-2 border-0 border-t border-solid border-slate-100 px-4 py-3">
+          {previous && !item.partner && <div className="flex w-full flex-wrap items-center gap-x-3 rounded bg-teal-50 px-3 py-2 text-xs text-teal-900">
+            <span>Previous inspector · <strong>{previous.name || previous.code}</strong></span>
+            <button type="button" className="cursor-pointer border-0 bg-transparent font-semibold text-teal-800 underline" onClick={() => setPartnerCode(previous.code)}>Use same partner</button>
+            <span>or enter another partner’s code below</span>
+          </div>}
+          {item.candidates.some(c => !c.assigned) && <div className="w-full">
+            <p className="mb-1.5 mt-0 text-xs font-semibold text-slate-700">Suggested partners</p>
+            <div className="grid gap-1.5 sm:grid-cols-2 lg:grid-cols-3">
+              {item.candidates.filter(c => !c.assigned).map(c => <button type="button" key={c.code} aria-pressed={partnerCode === c.code}
+                onClick={() => setPartnerCode(c.code)} className="min-w-0 cursor-pointer rounded border border-solid border-slate-200 bg-white px-2.5 py-2 text-left text-xs hover:border-teal-600 aria-pressed:border-teal-700 aria-pressed:bg-teal-50">
+                <span className="block truncate font-semibold text-slate-900">{c.name || c.code}{c.code === previous?.code ? " · Previous inspector" : ""}</span>
+                <span className="mt-1 block truncate text-slate-600">{c.code} · {c.territory || c.region || "Other area"} · {c.openVisits} open</span>
+              </button>)}
+            </div>
+          </div>}
           <label className="block text-xs font-semibold text-slate-700">{item.partner ? "Give it to another partner" : "Sales Partner code"}
             <input value={partnerCode} onChange={(e) => setPartnerCode(e.target.value.toUpperCase())} placeholder="NSA-DAR-0042" maxLength={30}
               className="mt-1 block h-9 w-48 rounded-md border border-solid border-slate-300 px-2.5 font-mono text-sm outline-none focus:border-[#02665e]" />
@@ -327,16 +357,17 @@ function InspectionCard({ item, checklist, onChanged }: { item: Item; checklist:
           <button type="button" disabled={partnerCode.trim().length < 3 || partnerCode.trim() === item.partner?.code || busy === "assign"} onClick={() => post("assign", "assign", { partnerCode: partnerCode.trim() })} className={`${btn} border-0 bg-[#02665e] text-white hover:bg-[#014e47]`}>
             {busy === "assign" ? <Loader2 className="h-4 w-4 animate-spin" /> : <UserRoundCheck className="h-4 w-4" />}{item.partner ? "Reassign and notify" : "Invite partner"}
           </button>
-          <p className="m-0 w-full text-[12px] text-slate-500">The invitation appears in Sales Notifications. The partner has 5 days to visit and submit a report.</p>
+          <p className="m-0 w-full text-[12px] text-slate-500">The partner receives an invitation in Sales Notifications. The five-day visit period starts when they accept.</p>
         </div>
       ) : null}
 
+      <InspectionHistory visits={item.history} selected={item.ref} onView={onView} />
       {r && (
         <InspectionReportReview key={r.submittedAt ?? item.ref} inspectionRef={item.ref} report={r} checklist={checklist} pin={item.pin ?? null}
           busy={busy !== null} error={error} onDecision={canReview ? (decision, note) => post(decision, "review", { decision, note }) : undefined} />
       )}
 
-      {!canReview && item.reviewNote ? (
+      {!canReview && item.reviewNote && item.status !== "FAILED" ? (
         <p className="m-0 border-0 border-t border-solid border-slate-100 px-4 py-2.5 text-[12.5px] text-slate-600">NoLSAF: {item.reviewNote} · {eat(item.reviewedAt)}</p>
       ) : null}
       {error && !canReview ? <p role="alert" className="m-0 px-4 pb-3 text-xs text-red-700">{error}</p> : null}

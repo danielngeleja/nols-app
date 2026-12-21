@@ -105,7 +105,7 @@ describe("landlord payout", () => {
   });
 
   it("refuses USD, a missing account, an unconfirmed move-in, and puts the status back if the ledger refuses", async () => {
-    await expect(approveTenancyPayout(db(), { ...active, currency: "USD" }, 1, vi.fn())).rejects.toThrow(/USD/);
+    await expect(approveTenancyPayout(db(), { ...active, currency: "USD" }, 1, vi.fn())).rejects.toThrow(/Only TZS/);
     await expect(approveTenancyPayout(db(active, { payoutAccount: { findMany: vi.fn(async () => []) } }), active, 1, vi.fn())).rejects.toThrow(/mobile money/);
     await expect(approveTenancyPayout(db(), { ...active, status: "MOVE_IN" }, 1, vi.fn())).rejects.toThrow(/not confirmed/);
     const d = db();
@@ -121,9 +121,10 @@ describe("landlord payout", () => {
     expect(d.tenancy.updateMany.mock.calls[0][0]).toMatchObject({ where: { id: 1, payoutStatus: "APPROVED" }, data: { payoutStatus: "RELEASED" } });
   });
 
-  it("records a bank payout by hand with its reference", async () => {
+  it("rejects manual bank payouts without recording a transfer", async () => {
     const d = db();
-    expect(await recordManualPayout(d, { ...active, currency: "USD", termsSnapshot: { landlordPayout: 3150 }, paidAmount: 5580, monthlyRent: 4500 }, 1, "CRDB-889", NOW)).toEqual({ amount: 3150, recovered: 0 });
-    expect(d.tenancyEvent.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ type: "PAYOUT_RECORDED" }) }));
+    await expect(recordManualPayout(d, { ...active, currency: "USD" }, 1, "CRDB-889", NOW)).rejects.toThrow(/disabled/);
+    expect(d.tenancy.updateMany).not.toHaveBeenCalled();
+    expect(d.tenancyEvent.create).not.toHaveBeenCalled();
   });
 });

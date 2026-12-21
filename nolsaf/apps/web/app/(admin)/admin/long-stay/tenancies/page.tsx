@@ -4,7 +4,7 @@
  * Long-stay tenancies for admins (docs/LONG_STAY_RENTALS.md, milestone 7):
  * landlord payouts to approve, problems to decide, refunds owed, move-ins.
  * Every action is checked and audited on the server; TZS payouts continue in
- * Disbursements, USD payouts are paid by bank and recorded here.
+ * Disbursements for verified mobile money accounts.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
@@ -13,13 +13,15 @@ import Link from "next/link";
 import { AlertTriangle, ArrowUpRight, CalendarDays, CalendarX2, CheckCircle2, HandCoins, History, Home, Inbox, KeyRound, List, Loader2, Lock, Phone, PhoneCall, Printer, RefreshCw, ShieldCheck, Siren, Undo2, Users, Wallet, Wrench, X } from "lucide-react";
 import { adminReportPrintStyles, buildAdminReportFooter, buildAdminReportHeader, buildAdminReportWatermark, openAdminReportPrintWindow, renderAndPrintAdminReport } from "@/lib/adminReportPrint";
 import { escapeHtml } from "@/utils/html";
+import { TransferTimeline, trailLabel, type PayoutTrail } from "@/components/longStay/OwnerPayoutProgress";
 import apiClient from "@/lib/apiClient";
 
-type View = "payouts" | "disputes" | "reports" | "refunds" | "movein" | "ending" | "claims" | "all";
+type View = "requested" | "payouts" | "disputes" | "reports" | "refunds" | "movein" | "ending" | "claims" | "all";
 type Item = {
   ref: string;
   status: string;
   payoutStatus: string;
+  tracking?: PayoutTrail;
   home: string | null;
   landlord: { name: string | null; phone: string | null };
   tenant: { name: string | null; phone: string | null };
@@ -114,6 +116,7 @@ function Journey({ item }: { item: Item }) {
 }
 
 const TABS: Array<{ key: View; label: string; Icon: typeof Wallet }> = [
+  { key: "requested", label: "Owner requests", Icon: HandCoins },
   { key: "payouts", label: "Payouts", Icon: Wallet },
   { key: "disputes", label: "Problems", Icon: AlertTriangle },
   { key: "reports", label: "Reports", Icon: Siren },
@@ -125,7 +128,7 @@ const TABS: Array<{ key: View; label: string; Icon: typeof Wallet }> = [
 ];
 const PAYOUT_LABEL: Record<string, string> = { NONE: "Not paid", HELD: "Held", READY: "Ready to approve", REVIEW: "Needs review", APPROVED: "In Disbursements", RELEASED: "Sent", REFUND_DUE: "Refund owed", REFUNDED: "Refunded" };
 const STAY_LABEL: Record<string, string> = { OFFERED: "Awaiting landlord", ACCEPTED: "Lease to sign", AWAITING_PAYMENT: "Awaiting payment", RESERVED: "Reserved", MOVE_IN: "Moving in", ACTIVE: "Active", ENDING: "Ending", ENDED: "Ended", CANCELLED: "Cancelled", DISPUTED: "Problem reported", OVERDUE: "Overdue" };
-const EVENT_TITLE: Record<string, string> = { RESERVATION_REQUESTED: "Reservation requested", ACCEPTED: "Landlord confirmed", LEASE_ACCEPTED: "Lease signed", AWAITING_PAYMENT: "Both signatures received", RESERVED: "Card payment received", MOVE_IN: "Move-in opened", ACTIVE: "Move-in confirmed", PAYOUT_PAID: "Payout sent", PAYOUT_RECORDED: "Bank payout recorded", ISSUE_REPORTED: "Problem reported (nothing frozen)", ISSUE_RESOLVED: "Report closed" };
+const EVENT_TITLE: Record<string, string> = { RESERVATION_REQUESTED: "Reservation requested", ACCEPTED: "Landlord confirmed", LEASE_ACCEPTED: "Lease signed", AWAITING_PAYMENT: "Both signatures received", RESERVED: "Card payment received", MOVE_IN: "Move-in opened", ACTIVE: "Move-in confirmed", OWNER_PAYOUT_REQUESTED: "Owner requested payout", OWNER_PAYOUT_RECEIVED: "Owner confirmed receipt", PAYOUT_PAID: "Payout sent", PAYOUT_RECORDED: "Bank payout recorded", ISSUE_REPORTED: "Problem reported (nothing frozen)", ISSUE_RESOLVED: "Report closed" };
 
 function PayoutStatus({ status }: { status: string }) {
   const tone = status === "REVIEW" || status === "REFUND_DUE" ? "bg-amber-50 text-amber-900"
@@ -141,6 +144,7 @@ function day(iso: string | null) {
 }
 
 const EMPTY: Record<View, { title: string; text: string }> = {
+  requested: { title: "No requests awaiting approval", text: "Owner requests appear here until approved. Track approved transfers in Payouts." },
   payouts: { title: "No payouts waiting", text: "A landlord's first month shows here once the tenant has moved in." },
   disputes: { title: "No problems reported", text: "When a tenant or landlord reports a problem, the money is held here for your decision." },
   reports: { title: "No reports to follow up", text: "Repairs, late rent, danger and other reports that freeze nothing show here until you close them." },
@@ -155,12 +159,13 @@ export default function LongStayTenanciesPage() {
   const params = useSearchParams();
   const requestedView = params?.get("view");
   const initialView = TABS.find((tab) => tab.key === requestedView)?.key ?? "payouts";
-  const target = params?.get("ref");
+  const transfer = params?.get("transfer");
+  const target = transfer || params?.get("ref");
   const claim = initialView === "claims" ? params?.get("claim") : null;
-  return <TenancyQueue key={`${initialView}:${target ?? ""}:${claim ?? ""}`} initialView={initialView} target={target} claim={claim} />;
+  return <TenancyQueue key={`${initialView}:${target ?? ""}:${claim ?? ""}`} initialView={initialView} fromTransfer={Boolean(transfer)} target={target} claim={claim} />;
 }
 
-function TenancyQueue({ initialView, target, claim }: { initialView: View; target: string | null | undefined; claim: string | null | undefined }) {
+function TenancyQueue({ initialView, target, claim, fromTransfer }: { fromTransfer: boolean; initialView: View; target: string | null | undefined; claim: string | null | undefined }) {
   const [view, setView] = useState<View>(initialView);
   const [items, setItems] = useState<Item[] | null>(null);
   const [counts, setCounts] = useState<Partial<Record<View, number>>>({});
@@ -173,7 +178,7 @@ function TenancyQueue({ initialView, target, claim }: { initialView: View; targe
     setError("");
     try {
       // Claims have their own list; the tenancy call still refreshes the counts.
-      const response = await apiClient.get<{ items: Item[]; counts: Partial<Record<View, number>> }>("/api/admin/long-stay/tenancies", { params: { view: view === "claims" ? "payouts" : view, ref: target } });
+      const response = await apiClient.get<{ items: Item[]; counts: Partial<Record<View, number>> }>("/api/admin/long-stay/tenancies", { params: { view: view === "claims" ? "payouts" : view, ...(fromTransfer ? { transfer: target } : { ref: target }) } });
       setCounts(response.data.counts ?? {});
       setItems(view === "claims" ? [] : response.data.items);
     } catch (requestError: any) {
@@ -182,7 +187,7 @@ function TenancyQueue({ initialView, target, claim }: { initialView: View; targe
     } finally {
       setLoading(false);
     }
-  }, [view, target]);
+  }, [view, target, fromTransfer]);
   useEffect(() => { setItems(null); setSelected(null); void load(); }, [load]);
   const refreshCase = () => {
     window.dispatchEvent(new Event("nols:admin-long-stay-queue-change"));
@@ -228,7 +233,7 @@ function TenancyQueue({ initialView, target, claim }: { initialView: View; targe
       </section>
 
       {(target || claim) ? (
-        <AdminNotificationTarget href={`/admin/long-stay/tenancies?view=${view}`}>{claim ? "Claim from Notifications" : "Tenancy from Notifications"}</AdminNotificationTarget>
+        <AdminNotificationTarget href={`/admin/long-stay/tenancies?view=${view}`}>{fromTransfer ? "Tenancy from Disbursements" : claim ? "Claim from Notifications" : "Tenancy from Notifications"}</AdminNotificationTarget>
       ) : (
         /* Queue track: pick what to work on; the urgent ones say so */
         <section className="rounded-lg border border-solid border-neutral-200 bg-white p-2">
@@ -302,7 +307,9 @@ function TenancyRows({ items, onOpen }: { items: Item[]; onOpen: (item: Item) =>
             </div>
             <p className="m-0 hidden break-words text-sm text-slate-700 lg:block">{item.tenant.name || "-"}</p>
             <p className="m-0 text-xs text-slate-600 lg:text-sm"><span className="lg:hidden">Move-in · </span>{day(item.moveInDate)}</p>
-            <div className="col-start-2 row-start-1 lg:col-start-auto lg:row-start-auto"><PayoutStatus status={item.payoutStatus} /></div>
+            <div className="col-start-2 row-start-1 lg:col-start-auto lg:row-start-auto"><PayoutStatus status={item.payoutStatus} />
+              {item.tracking && (item.payoutStatus !== "RELEASED" || item.tracking.transfer) && trailLabel(item.tracking) && <span className="mt-1 block text-[11px] font-semibold text-teal-800">{trailLabel(item.tracking)}</span>}
+            </div>
             <button type="button" onClick={() => onOpen(item)} aria-haspopup="dialog" aria-label={`View tenancy for ${item.home || "long stay"}`} className="inline-flex min-h-8 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-[#cde2d8] bg-white px-2.5 text-xs font-semibold text-[#215b50] hover:bg-[#edf6f2] focus-visible:outline-2 focus-visible:outline-[#02665e]">
               View <ArrowUpRight className="size-3.5" aria-hidden />
             </button>
@@ -493,11 +500,10 @@ function tenancyReport(i: Item, events: TenancyEvent[], printedBy: string) {
 }
 
 function TenancyCard({ item, onChanged, onClose }: { item: Item; onChanged: () => Promise<void>; onClose?: () => void }) {
-  const [mode, setMode] = useState<"manual" | "resolve" | "history" | "claim" | null>(null);
+  const [mode, setMode] = useState<"resolve" | "history" | "claim" | null>(null);
   const [claimKind, setClaimKind] = useState("UNUSED_RENT");
   const [claimAmount, setClaimAmount] = useState("");
   const [claimReason, setClaimReason] = useState("");
-  const [reference, setReference] = useState("");
   const [to, setTo] = useState("ACTIVE");
   const [payout, setPayout] = useState("READY");
   const [note, setNote] = useState("");
@@ -584,7 +590,8 @@ function TenancyCard({ item, onChanged, onClose }: { item: Item; onChanged: () =
   const openReports = item.reports ?? [];
   const emergency = openReports.some((r) => r.severity === "EMERGENCY");
 
-  const payable = ["READY", "REVIEW"].includes(item.payoutStatus) || item.payoutStatus === "APPROVED";
+  const transfer = item.tracking?.transfer;
+  const payable = (!transfer || transfer.status === "FAILED") && ["READY", "REVIEW", "APPROVED"].includes(item.payoutStatus);
   const btn = "inline-flex h-8 cursor-pointer items-center justify-center gap-1.5 rounded-md px-3 text-[13px] font-semibold disabled:opacity-50 [font-family:inherit]";
   const outline = `${btn} border border-solid border-slate-300 bg-white text-slate-700 hover:bg-slate-50`;
 
@@ -737,16 +744,17 @@ function TenancyCard({ item, onChanged, onClose }: { item: Item; onChanged: () =
         </section>
       ) : null}
 
-      {mode === "manual" ? (
-        <div className="border-0 border-t border-solid border-slate-100 p-4">
-          <label htmlFor={`ref-${item.ref}`} className="block text-xs font-semibold text-slate-700">Bank transfer reference for {money(item.landlordPayout, item.currency)}</label>
-          <input id={`ref-${item.ref}`} value={reference} onChange={(e) => setReference(e.target.value)} maxLength={120} className="mt-1 h-9 w-full rounded-md border border-solid border-slate-300 px-2.5 text-sm outline-none focus:border-[#02665e]" />
-          <div className="mt-2 flex gap-2">
-            <button type="button" disabled={busy || reference.trim().length < 4} onClick={() => call("payout/manual", { reference: reference.trim() }, "Payout recorded.")} className={`${btn} border-0 bg-[#02665e] text-white hover:bg-[#014e47]`}>Record payout</button>
-            <button type="button" onClick={() => setMode(null)} className={outline}>Cancel</button>
+      {item.tracking && (payable || item.tracking.requestedAt || transfer) && (
+        <section className="border-0 border-t border-solid border-slate-200 bg-slate-50 px-4 py-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <strong className="text-sm text-slate-950">{item.currency !== "TZS" ? "TZS payouts only" : item.payoutStatus === "RELEASED" && !transfer ? "Payout settled" : trailLabel(item.tracking) || "No owner request"}</strong>
+            {transfer && <Link href={"/admin/disbursements?source=TENANCY&q=" + encodeURIComponent(transfer.reference)} className="inline-flex items-center gap-1 text-xs font-bold text-teal-800 no-underline hover:underline">View disbursement <ArrowUpRight className="size-4" /></Link>}
           </div>
-        </div>
-      ) : mode === "resolve" ? (
+          {item.tracking.requestedAt && <p className="mb-0 mt-1 text-xs text-slate-600">Owner request · {new Date(item.tracking.requestedAt).toLocaleString("en-GB", { timeZone: "Africa/Dar_es_Salaam" })} EAT</p>}
+          {transfer && <TransferTimeline trail={item.tracking} />}
+        </section>
+      )}
+      {mode === "resolve" ? (
         <div className="grid gap-2 border-0 border-t border-solid border-slate-100 p-4 sm:grid-cols-2">
           {fits ? (
             <div className="sm:col-span-2">
@@ -873,14 +881,12 @@ function TenancyCard({ item, onChanged, onClose }: { item: Item; onChanged: () =
       <div className="flex flex-wrap items-center gap-2 border-0 border-t border-solid border-slate-100 px-4 py-2.5">
         {payable && item.currency === "TZS" ? (
           <button type="button" disabled={busy} onClick={() => call("payout/approve", {}, "Sent to Disbursements.")} className={`${btn} border-0 bg-[#02665e] text-white hover:bg-[#014e47]`}>
-            <Wallet className="h-4 w-4" />{item.payoutStatus === "APPROVED" ? "Request again" : "Approve payout"}
+            <Wallet className="h-4 w-4" />{item.payoutStatus === "APPROVED" ? "Retry disbursement" : "Approve payout"}
           </button>
         ) : null}
-        {["READY", "REVIEW"].includes(item.payoutStatus) ? <button type="button" onClick={() => setMode("manual")} className={outline}>Record bank payout</button> : null}
         {item.status === "DISPUTED" || item.status === "MOVE_IN" || item.payoutStatus === "REVIEW" ? <button type="button" onClick={() => setMode("resolve")} className={outline}>Decide</button> : null}
         {["ACTIVE", "ENDING", "ENDED", "OVERDUE", "DISPUTED"].includes(item.status) && item.moveInConfirmedBy ? <button type="button" onClick={() => setMode("claim")} className={outline}>Open claim</button> : null}
         <button type="button" onClick={openHistory} aria-expanded={mode === "history"} className={`${outline} sm:ml-auto`}><History className="size-4 text-[#02665e]" aria-hidden />{mode === "history" ? "Hide activity" : "View activity"}</button>
-        {item.payoutStatus === "APPROVED" ? <Link href="/admin/disbursements" className="text-[13px] font-semibold text-[#02665e] no-underline hover:underline">Open Disbursements</Link> : null}
       </div>
       {message ? <p className={`m-0 px-4 pb-3 text-xs ${message.tone === "ok" ? "text-emerald-700" : "text-red-700"}`}>{message.text}</p> : null}
     </article>

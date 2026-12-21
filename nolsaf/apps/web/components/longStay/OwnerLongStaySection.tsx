@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { CalendarDays, ChevronDown, ArrowUpRight, ClipboardCheck, SlidersHorizontal, Layers, KeyRound, House, MapPin, Search } from "lucide-react";
+import { OwnerInspections } from "./InspectionHistory";
 import apiClient from "@/lib/apiClient";
 import { ownerPropertyRefOrId } from "@/lib/ownerPropertyRefs";
 import OwnerProblemDesk, { type SupportBooking } from "./OwnerProblemDesk";
@@ -256,6 +257,7 @@ export default function OwnerLongStaySection({ section }: { section: Section }) 
               All properties <ArrowUpRight className="size-4" aria-hidden />
             </Link>
           </header>
+          <OwnerInspections />
           <div className="mt-3 flex flex-col-reverse justify-between gap-1 px-3 @lg:px-5 @2xl:flex-row @2xl:items-center">
             <div role="group" aria-label="Monthly home type" className="flex flex-wrap gap-x-4 @lg:gap-x-6">
               {([["all", "All homes", homes.length], ["listing", "Listings", listings], ["addon", "Add-ons", homes.length - listings]] as const).map(([key, label, count]) => (
