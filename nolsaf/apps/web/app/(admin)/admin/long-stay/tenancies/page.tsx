@@ -16,7 +16,6 @@ import { escapeHtml } from "@/utils/html";
 import { TransferTimeline, trailLabel, type PayoutTrail } from "@/components/longStay/OwnerPayoutProgress";
 import apiClient from "@/lib/apiClient";
 
-type View = "requested" | "payouts" | "disputes" | "reports" | "refunds" | "movein" | "ending" | "claims" | "all";
 type Item = {
   ref: string;
   status: string;
@@ -115,17 +114,18 @@ function Journey({ item }: { item: Item }) {
   );
 }
 
-const TABS: Array<{ key: View; label: string; Icon: typeof Wallet }> = [
-  { key: "requested", label: "Owner requests", Icon: HandCoins },
-  { key: "payouts", label: "Payouts", Icon: Wallet },
-  { key: "disputes", label: "Problems", Icon: AlertTriangle },
-  { key: "reports", label: "Reports", Icon: Siren },
-  { key: "refunds", label: "Refunds owed", Icon: Undo2 },
-  { key: "movein", label: "Moving in", Icon: KeyRound },
-  { key: "ending", label: "Ending", Icon: CalendarX2 },
-  { key: "claims", label: "Claims", Icon: HandCoins },
-  { key: "all", label: "All", Icon: List },
-];
+const TABS = [
+  { key: "requested", label: "Owner requests", hint: "Awaiting approval", Icon: HandCoins },
+  { key: "payouts", label: "Payouts", hint: "First month to approve", Icon: Wallet },
+  { key: "disputes", label: "Problems", hint: "Money held for a decision", Icon: AlertTriangle },
+  { key: "reports", label: "Reports", hint: "To follow up, nothing frozen", Icon: Siren },
+  { key: "refunds", label: "Refunds owed", hint: "Owed back to tenants", Icon: Undo2 },
+  { key: "movein", label: "Moving in", hint: "Paid, moving in soon", Icon: KeyRound },
+  { key: "ending", label: "Ending", hint: "Notice given or overdue", Icon: CalendarX2 },
+  { key: "claims", label: "Claims", hint: "Landlords owing tenants", Icon: HandCoins },
+  { key: "all", label: "All", hint: "Every reservation", Icon: List },
+] as const;
+type View = (typeof TABS)[number]["key"];
 const PAYOUT_LABEL: Record<string, string> = { NONE: "Not paid", HELD: "Held", READY: "Ready to approve", REVIEW: "Needs review", APPROVED: "In Disbursements", RELEASED: "Sent", REFUND_DUE: "Refund owed", REFUNDED: "Refunded" };
 const STAY_LABEL: Record<string, string> = { OFFERED: "Awaiting landlord", ACCEPTED: "Lease to sign", AWAITING_PAYMENT: "Awaiting payment", RESERVED: "Reserved", MOVE_IN: "Moving in", ACTIVE: "Active", ENDING: "Ending", ENDED: "Ended", CANCELLED: "Cancelled", DISPUTED: "Problem reported", OVERDUE: "Overdue" };
 const EVENT_TITLE: Record<string, string> = { RESERVATION_REQUESTED: "Reservation requested", ACCEPTED: "Landlord confirmed", LEASE_ACCEPTED: "Lease signed", AWAITING_PAYMENT: "Both signatures received", RESERVED: "Card payment received", MOVE_IN: "Move-in opened", ACTIVE: "Move-in confirmed", OWNER_PAYOUT_REQUESTED: "Owner requested payout", OWNER_PAYOUT_RECEIVED: "Owner confirmed receipt", PAYOUT_PAID: "Payout sent", PAYOUT_RECORDED: "Bank payout recorded", ISSUE_REPORTED: "Problem reported (nothing frozen)", ISSUE_RESOLVED: "Report closed" };
@@ -237,21 +237,11 @@ function TenancyQueue({ initialView, target, claim, fromTransfer }: { fromTransf
       ) : (
         /* Queue track: pick what to work on; the urgent ones say so */
         <section className="rounded-lg border border-solid border-neutral-200 bg-white p-2">
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 xl:grid-cols-8">
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-9">
             {TABS.map((t) => {
               const on = view === t.key;
               const value = t.key === "all" ? null : counts[t.key];
-              const urgent = (t.key === "payouts" || t.key === "disputes" || t.key === "reports" || t.key === "refunds" || t.key === "claims") && (value ?? 0) > 0;
-              const hint: Record<View, string> = {
-                payouts: "First month to approve",
-                disputes: "Money held for a decision",
-                reports: "To follow up, nothing frozen",
-                refunds: "Owed back to tenants",
-                movein: "Paid, moving in soon",
-                ending: "Notice given or overdue",
-                claims: "Landlords owing tenants",
-                all: "Every reservation",
-              };
+              const urgent = (t.key === "requested" || t.key === "payouts" || t.key === "disputes" || t.key === "reports" || t.key === "refunds" || t.key === "claims") && (value ?? 0) > 0;
               return (
                 <button key={t.key} type="button" onClick={() => setView(t.key)} aria-pressed={on}
                   className={`min-w-0 cursor-pointer rounded-md border border-solid p-3 text-left transition-all [font-family:inherit] ${on ? "border-neutral-900 bg-emerald-50/50" : "border-transparent bg-neutral-50/70 hover:border-neutral-200 hover:bg-white"}`}>
@@ -260,7 +250,7 @@ function TenancyQueue({ initialView, target, claim, fromTransfer }: { fromTransf
                     <t.Icon className={`h-4 w-4 shrink-0 ${urgent ? "text-amber-500" : "text-neutral-400"}`} />
                   </span>
                   <span className={`mt-2 block text-2xl font-bold tabular-nums leading-none ${urgent ? "text-amber-700" : "text-neutral-900"}`}>{value == null ? (t.key === "all" ? "All" : "...") : value}</span>
-                  <span className="mt-1 block truncate text-[11px] text-neutral-500">{hint[t.key]}</span>
+                  <span className="mt-1 block truncate text-[11px] text-neutral-500">{t.hint}</span>
                 </button>
               );
             })}
