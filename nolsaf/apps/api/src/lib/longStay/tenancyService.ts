@@ -200,7 +200,12 @@ export async function tenancyView(db: any, tenancy: any, side: TenancySide) {
       balanceMismatch: Boolean(tenancy.balanceMismatch),
     },
     // The landlord follows the payout; the tenant does not need it.
-    payout: side === "LANDLORD" ? { status: tenancy.payoutStatus, releasedAt: tenancy.payoutReleasedAt ?? null } : null,
+    payout: side === "LANDLORD" ? {
+      status: tenancy.payoutStatus,
+      releasedAt: tenancy.payoutReleasedAt ?? null,
+      amount: tenancy.payoutStatus === "RELEASED" && tenancy.payoutAmount != null ? Number(tenancy.payoutAmount) : null,
+      deduction: tenancy.payoutStatus === "RELEASED" && tenancy.payoutDeduction != null ? Number(tenancy.payoutDeduction) : null,
+    } : null,
     // Report a problem: the reasons this side can pick now, and what became of its own reports.
     problems: {
       reasons: reportableReasons(side, tenancy.status),

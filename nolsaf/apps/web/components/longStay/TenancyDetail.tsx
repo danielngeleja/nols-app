@@ -8,7 +8,7 @@
  */
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { ArrowLeft, ArrowUpRight, CheckCircle2, ChevronDown, House, Loader2, Lock, MapPin, MessageCircle, Phone, ReceiptText, Send, Wallet, XCircle } from "lucide-react";
+import { ArrowLeft, ArrowUpRight, CalendarDays, Copy, CheckCircle2, ChevronDown, House, Loader2, Lock, MapPin, MessageCircle, Phone, ReceiptText, Send, Wallet, XCircle } from "lucide-react";
 import apiClient from "@/lib/apiClient";
 import OfferLeasePanel, { type OfferLeaseView } from "./OfferLeasePanel";
 
@@ -26,6 +26,7 @@ function ownerDay(iso?: string | null) {
 
 type Side = "TENANT" | "LANDLORD";
 type View = OfferLeaseView & {
+  payout?: (NonNullable<OfferLeaseView["payout"]> & { amount?: number | null; deduction?: number | null }) | null;
   ref: string;
   status: string;
   home: { title: string; key: string; area: string; terms?: { minTermMonths: number; maxTermMonths: number | null; availableFrom: string } | null } | null;
@@ -89,6 +90,18 @@ export function eatDateTime(iso: string | null) {
 
 export default function TenancyDetail({ side, tenancyRef, backHref }: { side: Side; tenancyRef: string; backHref: string }) {
   const base = side === "TENANT" ? "/api/customer/long-stay" : "/api/owner/long-stay";
+  const [copyStatus, setCopyStatus] = useState("");
+  useEffect(() => {
+    if (!copyStatus) return;
+    const timer = window.setTimeout(() => setCopyStatus(""), 2500);
+    return () => window.clearTimeout(timer);
+  }, [copyStatus]);
+  function selectOwnerTab(tab: OwnerBookingTab) {
+    setOwnerTab(tab);
+    const url = new URL(window.location.href);
+    url.searchParams.set("tab", tab);
+    window.history.replaceState(window.history.state, "", url);
+  }
   const [ownerTab, setOwnerTab] = useState<OwnerBookingTab>("overview");
   useEffect(() => {
     if (side !== "LANDLORD") return;
@@ -178,16 +191,16 @@ export default function TenancyDetail({ side, tenancyRef, backHref }: { side: Si
     ...view, leaseSigned: view.lease ? { landlord: Boolean(view.lease.landlordAcceptedAt) } : null,
     landlordMoveInConfirmed: Boolean(view.moveIn?.landlordConfirmedAt),
   });
-  const ownerAmount = (value?: number | null) => value == null ? "—" : view.money?.currency + " " + value.toLocaleString("en-US", { maximumFractionDigits: 2 });
-  const payoutCard = ownerPayout && <section aria-label="First-month payout" className="rounded-xl border border-solid border-[#d5e6df] bg-white p-4 sm:p-5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="m-0 flex items-center gap-2 text-sm font-bold text-slate-950"><Wallet className="size-4 text-[#02665e]" aria-hidden />First-month payout</h2>
-                <span className={`rounded-md px-2 py-1 text-xs font-semibold ${view.payout?.status === "REVIEW" || view.payout?.status === "REFUND_DUE" ? "bg-amber-50 text-amber-900" : "bg-[#edf6f2] text-[#215b50]"}`}>{ownerPayout.label}</span>
-              </div>
-              {view.money?.landlordPayout != null && !view.payout?.status.startsWith("REFUND") && <p className="m-0 mt-3 text-2xl font-bold tabular-nums tracking-tight text-slate-950">{view.money.currency} {view.money.landlordPayout.toLocaleString("en-US", { maximumFractionDigits: 2 })}</p>}
-              <p className="m-0 mt-2 text-sm leading-relaxed text-slate-600">{ownerPayout.detail}</p>
-              {view.payout?.releasedAt && <p className="m-0 mt-2 text-xs text-slate-600">{eatDateTime(view.payout.releasedAt)}</p>}
-            </section>;
+  const ownerAmount = (value?: number | null) => value == null || !view.money?.currency ? "—" : view.money.currency + " " + value.toLocaleString("en-US", { maximumFractionDigits: 2 });
+  const released = view.payout?.status === "RELEASED";
+  const noTransfer = released && view.payout?.amount === 0;
+  const payoutLabel = noTransfer ? "No transfer" : ownerPayout?.label;
+  const isRefund = view.payout?.status.startsWith("REFUND");
+  const needsReview = view.payout?.status === "REVIEW" || view.payout?.status === "REFUND_DUE";
+  const showStep = ownerStep.who !== "Complete" && !(ownerStep.who === "Scheduled" && view.status === "ACTIVE");
+  const moneyDate = (iso: string) => new Date(iso).toLocaleString("en-GB", {
+    timeZone: "Africa/Dar_es_Salaam", dateStyle: "medium", timeStyle: "short",
+  }) + " EAT";
   const earlyClose = openBeforeLease && !ownerReviewsOffer ? (
             <div className="border-0 border-t border-solid border-slate-100 px-5 py-3">
               {closing ? (
@@ -218,7 +231,7 @@ export default function TenancyDetail({ side, tenancyRef, backHref }: { side: Si
   const { events, contactsShared } = view;
   const history = events.filter((event) => event.type !== "MESSAGE");
   const contactPanel = (
-    <div className={paidWorkspace ? "rounded-lg border border-solid border-[#d9e7e2] bg-white p-4" : "border-0 border-t border-solid border-slate-100 px-5 py-3 text-[13px]"}>
+    <div className={tenant && paidWorkspace ? "rounded-lg border border-solid border-[#d9e7e2] bg-white p-4" : "border-0 border-t border-solid border-slate-100 px-5 py-3 text-[13px]"}>
       {view.contactsShared ? (
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="min-w-0"><p className="m-0 text-xs font-semibold text-slate-600">{tenant ? "Your landlord" : "Your tenant"}</p><p className="m-0 mt-0.5 break-words text-sm font-bold text-slate-900">{view.otherParty.name || (tenant ? "Landlord" : "Tenant")}</p></div>
@@ -304,56 +317,88 @@ export default function TenancyDetail({ side, tenancyRef, backHref }: { side: Si
         </div>
       </header>
     ) : (
-      <header className="relative isolate overflow-hidden rounded-xl bg-[#0b2420] px-5 py-5 text-white sm:px-6 sm:py-6">
-        <div className="pointer-events-none absolute inset-0 -z-10 bg-[radial-gradient(ellipse_at_top_right,rgba(16,185,129,0.20),transparent_65%)]" aria-hidden />
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="flex min-w-0 items-start gap-3.5">
-            <span className="grid size-11 shrink-0 place-items-center rounded-lg bg-white/10 text-emerald-200"><House className="size-5" aria-hidden /></span>
-            <div className="min-w-0">
-              <p className="m-0 text-xs font-semibold text-emerald-300">Long-stay reservation</p>
-              <h1 className="m-0 mt-0.5 break-words text-2xl font-bold leading-tight tracking-tight text-white sm:text-3xl">{view.home?.title || "Long stay"}</h1>
-              <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-white/75">
-                {view.home?.area && <span className="inline-flex items-center gap-1"><MapPin className="size-3.5 shrink-0 text-emerald-300" aria-hidden />{view.home.area}</span>}
-                {view.roomLabel && <span>{view.roomLabel}</span>}
-                {view.contactsShared && view.otherParty.name && <span>{view.otherParty.name}</span>}
-                {view.offer && <span>{ownerDay(view.offer.moveInDate)} – {ownerDay(view.endDate ?? view.offer.endDate)}</span>}
-                <span className="font-mono [overflow-wrap:anywhere]">{view.ref}</span>
-              </div>
+      <header className="px-4 pb-3 pt-4 @lg:px-5">
+        <div className="flex flex-wrap items-start justify-between gap-x-5 gap-y-3">
+          <div className="min-w-0 flex-1 basis-64">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h1 className="m-0 text-lg font-bold leading-tight tracking-tight text-neutral-950 [overflow-wrap:anywhere] @lg:text-xl">{view.home?.title || "Long stay"}</h1>
+              <span className={"inline-flex items-center gap-1.5 rounded px-2 py-1 text-[11px] font-semibold " + statusTone}>
+                <span className="size-1.5 rounded-full bg-current" />
+                {view.status === "ACTIVE" ? "Active lease" : view.status === "OFFERED" ? "Response needed" : statusLabel}
+              </span>
+            </div>
+            <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-neutral-600">
+              {view.home?.area && <span className="inline-flex items-center gap-1"><MapPin className="size-3.5 shrink-0 text-emerald-700" aria-hidden />{view.home.area}</span>}
+              {view.roomLabel && <span>{view.roomLabel}</span>}
             </div>
           </div>
-          <span className={`rounded-md px-2.5 py-1.5 text-xs font-semibold ${statusTone}`}>{view.status === "OFFERED" ? "Your response needed" : statusLabel}</span>
+          <div className="min-w-0 @2xl:text-right">
+            <p className="m-0 text-[10px] font-bold uppercase tracking-[0.12em] text-neutral-500">Booking reference</p>
+            <button type="button" aria-label="Copy booking reference" title="Copy booking reference"
+              onClick={async () => {
+                try { await navigator.clipboard.writeText(view.ref); setCopyStatus("Copied"); }
+                catch { setCopyStatus("Select the reference to copy it"); }
+              }}
+              className="inline-flex min-h-7 max-w-full cursor-pointer select-text items-center gap-2 border-0 bg-transparent p-0 font-mono text-xs text-neutral-700 hover:text-emerald-800">
+              <span className="[overflow-wrap:anywhere]">{view.ref}</span><Copy className="size-3.5 shrink-0 text-emerald-700" aria-hidden />
+            </button>
+            <span role="status" className="block text-xs text-teal-800">{copyStatus}</span>
+          </div>
         </div>
+        <dl className="mb-0 mt-3 grid grid-cols-2 gap-x-4 gap-y-3 rounded-md bg-neutral-50 px-3.5 py-3 text-[13px] ring-1 ring-neutral-200 @2xl:grid-cols-[1.3fr_1fr_1fr_0.8fr]">
+          {[
+            ["Tenant", view.contactsShared && view.otherParty.name ? view.otherParty.name : "Name unavailable"],
+            ["Move-in", ownerDay(view.offer?.moveInDate)],
+            ["Lease ends", ownerDay(view.endDate ?? view.offer?.endDate)],
+            ["Lease term", view.offer ? view.offer.termMonths + (view.offer.termMonths === 1 ? " month" : " months") : "Pending"],
+          ].map(([label, value]) => (
+            <div key={label} className="min-w-0 @2xl:border-0 @2xl:border-l @2xl:border-solid @2xl:border-neutral-200 @2xl:pl-4 @2xl:first:border-l-0 @2xl:first:pl-0">
+              <dt className="text-[10px] font-bold uppercase tracking-[0.1em] text-neutral-500">{label}</dt>
+              <dd className="m-0 mt-1 font-semibold tabular-nums text-neutral-900 [overflow-wrap:anywhere]">{value}</dd>
+            </div>
+          ))}
+        </dl>
       </header>
     )}>
 
       {!tenant ? (
-        <div className="space-y-4">
-          <section aria-label="Next step" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-solid border-[#cfe2da] bg-[#f4f8f6] px-4 py-3.5">
-            <div>
-              <p className="m-0 text-xs font-semibold text-[#02665e]">{ownerStep.who === "You" ? "Your next action" : ownerStep.who === "Tenant" || ownerStep.who === "NoLSAF" ? "Next · " + ownerStep.who : ownerStep.who}</p>
-              <p className="mb-0 mt-1 text-sm font-semibold text-slate-900">{ownerStep.text}</p>
-              {ownerStep.deadline && <p className="mb-0 mt-1 text-xs text-slate-600">Due {eatDateTime(ownerStep.deadline)}</p>}
-            </div>
-            {ownerStep.who === "You" && ownerTab !== ownerStep.tab && <button type="button" className={primary} onClick={() => setOwnerTab(ownerStep.tab)}>Open action</button>}
-          </section>
-          <nav aria-label="Booking sections" className="flex flex-wrap gap-1 rounded-xl border border-solid border-slate-200 bg-white p-1.5">
+        <div className="min-w-0">
+          {showStep && <section aria-label="Next step" className="mx-4 mb-1 flex flex-wrap items-center gap-x-3 gap-y-2 border-0 border-l-2 border-solid border-emerald-600 bg-emerald-50/60 px-3 py-2 text-xs @lg:mx-5">
+            <strong className="text-emerald-800">{ownerStep.who === "You" ? "Your next action" : ownerStep.who === "Scheduled" ? "Upcoming" : "Waiting on " + ownerStep.who}</strong>
+            <span className="text-neutral-800">{ownerStep.text}</span>
+            {ownerStep.deadline && <span className="text-neutral-600">Due {moneyDate(ownerStep.deadline)}</span>}
+            {ownerStep.who === "You" && ownerTab !== ownerStep.tab && <button type="button" className="ml-auto cursor-pointer border-0 bg-transparent text-xs font-bold text-emerald-800 hover:underline" onClick={() => selectOwnerTab(ownerStep.tab)}>Open action →</button>}
+          </section>}
+          <nav aria-label="Booking sections" className="flex flex-wrap gap-x-4 border-0 border-b border-solid border-neutral-200 px-4 @lg:gap-x-6 @lg:px-5">
             {OWNER_TABS.map(([id, label]) => (
-              <button key={id} type="button" aria-pressed={ownerTab === id} aria-controls={"owner-booking-" + id} onClick={() => setOwnerTab(id)}
-                className={`${btn} border-0 ${ownerTab === id ? "bg-[#02665e] text-white" : "bg-white text-slate-700 hover:bg-slate-100"}`}>
+              <button key={id} type="button" aria-pressed={ownerTab === id} aria-controls={"owner-booking-" + id} onClick={() => selectOwnerTab(id)}
+                className="inline-flex min-h-11 cursor-pointer items-center gap-1.5 border-0 border-b-2 border-solid border-transparent bg-transparent px-0 text-xs font-semibold text-neutral-600 transition-colors hover:text-emerald-800 aria-pressed:border-emerald-700 aria-pressed:text-emerald-800 @lg:text-[13px]">
                 {label}
+                {id === "money" && needsReview && <span className="size-1.5 rounded-full bg-amber-500" aria-label="Payout under review" />}
               </button>
             ))}
           </nav>
-          <div className="overflow-hidden rounded-xl border border-solid border-[#d9e7e2] bg-white">
+          <div className="min-w-0">
             <section id="owner-booking-overview" aria-label="Overview" hidden={ownerTab !== "overview"}>
-              {view.offer && <div className="flex flex-wrap gap-x-8 gap-y-3 px-5 py-4 text-sm">
-                <p className="m-0"><strong className="block text-xs text-slate-600">Move-in</strong>{ownerDay(view.offer.moveInDate)}</p>
-                <p className="m-0"><strong className="block text-xs text-slate-600">End date</strong>{ownerDay(view.endDate ?? view.offer.endDate)}</p>
-                <p className="m-0"><strong className="block text-xs text-slate-600">Lease term</strong>{view.offer.termMonths} months</p>
-              </div>}
               <OfferLeasePanel side={side} view={view} base={base} onChanged={load} section="overview" />
               {earlyClose}
               {view.status === "CANCELLED" && view.cancelReason && <p className="mx-5 text-sm text-slate-700">{view.cancelReason}</p>}
+              {view.status !== "OFFERED" && (
+                <div className="grid gap-2 bg-neutral-50 p-3 @2xl:grid-cols-3">
+                  {([
+                    ["agreement", "Agreement", view.lease ? view.lease.landlordAcceptedAt && view.lease.tenantAcceptedAt ? "Signed by both parties" : "Awaiting signatures" : "Not prepared"],
+                    ["money", "First month", view.paidAt ? "Paid · " + moneyDate(view.paidAt) : "No payment recorded"],
+                    ["money", "Owner payout", payoutLabel ?? "No payout recorded"],
+                  ] as const).map(([tab, label, value]) => (
+                    <button key={label} type="button" onClick={() => selectOwnerTab(tab)}
+                      className="flex min-w-0 cursor-pointer items-center justify-between gap-2 rounded-md border-0 bg-white px-3 py-2.5 text-left ring-1 ring-neutral-200 transition hover:ring-emerald-600">
+                      <span><span className="block text-[10px] font-bold uppercase tracking-[0.1em] text-neutral-500">{label}</span>
+                        <strong className="mt-1 block text-[13px] text-neutral-900">{value}</strong></span>
+                      <ArrowUpRight aria-hidden className="size-4 shrink-0 text-emerald-700" />
+                    </button>
+                  ))}
+                </div>
+              )}
               {contactPanel}
             </section>
             <section id="owner-booking-agreement" aria-label="Agreement" hidden={ownerTab !== "agreement"}>
@@ -365,14 +410,70 @@ export default function TenancyDetail({ side, tenancyRef, backHref }: { side: Si
                 <OfferLeasePanel side={side} view={view} base={base} onChanged={load} section="handover" />
               ) : <p className="m-0 p-5 text-sm text-slate-600">{closed ? "This booking is closed. See activity for the recorded handover events." : "Handover opens after the first payment."}</p>}
             </section>
-            <section id="owner-booking-money" aria-label="Money" hidden={ownerTab !== "money"} className="space-y-4 p-5">
-              {view.money ? <dl className="m-0 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                <div><dt className="text-xs text-slate-600">Monthly rent</dt><dd className="m-0 font-semibold">{ownerAmount(view.money.monthlyRent)}</dd></div>
-                <div><dt className="text-xs text-slate-600">First month through NoLSAF</dt><dd className="m-0 text-sm font-semibold">{view.paidAt ? "Paid · " + eatDateTime(view.paidAt) : view.status === "AWAITING_PAYMENT" ? "Awaiting tenant payment" : "No payment recorded"}</dd></div>
-                <div><dt className="text-xs text-slate-600">Lease balance due directly at move-in</dt><dd className="m-0 font-semibold">{ownerAmount(view.money.balanceDue)}</dd></div>
-                <div><dt className="text-xs text-slate-600">Landlord commission</dt><dd className="m-0 font-semibold">{ownerAmount(view.money.landlordCommission)}</dd></div>
-              </dl> : <p className="m-0 text-sm text-slate-600">Payment details become available when the lease is prepared.</p>}
-              {payoutCard}
+            <section id="owner-booking-money" aria-label="Money" hidden={ownerTab !== "money"}>
+              <div className="grid @3xl:grid-cols-[1.1fr_1fr]">
+                <div className="min-w-0 p-4 @lg:p-5">
+                  <h2 className="m-0 flex items-center gap-2 text-sm font-bold text-neutral-950"><ReceiptText className="size-4 text-emerald-700" aria-hidden />Tenant payments</h2>
+                  {view.money ? <dl className="mb-0 mt-3 divide-y divide-neutral-100 text-[13px]">
+                    <div className="flex flex-wrap items-center justify-between gap-2 py-2.5">
+                      <dt className="text-neutral-600">Monthly rent</dt>
+                      <dd className="m-0 font-semibold tabular-nums">{ownerAmount(view.money.monthlyRent)}</dd>
+                    </div>
+                    <div className="flex flex-wrap items-start justify-between gap-2 py-2.5">
+                      <dt className="text-neutral-600">First month via NoLSAF</dt>
+                      <dd className="m-0 text-right">
+                        <span className={view.paidAt ? "inline-flex items-center gap-1 font-semibold text-emerald-700" : "font-medium text-neutral-700"}>
+                          {view.paidAt && <CheckCircle2 className="size-3.5" aria-hidden />}
+                          {view.paidAt ? "Paid" : view.status === "AWAITING_PAYMENT" ? "Awaiting payment" : "No payment recorded"}
+                        </span>
+                        {view.paidAt && <time dateTime={view.paidAt} className="mt-0.5 block text-[11px] tabular-nums text-neutral-500">{moneyDate(view.paidAt)}</time>}
+                      </dd>
+                    </div>
+                    <div className="flex flex-wrap items-start justify-between gap-2 py-2.5">
+                      <dt className="text-neutral-600">Direct balance at move-in<span className="mt-0.5 block text-[11px] text-neutral-500">Agreed in the lease</span></dt>
+                      <dd className="m-0 font-semibold tabular-nums">{ownerAmount(view.money.balanceDue)}</dd>
+                    </div>
+                    {view.moveIn?.landlordBalanceAmount != null && <div className="flex flex-wrap items-center justify-between gap-2 py-2.5">
+                      <dt className="text-neutral-600">Amount you confirmed</dt>
+                      <dd className="m-0 font-semibold tabular-nums">{ownerAmount(view.moveIn.landlordBalanceAmount)}</dd>
+                    </div>}
+                  </dl> : <p className="mb-0 mt-3 text-[13px] text-neutral-600">Payment details appear when the lease is prepared.</p>}
+                  {view.moveIn?.balanceMismatch && <p className="my-2 text-xs text-amber-800">NoLSAF is reviewing a difference in the move-in balance.</p>}
+                  {view.money && !closed && !openBeforeLease && <button type="button" onClick={() => selectOwnerTab("handover")} className="inline-flex min-h-8 cursor-pointer items-center gap-1.5 border-0 bg-transparent p-0 text-xs font-semibold text-emerald-800 hover:underline"><CalendarDays className="size-3.5" aria-hidden />View handover</button>}
+                </div>
+                <div className="min-w-0 border-0 border-t border-solid border-neutral-200 bg-[#f8faf9] p-4 @lg:p-5 @3xl:border-l @3xl:border-t-0">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h2 className="m-0 flex items-center gap-2 text-sm font-bold text-neutral-950"><Wallet className="size-4 text-emerald-700" aria-hidden />First-month payout</h2>
+                    {ownerPayout && <span className={"inline-flex items-center gap-1.5 rounded px-2 py-1 text-[11px] font-semibold " + (needsReview ? "bg-amber-100 text-amber-900" : "bg-emerald-50 text-emerald-800")}>
+                      <span className="size-1.5 rounded-full bg-current" />{payoutLabel}
+                    </span>}
+                  </div>
+                  {view.money && !isRefund && <dl className="mb-0 mt-3 text-[13px]">
+                    <div className="flex flex-wrap items-center justify-between gap-2 py-2.5"><dt className="text-neutral-600">First month</dt><dd className="m-0 font-semibold tabular-nums">{ownerAmount(view.money.firstMonth ?? view.money.monthlyRent)}</dd></div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 py-2.5"><dt className="text-neutral-600">Landlord commission</dt><dd className="m-0 font-semibold tabular-nums">{view.money.landlordCommission != null && view.money.landlordCommission > 0 ? "− " : ""}{ownerAmount(view.money.landlordCommission)}</dd></div>
+                    {view.money.landlordPayout != null && !view.cancellation && (!released || view.money.landlordPayout !== view.payout?.amount) && <div className="mt-1 flex flex-wrap items-center justify-between gap-2 border-0 border-t border-solid border-neutral-200 pt-3">
+                      <dt className="font-semibold text-neutral-800">Payout before adjustments</dt>
+                      <dd className={released ? "m-0 font-semibold tabular-nums" : "m-0 text-lg font-bold tabular-nums tracking-tight text-emerald-900"}>{ownerAmount(view.money.landlordPayout)}</dd>
+                    </div>}
+                  </dl>}
+                  {released && view.payout?.amount != null && (
+                    <dl className="mb-0 mt-3 space-y-2 text-[13px]">
+                      {view.payout.deduction != null && view.payout.deduction > 0 && (
+                        <div className="flex flex-wrap justify-between gap-2 text-neutral-700">
+                          <dt>Applied to claims</dt><dd className="m-0 font-semibold tabular-nums">− {ownerAmount(view.payout.deduction)}</dd>
+                        </div>
+                      )}
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-0 border-t border-solid border-neutral-200 pt-2">
+                        <dt className="font-bold">Amount sent</dt>
+                        <dd className="m-0 text-lg font-bold tabular-nums text-emerald-900">{ownerAmount(view.payout.amount)}</dd>
+                      </div>
+                    </dl>
+                  )}
+                  <p className="mb-0 mt-3 text-xs leading-5 text-neutral-600">{noTransfer ? "No funds were transferred to your account." : ownerPayout?.detail ?? "No payout recorded yet."}</p>
+                  {view.payout?.releasedAt && <p className="m-0 text-xs text-neutral-600">{moneyDate(view.payout.releasedAt)}</p>}
+                  <Link href="/owner/long-stays/payments" className="mt-2 inline-flex min-h-8 items-center gap-1 text-xs font-semibold text-emerald-800 no-underline hover:underline">Payments &amp; payouts <ArrowUpRight className="size-3.5" aria-hidden /></Link>
+                </div>
+              </div>
               {(Boolean(view.claims?.length) || view.cancellation) && <StayLifecyclePanel side={side} view={view} base={base} onChanged={load} section="money" />}
             </section>
             <section id="owner-booking-activity" aria-label="Messages and activity" hidden={ownerTab !== "activity"}>
@@ -445,8 +546,15 @@ function Shell({ backHref, tenant, workspace = false, heading, children }: { bac
     <div id="tenancy-detail" className="w-full min-w-0 pb-6 pt-2">
       <style>{`#tenancy-detail, #tenancy-detail * { box-sizing: border-box; }`}</style>
       <Link href={backHref} className="mb-3 inline-flex items-center gap-2 text-sm font-semibold text-slate-600 no-underline hover:text-[#02665e]"><ArrowLeft className="h-4 w-4" aria-hidden />{tenant ? "My bookings · Long stays" : "All long stays"}</Link>
+      {!tenant && heading ? (
+        <div className="@container overflow-hidden rounded-lg bg-white text-neutral-950 shadow-[0_14px_38px_-32px_rgba(15,23,42,0.5)] ring-1 ring-neutral-200">
+          {heading}
+          {children}
+        </div>
+      ) : <>
       {heading}
       {workspace ? <div className="mt-4">{children}</div> : <section className={`overflow-hidden rounded-lg border border-solid bg-white ${heading ? "mt-3 border-[#d9e7e2]" : "border-slate-200"}`}>{children}</section>}
+      </>}
     </div>
   );
 }
