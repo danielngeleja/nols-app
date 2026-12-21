@@ -4,6 +4,7 @@ type Booking = {
   status: string;
   leaseSigned?: { landlord: boolean } | null;
   landlordMoveInConfirmed?: boolean;
+  needsHandover?: boolean;
   confirmBy?: string | null;
   paymentDueAt?: string | null;
   endDate?: string | null;
@@ -29,6 +30,12 @@ export function ownerNextStep(booking: Booking, today = new Date().toISOString()
     case "OVERDUE":
     case "ENDING":
     case "ACTIVE":
+      if (booking.needsHandover) return {
+        who: "You", tab: "handover",
+        text: booking.endDate && booking.endDate.slice(0, 10) <= today
+          ? "Complete your handover record and review move-out"
+          : "Record the balance you received at move-in",
+      };
       return booking.endDate && booking.endDate.slice(0, 10) <= today
         ? { who: "You", text: "Confirm move-out once the tenant has left", tab: "handover" }
         : { who: "Scheduled", text: booking.status === "ACTIVE" ? "Tenancy in progress" : "Prepare for the scheduled move-out", tab: "handover" };

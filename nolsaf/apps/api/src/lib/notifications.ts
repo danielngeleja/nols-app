@@ -173,8 +173,8 @@ export async function notifyAdmins(template: string, data: any) {
         body: `A landlord did not pay a long-stay claim within 14 days. Their long stays are paused and the claim will be taken from their next long-stay payout. See Long stays, Claims.`
         },
         long_stay_payout_ready: {
-        title: data.mismatch ? "Long-stay payout to review" : "Long-stay payout to approve",
-        body: data.auto
+        title: data.lateHandover ? "Check a late handover balance" : data.mismatch ? "Long-stay payout to review" : "Long-stay payout to approve",
+        body: data.lateHandover ? `A confirmation after move-in differs from the lease balance (${data.tenancyRef}). Review both declarations and check the existing payout status.` : data.auto
           ? `${data.count || 1} long-stay move-in${Number(data.count) === 1 ? " was" : "s were"} confirmed by one side after 72 hours. Review and approve the landlord payouts in Long stays, Tenancies.`
           : `Move-in is confirmed for "${data.propertyTitle || "a home"}".${data.mismatch ? " The balance confirmed did not match the lease, so check it first." : ""} Approve the landlord payout in Long stays, Tenancies.`
         },

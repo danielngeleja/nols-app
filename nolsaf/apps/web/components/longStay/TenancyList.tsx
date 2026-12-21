@@ -17,6 +17,7 @@ import { ownerNextStep } from "./ownerNextStep";
 
 type Item = {
   landlordMoveInConfirmed?: boolean;
+  needsHandover?: boolean;
   ref: string;
   status: string;
   homeTitle: string | null;
@@ -82,7 +83,8 @@ function nextStep(item: Item, side: Side): { text: string; urgent: boolean } | n
   if (s === "OFFERED") return { text: item.confirmBy ? `Response window · ${left(item.confirmBy)}` : "The landlord will respond next", urgent: false };
   if (s === "ACCEPTED") return item.leaseSigned?.tenant ? { text: "Waiting for the landlord to sign", urgent: false } : { text: "Read and sign the lease", urgent: true };
   if (s === "AWAITING_PAYMENT") return { text: item.paymentDueAt ? `Pay the first month · ${left(item.paymentDueAt)}` : "Pay the first month", urgent: true };
-  if (s === "MOVE_IN") return { text: "Confirm the balance and keys", urgent: true };
+  if (item.needsHandover || (s === "MOVE_IN" && item.needsHandover == null)) return { text: "Confirm your payment and keys", urgent: true };
+  if (s === "MOVE_IN") return { text: "Your handover is recorded", urgent: false };
   return null;
 }
 
@@ -307,9 +309,9 @@ function OwnerActions({ items, loading, error, capped, detailBase }: {
                 {visible.map(({ item, step }) => {
                   const request = step.tab === "overview";
                   const signing = step.tab === "agreement";
-                  const movingIn = item.status === "MOVE_IN";
+                  const movingIn = item.status === "MOVE_IN" || item.needsHandover;
                   const Icon = request ? ClipboardCheck : signing ? FileSignature : KeyRound;
-                  const action = request ? "Review request" : signing ? "Review lease" : movingIn ? "Move-in" : "Move-out";
+                  const action = request ? "Review request" : signing ? "Review lease" : movingIn ? "Handover" : "Move-out";
                   const rent = money(item.monthlyRent, item.currency);
                   const term = item.termMonths ? item.termMonths + (item.termMonths === 1 ? " month" : " months") : "";
                   const moveOut = step.tab === "handover" && !movingIn;

@@ -190,6 +190,7 @@ export default function TenancyDetail({ side, tenancyRef, backHref }: { side: Si
   const ownerStep = ownerNextStep({
     ...view, leaseSigned: view.lease ? { landlord: Boolean(view.lease.landlordAcceptedAt) } : null,
     landlordMoveInConfirmed: Boolean(view.moveIn?.landlordConfirmedAt),
+    needsHandover: Boolean(view.moveIn?.acceptsLateHandover && !view.moveIn.landlordConfirmedAt),
   });
   const ownerAmount = (value?: number | null) => value == null || !view.money?.currency ? "—" : view.money.currency + " " + value.toLocaleString("en-US", { maximumFractionDigits: 2 });
   const released = view.payout?.status === "RELEASED";
@@ -374,6 +375,7 @@ export default function TenancyDetail({ side, tenancyRef, backHref }: { side: Si
               <button key={id} type="button" aria-pressed={ownerTab === id} aria-controls={"owner-booking-" + id} onClick={() => selectOwnerTab(id)}
                 className="inline-flex min-h-11 cursor-pointer items-center gap-1.5 border-0 border-b-2 border-solid border-transparent bg-transparent px-0 text-xs font-semibold text-neutral-600 transition-colors hover:text-emerald-800 aria-pressed:border-emerald-700 aria-pressed:text-emerald-800 @lg:text-[13px]">
                 {label}
+                {id === "handover" && ownerStep.who === "You" && ownerStep.tab === "handover" && <span className="size-1.5 rounded-full bg-amber-500" aria-label="Action needed" />}
                 {id === "money" && needsReview && <span className="size-1.5 rounded-full bg-amber-500" aria-label="Payout under review" />}
               </button>
             ))}
@@ -406,7 +408,7 @@ export default function TenancyDetail({ side, tenancyRef, backHref }: { side: Si
                 : <p className="m-0 p-5 text-sm text-slate-600">No agreement is available for this booking yet.</p>}
             </section>
             <section id="owner-booking-handover" aria-label="Move-in and move-out" hidden={ownerTab !== "handover"}>
-              {["RESERVED", "MOVE_IN", "ACTIVE", "ENDING", "OVERDUE", "DISPUTED"].includes(view.status) ? (
+              {(["RESERVED", "MOVE_IN", "ACTIVE", "ENDING", "OVERDUE", "DISPUTED"].includes(view.status) || (closed && view.money && view.moveIn?.confirmedAt)) ? (
                 <OfferLeasePanel side={side} view={view} base={base} onChanged={load} section="handover" />
               ) : <p className="m-0 p-5 text-sm text-slate-600">{closed ? "This booking is closed. See activity for the recorded handover events." : "Handover opens after the first payment."}</p>}
             </section>
@@ -438,8 +440,9 @@ export default function TenancyDetail({ side, tenancyRef, backHref }: { side: Si
                       <dd className="m-0 font-semibold tabular-nums">{ownerAmount(view.moveIn.landlordBalanceAmount)}</dd>
                     </div>}
                   </dl> : <p className="mb-0 mt-3 text-[13px] text-neutral-600">Payment details appear when the lease is prepared.</p>}
+                  {view.moveIn?.acceptsLateHandover && !view.moveIn.landlordConfirmedAt && <p className="my-2 text-xs font-medium text-amber-800">Your declaration of the amount received is still pending.</p>}
                   {view.moveIn?.balanceMismatch && <p className="my-2 text-xs text-amber-800">NoLSAF is reviewing a difference in the move-in balance.</p>}
-                  {view.money && !closed && !openBeforeLease && <button type="button" onClick={() => selectOwnerTab("handover")} className="inline-flex min-h-8 cursor-pointer items-center gap-1.5 border-0 bg-transparent p-0 text-xs font-semibold text-emerald-800 hover:underline"><CalendarDays className="size-3.5" aria-hidden />View handover</button>}
+                  {view.money && !closed && !openBeforeLease && <button type="button" onClick={() => selectOwnerTab("handover")} className="inline-flex min-h-8 cursor-pointer items-center gap-1.5 border-0 bg-transparent p-0 text-xs font-semibold text-emerald-800 hover:underline"><CalendarDays className="size-3.5" aria-hidden />{view.moveIn?.acceptsLateHandover && !view.moveIn.landlordConfirmedAt ? "Complete handover" : "View handover"}</button>}
                 </div>
                 <div className="min-w-0 border-0 border-t border-solid border-neutral-200 bg-[#f8faf9] p-4 @lg:p-5 @3xl:border-l @3xl:border-t-0">
                   <div className="flex flex-wrap items-center justify-between gap-2">

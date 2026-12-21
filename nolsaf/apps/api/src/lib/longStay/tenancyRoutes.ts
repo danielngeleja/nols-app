@@ -17,6 +17,8 @@ import { closeClaim } from "./claims.js";
 import { syncLongStayRevenue } from "../revenueRecognition.js";
 import { sanitizeText } from "../sanitize.js";
 import {
+  SETTLEMENT_STATES,
+  acceptsLateHandover,
   loadOwnTenancy,
   messageSchema,
   moveTenancy,
@@ -83,6 +85,7 @@ export function listTenancies(side: TenancySide): RequestHandler {
           { status: "OFFERED" },
           { status: "ACCEPTED", landlordLeaseAcceptedAt: null },
           { status: "MOVE_IN", landlordConfirmedAt: null },
+          { status: { in: SETTLEMENT_STATES }, moveInConfirmedAt: { not: null }, landlordConfirmedAt: null },
           { status: { in: ["ACTIVE", "ENDING", "OVERDUE"] }, endDate: { lte: today } },
         ],
       }, side);
@@ -203,6 +206,19 @@ export function confirmMoveInRoute(side: TenancySide): RequestHandler {
     }
     let tenancy = await loadOwnTenancy(prisma, String(req.params.ref), side, req.user!.id);
     tenancy = await ensureMoveInDay(prisma, tenancy, todayInEat());
+    if (acceptsLateHandover(tenancy)) {
+      const result = await prisma.$transaction(async tx => {
+        const current = await loadOwnTenancy(tx, String(req.params.ref), side, req.user!.id);
+        if (!acceptsLateHandover(current)) throw new TenancyError("The handover changed. Refresh the booking.", 409);
+        return confirmMoveIn(tx, current, side, req.user!.id, body.data);
+      });
+      if (result.mismatch) {
+        await notifyAdmins("long_stay_payout_ready", {
+          tenancyRef: tenancy.publicRef, lateHandover: true, mismatch: true,
+        }).catch(() => undefined);
+      }
+      return res.json({ ok: true, let: false, late: true, mismatch: result.mismatch });
+    }
     const result = await confirmMoveIn(prisma, tenancy, side, req.user!.id, body.data);
     const title = await propertyTitle(tenancy.propertyId);
     if (result.let) {

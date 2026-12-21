@@ -27,7 +27,7 @@ export type MoveInView = {
   ref: string;
   status: string;
   money: { currency: string; balanceDue: number } | null;
-  moveIn?: { landlordConfirmedAt: string | null; tenantConfirmedAt: string | null; landlordBalanceAmount: number | null; tenantBalanceAmount: number | null; confirmedAt: string | null; confirmedBy: string | null; balanceMismatch: boolean };
+  moveIn?: { acceptsLateHandover?: boolean; landlordBalanceMethod?: string | null; tenantBalanceMethod?: string | null; landlordConfirmedAt: string | null; tenantConfirmedAt: string | null; landlordBalanceAmount: number | null; tenantBalanceAmount: number | null; confirmedAt: string | null; confirmedBy: string | null; balanceMismatch: boolean };
   payout?: { status: string; releasedAt: string | null } | null;
   /** Report a problem: reasons this side can pick now, and its own reports. */
   problems?: {
@@ -60,7 +60,8 @@ export default function MoveInPanel({ side, view, base, onChanged }: { side: Sid
   const m = view.money;
   const mi = view.moveIn;
   const ref = encodeURIComponent(view.ref);
-  const [amount, setAmount] = useState(m ? String(m.balanceDue) : "");
+  const [amount, setAmount] = useState("");
+  const [saved, setSaved] = useState(false);
   const [method, setMethod] = useState<"BANK" | "MOBILE_MONEY" | "">("");
   const [keys, setKeys] = useState(false);
   const [asListed, setAsListed] = useState(false);
@@ -76,7 +77,20 @@ export default function MoveInPanel({ side, view, base, onChanged }: { side: Sid
   if (!m || !mi) return null;
   const mine = side === "TENANT" ? mi.tenantConfirmedAt : mi.landlordConfirmedAt;
   const theirs = side === "TENANT" ? mi.landlordConfirmedAt : mi.tenantConfirmedAt;
-  const canConfirm = view.status === "MOVE_IN" && !mine;
+  const late = Boolean(mi.acceptsLateHandover && ["ACTIVE", "ENDING", "OVERDUE"].includes(view.status));
+  const closed = ["ENDED", "CANCELLED"].includes(view.status);
+  const canConfirm = (view.status === "MOVE_IN" || late) && !mine && !saved;
+  const zero = /^0+(?:[.]0+)?$/.test(amount.trim());
+  const mismatch = mi.balanceMismatch || [mi.landlordBalanceAmount, mi.tenantBalanceAmount]
+    .some(value => value != null && value !== m.balanceDue);
+  const confirmed = Number(Boolean(mine)) + Number(Boolean(theirs));
+  const declarations = [
+    { label: "Owner received", self: side === "LANDLORD", at: mi.landlordConfirmedAt, value: mi.landlordBalanceAmount, via: mi.landlordBalanceMethod },
+    { label: "Tenant paid", self: side === "TENANT", at: mi.tenantConfirmedAt, value: mi.tenantBalanceAmount, via: mi.tenantBalanceMethod },
+  ];
+  const unavailable = closed ? "This booking is closed." : view.status === "DISPUTED"
+    ? "Confirmation is paused while NoLSAF reviews the dispute. You can still add evidence."
+    : view.status === "RESERVED" ? "Confirmation opens on move-in day." : "Contact NoLSAF to check the handover record.";
   const reasons = view.problems?.reasons ?? [];
   const picked = reasons.find((r) => r.code === code) ?? null;
   const police = view.problems?.emergencyNumber ?? "112";
@@ -84,7 +98,7 @@ export default function MoveInPanel({ side, view, base, onChanged }: { side: Sid
   const myReports = view.problems?.mine ?? [];
   const openCount = myReports.filter((r) => !r.closed).length;
   const openDanger = myReports.some((r) => !r.closed && r.severity === "EMERGENCY");
-  const canReport = canDispute && view.status !== "MOVE_IN";
+  const canReport = !closed && canDispute;
   const submitProblem = async () => {
     if (!picked) return;
     if (await post("dispute", "dispute", { code: picked.code, note: reason.trim() })) {
@@ -101,6 +115,7 @@ export default function MoveInPanel({ side, view, base, onChanged }: { side: Sid
     setError("");
     try {
       await apiClient.post(`${base}/tenancies/${ref}/${path}`, body);
+      if (key === "confirm") setSaved(true);
       await onChanged();
       return true;
     } catch (requestError: any) {
@@ -112,11 +127,14 @@ export default function MoveInPanel({ side, view, base, onChanged }: { side: Sid
   };
 
   const confirm = () => {
-    if (!method) { setError("Choose how the balance was paid."); return; }
+    if (!canConfirm || busy) return;
+    if (!/^[0-9]+(?:[.][0-9]+)?$/.test(amount.trim())) { setError("Enter the actual balance, including zero if no money changed hands."); return; }
+    if (!zero && !method) { setError("Choose how the balance was paid."); return; }
     const value = Number(amount);
     if (!Number.isFinite(value) || value < 0) { setError("Enter the amount."); return; }
     if (side === "TENANT" && !(keys && asListed)) { setError("Tick both boxes, or report a problem instead."); return; }
-    void post("confirm", "move-in/confirm", side === "TENANT" ? { balanceAmount: value, method, keysReceived: true, matchesListing: true } : { balanceAmount: value, method });
+    const payment = { balanceAmount: value, method: zero ? "NONE" : method };
+    void post("confirm", "move-in/confirm", side === "TENANT" ? { ...payment, keysReceived: true, matchesListing: true } : payment);
   };
 
   const photoCount = (view.events ?? []).reduce((count, event) =>
@@ -149,51 +167,62 @@ export default function MoveInPanel({ side, view, base, onChanged }: { side: Sid
 
   return (
     <div className="space-y-3">
-      {/* Where it stands */}
-      {view.status === "ACTIVE" || view.status === "ENDING" ? (
-        <div className="rounded-md bg-emerald-50 px-3 py-2.5 text-[13px] text-emerald-900">
-          <p className="m-0 flex items-center gap-2 font-semibold"><Home className="h-4 w-4" />Let since {day(mi.confirmedAt)}</p>
-          <p className="m-0 mt-0.5 text-emerald-800">
-            {mi.confirmedBy === "BOTH" ? "Both of you confirmed move-in." : mi.confirmedBy === "ADMIN" ? "NoLSAF confirmed move-in." : "Confirmed by one side after 72 hours with no reply."}
-            {mi.balanceMismatch ? " The balance confirmed did not match the lease; NoLSAF is checking it." : ""}
-          </p>
-          {mi.confirmedBy ? (
-            <p className="m-0 mt-2 flex flex-wrap gap-x-3 gap-y-1 border-0 border-t border-solid border-emerald-200/70 pt-2 text-[12px] text-emerald-800/80">
-              <span>Balance, landlord: <b className="font-semibold">{mi.landlordBalanceAmount != null ? money(mi.landlordBalanceAmount, m.currency) : "not confirmed"}</b></span>
-              <span>Tenant: <b className="font-semibold">{mi.tenantBalanceAmount != null ? money(mi.tenantBalanceAmount, m.currency) : "not confirmed"}</b></span>
+      <section aria-label="Handover and settlement" className="@container overflow-hidden rounded-md border border-solid border-neutral-200 bg-white">
+        <header className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-3">
+          <h3 className="m-0 flex items-center gap-2 text-sm font-bold text-neutral-950"><Home className="size-4 text-teal-700" aria-hidden />Handover &amp; settlement</h3>
+          <span className={"rounded px-2 py-1 text-xs font-semibold " + (mismatch ? "bg-amber-50 text-amber-900" : confirmed === 2 ? "bg-emerald-50 text-emerald-800" : "bg-neutral-100 text-neutral-700")}>
+            {confirmed} of 2 confirmed{mismatch ? " · Balance differs" : ""}
+          </span>
+        </header>
+        <div className="grid gap-px border-0 border-y border-solid border-neutral-200 bg-neutral-200 @2xl:grid-cols-3">
+          <div className="bg-neutral-50 px-3.5 py-3">
+            <p className="m-0 text-xs font-medium text-neutral-600">Lease balance at move-in</p>
+            <p className="my-1 text-sm font-bold tabular-nums">{money(m.balanceDue, m.currency)}</p>
+            <p className="m-0 text-[11px] text-neutral-500">Direct payment to owner</p>
+          </div>
+          {declarations.map(entry => <div key={entry.label} className="bg-white px-3.5 py-3">
+            <p className="m-0 text-xs font-medium text-neutral-600">{entry.label}{entry.self && " · You"}</p>
+            <p className={"my-1 flex items-center gap-1.5 text-sm font-bold tabular-nums " + (entry.value != null && entry.value !== m.balanceDue ? "text-amber-800" : "text-neutral-900")}>
+              {entry.at && <CheckCircle2 aria-hidden className="size-3.5 text-teal-700" />}
+              {entry.value != null ? money(entry.value, m.currency) : entry.at ? "Confirmed" : closed ? "Not recorded" : "Pending"}
             </p>
-          ) : null}
+            <p className="m-0 text-[11px] text-neutral-500">{entry.at ?
+              [day(entry.at), entry.via === "BANK" ? "Bank transfer" : entry.via === "MOBILE_MONEY" ? "Mobile money" : entry.via === "NONE" ? "No payment" : ""].filter(Boolean).join(" · ")
+              : entry.self && canConfirm ? "Complete below" : "No confirmation recorded"}</p>
+          </div>)}
         </div>
-      ) : view.status === "DISPUTED" ? (
-        <p className="m-0 flex items-start gap-2 rounded-md bg-amber-50 px-3 py-2.5 text-[13px] text-amber-900">
-          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />A problem was reported. Everything is on hold while NoLSAF talks to both of you.
-        </p>
-      ) : null}
+        <div className="space-y-1.5 px-3.5 py-3 text-xs leading-5 text-neutral-600" role="status">
+          {saved && <p className="m-0 font-semibold text-teal-800">Your confirmation has been saved.</p>}
+          {mi.confirmedAt && <p className="m-0 font-medium text-neutral-800">
+            {mi.confirmedBy === "ADMIN" ? "NoLSAF confirmed move-in" : mi.confirmedBy === "BOTH" ? "Both parties confirmed move-in" : mi.confirmedBy?.startsWith("AUTO_") ? "Move-in confirmed automatically after 72 hours" : "Move-in recorded"} · {day(mi.confirmedAt)}
+          </p>}
+          {late && confirmed < 2 && <p className="m-0">The lease is in effect. Each party can still record their own confirmation without changing the move-in date.</p>}
+          {view.status === "MOVE_IN" && mine && !theirs && <p className="m-0">Your confirmation is saved. Waiting for the other party. If they do not reply within 72 hours, move-in counts as confirmed.</p>}
+          {!canConfirm && ((!mine && !saved) || view.status === "DISPUTED") && <p className="m-0 inline-flex items-center gap-2"><Lock aria-hidden className="size-3.5 shrink-0" />{unavailable}</p>}
+          {mismatch && <p className="m-0 font-medium text-amber-800">A declaration differs from the lease. Check the amounts and report any error to NoLSAF.</p>}
+          {mine && canReport && <p className="m-0">Your entry is saved. Use Report a problem to request a correction.</p>}
+          {!canConfirm && !mine && !saved && <button type="button" disabled className={outline}>Confirm move-in</button>}
+          {confirmed === 2 && !mismatch && <p className="m-0 font-medium text-emerald-800">Both confirmations are recorded.</p>}
+        </div>
+      </section>
 
-      {/* Confirmation */}
-      {view.status === "MOVE_IN" ? (
-        mine ? (
-          <p className="m-0 flex items-start gap-2 text-[13px] text-slate-700">
-            <Clock3 className="mt-0.5 h-4 w-4 shrink-0 text-slate-400" />
-            You confirmed. {theirs ? "" : `Waiting for the ${side === "TENANT" ? "landlord" : "tenant"}. If they do not reply within 72 hours, move-in counts as confirmed.`}
-          </p>
-        ) : canConfirm && !problem ? (
+      {canConfirm ? (
           <div className="rounded-md border border-solid border-slate-200 p-3">
-            <p className="m-0 text-[13px] font-semibold text-slate-900">{side === "TENANT" ? "Confirm your move-in" : "Confirm the balance you received"}</p>
+            <p className="m-0 text-[13px] font-semibold text-slate-900">{side === "TENANT" ? "Confirm your handover and payment" : "Confirm the balance you received"}</p>
             <p className="m-0 mt-0.5 text-[12.5px] text-slate-500">The lease balance is {money(m.balanceDue, m.currency)}. Enter what was actually {side === "TENANT" ? "paid" : "received"}.</p>
             <div className="mt-2 grid gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)]">
               <label className="block">
                 <span className="mb-1 block text-xs font-semibold text-slate-600">Amount ({m.currency})</span>
-                <input value={amount} onChange={(e) => setAmount(e.target.value.replace(/[^0-9.]/g, ""))} inputMode="decimal" className="h-9 w-full rounded-md border border-solid border-slate-300 px-3 text-sm outline-none focus:border-[#02665e]" />
+                <input value={amount} placeholder="Enter actual amount" onChange={(e) => setAmount(e.target.value)} inputMode="decimal" className="h-9 w-full rounded-md border border-solid border-slate-300 px-3 text-sm outline-none focus:border-[#02665e]" />
               </label>
               <div>
                 <span className="mb-1 block text-xs font-semibold text-slate-600">Paid by</span>
-                <div className="grid grid-cols-2 gap-1.5">
+                {zero ? <p className="m-0 py-2 text-xs text-neutral-600">No balance payment</p> : <div className="grid grid-cols-2 gap-1.5">
                   {([["BANK", "Bank transfer"], ["MOBILE_MONEY", "Mobile money"]] as const).map(([key, label]) => (
-                    <button key={key} type="button" onClick={() => setMethod(key)}
+                    <button key={key} type="button" aria-pressed={method === key} onClick={() => setMethod(key)}
                       className={`h-9 cursor-pointer rounded-md border border-solid text-[13px] font-semibold [font-family:inherit] ${method === key ? "border-[#02665e] bg-[#02665e]/5 text-[#02665e]" : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"}`}>{label}</button>
                   ))}
-                </div>
+                </div>}
               </div>
             </div>
             {side === "TENANT" ? (
@@ -203,13 +232,13 @@ export default function MoveInPanel({ side, view, base, onChanged }: { side: Sid
               </div>
             ) : null}
             <div className="mt-3 flex flex-wrap gap-2">
-              <button type="button" disabled={busy === "confirm"} onClick={confirm} className={primary}>
-                {busy === "confirm" ? <Loader2 className="h-4 w-4 animate-spin" /> : <ShieldCheck className="h-4 w-4" />} Confirm move-in
+              {amount.trim() && Number.isFinite(Number(amount)) && Number(amount) !== m.balanceDue && <p className="m-0 w-full text-xs font-medium text-amber-800">This differs from the lease balance. Confirm only the actual amount.</p>}
+              <button type="button" disabled={Boolean(busy) || problem || uploading} onClick={confirm} className={primary}>
+                {busy === "confirm" ? <Loader2 className="h-4 w-4 animate-spin" /> : <ShieldCheck className="h-4 w-4" />} {late ? "Save my confirmation" : "Confirm move-in"}
               </button>
-              <button type="button" onClick={() => setProblem(true)} className={`${btn} border-0 bg-transparent text-red-700 hover:bg-red-50`}>Report a problem</button>
+              {problem && <span className="self-center text-xs text-neutral-600">Finish or close the problem report first.</span>}
             </div>
           </div>
-        ) : null
       ) : null}
 
       {/* Problem */}
@@ -279,7 +308,7 @@ export default function MoveInPanel({ side, view, base, onChanged }: { side: Sid
       ) : null}
 
       {/* Problems: report button, the just-reported note and every report with where it stands, in one card */}
-      {!problem && (canReport || reported || myReports.length) ? (
+      {!problem ? (
         <section aria-label="Problems" className={`overflow-hidden rounded-lg border border-solid bg-white ${reported === "EMERGENCY" || openDanger ? "border-red-200" : "border-slate-200"}`}>
           <header className="flex items-center gap-2 px-3 py-2.5">
             <span className={`grid size-7 shrink-0 place-items-center rounded-md ${openDanger ? "bg-red-50 text-red-600" : "bg-slate-100 text-slate-500"}`}><AlertTriangle className="h-3.5 w-3.5" aria-hidden /></span>
@@ -287,8 +316,8 @@ export default function MoveInPanel({ side, view, base, onChanged }: { side: Sid
               Problems{myReports.length ? <span className="ml-1.5 font-normal text-slate-500">{openCount ? `${openCount} open` : "all closed"}</span> : null}
             </p>
             {canReport ? (
-              <button type="button" onClick={() => { setProblem(true); setReported(null); }} className={`${btn} h-8 border border-solid border-red-200 bg-white px-2.5 text-red-700 hover:bg-red-50`}>Report a problem</button>
-            ) : null}
+              <button type="button" disabled={Boolean(busy)} onClick={() => { setProblem(true); setReported(null); }} className={`${btn} h-8 border border-solid border-red-200 bg-white px-2.5 text-red-700 hover:bg-red-50`}>Report a problem</button>
+            ) : <span className="text-xs text-neutral-500">{closed ? "Booking closed" : "No further reports available at this stage"}</span>}
           </header>
 
           {/* Just reported: in danger, the police number stays one tap away */}
@@ -340,9 +369,11 @@ export default function MoveInPanel({ side, view, base, onChanged }: { side: Sid
             {uploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Camera className="h-4 w-4" />} {uploading ? "Saving photos…" : photoCount ? "Add more" : "Add photos"}
           </button>
         </div>
-      ) : null}
+      ) : <p className="m-0 flex items-center gap-2 rounded-md border border-solid border-neutral-200 p-3 text-xs text-neutral-600">
+        <Camera className="size-4" aria-hidden />Condition photos · {closed ? "Uploads closed. See booking activity for saved photos." : "Uploads open at move-in."}
+      </p>}
 
-      {error ? <p className="m-0 text-[13px] text-red-700">{error}</p> : null}
+      {error ? <p role="alert" className="m-0 text-[13px] text-red-700">{error}</p> : null}
     </div>
   );
 }

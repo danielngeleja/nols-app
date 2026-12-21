@@ -11,7 +11,7 @@
  *  - Condition photos are attached by either side as evidence.
  */
 import { z } from "zod";
-import { moveTenancy, TenancyError, type TenancySide } from "./tenancyService.js";
+import { acceptsLateHandover, moveTenancy, TenancyError, type TenancySide } from "./tenancyService.js";
 import { isTerminalTenancyStatus, isTenancyStatus } from "./tenancyState.js";
 import { syncLongStayRevenue } from "../revenueRecognition.js";
 
@@ -19,14 +19,17 @@ export const AUTO_CONFIRM_HOURS = 72;
 /** No confirmation at all this long after move-in day: a human should call. */
 export const SILENT_MOVE_IN_DAYS = 7;
 
+const declaredBalance = z.union([z.number(), z.string().trim().regex(/^[0-9]+(?:[.][0-9]+)?$/)])
+  .pipe(z.coerce.number().min(0));
+
 export const landlordConfirmSchema = z.object({
-  balanceAmount: z.coerce.number().min(0),
-  method: z.enum(["BANK", "MOBILE_MONEY"]),
+  balanceAmount: declaredBalance,
+  method: z.enum(["BANK", "MOBILE_MONEY", "NONE"]),
 }).strict();
 
 export const tenantConfirmSchema = z.object({
-  balanceAmount: z.coerce.number().min(0),
-  method: z.enum(["BANK", "MOBILE_MONEY"]),
+  balanceAmount: declaredBalance,
+  method: z.enum(["BANK", "MOBILE_MONEY", "NONE"]),
   keysReceived: z.literal(true),
   matchesListing: z.literal(true),
 }).strict();
@@ -83,22 +86,40 @@ export async function finishMoveIn(db: any, tenancy: any, by: "BOTH" | "AUTO_LAN
 }
 
 export async function confirmMoveIn(db: any, tenancy: any, side: TenancySide, userId: number, input: any, now = new Date()) {
-  if (tenancy.status !== "MOVE_IN") throw new TenancyError(tenancy.status === "RESERVED" ? "You can confirm on move-in day." : "Move-in cannot be confirmed now.", 409);
+  const late = acceptsLateHandover(tenancy);
+  if (!late && tenancy.status !== "MOVE_IN") throw new TenancyError(tenancy.status === "RESERVED" ? "You can confirm on move-in day." : "Move-in cannot be confirmed now.", 409);
   const already = side === "LANDLORD" ? tenancy.landlordConfirmedAt : tenancy.tenantConfirmedAt;
   if (already) throw new TenancyError("You already confirmed move-in.", 409);
   const amount = Number(input.balanceAmount);
+  if (input.method === "NONE" && amount !== 0) throw new TenancyError("Select how the balance was paid.");
   if (!wellFormedAmount(amount, tenancy.currency)) throw new TenancyError("Enter the amount as it was paid.");
   if (amount > Number(tenancy.balanceDue) * 2 + 1) throw new TenancyError("That amount is far above the lease balance. Check it and try again.");
 
   const data = side === "LANDLORD"
     ? { landlordBalanceAmount: amount, landlordBalanceMethod: input.method, landlordConfirmedAt: now }
     : { tenantBalanceAmount: amount, tenantBalanceMethod: input.method, tenantKeysReceived: true, tenantMatchesListing: true, tenantConfirmedAt: now };
+  // A late declaration fills only this party's empty slot. Never replay activation,
+  // revenue recognition or a payout approval, even when both slots are now filled.
+  const mismatch = late && (Boolean(tenancy.balanceMismatch) || balanceMismatch({ ...tenancy, ...data }));
+  const review = mismatch && tenancy.payoutStatus === "READY";
   const result = await db.tenancy.updateMany({
-    where: { id: tenancy.id, status: "MOVE_IN", version: tenancy.version, ...(side === "LANDLORD" ? { landlordConfirmedAt: null } : { tenantConfirmedAt: null }) },
-    data: { ...data, version: { increment: 1 } },
+    where: {
+      id: tenancy.id, status: tenancy.status, version: tenancy.version,
+      ...(late ? { moveInConfirmedAt: tenancy.moveInConfirmedAt, payoutStatus: tenancy.payoutStatus } : {}),
+      ...(side === "LANDLORD" ? { landlordConfirmedAt: null } : { tenantConfirmedAt: null }),
+    },
+    data: {
+      ...data, version: { increment: 1 },
+      ...(late ? { balanceMismatch: mismatch } : {}),
+      ...(review ? { payoutStatus: "REVIEW" } : {}),
+    },
   });
   if (result.count !== 1) throw new TenancyError("This changed a moment ago. Refresh and try again.", 409);
-  await db.tenancyEvent.create({ data: { tenancyId: tenancy.id, actorId: userId, actorRole: side, type: "MOVE_IN_CONFIRMED", data: { balanceAmount: amount, method: input.method } } });
+  await db.tenancyEvent.create({ data: {
+    tenancyId: tenancy.id, actorId: userId, actorRole: side, type: "MOVE_IN_CONFIRMED",
+    data: { balanceAmount: amount, method: input.method, ...(late ? { afterActivation: true, mismatch } : {}) },
+  } });
+  if (late) return { let: false, late: true, mismatch };
 
   const fresh = await db.tenancy.findUnique({ where: { id: tenancy.id } });
   if (fresh?.status === "MOVE_IN" && fresh.landlordConfirmedAt && fresh.tenantConfirmedAt) {

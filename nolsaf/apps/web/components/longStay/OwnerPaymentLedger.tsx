@@ -13,6 +13,7 @@ type PaymentBooking = {
   status: string;
   currency: string | null;
   landlordMoveInConfirmed?: boolean;
+  needsHandover?: boolean;
   landlordPayment?: {
     paidAt: string | null;
     balanceDue: number | null;
@@ -53,9 +54,9 @@ function paymentInfo(booking: PaymentBooking) {
   const code = payment?.payoutStatus || "NONE";
   const waiting = booking.status === "AWAITING_PAYMENT" && !payment?.paidAt;
   const stage: Stage = stageForStatus[code] ?? (waiting ? "payment" : "other");
-  const handover = stage === "held" && booking.status === "MOVE_IN" && booking.landlordMoveInConfirmed === false;
+  const handover = booking.needsHandover ?? (booking.status === "MOVE_IN" && booking.landlordMoveInConfirmed === false);
   const label = OWNER_PAYOUT[code]?.label ?? (waiting ? "Awaiting payment" : "No payout recorded");
-  const detail = handover ? "Confirm the move-in balance and handover once the tenant has moved in."
+  const detail = handover ? "Complete your handover record with the balance you received. " + (OWNER_PAYOUT[code]?.detail ?? "")
     : booking.status === "DISPUTED" && stage === "held" ? "Your payout is on hold while NoLSAF reviews the reported issue."
     : OWNER_PAYOUT[code]?.detail ?? (waiting ? "The tenant still needs to pay the first month." : "Open the booking for the full payment history.");
   return { booking, payment, stage, handover, label, detail };
@@ -119,7 +120,7 @@ function PaymentRow({ row }: { row: Row }) {
             <span className={"inline-flex items-center gap-1.5 rounded px-2 py-1 text-xs font-semibold " + tone}>
               <span className="size-1.5 shrink-0 rounded-full bg-current" />{label}
             </span>
-            {handover && <span className="text-xs font-semibold text-amber-800">Confirm move-in</span>}
+            {handover && <span className="text-xs font-semibold text-amber-800">Handover pending</span>}
           </span>
           <span className="col-span-2 min-w-0 text-xs text-slate-500 @4xl:col-span-1 @4xl:text-right">
             {released ? <>

@@ -79,12 +79,17 @@ export default function OfferLeasePanel({ side, view, base, onChanged, section }
       <section aria-label={status === "RESERVED" ? "Booking support" : "Move-in confirmation"} className="mt-4 space-y-2 rounded-lg border border-solid border-slate-200 bg-slate-50 p-3.5">
         {status === "RESERVED" && <h3 className="m-0 text-sm font-bold text-slate-900">Booking support</h3>}
         <MoveInPanel side={side} view={view} base={base} onChanged={onChanged} />
-        {status === "RESERVED" && <StayLifecyclePanel section={section === "handover" ? "handover" : undefined} side={side} view={view} base={base} onChanged={onChanged} />}
+        <StayLifecyclePanel section={section === "handover" ? "handover" : undefined} side={side} view={view} base={base} onChanged={onChanged} />
       </section>
     </>
   );
   else if (["ACTIVE", "ENDING", "OVERDUE", "DISPUTED"].includes(status) && view.money) body = <><MoveInPanel side={side} view={view} base={base} onChanged={onChanged} /><div className="mt-3"><StayLifecyclePanel section={section === "handover" ? "handover" : undefined} side={side} view={view} base={base} onChanged={onChanged} /></div></>;
-  else if ((status === "ENDED" || (status === "CANCELLED" && view.cancellation)) && view.money) body = <StayLifecyclePanel section={section === "handover" ? "handover" : undefined} side={side} view={view} base={base} onChanged={onChanged} />;
+  else if ((status === "ENDED" || status === "CANCELLED") && view.money) body = (
+    <>
+      {view.moveIn?.confirmedAt && <MoveInPanel side={side} view={view} base={base} onChanged={onChanged} />}
+      <StayLifecyclePanel section={section === "handover" ? "handover" : undefined} side={side} view={view} base={base} onChanged={onChanged} />
+    </>
+  );
   const bodySection = status === "OFFERED" ? "overview" : ["ACCEPTED", "AWAITING_PAYMENT"].includes(status) ? "agreement" : "handover";
   const showBody = Boolean(body && (!section || section === bodySection));
   const showArchive = archivedLease && (!section || section === "agreement");
