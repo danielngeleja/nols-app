@@ -84,10 +84,13 @@ export default function MoveInPanel({ side, view, base, onChanged }: { side: Sid
   const mismatch = mi.balanceMismatch || [mi.landlordBalanceAmount, mi.tenantBalanceAmount]
     .some(value => value != null && value !== m.balanceDue);
   const confirmed = Number(Boolean(mine)) + Number(Boolean(theirs));
+  const tenant = side === "TENANT";
   const declarations = [
-    { label: "Owner received", self: side === "LANDLORD", at: mi.landlordConfirmedAt, value: mi.landlordBalanceAmount, via: mi.landlordBalanceMethod },
-    { label: "Tenant paid", self: side === "TENANT", at: mi.tenantConfirmedAt, value: mi.tenantBalanceAmount, via: mi.tenantBalanceMethod },
+    { label: tenant ? "Your payment" : "Tenant payment", self: tenant, at: mi.tenantConfirmedAt, value: mi.tenantBalanceAmount, via: mi.tenantBalanceMethod },
+    { label: tenant ? "Owner receipt" : "Your receipt", self: !tenant, at: mi.landlordConfirmedAt, value: mi.landlordBalanceAmount, via: mi.landlordBalanceMethod },
   ];
+  const locked = !canConfirm && ((!mine && !saved) || view.status === "DISPUTED");
+  const waiting = view.status === "MOVE_IN" && mine && !theirs;
   const unavailable = closed ? "This booking is closed." : view.status === "DISPUTED"
     ? "Confirmation is paused while NoLSAF reviews the dispute. You can still add evidence."
     : view.status === "RESERVED" ? "Confirmation opens on move-in day." : "Contact NoLSAF to check the handover record.";
@@ -168,52 +171,73 @@ export default function MoveInPanel({ side, view, base, onChanged }: { side: Sid
   return (
     <div className="space-y-3">
       <section aria-label="Handover and settlement" className="@container overflow-hidden rounded-md border border-solid border-neutral-200 bg-white">
-        <header className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-3">
+        <header className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
           <h3 className="m-0 flex items-center gap-2 text-sm font-bold text-neutral-950"><Home className="size-4 text-teal-700" aria-hidden />Handover &amp; settlement</h3>
-          <span className={"rounded px-2 py-1 text-xs font-semibold " + (mismatch ? "bg-amber-50 text-amber-900" : confirmed === 2 ? "bg-emerald-50 text-emerald-800" : "bg-neutral-100 text-neutral-700")}>
-            {confirmed} of 2 confirmed{mismatch ? " · Balance differs" : ""}
+          <span role="status" className={"text-xs font-semibold tabular-nums " + (mismatch ? "text-amber-800" : "text-teal-800")}>
+            {confirmed} of 2 confirmed
           </span>
         </header>
-        <div className="grid gap-px border-0 border-y border-solid border-neutral-200 bg-neutral-200 @2xl:grid-cols-3">
-          <div className="bg-neutral-50 px-3.5 py-3">
-            <p className="m-0 text-xs font-medium text-neutral-600">Lease balance at move-in</p>
-            <p className="my-1 text-sm font-bold tabular-nums">{money(m.balanceDue, m.currency)}</p>
-            <p className="m-0 text-[11px] text-neutral-500">Direct payment to owner</p>
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-0 border-y border-solid border-teal-100 bg-[#f1f8f6] px-4 py-3">
+          <div>
+            <p className="m-0 text-[13px] font-semibold text-teal-950">Move-in balance</p>
+            <p className="m-0 text-xs text-teal-800">{m.balanceDue === 0 ? "No balance due" : "Direct payment to owner"}</p>
           </div>
-          {declarations.map(entry => <div key={entry.label} className="bg-white px-3.5 py-3">
-            <p className="m-0 text-xs font-medium text-neutral-600">{entry.label}{entry.self && " · You"}</p>
-            <p className={"my-1 flex items-center gap-1.5 text-sm font-bold tabular-nums " + (entry.value != null && entry.value !== m.balanceDue ? "text-amber-800" : "text-neutral-900")}>
-              {entry.at && <CheckCircle2 aria-hidden className="size-3.5 text-teal-700" />}
-              {entry.value != null ? money(entry.value, m.currency) : entry.at ? "Confirmed" : closed ? "Not recorded" : "Pending"}
-            </p>
-            <p className="m-0 text-[11px] text-neutral-500">{entry.at ?
-              [day(entry.at), entry.via === "BANK" ? "Bank transfer" : entry.via === "MOBILE_MONEY" ? "Mobile money" : entry.via === "NONE" ? "No payment" : ""].filter(Boolean).join(" · ")
-              : entry.self && canConfirm ? "Complete below" : "No confirmation recorded"}</p>
-          </div>)}
+          <strong className="break-all text-lg font-bold tabular-nums tracking-tight text-teal-950">{money(m.balanceDue, m.currency)}</strong>
         </div>
-        <div className="space-y-1.5 px-3.5 py-3 text-xs leading-5 text-neutral-600" role="status">
-          {saved && <p className="m-0 font-semibold text-teal-800">Your confirmation has been saved.</p>}
-          {mi.confirmedAt && <p className="m-0 font-medium text-neutral-800">
-            {mi.confirmedBy === "ADMIN" ? "NoLSAF confirmed move-in" : mi.confirmedBy === "BOTH" ? "Both parties confirmed move-in" : mi.confirmedBy?.startsWith("AUTO_") ? "Move-in confirmed automatically after 72 hours" : "Move-in recorded"} · {day(mi.confirmedAt)}
-          </p>}
-          {late && confirmed < 2 && <p className="m-0">The lease is in effect. Each party can still record their own confirmation without changing the move-in date.</p>}
-          {view.status === "MOVE_IN" && mine && !theirs && <p className="m-0">Your confirmation is saved. Waiting for the other party. If they do not reply within 72 hours, move-in counts as confirmed.</p>}
-          {!canConfirm && ((!mine && !saved) || view.status === "DISPUTED") && <p className="m-0 inline-flex items-center gap-2"><Lock aria-hidden className="size-3.5 shrink-0" />{unavailable}</p>}
-          {mismatch && <p className="m-0 font-medium text-amber-800">A declaration differs from the lease. Check the amounts and report any error to NoLSAF.</p>}
-          {mine && canReport && <p className="m-0">Your entry is saved. Use Report a problem to request a correction.</p>}
-          {!canConfirm && !mine && !saved && <button type="button" disabled className={outline}>Confirm move-in</button>}
-          {confirmed === 2 && !mismatch && <p className="m-0 font-medium text-emerald-800">Both confirmations are recorded.</p>}
-        </div>
-      </section>
-
-      {canConfirm ? (
-          <div className="rounded-md border border-solid border-slate-200 p-3">
-            <p className="m-0 text-[13px] font-semibold text-slate-900">{side === "TENANT" ? "Confirm your handover and payment" : "Confirm the balance you received"}</p>
-            <p className="m-0 mt-0.5 text-[12.5px] text-slate-500">The lease balance is {money(m.balanceDue, m.currency)}. Enter what was actually {side === "TENANT" ? "paid" : "received"}.</p>
-            <div className="mt-2 grid gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)]">
+        <ol className="m-0 list-none px-4 py-1">
+          {declarations.map((entry, index) => {
+            const differs = entry.value != null && entry.value !== m.balanceDue;
+            const Icon = differs ? AlertTriangle : entry.at ? Check : closed ? Lock : Clock3;
+            const methodLabel = entry.via === "BANK" ? "Bank transfer" : entry.via === "MOBILE_MONEY" ? "Mobile money" : entry.via === "NONE" ? "No payment" : "";
+            return (
+              <li key={entry.label} className="relative flex items-center gap-3">
+                <span aria-hidden className={"absolute left-3 h-1/2 w-px " + (index === 0 ? "bottom-0 " : "top-0 ") + (mismatch ? "bg-amber-300" : confirmed === 2 ? "bg-teal-500" : "bg-slate-300")} />
+                <span aria-hidden className={"relative grid size-6 shrink-0 place-items-center rounded-full ring-2 ring-white " +
+                  (differs ? "bg-amber-100 text-amber-900" : entry.at ? "bg-teal-700 text-white" : "bg-slate-100 text-slate-500")}>
+                  <Icon className="size-3.5" strokeWidth={2.5} />
+                </span>
+                <div className={"flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-3 gap-y-1 py-3 " +
+                  (index === 0 ? "border-0 border-b border-solid border-neutral-100" : "")}>
+                  <div>
+                    <p className="m-0 text-[13px] font-semibold text-neutral-900">{entry.label}</p>
+                    {entry.at && <p className="mb-0 mt-0.5 text-xs text-slate-600">
+                      <span className="sr-only">Confirmed </span>{[day(entry.at), methodLabel].filter(Boolean).join(" · ")}
+                    </p>}
+                  </div>
+                  {entry.at ? (
+                    <strong className={"ml-auto break-all text-sm tabular-nums " + (differs ? "text-amber-800" : "text-neutral-950")}>
+                      {entry.value == null ? "Confirmed" : money(entry.value, m.currency)}
+                    </strong>
+                  ) : (
+                    <span className="ml-auto rounded bg-slate-100 px-2 py-1 text-xs font-medium text-slate-600">
+                      {closed ? "Not recorded" : entry.self && saved ? "Saved" : entry.self && canConfirm ? "Confirm below" : "Pending"}
+                    </span>
+                  )}
+                </div>
+              </li>
+            );
+          })}
+        </ol>
+        {(locked || mismatch || waiting || (!tenant && (mi.confirmedAt || (mine && canReport)))) && (
+          <div className="space-y-1 border-0 border-t border-solid border-neutral-100 px-4 py-2.5 text-xs leading-5 text-neutral-600" role="status">
+            {!tenant && mi.confirmedAt && <p className="m-0 font-medium text-neutral-800">
+              {mi.confirmedBy === "ADMIN" ? "NoLSAF confirmed move-in" : mi.confirmedBy === "BOTH" ? "Both parties confirmed move-in" : mi.confirmedBy?.startsWith("AUTO_") ? "Move-in confirmed automatically after 72 hours" : "Move-in recorded"} · {day(mi.confirmedAt)}
+            </p>}
+            {!tenant && late && confirmed < 2 && <p className="m-0">Pending confirmations won’t change the move-in date.</p>}
+            {waiting && <p className="m-0">Move-in is confirmed automatically if the {tenant ? "owner" : "tenant"} does not respond within 72 hours.</p>}
+            {locked && <p className="m-0 flex items-center gap-2"><Lock aria-hidden className="size-3.5 shrink-0" />{unavailable}</p>}
+            {locked && !mine && !saved && <button type="button" disabled className={outline}>Confirm move-in</button>}
+            {mismatch && <p className="m-0 font-medium text-amber-800">The recorded amount differs from the lease balance. Report any error to NoLSAF.</p>}
+            {!tenant && mine && canReport && <p className="m-0">Use Report a problem to request a correction.</p>}
+          </div>
+        )}
+        {canConfirm && (
+          <div className="border-0 border-t border-solid border-neutral-200 px-4 py-3">
+            <p className="m-0 text-[13px] font-semibold text-slate-900">{tenant ? "Confirm your handover" : "Confirm your receipt"}</p>
+            <div className="mt-2 grid gap-2 @lg:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)]">
               <label className="block">
                 <span className="mb-1 block text-xs font-semibold text-slate-600">Amount ({m.currency})</span>
-                <input value={amount} placeholder="Enter actual amount" onChange={(e) => setAmount(e.target.value)} inputMode="decimal" className="h-9 w-full rounded-md border border-solid border-slate-300 px-3 text-sm outline-none focus:border-[#02665e]" />
+                <input value={amount} placeholder={tenant ? "Amount paid" : "Amount received"} onChange={(e) => setAmount(e.target.value)} inputMode="decimal" className="h-9 w-full rounded-md border border-solid border-slate-300 px-3 text-sm outline-none focus:border-[#02665e]" />
               </label>
               <div>
                 <span className="mb-1 block text-xs font-semibold text-slate-600">Paid by</span>
@@ -239,7 +263,8 @@ export default function MoveInPanel({ side, view, base, onChanged }: { side: Sid
               {problem && <span className="self-center text-xs text-neutral-600">Finish or close the problem report first.</span>}
             </div>
           </div>
-      ) : null}
+        )}
+      </section>
 
       {/* Problem */}
       {problem && view.problems ? (
