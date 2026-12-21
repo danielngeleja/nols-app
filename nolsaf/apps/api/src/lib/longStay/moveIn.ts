@@ -20,7 +20,7 @@ export const AUTO_CONFIRM_HOURS = 72;
 export const SILENT_MOVE_IN_DAYS = 7;
 
 const declaredBalance = z.union([z.number(), z.string().trim().regex(/^[0-9]+(?:[.][0-9]+)?$/)])
-  .pipe(z.coerce.number().min(0));
+  .pipe(z.coerce.number<string | number>().min(0));
 
 export const landlordConfirmSchema = z.object({
   balanceAmount: declaredBalance,
