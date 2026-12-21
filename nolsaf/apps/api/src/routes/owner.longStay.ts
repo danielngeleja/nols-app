@@ -192,7 +192,15 @@ router.get("/inspections", asyncHandler(async (req: AuthedRequest, res: Response
   });
   const failedHomes = new Set<number>();
   const seen = new Set<number>();
-  const items = [];
+  const items: Array<{
+    ref: string;
+    title: string;
+    district: string | null;
+    status: string;
+    reason: string;
+    hasFailure: boolean;
+    corrected: boolean;
+  }> = [];
   for (const visit of [...visits].reverse()) {
     if (visit.status === "PASSED") failedHomes.delete(visit.propertyId);
     if (visit.status === "FAILED") failedHomes.add(visit.propertyId);
