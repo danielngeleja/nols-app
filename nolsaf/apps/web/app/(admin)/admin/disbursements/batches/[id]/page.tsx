@@ -113,6 +113,7 @@ const RISK_TONE: Record<string, Tone> = { LOW: "grey", MEDIUM: "amber", HIGH: "r
 /** Plain reasons for each risk flag the scorer can raise. */
 const RISK_FLAG_LABELS: Record<string, string> = {
   RECENT_ACCOUNT_CHANGE: "Payout account changed recently",
+  RECENT_SIGN_IN_RESET: "Two-step sign-in reset by staff recently",
   PAYEE_HAS_PRIOR_PAYOUT_ELSEWHERE: "This payee was paid to a different account before",
   FIRST_PAYOUT_TO_BENEFICIARY: "First payout to this account",
   AMOUNT_ABOVE_NORMAL_RANGE: "Amount is above this payee's usual range",

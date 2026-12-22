@@ -9,6 +9,8 @@
  * availability code uses.
  */
 
+import { nextFestive, type Festive } from "./stayCalendar";
+
 const DAY_MS = 24 * 60 * 60 * 1000;
 const EAT_OFFSET_MS = 3 * 60 * 60 * 1000;
 
@@ -172,6 +174,20 @@ export function parseStay(text: string, now: Date = new Date()): StayRequest {
     push(m.index ?? 0, (m.index ?? 0) + m[0].length, addDays(today, ahead), true);
   });
 
+  // Holidays by name, only when no dates were written ("Christmas, 24 to 27 December" has its own).
+  let festive = false;
+  if (!found.length) {
+    const christmas = /\b(christmas|x-?mas|krismasi|noeli)\b/.test(source);
+    const newYear = /\b(new years?( eve)?|mwaka mpya)\b/.test(source);
+    const named: Festive | null = (christmas && newYear) || /\b(festive season|holiday season|over the holidays|sikukuu za mwisho wa mwaka)\b/.test(source)
+      ? "holidays" : christmas ? "christmas" : newYear ? "newYear" : /\b(easter|pasaka)\b/.test(source) ? "easter" : null;
+    if (named) {
+      const range = nextFestive(named, today);
+      found.push({ at: 0, end: 1, date: range.checkIn, yearGiven: true }, { at: 1, end: 2, date: range.checkOut, yearGiven: true });
+      festive = true;
+    }
+  }
+
   // Length of stay
   let nights: number | null = null;
   const nightsMatch =
@@ -205,7 +221,8 @@ export function parseStay(text: string, now: Date = new Date()): StayRequest {
 
   const checkIn = settle(found[0]);
   let checkOut: Date;
-  if (found.length > 1 && !(nights && !weekend && found[1].date.getTime() === found[0].date.getTime())) {
+  // "Christmas for 5 nights": the holiday says when, the nights say how long.
+  if (found.length > 1 && !(festive && nights) && !(nights && !weekend && found[1].date.getTime() === found[0].date.getTime())) {
     checkOut = settle(found[1]);
     // "28 dec to 2 jan": the second date rolls into the next year.
     if (!found[1].yearGiven && checkOut.getTime() <= checkIn.getTime()) {

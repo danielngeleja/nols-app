@@ -20,6 +20,7 @@ const m = vi.hoisted(() => ({
 
 vi.mock("@nolsaf/prisma", () => ({
   prisma: {
+    adminAudit: { findFirst: vi.fn(async () => null) },
     user: { findFirst: m.user },
     disbursement: { count: m.count, aggregate: m.aggregate, findMany: m.findMany },
     payoutRelease: { groupBy: m.groupBy },

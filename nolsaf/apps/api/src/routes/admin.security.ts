@@ -25,6 +25,7 @@ import { revokeUserAuthorization } from "../lib/authorizationInvalidation.js";
 import { invalidateAuthSessionCacheForUser } from "../lib/authSessionCache.js";
 import { getRedis } from "../lib/redis.js";
 import { hasFinanceGrant } from "../lib/financeGrantStore.js";
+import { resetSignIn, signInResetFields } from "../lib/staffSignInReset.js";
 import { approveRecovery } from "../lib/privilegedRecovery.js";
 import { buildPostureSnapshot, readFleetPosture } from "../lib/security/posture.js";
 import { proxyClientIpStats } from "../lib/proxyClientIp.js";
@@ -43,7 +44,6 @@ import {
   payoutHoldState,
   readAccountControl,
   releasePayouts,
-  resetSecondFactors,
 } from "../lib/security/accountControls.js";
 
 import { incidentRecord, transactionHistory } from "../lib/security/transactionHistory.js";
@@ -605,13 +605,13 @@ router.post("/accounts/step-up/clear", requireAct, asyncHandler(async (req, res)
 }));
 
 router.post("/accounts/reset-mfa", requireAct, asyncHandler(async (req, res) => {
-  const body = parse(userAction, req.body, res);
+  const body = parse(z.object({ userId: z.number().int().positive(), incidentRef, ...signInResetFields }), req.body, res);
   if (!body || !notSelf(req, res, body.userId)) return;
   const u = await existingUser(res, body.userId);
   if (!u) return;
   if (u.role === "ADMIN") return res.status(400).json({ error: "Admin passkeys are replaced through approved recovery, so an admin is never left with no way in." });
-  await recorded(req, "SECURITY_MFA_RESET", `user:${body.userId}`, { reason: body.reason, incidentRef: body.incidentRef ?? null });
-  const done = await control(res, () => resetSecondFactors(body.userId));
+  await recorded(req, "SECURITY_MFA_RESET", `user:${body.userId}`, { reason: body.reason, checks: body.checks, incidentRef: body.incidentRef ?? null });
+  const done = await control(res, () => resetSignIn({ userId: body.userId, adminId: actorOf(req).id, checks: body.checks, reason: body.reason }));
   if (!res.headersSent) res.json({ ok: true, ...(done as object) });
 }));
 

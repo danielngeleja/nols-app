@@ -3,21 +3,17 @@
 import { useState, useRef, useEffect, useCallback, useMemo } from "react";
 import { usePathname } from "next/navigation";
 import { renderWithMentions, stripMentions, type MentionTone } from "@/lib/twigaMentions";
+import { twigaTopicsFor, type TwigaHello } from "@/lib/twigaTopics";
+import { twigaHellos } from "@/lib/twigaHello";
+import { readRecentStays } from "@/lib/recentStays";
+import TwigaWelcome, { TwigaHeadline } from "@/components/twiga/TwigaWelcome";
+import TwigaNudge, { TwigaLive } from "@/components/twiga/TwigaNudge";
+import BrandMark from "@/components/BrandMark";
+import "@/components/twiga/twiga.css";
 import {
-  ArrowDown, ArrowUpRight, AtSign, Bell, Building2, Check, CheckCheck, ChevronDown, Clock3, Copy, Globe, Headphones, LogIn, MapPin, Maximize2, MessageCircle, UserPlus,
+  ArrowDown, ArrowUpRight, AtSign, Bell, Building2, Check, CheckCheck, ChevronDown, Clock3, Copy, Globe, Headphones, LogIn, MapPin, Maximize2, UserPlus,
   Minimize2, Send, ThumbsDown, ThumbsUp, X,
 } from "lucide-react";
-
-/** One short, page-aware prompt for the launcher nudge. */
-function nudgeFor(pathname: string | null): string {
-  const p = pathname || "";
-  if (p.startsWith("/public/properties")) return "Looking for a stay? Ask Twiga for options that fit.";
-  if (p.startsWith("/public/nolscope")) return "Questions about trip costs? Twiga can explain them.";
-  if (p.startsWith("/public/tour-packages")) return "Not sure which tour fits? Ask Twiga.";
-  if (p.startsWith("/public/group-stays")) return "Planning for a group? Twiga can walk you through it.";
-  if (p.startsWith("/account")) return "Need help with a booking? Ask Twiga.";
-  return "Hi, I'm Twiga. Ask me anything about your trip.";
-}
 
 /*
  * Twiga support widget.
@@ -30,11 +26,10 @@ function nudgeFor(pathname: string | null): string {
  * Earlier revisions of this file invented their own ink and accent colours,
  * which is why the widget never sat properly next to the rest of the product.
  *
- * The panel itself is a dark surface so it reads as a layer above whatever
- * page it opens on. It has two moods: teal-black with emerald accents while
- * Twiga is answering, warm amber-black once NoLSAF Support has the chat (see
- * `theme` in the component). The launcher
- * keeps brand green so it is findable on light pages.
+ * A deep green header over a white conversation, like the rest of the product.
+ * Once NoLSAF Support has the chat the header and actions turn amber (see
+ * `theme` in the component). The opening screen is TwigaWelcome, and the
+ * questions it offers live in lib/twigaTopics.ts.
  *
  * Preflight is disabled in this project, so every button carries an explicit
  * background and border, and every border is declared `border-solid`. Without
@@ -52,20 +47,8 @@ function nudgeFor(pathname: string | null): string {
  */
 
 const API_BASE_URL = "";
-const BRAND_MARK = "/assets/NoLS2025-04.png";
-
-/**
- * The NoLSAF mark, served straight from /public.
- *
- * A plain img rather than next/image on purpose: this is a decorative 18 to
- * 28 pixel avatar, so the optimizer saves nothing, and routing it through
- * /_next/image adds a request that can fail independently of the asset itself.
- * A static file reference cannot break that way.
- */
-const BrandMark = ({ className = "" }: { className?: string }) => (
-  // eslint-disable-next-line @next/next/no-img-element
-  <img src={BRAND_MARK} alt="" aria-hidden className={`object-contain ${className}`} />
-);
+/** For browser notifications, which need an image file. On the page the mark is the BrandMark vector. */
+const NOTIFICATION_ICON = "/assets/NoLS2025-04.png";
 
 interface MessageLink {
   label: string;
@@ -80,6 +63,8 @@ interface Message {
   timestamp: Date | string;
   links?: MessageLink[];
   followUps?: string[];
+  /** Dates and party as booking parameters, for the stays named in the reply. */
+  trip?: string | null;
   reaction?: "like" | "dislike" | null;
   /** Twiga asked an anonymous visitor to sign in before a person can join. */
   signInRequired?: boolean;
@@ -215,33 +200,6 @@ function playChime() {
   }
 }
 
-/** Shown on an empty conversation instead of a wall of text in a bubble. */
-const STARTERS = [
-  "How do I book a property?",
-  "Where is my booking?",
-  "What payment methods do you accept?",
-  "Tell me about Zanzibar",
-];
-
-/**
- * Openers that match the page the visitor is standing on.
- *
- * A generic "How do I book a property?" is noise to someone already staring at
- * a checkout page. First matching rule wins; anything unmatched falls back to
- * STARTERS above.
- */
-const CONTEXT_STARTERS: Array<{ test: RegExp; context: string; starters: string[] }> = [
-  { test: /^\/(properties|property)\//, context: "Viewing a property", starters: ["Is this property available on my dates?", "What is the cancellation policy?", "How do I pay for this booking?"] },
-  { test: /^\/(properties|search)/, context: "Browsing stays", starters: ["Help me choose a place to stay", "Which areas are best for families?", "How do prices work here?"] },
-  { test: /^\/(checkout|book|booking)/, context: "Booking in progress", starters: ["What happens after I pay?", "Which payment methods can I use?", "Can I change my dates later?"] },
-  { test: /^\/(tours|tour)/, context: "Looking at tours", starters: ["What is included in this tour?", "How do I join a tour?", "Can I cancel a tour booking?"] },
-  { test: /^\/(transport|drivers?)/, context: "Transport", starters: ["How do airport pickups work?", "How much is transport in Dar es Salaam?", "Can I book a driver for a full day?"] },
-  { test: /^\/account\/bookings/, context: "Your bookings", starters: ["Where is my booking?", "How do I cancel this booking?", "I need my check-in code"] },
-  { test: /^\/account/, context: "Your account", starters: ["How do I update my details?", "How do refunds reach me?", "I cannot sign in"] },
-  { test: /^\/(nrms|owner)/, context: "For property owners", starters: ["What does NRMS cost?", "How do I list my property?", "How do owner payouts work?"] },
-  { test: /^\/(help|support|faq)/, context: "Help centre", starters: ["I need help with a payment", "How do cancellations work?", "Talk to a person"] },
-];
-
 /* ─────────────────────────────────────────────────────────────────────────
  * Message body
  * ──────────────────────────────────────────────────────────────────────── */
@@ -253,28 +211,28 @@ const CONTEXT_STARTERS: Array<{ test: RegExp; context: string; starters: string[
  * into one pre-wrapped paragraph made every reply a block you had to read end
  * to end to find the one line you wanted.
  */
-function MessageBody({ content, tone }: { content: string; tone: MentionTone }) {
+function MessageBody({ content, tone, trip }: { content: string; tone: MentionTone; trip?: string | null }) {
   const text = typeof content === "string" ? content : "";
   // Tagged properties and regions render as linked chips inside the prose.
-  const rich = (value: string) => renderWithMentions(value, tone);
+  const rich = (value: string) => renderWithMentions(value, tone, false, trip);
   const blocks = text.split(/\n{2,}/).filter((b) => b.trim().length > 0);
 
   // Never render an empty bubble. A message that looks blank is worse than one
   // formatted plainly, and the reader cannot tell it is a bug.
   if (blocks.length === 0) {
-    return <p className="whitespace-pre-wrap text-[13.5px] leading-relaxed">{rich(text)}</p>;
+    return <p className="m-0 whitespace-pre-wrap text-[13.5px] leading-relaxed">{rich(text)}</p>;
   }
 
   return (
-    <div className="space-y-2.5">
+    <div className="flex flex-col gap-2.5">
       {blocks.map((block, bi) => {
         const lines = block.split("\n").map((l) => l.trim()).filter(Boolean);
         // Measure the visible text, not the token syntax behind a chip.
-        const isList = lines.length > 1 && lines.every((l) => stripMentions(l).length <= 90);
+        const isList = lines.length > 1 && (lines.slice(1).every((l) => l.startsWith("- ")) || lines.every((l) => stripMentions(l).length <= 90));
 
         if (!isList) {
           return (
-            <p key={bi} className="text-[13.5px] leading-relaxed">
+            <p key={bi} className="m-0 text-[13.5px] leading-relaxed">
               {rich(lines.join(" "))}
             </p>
           );
@@ -289,19 +247,19 @@ function MessageBody({ content, tone }: { content: string; tone: MentionTone }) 
         const ordered = items.length > 1 && items.every((l) => /^\d+[.)]\s+/.test(l));
 
         return (
-          <div key={bi} className="space-y-1.5">
-            {heading && <p className="text-xs font-semibold leading-snug opacity-75">{rich(heading)}</p>}
+          <div key={bi} className="flex flex-col gap-1.5">
+            {heading && <p className="m-0 text-xs font-semibold leading-snug opacity-75">{rich(heading)}</p>}
             {ordered ? (
-              <ol className="space-y-1.5">
+              <ol className="m-0 flex list-none flex-col gap-1.5 p-0">
                 {items.map((line, li) => {
                   const [, number, rest] = line.match(/^(\d+)[.)]\s+([\s\S]*)$/) ?? [];
                   return (
                     <li key={li} className="flex gap-2.5 text-[13.5px] leading-snug">
                       <span
                         aria-hidden
-                        className="mt-px flex h-[18px] w-[18px] flex-shrink-0 items-center justify-center rounded-full bg-current text-[10px] font-semibold opacity-90"
+                        className={`mt-px flex h-[18px] w-[18px] flex-shrink-0 items-center justify-center rounded-full text-[10px] font-semibold ${tone === "onBrand" ? "bg-white" : tone === "agent" ? "bg-amber-700" : "bg-[#02665e]"}`}
                       >
-                        <span className="text-[#0c1614]">{number}</span>
+                        <span className={tone === "onBrand" ? "text-[#02665e]" : "text-white"}>{number}</span>
                       </span>
                       <span className="min-w-0 pt-px">{rich(rest ?? "")}</span>
                     </li>
@@ -309,7 +267,7 @@ function MessageBody({ content, tone }: { content: string; tone: MentionTone }) 
                 })}
               </ol>
             ) : (
-              <ul className="space-y-1">
+              <ul className="m-0 flex list-none flex-col gap-1 p-0">
                 {items.map((line, li) => (
                   <li key={li} className="flex gap-2 text-[13.5px] leading-snug">
                     <span
@@ -380,13 +338,21 @@ export default function FloatingChatWidget({
   const pathname = usePathname();
   // A one-time, page-aware nudge: shown once per visit after a short pause,
   // never over an agent reply or unread messages.
-  const [nudge, setNudge] = useState<string | null>(null);
+  const [nudge, setNudge] = useState<TwigaHello[] | null>(null);
+  /** Asked from the hello, waiting for the chat's history so it is not overwritten. */
+  const [queued, setQueued] = useState<string | null>(null);
   useEffect(() => {
     let seen = false;
     try { seen = sessionStorage.getItem("twiga.nudge.seen") === "1"; } catch {}
     if (seen) return;
-    const t = window.setTimeout(() => setNudge(nudgeFor(pathname)), 6000);
-    return () => window.clearTimeout(t);
+    let on = true;
+    const t = window.setTimeout(async () => {
+      // Who they are and where stays are; without an answer the hello is about the page.
+      const known = await fetch(`${API_BASE_URL}/api/chatbot/hello`, { credentials: "include" }).then((res) => (res.ok ? res.json() : null)).catch(() => null);
+      if (!on) return;
+      setNudge(twigaHellos({ pathname, personal: known?.hello ?? null, places: Array.isArray(known?.places) ? known.places : [], recent: readRecentStays()[0] ?? null }));
+    }, 5000);
+    return () => { on = false; window.clearTimeout(t); };
   }, [pathname]);
   const dismissNudge = useCallback(() => {
     setNudge(null);
@@ -405,12 +371,11 @@ export default function FloatingChatWidget({
 
   const hasConversation = messages.length > 0;
 
-  /** What this visitor is looking at, used for the opening suggestions. */
-  const pageContext = useMemo(() => {
-    const path = pathname || "/";
-    const match = CONTEXT_STARTERS.find((entry) => entry.test.test(path));
-    return match ? { label: match.context, starters: match.starters } : { label: null as string | null, starters: STARTERS };
-  }, [pathname]);
+  /** Opening topics, with one about the page the visitor is on where Twiga knows it. */
+  const opening = useMemo(() => twigaTopicsFor(pathname), [pathname]);
+  const [openTopic, setOpenTopic] = useState(opening.start);
+  useEffect(() => setOpenTopic(opening.start), [opening]);
+  const topicHeadline = (opening.topics.find((topic) => topic.id === openTopic) ?? opening.topics[0]).headline;
 
   // Ctrl/Cmd + / opens the widget from anywhere, Escape closes it.
   useEffect(() => {
@@ -588,7 +553,7 @@ export default function FloatingChatWidget({
           try {
             const note = new Notification("NoLSAF Support replied", {
               body: latest.content.slice(0, 140),
-              icon: BRAND_MARK,
+              icon: NOTIFICATION_ICON,
               tag: "twiga-agent-reply",
             });
             note.onclick = () => {
@@ -957,6 +922,7 @@ export default function FloatingChatWidget({
                     timestamp: new Date(reply.timestamp),
                     links: Array.isArray(reply.links) ? reply.links : undefined,
                     followUps: Array.isArray(reply.followUps) ? reply.followUps : undefined,
+                    trip: typeof reply.trip === "string" ? reply.trip : undefined,
                     signInRequired: Boolean(data.signInRequired),
                   },
                 ]
@@ -979,6 +945,12 @@ export default function FloatingChatWidget({
     },
     [isSending, language, picked]
   );
+
+  useEffect(() => {
+    if (!queued || !isOpen || !historyReady) return;
+    setQueued(null);
+    void send(queued);
+  }, [queued, isOpen, historyReady, send]);
 
   const handleInput = (value: string, caret?: number) => {
     setInput(value);
@@ -1182,64 +1154,53 @@ export default function FloatingChatWidget({
   const anchor = position === "bottom-left" ? { left: "20px" } : { right: "20px" };
 
   /**
-   * Two surfaces, so nobody has to read a label to know who is answering.
-   * Twiga is cool teal-black with emerald accents. The moment the chat is with
-   * NoLSAF Support (queued or live) the whole panel warms to a dark amber and
-   * the actions turn amber. Twiga's earlier bubbles keep their teal card, so
-   * the hand-over point is visible in the transcript as well.
+   * Nobody should have to read a label to know who is answering. Twiga is
+   * green. The moment the chat is with NoLSAF Support (queued or live) the
+   * header and the actions turn amber. Earlier bubbles keep their own colour,
+   * so the hand-over point is visible in the transcript as well.
    */
   const theme = isWithHuman(status)
     ? {
-        panel: "bg-[#15110b] border-amber-300/15",
-        header: "bg-[#1f180e] border-amber-300/10",
-        ring: "ring-[#1f180e]",
-        glow: "radial-gradient(120% 140% at 0% 0%, rgba(245,158,11,0.30) 0%, rgba(245,158,11,0) 62%)",
-        surface: "bg-[#15110b]",
-        composer: "bg-[#1a150d] border-amber-300/10",
-        field: "border-amber-200/10 bg-amber-100/[0.04] focus-within:border-amber-400/50 focus-within:ring-amber-400/10",
-        caret: "caret-amber-400",
-        send: "bg-amber-400 text-amber-950 hover:bg-amber-300",
+        header: "bg-[#4a3208]",
+        ring: "ring-[#4a3208]",
+        field: "border-[#7c8b99] focus-within:border-amber-600 focus-within:ring-amber-500/20",
+        caret: "caret-amber-600",
+        send: "bg-amber-500 text-amber-950 hover:bg-amber-400",
         spinner: "border-amber-950/30 border-t-amber-950",
-        jump: "bg-[#2a2115] hover:border-amber-400/40 hover:text-amber-200",
-        picker: "bg-[#1d170e] border-amber-300/15",
-        pickerActive: "bg-amber-400/10",
-        pickerIcon: "text-amber-300 hover:text-amber-200",
+        pickerActive: "bg-amber-50",
+        pickerIcon: "text-amber-700",
       }
     : {
-        panel: "bg-[#0c1614] border-white/10",
-        header: "bg-[#0f201d] border-white/[0.06]",
-        ring: "ring-[#0f201d]",
-        glow: "radial-gradient(120% 140% at 0% 0%, rgba(2,102,94,0.55) 0%, rgba(2,102,94,0) 60%)",
-        surface: "bg-[#0c1614]",
-        composer: "bg-[#0f1c1a] border-white/[0.06]",
-        field: "border-white/10 bg-white/[0.04] focus-within:border-emerald-400/50 focus-within:ring-emerald-400/10",
-        caret: "caret-emerald-400",
-        send: "bg-emerald-400 text-[#06231f] hover:bg-emerald-300",
-        spinner: "border-[#06231f]/30 border-t-[#06231f]",
-        jump: "bg-[#1a2a27] hover:border-emerald-400/40 hover:text-emerald-300",
-        picker: "bg-[#101d1b] border-white/10",
-        pickerActive: "bg-emerald-400/10",
-        pickerIcon: "text-emerald-300 hover:text-emerald-200",
+        header: "bg-[#02665e]",
+        ring: "ring-[#02665e]",
+        field: "border-[#7c8b99] focus-within:border-[#02665e] focus-within:ring-[#02665e]/15",
+        caret: "caret-[#02665e]",
+        send: "bg-[#02665e] text-white hover:bg-[#014e47]",
+        spinner: "border-white/40 border-t-white",
+        pickerActive: "bg-[#02665e]/[0.07]",
+        pickerIcon: "text-[#02665e]",
       };
 
   return (
     <div className="fixed z-50">
       {mobileBottomOffset > 0 && (
-        <style>{`@media (max-width:767px){.twiga-launcher{bottom:${20 + mobileBottomOffset}px !important}.twiga-panel{bottom:${20 + mobileBottomOffset}px !important}.twiga-preview{bottom:${88 + mobileBottomOffset}px !important}}`}</style>
+        <style>{`@media (max-width:767px){.twiga-launcher{bottom:${20 + mobileBottomOffset}px !important}.twiga-panel{bottom:${20 + mobileBottomOffset}px !important}.twiga-preview{bottom:${72 + mobileBottomOffset}px !important}}`}</style>
       )}
       {/* A page with a sticky action bar (property booking bar) sets html[data-sticky-bar] and
           --sticky-bar-lift (viewport bottom to the bar's top); the launcher then sits above it. */}
-      <style>{`@media (max-width:1023px){html[data-sticky-bar] .twiga-launcher{bottom:calc(var(--sticky-bar-lift,0px) + 12px) !important}html[data-sticky-bar] .twiga-preview{bottom:calc(var(--sticky-bar-lift,0px) + 76px) !important}}`}</style>
+      <style>{`@media (max-width:1023px){html[data-sticky-bar] .twiga-launcher{bottom:calc(var(--sticky-bar-lift,0px) + 12px) !important}html[data-sticky-bar] .twiga-preview{bottom:calc(var(--sticky-bar-lift,0px) + 64px) !important}}`}</style>
 
       {isOpen && (
         <div
-          className={`twiga-panel animate-fadeIn fixed flex flex-col overflow-hidden rounded-xl border border-solid shadow-[0_24px_60px_-12px_rgba(0,0,0,0.6)] transition-colors duration-500 ${theme.panel}`}
+          className={`twiga-panel twg-panel ${position === "bottom-left" ? "is-left" : ""} fixed flex flex-col overflow-hidden rounded-lg border border-solid border-slate-300 bg-white shadow-[0_24px_60px_-16px_rgba(5,59,53,0.45)] transition-colors duration-500`}
           style={{
             ...anchor,
             bottom: "20px",
-            width: isExpanded ? "min(calc(100vw - 32px), 560px)" : "min(calc(100vw - 32px), 392px)",
-            height: isMinimized ? "auto" : isExpanded ? "min(760px, calc(100vh - 60px))" : "min(620px, calc(100vh - 120px))",
-            transition: "width 180ms ease, height 180ms ease",
+            width: isExpanded ? "min(calc(100vw - 32px), 480px)" : "min(calc(100vw - 32px), 340px)",
+            // The opening screen is as tall as what it holds, so it never shows an empty half.
+            height: isMinimized || (!hasConversation && !isLoadingHistory) ? "auto" : isExpanded ? "min(640px, calc(100dvh - 60px))" : "min(480px, calc(100dvh - 100px))",
+            maxHeight: "calc(100dvh - 40px)",
+            transition: "width 220ms cubic-bezier(0.22, 1, 0.36, 1), height 220ms cubic-bezier(0.22, 1, 0.36, 1)",
           }}
           onPointerEnter={() => {
             pointerInsideRef.current = true;
@@ -1261,35 +1222,34 @@ export default function FloatingChatWidget({
               Twiga's, so the visitor can see a person arrived without reading
               a banner that repeats the same sentence. */}
           <div
-            className={`flex-shrink-0 border-0 border-b border-solid px-3.5 py-3 transition-colors duration-500 ${theme.header}`}
-            style={{ backgroundImage: theme.glow }}
+            className={`relative z-10 flex-shrink-0 px-3 py-2.5 transition-colors duration-500 ${theme.header}`}
           >
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-2.5">
               <div className="relative flex flex-shrink-0 items-center">
-                <span className={`flex h-9 w-9 items-center justify-center overflow-hidden rounded-full bg-white ring-2 ${theme.ring}`}>
-                  <BrandMark className="h-6 w-6" />
-                </span>
+                <TwigaLive />
                 {isWithHuman(status) && (
                   <span
-                    className={`-ml-2.5 flex h-9 w-9 items-center justify-center rounded-full ring-2 ${theme.ring} ${
+                    className={`-ml-1.5 flex h-8 w-8 items-center justify-center rounded-md ring-2 ${theme.ring} ${
                       status === "AGENT_ACTIVE" ? "bg-amber-400 text-amber-950" : "bg-white/10 text-white/80"
                     }`}
                   >
                     <Headphones className="h-4 w-4" />
                   </span>
                 )}
-                <span
-                  className={`absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full ring-2 ${theme.ring} ${
-                    status === "AWAITING_AGENT" ? "animate-pulse bg-amber-300" : "bg-emerald-400"
-                  }`}
-                />
+                {isWithHuman(status) && (
+                  <span
+                    className={`absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full ring-2 ${theme.ring} ${
+                      status === "AWAITING_AGENT" ? "animate-pulse bg-amber-300" : "bg-emerald-400"
+                    }`}
+                  />
+                )}
               </div>
 
               {/* One word. The avatars and the dot already say who is here and
                   whether they are live; a sentence under it was just noise. */}
               <div className="flex min-w-0 flex-1 items-center gap-2">
                 <p
-                  className="truncate text-[15px] font-semibold leading-none text-white"
+                  className="m-0 truncate text-[14px] font-semibold leading-tight text-white"
                   title={
                     status === "AWAITING_AGENT"
                       ? "Waiting for the support team"
@@ -1299,6 +1259,9 @@ export default function FloatingChatWidget({
                   }
                 >
                   {isWithHuman(status) ? "Support" : "Twiga"}
+                  <span className="mt-0.5 block truncate text-[11.5px] font-medium leading-[1.35] text-white/85">
+                    {!hasConversation && !isWithHuman(status) && !isMinimized ? <TwigaHeadline key={topicHeadline} text={topicHeadline} /> : "NoLSAF"}
+                  </span>
                 </p>
                 {status === "AWAITING_AGENT" && (
                   <span className="rounded-full bg-amber-400/15 px-1.5 py-0.5 text-[10px] font-semibold leading-none text-amber-200">
@@ -1319,21 +1282,23 @@ export default function FloatingChatWidget({
                     onClick={() => setLanguageOpen((o) => !o)}
                     aria-label={`Change language (${language.toUpperCase()})`}
                     title={`Language: ${LANGUAGES.find((l) => l.code === language)?.name ?? language}`}
-                    className="inline-flex h-8 w-8 items-center justify-center rounded-lg border-0 bg-transparent text-white/60 transition hover:bg-white/10 hover:text-white"
+                    aria-expanded={languageOpen}
+                    className="inline-flex h-8 items-center justify-center gap-1 rounded-lg border-0 bg-transparent px-2 text-[11.5px] font-semibold text-white/80 [font-family:inherit] transition hover:bg-white/10 hover:text-white"
                   >
                     <Globe className="h-3.5 w-3.5" />
+                    {language.toUpperCase()}
                   </button>
                   {languageOpen && (
-                    <div className="absolute right-0 top-9 z-10 w-40 overflow-hidden rounded-lg border border-solid border-white/10 bg-[#15211f] py-1 shadow-2xl">
+                    <div className="absolute right-0 top-9 z-10 w-40 overflow-hidden rounded-lg border border-solid border-slate-200 bg-white py-1 shadow-xl">
                       {LANGUAGES.map((l) => (
                         <button
                           key={l.code}
                           type="button"
                           onClick={() => changeLanguage(l.code)}
-                          className="flex w-full items-center justify-between border-0 bg-transparent px-3 py-2 text-left text-[13px] text-white/80 [font-family:inherit] transition hover:bg-white/[0.06] hover:text-white"
+                          className="flex w-full items-center justify-between border-0 bg-transparent px-3 py-2 text-left text-[13px] text-slate-700 [font-family:inherit] transition hover:bg-slate-100 hover:text-slate-900"
                         >
                           {l.name}
-                          {language === l.code && <Check className="h-3.5 w-3.5 text-emerald-400" />}
+                          {language === l.code && <Check className="h-3.5 w-3.5 text-[#02665e]" />}
                         </button>
                       ))}
                     </div>
@@ -1346,7 +1311,7 @@ export default function FloatingChatWidget({
                     onClick={() => setIsExpanded((e) => !e)}
                     aria-label={isExpanded ? "Narrow the chat" : "Widen the chat"}
                     title={isExpanded ? "Narrow" : "Widen"}
-                    className="hidden h-8 w-8 items-center justify-center rounded-lg border-0 bg-transparent text-white/60 transition hover:bg-white/10 hover:text-white sm:inline-flex"
+                    className="hidden h-8 w-8 items-center justify-center rounded-md border-0 bg-transparent text-white/80 transition hover:bg-white/10 hover:text-white sm:inline-flex"
                   >
                     {isExpanded ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
                   </button>
@@ -1357,7 +1322,7 @@ export default function FloatingChatWidget({
                   onClick={() => setIsMinimized((m) => !m)}
                   aria-label={isMinimized ? "Show conversation" : "Hide conversation"}
                   title={isMinimized ? "Show" : "Hide"}
-                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg border-0 bg-transparent text-white/60 transition hover:bg-white/10 hover:text-white"
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-md border-0 bg-transparent text-white/80 transition hover:bg-white/10 hover:text-white"
                 >
                   <ChevronDown className={`h-4 w-4 transition ${isMinimized ? "rotate-180" : ""}`} />
                 </button>
@@ -1366,7 +1331,7 @@ export default function FloatingChatWidget({
                   onClick={() => setIsOpen(false)}
                   aria-label="Close chat"
                   title="Close"
-                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg border-0 bg-transparent text-white/60 transition hover:bg-white/10 hover:text-white"
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-md border-0 bg-transparent text-white/80 transition hover:bg-white/10 hover:text-white"
                 >
                   <X className="h-4 w-4" />
                 </button>
@@ -1380,12 +1345,12 @@ export default function FloatingChatWidget({
                   Only while waiting. Once an agent is on, the header already
                   says so and a second banner is noise. */}
               {status === "AWAITING_AGENT" && (
-                <div className="flex flex-shrink-0 items-center gap-2.5 border-0 border-b border-solid border-amber-400/15 bg-amber-400/[0.08] px-3.5 py-2">
+                <div className="flex flex-shrink-0 items-center gap-2.5 border-0 border-b border-solid border-amber-200 bg-amber-50 px-3.5 py-2">
                   <span className="relative flex h-2 w-2 flex-shrink-0">
                     <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-amber-400 opacity-60" />
                     <span className="relative inline-flex h-2 w-2 rounded-full bg-amber-400" />
                   </span>
-                  <p className="min-w-0 flex-1 text-[12px] leading-snug text-amber-100/90">
+                  <p className="m-0 min-w-0 flex-1 text-[12px] leading-snug text-amber-900">
                     <span className="font-semibold">You are in the queue.</span>{" "}
                     {notifyPermission === "granted" ? "We will notify you when they reply." : "We will chime when they reply."}
                   </p>
@@ -1394,7 +1359,7 @@ export default function FloatingChatWidget({
                       type="button"
                       onClick={() => void enableNotifications()}
                       title="Get a browser notification when an agent replies"
-                      className="inline-flex flex-shrink-0 items-center gap-1 rounded-full border-0 bg-amber-400 px-2.5 py-1 text-[11px] font-semibold text-amber-950 transition hover:bg-amber-300"
+                      className="inline-flex flex-shrink-0 items-center gap-1 rounded-md border-0 bg-amber-400 px-2.5 py-1 text-[11px] font-semibold text-amber-950 transition hover:bg-amber-300"
                     >
                       <Bell className="h-3 w-3" />
                       Notify me
@@ -1403,7 +1368,7 @@ export default function FloatingChatWidget({
                   <button
                     type="button"
                     onClick={cancelHandoff}
-                    className="flex-shrink-0 rounded-full border border-solid border-amber-300/30 bg-transparent px-2.5 py-1 text-[11px] font-semibold text-amber-200 transition hover:bg-amber-400/10"
+                    className="flex-shrink-0 rounded-md border border-solid border-amber-400 bg-white px-2.5 py-1 text-[11px] font-semibold text-amber-900 transition hover:bg-amber-100"
                   >
                     Ask Twiga
                   </button>
@@ -1415,46 +1380,14 @@ export default function FloatingChatWidget({
               <div
                 ref={scrollRef}
                 onScroll={onTranscriptScroll}
-                className={`flex-1 overflow-y-auto px-4 py-4 transition-colors duration-500 [color-scheme:dark] ${theme.surface}`}
+                className={`min-h-0 flex-1 bg-white ${hasConversation || isLoadingHistory ? "overflow-y-auto px-3 py-3" : "overflow-y-auto overflow-x-hidden"}`}
               >
                 {isLoadingHistory && !hasConversation ? (
                   <div className="flex h-full items-center justify-center">
-                    <span className="h-5 w-5 animate-spin rounded-full border-2 border-solid border-white/10 border-t-emerald-400" />
+                    <span className="h-5 w-5 animate-spin rounded-full border-2 border-solid border-slate-200 border-t-[#02665e]" />
                   </div>
                 ) : !hasConversation ? (
-                  /* Welcome state: a compact greeting with real starting points,
-                     rather than a seven line feature list inside a bubble. */
-                  // min-h-full + mt-auto, not h-full + justify-end: the latter pushes
-                  // overflow off the top, where it cannot be scrolled to.
-                  <div className="flex min-h-full flex-col">
-                    <div className="mb-5 mt-auto">
-                      <p className="text-base font-semibold leading-snug text-white">Karibu. I am Twiga.</p>
-                      <p className="mt-1 text-[13.5px] leading-relaxed text-white/55">
-                        Ask me about bookings, payments, transport, tours or your account. If you would
-                        rather talk to a person, just say so.
-                      </p>
-                    </div>
-                    {/* Say which page these suggestions came from, so they do not
-                        look like a random list. */}
-                    {pageContext.label && (
-                      <p className="mb-2 text-[11.5px] font-medium text-white/45">
-                        {pageContext.label}
-                      </p>
-                    )}
-                    <div className="space-y-2">
-                      {pageContext.starters.map((s) => (
-                        <button
-                          key={s}
-                          type="button"
-                          onClick={() => void send(s)}
-                          className="flex w-full items-center justify-between gap-2 rounded-lg border border-solid border-white/[0.1] bg-white/[0.03] px-3.5 py-2.5 text-left text-[13px] font-medium text-white/85 [font-family:inherit] transition hover:border-emerald-400/40 hover:bg-emerald-400/[0.06]"
-                        >
-                          {s}
-                          <ArrowUpRight className="h-3.5 w-3.5 flex-shrink-0 text-white/35" />
-                        </button>
-                      ))}
-                    </div>
-                  </div>
+                  <TwigaWelcome topics={opening.topics} openId={openTopic} onOpen={setOpenTopic} onAsk={(question) => void send(question)} onDraft={(text) => { setInput(text); requestAnimationFrame(() => { const box = inputRef.current; box?.focus(); box?.setSelectionRange(text.length, text.length); }); }} apiBase={API_BASE_URL} />
                 ) : (
                   <div className="space-y-1">
                     {grouped.map(({ message, firstOfGroup, lastOfGroup }, index) => {
@@ -1464,15 +1397,15 @@ export default function FloatingChatWidget({
                       const agentJoined = fromAgent && index === firstAgentIndex;
 
                       return (
-                        <div key={message.id}>
+                        <div key={message.id} className="twg-message">
                           {agentJoined && (
                             <div className="my-3 flex items-center gap-2.5">
-                              <span className="h-px flex-1 bg-amber-400/20" />
-                              <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-400/10 px-2.5 py-1 text-[10.5px] font-semibold text-amber-200 ring-1 ring-inset ring-amber-400/25">
+                              <span className="h-px flex-1 bg-amber-300" />
+                              <span className="inline-flex items-center gap-1.5 rounded-md bg-amber-100 px-2.5 py-1 text-[10.5px] font-semibold text-amber-900 ring-1 ring-inset ring-amber-400/25">
                                 <Headphones className="h-3 w-3" />
                                 A support agent joined
                               </span>
-                              <span className="h-px flex-1 bg-amber-400/20" />
+                              <span className="h-px flex-1 bg-amber-300" />
                             </div>
                           )}
                         <div
@@ -1484,12 +1417,12 @@ export default function FloatingChatWidget({
                             <div className="w-7 flex-shrink-0">
                               {firstOfGroup &&
                                 (fromAgent ? (
-                                  <div className="flex h-7 w-7 items-center justify-center rounded-full bg-amber-400 text-amber-950">
+                                  <div className="flex h-7 w-7 items-center justify-center rounded-md bg-amber-400 text-amber-950">
                                     <Headphones className="h-3.5 w-3.5" />
                                   </div>
                                 ) : (
-                                  <div className="flex h-7 w-7 items-center justify-center overflow-hidden rounded-full border-0 bg-white">
-                                    <BrandMark className="h-[18px] w-[18px]" />
+                                  <div className="flex h-7 w-7 items-center justify-center rounded-md border border-solid border-slate-200 bg-white">
+                                    <BrandMark size={14} />
                                   </div>
                                 ))}
                             </div>
@@ -1497,10 +1430,10 @@ export default function FloatingChatWidget({
 
                           <div className={`min-w-0 ${mine ? "max-w-[82%]" : "max-w-[88%]"}`}>
                             {firstOfGroup && !mine && (
-                              <p className="mb-1 text-[11px] font-semibold leading-none text-white/60">
+                              <p className="m-0 mb-1 text-[11px] font-semibold leading-none text-slate-600">
                                 {fromAgent ? (
                                   <>
-                                    NoLSAF Support <span className="font-normal text-white/35">· Agent</span>
+                                    NoLSAF Support <span className="font-normal text-slate-500">· Agent</span>
                                   </>
                                 ) : (
                                   "Twiga"
@@ -1509,15 +1442,15 @@ export default function FloatingChatWidget({
                             )}
 
                             <div
-                              className={`rounded-2xl px-3.5 py-2.5 ${
+                              className={`rounded-lg px-3.5 py-2.5 ${
                                 mine
-                                  ? "rounded-br-md bg-[#0b7a6f] text-white"
+                                  ? "rounded-br-none bg-[#02665e] text-white"
                                   : fromAgent
-                                    ? "rounded-tl-md bg-amber-400/[0.12] text-amber-50 ring-1 ring-inset ring-amber-400/25"
-                                    : "rounded-tl-md border border-solid border-white/[0.07] bg-[#152320] text-white/90"
+                                    ? "rounded-tl-none bg-amber-50 text-amber-950 ring-1 ring-inset ring-amber-300"
+                                    : "rounded-tl-none bg-[#eef4f3] text-slate-800"
                               }`}
                             >
-                              <MessageBody content={message.content} tone={mine ? "onBrand" : fromAgent ? "agent" : "twiga"} />
+                              <MessageBody content={message.content} trip={message.trip} tone={mine ? "onBrand" : fromAgent ? "agent" : "twiga"} />
                             </div>
 
                             {/* Sign-in gate: two clear actions rather than small chips,
@@ -1528,17 +1461,17 @@ export default function FloatingChatWidget({
                                   <a
                                     key={link.href}
                                     href={link.href}
-                                    className={`inline-flex items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-[12.5px] font-semibold no-underline transition ${
+                                    className={`inline-flex items-center justify-center gap-1.5 rounded-md px-3 py-2 text-[12.5px] font-semibold no-underline transition ${
                                       li === 0
-                                        ? "bg-emerald-400 text-[#06231f] hover:bg-emerald-300"
-                                        : "border border-solid border-white/15 bg-white/[0.04] text-white/85 hover:border-emerald-400/40 hover:text-emerald-200"
+                                        ? "bg-[#02665e] text-white hover:bg-[#014e47]"
+                                        : "border border-solid border-[#7c8b99] bg-white text-slate-800 hover:border-[#02665e] hover:text-[#02665e]"
                                     }`}
                                   >
                                     {li === 0 ? <LogIn className="h-3.5 w-3.5" /> : <UserPlus className="h-3.5 w-3.5" />}
                                     {link.label}
                                   </a>
                                 ))}
-                                <p className="col-span-2 mt-0.5 text-[11px] leading-snug text-white/45">
+                                <p className="col-span-2 m-0 mt-0.5 text-[11px] leading-snug text-slate-600">
                                   You come back to this page and the chat goes to the team automatically.
                                 </p>
                               </div>
@@ -1551,7 +1484,7 @@ export default function FloatingChatWidget({
                                   <a
                                     key={link.href}
                                     href={link.href}
-                                    className="inline-flex items-center gap-1 rounded-full border border-solid border-emerald-400/30 bg-transparent px-2.5 py-1 text-xs font-medium text-emerald-300 no-underline transition hover:bg-emerald-400/10"
+                                    className="inline-flex items-center gap-1 rounded-md border border-solid border-[#02665e]/40 bg-white px-2.5 py-1.5 text-xs font-semibold text-[#02665e] no-underline transition hover:bg-[#02665e]/[0.07]"
                                   >
                                     {link.label}
                                     <ArrowUpRight className="h-3 w-3" />
@@ -1562,12 +1495,12 @@ export default function FloatingChatWidget({
 
                             {lastOfGroup && (
                               <div className={`mt-1 flex items-center gap-2 ${mine ? "justify-end" : ""}`}>
-                                <span className="text-[10.5px] text-white/35">
+                                <span className="text-[10.5px] text-slate-500">
                                   {/* A locally created id means the server has not stored it yet. */}
                                   {mine && String(message.id).startsWith("local-user-")
                                     ? "Sending…"
                                     : mine && String(message.id).startsWith("local-failed-")
-                                      ? <span className="font-semibold text-rose-300">Not sent</span>
+                                      ? <span className="font-semibold text-rose-700">Not sent</span>
                                       : formatTime(message.timestamp)}
                                 </span>
                                 {/* Delivery ticks while a person has the chat, in place of
@@ -1578,32 +1511,32 @@ export default function FloatingChatWidget({
                                   const id = message.id;
                                   if (typeof id !== "number") {
                                     return String(id).startsWith("local-user-")
-                                      ? <Clock3 className="h-3 w-3 text-white/35" aria-label="Sending" />
+                                      ? <Clock3 className="h-3 w-3 text-slate-400" aria-label="Sending" />
                                       : null;
                                   }
                                   const sentAt = new Date(message.timestamp).getTime();
                                   if (latestAgentReplyId > id || (agentLastReadAt > 0 && sentAt <= agentLastReadAt)) {
                                     return (
-                                      <span title="Seen by the support team" aria-label="Seen by the support team" className="text-sky-400">
+                                      <span title="Seen by the support team" aria-label="Seen by the support team" className="text-sky-600">
                                         <CheckCheck className="h-3.5 w-3.5" />
                                       </span>
                                     );
                                   }
                                   if (agentOnline || status === "AGENT_ACTIVE") {
                                     return (
-                                      <span title="Delivered to the support team" aria-label="Delivered to the support team" className="text-white/45">
+                                      <span title="Delivered to the support team" aria-label="Delivered to the support team" className="text-slate-500">
                                         <CheckCheck className="h-3.5 w-3.5" />
                                       </span>
                                     );
                                   }
                                   return (
-                                    <span title="Sent. The team will see it as soon as they are online." aria-label="Sent" className="text-white/45">
+                                    <span title="Sent. The team will see it as soon as they are online." aria-label="Sent" className="text-slate-500">
                                       <Check className="h-3.5 w-3.5" />
                                     </span>
                                   );
                                 })()}
                                 {!mine && (
-                                  <span className="flex gap-0.5 opacity-0 transition-opacity group-hover:opacity-100">
+                                  <span className="flex gap-0.5 opacity-100 transition-opacity focus-within:opacity-100 group-hover:opacity-100 sm:opacity-0">
                                     {/* A booking reference or a set of steps is
                                         usually wanted somewhere else. */}
                                     <button
@@ -1613,8 +1546,8 @@ export default function FloatingChatWidget({
                                       onClick={() => void copyAnswer(message.id, message.content)}
                                       className={`flex h-5 w-5 items-center justify-center rounded border-0 p-0 transition ${
                                         copiedId === message.id
-                                          ? "bg-emerald-400/15 text-emerald-300"
-                                          : "bg-transparent text-white/30 hover:bg-white/10 hover:text-white/80"
+                                          ? "bg-[#02665e]/10 text-[#02665e]"
+                                          : "bg-transparent text-slate-400 hover:bg-slate-100 hover:text-slate-700"
                                       }`}
                                     >
                                       {copiedId === message.id ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
@@ -1638,8 +1571,8 @@ export default function FloatingChatWidget({
                                           }
                                           className={`flex h-5 w-5 items-center justify-center rounded border-0 p-0 transition ${
                                             active
-                                              ? "bg-white/10 text-white"
-                                              : "bg-transparent text-white/30 hover:bg-white/10 hover:text-white/80"
+                                              ? "bg-[#02665e]/10 text-[#02665e]"
+                                              : "bg-transparent text-slate-400 hover:bg-slate-100 hover:text-slate-700"
                                           }`}
                                         >
                                           <Icon className="h-3 w-3" />
@@ -1657,23 +1590,9 @@ export default function FloatingChatWidget({
                     })}
 
                     {(isThinking || isSending) && (
-                      <div className="flex gap-2.5 pb-3">
-                        <div className="w-7 flex-shrink-0">
-                          <div className="flex h-7 w-7 items-center justify-center overflow-hidden rounded-full bg-white">
-                            <BrandMark className="h-[18px] w-[18px] object-contain" />
-                          </div>
-                        </div>
-                        <div className="rounded-2xl rounded-tl-md border border-solid border-white/[0.07] bg-[#152320] px-3.5 py-3">
-                          <span className="flex gap-1">
-                            {[0, 140, 280].map((d) => (
-                              <span
-                                key={d}
-                                className="h-1.5 w-1.5 animate-bounce rounded-full bg-white/40"
-                                style={{ animationDelay: `${d}ms` }}
-                              />
-                            ))}
-                          </span>
-                        </div>
+                      <div className="twg-thinking" role="status" aria-label={isWithHuman(status) ? "Sending" : "Twiga is writing"}>
+                        <span className="twg-thinking-mark"><BrandMark size={14} /></span>
+                        <span className="twg-thinking-line" aria-hidden><i /></span>
                       </div>
                     )}
 
@@ -1692,7 +1611,7 @@ export default function FloatingChatWidget({
                     atBottomRef.current = true;
                     setShowJump(false);
                   }}
-                  className={`absolute bottom-3 left-1/2 inline-flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-solid border-white/10 px-3 py-1.5 text-[11px] font-semibold text-white/80 shadow-lg transition ${theme.jump}`}
+                  className={`absolute bottom-3 left-1/2 inline-flex -translate-x-1/2 items-center gap-1.5 rounded-md border border-solid border-slate-300 bg-white px-3 py-1.5 text-[11px] font-semibold text-slate-800 shadow-lg transition hover:border-[#02665e] hover:text-[#02665e]`}
                 >
                   <ArrowDown className="h-3 w-3" />
                   Latest message
@@ -1704,13 +1623,13 @@ export default function FloatingChatWidget({
                   One scrolling row, so three long follow-ups cannot push the
                   composer down the panel. */}
               {suggestions.length > 0 && (
-                <div className={`flex flex-shrink-0 gap-1.5 overflow-x-auto px-4 pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden ${theme.surface}`}>
+                <div className="twg-chips flex flex-shrink-0 gap-1.5 overflow-x-auto bg-white px-3 pb-2 pt-1">
                   {suggestions.map((s) => (
                     <button
                       key={s}
                       type="button"
                       onClick={() => void send(s)}
-                      className="inline-flex flex-shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-solid border-white/10 bg-white/[0.03] px-3 py-1.5 text-xs font-medium text-white/75 transition hover:border-emerald-400/40 hover:bg-emerald-400/10 hover:text-emerald-200"
+                      className="inline-flex flex-shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-solid border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 [font-family:inherit] transition hover:border-[#02665e] hover:text-[#02665e]"
                     >
                       {s}
                       <ArrowUpRight className="h-3 w-3 opacity-60" />
@@ -1720,7 +1639,7 @@ export default function FloatingChatWidget({
               )}
 
               {/* ── Composer ── */}
-              <div className={`relative flex-shrink-0 border-0 border-t border-solid px-3 pb-2.5 pt-3 transition-colors duration-500 ${theme.composer}`}>
+              <div className={`relative flex-shrink-0 border-0 border-t border-solid border-slate-200 bg-white p-2.5`}>
                 {/* ── @ picker ──
                     Hidden once a multi-word query stops matching anything: that
                     is someone writing "@ the office" in prose, not tagging. */}
@@ -1729,33 +1648,33 @@ export default function FloatingChatWidget({
                   <div
                     role="listbox"
                     aria-label="Tag a property or region"
-                    className={`absolute bottom-full left-3 right-3 z-20 mb-2 overflow-hidden rounded-xl border border-solid shadow-[0_18px_40px_-12px_rgba(0,0,0,0.7)] ${theme.picker}`}
+                    className={`absolute bottom-full left-3 right-3 z-20 mb-2 overflow-hidden rounded-lg border border-solid border-slate-200 bg-white shadow-[0_18px_40px_-12px_rgba(15,23,42,0.35)]`}
                   >
-                    <div className="flex items-center justify-between gap-2 border-0 border-b border-solid border-white/[0.06] px-3 py-2">
-                      <span className="text-[10.5px] font-semibold uppercase tracking-[0.1em] text-white/45">
+                    <div className="flex items-center justify-between gap-2 border-0 border-b border-solid border-slate-200 px-3 py-2">
+                      <span className="text-[11.5px] font-semibold text-slate-600">
                         {mentionQuery.query ? `Matching "${mentionQuery.query}"` : "Tag a place"}
                       </span>
-                      <span className="text-[10px] text-white/35">
-                        <kbd className="rounded bg-white/10 px-1 font-sans text-white/60">↑↓</kbd>{" "}
-                        <kbd className="rounded bg-white/10 px-1 font-sans text-white/60">Enter</kbd>
+                      <span className="hidden text-[10px] text-slate-500 sm:inline">
+                        <kbd className="rounded bg-slate-100 px-1 font-sans text-slate-600">↑↓</kbd>{" "}
+                        <kbd className="rounded bg-slate-100 px-1 font-sans text-slate-600">Enter</kbd>
                       </span>
                     </div>
 
                     {mentionLimitReached ? (
-                      <p className="px-3 py-3 text-[12px] text-white/60">
+                      <p className="m-0 px-3 py-3 text-[12px] text-slate-600">
                         Up to {MAX_MENTIONS} tags per message. Send this one, then tag more.
                       </p>
                     ) : mentionLoading && mentionOptions.length === 0 ? (
                       <div className="space-y-1.5 p-2">
                         {[0, 1, 2].map((i) => (
                           <div key={i} className="flex animate-pulse items-center gap-2.5 rounded-lg px-2 py-1.5">
-                            <span className="h-8 w-8 rounded-lg bg-white/[0.06]" />
-                            <span className="h-2.5 w-32 rounded bg-white/[0.06]" />
+                            <span className="h-8 w-8 rounded-lg bg-slate-100" />
+                            <span className="h-2.5 w-32 rounded bg-slate-100" />
                           </div>
                         ))}
                       </div>
                     ) : mentionOptions.length === 0 ? (
-                      <p className="px-3 py-3 text-[12px] text-white/55">
+                      <p className="m-0 px-3 py-3 text-[12px] text-slate-600">
                         No approved stay or region matches that. Keep typing, or remove the @.
                       </p>
                     ) : (
@@ -1766,7 +1685,7 @@ export default function FloatingChatWidget({
                           return (
                             <li key={option.key}>
                               {sectionStart && (
-                                <p className="px-2 pb-1 pt-1.5 text-[10px] font-semibold uppercase tracking-[0.1em] text-white/35">
+                                <p className="m-0 px-2 pb-1 pt-1.5 text-[11px] font-semibold text-slate-500">
                                   {option.here ? "This page" : option.kind === "region" ? "Regions" : "Stays"}
                                 </p>
                               )}
@@ -1777,7 +1696,7 @@ export default function FloatingChatWidget({
                                 onMouseDown={(e) => e.preventDefault()}
                                 onMouseEnter={() => setMentionIndex(i)}
                                 onClick={() => chooseMention(option)}
-                                className={`flex w-full items-center gap-2.5 rounded-lg border-0 px-2 py-1.5 text-left transition ${
+                                className={`flex w-full items-center gap-2.5 rounded-lg border-0 px-2 py-1.5 text-left [font-family:inherit] transition ${
                                   active ? theme.pickerActive : "bg-transparent"
                                 }`}
                               >
@@ -1785,15 +1704,15 @@ export default function FloatingChatWidget({
                                   // eslint-disable-next-line @next/next/no-img-element
                                   <img src={option.thumbnail} alt="" className="h-8 w-8 flex-shrink-0 rounded-lg object-cover" />
                                 ) : (
-                                  <span className={`flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-lg bg-white/[0.06] ${theme.pickerIcon}`}>
+                                  <span className={`flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-md bg-slate-100 ${theme.pickerIcon}`}>
                                     {option.kind === "region" ? <MapPin className="h-4 w-4" /> : <Building2 className="h-4 w-4" />}
                                   </span>
                                 )}
                                 <span className="min-w-0 flex-1">
-                                  <span className="block truncate text-[13px] font-medium text-white/90">{option.label}</span>
-                                  <span className="block truncate text-[11px] text-white/45">{option.detail}</span>
+                                  <span className="block truncate text-[13px] font-medium text-slate-900">{option.label}</span>
+                                  <span className="block truncate text-[11px] text-slate-500">{option.detail}</span>
                                 </span>
-                                {active && <span className="text-[10px] font-semibold text-white/40">Enter</span>}
+                                {active && <span className="hidden text-[10px] font-semibold text-slate-500 sm:inline">Enter</span>}
                               </button>
                             </li>
                           );
@@ -1808,7 +1727,7 @@ export default function FloatingChatWidget({
                     e.preventDefault();
                     void send(input);
                   }}
-                  className={`flex items-end gap-2 rounded-lg border border-solid px-3 py-2 transition focus-within:bg-white/[0.06] focus-within:ring-2 ${theme.field}`}
+                  className={`flex items-end gap-1 rounded-lg border border-solid bg-white py-[3px] pl-3 pr-[3px] transition focus-within:ring-2 ${theme.field}`}
                 >
                   <textarea
                     ref={inputRef}
@@ -1825,14 +1744,14 @@ export default function FloatingChatWidget({
                     onBlur={() => window.setTimeout(() => setMentionQuery(null), 120)}
                     aria-autocomplete="list"
                     placeholder={isWithHuman(status) ? "Message the support team" : "Ask Twiga anything"}
-                    className={`max-h-24 min-h-[22px] flex-1 resize-none border-0 bg-transparent p-0 font-[inherit] text-[13.5px] leading-relaxed text-white/90 outline-none ring-0 placeholder:text-white/35 focus:ring-0 ${theme.caret}`}
+                    className={`mb-[5px] max-h-24 min-h-[22px] flex-1 resize-none border-0 bg-transparent p-0 font-[inherit] text-base leading-[22px] text-slate-900 outline-none ring-0 placeholder:text-slate-500 sm:text-[14px] focus:ring-0 ${theme.caret}`}
                   />
                   <button
                     type="button"
                     onClick={startMention}
                     aria-label="Tag a property or region"
                     title="Tag a property or region"
-                    className={`inline-flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-md border-0 bg-transparent text-white/45 transition hover:bg-white/10 ${theme.pickerIcon}`}
+                    className={`inline-flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-md border-0 bg-transparent transition hover:bg-slate-100 ${theme.pickerIcon}`}
                   >
                     <AtSign className="h-4 w-4" />
                   </button>
@@ -1843,30 +1762,32 @@ export default function FloatingChatWidget({
                     className={`inline-flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-md border-0 transition ${
                       input.trim() && !isSending
                         ? theme.send
-                        : "cursor-not-allowed bg-white/[0.08] text-white/30"
+                        : "cursor-not-allowed bg-slate-200 text-slate-500"
                     }`}
                   >
                     {isSending ? <span className={`h-3.5 w-3.5 animate-spin rounded-full border-2 border-solid ${theme.spinner}`} /> : <Send className="h-3.5 w-3.5" />}
                   </button>
                 </form>
-                {/* Keyboard hint on the left, the way out to a person on the right. */}
-                <div className="mt-1.5 flex items-center justify-between gap-2 px-1">
-                  <span className="text-[10.5px] text-white/35">
-                    <kbd className="rounded bg-white/10 px-1 font-sans text-[10px] text-white/60">Enter</kbd> to send ·{" "}
-                    <kbd className="rounded bg-white/10 px-1 font-sans text-[10px] text-white/60">@</kbd> to tag a place
+                {/* Keyboard hint on the left, the way out to a person on the right.
+                    The opening screen has its own row for a person. */}
+                {hasConversation && <div className="mt-1.5 flex items-center justify-between gap-2 px-1">
+                  <span className="hidden text-[10.5px] text-slate-500 sm:inline">
+                    <kbd className="rounded bg-slate-100 px-1 font-sans text-[10px] text-slate-600">Enter</kbd> to send ·{" "}
+                    <kbd className="rounded bg-slate-100 px-1 font-sans text-[10px] text-slate-600">@</kbd> to tag a place
                   </span>
                   {!isWithHuman(status) ? (
                     <button
                       type="button"
                       onClick={() => void send("I would like to talk to a person")}
-                      className="border-0 bg-transparent p-0 text-[10.5px] font-medium text-white/45 transition hover:text-emerald-300"
+                      className="inline-flex items-center gap-1 border-0 bg-transparent p-0 text-[11.5px] font-semibold text-[#02665e] [font-family:inherit] transition hover:text-[#014e47]"
                     >
+                      <Headphones className="h-3 w-3" aria-hidden />
                       Talk to a person
                     </button>
                   ) : (
-                    <span className="text-[10.5px] text-white/35">Twiga · NoLSAF support</span>
+                    <span className="text-[10.5px] text-slate-500">Twiga · NoLSAF support</span>
                   )}
-                </div>
+                </div>}
               </div>
             </>
           )}
@@ -1881,25 +1802,24 @@ export default function FloatingChatWidget({
           className="twiga-preview animate-fadeIn fixed w-[min(calc(100vw-32px),300px)]"
           style={{ ...anchor, bottom: "88px" }}
         >
-          <div className="relative overflow-hidden rounded-2xl border border-solid border-amber-300/15 bg-[#1a150d] shadow-[0_16px_40px_-10px_rgba(0,0,0,0.5)]">
-            <span className="absolute inset-y-0 left-0 w-[3px] bg-amber-400" aria-hidden />
+          <div className="relative overflow-hidden rounded-lg border border-solid border-slate-300 bg-white shadow-[0_16px_40px_-12px_rgba(15,23,42,0.4)]">
             <button
               type="button"
               onClick={() => {
                 setIsOpen(true);
                 setIsMinimized(false);
               }}
-              className="flex w-full items-start gap-2.5 border-0 bg-transparent py-3 pl-4 pr-9 text-left"
+              className="flex w-full items-start gap-2.5 border-0 bg-transparent py-3 pl-3 pr-9 text-left [font-family:inherit]"
             >
-              <span className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full bg-amber-400 text-amber-950">
+              <span className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-md bg-amber-400 text-amber-950">
                 <Headphones className="h-4 w-4" />
               </span>
               <span className="min-w-0">
-                <span className="block text-[12px] font-semibold text-white">
-                  NoLSAF Support <span className="font-normal text-white/40">replied</span>
+                <span className="block text-[12px] font-semibold text-slate-900">
+                  NoLSAF Support <span className="font-normal text-slate-500">replied</span>
                 </span>
-                <span className="mt-0.5 line-clamp-2 block text-[12.5px] leading-snug text-white/70">{preview}</span>
-                <span className="mt-1.5 inline-flex items-center gap-1 text-[11.5px] font-semibold text-emerald-300">
+                <span className="mt-0.5 line-clamp-2 block text-[12.5px] leading-snug text-slate-700">{preview}</span>
+                <span className="mt-1.5 inline-flex items-center gap-1 text-[11.5px] font-semibold text-[#02665e]">
                   Open chat
                   <ArrowUpRight className="h-3 w-3" />
                 </span>
@@ -1909,7 +1829,7 @@ export default function FloatingChatWidget({
               type="button"
               onClick={() => setPreview(null)}
               aria-label="Dismiss"
-              className="absolute right-1.5 top-1.5 flex h-6 w-6 items-center justify-center rounded-md border-0 bg-transparent text-white/40 transition hover:bg-white/10 hover:text-white"
+              className="absolute right-1.5 top-1.5 flex h-6 w-6 items-center justify-center rounded-md border-0 bg-transparent text-slate-500 transition hover:bg-slate-100 hover:text-slate-900"
             >
               <X className="h-3.5 w-3.5" />
             </button>
@@ -1919,34 +1839,10 @@ export default function FloatingChatWidget({
 
       {/* Page-aware nudge: once per visit, small, dismissible */}
       {!isOpen && nudge && !pathname?.startsWith("/public/nolscope") && !preview && unreadCount === 0 && (
-        <div className="twiga-preview animate-fadeIn fixed w-[min(calc(100vw-32px),280px)]" style={{ ...anchor, bottom: "84px" }}>
-          <div className="relative rounded-lg border border-solid border-slate-200 bg-white shadow-[0_14px_36px_-12px_rgba(15,23,42,0.35)]">
-            <button
-              type="button"
-              onClick={() => {
-                dismissNudge();
-                setIsOpen(true);
-                setIsMinimized(false);
-              }}
-              className="flex w-full items-start gap-2.5 border-0 bg-transparent py-3 pl-3 pr-8 text-left [font-family:inherit]"
-            >
-              <span className="flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-md bg-brand text-white">
-                <MessageCircle className="h-3.5 w-3.5" />
-              </span>
-              <span className="min-w-0">
-                <span className="block text-[12px] font-semibold text-slate-900">Twiga</span>
-                <span className="mt-0.5 block text-[12.5px] leading-snug text-slate-600">{nudge}</span>
-              </span>
-            </button>
-            <button
-              type="button"
-              onClick={dismissNudge}
-              aria-label="Dismiss"
-              className="absolute right-1.5 top-1.5 flex h-6 w-6 items-center justify-center rounded-md border-0 bg-transparent text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          </div>
+        <div className="twiga-preview fixed" style={{ ...anchor, bottom: "72px" }}>
+          <TwigaNudge key={nudge[0].ask} hellos={nudge} left={position === "bottom-left"} onClose={dismissNudge}
+            onOpen={() => { dismissNudge(); setIsOpen(true); setIsMinimized(false); }}
+            onAsk={(message) => { dismissNudge(); setQueued(message); setIsOpen(true); setIsMinimized(false); }} />
         </div>
       )}
 
@@ -1961,18 +1857,14 @@ export default function FloatingChatWidget({
           }}
           aria-label={unreadCount > 0 ? `Open chat, ${unreadCount} new replies` : "Open chat with Twiga"}
           title="Ask Twiga (Ctrl + /)"
-          className="twiga-launcher group fixed flex h-10 items-center gap-2 rounded-md border-0 bg-brand px-2.5 text-white shadow-[0_6px_16px_-8px_rgba(2,102,94,0.7)] transition-colors hover:bg-[#014e47] [font-family:inherit]"
+          className="twiga-launcher group fixed flex h-10 items-center gap-2 rounded-lg border-0 bg-brand px-1 text-white shadow-[0_6px_16px_-8px_rgba(2,102,94,0.7)] transition-colors hover:bg-[#014e47] [font-family:inherit]"
           style={{ ...anchor, bottom: "20px" }}
         >
           {/* A ring that keeps pulsing until the reply is read. */}
           {unreadCount > 0 && <span className="absolute inset-0 animate-ping rounded-md bg-amber-400/40" aria-hidden />}
-          <span className="relative flex-shrink-0">
-            <MessageCircle className="h-5 w-5" />
-            {/* Twiga is always available: a small online dot */}
-            <span className="absolute -bottom-0.5 -right-0.5 h-2 w-2 rounded-full bg-emerald-300 ring-2 ring-brand" aria-hidden />
-          </span>
+          <TwigaLive small />
           {/* The label only appears on hover, so the resting footprint stays compact. */}
-          <span className="hidden max-w-0 overflow-hidden whitespace-nowrap text-[13.5px] font-semibold opacity-0 transition-all duration-200 group-hover:max-w-[7rem] group-hover:opacity-100 sm:inline">
+          <span className="hidden max-w-0 overflow-hidden whitespace-nowrap text-[13.5px] font-semibold opacity-0 transition-all duration-200 group-hover:max-w-[7rem] group-hover:pr-1.5 group-hover:opacity-100 sm:inline">
             Ask Twiga
           </span>
           {unreadCount > 0 && (

@@ -55,6 +55,18 @@ export const CUSTOMER_ENTRIES: TwigaEntry[] = [
 
   // ─── Conversation ────────────────────────────────────────────────────────
   {
+    id: "festive-greeting",
+    audience: "customer",
+    priority: PRIORITY.CONVERSATION,
+    patterns: [/^\s*(merry (christmas|x-?mas)|happy (new year|holidays|easter)|(heri ya|krismasi njema|heri za) ?(krismasi|mwaka mpya|pasaka|sikukuu)?)\b/],
+    exclude: [/\b(hotel|room|apartment|stay|villa|lodge|chumba|hoteli|malazi)\b/],
+    answer: {
+      en: "Thank you, and the same to you and your family!\n\nAre you travelling for the holidays? Tell me where and I will look for a free place.",
+      sw: "Asante, na kwako pia na familia yako!\n\nUnasafiri msimu huu wa sikukuu? Niambie wapi nami nitatafuta mahali palipo wazi.",
+    },
+    followUps: ["Stays in Dar es Salaam", "Stays in Zanzibar", "Stays in Arusha"],
+  },
+  {
     id: "greeting",
     audience: "customer",
     priority: PRIORITY.CONVERSATION,
@@ -64,14 +76,10 @@ export const CUSTOMER_ENTRIES: TwigaEntry[] = [
       /^\s*(hola|salut|bonjour|ol[aá]|marhaba|ni hao)\b/,
     ],
     answer: {
-      en: "Karibu! I am Twiga, your assistant at NoLSAF.\n\nI can help you with:\nFinding and booking a verified place to stay\nAdding transport to get there and get around\nTours and experiences\nPaying with mobile money, card, or bank transfer\nGroup stays for families, teams, and events\nYour bookings and your account\n\nWhat do you need?",
-      sw: "Karibu! Mimi ni Twiga, msaidizi wako hapa NoLSAF.\n\nNaweza kukusaidia na:\nKutafuta na kuhifadhi mahali salama pa kufikia\nKuongeza usafiri wa kwenda na kuzunguka\nZiara na matukio\nKulipa kwa simu, kadi, au benki\nMakazi ya kikundi kwa familia, timu, na matukio\nUhifadhi wako na akaunti yako\n\nUnahitaji nini?",
+      en: "Karibu! I am Twiga, NoLSAF's assistant.\n\nI can find you a place to stay, check your dates, and help with transport, tours, payments and bookings. Where are you going?",
+      sw: "Karibu! Mimi ni Twiga, msaidizi wa NoLSAF.\n\nNaweza kukutafutia mahali pa kukaa, kuangalia tarehe zako, na kukusaidia na usafiri, ziara, malipo na uhifadhi. Unakwenda wapi?",
     },
-    followUps: [
-      "How do I book a property?",
-      "What payment methods do you accept?",
-      "Tell me about Zanzibar",
-    ],
+    followUps: ["Stays in Dar es Salaam", "Stays in Zanzibar", "Where is my booking?"],
   },
   {
     id: "goodbye",
@@ -93,7 +101,7 @@ export const CUSTOMER_ENTRIES: TwigaEntry[] = [
     audience: "customer",
     priority: PRIORITY.TRANSACTIONAL,
     patterns: [
-      /\b(my|the) booking\b/,
+      /\b(my|the) bookings?\b/,
       /\bbooking (status|reference|history|confirmation)\b/,
       /\b(where is|track|check on) (my|the) (booking|reservation|stay)\b/,
       /\b(did|has) my booking (go through|been confirmed)\b/,
@@ -141,19 +149,135 @@ export const CUSTOMER_ENTRIES: TwigaEntry[] = [
     links: [{ label: "My Bookings", href: "/account/bookings" }],
   },
   {
+    id: "code-missing",
+    audience: "customer",
+    priority: PRIORITY.TRANSACTIONAL + 1,
+    patterns: [
+      /\b(did ?n.?t|did not|have not|haven.?t|never|not|no) (\w+ )?(get|got|receive|received|see|come|came|arrive|arrived) (\w+ ){0,3}(code|otp|sms)\b/,
+      /\b(code|otp|sms) (has |did |is |does )?(not|never|n.?t|didnt|didn.?t|hasn.?t) (\w+ )?(come|came|arrive|arrived|received|sent|working)\b/,
+      /\b(paid|payed) but (\w+ ){0,4}code\b/,
+      /\b(sijapata|sijapokea|haijafika|haikufika) (\w+ ){0,3}(code|kodi|namba|otp|sms)\b/, /\b(code|namba|otp|sms) (yangu )?(haijafika|haikufika|haijaja)\b/,
+    ],
+    answer: {
+      en: "Which code are you waiting for?\n\nYour booking code:\n1. Open My Bookings and pick the booking\n2. If it is paid, the code is on that page\n3. Paid but no code there? Tap \"Paid but did not get a check-in code?\" and we will check the payment. Please do not pay again\n\nYour sign in code:\n1. Check the number and the country code\n2. Wait a minute, then ask for a new one\n3. Still nothing? Sign in with your email and password instead",
+      sw: "Unasubiri code gani?\n\nCode ya uhifadhi:\n1. Fungua Uhifadhi Wangu na uchague uhifadhi wako\n2. Kama umelipia, code ipo kwenye ukurasa huo\n3. Umelipa lakini hakuna code? Gusa \"Paid but did not get a check-in code?\" nasi tutaangalia malipo. Tafadhali usilipe tena\n\nCode ya kuingia:\n1. Hakikisha namba na msimbo wa nchi ni sahihi\n2. Subiri dakika moja, kisha omba nyingine\n3. Bado haijafika? Ingia kwa barua pepe na nenosiri",
+    },
+    links: [{ label: "My Bookings", href: "/account/bookings" }, { label: "Sign in", href: "/account/login" }],
+    followUps: ["Where is my booking?", "Talk to a person"],
+  },
+  {
+    // The code itself is never written in chat: transcripts are read by support, and it is what checks a guest in.
+    id: "booking-code",
+    audience: "customer",
+    priority: PRIORITY.TRANSACTIONAL + 1,
+    patterns: [
+      /\b(booking|reservation|check.?in|arrival|my) (code|number|reference)\b/,
+      /\bcode (for|of) (my |the )?(booking|stay|check.?in|reservation)\b/,
+      /\b(where|find|lost|forgot|show|need|get|see) (\w+ ){0,3}code\b/,
+      /\b(namba|code|kodi) (yangu )?ya (booking|uhifadhi|kuingia)\b/, /\b(namba|code) yangu\b/,
+    ],
+    exclude: [/\b(referr?al|promo|discount|voucher|country|partner|qr|pass|sign.?in|log.?in|otp|verification|dress)\b/, /\b(phone|account|card|room|contact) (number|reference)\b/],
+    answer: {
+      en: "Your booking code is on your booking:\n\n1. Sign in to NoLSAF\n2. Open Account, then My Bookings\n3. Tap your booking. The code is on that page, with a Copy button\n\nWe also send it by SMS and email when your payment is confirmed, so search your messages for \"NoLSAF\".\n\nShow it at reception when you arrive, and share it with nobody else. If the booking is not paid yet, it has no code.",
+      sw: "Code yako ya uhifadhi ipo kwenye uhifadhi wako:\n\n1. Ingia kwenye NoLSAF\n2. Fungua Akaunti, kisha Uhifadhi Wangu\n3. Gusa uhifadhi wako. Code ipo kwenye ukurasa huo, na kitufe cha kunakili\n\nPia tunaituma kwa SMS na barua pepe malipo yakithibitishwa, hivyo tafuta \"NoLSAF\" kwenye ujumbe wako.\n\nIonyeshe mapokezi unapofika, na usimpe mtu mwingine. Kama uhifadhi haujalipiwa, bado hauna code.",
+    },
+    links: [{ label: "My Bookings", href: "/account/bookings" }],
+    followUps: ["I paid but got no code", "I booked without an account", "How do I sign in?"],
+  },
+  {
+    id: "booked-without-account",
+    audience: "customer",
+    priority: PRIORITY.TRANSACTIONAL + 1,
+    patterns: [
+      /\b(booked|book|booking|paid) (\w+ ){0,3}without (an |my |any )?(account|sign|log|regist)\w*/,
+      /\bcan.?(t|not) (see|find) my booking\b/, /\bmy booking (is not|isn.?t|does not|doesn.?t) (show|there|appear|in)\w*/,
+      /\bbila (akaunti|kujisajili)\b/,
+    ],
+    answer: {
+      en: "You can still see it:\n\n1. Create an account, or sign in, with the same phone number you gave when you booked\n2. Open Account, then My Bookings\n\nBookings made with that number show up there. If yours does not, I can get you a person.",
+      sw: "Bado unaweza kuuona:\n\n1. Fungua akaunti, au ingia, kwa namba ile ile ya simu uliyotoa ulipohifadhi\n2. Fungua Akaunti, kisha Uhifadhi Wangu\n\nUhifadhi uliofanywa kwa namba hiyo utaonekana hapo. Kama hauonekani, naweza kukuunganisha na mtu.",
+    },
+    links: [{ label: "Create an account", href: "/account/register" }, { label: "Sign in", href: "/account/login" }],
+    followUps: ["Where is my booking code?", "Talk to a person"],
+  },
+  {
+    id: "forgot-password",
+    audience: "both",
+    priority: PRIORITY.TRANSACTIONAL + 1,
+    patterns: [
+      /\b(forgot|forget|forgotten|reset|recover|lost) (\w+ ){0,2}(password|passcode)\b/,
+      /\b(nimesahau|kusahau|badilisha) (\w+ )?(password|nenosiri|neno la siri)\b/,
+    ],
+    answer: {
+      en: "Two ways back in:\n\n1. Fastest: choose Phone on the sign in page and we text you a 6 digit code. No password needed\n2. Or tap Forgot password, choose email or phone, and set a new one\n\nNoLSAF will never ask you for your password or your code in this chat.",
+      sw: "Njia mbili za kurudi ndani:\n\n1. Ya haraka: chagua Phone kwenye ukurasa wa kuingia, tutakutumia code ya tarakimu 6. Huhitaji nenosiri\n2. Au gusa Forgot password, chagua barua pepe au simu, kisha weka jipya\n\nNoLSAF haitakuomba nenosiri au code yako kwenye mazungumzo haya.",
+    },
+    links: [{ label: "Reset password", href: "/account/forgot-password" }, { label: "Sign in", href: "/account/login" }],
+    followUps: ["I did not get the code", "Talk to a person"],
+  },
+  {
+    id: "how-to-sign-in",
+    audience: "both",
+    priority: PRIORITY.TRANSACTIONAL + 1,
+    patterns: [
+      /\b(how|where) (can|do|to|should) (i |we )?(\w+ )?(log ?in|sign ?in|login|access|open|enter)\b(?! (a|the) (property|listing|stay))/,
+      /\b(access|open|enter|get into) (to )?my account\b/, /^\s*(log ?in|sign ?in)\s*\??$/,
+      /\b(naingiaje|nitaingiaje|kuingia|ingia) (\w+ )?(kwenye|katika) akaunti\b/, /\bnaingiaje\b/,
+    ],
+    exclude: [/\b(can'?t|cannot|unable)\b/],
+    answer: {
+      en: "To get into your account:\n\n1. Tap Sign in below\n2. Phone: enter your number and the 6 digit code we text you. Email: enter your email and password. Or use a passkey if you set one up\n3. Open Account to see your bookings, codes and receipts\n\nNo account yet? You can create one with a phone number or email.",
+      sw: "Kuingia kwenye akaunti yako:\n\n1. Gusa Ingia hapa chini\n2. Simu: weka namba yako na code ya tarakimu 6 tunayokutumia. Barua pepe: weka barua pepe na nenosiri. Au tumia passkey kama uliweka\n3. Fungua Akaunti kuona uhifadhi, code na risiti zako\n\nHuna akaunti? Unaweza kufungua kwa namba ya simu au barua pepe.",
+    },
+    links: [{ label: "Sign in", href: "/account/login" }, { label: "Create an account", href: "/account/register" }],
+    followUps: ["I forgot my password", "I did not get the code", "Where is my booking code?"],
+  },
+  {
+    id: "delete-account",
+    audience: "both",
+    priority: PRIORITY.TRANSACTIONAL + 1,
+    patterns: [
+      /\b(delete|close|remove|deactivate) (my |the )?account\b/, /\b(futa|funga) akaunti\b/,
+    ],
+    answer: {
+      en: "You can ask for this yourself:\n\n1. Sign in and open Account, then Security\n2. Open Privacy\n3. Choose Delete your account\n\nIt closes your account and removes your personal data, so save any receipts you need first.",
+      sw: "Unaweza kuomba mwenyewe:\n\n1. Ingia kisha fungua Akaunti, halafu Security\n2. Fungua Privacy\n3. Chagua Delete your account\n\nHii inafunga akaunti yako na kuondoa taarifa zako binafsi, hivyo hifadhi kwanza risiti unazohitaji.",
+    },
+    links: [{ label: "Privacy", href: "/account/security/privacy" }],
+    followUps: ["Talk to a person"],
+  },
+  {
+    // "How can I get my id" can mean three things, so ask instead of guessing.
+    id: "which-id",
+    audience: "customer",
+    priority: PRIORITY.TRANSACTIONAL,
+    patterns: [
+      /\b(get|find|see|know|check|forgot|lost|need|where is|whats|what is) (my|the|an) (id|i\.d\.?|identity|identification|id (number|card)|booking id|user id)\b/,
+      /\b(kitambulisho changu|id yangu)\b/,
+    ],
+    answer: {
+      en: "Which ID do you mean?\n\n- Booking code: it is on your booking, under My Bookings, once you have paid\n- Your sign in: it is the email or phone number you registered with\n- National ID or passport: NoLSAF does not issue these\n\nIf it is something else, I can get you a person.",
+      sw: "Unamaanisha ID gani?\n\n- Namba ya uhifadhi: ipo kwenye uhifadhi wako, sehemu ya Uhifadhi Wangu, ukishalipa\n- Kuingia kwenye akaunti: ni barua pepe au namba ya simu uliyojisajili nayo\n- Kitambulisho cha taifa au pasipoti: NoLSAF haitoi hivi\n\nKama ni kitu kingine, naweza kukuunganisha na mtu.",
+    },
+    links: [{ label: "My Bookings", href: "/account/bookings" }],
+    followUps: ["I cannot sign in", "Where is my booking?", "Talk to a person"],
+  },
+  {
     id: "account-login",
     audience: "both",
     priority: PRIORITY.TRANSACTIONAL,
     patterns: [
       /\b(can'?t|cannot|unable to) (log ?in|sign ?in)\b/,
       /\b(forgot|reset|change) (my )?password\b/,
-      /\b(locked out|account locked|otp|two.?factor|2fa|passkey)\b/,
+      /\b(locked out|account (is |was |has been )?(locked|blocked|suspended)|otp|two.?factor|2fa|passkey)\b/,
       /\b(update|change) (my )?(profile|email|phone number)\b/,
     ],
     answer: {
-      en: "Account help:\n\nCannot sign in? Use Forgot Password on the sign in page. The reset link goes to your email, and OTP codes arrive by SMS.\n\nUpdating your details? Account, then Profile, then Edit.\n\nSecurity: you can turn on two factor authentication, and on the mobile app you can sign in with a passkey and lock the app behind your fingerprint or face.\n\nIf you are locked out and the reset is not reaching you, tell me and I will pass you to support.",
-      sw: "Msaada wa akaunti:\n\nHuwezi kuingia? Tumia Umesahau Nenosiri kwenye ukurasa wa kuingia. Kiungo cha kubadilisha kinakwenda kwenye barua pepe yako, na namba za OTP zinafika kwa SMS.\n\nKubadilisha taarifa zako? Akaunti, kisha Wasifu, kisha Hariri.\n\nUsalama: unaweza kuwasha uthibitisho wa hatua mbili, na kwenye programu ya simu unaweza kuingia kwa passkey na kufunga programu kwa alama ya kidole au uso wako.\n\nKama umefungiwa nje na ujumbe wa kubadilisha haukufikii, niambie nitakuunganisha na msaada.",
+      en: "Let us get you in:\n\n1. On the sign in page choose Phone. We text you a 6 digit code, so you need no password\n2. Using email? Tap Forgot password and set a new one\n3. Code not coming? Check the number and country code, wait a minute, then ask again\n\nTo change your name, email or phone, open Account, then Profile.",
+      sw: "Tukuingize:\n\n1. Kwenye ukurasa wa kuingia chagua Phone. Tunakutumia code ya tarakimu 6, hivyo huhitaji nenosiri\n2. Unatumia barua pepe? Gusa Forgot password na uweke jipya\n3. Code haifiki? Angalia namba na msimbo wa nchi, subiri dakika moja, kisha omba tena\n\nKubadilisha jina, barua pepe au simu, fungua Akaunti, kisha Wasifu.",
     },
+    links: [{ label: "Sign in", href: "/account/login" }, { label: "Reset password", href: "/account/forgot-password" }],
+    followUps: ["I did not get the code", "Talk to a person"],
   },
 
   // ─── Service ─────────────────────────────────────────────────────────────
@@ -168,18 +292,18 @@ export const CUSTOMER_ENTRIES: TwigaEntry[] = [
     ],
     exclude: [/\b(group|tour|transport|ride|taxi)\b/],
     answer: {
-      en: "Booking a stay:\n\n1. Search by city, region, or property type\n2. Set your dates and how many guests\n3. Pick a room or unit and check the price\n4. Choose how to pay, mobile money, card, or bank transfer\n5. Confirm, and you get a booking reference\n\nYou will get an email confirmation, and the property is notified at the same time so they can message you directly.\n\nFilter by amenities, price range, and what is nearby to narrow things down.",
-      sw: "Kuhifadhi mahali pa kukaa:\n\n1. Tafuta kwa mji, mkoa, au aina ya jengo\n2. Weka tarehe zako na idadi ya wageni\n3. Chagua chumba na uangalie bei\n4. Chagua namna ya kulipa, simu, kadi, au benki\n5. Thibitisha, na utapata namba ya uhifadhi\n\nUtapata uthibitisho kwa barua pepe, na mwenye nyumba anajulishwa wakati huo huo ili aweze kukutumia ujumbe moja kwa moja.\n\nChuja kwa huduma zilizopo, kiwango cha bei, na vitu vilivyo karibu ili kupunguza chaguzi.",
+      en: "Booking takes three steps:\n\n1. Tell me the place, your dates and how many people\n2. Open a stay you like and pick a room\n3. Pay by mobile money, card or bank, and your booking is confirmed\n\nLet us start. Where are you going?",
+      sw: "Kuhifadhi ni hatua tatu:\n\n1. Niambie mahali, tarehe zako na idadi ya watu\n2. Fungua malazi unayopenda na uchague chumba\n3. Lipa kwa simu, kadi au benki, na uhifadhi wako umethibitishwa\n\nTuanze. Unakwenda wapi?",
     },
     links: [{ label: "Browse properties", href: "/public/properties" }],
-    followUps: ["What payment methods do you accept?", "What is the cancellation policy?"],
+    followUps: ["Stays in Dar es Salaam", "Stays in Zanzibar", "What payment methods do you accept?"],
   },
   {
     id: "payment-methods",
     audience: "both",
     priority: PRIORITY.SERVICE,
     patterns: [
-      /\b(payment method|ways to pay|how (can|do) i pay|what payment)\b/,
+      /\b(payment methods?|ways to pay|how (can|do) i pay|what payment)\b/,
       /\b(mpesa|m-pesa|airtel money|mixx|halopesa|halo pesa|tigo pesa|mobile money)\b/,
       /\b(bank transfer|crdb|nmb|nbc)\b/,
       // "visa" on its own is not a card question. On a travel platform someone
@@ -187,6 +311,7 @@ export const CUSTOMER_ENTRIES: TwigaEntry[] = [
       // be qualified. "do you accept visa" is still caught by the pattern below.
       /\b(visa card|mastercard|credit card|debit card)\b/,
       /\bdo you (accept|take) \w+/,
+      /\b(kulipa|nalipa|nalipaje|malipo) (kwa )?(njia|namna|vipi|gani)\b/,
     ],
     answer: {
       en: "You can pay with:\n\nMobile money: M-Pesa, Mixx by Yas, Airtel Money, HaloPesa. Usually instant.\nCard: Visa and Mastercard, debit or credit.\nBank transfer: CRDB, NMB, NBC and others, typically used for larger bookings.\n\nYou pick your method at checkout. Mobile money is the fastest option in Tanzania. Prices are shown in Tanzanian Shillings.",
@@ -205,11 +330,14 @@ export const CUSTOMER_ENTRIES: TwigaEntry[] = [
       /\b(car hire|car rental|hire a car)\b/,
       /\bhow (do|can) i get (to|from|there|around)\b/,
       /\binter.?city\b/,
+      /\b(usafiri|teksi|bajaji)\b/,
     ],
     answer: {
-      en: "Transport on NoLSAF:\n\nAirport transfers, pickup and drop off\nRides around town\nInter city trips\nGroup transport for families and larger parties\n\nYou can add transport to a stay while booking it, or book it on its own. Give the pickup point, the destination, and the date and time. Drivers are verified, and you get their details before the trip.",
-      sw: "Usafiri kwenye NoLSAF:\n\nUsafiri wa uwanja wa ndege, kuchukuliwa na kupelekwa\nSafari za mjini\nSafari kati ya miji\nUsafiri wa kikundi kwa familia na makundi makubwa\n\nUnaweza kuongeza usafiri wakati wa kuhifadhi mahali pa kukaa, au kuhifadhi peke yake. Toa mahali pa kuchukuliwa, unakokwenda, na tarehe na saa. Madereva wamehakikiwa, na unapata taarifa zao kabla ya safari.",
+      en: "You add a ride while you book your stay:\n\n1. Choose a stay and start booking it\n2. Turn on \"Add a ride to the property\"\n3. Pick the airport, bus terminal or port, or type your address\n\nYou see the fare before you pay, and pay for both together. Rides are not sold on their own, and some areas have no drivers yet. Tell me where you will stay and I will check it and the price.",
+      sw: "Unaongeza usafiri wakati wa kuhifadhi malazi:\n\n1. Chagua malazi na uanze kuhifadhi\n2. Washa \"Add a ride to the property\"\n3. Chagua uwanja wa ndege, kituo cha basi au bandari, au andika anwani yako\n\nUnaona nauli kabla ya kulipa, na unalipia vyote pamoja. Usafiri hauuzwi peke yake, na baadhi ya maeneo bado hayana madereva. Niambie utakaa wapi nikuangalizie pamoja na bei.",
     },
+    links: [{ label: "My rides", href: "/account/rides" }],
+    followUps: ["Airport pickup in Dar es Salaam", "Airport pickup in Zanzibar", "Airport pickup in Arusha"],
   },
   {
     id: "tours",
@@ -224,6 +352,8 @@ export const CUSTOMER_ENTRIES: TwigaEntry[] = [
       en: "Tours and experiences are bookable on NoLSAF alongside your stay.\n\nYou browse tours, pick a date and the number of people, and book with the same payment methods as everything else. Operators on the platform are verified, and each one carries a rating and an operator level based on their track record.\n\nIf a tour is cancelled you are refunded under the terms shown at booking. Tell me where you are going and I can point you at what is there.",
       sw: "Ziara na matukio yanaweza kuhifadhiwa kwenye NoLSAF pamoja na mahali unapokaa.\n\nUnaangalia ziara, unachagua tarehe na idadi ya watu, na unahifadhi kwa njia zile zile za malipo. Waendeshaji kwenye jukwaa wamehakikiwa, na kila mmoja ana kiwango na daraja kulingana na rekodi yake.\n\nKama ziara itaghairiwa unarudishiwa pesa kwa masharti yaliyoonyeshwa wakati wa kuhifadhi. Niambie unakokwenda nami nitakuelekeza kwenye kilichopo.",
     },
+    links: [{ label: "Browse tours", href: "/public/tour-packages" }],
+    followUps: ["Tours in Zanzibar", "Safari in Serengeti"],
     verify:
       "Confirm customer-visible tour cancellation and refund wording against the tour cancellation scenarios already implemented.",
   },
@@ -235,13 +365,15 @@ export const CUSTOMER_ENTRIES: TwigaEntry[] = [
       /\bgroup (stay|booking|accommodation|travel|trip|transport)\b/,
       /\b(corporate|team) (booking|retreat|stay|event)\b/,
       /\b(wedding|conference|school trip) (accommodation|booking|venue)?\b/,
+      /\b(malazi ya kikundi|kikundi cha watu)\b/,
       /\b(large group|many rooms|lots of people|\d{2,} (people|guests|rooms))\b/,
     ],
     answer: {
       en: "Group Stay is for larger parties: families, company retreats, weddings, conferences, and school trips.\n\nHow it works: you submit a group request with your dates, headcount, and what you need. Properties respond with offers, you compare them, pick one, and pay a deposit to hold it. After that you manage the passenger list and the arrangements in one place, with a single point of contact instead of chasing rooms one by one.\n\nGroup transport can be arranged alongside it.",
       sw: "Group Stay ni kwa makundi makubwa: familia, mikutano ya makampuni, harusi, makongamano, na safari za shule.\n\nInavyofanya kazi: unawasilisha ombi la kikundi na tarehe zako, idadi ya watu, na unachohitaji. Wenye nyumba wanajibu kwa ofa, unazilinganisha, unachagua moja, na unalipa amana kushikilia. Baada ya hapo unasimamia orodha ya abiria na mipango mahali pamoja, na mtu mmoja wa kuwasiliana naye badala ya kufuatilia vyumba kimoja kimoja.\n\nUsafiri wa kikundi unaweza kupangwa pamoja na hilo.",
     },
-    followUps: ["How do I submit a group request?"],
+    links: [{ label: "Start a group request", href: "/public/group-stays" }, { label: "My group stays", href: "/account/group-stays" }],
+    followUps: ["Group stay in Dar es Salaam", "Group stay in Zanzibar", "Group stay in Arusha"],
   },
   {
     id: "referrals",
@@ -335,13 +467,15 @@ export const CUSTOMER_ENTRIES: TwigaEntry[] = [
     patterns: [
       /\b(propert(y|ies)|accommodation|hotel|lodge|resort|apartment|villa|guest house|hostel|bungalow|homestay)\b/,
       /\b(where|place|somewhere) to (stay|sleep)\b/,
+      /\b(place|apartment|house|home|room) for (rent|tonight)\b/,
     ],
     exclude: [/\b(list|add|register|become|my property|i have)\b/],
     answer: {
-      en: "NoLSAF lists verified stays: hotels, lodges, apartments, villas, guest houses, bungalows, and homestays.\n\nEvery listing shows verified photos, the exact location on a map, the nightly price, the amenities, which payment methods it takes, and its cancellation policy.\n\nUse the filters for region, price, property type, amenities, and what is nearby. Tell me where you are going and roughly what you want to spend, and I can narrow it down.",
-      sw: "NoLSAF inaorodhesha maeneo yaliyohakikiwa: hoteli, lodge, vyumba, villa, nyumba za wageni, bungalow, na nyumba za kuishi na wenyeji.\n\nKila orodha inaonyesha picha zilizohakikiwa, mahali hasa kwenye ramani, bei ya usiku, huduma zilizopo, njia za malipo zinazokubalika, na masharti ya kughairi.\n\nTumia vichujio vya mkoa, bei, aina ya jengo, huduma, na vilivyo karibu. Niambie unakokwenda na kiasi unachotaka kutumia, nami nitakusaidia kupunguza chaguzi.",
+      en: "NoLSAF has hotels, lodges, apartments, villas and guest houses, each checked before it goes live.\n\nTell me the place, your dates and how many people, and I will show you what is free. Where are you going?",
+      sw: "NoLSAF ina hoteli, lodge, apatimenti, villa na nyumba za wageni, na kila moja imekaguliwa kabla ya kuonekana.\n\nNiambie mahali, tarehe zako na idadi ya watu, nami nitakuonyesha yaliyo wazi. Unakwenda wapi?",
     },
     links: [{ label: "Browse properties", href: "/public/properties" }],
+    followUps: ["Stays in Dar es Salaam", "Stays in Zanzibar", "Stays in Arusha"],
   },
   {
     id: "amenities",
@@ -366,11 +500,12 @@ export const CUSTOMER_ENTRIES: TwigaEntry[] = [
     ],
     exclude: [/\b(commission|you (take|charge)|your (fee|cut))\b/],
     answer: {
-      en: "Prices are set by each property and shown per night in Tanzanian Shillings, with the amenities included. What you see at checkout is what you pay.\n\nTo find something in your range, filter by price, check whether a place offers a longer stay rate, and compare similar properties in the same area. For bigger parties a group request often gets you a better rate than booking rooms one by one.\n\nTell me your destination and your nightly budget and I will point you in the right direction.",
-      sw: "Bei zinawekwa na kila mwenye jengo na zinaonyeshwa kwa usiku kwa Shilingi ya Tanzania, pamoja na huduma zilizomo. Unachokiona wakati wa kulipa ndicho unacholipa.\n\nKupata kitu kwenye kiwango chako, chuja kwa bei, angalia kama mahali kuna bei ya kukaa muda mrefu, na linganisha maeneo yanayofanana katika eneo moja. Kwa makundi makubwa, ombi la kikundi mara nyingi linakupa bei nzuri zaidi kuliko kuhifadhi vyumba kimoja kimoja.\n\nNiambie unakokwenda na bajeti yako ya usiku nami nitakuelekeza.",
+      en: "Each place sets its own price for a night, in Tanzanian Shillings. You see the full total before you pay.\n\nTell me the place and your budget, for example \"hotel in Arusha under 100,000\", and I will look.",
+      sw: "Kila mahali huweka bei yake ya usiku, kwa Shilingi ya Tanzania. Utaona jumla yote kabla ya kulipa.\n\nNiambie mahali na bajeti yako, kwa mfano \"hoteli Arusha chini ya 100,000\", nami nitatafuta.",
     },
     verify:
       "The old copy quoted TZS bands for budget, mid range, and premium. Removed rather than restated, since nothing in code backs those numbers.",
+    followUps: ["Stays in Dar es Salaam", "Stays in Zanzibar", "Which payment methods can I use?"],
   },
   {
     id: "check-in-out",
@@ -612,9 +747,10 @@ export const CUSTOMER_ENTRIES: TwigaEntry[] = [
       // The acronym is never spelled out. It is internal, and Twiga is a public
       // surface. Asking what it stands for gets what the product does instead,
       // which is what the person actually wants to know.
-      en: "NoLSAF connects your whole trip in one place.\n\nThe idea is simple: accommodation and the travel around it should be one thing, not five apps. Book a verified place to stay, add the transport to get there and move around, book the tours, and pay with mobile money, all connected.\n\nPlanning a Serengeti trip? Book the lodge, add the transport, arrange the game drives, pay with M-Pesa. No switching between services and hoping they line up.\n\nWe operate in Tanzania, built for how people here actually travel and actually pay.",
-      sw: "NoLSAF inaunganisha safari yako yote mahali pamoja.\n\nWazo ni rahisi: mahali pa kukaa na safari inayohusiana navyo vinatakiwa kuwa kitu kimoja, si programu tano. Hifadhi mahali salama pa kukaa, ongeza usafiri wa kwenda na kuzunguka, hifadhi ziara, na lipa kwa simu, vyote vikiwa vimeunganishwa.\n\nUnapanga safari ya Serengeti? Hifadhi lodge, ongeza usafiri, panga safari za wanyama, lipa kwa M-Pesa. Bila kuhama kutoka huduma moja kwenda nyingine ukitumaini zitalingana.\n\nTunafanya kazi Tanzania, tumejengwa kulingana na jinsi watu hapa wanavyosafiri na wanavyolipa kweli.",
+      en: "NoLSAF is where you book your whole trip in Tanzania: a checked place to stay, the transport, and tours, paid by mobile money, card or bank.\n\nWhere are you going?",
+      sw: "NoLSAF ni mahali pa kuhifadhi safari yako yote Tanzania: mahali pa kukaa palipokaguliwa, usafiri na ziara, kwa kulipa kwa simu, kadi au benki.\n\nUnakwenda wapi?",
     },
+    followUps: ["Stays in Dar es Salaam", "Stays in Zanzibar", "How do I book a property?"],
   },
   {
     id: "who-is-twiga",

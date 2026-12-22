@@ -36,6 +36,7 @@ const m = vi.hoisted(() => ({
       updateMany: vi.fn(),
       findUnique: vi.fn(),
     },
+    adminAudit: { findFirst: vi.fn() },
     auditLog: { create: vi.fn(), createMany: vi.fn(), findMany: vi.fn() },
   },
 }));
@@ -209,6 +210,22 @@ describe("startWithdrawal", () => {
   it("pauses after a recent phone change", async () => {
     m.prisma.user.findUnique.mockResolvedValue({ ...OWNER, phoneChangedAt: new Date(NOW.getTime() - 3_600_000) });
     await expect(startWithdrawal(3, NOW)).rejects.toMatchObject({ code: "CONTACT_RECENTLY_CHANGED" });
+    expect(m.sendSms).not.toHaveBeenCalled();
+  });
+
+  it("pauses after staff reset the two-step sign-in, and opens again after the wait", async () => {
+    m.prisma.adminAudit.findFirst.mockResolvedValueOnce({ createdAt: new Date(NOW.getTime() - 3_600_000) });
+    await expect(startWithdrawal(3, NOW)).rejects.toMatchObject({
+      code: "CONTACT_RECENTLY_CHANGED", message: expect.stringContaining("two-step sign-in was reset"),
+    });
+    expect(m.sendSms).not.toHaveBeenCalled();
+    m.prisma.adminAudit.findFirst.mockResolvedValueOnce({ createdAt: new Date(NOW.getTime() - 73 * 3_600_000) });
+    await expect(startWithdrawal(3, NOW)).resolves.toBeTruthy();
+  });
+
+  it("sends no code when the reset history cannot be read", async () => {
+    m.prisma.adminAudit.findFirst.mockRejectedValueOnce(new Error("db down"));
+    await expect(startWithdrawal(3, NOW)).rejects.toThrow("db down");
     expect(m.sendSms).not.toHaveBeenCalled();
   });
 

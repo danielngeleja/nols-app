@@ -43,6 +43,7 @@ export interface OwnerPayoutRecordData {
   wallet: { provider: string; ending: string | null; nameMatchesOwner: boolean } | null;
   walletWaitUntil: Date | string | null;
   contactWaitUntil: Date | string | null;
+  signInResetWaitUntil?: Date | string | null;
   codeLocked: boolean;
   wrongCodes: number;
   failedLast14Days: number;
@@ -204,7 +205,7 @@ function draw(doc: PDFKit.PDFDocument, data: OwnerPayoutRecordData) {
   section("Safety signals");
   row("Wallet", data.wallet ? `${provider(data.wallet.provider)}${data.wallet.ending ? `, ending in ${data.wallet.ending}` : ""}` : "No verified wallet");
   if (data.wallet) row("Holder name matches owner", data.wallet.nameMatchesOwner ? "Yes" : "No", data.wallet.nameMatchesOwner ? GREEN : AMBER);
-  row("Security wait", [data.walletWaitUntil ? `Wallet change, until ${eat(data.walletWaitUntil)}` : "", data.contactWaitUntil ? `Contact change, until ${eat(data.contactWaitUntil)}` : ""].filter(Boolean).join(". ") || "None");
+  row("Security wait", [data.walletWaitUntil ? `Wallet change, until ${eat(data.walletWaitUntil)}` : "", data.contactWaitUntil ? `Contact change, until ${eat(data.contactWaitUntil)}` : "", data.signInResetWaitUntil ? `Two-step sign-in reset by staff, until ${eat(data.signInResetWaitUntil)}` : ""].filter(Boolean).join(". ") || "None");
   row("Withdrawal code", data.codeLocked ? "Locked after 3 wrong codes" : data.wrongCodes ? `${data.wrongCodes} of 3 wrong codes` : "OK", data.codeLocked ? RED : data.wrongCodes ? AMBER : GREEN);
   row("Failed payouts, last 14 days", String(data.failedLast14Days), data.failedLast14Days ? RED : INK);
 

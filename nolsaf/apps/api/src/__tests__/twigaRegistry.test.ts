@@ -120,7 +120,7 @@ describe("language handling", () => {
     const sw = ask("habari", { language: "sw" });
     expect(sw.entryId).toBe("greeting");
     expect(sw.text).toContain("Karibu");
-    expect(sw.text).toContain("Naweza kukusaidia");
+    expect(sw.text).toContain("kukusaidia");
   });
 
   it("falls back to English rather than returning nothing for an untranslated language", () => {

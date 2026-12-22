@@ -5,8 +5,7 @@
 //                         sign-in refused while the password hash is unchanged
 //   step-up               security_account_control.stepUpUntil; a password
 //                         alone is refused, a code or a passkey still works
-//   reset second factors  removes passkeys and the authenticator app, signs
-//                         the account out everywhere
+//   reset second factors  lib/staffSignInReset.ts, shared with the Users pages
 //   hold / release        the owner payout control and the sales partner
 //                         withdrawal freeze that Finance already uses
 //
@@ -151,23 +150,6 @@ export async function clearStepUp(userId: number) {
   const control = await readAccountControl(userId);
   if (!control?.stepUpUntil || control.stepUpUntil.getTime() <= Date.now()) throw new AccountControlError(409, "No step-up is active for this account.");
   await db.securityAccountControl.update({ where: { userId }, data: { stepUpUntil: null, stepUpSource: null } });
-}
-
-/** Removes every passkey and the authenticator app, then signs out everywhere. */
-export async function resetSecondFactors(userId: number) {
-  const user = await userFor(userId);
-  if (user.role === "ADMIN") throw new AccountControlError(400, "Admin passkeys are replaced through approved recovery, so an admin is never left with no way in.");
-  const removed = await prisma.$transaction(async (tx) => {
-    const passkeys = await tx.passkey.deleteMany({ where: { userId } });
-    await tx.user.update({
-      where: { id: userId },
-      data: { twoFactorEnabled: false, twoFactorSecret: null, twoFactorMethod: null, totpSecretEnc: null, backupCodesHash: null as any },
-    });
-    return passkeys.count;
-  });
-  await revokeUserAuthorization(userId);
-  await invalidateAuthSessionCacheForUser(userId).catch(() => {});
-  return { passkeysRemoved: removed };
 }
 
 // ------------------------------------------------------------------ payouts

@@ -2,6 +2,7 @@ import { recordLoginProtection } from "../lib/loginProtectionAudit.js";
 import { rateLimitWithRedis as rateLimit } from "../lib/redisRateLimitStore.js";
 import { prisma } from "@nolsaf/prisma";
 import crypto from "node:crypto";
+import { chatCookie } from "../lib/twiga/chatSession.js";
 import { authDestinationRateKey } from "../lib/authDestination.js";
 
 const rateDb = prisma as any;
@@ -281,26 +282,40 @@ export const limitOwnerGroupStayMessages = rateLimit({
   },
 });
 
-// Rate limiter for chatbot messages (prevents spam/abuse)
-export const limitChatbotMessages = rateLimit({
-  windowMs: 60_000, // 1 minute
-  limit: 30, // 30 messages per minute per IP/session
+// Chat limits. A visitor is their account, or the chat cookie we gave them; a
+// new cookie buys a new allowance, so each address also has a ceiling. Phones on
+// one mobile network share addresses, which is why the ceilings are roomy.
+function chatVisitorKey(req: any): string {
+  const userId = Number(req.user?.id);
+  if (Number.isInteger(userId) && userId > 0) return `user:${userId}`;
+  return chatCookie(req) ?? clientIpKey(req);
+}
+
+export const limitChatbotPerAddress = rateLimit({
+  windowMs: 60_000,
+  limit: 600,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: "Too many requests. Please wait a moment and try again." },
+  keyGenerator: (req) => `chat-address:${clientIpKey(req)}`,
+});
+
+export const limitChatbotMessagesPerAddress = rateLimit({
+  windowMs: 60_000,
+  limit: 120,
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: "Too many messages. Please wait a moment before sending another message." },
-  keyGenerator: (req) => {
-    // Key on the httpOnly cookie we issued, never on req.body.sessionId. A
-    // body-supplied key is chosen by the caller, so sending a fresh id with
-    // every request would hand out a fresh bucket each time and the limit
-    // would do nothing at all. The cookie cannot be forged by script on
-    // another origin, and the server ignores the body value anyway.
-    const sessionId = req.cookies?.chatbot_session_id;
-    if (typeof sessionId === "string" && sessionId.length > 0) {
-      return `chatbot:${sessionId}`;
-    }
-    // Ensure we always return a string
-    return req.ip || req.socket.remoteAddress || "unknown";
-  },
+  keyGenerator: (req) => `chat-messages:${clientIpKey(req)}`,
+});
+
+export const limitChatbotMessages = rateLimit({
+  windowMs: 60_000,
+  limit: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: "Too many messages. Please wait a moment before sending another message." },
+  keyGenerator: (req) => `chatbot:${chatVisitorKey(req)}`,
 });
 
 // Rate limiter for chatbot conversation history requests
@@ -337,13 +352,7 @@ export const limitChatbotUpdates = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: "Too many requests. Please wait a moment and try again." },
-  keyGenerator: (req) => {
-    const sessionId = req.cookies?.chatbot_session_id;
-    if (typeof sessionId === "string" && sessionId.length > 0) {
-      return `chatbot-updates:${sessionId}`;
-    }
-    return req.ip || req.socket.remoteAddress || "unknown";
-  },
+  keyGenerator: (req) => `chatbot-updates:${chatVisitorKey(req)}`,
 });
 
 // Rate limiter for chatbot language changes

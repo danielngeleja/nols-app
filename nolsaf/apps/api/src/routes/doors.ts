@@ -119,6 +119,7 @@ export const OPEN_ROUTES: Record<string, OpenRoute> = {
 
   // Chatbot: anonymous visitors chat; each transcript is bound to the caller's own session cookie
   "POST /api/chatbot/message": { kind: "own-session", reason: "Visitor chat, bound to the caller's chatbot session" },
+  "GET /api/chatbot/hello": { kind: "public", reason: "Where stays are; adds the caller's own next booking only when signed in" },
   "GET /api/chatbot/mentions": { kind: "public", reason: "Public listing mentions for chat links" },
   "GET /api/chatbot/conversations/:sessionId": {
     kind: "own-session",

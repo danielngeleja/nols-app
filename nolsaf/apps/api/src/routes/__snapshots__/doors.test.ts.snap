@@ -146,6 +146,7 @@ exports[`door manifest > the set of open doors only changes on purpose (review t
   "public POST /api/public/visit-requests",
   "signed-in ALL /api/payments/coralcommerce/card/postback",
   "signed-in GET /api/chatbot/conversations/:sessionId",
+  "signed-in GET /api/chatbot/hello",
   "signed-in GET /api/chatbot/mentions",
   "signed-in GET /api/chatbot/updates",
   "signed-in GET /api/fx/rates",

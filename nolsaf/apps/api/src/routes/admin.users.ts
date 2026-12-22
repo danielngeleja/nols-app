@@ -6,7 +6,12 @@ import { requireAdminFinanceGrant } from '../middleware/financeGrant.js';
 import { applyAccountLifecycle, createLifecycleCaseReference, inspectAccountLifecycle, isLifecycleCaseReference, LifecycleBlocked, type LifecycleAction, type LifecycleVerificationMethod } from '../lib/adminAccountLifecycle.js';
 import { retentionFields } from '../lib/auditRetention.js';
 import { asyncHandler } from '../middleware/errorHandler.js';
-import { audit } from '../lib/audit.js';
+import { audit, auditOrThrow } from '../lib/audit.js';
+import { z } from 'zod';
+import { AccountControlError } from '../lib/security/accountControls.js';
+import { resetSignIn, signInResetFields } from '../lib/staffSignInReset.js';
+import { freshPasskey, privileged, privilegedIds } from '../lib/privilegedPolicy.js';
+import { notifyAdmins } from '../lib/notifications.js';
 import { referralCodeFor, referralKindForRole } from '../lib/referralCode.js';
 import { sendMail } from '../lib/mailer.js';
 import { sendSms } from '../lib/sms.js';
@@ -1417,7 +1422,7 @@ router.post('/:id/unsuspend', async (req, res) => {
 
 /**
  * PATCH /admin/users/:id
- * Body: { role?: 'ADMIN'|'OWNER'|'CUSTOMER', reset2FA?: boolean, disable?: boolean }
+ * Body: { disable?: boolean, nrmsFinanceRole?: 'NONE'|'OPERATOR'|'APPROVER' }
  * Note: 'disable' requires an isDisabled column; if absent, return 400 with migration instructions.
  */
 /**
@@ -2223,13 +2228,41 @@ router.get('/:id/behaviour', asyncHandler(async (req: any, res: any) => {
   });
 }));
 
+/** Giving or taking away admin access: a passkey used in the last five minutes, by a privileged admin once those are named. */
+const requireAdminMaker: RequestHandler = (req, res, next) => {
+  const actor = req.user as any;
+  if (freshPasskey(actor) && (!privilegedIds().length || privileged(Number(actor.id)))) return next();
+  return res.status(403).json({ error: 'fresh_passkey_required', message: 'Sign in again with your passkey (within the last 5 minutes) to change admin access.' });
+};
+
+/** Bell and email to every admin, so an unexpected new one is noticed at once. */
+async function tellAdminsOfNewAdmin(actor: any, added: { id: number; name: string | null; email: string | null }, reason: string) {
+  const [by, admins] = await Promise.all([
+    prisma.user.findUnique({ where: { id: Number(actor.id) }, select: { name: true, fullName: true } }),
+    prisma.user.findMany({ where: { role: 'ADMIN', isDisabled: false, suspendedAt: null, id: { not: added.id }, email: { not: null } }, select: { email: true } }),
+  ]);
+  const who = added.name || added.email || 'A user';
+  const byName = by?.fullName || by?.name || 'An admin';
+  await notifyAdmins('admin_access_granted', { name: who, by: byName, reason });
+  const html = proEmail('A new admin was added', `
+    ${para(`${esc(who)} now has admin access to NoLSAF.`)}
+    ${proDetailRows('', [['Added by', esc(byName)], ['Reason', esc(reason)], ['Added on', esc(eatDate(new Date(), true))]])}
+    ${proDivider()}
+    ${mutedPara('If you did not expect this, tell the other admins and remove the access straight away.')}
+    ${signOff('NoLSAF Security')}
+  `);
+  await Promise.allSettled(admins.map((admin) => sendMail(admin.email!, 'A new NoLSAF admin was added', html, undefined, { bypassEligibilityCheck: true, sensitiveContent: true })));
+}
+
 /**
  * POST /admin/users/:id/promote-admin
- * Body: { confirm: true }
+ * Body: { confirm: true, reason }
  * Promotes an existing user to ADMIN. No public admin signup is allowed.
+ * Needs a passkey sign-in from the last five minutes, and tells every other admin.
  */
 router.post(
   '/:id/promote-admin',
+  requireAdminMaker,
   asyncHandler(async (req: any, res: any) => {
     const id = Number(req.params.id);
     if (!id) return res.status(400).json({ error: 'invalid id' });
@@ -2240,6 +2273,10 @@ router.post(
         error: 'confirm_required',
         message: 'Set { confirm: true } to promote this user to ADMIN.',
       });
+    }
+    const reason = String(req.body?.reason ?? '').trim();
+    if (reason.length < 10 || reason.length > 500) {
+      return res.status(400).json({ error: 'Say why this person needs admin access, in 10 to 500 characters.' });
     }
 
     const target = await prisma.user.findUnique({
@@ -2259,19 +2296,18 @@ router.post(
       });
     }
 
-    const updated = await prisma.user.update({
-      where: { id, deletedAt: null },
-      data: { role: 'ADMIN' as any },
-      select: { id: true, role: true, email: true, phone: true, name: true, suspendedAt: true, isDisabled: true },
+    // Recorded first: nobody becomes an admin without a trace.
+    const updated = await prisma.$transaction(async (tx) => {
+      await auditOrThrow(tx, req, 'ADMIN_USER_PROMOTED_TO_ADMIN', `user:${id}`, before, { role: 'ADMIN', reason }, id);
+      return tx.user.update({
+        where: { id, deletedAt: null },
+        data: { role: 'ADMIN' as any },
+        select: { id: true, role: true, email: true, phone: true, name: true, suspendedAt: true, isDisabled: true },
+      });
     });
 
     await revokeUserAuthorization(id);
-
-    try {
-      await audit(req, 'ADMIN_USER_PROMOTED_TO_ADMIN', `user:${id}`, before, { role: updated.role });
-    } catch {
-      // ignore audit failures
-    }
+    await tellAdminsOfNewAdmin(req.user, updated, reason).catch((error) => console.error('New admin alert failed', error));
 
     return res.json({
       ok: true,
@@ -2288,6 +2324,7 @@ router.post(
  */
 router.post(
   '/:id/revoke-admin',
+  requireAdminMaker,
   asyncHandler(async (req: any, res: any) => {
     const id = Number(req.params.id);
     if (!id) return res.status(400).json({ error: 'invalid id' });
@@ -2445,6 +2482,23 @@ router.post('/:id/lifecycle', requireAdminFinanceGrant as RequestHandler, asyncH
   }
 }));
 
+/**
+ * POST /admin/users/:id/reset-sign-in { checks, reason }
+ * Removes passkeys and the authenticator app for someone who lost their phone.
+ */
+router.post('/:id/reset-sign-in', requireAdminFinanceGrant as RequestHandler, asyncHandler(async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isSafeInteger(id) || id <= 0) return res.status(400).json({ error: 'Invalid user id' });
+  const body = z.object(signInResetFields).safeParse(req.body);
+  if (!body.success) return res.status(400).json({ error: body.error.issues[0]?.message ?? 'Invalid request' });
+  try {
+    return res.json({ ok: true, ...(await resetSignIn({ userId: id, adminId: Number((req.user as any).id), ...body.data })) });
+  } catch (error) {
+    if (error instanceof AccountControlError) return res.status(error.status).json({ error: error.message });
+    throw error;
+  }
+}));
+
 router.patch('/:id', async (req, res) => {
   try {
     const id = Number(req.params.id);
@@ -2475,9 +2529,9 @@ router.patch('/:id', async (req, res) => {
       update.nrmsFinanceRole = String(nrmsFinanceRole).toUpperCase();
     }
 
-    if (reset2FA === true) {
-      update.twoFactorEnabled = false;
-      update.twoFactorSecret = null;
+    // Has its own action, which records who checked the account holder and how.
+    if (typeof reset2FA !== 'undefined') {
+      return res.status(400).json({ error: 'Use the two-step sign-in reset, which records how the holder was checked.' });
     }
 
     if (typeof disable !== 'undefined') {
@@ -2492,9 +2546,6 @@ router.patch('/:id', async (req, res) => {
     }
 
     const auditEvents: Array<{ action: string; details?: any }> = [];
-    if (reset2FA === true) {
-      auditEvents.push({ action: 'RESET_2FA', details: { reset2FA: true } });
-    }
     if (typeof disable === 'boolean') {
       auditEvents.push({ action: disable ? 'DISABLE_USER' : 'ENABLE_USER', details: { disable } });
     }
@@ -2527,7 +2578,7 @@ router.patch('/:id', async (req, res) => {
 
     const result = await prisma.$transaction(ops);
     const user = result[0] as any;
-    if (disable === true || reset2FA === true || typeof nrmsFinanceRole !== 'undefined') {
+    if (disable === true || typeof nrmsFinanceRole !== 'undefined') {
       await revokeUserAuthorization(id);
     }
     res.json({ data: user });

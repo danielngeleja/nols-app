@@ -25,6 +25,7 @@
  */
 
 import { prisma } from "@nolsaf/prisma";
+import { lastStaffSignInReset } from "./securityWait.js";
 import type { Disbursement, PayoutAccount } from "@prisma/client";
 import { getFxRates } from "../../lib/fx.js";
 
@@ -32,6 +33,7 @@ export type RiskLevel = "LOW" | "MEDIUM" | "HIGH" | "CRITICAL";
 
 export type RiskFlag =
   | "RECENT_ACCOUNT_CHANGE"
+  | "RECENT_SIGN_IN_RESET"
   | "PAYEE_HAS_PRIOR_PAYOUT_ELSEWHERE"
   | "FIRST_PAYOUT_TO_BENEFICIARY"
   | "AMOUNT_ABOVE_NORMAL_RANGE"
@@ -201,6 +203,11 @@ export async function assessDisbursementRisk(
     if (await destinationChangeAnchor(payoutAccount)) flags.push("RECENT_ACCOUNT_CHANGE");
   }
 
+  // Staff removed this payee's two-step sign-in just before this payout. On its
+  // own enough for a person to look, whatever the payout is for.
+  const signInResetAt = await lastStaffSignInReset(payoutAccount.userId);
+  if (signInResetAt && hoursBetween(decisionTime, signInResetAt) <= limits.recentChangeHours) flags.push("RECENT_SIGN_IN_RESET");
+
   // Has this payee ever been paid to a DIFFERENT destination? This is the
   // discriminator between a compromised account (established payee, money
   // suddenly redirected) and a new partner (no history to redirect).
@@ -323,6 +330,7 @@ const FLAG_WEIGHTS: Record<RiskFlag, number> = {
   AMOUNT_AT_REVIEW_THRESHOLD: 6,
   PAYEE_DAILY_CAP_EXCEEDED: 6,
   RECENT_ACCOUNT_CHANGE: 2,
+  RECENT_SIGN_IN_RESET: 6,
   AMOUNT_ABOVE_NORMAL_RANGE: 2,
   PAYEE_HAS_PRIOR_PAYOUT_ELSEWHERE: 1,
   FIRST_PAYOUT_TO_BENEFICIARY: 1,

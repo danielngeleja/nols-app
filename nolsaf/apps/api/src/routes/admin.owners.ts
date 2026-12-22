@@ -289,7 +289,7 @@ router.post(
         nextRoute: overview.nextRoute,
         // Deliberately no holder name: the record says whether it matches, not what it is.
         wallet: s.wallet ? { provider: s.wallet.provider, ending: s.wallet.ending, nameMatchesOwner: s.wallet.nameMatchesOwner } : null,
-        walletWaitUntil: s.walletWaitUntil, contactWaitUntil: s.contactWaitUntil,
+        walletWaitUntil: s.walletWaitUntil, contactWaitUntil: s.contactWaitUntil, signInResetWaitUntil: s.signInResetWaitUntil,
         codeLocked: s.codeLocked, wrongCodes: s.wrongCodes, failedLast14Days: s.failedLast14Days,
         behaviour: { score: behaviour.score, band: behaviour.band, days: behaviour.days, signals: behaviour.signals.map((x) => ({ label: x.label, value: x.value, severity: x.severity })) },
         controls: { hold: overview.controls.hold, alwaysReview: overview.controls.alwaysReview },

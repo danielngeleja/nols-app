@@ -1,8 +1,11 @@
 import { prisma } from "@nolsaf/prisma";
 import { calculateAvailability } from "../availabilityCalculator";
 import { buildPropertySlug } from "../publicPropertyDto";
+import { effectiveCommissionPercent } from "../stayPrice";
 import { formatMention, resolveMentions, type ResolvedMention } from "./mentions";
-import { fromDay, parseStay, type StayRequest } from "./stayDates";
+import { dateChoices, exampleDates } from "./stayCalendar";
+import { fromDay, parseStay, todayInEat, type StayRequest } from "./stayDates";
+import { findPlace, PLACES, readStayWords } from "./stayWords";
 import type { TwigaLink } from "./types";
 
 /*
@@ -18,13 +21,14 @@ import type { TwigaLink } from "./types";
  * Everything here is read-only and limited to APPROVED listings.
  */
 
-export type PlaceAnswer = { text: string; links: TwigaLink[]; followUps: string[] };
+/** `trip` is the dates and party, so a tapped stay opens on them. */
+export type PlaceAnswer = { text: string; links: TwigaLink[]; followUps: string[]; trip?: string | null };
 
-type Lang = "en" | "sw";
+export type Lang = "en" | "sw";
 
 const t = (lang: Lang, en: string, sw: string) => (lang === "sw" ? sw : en);
 
-const TYPE_LABELS: Record<string, { en: string; sw: string }> = {
+export const TYPE_LABELS: Record<string, { en: string; sw: string }> = {
   VILLA: { en: "villa", sw: "villa" },
   APARTMENT: { en: "apartment", sw: "apatimenti" },
   HOTEL: { en: "hotel", sw: "hoteli" },
@@ -43,7 +47,7 @@ function typeLabel(type: string | null | undefined, lang: Lang): string {
   return entry ? entry[lang] : t(lang, "stay", "malazi");
 }
 
-function money(amount: number, currency: string | null | undefined): string {
+export function money(amount: number, currency: string | null | undefined): string {
   return `${currency || "TZS"} ${Math.round(amount).toLocaleString("en-US")}`;
 }
 
@@ -56,13 +60,13 @@ function dayLabel(day: string, lang: Lang): string {
   });
 }
 
-function rangeLabel(stay: StayRequest, lang: Lang): string {
+export function rangeLabel(stay: StayRequest, lang: Lang): string {
   const nights = stay.nights ?? 1;
   const n = t(lang, nights === 1 ? "1 night" : `${nights} nights`, `usiku ${nights}`);
   return `${dayLabel(stay.checkIn!, lang)} ${t(lang, "to", "hadi")} ${dayLabel(stay.checkOut!, lang)} (${n})`;
 }
 
-function problemText(stay: StayRequest, lang: Lang): string | null {
+export function problemText(stay: StayRequest, lang: Lang): string | null {
   switch (stay.problem) {
     case "past":
       return t(lang, "Those dates have already passed. Which dates are you planning?", "Tarehe hizo zimeshapita. Unapanga tarehe gani?");
@@ -77,18 +81,49 @@ function problemText(stay: StayRequest, lang: Lang): string | null {
   }
 }
 
-function askForDates(lang: Lang): string {
+export function askForDates(lang: Lang, now: Date): string {
+  const example = exampleDates(todayInEat(now), lang);
   return t(
     lang,
-    'Which dates do you have in mind? Tell me something like "12 to 15 October" or "this weekend for 2 people" and I will check what is free.',
-    'Una tarehe gani akilini? Niambie kitu kama "12 hadi 15 Oktoba" au "wikendi hii watu 2" nami nitaangalia kilicho wazi.'
+    `Which dates do you have in mind? For example "${example}" or "this weekend for 2 people".`,
+    `Una tarehe gani akilini? Kwa mfano "${example}" au "wikendi hii watu 2".`
   );
 }
 
-const DATE_FOLLOW_UPS: Record<Lang, string[]> = {
-  en: ["This weekend", "Tomorrow for 1 night", "Next Friday for 2 nights"],
-  sw: ["Wikendi hii", "Kesho usiku 1", "Ijumaa ijayo usiku 2"],
-};
+/** The dates and party as booking page parameters. */
+export function tripParams(stay: StayRequest, guests: number | null = stay.guests): string | null {
+  if (!stay.checkIn || !stay.checkOut) return null;
+  const params = new URLSearchParams({ checkIn: stay.checkIn, checkOut: stay.checkOut });
+  if (guests) params.set("guests", String(guests));
+  return params.toString();
+}
+
+/** "DAR-ES-SALAAM" as people write it. */
+export function placeName(name: string): string {
+  const spaced = name.replace(/[-_]+/g, " ").replace(/\s+/g, " ").trim();
+  if (spaced !== spaced.toUpperCase()) return spaced;
+  return spaced.toLowerCase().replace(/(^|\s)\p{L}/gu, (letter) => letter.toUpperCase()).replace(/\bEs\b/g, "es");
+}
+
+export const standardCommission = () => effectiveCommissionPercent(null);
+
+/**
+ * What a guest pays a night. A listing stores what the owner earns; the stays
+ * page adds NoLSAF's commission, so Twiga must too or it quotes too little.
+ */
+export function guestPriceOf(ownerPrice: unknown, services: unknown, standard: number): number | null {
+  const net = Number(ownerPrice);
+  if (!Number.isFinite(net) || net <= 0) return null;
+  const set = (services as any)?.commissionPercent;
+  const own = set == null ? NaN : Number(set);
+  const percent = Number.isFinite(own) && own >= 0 && own <= 100 ? own : standard;
+  return Math.round(net * (100 + percent)) / 100;
+}
+
+async function atGuestPrices(listings: Listing[]): Promise<Listing[]> {
+  const standard = await standardCommission();
+  return listings.map((listing) => ({ ...listing, basePrice: guestPriceOf(listing.basePrice, listing.services, standard) }));
+}
 
 type Sellable = { rooms: number; closed: boolean } | null;
 
@@ -104,12 +139,10 @@ async function sellable(propertyId: number, stay: StayRequest): Promise<Sellable
 function bookingHref(slug: string, stay: StayRequest | null): string {
   const base = `/public/properties/${encodeURIComponent(slug)}`;
   if (!stay?.checkIn || !stay.checkOut) return base;
-  const params = new URLSearchParams({ checkIn: stay.checkIn, checkOut: stay.checkOut });
-  if (stay.guests) params.set("guests", String(stay.guests));
-  return `${base}?${params}`;
+  return `${base}?${tripParams(stay)}`;
 }
 
-const propertySelect = {
+export const propertySelect = {
   id: true,
   title: true,
   type: true,
@@ -121,9 +154,11 @@ const propertySelect = {
   maxGuests: true,
   totalBedrooms: true,
   nrmsBookingKey: true,
+  rentalMode: true,
+  services: true,
 } as const;
 
-type Listing = {
+export type Listing = {
   id: number;
   title: string;
   type: string;
@@ -135,6 +170,8 @@ type Listing = {
   maxGuests: number | null;
   totalBedrooms: number | null;
   nrmsBookingKey: string;
+  rentalMode?: string | null;
+  services?: unknown;
 };
 
 function priceOf(listing: Listing): number | null {
@@ -173,7 +210,7 @@ async function freeAmong(listings: Listing[], stay: StayRequest, limit: number) 
     .slice(0, limit);
 }
 
-function listingLine(listing: Listing, stay: StayRequest | null, lang: Lang): string {
+export function listingLine(listing: Listing, stay: StayRequest | null, lang: Lang): string {
   const price = priceOf(listing);
   const nights = stay?.nights ?? null;
   const parts = [tokenFor(listing)];
@@ -190,17 +227,27 @@ function listingLine(listing: Listing, stay: StayRequest | null, lang: Lang): st
 /* ── property ─────────────────────────────────────────────────────────── */
 
 async function answerForProperty(key: string, message: string, lang: Lang, now: Date): Promise<PlaceAnswer | null> {
-  const listing = (await prisma.property.findFirst({
+  const row = (await prisma.property.findFirst({
     where: { nrmsBookingKey: key, status: "APPROVED" },
     select: propertySelect,
   })) as Listing | null;
-  if (!listing) return null;
+  if (!row) return null;
+  const [listing] = await atGuestPrices([row]);
+  if (listing.regionName) listing.regionName = placeName(listing.regionName);
 
   const slug = buildPropertySlug(listing.title, listing.nrmsBookingKey);
   const stay = parseStay(message, now);
   const place = [listing.district || listing.city, listing.regionName].filter(Boolean).join(", ");
   const price = priceOf(listing);
   const openLink: TwigaLink = { label: t(lang, "Open listing", "Fungua tangazo"), href: bookingHref(slug, null) };
+
+  if (listing.rentalMode === "LONG_STAY") {
+    return {
+      text: t(lang, `${listing.title} is rented by the month, not by the night. Open it to see the rent and when you can move in.`, `${listing.title} inapangishwa kwa mwezi, si kwa usiku. Ifungue uone kodi na lini unaweza kuhamia.`),
+      links: [openLink],
+      followUps: [],
+    };
+  }
 
   // No usable dates yet: introduce the place and ask.
   if (!stay.checkIn) {
@@ -214,8 +261,8 @@ async function answerForProperty(key: string, message: string, lang: Lang, now: 
       listing.maxGuests ? t(lang, `Sleeps up to ${listing.maxGuests}`, `Hulaza hadi watu ${listing.maxGuests}`) : null,
       listing.totalBedrooms ? t(lang, `${listing.totalBedrooms} bedroom${listing.totalBedrooms === 1 ? "" : "s"}`, `Vyumba vya kulala ${listing.totalBedrooms}`) : null,
     ].filter(Boolean);
-    const body = [intro, facts.length > 1 ? facts.map((f) => `- ${f}`).join("\n") : facts[0], problemText(stay, lang) ?? askForDates(lang)];
-    return { text: body.filter(Boolean).join("\n\n"), links: [openLink], followUps: DATE_FOLLOW_UPS[lang] };
+    const body = [intro, facts.length > 1 ? facts.map((f) => `- ${f}`).join("\n") : facts[0], problemText(stay, lang) ?? askForDates(lang, now)];
+    return { text: body.filter(Boolean).join("\n\n"), links: [openLink], followUps: dateChoices(todayInEat(now), lang) };
   }
 
   const range = rangeLabel(stay, lang);
@@ -257,9 +304,9 @@ async function answerForProperty(key: string, message: string, lang: Lang, now: 
   }
 
   // Full or closed: offer free stays nearby for the same dates.
-  const neighbours = listing.regionName
-    ? ((await prisma.property.findMany({
-        where: { status: "APPROVED", regionName: listing.regionName, id: { not: listing.id } },
+  const neighbours = row.regionName
+    ? await atGuestPrices((await prisma.property.findMany({
+        where: { status: "APPROVED", rentalMode: "NIGHTLY", regionName: row.regionName, id: { not: listing.id } },
         orderBy: { id: "desc" },
         take: 8,
         select: propertySelect,
@@ -277,28 +324,30 @@ async function answerForProperty(key: string, message: string, lang: Lang, now: 
 
   return {
     text: [headline, alternatives, tooMany].filter(Boolean).join("\n\n"),
+    trip: tripParams(stay),
     links: listing.regionName
       ? [{ label: t(lang, `All stays in ${listing.regionName}`, `Malazi yote ${listing.regionName}`), href: regionHref(listing.regionName, stay) }]
       : [openLink],
-    followUps: DATE_FOLLOW_UPS[lang],
+    followUps: dateChoices(todayInEat(now), lang),
   };
 }
 
 /* ── region ───────────────────────────────────────────────────────────── */
 
-async function answerForRegion(name: string, message: string, lang: Lang, now: Date): Promise<PlaceAnswer | null> {
-  const where = { status: "APPROVED", regionName: name };
-  const [count, prices, listings] = await Promise.all([
-    prisma.property.count({ where }),
-    prisma.property.aggregate({ where: { ...where, basePrice: { gt: 0 } }, _min: { basePrice: true }, _max: { basePrice: true } }),
-    prisma.property.findMany({ where, orderBy: { id: "desc" }, take: 12, select: propertySelect }) as Promise<Listing[]>,
-  ]);
+async function answerForRegion(stored: string, message: string, lang: Lang, now: Date): Promise<PlaceAnswer | null> {
+  const name = placeName(stored);
+  const everyStay = await atGuestPrices((await prisma.property.findMany({
+    where: { status: "APPROVED", rentalMode: "NIGHTLY", regionName: stored }, orderBy: { id: "desc" }, take: 300, select: propertySelect,
+  })) as Listing[]);
+  const count = everyStay.length;
   if (count === 0) return null;
+  const listings = everyStay.slice(0, 12);
 
   const stay = parseStay(message, now);
   const allLink: TwigaLink = { label: t(lang, `All stays in ${name}`, `Malazi yote ${name}`), href: regionHref(name, stay.checkIn ? stay : null) };
-  const min = Number(prices._min.basePrice);
-  const max = Number(prices._max.basePrice);
+  const prices = everyStay.map(priceOf).filter((price): price is number => price != null);
+  const min = prices.length ? Math.min(...prices) : 0;
+  const max = prices.length ? Math.max(...prices) : 0;
   const currency = listings.find((l) => l.currency)?.currency ?? "TZS";
   const priceRange =
     min > 0 && max > 0
@@ -318,9 +367,9 @@ async function answerForRegion(name: string, message: string, lang: Lang, now: D
       ? `${t(lang, "A few to start with:", "Machache ya kuanzia:")}\n${picks.map((l) => listingLine(l, null, lang)).join("\n")}`
       : null;
     return {
-      text: [summary, list, problemText(stay, lang) ?? askForDates(lang)].filter(Boolean).join("\n\n"),
+      text: [summary, list, problemText(stay, lang) ?? askForDates(lang, now)].filter(Boolean).join("\n\n"),
       links: [allLink],
-      followUps: DATE_FOLLOW_UPS[lang],
+      followUps: dateChoices(todayInEat(now), lang),
     };
   }
 
@@ -339,7 +388,7 @@ async function answerForRegion(name: string, message: string, lang: Lang, now: D
         t(lang, `None of the stays I checked in ${name} are free ${range}. The full list may have more, or try different dates.`, `Hakuna kati ya malazi niliyoangalia ${name} yaliyo wazi ${range}. Orodha kamili inaweza kuwa na zaidi, au jaribu tarehe nyingine.`),
       ];
 
-  return { text: text.join("\n\n"), links: [allLink], followUps: free.length ? [] : DATE_FOLLOW_UPS[lang] };
+  return { text: text.join("\n\n"), links: [allLink], trip: tripParams(stay), followUps: free.length ? [] : dateChoices(todayInEat(now), lang) };
 }
 
 /* ── entry points ─────────────────────────────────────────────────────── */
@@ -389,7 +438,11 @@ export async function recentPlace(conversationId: number, beforeMessageId: numbe
     select: { content: true },
   });
   for (const row of recent) {
-    if (!/@\[[^\]]+\]\((?:property|region):/.test(String(row.content))) continue;
+    if (!/@\[[^\]]+\]\((?:property|region):/.test(String(row.content))) {
+      // They have since asked for something else in plain words: that is what the dates are for.
+      if (findPlace(String(row.content), PLACES) || readStayWords(String(row.content), PLACES, now).noun) return null;
+      continue;
+    }
     const { mentions } = await resolveMentions(String(row.content));
     const pick = mentions.find((m) => m.kind === "property") ?? mentions[0];
     if (pick) return pick;

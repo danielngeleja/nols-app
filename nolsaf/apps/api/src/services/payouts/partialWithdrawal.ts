@@ -2,6 +2,7 @@
  * of booking claims before a disbursement can be created. */
 import { createHash, randomBytes } from "node:crypto";
 import { prisma } from "@nolsaf/prisma";
+import { securityWait } from "./securityWait.js";
 import { Prisma } from "@prisma/client";
 import { generate6, hashCode } from "../../lib/otp.js";
 import { decideRelease, formatEatDateTime, loadReleaseContext, payoutReleaseEnabled, verifiedPayoutAccounts } from "./release.js";
@@ -132,13 +133,12 @@ export async function startAmountWithdrawal(ownerId: number, amount: number, now
     throw new WithdrawalError("NO_VERIFIED_CONTACT", "Verify your phone number or email before withdrawing.");
   }
   const { recentChangeHours } = await loadPayoutSafeguards();
-  const changedAt = [owner.phoneChangedAt, owner.emailChangedAt]
-    .filter((date): date is Date => !!date).sort((a, b) => b.getTime() - a.getTime())[0];
-  if (changedAt && now.getTime() < changedAt.getTime() + recentChangeHours * HOUR_MS) {
-    const availableAfter = new Date(changedAt.getTime() + recentChangeHours * HOUR_MS);
+  const wait = securityWait(owner, recentChangeHours, now);
+  if (wait) {
+    const availableAfter = wait.until;
     throw new WithdrawalError(
       "CONTACT_RECENTLY_CHANGED",
-      `Your phone or email was changed recently. For your safety, you can withdraw from ${formatEatDateTime(availableAfter)}. Your balance is safe.`,
+      `${wait.what} recently. For your safety, you can withdraw from ${formatEatDateTime(availableAfter)}. Your balance is safe.`,
       409,
       { availableAfter: availableAfter.toISOString() },
     );

@@ -11,6 +11,10 @@ export async function notifyAdmins(template: string, data: any) {
   try {
     const isOwnerAccountChange = template.startsWith("owner_account_");
     const notificationTemplates: Record<string, { title: string; body: string }> = {
+      admin_access_granted: {
+        title: "A new admin was added",
+        body: `${data.by || "An admin"} gave ${data.name || "a user"} admin access. Reason: ${data.reason || "not given"}. If you did not expect this, remove the access straight away.`
+      },
       booking_guest_code_overdue: {
         title: "Guest code request still waiting",
         body: `A guest check-in code request for booking ${data.bookingReference || ""}${data.propertyTitle ? ` at "${data.propertyTitle}"` : ""} has waited ${data.minutesOpen || 30} minutes. The guest may be at the desk now. Handle it under Bookings, guest code requests.`

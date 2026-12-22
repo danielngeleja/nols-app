@@ -118,6 +118,19 @@ const groundBookingStatus: Grounder = async ({ userId }) => {
     .join("\n")}${tail}`;
 };
 
+/** Which stays have a code. Never the code itself: support reads these chats. */
+const groundBookingCode: Grounder = async ({ userId }) => {
+  const bookings = await prisma.booking.findMany({
+    where: { userId, status: { in: ["NEW", "CONFIRMED", "CHECKED_IN"] }, checkOut: { gte: startOfToday() } },
+    orderBy: { checkIn: "asc" },
+    take: 3,
+    select: { status: true, checkIn: true, property: { select: { title: true } }, code: { select: { id: true } } },
+  });
+  if (bookings.length === 0) return null;
+  const lines = bookings.map((b) => `- ${b.property?.title ?? "Your booking"}, ${formatDate(b.checkIn)}: ${b.code ? "your code is ready" : b.status === "NEW" ? "no code yet, it is not paid for" : "no code yet"}`);
+  return `Looking at your account:\n${lines.join("\n")}`;
+};
+
 const groundCancellation: Grounder = async ({ userId }) => {
   const count = await prisma.booking.count({
     where: { userId, status: { in: ["NEW", "CONFIRMED"] }, checkIn: { gte: startOfToday() } },
@@ -239,6 +252,8 @@ const groundOwnerToday: Grounder = async ({ userId }) => {
 /** Entry id to the lookup that personalises it. Anything absent stays generic. */
 const GROUNDERS: Record<string, { grounder: Grounder; ownerOnly?: boolean }> = {
   "booking-status": { grounder: groundBookingStatus },
+  "booking-code": { grounder: groundBookingCode },
+  "code-missing": { grounder: groundBookingCode },
   "cancellation-refund": { grounder: groundCancellation },
   "owner-listing-approval": { grounder: groundListingApproval, ownerOnly: true },
   "owner-payouts": { grounder: groundPayouts, ownerOnly: true },

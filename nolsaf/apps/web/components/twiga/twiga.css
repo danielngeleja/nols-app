@@ -1,0 +1,127 @@
+/* Twiga's opening card. The rest of the chat is styled in FloatingChatWidget. */
+.twg-panel { transform-origin: 100% 100%; animation: twg-open 320ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+.twg-panel.is-left { transform-origin: 0 100%; }
+@keyframes twg-open { from { opacity: 0; transform: translateY(12px) scale(0.92); } to { opacity: 1; transform: none; } }
+
+.twg-headline { display: flex; gap: 0 0.28em; overflow: hidden; white-space: nowrap; }
+.twg-word { animation: twg-word 380ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+@keyframes twg-word { from { opacity: 0; transform: translateY(100%); } to { opacity: 1; transform: none; } }
+
+.twg-welcome { display: flex; flex-direction: column; container-type: inline-size; }
+.twg-welcome button { font-family: inherit; cursor: pointer; }
+
+/* Topics: the open one is a white tab that glides along and joins the card below. */
+.twg-tabs { position: relative; display: flex; flex-shrink: 0; padding: 0 0.5rem; background: #02665e; }
+.twg-glide { position: absolute; bottom: 0; left: 0.5rem; width: calc((100% - 1rem) / var(--of)); height: 100%; border-radius: 0.375rem 0.375rem 0 0; background: #fff; transform: translateX(calc(var(--at) * 100%)); transition: transform 360ms cubic-bezier(0.22, 1, 0.36, 1); }
+.twg-tab { position: relative; display: flex; min-width: 0; flex: 1 1 0; flex-direction: column; align-items: center; gap: 0.25rem; padding: 0.5rem 0 0.4375rem; border: 0; background: transparent; color: rgba(255, 255, 255, 0.88); font-size: 0.6875rem; font-weight: 600; line-height: 1.2; white-space: nowrap; transition: color 240ms ease; }
+.twg-tab svg { width: 1.0625rem; height: 1.0625rem; stroke-width: 1.9; transition: transform 360ms cubic-bezier(0.34, 1.56, 0.64, 1); }
+.twg-tab:hover { color: #fff; }
+.twg-tab:hover svg { transform: translateY(-2px); }
+.twg-tab[aria-selected="true"] { color: #02665e; }
+.twg-tab[aria-selected="true"] svg { transform: scale(1.12); }
+.twg-tab:focus-visible { outline: 2px solid #fff; outline-offset: -3px; border-radius: 0.375rem; }
+.twg-tab[aria-selected="true"]:focus-visible { outline-color: #02665e; }
+
+.twg-body { display: flex; min-height: 12.375rem; box-sizing: border-box; flex-direction: column; padding: 0.75rem 0.875rem 0.25rem; animation: twg-in 300ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+.twg-body.is-back { animation-name: twg-in-back; }
+
+/* Where, when, who: one bar, with a line that moves to the open step. */
+.twg-finder { display: flex; flex-direction: column; }
+.twg-steps { position: relative; display: flex; box-sizing: border-box; overflow: hidden; border: 1px solid #7c8b99; border-radius: 0.375rem; }
+.twg-steps > i { position: absolute; bottom: 0; left: 0; width: calc(100% / var(--of)); height: 2px; background: #02665e; transform: translateX(calc(var(--at) * 100%)); transition: transform 320ms cubic-bezier(0.22, 1, 0.36, 1); }
+.twg-step { display: flex; min-width: 0; flex: 1 1 0; flex-direction: column; gap: 0.125rem; box-sizing: border-box; padding: 0.4375rem 0.625rem 0.5rem; border: 0; background: #fff; text-align: left; transition: background 200ms ease; }
+.twg-step + .twg-step { border-left: 1px solid #d5dede; }
+.twg-step small { color: #55666a; font-size: 0.6875rem; font-weight: 500; line-height: 1.2; }
+.twg-step b { overflow: hidden; color: #55666a; font-size: 0.8125rem; font-weight: 500; line-height: 1.3; text-overflow: ellipsis; white-space: nowrap; animation: twg-word 280ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+.twg-step.is-set b { color: #02665e; font-weight: 700; }
+.twg-step.is-on { background: #eef6f5; }
+.twg-step:focus-visible { outline: 2px solid #02665e; outline-offset: -2px; }
+
+.twg-options { display: grid; min-height: 5.375rem; box-sizing: border-box; grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); grid-auto-rows: 1.875rem; gap: 0.375rem; padding: 0.625rem 0; }
+.twg-option { display: flex; min-width: 0; align-items: center; justify-content: center; gap: 0.375rem; box-sizing: border-box; padding: 0 0.25rem; white-space: nowrap; border: 1px solid #a9b6bb; border-radius: 0.375rem; background: #fff; color: #12302c; font-size: 0.8125rem; font-weight: 500; line-height: 1; animation: twg-up 260ms cubic-bezier(0.22, 1, 0.36, 1) both; transition: background 160ms ease, border-color 160ms ease, color 160ms ease; }
+.twg-option span { color: #55666a; font-size: 0.6875rem; font-weight: 600; }
+.twg-option:hover { border-color: #02665e; color: #02665e; }
+.twg-option[aria-pressed="true"] { border-color: #02665e; background: #02665e; color: #fff; }
+.twg-option[aria-pressed="true"] span { color: rgba(255, 255, 255, 0.85); }
+.twg-option.is-other { border-style: dashed; }
+.twg-option:focus-visible, .twg-go:focus-visible, .twg-person:focus-visible { outline: 2px solid #02665e; outline-offset: 2px; }
+
+.twg-go { display: flex; height: 2.375rem; align-items: center; justify-content: center; gap: 0.5rem; padding: 0; border: 0; border-radius: 0.375rem; background: #02665e; color: #fff; font-size: 0.84375rem; font-weight: 650; transition: background 160ms ease; }
+.twg-go svg { width: 1rem; height: 1rem; transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1); }
+.twg-go:hover { background: #024f49; }
+.twg-go:hover svg { transform: translateX(4px); }
+
+.twg-question { display: flex; width: 100%; min-height: 2.75rem; flex: 1 0 auto; align-items: center; justify-content: space-between; gap: 0.625rem; box-sizing: border-box; padding: 0.375rem 0; border: 0; border-bottom: 1px solid #e3e9e9; background: transparent; color: #12302c; font-size: 0.84375rem; font-weight: 500; line-height: 1.35; text-align: left; animation: twg-up 300ms cubic-bezier(0.22, 1, 0.36, 1) both; transition: color 160ms ease; }
+.twg-finder + .twg-question { flex: 0 0 auto; }
+.twg-question:last-child { border-bottom: 0; }
+.twg-question > span { transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1); }
+.twg-question svg { width: 0.9375rem; height: 0.9375rem; flex-shrink: 0; color: #7c8b99; transition: transform 220ms ease, color 160ms ease; }
+.twg-question:hover { color: #02665e; }
+.twg-question:hover > span { transform: translateX(3px); }
+.twg-question:hover svg { color: #02665e; transform: translate(1px, -1px); }
+.twg-question:focus-visible { outline: 2px solid #02665e; outline-offset: -2px; border-radius: 0.25rem; }
+
+.twg-person { display: inline-flex; align-items: center; align-self: center; gap: 0.375rem; padding: 0.375rem 0.625rem 0.625rem; border: 0; background: transparent; color: #02665e; font-size: 0.78125rem; font-weight: 600; line-height: 1.3; }
+.twg-person svg { width: 0.875rem; height: 0.875rem; }
+.twg-person:hover { text-decoration: underline; text-underline-offset: 3px; }
+@container (max-width: 310px) { .twg-tab { font-size: 0.625rem; letter-spacing: -0.01em; } .twg-option { font-size: 0.75rem; } }
+
+@keyframes twg-in { from { opacity: 0; transform: translateX(14px); } to { opacity: 1; transform: none; } }
+@keyframes twg-in-back { from { opacity: 0; transform: translateX(-14px); } to { opacity: 1; transform: none; } }
+
+.twg-message { animation: twg-up 260ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+@keyframes twg-up { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+
+/* A light that keeps running round Twiga's tile in the header. */
+.twg-live { position: relative; display: grid; width: 2.25rem; height: 2.25rem; flex-shrink: 0; place-items: center; color: #fff; }
+.twg-live > svg { grid-area: 1 / 1; }
+.twg-live > svg:first-child { width: 100%; height: 100%; fill: rgba(255, 255, 255, 0.1); stroke: rgba(255, 255, 255, 0.28); stroke-width: 2; }
+.twg-live > svg:last-child { width: 1.125rem; height: 1.125rem; stroke-width: 2; }
+.twg-live .twg-live-run { fill: none; stroke: #fff; stroke-dasharray: 30 70; stroke-linecap: round; animation: twg-live-run 2.8s linear infinite; }
+@keyframes twg-live-run { to { stroke-dashoffset: -100; } }
+
+/* Twiga's hello: it grows out of the launcher and points back to it. */
+.twg-nudge { position: relative; width: min(calc(100vw - 40px), 18rem); box-sizing: border-box; padding: 0.625rem; border-radius: 0.5rem; background: #02665e; color: #fff; box-shadow: 0 18px 40px -14px rgba(5, 59, 53, 0.6); transform-origin: calc(100% - 1.25rem) calc(100% + 0.5rem); animation: twg-pop 420ms cubic-bezier(0.34, 1.4, 0.64, 1) both; }
+.twg-nudge.is-left { transform-origin: 1.25rem calc(100% + 0.5rem); }
+.twg-nudge::after { position: absolute; right: 0.875rem; bottom: -0.3125rem; width: 0.75rem; height: 0.75rem; background: #02665e; border-radius: 0 0 2px; content: ""; transform: rotate(45deg); }
+.twg-nudge.is-left::after { right: auto; left: 0.875rem; }
+@keyframes twg-pop { from { opacity: 0; transform: scale(0.5); } to { opacity: 1; transform: none; } }
+.twg-nudge button { font-family: inherit; cursor: pointer; }
+.twg-nudge-lines { display: flex; gap: 0.25rem; margin-bottom: 0.5rem; }
+.twg-nudge-lines span { height: 2px; flex: 1; overflow: hidden; border-radius: 1px; background: rgba(255, 255, 255, 0.28); }
+.twg-nudge-lines i { display: block; height: 100%; background: #fff; transform: scaleX(0); transform-origin: left; }
+.twg-nudge-lines .is-full i { transform: none; }
+.twg-nudge-lines .is-now i { animation: twg-line 7s linear both; }
+.twg-nudge:hover .twg-nudge-lines i, .twg-nudge:focus-within .twg-nudge-lines i { animation-play-state: paused; }
+@keyframes twg-line { to { transform: none; } }
+.twg-nudge-top { display: flex; align-items: center; gap: 0.25rem; }
+.twg-nudge-ask { display: flex; min-width: 0; flex: 1; align-items: center; gap: 0.625rem; padding: 0; border: 0; background: transparent; color: #fff; text-align: left; }
+.twg-nudge-ask b { display: flex; min-width: 0; flex-wrap: wrap; gap: 0 0.26em; overflow: hidden; font-size: 0.90625rem; font-weight: 650; line-height: 1.3; }
+.twg-live.is-small { width: 2rem; height: 2rem; }
+.twg-live.is-small > svg:last-child { width: 1rem; height: 1rem; }
+.twg-nudge-close { display: grid; width: 1.75rem; height: 1.75rem; flex-shrink: 0; place-items: center; padding: 0; border: 0; border-radius: 0.375rem; background: transparent; color: rgba(255, 255, 255, 0.8); transition: background 160ms ease, color 160ms ease; }
+.twg-nudge-close:hover { background: rgba(255, 255, 255, 0.14); color: #fff; }
+.twg-nudge-close svg { width: 0.875rem; height: 0.875rem; }
+.twg-nudge-picks { position: relative; z-index: 1; display: flex; gap: 0.375rem; margin-top: 0.625rem; }
+.twg-nudge-picks :is(button, a) { display: grid; place-items: center; box-sizing: border-box; text-decoration: none; height: 1.875rem; min-width: 0; flex: 1 1 auto; padding: 0 0.5rem; border: 0; border-radius: 0.375rem; background: #fff; color: #02665e; font-size: 0.78125rem; font-weight: 650; line-height: 1; white-space: nowrap; animation: twg-up 280ms cubic-bezier(0.22, 1, 0.36, 1) both; transition: background 160ms ease; }
+.twg-nudge-picks :is(button, a):hover { background: #d9efec; }
+.twg-nudge :is(button, a):focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+
+/* The NoLSAF mark draws itself while Twiga writes. */
+.twg-thinking { display: flex; align-items: center; gap: 0.625rem; padding-bottom: 0.75rem; animation: twg-up 260ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+.twg-thinking-mark { display: grid; width: 1.75rem; height: 1.75rem; flex-shrink: 0; place-items: center; box-sizing: border-box; border: 1px solid #d5dede; border-radius: 0.375rem; background: #fff; }
+.twg-thinking-mark path { stroke-dasharray: 1; animation: twg-redraw 1.5s ease-in-out infinite; }
+.twg-thinking-mark path + path { animation-delay: 180ms; }
+@keyframes twg-redraw { 0% { stroke-dashoffset: 1; } 55%, 80% { stroke-dashoffset: 0; } 100% { stroke-dashoffset: -1; } }
+.twg-thinking-line { position: relative; width: 4.5rem; height: 2px; overflow: hidden; background: #d5e4e2; }
+.twg-thinking-line i { position: absolute; inset: 0 auto 0 0; width: 1.5rem; background: #02665e; animation: twg-run 1.1s ease-in-out infinite; }
+@keyframes twg-run { from { transform: translateX(-1.5rem); } to { transform: translateX(4.5rem); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .twg-nudge, .twg-nudge-lines i, .twg-nudge-picks button, .twg-nudge-picks a, .twg-panel, .twg-body, .twg-question, .twg-option, .twg-step b, .twg-message, .twg-word, .twg-live-run, .twg-thinking, .twg-thinking-mark path { animation: none !important; }
+  .twg-thinking-line i { display: none; }
+  .twg-glide, .twg-steps > i, .twg-tab, .twg-tab svg, .twg-go svg, .twg-question > span, .twg-question svg { transition: none; }
+}
+
+.twg-chips { scrollbar-width: none !important; }
+.twg-chips::-webkit-scrollbar { display: none !important; }

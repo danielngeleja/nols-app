@@ -16,7 +16,7 @@ type Overview = {
   nextRoute: { lane: "AUTO" | "MANUAL"; reason: string | null; amount: number } | null;
   safety: {
     wallet: { provider: string; ending: string | null; holderName: string | null; nameMatchesOwner: boolean } | null;
-    walletWaitUntil: string | null; contactWaitUntil: string | null;
+    walletWaitUntil: string | null; contactWaitUntil: string | null; signInResetWaitUntil?: string | null;
     codeLocked: boolean; wrongCodes: number; failedLast14Days: number;
   };
   controls: {
@@ -328,7 +328,7 @@ export default function OwnerPayoutPanel({ ownerId }: { ownerId: number }) {
           <div className="grid gap-3 lg:grid-cols-2">
             {(() => {
               const s = data.safety;
-              const waiting = Boolean(s.walletWaitUntil || s.contactWaitUntil);
+              const waiting = Boolean(s.walletWaitUntil || s.contactWaitUntil || s.signInResetWaitUntil);
               const states: SignalState[] = [
                 !s.wallet ? "check" : s.wallet.nameMatchesOwner ? "ok" : "check",
                 waiting ? "check" : "ok",
@@ -369,7 +369,8 @@ export default function OwnerPayoutPanel({ ownerId }: { ownerId: number }) {
                     ) : null}
                     <Signal icon={Clock3} label="Security wait" state={states[1]} status={waiting ? "Active" : "None"}
                       note={[s.walletWaitUntil ? `Wallet change, until ${eat(s.walletWaitUntil)}` : null,
-                        s.contactWaitUntil ? `Phone or email change, until ${eat(s.contactWaitUntil)}` : null].filter(Boolean).join(". ") || "No recent wallet or contact change."} />
+                        s.contactWaitUntil ? `Phone or email change, until ${eat(s.contactWaitUntil)}` : null,
+                        s.signInResetWaitUntil ? `Two-step sign-in reset by staff, until ${eat(s.signInResetWaitUntil)}` : null].filter(Boolean).join(". ") || "No recent wallet, contact or sign-in change."} />
                     <Signal icon={KeyRound} label="Withdrawal code" state={states[2]}
                       status={s.codeLocked ? "Locked" : s.wrongCodes ? `${s.wrongCodes} of 3 wrong` : "OK"}
                       note={s.codeLocked ? "Locked after 3 wrong codes. Unlock it only after checking the owner's identity." : s.wrongCodes ? "Locks at 3 wrong codes." : "No wrong codes entered."} />

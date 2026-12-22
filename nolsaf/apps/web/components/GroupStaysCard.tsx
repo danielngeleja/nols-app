@@ -460,6 +460,30 @@ export default function GroupStaysCard({ onCloseAction }: { onCloseAction?: () =
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // A link can carry the region and dates, as Twiga's does. Runs after the
+  // draft above, because what was just asked for beats what was saved.
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const day = (key: string) => {
+      const value = params.get(key) ?? '';
+      return /^\d{4}-\d{2}-\d{2}$/.test(value) && value >= new Date().toISOString().slice(0, 10) ? value : '';
+    };
+    const region = TZ_REGIONS.find((r) => r.id === params.get('region'))?.id;
+    const [checkIn, checkOut] = [day('checkIn'), day('checkOut')];
+    if (region) {
+      setToRegion(region);
+      setToDistrict('');
+      setToWard('');
+      setToLocation('');
+      setCurrentStep(1);
+    }
+    if (checkIn && checkOut > checkIn) {
+      setUseDates(true);
+      setCheckInIso(checkIn);
+      setCheckOutIso(checkOut);
+    }
+  }, []);
+
   // Autosave Step 1 + Step 2 fields only (never saves roster)
   useEffect(() => {
     if (typeof window === 'undefined') return;

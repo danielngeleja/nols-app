@@ -13,6 +13,7 @@ import { monthlyPriorityRefusal } from "../lib/longStay/leaseBlock.js";
 import { sanitizeText } from "../lib/sanitize.js";
 import { maybeAuth } from "../middleware/auth.js";
 import { AUTO_DISPATCH_LOOKAHEAD_MS, MIN_TRANSPORT_LEAD_MS } from "../lib/transportPolicy.js";
+import { calculateDistance, estimateTravelTimeForVehicle, getTransportPricing, type TransportVehicleType } from "../lib/rideFare.js";
 import { generateTransportTripCode } from "../lib/tripCode.js";
 import { AVAILABILITY_BLOCKING_BOOKING_STATUSES } from "../lib/bookingStatus.js";
 import { filterPayableAvailabilityBlocks } from "../lib/groupStayAvailabilityBlocks.js";
@@ -97,27 +98,6 @@ type CreatedTransportBooking = {
   currency: string | null;
 };
 
-// Helper function to calculate distance (Haversine formula)
-function calculateDistance(origin: { latitude: number; longitude: number }, destination: { latitude: number; longitude: number }): number {
-  const R = 6371; // Earth's radius in kilometers
-  const dLat = toRadians(destination.latitude - origin.latitude);
-  const dLon = toRadians(destination.longitude - origin.longitude);
-
-  const a =
-    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-    Math.cos(toRadians(origin.latitude)) *
-      Math.cos(toRadians(destination.latitude)) *
-      Math.sin(dLon / 2) *
-      Math.sin(dLon / 2);
-
-  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-  return Math.round((R * c) * 100) / 100;
-}
-
-function toRadians(degrees: number): number {
-  return degrees * (Math.PI / 180);
-}
-
 function toFiniteNumber(value: unknown, fallback: number): number {
   const n = typeof value === "number" ? value : typeof value === "string" ? Number(value) : NaN;
   return Number.isFinite(n) ? n : fallback;
@@ -126,36 +106,6 @@ function toFiniteNumber(value: unknown, fallback: number): number {
 function toFiniteInt(value: unknown, fallback: number): number {
   const n = Math.floor(toFiniteNumber(value, fallback));
   return Number.isFinite(n) ? n : fallback;
-}
-
-type TransportVehicleType = "BODA" | "BAJAJI" | "CAR" | "XL" | "PREMIUM";
-
-type VehiclePricingConfig = {
-  baseFare: number;
-  perKmRate: number;
-  perMinuteRate: number;
-  averageSpeedKmh: number;
-};
-
-const TRANSPORT_PRICING: Record<TransportVehicleType, VehiclePricingConfig> = {
-  BODA: { baseFare: 1500, perKmRate: 350, perMinuteRate: 35, averageSpeedKmh: 35 },
-  BAJAJI: { baseFare: 1800, perKmRate: 420, perMinuteRate: 40, averageSpeedKmh: 28 },
-  CAR: { baseFare: 2000, perKmRate: 500, perMinuteRate: 50, averageSpeedKmh: 30 },
-  XL: { baseFare: 2500, perKmRate: 650, perMinuteRate: 60, averageSpeedKmh: 30 },
-  // Premium: exceptional service tier
-  PREMIUM: { baseFare: 5000, perKmRate: 1200, perMinuteRate: 80, averageSpeedKmh: 30 },
-};
-
-function getTransportPricing(vehicleType: TransportVehicleType): VehiclePricingConfig {
-  return TRANSPORT_PRICING[vehicleType] || TRANSPORT_PRICING.CAR;
-}
-
-function estimateTravelTimeForVehicle(distanceKm: number, vehicleType: TransportVehicleType): number {
-  const cfg = getTransportPricing(vehicleType);
-  const averageSpeedKmh = cfg.averageSpeedKmh || 30;
-  const timeHours = distanceKm / averageSpeedKmh;
-  const timeMinutes = Math.ceil(timeHours * 60);
-  return Math.max(5, timeMinutes);
 }
 
 function calculateSurgeMultiplier(hourOfDay: number, dayOfWeek: number): number {

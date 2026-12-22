@@ -37,6 +37,7 @@ function reasonOf(item: FlaggedItem): ReasonKey {
 
 const FLAG_LABELS: Record<string, string> = {
   RECENT_ACCOUNT_CHANGE: "Payout account just changed",
+  RECENT_SIGN_IN_RESET: "Two-step sign-in just reset by staff",
   PAYEE_HAS_PRIOR_PAYOUT_ELSEWHERE: "Paid to a different account before",
   FIRST_PAYOUT_TO_BENEFICIARY: "First payout to this account",
   AMOUNT_ABOVE_NORMAL_RANGE: "Well above this payee's usual amount",

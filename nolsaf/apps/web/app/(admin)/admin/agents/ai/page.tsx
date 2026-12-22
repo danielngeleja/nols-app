@@ -1184,6 +1184,7 @@ export default function AIAgentsPage() {
                     )}
                     {!conv.userEmail && !conv.userPhone && <span className="text-neutral-400">No contact details left</span>}
                   </div>
+                  <p className="m-0 mt-0.5 text-[11.5px] text-amber-800">{conv.userId ? "Signed in is not proof of who they are." : "This visitor is not signed in."} Check before changing an account.</p>
                 </div>
                 <button
                   type="button"

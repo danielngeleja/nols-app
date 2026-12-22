@@ -13,6 +13,8 @@ export function createFakeSecurityPrisma() {
   const ownerPayoutControls: any[] = [];
   const salesPartners: any[] = [];
   const adminOtps: any[] = [];
+  const adminAudits: any[] = [];
+  const payoutAccounts: any[] = [];
   let seq = 1;
   let auditSeq = 1n;
 
@@ -108,6 +110,8 @@ export function createFakeSecurityPrisma() {
     ownerPayoutControl: table(ownerPayoutControls),
     salesPartnerProfile: table(salesPartners),
     adminOtp: table(adminOtps),
+    adminAudit: table(adminAudits),
+    payoutAccount: table(payoutAccounts),
     auditLog: {
       ...table(audits),
       async create({ data }: any) {
@@ -119,6 +123,11 @@ export function createFakeSecurityPrisma() {
     async $transaction(ops: any) {
       return typeof ops === "function" ? ops(prisma) : Promise.all(ops);
     },
+  };
+  const findUser = prisma.user.findUnique;
+  prisma.user.findUnique = async (args: any) => {
+    const user = await findUser(args);
+    return user && args.select?._count ? { ...user, _count: { passkeys: passkeys.filter((p) => p.userId === user.id).length } } : user;
   };
   // ruleConfig rows are keyed by ruleKey
   prisma.securityRuleConfig.findUnique = async ({ where }: any) => ruleConfigs.find((r) => r.ruleKey === where.ruleKey) ?? null;
@@ -133,5 +142,5 @@ export function createFakeSecurityPrisma() {
     };
   }
 
-  return { prisma, incidents, ruleConfigs, tripwires, audits, users, sessions, accountControls, passkeys, ownerPayoutControls, salesPartners, adminOtps };
+  return { prisma, incidents, ruleConfigs, tripwires, audits, users, sessions, accountControls, passkeys, ownerPayoutControls, salesPartners, adminOtps, adminAudits, payoutAccounts };
 }

@@ -25,6 +25,8 @@ vi.mock("../lib/authorizationInvalidation.js", () => ({ revokeUserAuthorization:
 vi.mock("../lib/authSessionCache.js", () => ({ invalidateAuthSessionCacheForUser: vi.fn(async () => {}) }));
 vi.mock("../lib/loginAttemptTracker.js", () => ({ clearFailedAttempts: (...a: any[]) => (h.clear as any)(...a) }));
 vi.mock("../lib/notifications.js", () => ({ notifyAdmins: vi.fn() }));
+vi.mock("../lib/sms.js", () => ({ sendSms: vi.fn(async () => ({ success: true })) }));
+vi.mock("../lib/mailer.js", () => ({ sendMail: vi.fn(async () => ({ success: true })), SECURITY_EMAIL_FROM: "security@example.test" }));
 vi.mock("../lib/privilegedRecovery.js", () => ({ approveRecovery: (req: unknown, id: number) => h.recovery(req, id) }));
 vi.mock("../lib/financeGrantStore.js", () => ({ hasFinanceGrant: async () => h.grant.on }));
 vi.mock("../services/payouts/salesWithdrawal.js", () => {
@@ -64,7 +66,7 @@ function app(claims: Claims) {
 const audits = (action: string) => (h.db.audits as any[]).filter((r) => r.action === action);
 
 beforeEach(() => {
-  for (const k of ["incidents", "ruleConfigs", "tripwires", "audits", "users", "sessions", "accountControls", "passkeys", "ownerPayoutControls", "salesPartners", "adminOtps"]) h.db[k].length = 0;
+  for (const k of ["incidents", "ruleConfigs", "tripwires", "audits", "users", "sessions", "accountControls", "passkeys", "adminAudits", "ownerPayoutControls", "salesPartners", "adminOtps"]) h.db[k].length = 0;
   h.fake.store.clear();
   h.revoke.mockClear();
   h.clear.mockClear();
@@ -112,7 +114,7 @@ const ACTIONS: Array<{ name: string; method: "post" | "put"; path: string; body:
   { name: "force a password reset", method: "post", path: "/accounts/force-reset", body: { userId: 9, reason }, audit: "SECURITY_PASSWORD_RESET_FORCED", ran: () => h.db.accountControls.some((c: any) => c.userId === 9 && c.forceResetAt instanceof Date && c.forceResetFrom?.length === 64) && h.revoke.mock.calls.length === 1 },
   { name: "cancel a forced reset", method: "post", path: "/accounts/cancel-reset", body: { userId: 10, reason }, audit: "SECURITY_PASSWORD_RESET_CANCELLED", ran: () => h.db.accountControls.find((c: any) => c.userId === 10).forceResetAt === null },
   { name: "clear a step-up", method: "post", path: "/accounts/step-up/clear", body: { userId: 10, reason }, audit: "SECURITY_STEP_UP_CLEARED", ran: () => h.db.accountControls.find((c: any) => c.userId === 10).stepUpUntil === null },
-  { name: "reset second factors", method: "post", path: "/accounts/reset-mfa", body: { userId: 9, reason }, audit: "SECURITY_MFA_RESET", ran: () => {
+  { name: "reset second factors", method: "post", path: "/accounts/reset-mfa", body: { userId: 9, reason, checks: ["ID_CHECK"] }, audit: "SECURITY_MFA_RESET", ran: () => {
     const u = h.db.users.find((x: any) => x.id === 9);
     return h.db.passkeys.length === 0 && u.totpSecretEnc === null && u.twoFactorEnabled === false && h.revoke.mock.calls.length === 1;
   } },
@@ -181,7 +183,7 @@ describe("Security Centre actions", () => {
 
   it("sends admin password and passkey changes to approved recovery, and refuses the acting admin's own account", async () => {
     await request(app(fresh())).post("/api/admin/security/accounts/force-reset").send({ userId: 2, reason }).expect(400);
-    await request(app(fresh())).post("/api/admin/security/accounts/reset-mfa").send({ userId: 2, reason }).expect(400);
+    await request(app(fresh())).post("/api/admin/security/accounts/reset-mfa").send({ userId: 2, reason, checks: ["ID_CHECK"] }).expect(400);
     await request(app(fresh(9 as any))).post("/api/admin/security/payouts/hold").send({ userId: 9, reason }).expect(400);
     expect(audits("SECURITY_PASSWORD_RESET_FORCED")).toHaveLength(0);
     expect(audits("SECURITY_MFA_RESET")).toHaveLength(0);
