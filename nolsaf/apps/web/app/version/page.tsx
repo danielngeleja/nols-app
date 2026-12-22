@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 
 export const metadata: Metadata = {
-  title: "Version | NoLSAF",
+  title: "Version",
   description: "NoLSAF platform version and release information.",
 };
 

@@ -53,6 +53,12 @@ const uuid = (n: number) => `anon_00000000-0000-4000-8000-${String(n).padStart(1
 beforeEach(() => { db.state.chats.length = 0; db.state.messages.length = 0; });
 
 describe("attacks on the chat", () => {
+  it("takes the suggestions already seen, and does not make them again", async () => {
+    const chips = async (shown?: string[]) => (await request(site()).post("/chat/message").send({ message: "What payment methods do you accept?", shown }).expect(200)).body.messages[1].followUps;
+    const first = await chips();
+    expect(first).toHaveLength(3);
+    expect((await chips([...first, ...first])).filter((chip: string) => first.includes(chip))).toEqual([]);
+  });
   it("a made-up cookie cannot write into someone's account chat", async () => {
     db.state.chats.push({ id: 1, sessionId: "user_5", userId: 5, status: "AGENT_ACTIVE", language: "en" });
     await request(site()).post("/chat/message").set("Cookie", cookie("user_5")).send({ message: "please change my phone number" }).expect(200);

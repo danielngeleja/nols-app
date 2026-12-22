@@ -5,6 +5,8 @@ import { cache } from "react";
 import { ArrowLeft, CalendarDays, MapPin } from "lucide-react";
 import { tsh } from "@/components/events/eventHireTypes";
 import { eventVenueBrowseContext, eventVenueDetailHref, eventVenueRequestHref, type PublicEventVenue } from "@/lib/publicEventVenue";
+import { OG_IMAGE } from "@/lib/seo";
+import { readable, shareText } from "@/lib/shareText";
 import EventVenueGallery from "./EventVenueGallery";
 import EventVenueOverview from "./EventVenueOverview";
 import EventVenueHireOptions from "./EventVenueHireOptions";
@@ -32,16 +34,17 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
   const venue = await loadVenue(slug).catch(() => null);
   if (!venue) return { title: "Event venue", robots: { index: false } };
 
-  const title = `${venue.title} · Event venue`;
-  const description = venue.offer.description || `Explore event hire at ${venue.title}${venue.location ? ` in ${venue.location}` : ""}.`;
+  const place = readable(venue.location?.split(",")[0]);
+  const title = `${venue.title}: Event Venue${place ? ` in ${place}` : ""}`;
+  const description = shareText(venue.offer.description || `See the space, prices and hours at ${venue.title}, and book it for your wedding, party or meeting.`);
   const site = process.env.NEXT_PUBLIC_APP_URL || "https://nolsaf.com";
   const canonical = new URL(eventVenueDetailHref(venue.slug), site).href;
   const image = venue.offer.photos.find(photo => /^https?:\/\//i.test(photo));
   return {
     title,
-    description: description.slice(0, 160),
+    description,
     alternates: { canonical },
-    openGraph: { title, description: description.slice(0, 160), url: canonical, ...(image ? { images: [image] } : {}) },
+    openGraph: { type: "website", siteName: "NoLSAF", title: `NoLSAF | ${title}`, description, url: canonical, images: [image ?? OG_IMAGE] },
   };
 }
 

@@ -6,6 +6,7 @@
  */
 
 import { CUSTOMER_ENTRIES } from "./registry.customer";
+import { COMPANY_ENTRIES } from "./registry.company";
 import { OWNER_ENTRIES } from "./registry.owner";
 import { FALLBACK } from "./registry.fallback";
 import { resolve } from "./resolve";
@@ -19,7 +20,7 @@ export { HANDOFF_CONFIDENCE_FLOOR } from "./resolve";
  * Every entry Twiga knows about. Split by audience so the two bodies of
  * content can be written and reviewed independently; the resolver scopes them.
  */
-export const ALL_ENTRIES: TwigaEntry[] = [...CUSTOMER_ENTRIES, ...OWNER_ENTRIES];
+export const ALL_ENTRIES: TwigaEntry[] = [...CUSTOMER_ENTRIES, ...COMPANY_ENTRIES, ...OWNER_ENTRIES];
 
 /** Guard against a duplicate id silently shadowing an entry in the resolver. */
 const duplicateIds = ALL_ENTRIES.map((e) => e.id).filter((id, i, all) => all.indexOf(id) !== i);

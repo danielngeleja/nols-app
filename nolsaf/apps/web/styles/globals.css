@@ -1596,6 +1596,8 @@ select[title="Room type"] {
     border-radius: 0.375rem !important; /* match common rounded controls */
     transition: none !important; /* avoid animated blinking */
   }
+  /* The field around this input shows the focus instead (home search). */
+  input[data-field-focus]:focus-visible { box-shadow: none !important; }
 
   /* Keep interactive elements visually stable by removing focus transitions */
   a, button, [role="button"], .qlink { -webkit-tap-highlight-color: transparent; }

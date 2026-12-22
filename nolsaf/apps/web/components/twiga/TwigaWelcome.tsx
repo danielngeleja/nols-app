@@ -6,13 +6,13 @@
  * Stays opens on the trip finder; the other topics open on their questions.
  */
 import { useEffect, useRef, useState } from "react";
-import { ArrowUpRight, CalendarCheck2, CarFront, Compass, Headphones, Home, KeyRound, UserRound, Wallet } from "lucide-react";
+import { ArrowUpRight, CalendarCheck2, CarFront, Compass, Headphones, Home, KeyRound, KeySquare, PartyPopper, UserRound, Wallet } from "lucide-react";
 import type { TopicIcon, TwigaTopic } from "@/lib/twigaTopics";
 import { placeLabel, USUAL_PLACES, type TripPick } from "@/lib/twigaFinder";
 import TripFinder from "./TripFinder";
 
 const ICONS: Record<TopicIcon, typeof Home> = {
-  stay: Home, booking: CalendarCheck2, payment: Wallet, tour: Compass, transport: CarFront, host: KeyRound, account: UserRound,
+  stay: Home, booking: CalendarCheck2, payment: Wallet, tour: Compass, transport: CarFront, host: KeyRound, account: UserRound, home: KeySquare, event: PartyPopper,
 };
 
 /** One line that rises word by word each time the topic changes. */

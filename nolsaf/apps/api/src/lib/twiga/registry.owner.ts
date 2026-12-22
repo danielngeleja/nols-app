@@ -45,6 +45,7 @@ export const OWNER_ENTRIES: TwigaEntry[] = [
     audience: "owner",
     priority: PRIORITY.TRANSACTIONAL,
     patterns: [
+      /\b(haijaidhinishwa|bado inasubiri|idhini ya (mali|nyumba|tangazo))\b/,
       /\b(my|the) (property|listing) (is |still )?(pending|not approved|under review|not live|not showing)\b/,
       /\b(why|when) (is|will) my (property|listing)\b/,
       /\b(approve|approval|verification) (of )?(my )?(property|listing)\b/,
@@ -65,6 +66,7 @@ export const OWNER_ENTRIES: TwigaEntry[] = [
     audience: "owner",
     priority: PRIORITY.SERVICE,
     patterns: [
+      /\b(naongezaje|nawezaje kuongeza|jinsi ya kuongeza) (mali|nyumba|hoteli)\b/,
       /\b(add|create|register) (a |another |new )?(property|listing|hotel|lodge)\b/,
       /\bhow do i (add|list) (my |a )?(second|another|new)\b/,
     ],
@@ -84,6 +86,7 @@ export const OWNER_ENTRIES: TwigaEntry[] = [
     audience: "owner",
     priority: PRIORITY.TRANSACTIONAL,
     patterns: [
+      /\b(kumpokea mgeni|nampokeaje mgeni|check.?in (ya )?mgeni)\b/,
       /\b(check.?in|check.?out) (a )?guest\b/,
       /\b(validate|verify) (a )?booking\b/,
       /\bguest (has )?(arrived|is here|checking in)\b/,
@@ -105,6 +108,7 @@ export const OWNER_ENTRIES: TwigaEntry[] = [
     audience: "owner",
     priority: PRIORITY.TRANSACTIONAL,
     patterns: [
+      /\b(nalipwa|nitalipwa|malipo yangu)\b/,
       /\b(when|how) (do|will) i get paid\b/,
       /\b(my )?(payout|payouts|disbursement|settlement)\b/,
       /\b(payment|money) (has )?not (come|arrived|been received|reached)\b/,
@@ -190,6 +194,7 @@ export const OWNER_ENTRIES: TwigaEntry[] = [
     audience: "owner",
     priority: PRIORITY.TRANSACTIONAL,
     patterns: [
+      /\bnrms\b.*\b(bei|gharama|inagharimu)\b/,
       /\bnrms (billing|invoice|charge|cost|price|pricing|fee|subscription)\b/,
       // Cost questions only. "what is nrms" belongs to the explainer entry.
       /\bhow much (does|is) nrms\b/,
@@ -407,6 +412,7 @@ export const OWNER_ENTRIES: TwigaEntry[] = [
     audience: "owner",
     priority: PRIORITY.SERVICE,
     patterns: [
+      /\b(wafanyakazi|mfanyakazi)\b/,
       /\b(staff|employee|team) (account|access|member|role|invite)\b/,
       /\badd (a )?(staff|receptionist|manager|waiter|housekeeper)\b/,
       /\b(give|grant) (someone|my staff) access\b/,
@@ -456,6 +462,7 @@ export const OWNER_ENTRIES: TwigaEntry[] = [
     audience: "owner",
     priority: PRIORITY.SERVICE,
     patterns: [
+      /\b(nalindaje|kulinda|linda) akaunti\b/,
       /\b(2fa|two.?factor|passkey|passkeys)\b/,
       /\b(login history|active sessions?|sign.?in history)\b/,
       /\bsecure my account\b/,
@@ -487,5 +494,97 @@ export const OWNER_ENTRIES: TwigaEntry[] = [
       { label: "NRMS help", href: "/owner/nrms/help" },
       { label: "Support", href: "/owner/support" },
     ],
+  },
+
+  // ─── Long stays and event hire ───────────────────────────────────────────
+  // The terms are the ones in the owner policies (longStayPolicyContent.tsx,
+  // eventHirePolicyContent.tsx). Change both together.
+  {
+    id: "owner-long-stay",
+    audience: "owner",
+    priority: PRIORITY.TRANSACTIONAL,
+    patterns: [
+      /\b(long[- ]?(stays?|term)|(rent|let|letting|renting) (\w+ ){0,3}monthly|monthly (rent|rentals?|lets?|tenants?)|by the month|tenants?|tenancy|lease|wapangaji|mpangaji|kupangisha|kwa mwezi)\b/,
+    ],
+    answer: {
+      en: "Letting by the month, step by step:\n\n1. Ask NoLSAF to switch long stays on for your account. It is separate from nightly approval\n2. Set the rent in TZS, a shortest lease of 3, 6 or 12 months, the months paid up front, a deposit of none, 1 or 2 months, the notice period and the bills\n3. NoLSAF reviews it, and a partner visits and photographs the home. You do not pay for the visit, and it is valid for 12 months\n4. Confirm or decline each reservation within 24 hours, or it lapses\n5. Both of you accept the lease, then the tenant has 48 hours to pay\n6. On move-in day, walk through with the tenant, take photos, receive the balance and hand over the keys\n\nThe same home can also sell nights: both use one calendar.",
+      sw: "Kupangisha kwa mwezi, hatua kwa hatua:\n\n1. Omba NoLSAF iwashe upangaji kwenye akaunti yako. Ni tofauti na idhini ya malazi ya usiku\n2. Weka kodi kwa TZS, mkataba mfupi zaidi wa miezi 3, 6 au 12, miezi ya malipo ya awali, dhamana ya hakuna, mwezi 1 au 2, muda wa notisi na bili\n3. NoLSAF inakagua, na mshirika anatembelea na kupiga picha nyumba. Hulipii ukaguzi, na unadumu miezi 12\n4. Thibitisha au kataa kila ombi ndani ya saa 24, la sivyo linaisha\n5. Nyote mnakubali mkataba, kisha mpangaji ana saa 48 kulipa\n6. Siku ya kuhamia, kagua nyumba na mpangaji, piga picha, pokea kiasi kilichobaki na ukabidhi funguo\n\nNyumba hiyo hiyo inaweza pia kuuza usiku: zote zinatumia kalenda moja.",
+    },
+    links: [{ label: "Long stays", href: "/owner/long-stays" }, { label: "Long-stay policy", href: "/owner/long-stay-policy" }],
+    followUps: ["When am I paid for a long stay?", "What if a long stay is cancelled?"],
+  },
+  {
+    id: "owner-long-stay-money",
+    audience: "owner",
+    priority: PRIORITY.TRANSACTIONAL,
+    patterns: [
+      /\b(paid|pay|payouts?|commission|fee|how much|earn|kamisheni|lipwa|malipo)\b.*\b(long[- ]?(stays?|term)|(rent|let|letting|renting) (\w+ ){0,3}monthly|monthly (rent|rentals?|lets?|tenants?)|by the month|tenants?|tenancy|lease|wapangaji|mpangaji|kupangisha|kwa mwezi)\b/,
+      /\b(long[- ]?(stays?|term)|(rent|let|letting|renting) (\w+ ){0,3}monthly|monthly (rent|rentals?|lets?|tenants?)|by the month|tenants?|tenancy|lease|wapangaji|mpangaji|kupangisha|kwa mwezi)\b.*\b(paid|payouts?|commission|fee|earn|kamisheni|lipwa|malipo)\b/,
+    ],
+    answer: {
+      en: "Your money on a long stay:\n\n- The tenant pays NoLSAF the first month. We hold it until move-in is confirmed\n- You receive that month less commission. The standard rate is 5% of the rent for the whole lease, never more than half a month's rent, taken once\n- On move-in day the tenant pays you directly for the rest due up front, and any deposit\n- Later rent comes straight to you\n\nExample: rent of TZS 1,000,000 on a 6 month lease. Commission is TZS 300,000, so NoLSAF pays you TZS 700,000 of the first month and you collect all other rent yourself.\n\nIf only one of you confirms move-in and no problem is reported, it counts as confirmed after 72 hours. NoLSAF then approves the payout before it is sent.",
+      sw: "Pesa zako kwenye upangaji wa mwezi:\n\n- Mpangaji anailipa NoLSAF mwezi wa kwanza. Tunaushikilia mpaka kuhamia kuthibitishwe\n- Unapokea mwezi huo ukiondoa kamisheni. Kiwango cha kawaida ni 5% ya kodi ya mkataba mzima, kisichozidi nusu ya kodi ya mwezi, mara moja\n- Siku ya kuhamia mpangaji anakulipa moja kwa moja kiasi kilichobaki cha malipo ya awali, na dhamana kama ipo\n- Kodi inayofuata inakuja kwako moja kwa moja\n\nMfano: kodi TZS 1,000,000 kwa mkataba wa miezi 6. Kamisheni ni TZS 300,000, hivyo NoLSAF inakulipa TZS 700,000 ya mwezi wa kwanza na unakusanya kodi nyingine yote mwenyewe.\n\nKama mmoja tu amethibitisha kuhamia na hakuna tatizo lililoripotiwa, inahesabika imethibitishwa baada ya saa 72. Kisha NoLSAF inaidhinisha malipo kabla ya kutumwa.",
+    },
+    links: [{ label: "Long-stay payments", href: "/owner/long-stays/payments" }],
+    followUps: ["What if a long stay is cancelled?"],
+  },
+  {
+    id: "owner-long-stay-cancel",
+    audience: "owner",
+    priority: PRIORITY.TRANSACTIONAL,
+    patterns: [
+      /\b(cancel\w*|refund\w*|no ?-?show|damaged?|problem|ghairi\w*)\b.*\b(long[- ]?(stays?|term)|(rent|let|letting|renting) (\w+ ){0,3}monthly|monthly (rent|rentals?|lets?|tenants?)|by the month|tenants?|tenancy|lease|wapangaji|mpangaji|kupangisha|kwa mwezi)\b/,
+      /\b(long[- ]?(stays?|term)|(rent|let|letting|renting) (\w+ ){0,3}monthly|monthly (rent|rentals?|lets?|tenants?)|by the month|tenants?|tenancy|lease|wapangaji|mpangaji|kupangisha|kwa mwezi)\b.*\b(cancel\w*|refund\w*|no ?-?show|damaged?|late rent|not paying|ghairi\w*)\b/,
+    ],
+    answer: {
+      en: "When a long stay goes wrong:\n\n- The tenant cancels more than 14 days before move-in: they get the first month back and the dates open again\n- They cancel 14 days or less before: you receive the first month less 5%\n- You cancel after they paid: they get everything back. Two such cancellations pause long stays on your account\n- The tenant does not arrive or does not pay the balance: keep the keys and report it\n- Late rent or damage: report it in Problems and support, with photos\n\nNever change locks or cut water or power. The lease and the law set out how to end a tenancy.",
+      sw: "Upangaji wa mwezi ukipata shida:\n\n- Mpangaji akighairi zaidi ya siku 14 kabla ya kuhamia: anarudishiwa mwezi wa kwanza na tarehe zinafunguka\n- Akighairi siku 14 au chini: unapokea mwezi wa kwanza ukipungua 5%\n- Wewe ukighairi baada ya yeye kulipa: anarudishiwa chote. Mara mbili hivyo inasimamisha upangaji kwenye akaunti yako\n- Mpangaji asipofika au asipolipa kiasi kilichobaki: bakiza funguo na uripoti\n- Kodi iliyochelewa au uharibifu: ripoti kwenye Problems and support, na picha\n\nUsibadilishe kufuli wala kukata maji au umeme. Mkataba na sheria vinaeleza jinsi ya kumaliza upangaji.",
+    },
+    links: [{ label: "Problems and support", href: "/owner/long-stays/support" }],
+    followUps: ["When am I paid for a long stay?"],
+  },
+  {
+    id: "owner-event-hire",
+    audience: "owner",
+    priority: PRIORITY.TRANSACTIONAL,
+    patterns: [
+      /\b(event hire|event venues?|events?|venues?|ukumbi|matukio|sherehe)\b/,
+    ],
+    answer: {
+      en: "Hiring out your space for events:\n\n1. Your accommodation listing must be approved first\n2. Add event hire to the property: seated and standing guests, hours, what is allowed, what you provide, and 7 to 12 photos of the space\n3. Set your prices: half day (up to 5 hours), full day, and evening (from 17:00, up to 6 hours) if you offer it. A cleaning fee and a deposit are your choice\n4. Confirm the details yourself and NoLSAF reviews them. They are locked once sent\n5. Answer each date request within 24 hours, and confirm only if the space is truly free\n\nA date is booked only when NoLSAF confirms the payment. Set a deposit: without one, there is nothing to pay you from if something is damaged.",
+      sw: "Kukodisha eneo lako kwa matukio:\n\n1. Tangazo lako la malazi lazima liidhinishwe kwanza\n2. Ongeza ukodishaji wa matukio: wageni waliokaa na waliosimama, saa, kinachoruhusiwa, unachotoa, na picha 7 hadi 12 za eneo\n3. Weka bei: nusu siku (hadi saa 5), siku nzima, na jioni (kuanzia saa 11 jioni, hadi saa 6) ukitaka. Ada ya usafi na dhamana ni hiari yako\n4. Thibitisha taarifa mwenyewe na NoLSAF inakagua. Zinafungwa zikishatumwa\n5. Jibu kila ombi ndani ya saa 24, na uthibitishe tu kama eneo liko wazi kweli\n\nTarehe imehifadhiwa NoLSAF ikithibitisha malipo tu. Weka dhamana: bila hiyo hakuna pa kukulipa kitu kikiharibika.",
+    },
+    links: [{ label: "Approved properties", href: "/owner/properties/approved" }, { label: "Event hire policy", href: "/owner/event-hire-policy" }],
+    followUps: ["When am I paid for an event?", "What if guests damage my venue?"],
+  },
+  {
+    id: "owner-event-money",
+    audience: "owner",
+    priority: PRIORITY.TRANSACTIONAL,
+    patterns: [
+      /\b(paid|pay|payouts?|commission|fee|how much|earn|kamisheni|lipwa|malipo)\b.*\b(event hire|event venues?|events?|venues?|ukumbi|matukio|sherehe)\b/,
+      /\b(event hire|event venues?|events?|venues?|ukumbi|matukio|sherehe)\b.*\b(paid|payouts?|commission|fee|earn|kamisheni|lipwa|malipo)\b/,
+    ],
+    answer: {
+      en: "Your money on an event:\n\n- NoLSAF keeps 10% of your price. Nothing is taken from the cleaning fee\n- The client pays everything through NoLSAF, including the deposit, which we hold\n- Your payout is prepared once the event is completed and the 48 hours for damage claims have passed. NoLSAF approves it before it is sent\n\nExample: price TZS 1,000,000 and cleaning TZS 50,000. You receive TZS 950,000.\n\nNever take money from the client directly.",
+      sw: "Pesa zako kwenye tukio:\n\n- NoLSAF inachukua 10% ya bei yako. Hakuna kinachokatwa kwenye ada ya usafi\n- Mteja analipa kila kitu kupitia NoLSAF, pamoja na dhamana tunayoshikilia\n- Malipo yako yanaandaliwa tukio likikamilika na saa 48 za madai ya uharibifu zikipita. NoLSAF inaidhinisha kabla ya kutuma\n\nMfano: bei TZS 1,000,000 na usafi TZS 50,000. Unapokea TZS 950,000.\n\nUsipokee pesa moja kwa moja kutoka kwa mteja.",
+    },
+    links: [{ label: "Event hire policy", href: "/owner/event-hire-policy" }],
+    followUps: ["What if guests damage my venue?"],
+  },
+  {
+    id: "owner-event-damage",
+    audience: "owner",
+    priority: PRIORITY.TRANSACTIONAL,
+    patterns: [
+      /\b(damaged?|broke|broken|claim|deposit|uharibifu|dhamana)\b.*\b(event hire|event venues?|events?|venues?|ukumbi|matukio|sherehe)\b/,
+      /\b(event hire|event venues?|events?|venues?|ukumbi|matukio|sherehe)\b.*\b(damaged?|broke|broken|claim|deposit|uharibifu|dhamana)\b/,
+    ],
+    answer: {
+      en: "If something is damaged at an event:\n\n1. Claim in the app within 48 hours after the event ends. You get one claim, so include everything\n2. Add photos from before and after, and the cost of each item less its age and wear. A claim without both sets of photos cannot be sent\n3. The client has 48 hours to answer\n4. An independent NoLSAF reviewer decides\n\nAn award is never more than the deposit, so take clear photos before every event.",
+      sw: "Kitu kikiharibika kwenye tukio:\n\n1. Dai kwenye app ndani ya saa 48 baada ya tukio kuisha. Una dai moja, hivyo jumuisha kila kitu\n2. Weka picha za kabla na baada, na gharama ya kila kitu ukiondoa umri na uchakavu. Dai bila picha zote mbili haliwezi kutumwa\n3. Mteja ana saa 48 kujibu\n4. Mkaguzi huru wa NoLSAF anaamua\n\nMalipo hayazidi dhamana, hivyo piga picha wazi kabla ya kila tukio.",
+    },
+    links: [{ label: "Event hire policy", href: "/owner/event-hire-policy" }],
+    followUps: ["When am I paid for an event?"],
   },
 ];

@@ -334,7 +334,12 @@ describe("deep links point at real pages", () => {
       const pageFile = appRoutes.get(rawPath.replace(/\/$/, "") || "/");
       if (!pageFile) continue; // already reported by the test above
 
-      const source = fs.readFileSync(pageFile, "utf8");
+      // A page may hand the work to a component beside it (page.tsx -> ./PropertiesClient).
+      const page = fs.readFileSync(pageFile, "utf8");
+      const beside = [...page.matchAll(/from ["']\.\/([\w-]+)["']/g)]
+        .map(([, name]) => path.join(path.dirname(pageFile), `${name}.tsx`))
+        .filter((file) => fs.existsSync(file));
+      const source = [page, ...beside.map((file) => fs.readFileSync(file, "utf8"))].join("\n");
       for (const param of query.split("&").map((p) => p.split("=")[0])) {
         if (!source.includes(`get("${param}")`) && !source.includes(`get('${param}')`)) {
           ignored.push(`${entryId}: "${label}" -> ${href} (page never reads "${param}")`);

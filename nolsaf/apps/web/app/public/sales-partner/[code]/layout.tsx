@@ -25,7 +25,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     const what = tours.length && total ? "stays and tours" : tours.length ? "tours" : "stays";
     const amount = [total > 0 ? count(total, "stay") : null, tours.length ? count(tours.length, "tour") : null].filter(Boolean).join(" and ");
     const title = `Explore ${what} with ${name}`;
-    const socialTitle = `${title} | NoLSAF`;
+    const socialTitle = `NoLSAF | ${title}`;
     const description = amount ? `Explore ${amount} on NoLSAF with ${name}.` : `Explore NoLSAF stays with ${name}.`;
     const photo = [...(data?.properties || []).map((p: any) => p?.primaryImage), ...tours.map((t: any) => t?.photo)].find((url) => typeof url === "string" && /^https:\/\//i.test(url)) as string | undefined;
     const image = photo ? socialImage(photo) : undefined;

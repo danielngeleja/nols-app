@@ -9,6 +9,7 @@ import { isLongStayCurrency, LONG_STAY_MAX_TERM_MONTHS, LONG_STAY_TERM_MONTHS, l
 import { extractPublicKeyFromSlug } from "../lib/publicPropertyKey.js";
 import type { RequestHandler } from "express";
 import { prisma } from "@nolsaf/prisma";
+import { homePlaces } from "../lib/homePlaces.js";
 import { nightlyPriceOptions, serviceTagSet, toPublicCard, toPublicDetail } from "../lib/publicPropertyDto.js";
 import { publicEventHireView, publicEventMultiDayEstimates } from "../lib/eventHirePublic.js";
 import { Prisma } from "@prisma/client";
@@ -78,9 +79,9 @@ const HOME_PROPERTY_TYPE_CARDS = [
   { key: "HOUSE" },
 ] as const;
 
+// The home page now reads `places`; these counts stay for pages opened before that change.
 const HOME_FEATURED_DESTINATIONS = [
   { city: "Dar es Salaam", filterParam: "region" },
-  // Must match FEATURED_DESTINATIONS in apps/web/app/public/PublicHomeClient.tsx (Tanzania only for now).
   { city: "Kilimanjaro", filterParam: "region" },
   { city: "Zanzibar", filterParam: "region" },
   { city: "Arusha", filterParam: "region" },
@@ -1345,7 +1346,7 @@ const homeSummary: RequestHandler = async (_req, res) => {
   try {
     const { result, duration } = await measureTime("public.properties.homeSummary", async () => {
       return await withCache(
-        publicCacheKey("properties-home-summary", { version: 3 }),
+        publicCacheKey("properties-home-summary", { version: 4 }),
         async () => {
           const aliasesByKey = new Map<string, Set<string>>();
           const allTypeAliases = new Set<string>();
@@ -1464,12 +1465,40 @@ const homeSummary: RequestHandler = async (_req, res) => {
             })
           );
 
-          const [trustPartners, groupedTypes, typeSampleRows, destinationCounts, listing] = await Promise.all([
+          const placesPromise = (async () => {
+            const [groups, prices] = await Promise.all([
+              prisma.property.groupBy({ by: ["regionName"], where: { status: "APPROVED" }, _count: { _all: true } }),
+              prisma.property.groupBy({
+                by: ["regionName"],
+                where: { status: "APPROVED", rentalMode: "NIGHTLY", currency: "TZS", basePrice: { gt: 0 } },
+                _min: { basePrice: true },
+              }),
+            ]);
+            // The five the home page shows also get photos of real stays there.
+            return Promise.all(homePlaces(groups, prices).map(async ({ rows, ...place }, index) => {
+              if (index >= 5) return place;
+              const newest = await prisma.property.findMany({
+                where: { status: "APPROVED", regionName: { in: rows } },
+                orderBy: { id: "desc" },
+                take: 6,
+                select: { id: true, title: true, nrmsBookingKey: true },
+              });
+              const covers = await batchResolvePrimaryImages(newest.map((stay) => stay.id));
+              const picks = applyPrimaryImages(newest, covers)
+                .map((stay) => toPublicCard(stay))
+                .flatMap((card) => (card.primaryImage ? [{ title: card.title, slug: card.slug, image: card.primaryImage }] : []))
+                .slice(0, 3);
+              return { ...place, picks };
+            }));
+          })();
+
+          const [trustPartners, groupedTypes, typeSampleRows, destinationCounts, listing, places] = await Promise.all([
             trustPartnersPromise,
             groupedTypesPromise,
             typeSampleRowsPromise,
             destinationCountsPromise,
             listingPromise,
+            placesPromise,
           ]);
 
           const typeCounts: Record<string, number | null> = {};
@@ -1516,6 +1545,7 @@ const homeSummary: RequestHandler = async (_req, res) => {
               counts: featuredCityCounts,
             },
             listing,
+            places,
           };
         },
         {

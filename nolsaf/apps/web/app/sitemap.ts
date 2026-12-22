@@ -1,66 +1,61 @@
 import type { MetadataRoute } from "next";
+import { browsePath, regionName } from "@/lib/browseSeo";
+import { slugifyProfile } from "@/lib/profileSlug";
 import { SITE_URL, destinationSeoRoutes, publicSeoRoutes } from "@/lib/seo";
 
-export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
-  let propertyRoutes: MetadataRoute.Sitemap = [];
-  let tourPackageRoutes: MetadataRoute.Sitemap = [];
+type Row = { slug?: string; updatedAt?: string; regionName?: string | null; type?: string | null };
 
+/** Every row of a public list, however many pages it has. What cannot be read is left out. */
+async function readAll<T>(path: string): Promise<T[]> {
+  const origin = process.env.API_ORIGIN || process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000";
+  const rows: T[] = [];
   try {
-    const apiBase =
-      process.env.API_ORIGIN ||
-      process.env.NEXT_PUBLIC_API_URL ||
-      "http://localhost:4000";
-
-    const res = await fetch(
-      `${apiBase}/api/public/properties?page=1&pageSize=500&status=APPROVED`,
-      { next: { revalidate: 3600 } }
-    );
-
-    if (res.ok) {
-      const json = await res.json();
-      const properties: Array<{ slug: string; updatedAt?: string }> =
-        json?.properties ?? json?.items ?? json?.data ?? [];
-
-      propertyRoutes = properties
-        .filter((p) => p.slug)
-        .map((p) => ({
-          url: `${SITE_URL}/public/properties/${p.slug}`,
-          lastModified: p.updatedAt ? new Date(p.updatedAt) : new Date(),
-          changeFrequency: "weekly" as const,
-          priority: 0.85,
-        }));
+    for (let page = 1; page <= 100; page++) {
+      const url = new URL(path, origin);
+      url.searchParams.set("page", String(page));
+      url.searchParams.set("pageSize", "50");
+      const response = await fetch(url, { next: { revalidate: 3600 } });
+      if (!response.ok) break;
+      const { items, total } = await response.json() as { items?: T[]; total?: number };
+      if (!Array.isArray(items) || !items.length) break;
+      rows.push(...items);
+      if (items.length < 50 || rows.length >= Number(total ?? 0)) break;
     }
   } catch {
     // Static routes still serve when the API is not reachable during build.
   }
+  return rows;
+}
 
-  try {
-    const apiBase =
-      process.env.API_ORIGIN ||
-      process.env.NEXT_PUBLIC_API_URL ||
-      "http://localhost:4000";
+export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
+  const [stays, monthly, venues, operators] = await Promise.all([
+    readAll<Row>("/api/public/properties"),
+    readAll<Row>("/api/public/properties?rental=long-stay"),
+    readAll<Row>("/api/public/properties/event-venues"),
+    readAll<{ publicKey?: string; profile?: { companyName?: string } | null }>("/api/public/agents"),
+  ]);
 
-    const res = await fetch(`${apiBase}/api/public/tour-packages?page=1&pageSize=500`, {
-      next: { revalidate: 3600 },
-    });
+  const pages = new Map<string, MetadataRoute.Sitemap[number]>();
+  // Next writes addresses into the XML as they are, so "&" has to be escaped here.
+  const add = (path: string, priority: number, updatedAt?: string) => {
+    const url = `${SITE_URL}${path}`.replace(/&/g, "&amp;");
+    if (!pages.has(url)) pages.set(url, { url, changeFrequency: "weekly", priority, ...(updatedAt ? { lastModified: new Date(updatedAt) } : {}) });
+  };
 
-    if (res.ok) {
-      const json = await res.json();
-      const packages: Array<{ id?: number | string; slug?: string; updatedAt?: string }> =
-        json?.items ?? json?.packages ?? json?.data ?? [];
-
-      tourPackageRoutes = packages
-        .filter((pkg) => pkg.slug || pkg.id)
-        .map((pkg) => ({
-          url: `${SITE_URL}/public/tour-packages${pkg.slug ? `?package=${pkg.slug}` : `?packageId=${pkg.id}`}`,
-          lastModified: pkg.updatedAt ? new Date(pkg.updatedAt) : new Date(),
-          changeFrequency: "weekly" as const,
-          priority: 0.8,
-        }));
+  // One page for each region and kind of stay that has something to show.
+  for (const [kind, rows] of [["stays", stays], ["monthly", monthly]] as const) {
+    if (kind === "monthly" && rows.length) add(browsePath({ kind }), 0.95);
+    for (const row of rows) {
+      const region = regionName(row.regionName), type = row.type?.toUpperCase() ?? null;
+      if (region) add(browsePath({ kind, region }), 0.9);
+      if (type && type !== "OTHER") add(browsePath({ kind, type }), 0.85);
+      if (region && type && type !== "OTHER") add(browsePath({ kind, region, type }), 0.8);
     }
-  } catch {
-    // Keep sitemap resilient.
   }
+  if (venues.length) add(browsePath({ kind: "events" }), 0.92);
+  for (const row of [...stays, ...monthly]) if (row.slug) add(`/public/properties/${row.slug}`, 0.85, row.updatedAt);
+  for (const row of venues) if (row.slug) add(`/public/event-venues/${row.slug}`, 0.85, row.updatedAt);
+  for (const { publicKey, profile } of operators) if (publicKey && profile?.companyName) add(`/public/tour-packages/operators/${publicKey}/${slugifyProfile(profile.companyName)}`, 0.8);
 
-  return [...publicSeoRoutes, ...destinationSeoRoutes, ...propertyRoutes, ...tourPackageRoutes];
+  return [...publicSeoRoutes, ...destinationSeoRoutes, ...pages.values()];
 }

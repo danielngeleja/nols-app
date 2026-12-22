@@ -22,7 +22,7 @@ export async function generateMetadata({ params }: { params: Promise<Params> }):
     keywords: page.keywords,
     alternates: { canonical: `${SITE_URL}/services/${page.slug}` },
     openGraph: {
-      title: `${page.title} | NoLSAF`,
+      title: `NoLSAF | ${page.title}`,
       description: page.description,
       url: `${SITE_URL}/services/${page.slug}`,
       images: [{ url: `${SITE_URL}${page.heroImage}`, width: 1200, height: 630, alt: page.title }],

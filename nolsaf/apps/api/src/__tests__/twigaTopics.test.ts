@@ -26,6 +26,11 @@ const PAGES: Array<[string, string]> = [
   ["/account/bookings", "Booking"],
   ["/account/rides", "Transport"],
   ["/public/nrms", "Hosting"],
+  ["/about/who", "NoLSAF"],
+  ["/public/event-venues/garden-hall", "Venue"],
+  ["/public/properties?rental=events", "Events"],
+  ["/public/properties?rental=long-stay", "Monthly"],
+  ["/account/bookings/long-stays", "Monthly"],
 ];
 
 describe("Twiga's opening questions", () => {

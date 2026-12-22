@@ -6,8 +6,8 @@ export const metadata: Metadata = {
   description:
     "Understand how NoLSAF uses cookies and similar tracking technologies to improve your experience on the platform.",
   openGraph: {
-    title: "Cookies Policy | NoLSAF",
-    description: "How NoLSAF uses cookies — types, purpose, duration, and how you can manage your preferences.",
+    title: "NoLSAF | Cookies Policy",
+    description: "How NoLSAF uses cookies: types, purpose, duration, and how you can manage your preferences.",
   },
 };
 

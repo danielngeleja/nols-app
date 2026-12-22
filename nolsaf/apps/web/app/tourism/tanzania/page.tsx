@@ -10,7 +10,7 @@ export const metadata: Metadata = {
   keywords: tanzaniaHub.keywords,
   alternates: { canonical: `${SITE_URL}/tourism/tanzania` },
   openGraph: {
-    title: `${tanzaniaHub.title} | NoLSAF`,
+    title: `NoLSAF | ${tanzaniaHub.title}`,
     description: tanzaniaHub.description,
     url: `${SITE_URL}/tourism/tanzania`,
     images: [{ url: `${SITE_URL}${tanzaniaHub.heroImage}`, width: 1200, height: 630, alt: "Tanzania tourism with NoLSAF" }],

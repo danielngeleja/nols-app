@@ -36,8 +36,13 @@ import { parseStay } from "../lib/twiga/stayDates";
 import { helloPlaces, personalHello } from "../lib/twiga/hello";
 import { answerForWords, isAboutThisStay } from "../lib/twiga/staySearch";
 import { answerForGroups } from "../lib/twiga/groupAnswers";
+import { answerForLongStay } from "../lib/twiga/longStayAnswers";
+import { nextQuestions } from "../lib/twiga/nextQuestions";
+import type { PlaceAnswer } from "../lib/twiga/placeAnswers";
+import type { Subject } from "../lib/twiga/subject";
 import { answerForTransport } from "../lib/twiga/rideAnswers";
 import { answerForTours } from "../lib/twiga/tourSearch";
+import { answerForVenues } from "../lib/twiga/venueAnswers";
 import { CHAT_COOKIE, chatCookie } from "../lib/twiga/chatSession";
 import { markVisitorRead, readReceipts } from "../lib/twiga/readReceipts";
 import { z } from "zod";
@@ -59,6 +64,9 @@ type SupportedLanguage = typeof SUPPORTED_LANGUAGES[number];
 const HISTORY_LIMIT = 200;
 
 // Validation schemas using Zod
+/** Which subject is asked first. A message goes to the first that takes it. */
+const SUBJECTS = [["tours", answerForTours], ["transport", answerForTransport], ["events", answerForVenues], ["monthly", answerForLongStay], ["group", answerForGroups]] as const;
+
 const messageSchema = z.object({
   message: z
     .string()
@@ -71,6 +79,8 @@ const messageSchema = z.object({
   sessionId: z.string().max(100).nullish(),
   /** Page the visitor is on: the return path after sign-in, and which stay "this property" means. */
   page: z.string().max(500).nullish(),
+  /** Suggestions already on screen, so they are not made again and again. Only ever compared. */
+  shown: z.array(z.string().max(200)).max(60).nullish(),
 });
 
 const setLanguageSchema = z.object({
@@ -289,7 +299,7 @@ router.post("/message", limitChatbotMessagesPerAddress, limitChatbotMessages, as
       });
     }
 
-    const { message, language, page } = validationResult.data;
+    const { message, language, page, shown } = validationResult.data;
 
     // Tags are re-validated against approved listings before anything is stored.
     // `plain` is what Twiga reads: labels only, no token syntax.
@@ -391,17 +401,22 @@ router.post("/message", limitChatbotMessagesPerAddress, limitChatbotMessages, as
     // availability, price and a booking link. A message that only adds dates
     // ("12 to 15 October") reuses the place tagged in the last half hour.
     // Without a tag, plain words ("2 bedroom apartment in dar") are read as a
-    // stay search. Asking for a person, or an emergency, always wins over this.
-    const wantsPerson = registryResolution.entryId === "human-handoff" || registryResolution.entryId === "emergency";
+    // stay search. Asking for a person, an emergency, or a
+    // request for someone's password or data always wins over this.
+    const settled = ["human-handoff", "emergency", "private-access"].includes(registryResolution.entryId ?? "");
     let placeTarget: ResolvedMention | null = null;
     // The subject first: "zanzibar" after a tour question means tours there, after
     // a ride question a ride there, and on the group page a stay for the group.
     // Tagging one stay is always about that stay.
     const asked = { conversationId: conversation.id, messageId: userMessage.id, message: plainMessage, language: lang, page: page ?? null, found: registryResolution };
-    const subjectAnswer = !wantsPerson && authedReq.user?.role !== "OWNER" && !mentions.some((m) => m.kind === "property")
-      ? await answerForTours(asked) ?? await answerForTransport(asked) ?? await answerForGroups(asked)
-      : null;
-    if (!wantsPerson && !subjectAnswer) {
+    let subjectAnswer: PlaceAnswer | null = null, subject: Subject | null = null;
+    if (!settled && authedReq.user?.role !== "OWNER" && !mentions.some((m) => m.kind === "property")) {
+      for (const [name, answerFor] of SUBJECTS) {
+        subjectAnswer = await answerFor(asked);
+        if (subjectAnswer) { subject = name; break; }
+      }
+    }
+    if (!settled && !subjectAnswer) {
       placeTarget = mentions.find((m) => m.kind === "property") ?? mentions[0] ?? null;
       const said = parseStay(withoutTokens(storedContent));
       if (!placeTarget && said.mentionsDates) {
@@ -409,7 +424,7 @@ router.post("/message", limitChatbotMessagesPerAddress, limitChatbotMessages, as
       }
     }
     let placeAnswer = subjectAnswer ?? (placeTarget ? await answerForPlace(placeTarget, storedContent, lang) : null);
-    if (!placeAnswer && !placeTarget && !wantsPerson && authedReq.user?.role !== "OWNER") {
+    if (!placeAnswer && !placeTarget && !settled && authedReq.user?.role !== "OWNER") {
       placeAnswer = await answerForWords({ conversationId: conversation.id, messageId: userMessage.id, message: plainMessage, language: lang, found: registryResolution });
       // "Is this property available?" means the one whose page they are on.
       const openStay = /^\/public\/properties\/([\w-]{1,200})(?:[/?#]|$)/.exec(page ?? "")?.[1];
@@ -461,6 +476,13 @@ router.post("/message", limitChatbotMessagesPerAddress, limitChatbotMessages, as
       : [releasedToTwiga && !handoffReason ? releasedToTwigaFor(lang) : null, grounded, resolution.text];
     if (handoffReason && !signInRequired) parts.push(acknowledgementFor(handoffReason, lang));
     const answer = parts.filter(Boolean).join("\n\n");
+
+    const followUps = signInRequired ? [] : await nextQuestions({
+      conversationId: conversation.id, messageId: userMessage.id, message: plainMessage, language: lang, page: page ?? null,
+      audience: authedReq.user?.role === "OWNER" ? "owner" : "customer",
+      subject: subject ?? (placeAnswer ? "stays" : null), entryId: resolution.entryId, shown: shown ?? [], unsure: resolution.shouldOfferHandoff,
+      own: resolution.shouldOfferHandoff ? [talkToPersonFollowUp(lang), ...resolution.followUps.filter((f) => f !== talkToPersonFollowUp(lang))] : resolution.followUps,
+    });
 
     // Save assistant message to database
     // @ts-ignore - Prisma Client needs regeneration after schema changes
@@ -521,9 +543,7 @@ router.post("/message", limitChatbotMessagesPerAddress, limitChatbotMessages, as
           // Unsure answers offer a person rather than handing over silently.
           followUps: signInRequired
             ? []
-            : resolution.shouldOfferHandoff
-              ? [talkToPersonFollowUp(lang), ...resolution.followUps.filter((f) => f !== talkToPersonFollowUp(lang))].slice(0, 4)
-              : resolution.followUps,
+            : followUps,
         },
       ],
       // Diagnostics for the admin console, and the signal the widget uses to

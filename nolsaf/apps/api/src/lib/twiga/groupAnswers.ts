@@ -1,6 +1,6 @@
 import { problemText, rangeLabel, tripParams, type Lang, type PlaceAnswer } from "./placeAnswers";
 import { knownPlaces } from "./staySearch";
-import { ASKS_ABOUT, ASKS_PRICE, earlierTalk, fillIn, pageSubject, subjectOf } from "./subject";
+import { ASKS_ABOUT, ASKS_PRICE, earlierTalk, fillIn, headcount, pageSubject, subjectOf } from "./subject";
 import { PLACES, plainWords, readStayWords, type KnownPlace, type StayWords } from "./stayWords";
 import type { TwigaResolution } from "./types";
 
@@ -15,22 +15,14 @@ import type { TwigaResolution } from "./types";
 const t = (lang: Lang, en: string, sw: string) => (lang === "sw" ? sw : en);
 
 /** A request they already sent, or something the form does not answer. */
-const NOT_LOOKING = /\b(my|yangu|yetu) (\w+ )?(booking|stay|request|offers?|deposit|ombi|amana)\b|\bour group (booking|stay|request)\b|\b(cancel\w*|cancellation|refund\w*|ghairi|rudishi\w*|receipt|register|venues?|halls?|ukumbi|kumbi)\b/;
-const GIVES_WAY = new Set(["group-stay", "too-short", "pricing", "how-to-book", "nearby", "properties", "about-nolsaf", "greeting", "family", "transport", "dest-zanzibar", "dest-dar", "dest-northern", "dest-tanzania"]);
-const PEOPLE = "people|persons|person|guests?|adults?|pax|of us|students|pupils|employees|staff|workers|colleagues|members|delegates";
+const NOT_LOOKING = /\b(my|yangu|yetu) (\w+ )?(booking|stay|request|offers?|deposit|ombi|amana)\b|\bour group (booking|stay|request)\b|\b(cancel\w*|cancellation|refund\w*|ghairi|rudishi\w*|receipt|register)\b/;
+const GIVES_WAY = new Set(["group-stay", "event-hire", "too-short", "pricing", "how-to-book", "nearby", "properties", "about-nolsaf", "greeting", "family", "transport", "dest-zanzibar", "dest-dar", "dest-northern", "dest-tanzania"]);
 /** Below this, booking a stay straight away is quicker than asking for offers. */
 const SMALL = 5;
 /** From here a group request beats searching listings one by one. */
 const LARGE = 20;
 /** The form's regions for places in Zanzibar, which has five. */
 const ZANZIBAR: Record<string, string> = { "Stone Town": "mjini-magharibi", Nungwi: "unguja-kaskazini", Kendwa: "unguja-kaskazini", Matemwe: "unguja-kaskazini", Paje: "unguja-kusini", Jambiani: "unguja-kusini" };
-
-/** How many are travelling. Groups run past the two digits a stay search reads. */
-function headcount(text: string): number | null {
-  const hit = /\b(?:watu|wageni|wanafunzi|wafanyakazi|kikundi cha|group of)\s+(\d{1,4})\b/.exec(text) ?? new RegExp(`\\b(\\d{1,4})\\s*(?:${PEOPLE})\\b`).exec(text);
-  const count = hit ? Number(hit[1]) : 0;
-  return count > 0 && count <= 1000 ? count : null;
-}
 
 /** The region the request form knows this place by, when there is only one. */
 function regionId(place: KnownPlace | null): string | null {
@@ -103,7 +95,7 @@ export async function answerForGroups(
     const words = readStayWords(input.message, places, now);
     const heads = headcount(text);
     const names = subjectOf(text, words);
-    if (names === "tours" || names === "transport") return null;
+    if (names && names !== "group" && names !== "stays") return null;
     const asksPrice = ASKS_PRICE.test(text);
     const adds = Boolean(words.place || words.stay.mentionsDates || heads || asksPrice);
     if (!adds) return null;
@@ -114,7 +106,7 @@ export async function answerForGroups(
       if (earlier.tagged) return null;
       // On the group page a named hotel is still for the group, unless it is for two or three.
       if (names === "stays" && heads && heads < SMALL) return null;
-      const many = heads !== null && heads >= LARGE && earlier.subject !== "tours" && earlier.subject !== "transport";
+      const many = heads !== null && heads >= LARGE && (!earlier.subject || earlier.subject === "group" || earlier.subject === "stays");
       const talking = names === "stays" || earlier.subject === "stays" || !earlier.subject ? onPage : earlier.subject === "group";
       if (!many && !talking) return null;
       // "What does a stay cost?" is about one stay, wherever it is asked.
@@ -126,7 +118,7 @@ export async function answerForGroups(
       return { text: found.text, links: [], followUps: [chip] };
     }
 
-    const said = !earlier.tagged && (earlier.subject === "group" || onPage || earlier.subject === "stays") && earlier.subject !== "tours" && earlier.subject !== "transport" ? earlier.said : [];
+    const said = !earlier.tagged && (earlier.subject === "group" || earlier.subject === "stays" || (onPage && !earlier.subject)) ? earlier.said : [];
     const whole = fillIn(words, said, places, now);
     const people = heads ?? said.map((content) => headcount(plainWords(content))).find(Boolean) ?? null;
     return answer(whole, people, text, lang);

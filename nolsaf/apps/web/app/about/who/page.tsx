@@ -3,7 +3,7 @@ import type { Metadata } from "next";
 export const metadata: Metadata = {
   title: "Who are we",
   description:
-    "Who we are at NoLSAF: a verification-first, end-to-end travel platform for accommodation, transport, payments, and planning — built to deliver Quality Stay For Every Wallet.",
+    "NoLSAF brings stays, tours, transport and payment in Tanzania together in one place. Quality Stay For Every Wallet.",
   alternates: { canonical: "https://nolsaf.com/about/who" },
 };
 

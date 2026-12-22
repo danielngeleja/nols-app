@@ -1,8 +1,7 @@
 import { prisma } from "@nolsaf/prisma";
 import { freeRoomsOf, freeStays, parseAvailabilityDate, STAY_AVAILABILITY_SELECT, type StayAvailability } from "../stayAvailability";
 import { homeUnits, sizeBucket } from "../homeSizes";
-import { longStayOpen } from "../longStay/fees";
-import { MONTHLY_ON_SALE_WHERE } from "../longStay/leaseBlock";
+import { findMonthlyHomes } from "./longStayAnswers";
 import { askForDates, guestPriceOf, listingLine, money, placeName, problemText, propertySelect, rangeLabel, standardCommission, tripParams, TYPE_LABELS, withoutTokens, type Lang, type Listing, type PlaceAnswer } from "./placeAnswers";
 import { dateChoices } from "./stayCalendar";
 import { todayInEat } from "./stayDates";
@@ -63,7 +62,7 @@ const isRegion = (place: KnownPlace) => !place.near;
 /* ── is this a search? ────────────────────────────────────────────────── */
 
 /** Answers a search may replace. Any other clear answer, such as a refund or a tour, stands. */
-const GIVES_WAY = new Set(["too-short", "properties", "pricing", "amenities", "nearby", "how-to-book", "about-nolsaf", "greeting", "dest-zanzibar", "dest-dar", "dest-northern", "dest-tanzania", "best-time"]);
+const GIVES_WAY = new Set(["too-short", "properties", "long-stay", "pricing", "amenities", "nearby", "how-to-book", "about-nolsaf", "greeting", "dest-zanzibar", "dest-dar", "dest-northern", "dest-tanzania", "best-time"]);
 /** Never taken over on a noun alone, even when the match was only close. */
 const SERIOUS = new Set(["cancellation-refund", "payment-failed", "booking-status", "account-login", "which-id", "trust-safety", "become-owner"]);
 /** Someone writing about a stay they already have, or their own property. */
@@ -76,7 +75,7 @@ const ASKS_ABOUT = /\b(what|why|when|who|tell me about|things to do|visit|nini|k
 export function isStaySearch(message: string, words: StayWords, found: Pick<TwigaResolution, "entryId" | "confidence">, earlier: StayWords | null): boolean {
   const text = plainWords(message);
   if (OWN.test(text) || NOT_A_STAY.test(text)) return false;
-  const rental = words.monthly && (words.noun || /\blong[- ]?(stay|term)\b/.test(text));
+  const rental = words.monthly && (words.noun || /\blong[- ]?(stays?|term)\b/.test(text));
   const entry = found.entryId;
   // Only an exact match scores 1. While a search is under way, a spelling-based
   // guess at another topic must not take "For 2 people" away from it.
@@ -205,29 +204,10 @@ function whereChips(stays: Stay[]): string[] {
 const peopleChips = (lang: Lang) => (lang === "sw" ? ["Watu 2", "Watu 4"] : ["For 2 people", "For 4 people"]);
 const payChip = (lang: Lang) => (lang === "sw" ? "Naweza kulipa kwa njia gani?" : "Which payment methods can I use?");
 
-async function monthlyAnswer(words: StayWords, lang: Lang): Promise<PlaceAnswer> {
-  const at = words.place ? t(lang, ` in ${words.place.name}`, ` ${words.place.name}`) : "";
-  const rows = longStayOpen() ? (await prisma.property.findMany({
-    where: { status: "APPROVED", ...MONTHLY_ON_SALE_WHERE } as any, take: READ_AT_MOST, select: { ...propertySelect, ward: true, roomsSpec: true },
-  }) as unknown as Stay[]).filter((row) => (!words.place || isIn(row, words.place)) && (!words.types.length || words.types.includes(String(row.type).toUpperCase()))) : [];
-  if (rows.length) {
-    return {
-      text: t(lang, `NoLSAF has ${rows.length} ${rows.length === 1 ? "home" : "homes"} to rent by the month${at}. Open the list for the rent and when you can move in.`, `NoLSAF ina nyumba ${rows.length} za kupanga kwa mwezi${at}. Fungua orodha uone kodi na lini unaweza kuhamia.`),
-      links: [{ label: t(lang, "Homes by the month", "Nyumba za kupanga"), href: listHref({ ...words, bedrooms: null }, true) }],
-      followUps: [],
-    };
-  }
-  return {
-    text: t(lang, `There are no homes to rent by the month${at} on NoLSAF right now.\n\nI can find you a nightly stay instead. ${words.place ? "Which dates?" : "Where are you going?"}`, `Kwa sasa hakuna nyumba za kupanga kwa mwezi${at} kwenye NoLSAF.\n\nNaweza kukutafutia malazi ya usiku. ${words.place ? "Tarehe gani?" : "Unakwenda wapi?"}`),
-    links: [],
-    followUps: lang === "sw" ? ["Hoteli Dar es Salaam", "Hoteli Arusha", "Nataka kuongea na mtu"] : [`Stays in ${words.place?.name ?? "Dar es Salaam"}`, "Talk to a person"],
-  };
-}
-
 const ABROAD = /\b(kenya|nairobi|mombasa|uganda|kampala|rwanda|kigali|burundi|malawi|zambia|dubai|south africa|cape town)\b/;
 
 export async function answerStayWords(words: StayWords, message: string, lang: Lang, now: Date): Promise<PlaceAnswer> {
-  if (words.monthly) return monthlyAnswer(words, lang);
+  if (words.monthly) return findMonthlyHomes({ ...words, months: null }, lang);
 
   const today = todayInEat(now);
   const commission = await standardCommission();

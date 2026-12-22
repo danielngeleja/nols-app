@@ -3,7 +3,7 @@
 import { useState, useRef, useEffect, useCallback, useMemo } from "react";
 import { usePathname } from "next/navigation";
 import { renderWithMentions, stripMentions, type MentionTone } from "@/lib/twigaMentions";
-import { twigaTopicsFor, type TwigaHello } from "@/lib/twigaTopics";
+import { twigaPage, twigaTopicsFor, type TwigaHello } from "@/lib/twigaTopics";
 import { twigaHellos } from "@/lib/twigaHello";
 import { readRecentStays } from "@/lib/recentStays";
 import TwigaWelcome, { TwigaHeadline } from "@/components/twiga/TwigaWelcome";
@@ -228,7 +228,7 @@ function MessageBody({ content, tone, trip }: { content: string; tone: MentionTo
       {blocks.map((block, bi) => {
         const lines = block.split("\n").map((l) => l.trim()).filter(Boolean);
         // Measure the visible text, not the token syntax behind a chip.
-        const isList = lines.length > 1 && (lines.slice(1).every((l) => l.startsWith("- ")) || lines.every((l) => stripMentions(l).length <= 90));
+        const isList = lines.length > 1 && (lines.slice(1).every((l) => /^(- |\d+[.)]\s)/.test(l)) || lines.every((l) => stripMentions(l).length <= 90));
 
         if (!isList) {
           return (
@@ -259,7 +259,8 @@ function MessageBody({ content, tone, trip }: { content: string; tone: MentionTo
                         aria-hidden
                         className={`mt-px flex h-[18px] w-[18px] flex-shrink-0 items-center justify-center rounded-full text-[10px] font-semibold ${tone === "onBrand" ? "bg-white" : tone === "agent" ? "bg-amber-700" : "bg-[#02665e]"}`}
                       >
-                        <span className={tone === "onBrand" ? "text-[#02665e]" : "text-white"}>{number}</span>
+                        {/* Drawn by the style, not written: copied text already gets its number from the list. */}
+                        <span data-n={number} className={`before:content-[attr(data-n)] ${tone === "onBrand" ? "text-[#02665e]" : "text-white"}`} />
                       </span>
                       <span className="min-w-0 pt-px">{rich(rest ?? "")}</span>
                     </li>
@@ -350,7 +351,7 @@ export default function FloatingChatWidget({
       // Who they are and where stays are; without an answer the hello is about the page.
       const known = await fetch(`${API_BASE_URL}/api/chatbot/hello`, { credentials: "include" }).then((res) => (res.ok ? res.json() : null)).catch(() => null);
       if (!on) return;
-      setNudge(twigaHellos({ pathname, personal: known?.hello ?? null, places: Array.isArray(known?.places) ? known.places : [], recent: readRecentStays()[0] ?? null }));
+      setNudge(twigaHellos({ pathname: twigaPage(pathname, window.location.search), personal: known?.hello ?? null, places: Array.isArray(known?.places) ? known.places : [], recent: readRecentStays()[0] ?? null }));
     }, 5000);
     return () => { on = false; window.clearTimeout(t); };
   }, [pathname]);
@@ -372,7 +373,8 @@ export default function FloatingChatWidget({
   const hasConversation = messages.length > 0;
 
   /** Opening topics, with one about the page the visitor is on where Twiga knows it. */
-  const opening = useMemo(() => twigaTopicsFor(pathname), [pathname]);
+  const page = isOpen ? twigaPage(pathname, window.location.search) : pathname;
+  const opening = useMemo(() => twigaTopicsFor(page), [page]);
   const [openTopic, setOpenTopic] = useState(opening.start);
   useEffect(() => setOpenTopic(opening.start), [opening]);
   const topicHeadline = (opening.topics.find((topic) => topic.id === openTopic) ?? opening.topics[0]).headline;
@@ -873,6 +875,8 @@ export default function FloatingChatWidget({
             message: body,
             language,
             page: `${window.location.pathname}${window.location.search}`,
+            // So the next suggestions are new ones.
+            shown: messagesRef.current.flatMap((m) => m.followUps ?? []).slice(-60),
           }),
         });
         const data = await res.json();

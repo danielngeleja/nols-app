@@ -4,7 +4,8 @@ import type { ReactNode } from "react";
 import { cache } from "react";
 import { serializeJsonLd } from "@/lib/safeJsonLd";
 
-const SITE_URL = process.env.NEXT_PUBLIC_APP_URL || "https://nolsaf.com";
+import { OG_IMAGE, SITE_URL } from "@/lib/seo";
+import { shareText, stayTitle } from "@/lib/shareText";
 
 const HOTEL_STAR_MAP: Record<string, number> = {
   basic: 1,
@@ -57,34 +58,30 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
       ]
         .filter(Boolean)
         .join(", ") ||
-      "Verified accommodation on NoLSAF";
+      "A place to stay on NoLSAF";
 
-    const location = [property.city || property.district, property.regionName]
-      .filter(Boolean)
-      .join(", ");
-
-    const pageTitle = location ? `${title} | ${location}` : title;
+    const pageTitle = stayTitle(title, property.type, property.regionName || property.city || property.district);
+    const about = shareText(description);
     const ogImage = (property.images as string[] | undefined)?.find(isShareableImageUrl);
     const canonicalUrl = `${SITE_URL}/public/properties/${slug}`;
 
     return {
       title: pageTitle,
-      description: description.slice(0, 160),
+      description: about,
       alternates: { canonical: canonicalUrl },
       openGraph: {
-        title: pageTitle,
-        description: description.slice(0, 160),
+        title: `NoLSAF | ${pageTitle}`,
+        description: about,
         url: canonicalUrl,
         type: "website",
-        ...(ogImage
-          ? { images: [{ url: ogImage, width: 1200, height: 800, alt: title }] }
-          : {}),
+        siteName: "NoLSAF",
+        images: ogImage ? [{ url: ogImage, alt: title }] : [OG_IMAGE],
       },
       twitter: {
         card: "summary_large_image",
-        title: pageTitle,
-        description: description.slice(0, 160),
-        ...(ogImage ? { images: [ogImage] } : {}),
+        title: `NoLSAF | ${pageTitle}`,
+        description: about,
+        images: [ogImage ?? OG_IMAGE.url],
       },
     };
   } catch {
@@ -111,7 +108,7 @@ export default async function PropertySlugLayout({ params, children }: Props) {
         [property.type, property.city || property.district, property.regionName, property.country]
           .filter(Boolean)
           .join(", ") ||
-        "Verified accommodation on NoLSAF";
+        "A place to stay on NoLSAF";
 
       // Determine Schema.org @type from property type
       const typeMap: Record<string, string> = {

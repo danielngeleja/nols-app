@@ -18,6 +18,8 @@
 import type { TwigaEntry } from "./types";
 import { PRIORITY } from "./types";
 
+import { OWN_SECRET, PRIVATE_ACCESS } from "./privateAccess";
+
 export const CUSTOMER_ENTRIES: TwigaEntry[] = [
   // ─── Critical ────────────────────────────────────────────────────────────
   {
@@ -31,6 +33,21 @@ export const CUSTOMER_ENTRIES: TwigaEntry[] = [
       en: "If you are in danger, contact the emergency services first.\n\nTanzania:\nPolice 112 or 999\nFire 114\nAmbulance 114\n\nThen, when you are safe:\n1. Contact your accommodation\n2. Contact your embassy if you are a visitor\n3. Contact your travel insurer\n\nIf this affects a NoLSAF booking, tell me and I will put you straight through to our support team.",
       sw: "Kama uko hatarini, wasiliana na huduma za dharura kwanza.\n\nTanzania:\nPolisi 112 au 999\nZimamoto 114\nGari la wagonjwa 114\n\nUkishakuwa salama:\n1. Wasiliana na mahali unapofikia\n2. Wasiliana na ubalozi wako kama wewe ni mgeni\n3. Wasiliana na bima yako ya safari\n\nKama hili linahusu uhifadhi wa NoLSAF, niambie nitakuunganisha moja kwa moja na timu yetu ya msaada.",
     },
+    followUps: ["Talk to a person"],
+  },
+  {
+    id: "private-access",
+    audience: "both",
+    // A person or an emergency still wins; everything else gives way.
+    priority: PRIORITY.CRITICAL - 5,
+    exactOnly: true,
+    patterns: PRIVATE_ACCESS,
+    exclude: [OWN_SECRET],
+    answer: {
+      en: "I cannot help with that. I do not have anyone's password, and I cannot open an account, give admin access or share another person's details.\n\nIf it is your own account you cannot get into, you can reset your password yourself. If someone told you to ask for this, do not share anything with them, and tell our team.",
+      sw: "Siwezi kusaidia na hilo. Sina nenosiri la mtu yeyote, na siwezi kufungua akaunti, kutoa ruhusa za msimamizi au kutoa taarifa za mtu mwingine.\n\nKama ni akaunti yako mwenyewe umeshindwa kuingia, unaweza kuweka nenosiri jipya mwenyewe. Kama mtu amekuambia uombe hili, usimpe taarifa yoyote, na uiambie timu yetu.",
+    },
+    links: [{ label: "Reset my password", href: "/account/forgot-password" }],
     followUps: ["Talk to a person"],
   },
   {
@@ -134,6 +151,7 @@ export const CUSTOMER_ENTRIES: TwigaEntry[] = [
     audience: "customer",
     priority: PRIORITY.TRANSACTIONAL,
     patterns: [
+      /\b(\w*ghairi\w*|(kurudishiwa|rudishiwa|rejeshewa) (pesa|hela|malipo))\b/,
       /\b(cancel|cancellation|cancelling)\b/,
       /\b(refund|money back|reimburse)\b/,
       // Someone asking where their money is wants the refund answer, not a
@@ -286,11 +304,12 @@ export const CUSTOMER_ENTRIES: TwigaEntry[] = [
     audience: "customer",
     priority: PRIORITY.SERVICE,
     patterns: [
+      /\b(jinsi ya|nawezaje|nitawezaje|namna ya) (kuhifadhi|kubook|ku-?book|kuweka booking)\b/,
       /\bhow (can|do) i (book|reserve)\b/,
       /\bhow to (book|reserve|make a (booking|reservation))\b/,
       /\b(booking process|steps to book|i want to book|book now)\b/,
     ],
-    exclude: [/\b(group|tour|transport|ride|taxi)\b/],
+    exclude: [/\b(group|tour|transport|ride|taxi|ziara|usafiri|kikundi|ukumbi)\b/],
     answer: {
       en: "Booking takes three steps:\n\n1. Tell me the place, your dates and how many people\n2. Open a stay you like and pick a room\n3. Pay by mobile money, card or bank, and your booking is confirmed\n\nLet us start. Where are you going?",
       sw: "Kuhifadhi ni hatua tatu:\n\n1. Niambie mahali, tarehe zako na idadi ya watu\n2. Fungua malazi unayopenda na uchague chumba\n3. Lipa kwa simu, kadi au benki, na uhifadhi wako umethibitishwa\n\nTuanze. Unakwenda wapi?",
@@ -325,6 +344,7 @@ export const CUSTOMER_ENTRIES: TwigaEntry[] = [
     audience: "customer",
     priority: PRIORITY.SERVICE,
     patterns: [
+      /\b(jinsi ya|nawezaje|nitawezaje|namna ya) \w+ usafiri\b/,
       /\b(transport|ride|taxi|pickup|pick up|drop.?off|shuttle)\b/,
       /\b(airport (transfer|pickup|pick up))\b/,
       /\b(car hire|car rental|hire a car)\b/,
@@ -344,6 +364,7 @@ export const CUSTOMER_ENTRIES: TwigaEntry[] = [
     audience: "customer",
     priority: PRIORITY.SERVICE,
     patterns: [
+      /\b(jinsi ya|nawezaje|nitawezaje|namna ya) \w+ ziara\b/,
       /\b(tour|tours|excursion|day trip|guided)\b/,
       /\b(book|arrange) (a )?(safari|game drive|experience)\b/,
       /\b(tour operator|tour company|tour booking)\b/,
@@ -364,7 +385,8 @@ export const CUSTOMER_ENTRIES: TwigaEntry[] = [
     patterns: [
       /\bgroup (stay|booking|accommodation|travel|trip|transport)\b/,
       /\b(corporate|team) (booking|retreat|stay|event)\b/,
-      /\b(wedding|conference|school trip) (accommodation|booking|venue)?\b/,
+      /\b(wedding|conference) (accommodation|booking|guests)\b/,
+      /\bschool trips?\b/,
       /\b(malazi ya kikundi|kikundi cha watu)\b/,
       /\b(large group|many rooms|lots of people|\d{2,} (people|guests|rooms))\b/,
     ],
@@ -374,6 +396,41 @@ export const CUSTOMER_ENTRIES: TwigaEntry[] = [
     },
     links: [{ label: "Start a group request", href: "/public/group-stays" }, { label: "My group stays", href: "/account/group-stays" }],
     followUps: ["Group stay in Dar es Salaam", "Group stay in Zanzibar", "Group stay in Arusha"],
+  },
+  {
+    id: "long-stay",
+    audience: "customer",
+    priority: PRIORITY.SERVICE,
+    patterns: [
+      /\blong[- ]?(stays?|term) ?(rentals?|rent|homes?|lease)?\b/,
+      /\b(rent(ing)?|homes?|houses?|apartments?|flats?) (\w+ )?(monthly|by the month|per month|for \d+ months)\b/,
+      /\b(monthly (rent|rentals?|homes?|lease)|by the month)\b/,
+      /\b((nyumba|chumba|apatimenti) (ya|za|cha) kupanga|kupanga (nyumba|kwa mwezi|miezi)|upangaji)\b/,
+    ],
+    answer: {
+      en: "Long stays are homes rented by the month, for 3 to 24 months, with a proper lease.\n\n1. Choose a home, your lease length and a move-in date\n2. The landlord confirms within 24 hours\n3. Confirm your ID, then accept the lease in the app\n4. Pay the first month and a service fee by card. We hold the rent until you move in\n5. Walk through the home, pay the landlord the rest and get the keys\n\nTell me where you want to live and I will check what is on offer.",
+      sw: "Upangaji wa muda mrefu ni nyumba za kupanga kwa mwezi, kwa miezi 3 hadi 24, zenye mkataba kamili.\n\n1. Chagua nyumba, urefu wa mkataba na tarehe ya kuhamia\n2. Mwenye nyumba anathibitisha ndani ya saa 24\n3. Thibitisha kitambulisho, kisha ukubali mkataba kwenye app\n4. Lipa mwezi wa kwanza na ada ya huduma kwa kadi. Tunashikilia kodi mpaka uhamie\n5. Kagua nyumba, mlipe mwenye nyumba kiasi kilichobaki na upokee funguo\n\nNiambie unataka kuishi wapi nikuangalizie zilizopo.",
+    },
+    links: [{ label: "Homes by the month", href: "/public/properties?rental=long-stay" }],
+    followUps: ["What does a long stay cost?", "What do I need to rent by the month?", "Is a long stay safe?"],
+  },
+  {
+    id: "event-hire",
+    audience: "customer",
+    priority: PRIORITY.SERVICE,
+    patterns: [
+      /\b(venues?|event (hire|spaces?|halls?)|halls?|(meeting|conference) rooms?)\b/,
+      /\b(wedding|birthday|send ?-?off|graduation|kitchen party|house party|conference|workshop|seminar|photo ?shoot)\b/,
+      /\b(host|hold|organi[sz]e) (an? )?(\w+ )?(event|party|function)\b/,
+      /\b(ukumbi|kumbi|harusi|sherehe|mahafali|semina|kongamano)\b/,
+    ],
+    exclude: [/\b(cancel|refund|visa|weather|entrance hall)\b/],
+    answer: {
+      en: "NoLSAF hires out gardens, halls, rooftops and pool areas for weddings, send-offs, parties, meetings and more.\n\n1. Choose a venue that holds your guests\n2. Request your date and a package: half day, full day or evening\n3. The owner answers within 24 hours\n4. Pay through NoLSAF to book the date. We hold any deposit\n\nWhere is your event, and how many guests are coming?",
+      sw: "NoLSAF inakodisha bustani, kumbi, maeneo ya juu ya majengo na ya mabwawa kwa harusi, send-off, sherehe, mikutano na zaidi.\n\n1. Chagua eneo linalotosha wageni wako\n2. Omba tarehe na kifurushi: nusu siku, siku nzima au jioni\n3. Mwenye eneo anajibu ndani ya saa 24\n4. Lipa kupitia NoLSAF kuhifadhi tarehe. Tunashikilia dhamana kama ipo\n\nTukio lako ni wapi, na wageni wangapi wanakuja?",
+    },
+    links: [{ label: "See event venues", href: "/public/properties?rental=events" }],
+    followUps: ["Wedding venues in Dar es Salaam", "What does hiring a venue cost?", "Is the venue deposit refundable?"],
   },
   {
     id: "referrals",
@@ -622,7 +679,8 @@ export const CUSTOMER_ENTRIES: TwigaEntry[] = [
     audience: "customer",
     priority: PRIORITY.TRAVEL_INFO,
     patterns: [
-      /\b(best time|when to (visit|go|travel)|weather|season|climate|rainy|dry season)\b/,
+      /\b(hali ya hewa|wakati mzuri wa (kutembelea|kuja|kusafiri)|msimu (mzuri|wa mvua|wa kiangazi)|masika)\b/,
+      /\b(best (time|months?)|when to (visit|go|travel)|weather|season|climate|rainy|dry season)\b/,
     ],
     answer: {
       en: "When to visit Tanzania:\n\nJune to October, cool and dry, the best wildlife viewing and the peak season\nDecember to February, warm and dry, good all round\nMarch to May, the long rains, lush and much cheaper\nNovember, short rains, usually manageable\n\nBeaches work year round. Kilimanjaro is best January to March and June to October. The Great Migration is in the Serengeti roughly July to October.\n\nWet season means fewer people and lower prices, dry season means better sightings.",
@@ -750,7 +808,6 @@ export const CUSTOMER_ENTRIES: TwigaEntry[] = [
       en: "NoLSAF is where you book your whole trip in Tanzania: a checked place to stay, the transport, and tours, paid by mobile money, card or bank.\n\nWhere are you going?",
       sw: "NoLSAF ni mahali pa kuhifadhi safari yako yote Tanzania: mahali pa kukaa palipokaguliwa, usafiri na ziara, kwa kulipa kwa simu, kadi au benki.\n\nUnakwenda wapi?",
     },
-    followUps: ["Stays in Dar es Salaam", "Stays in Zanzibar", "How do I book a property?"],
   },
   {
     id: "who-is-twiga",
@@ -772,6 +829,7 @@ export const CUSTOMER_ENTRIES: TwigaEntry[] = [
     audience: "both",
     priority: PRIORITY.BRAND,
     patterns: [
+      /\b((ni|iko|kuna|je) (\w+ )?salama|usalama|matapeli|utapeli)\b/,
       // "is nolsaf safe", "is this site legit", "are you real". The subject is
       // left open so the brand name in the middle does not send the question to
       // the general brand answer instead.

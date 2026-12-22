@@ -40,7 +40,6 @@ const COUNTRY_TOURISM: Record<string, CountryTourism> = {
     highlights: [
       { src: "/assets/Mount Kilimanjaro.jpg", alt: "Mount Kilimanjaro" },
       { src: "/assets/Ngorongoro.jpg", alt: "Ngorongoro" },
-      { src: "/assets/Ngrongoro Creator.jpg", alt: "Ngorongoro Crater" },
       { src: "/assets/Serengeti National Park.jpg", alt: "Serengeti National Park" },
       { src: "/assets/Serengeti baloon.jpg", alt: "Serengeti balloon safari" },
       { src: "/assets/Great Migration.jpg", alt: "Great Migration" },
@@ -123,7 +122,7 @@ export async function generateMetadata({
     countryKey === "tanzania"
       ? "Tanzania Tourism Guide: Safaris, Parks, Beaches, Stays & Transport"
       : `${countryName} Tourism Guide: Stays, Tours & Transport`;
-  const description = `${data.name} travel planning with verified stays, tourism sites, transport, tour packages and booking support on NoLSAF. ${data.subtitle}.`;
+  const description = `${data.name} travel planning with stays, tourism sites, transport, tour packages and booking support on NoLSAF. ${data.subtitle}.`;
 
   return {
     title,
@@ -138,7 +137,7 @@ export async function generateMetadata({
     ],
     alternates: { canonical: `${SITE_URL}/public/countries/${countryKey}` },
     openGraph: {
-      title: `${title} | NoLSAF`,
+      title: `NoLSAF | ${title}`,
       description,
       url: `${SITE_URL}/public/countries/${countryKey}`,
     },

@@ -1,12 +1,12 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Globe, ChevronRight } from "lucide-react";
-import { SITE_URL, seoKeywords } from "@/lib/seo";
+import { OG_IMAGE, SITE_URL, seoKeywords } from "@/lib/seo";
 
 export const metadata: Metadata = {
-  title: "Explore Tourism in Tanzania, East Africa & Africa",
+  title: "Destinations: Places to Visit in Tanzania",
   description:
-    "Browse NoLSAF destinations by country. Discover verified stays, Tanzania tourism routes, parks, beaches, transport and travel planning across East Africa.",
+    "Browse NoLSAF destinations by country. Find stays, Tanzania tourism routes, parks, beaches, transport and travel planning across East Africa.",
   keywords: [
     "tourism in Tanzania",
     "tourism in East Africa",
@@ -17,8 +17,9 @@ export const metadata: Metadata = {
   ],
   alternates: { canonical: `${SITE_URL}/public/countries` },
   openGraph: {
-    title: "Explore Tourism in Tanzania, East Africa & Africa | NoLSAF",
-    description: "Discover verified stays, parks, beaches, transport and travel planning by destination.",
+    images: [OG_IMAGE],
+    title: "NoLSAF | Destinations: Places to Visit in Tanzania",
+    description: "Find stays, parks, beaches, transport and travel planning by destination.",
     url: `${SITE_URL}/public/countries`,
   },
 };

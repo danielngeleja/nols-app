@@ -74,7 +74,7 @@ const TYPES: Array<[RegExp, string[]]> = [
   [/\b(houses?|nyumba)\b/, ["HOUSE", "TOWNHOUSE", "VILLA", "BUNGALOW"]],
 ];
 const GENERIC = /\b(rooms?|studios?|resorts?|accommodations?|accomodations?|(place|somewhere|where|need) to (stay|sleep)|(a|any) place|stays?|chumba|vyumba|malazi|(pa|mahali pa) (kulala|kukaa|kufikia))\b/;
-const MONTHLY = /\b(monthly|per month|by the month|a month|long[- ]?(stay|term)|rent for \d+ months?|\d+ months?|kwa mwezi|miezi|(ya|za|cha|vya|pa) kupanga|kupangisha)\b/;
+const MONTHLY = /\b(monthly|per month|by the month|a month|long[- ]?(stays?|term)|rent for \d+ months?|\d+ months?|kwa mwezi|miezi|upangaji|(ya|za|cha|vya|pa) kupanga|kupangisha)\b/;
 const AMENITY = /\b(pool|swimming pool|wi-?fi|parking|breakfast|gym|kitchen|air condition(?:ing|er)|beach ?front|bwawa|maegesho|kiyoyozi)\b/;
 const NUMBER: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5, moja: 1, kimoja: 1, viwili: 2, vitatu: 3, vinne: 4 };
 

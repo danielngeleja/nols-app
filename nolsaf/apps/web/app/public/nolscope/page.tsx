@@ -1,9 +1,9 @@
 import NolScopeEstimator from "@/components/NolScopeEstimator";
 import type { Metadata } from "next";
-import { SITE_URL, seoKeywords } from "@/lib/seo";
+import { OG_IMAGE, SITE_URL, seoKeywords } from "@/lib/seo";
 
 export const metadata: Metadata = {
-  title: "Tanzania Trip Cost Estimator | NoLScope",
+  title: "NoLScope: What Will Your Trip Cost?",
   description:
     "Estimate Tanzania safari, beach, cultural and local tourism trip costs. NoLScope covers visa fees, park fees, transport, activities and accommodation.",
   keywords: [
@@ -17,7 +17,8 @@ export const metadata: Metadata = {
   ],
   alternates: { canonical: `${SITE_URL}/public/nolscope` },
   openGraph: {
-    title: "Tanzania Trip Cost Estimator | NoLScope",
+    images: [OG_IMAGE],
+    title: "NoLSAF | NoLScope: What Will Your Trip Cost?",
     description: "Estimate visa, park, transport, activity and accommodation costs before travelling in Tanzania.",
     url: `${SITE_URL}/public/nolscope`,
   },

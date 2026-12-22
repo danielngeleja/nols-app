@@ -3,7 +3,7 @@ import type { Metadata } from "next";
 export const metadata: Metadata = {
   title: "What we do",
   description:
-    "What NoLSAF does: end-to-end travel services that connect accommodation, transport, payments, filtering, and planning in one platform.",
+    "Stays by the night, homes by the month, group stays, event venues, tours and rides, all booked on NoLSAF.",
   alternates: { canonical: "https://nolsaf.com/about/what" },
 };
 
