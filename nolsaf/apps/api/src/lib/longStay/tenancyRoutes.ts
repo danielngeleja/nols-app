@@ -11,7 +11,7 @@ import { asyncHandler } from "../../middleware/errorHandler.js";
 import { notifyAdmins, notifyOwner, notifyUser } from "../notifications.js";
 import { isTrustedUserDocumentUrl } from "../userDocumentSecurity.js";
 import { addConditionPhotos, confirmMoveIn, disputeSchema, ensureMoveInDay, landlordConfirmSchema, openDispute, photosSchema, tenantConfirmSchema } from "./moveIn.js";
-import { EMERGENCY_NUMBER, reportProblem, reportSchema } from "./problems.js";
+import { EMERGENCY_NUMBER, landlordMayKnow, reportProblem, reportSchema } from "./problems.js";
 import { todayInEat } from "./listing.js";
 import { cancelReserved, cancelSchema, cancellationTerms, confirmMoveOut, giveNotice, noticeSchema, startRenewal } from "./lifecycle.js";
 import { closeClaim } from "./claims.js";
@@ -150,7 +150,7 @@ export function sendMessage(side: TenancySide): RequestHandler {
     if (!text) return res.status(400).json({ error: "Write a message first." });
     const result = await postMessage(prisma, tenancy, side, req.user!.id, text);
     const [fromName, title] = await Promise.all([displayName(req.user!.id), propertyTitle(tenancy.propertyId)]);
-    if (side === "TENANT") await notifyOwner(tenancy.landlordId, "long_stay_message", { fromName, propertyTitle: title }).catch(() => undefined);
+    if (side === "TENANT") await notifyOwner(tenancy.landlordId, "long_stay_message", { tenancyRef: tenancy.publicRef, fromName, propertyTitle: title }).catch(() => undefined);
     else await notifyUser(tenancy.tenantId, "long_stay_message_tenant", { fromName, propertyTitle: title }).catch(() => undefined);
     res.json({ ok: true, masked: result.masked });
   });
@@ -168,6 +168,8 @@ export function closeRequest(side: TenancySide): RequestHandler {
     await moveTenancy(prisma, tenancy, "CANCELLED", side, req.user!.id, { cancelledAt: new Date(), cancelledBy: side, cancelReason: reason }, { reason });
     if (side === "LANDLORD") {
       await notifyUser(tenancy.tenantId, "long_stay_request_closed", { propertyTitle: await propertyTitle(tenancy.propertyId), reason }).catch(() => undefined);
+    } else {
+      await notifyOwner(tenancy.landlordId, "long_stay_request_withdrawn_owner", { tenancyRef: tenancy.publicRef, propertyTitle: await propertyTitle(tenancy.propertyId) }).catch(() => undefined);
     }
     res.json({ ok: true, status: "CANCELLED" });
   });
@@ -211,9 +213,9 @@ export function acceptLeaseRoute(side: TenancySide): RequestHandler {
     const title = await propertyTitle(tenancy.propertyId);
     if (result.bothAccepted) {
       await notifyUser(tenancy.tenantId, "long_stay_lease_signed", { propertyTitle: title, hours: PAYMENT_WINDOW_HOURS }).catch(() => undefined);
-      await notifyOwner(tenancy.landlordId, "long_stay_lease_signed_owner", { propertyTitle: title }).catch(() => undefined);
+      await notifyOwner(tenancy.landlordId, "long_stay_lease_signed_owner", { tenancyRef: tenancy.publicRef, propertyTitle: title }).catch(() => undefined);
     } else if (side === "TENANT") {
-      await notifyOwner(tenancy.landlordId, "long_stay_lease_waiting", { propertyTitle: title }).catch(() => undefined);
+      await notifyOwner(tenancy.landlordId, "long_stay_lease_waiting", { tenancyRef: tenancy.publicRef, propertyTitle: title }).catch(() => undefined);
     } else {
       await notifyUser(tenancy.tenantId, "long_stay_lease_waiting_tenant", { propertyTitle: title }).catch(() => undefined);
     }
@@ -249,15 +251,31 @@ export function confirmMoveInRoute(side: TenancySide): RequestHandler {
     const title = await propertyTitle(tenancy.propertyId);
     if (result.let) {
       await notifyUser(tenancy.tenantId, "long_stay_moved_in", { propertyTitle: title }).catch(() => undefined);
-      await notifyOwner(tenancy.landlordId, "long_stay_moved_in_owner", { propertyTitle: title }).catch(() => undefined);
+      await notifyOwner(tenancy.landlordId, "long_stay_moved_in_owner", { tenancyRef: tenancy.publicRef, propertyTitle: title, mismatch: result.mismatch, review: result.mismatch }).catch(() => undefined);
       await notifyAdmins("long_stay_payout_ready", { tenancyRef: tenancy.publicRef, propertyTitle: title, mismatch: result.mismatch }).catch(() => undefined);
     } else if (side === "TENANT") {
-      await notifyOwner(tenancy.landlordId, "long_stay_confirm_move_in_owner", { propertyTitle: title }).catch(() => undefined);
+      await notifyOwner(tenancy.landlordId, "long_stay_confirm_move_in_owner", { tenancyRef: tenancy.publicRef, propertyTitle: title }).catch(() => undefined);
     } else {
       await notifyUser(tenancy.tenantId, "long_stay_confirm_move_in", { propertyTitle: title }).catch(() => undefined);
     }
     res.json({ ok: true, let: result.let });
   });
+}
+
+/**
+ * What the landlord hears of a tenant's report. A freeze is told without the
+ * reason. Only repairs and cut utilities are named, because the landlord must
+ * act on them; every other report (danger, harassment, money) stays with NoLSAF.
+ */
+async function tellLandlordOfReport(tenancy: any, title: string | null, code: string | null, label: string | null, frozen: boolean) {
+  const data = { tenancyRef: tenancy.publicRef, propertyTitle: title };
+  if (frozen) {
+    const payoutHeld = ["HELD", "READY", "REVIEW", "APPROVED"].includes(tenancy.payoutStatus)
+      && (await prisma.tenancy.findUnique({ where: { id: tenancy.id }, select: { payoutStatus: true } }).catch(() => null))?.payoutStatus === "REVIEW";
+    await notifyOwner(tenancy.landlordId, "long_stay_problem_owner", { ...data, payoutHeld }).catch(() => undefined);
+  } else if (landlordMayKnow(code)) {
+    await notifyOwner(tenancy.landlordId, "long_stay_issue_owner", { ...data, problem: label }).catch(() => undefined);
+  }
 }
 
 export function disputeRoute(side: TenancySide): RequestHandler {
@@ -271,6 +289,7 @@ export function disputeRoute(side: TenancySide): RequestHandler {
       const meta = { tenancyRef: tenancy.publicRef, propertyTitle: await propertyTitle(tenancy.propertyId), side, reason: `${result.label}: ${note.slice(0, 160)}` };
       const kind = result.severity === "HOLD" ? "long_stay_dispute_opened" : result.severity === "EMERGENCY" ? "long_stay_emergency_reported" : "long_stay_issue_reported";
       await notifyAdmins(kind, meta).catch(() => undefined);
+      if (side === "TENANT") await tellLandlordOfReport(tenancy, meta.propertyTitle, report.data.code, result.label, result.frozen);
       return res.json({ ok: true, severity: result.severity, frozen: result.frozen, status: result.frozen ? "DISPUTED" : tenancy.status, emergencyNumber: result.severity === "EMERGENCY" ? EMERGENCY_NUMBER : null });
     }
     const body = disputeSchema.safeParse(req.body ?? {});
@@ -279,6 +298,7 @@ export function disputeRoute(side: TenancySide): RequestHandler {
     const reason = sanitizeText(body.data.reason).slice(0, 1000);
     await openDispute(prisma, tenancy, side, req.user!.id, reason);
     await notifyAdmins("long_stay_dispute_opened", { tenancyRef: tenancy.publicRef, propertyTitle: await propertyTitle(tenancy.propertyId), side, reason: reason.slice(0, 200) }).catch(() => undefined);
+    if (side === "TENANT") await tellLandlordOfReport(tenancy, await propertyTitle(tenancy.propertyId), null, null, true);
     res.json({ ok: true, status: "DISPUTED" });
   });
 }
@@ -289,7 +309,9 @@ export function photosRoute(side: TenancySide): RequestHandler {
     if (!body.success) return res.status(400).json({ error: "Add between 1 and 12 photos." });
     const tenancy = await loadOwnTenancy(prisma, String(req.params.ref), side, req.user!.id);
     const role = String(req.user?.role || "");
-    const result = await addConditionPhotos(prisma, tenancy, side, req.user!.id, body.data.urls, (url) => isTrustedUserDocumentUrl(url, role));
+    // Both sides upload condition photos to the shared "uploads/" folder, not to
+    // their role's document folder. The check without a role accepts that folder.
+    const result = await addConditionPhotos(prisma, tenancy, side, req.user!.id, body.data.urls, (url) => isTrustedUserDocumentUrl(url) || isTrustedUserDocumentUrl(url, role));
     res.json({ ok: true, added: result.added });
   });
 }
@@ -315,8 +337,9 @@ export function cancelReservedRoute(side: TenancySide): RequestHandler {
     await syncLongStayRevenue(prisma, tenancy.id).catch((error: any) => console.error(`[longStay] revenue sync failed for tenancy ${tenancy.id}:`, error?.message ?? error));
     const title = await propertyTitle(tenancy.propertyId);
     const other = side === "TENANT" ? "long_stay_cancelled_owner" : "long_stay_cancelled";
-    if (side === "TENANT") await notifyOwner(tenancy.landlordId, other, { propertyTitle: title, reason }).catch(() => undefined);
+    if (side === "TENANT") await notifyOwner(tenancy.landlordId, other, { tenancyRef: tenancy.publicRef, propertyTitle: title, reason }).catch(() => undefined);
     else await notifyUser(tenancy.tenantId, other, { propertyTitle: title, reason }).catch(() => undefined);
+    if (result.landlordPaused) await notifyOwner(tenancy.landlordId, "long_stay_access_owner", { state: "PAUSED", reason: "repeated cancellations of paid bookings" }).catch(() => undefined);
     await notifyAdmins("long_stay_cancelled_paid", { tenancyRef: tenancy.publicRef, propertyTitle: title, by: side, refund: result.terms.refundToTenant, payout: result.terms.landlordPayout, landlordPaused: result.landlordPaused }).catch(() => undefined);
     res.json({ ok: true, status: "CANCELLED", terms: result.terms });
   });
@@ -330,7 +353,7 @@ export function noticeRoute(side: TenancySide): RequestHandler {
     const reason = body.data.reason ? sanitizeText(body.data.reason).slice(0, 500) : null;
     await giveNotice(prisma, tenancy, side, req.user!.id, { leaveOn: body.data.leaveOn, reason });
     const title = await propertyTitle(tenancy.propertyId);
-    if (side === "TENANT") await notifyOwner(tenancy.landlordId, "long_stay_notice_owner", { propertyTitle: title, leaveOn: body.data.leaveOn }).catch(() => undefined);
+    if (side === "TENANT") await notifyOwner(tenancy.landlordId, "long_stay_notice_owner", { tenancyRef: tenancy.publicRef, propertyTitle: title, leaveOn: body.data.leaveOn }).catch(() => undefined);
     else {
       await notifyUser(tenancy.tenantId, "long_stay_notice", { propertyTitle: title, leaveOn: body.data.leaveOn, reason }).catch(() => undefined);
       await notifyAdmins("long_stay_landlord_notice", { tenancyRef: tenancy.publicRef, propertyTitle: title, leaveOn: body.data.leaveOn, reason }).catch(() => undefined);
@@ -350,7 +373,7 @@ export const renewRoute: RequestHandler = guard(async (req, res) => {
   const tenancy = await loadOwnTenancy(prisma, String(req.params.ref), "TENANT", req.user!.id);
   const term = Number((req.body ?? {}).termMonths);
   const result = await startRenewal(prisma, tenancy, req.user!.id, Number.isInteger(term) && term > 0 ? term : null);
-  if (!result.existing) await notifyOwner(tenancy.landlordId, "long_stay_renewal_owner", { propertyTitle: await propertyTitle(tenancy.propertyId) }).catch(() => undefined);
+  if (!result.existing) await notifyOwner(tenancy.landlordId, "long_stay_renewal_owner", { tenancyRef: result.ref, propertyTitle: await propertyTitle(tenancy.propertyId) }).catch(() => undefined);
   res.json({ ok: true, ref: result.ref });
 });
 

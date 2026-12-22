@@ -26,8 +26,12 @@ export function notificationDestination(meta: Record<string, unknown>): Destinat
   }
   if (kind.startsWith("long_stay_")) {
     const ref = typeof meta.tenancyRef === "string" ? meta.tenancyRef : "";
+    // About the home, not one booking.
+    if (["long_stay_addon_decided", "long_stay_inspection_passed", "long_stay_inspection_failed", "long_stay_reinspection_requested"].includes(kind)) {
+      return { href: "/owner/long-stays/homes", label: "View homes" };
+    }
     return /^tn_[A-Za-z0-9_-]{22}$/.test(ref)
-      ? { href: `/owner/long-stays/${ref}`, label: kind === "long_stay_reservation_received" ? "Review reservation" : "View reservation" }
+      ? { href: `/owner/long-stays/${ref}`, label: kind === "long_stay_reservation_received" ? "Review reservation" : "View booking" }
       : { href: "/owner/long-stays", label: "Open long stays" };
   }
   if (/^bk_[A-Za-z0-9_-]{22}$/.test(bookingReference) && ["booking_created", "invoice_paid", "cancellation_reviewing", "cancellation_processing", "cancellation_refunded", "cancellation_rejected", "booking_cancelled_by_guest"].includes(kind)) {

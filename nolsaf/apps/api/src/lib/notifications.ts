@@ -603,7 +603,46 @@ export async function notifyOwner(ownerId: number, template: string, data: any) 
       },
       long_stay_moved_in_owner: {
         title: "Move-in confirmed",
-        body: `Move-in at "${data.propertyTitle || "your home"}" is confirmed. NoLSAF reviews and sends your first-month payout next.`
+        body: `Move-in at "${data.propertyTitle || "your home"}" is confirmed${data.by === "AUTO" ? " automatically, because one side did not answer within 72 hours" : data.by === "ADMIN" ? " by NoLSAF" : ""}. ${data.review
+          ? data.mismatch ? "The balance you received and the balance the tenant paid do not match, so NoLSAF checks this before sending your first-month payout." : "NoLSAF is checking this booking before sending your first-month payout."
+          : "NoLSAF reviews and sends your first-month payout next."}`
+      },
+      long_stay_payout_paid: {
+        title: "Long-stay payout sent",
+        body: `NoLSAF sent your first-month payout${data.propertyTitle ? ` for "${data.propertyTitle}"` : ""}${data.amount ? ` (TSh ${Number(data.amount).toLocaleString("en-US")})` : ""}. Reference ${data.reference || ""}. Confirm in Long stays when you receive it.`
+      },
+      long_stay_payout_failed_owner: {
+        title: "Long-stay payout did not go through",
+        body: `Your first-month payout for "${data.propertyTitle || "your home"}" did not reach your account. The money is still with NoLSAF. Check your payout account and ask for the payout again in Long stays.`
+      },
+      long_stay_problem_owner: {
+        title: "Booking under review",
+        body: `A problem was reported for "${data.propertyTitle || "your home"}". NoLSAF is reviewing it and will tell you the decision.${data.payoutHeld ? " Your first-month payout waits until then." : ""}`
+      },
+      long_stay_issue_owner: {
+        title: "Your tenant needs something fixed",
+        body: `The tenant of "${data.propertyTitle || "your home"}" reported: ${data.problem || "a problem"}. Agree on the fix with them by message in Long stays.`
+      },
+      long_stay_report_closed_owner: {
+        title: "Problem report closed",
+        body: `NoLSAF closed the report "${data.problem || "Problem"}" for "${data.propertyTitle || "your home"}": ${data.outcome || "decided by NoLSAF"}.`
+      },
+      long_stay_decision_owner: {
+        title: "NoLSAF decided on your booking",
+        body: `${data.to === "ENDED" ? "The stay at" : "The booking for"} "${data.propertyTitle || "your home"}" ${data.to === "CANCELLED" ? "was cancelled" : data.to === "ENDED" ? "was ended" : "continues"}. ${data.money === "REFUND_DUE"
+          ? "The first month goes back to the tenant."
+          : data.money === "REVIEW" ? "The first month stays held while NoLSAF finishes its review."
+          : data.money === "READY" ? "The hold on the first month is lifted. Your payout follows the normal steps." : "Your first-month payout is not changed."}`
+      },
+      long_stay_request_withdrawn_owner: {
+        title: "Tenant withdrew",
+        body: `The tenant withdrew their reservation for "${data.propertyTitle || "your home"}" before paying. Those dates are open again.`
+      },
+      long_stay_access_owner: {
+        title: data.state === "ON" ? "Long stays are on" : data.state === "PAUSED" ? "Long stays paused" : "Long stays are off",
+        body: data.state === "ON"
+          ? "NoLSAF switched on long stays for your account. You can rent your homes by the month."
+          : `NoLSAF ${data.state === "PAUSED" ? "paused" : "switched off"} long stays for your account${data.reason ? `: ${data.reason}` : ""}. Contact NoLSAF support if you have a question.`
       },
       long_stay_confirm_move_in_owner: {
         title: "Confirm the move-in",
@@ -1214,10 +1253,6 @@ export async function createUserNotification(db: Pick<Prisma.TransactionClient, 
       long_stay_confirm_move_in: {
         title: "Confirm your move-in",
         body: `The landlord confirmed move-in at "${data.propertyTitle || "the home"}". Confirm on your side too, or report a problem, within 72 hours.`
-      },
-      long_stay_payout_paid: {
-        title: "Long-stay payout sent",
-        body: `NoLSAF sent your first-month payout${data.propertyTitle ? ` for "${data.propertyTitle}"` : ""}${data.amount ? ` (${Number(data.amount).toLocaleString("en-US")})` : ""}. Reference ${data.reference || ""}.`
       },
       long_stay_refund_sent: {
         title: "Refund sent",

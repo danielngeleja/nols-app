@@ -20,7 +20,7 @@ const h = vi.hoisted(() => {
   return { db, grant: true };
 });
 vi.mock("@nolsaf/prisma", () => ({ prisma: h.db }));
-vi.mock("../lib/notifications.js", () => ({ notifyUser: vi.fn(async () => undefined), notifyAdmins: vi.fn(async () => undefined) }));
+vi.mock("../lib/notifications.js", () => ({ notifyOwner: vi.fn(async () => undefined), notifyUser: vi.fn(async () => undefined), notifyAdmins: vi.fn(async () => undefined) }));
 vi.mock("../lib/revenueRecognition.js", () => ({ syncLongStayRevenue: vi.fn(async () => undefined) }));
 vi.mock("../middleware/financeGrant.js", async (original) => ({
   ...(await original<any>()),
@@ -32,6 +32,7 @@ vi.mock("../middleware/auth.js", () => ({
   blockImpersonated: (_req: any, _res: any, next: any) => next(),
 }));
 import adminRouter from "../routes/admin.longStay.js";
+import { notifyOwner } from "../lib/notifications.js";
 
 const app = express();
 app.use(express.json());
@@ -61,6 +62,7 @@ describe("deciding a problem with a transfer in the pipeline", () => {
     await decide("REFUND_DUE").expect(200);
     expect(h.db.disbursement.updateMany.mock.calls[0][0].data).toMatchObject({ status: "FAILED", activeSourceKey: null });
     expect(written()).toEqual(["REFUND_DUE"]);
+    expect(notifyOwner).toHaveBeenCalledWith(3, "long_stay_decision_owner", expect.objectContaining({ tenancyRef: REF, to: "CANCELLED", money: "REFUND_DUE" }));
   });
   it("refuses a refund once AzamPay has the money, and keeps APPROVED when the stay continues", async () => {
     h.db.disbursement.findFirst.mockResolvedValue({ id: 77, status: "PROCESSING", pgReferenceId: "PG", submittedAt: new Date(), batch: null });
@@ -68,6 +70,9 @@ describe("deciding a problem with a transfer in the pipeline", () => {
     expect(written()).toEqual([]);
     await decide("READY", "ACTIVE").expect(200);
     expect(written()).toEqual(["APPROVED"]);
+    // Told once, for the decision that took effect, and not that sent money is still held.
+    expect(notifyOwner).toHaveBeenCalledTimes(1);
+    expect(notifyOwner).toHaveBeenCalledWith(3, "long_stay_decision_owner", expect.objectContaining({ to: "ACTIVE", money: "UNCHANGED" }));
   });
   it("refuses a refund after the landlord was paid", async () => {
     load({ payoutStatus: "RELEASED" });

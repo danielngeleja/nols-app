@@ -22,7 +22,7 @@ import { invalidateOwnerReports } from "../lib/cache.js";
 import { sendSms } from "../lib/sms.js";
 import { sendMail } from "../lib/mailer.js";
 import { getBookingReceivedEmail, getTourBookingConfirmedEmail, getGroupStayConfirmedEmail, getOwnerNewBookingEmail, getOperatorTourBookedEmail } from "../lib/bookingEmailTemplates.js";
-import { generateBookingReservationPdf } from "../lib/bookingPdfGen.js";
+import { generateBookingTicketPdf } from "../lib/pdfDocuments.js";
 import { stayBookingStyle } from "../lib/stayBookingStyle.js";
 import { notifyAdmins, notifyUser } from "../lib/notifications.js";
 import { notifyAgencyPartnerAboutGroup } from "../lib/salesAgencyGroups.js";
@@ -302,42 +302,42 @@ async function notifyTravellerInvoicePaid(updatedInvoice: any, sourceInvoice: an
     const roomsQty = Math.max(1, Number((booking as any).roomsQty ?? 1));
     const code = await generateBookingCodeForBooking(bookingId);
     const bookingCode = code.code;
-    const refCode = bookingCode ?? `BK-${bookingId}`;
+    const refCode = bookingCode;
     context = { refCode, guestEmail: !!guestEmail, guestPhone: !!guestPhone };
 
-    const pdfData = {
+    const stay = {
       guestName,
       propertyName: String(booking.property?.title || "your property"),
-      bookingId,
       bookingCode,
       checkIn: booking.checkIn,
       checkOut: booking.checkOut,
       totalAmount: totalPaid,
-      roomsQty,
       bookingStyle: stayBookingStyle(booking.property?.roomsSpec),
-      currency,
-      paidAt: updatedInvoice.paidAt ?? new Date(),
     };
 
-    const [{ subject, html }, reservationPdf] = await Promise.all([
-      Promise.resolve(getBookingReceivedEmail({
-        guestName: pdfData.guestName,
-        propertyName: pdfData.propertyName,
-        bookingId: pdfData.bookingId,
-        bookingCode: pdfData.bookingCode,
-        checkIn: pdfData.checkIn,
-        checkOut: pdfData.checkOut,
-        totalAmount: pdfData.totalAmount,
-        roomsQty: pdfData.roomsQty,
-        bookingStyle: pdfData.bookingStyle,
-      })),
-      generateBookingReservationPdf(pdfData),
-    ]);
+    const { subject, html } = getBookingReceivedEmail({
+      ...stay,
+      bookingId,
+      roomsQty,
+    });
 
     if (guestEmail) {
-      await sendMail(guestEmail, subject, html, [
-        { filename: `NolSAF-Booking-${refCode}.pdf`, content: reservationPdf },
-      ], { replyTo: "bookings@nolsaf.com" });
+      // The code is in the email itself, so a PDF problem must not stop it.
+      const pdf = await generateBookingTicketPdf({
+        ...stay,
+        guestPhone,
+        propertyLocation: [booking.property?.city, booking.property?.district, booking.property?.regionName].filter(Boolean).join(", ") || null,
+        rooms: roomsQty,
+        currency,
+        paidAt: updatedInvoice.paidAt ?? new Date(),
+        receiptNumber: updatedInvoice.receiptNumber ?? null,
+      }).catch((error: any) => {
+        console.warn("[PAYMENT_CONFIRMED] Booking PDF failed; the email is still sent:", error?.message || String(error));
+        return null;
+      });
+      await sendMail(guestEmail, subject, html,
+        pdf ? [{ filename: `NoLSAF-Booking-${refCode}.pdf`, content: pdf }] : undefined,
+        { replyTo: "bookings@nolsaf.com" });
     }
 
     if (guestPhone) {

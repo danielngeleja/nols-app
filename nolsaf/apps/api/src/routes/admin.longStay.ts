@@ -66,7 +66,7 @@ import { LEASE_VERSION } from "../lib/longStay/lease.js";
 import { sampleLeaseText } from "../lib/longStay/leasePreview.js";
 import { adminRecordReferenceOrNull as recordRef } from "../lib/adminRecordReference.js";
 import { addonLineFor, addonLines, addonRoomLabel, MONTHLY_ON_SALE_WHERE, termsForLine } from "../lib/longStay/leaseBlock.js";
-import { closeReport, closeReportSchema, currentDisputeReason, HOLD_OUTCOMES, holdDecisionRefusal, openReports, problemOfEvent, type HoldOutcome } from "../lib/longStay/problems.js";
+import { closeReport, closeReportSchema, currentDisputeReason, HOLD_OUTCOMES, holdDecisionRefusal, ISSUE_OUTCOMES, landlordMayKnow, openReports, problemOfEvent, type HoldOutcome } from "../lib/longStay/problems.js";
 import { TENANCY_DATE_HOLD_STATUSES } from "../lib/longStay/tenancyState.js";
 import { ledgerRow } from "../lib/longStay/paymentLedger.js";
 import { sendSms } from "../lib/sms.js";
@@ -161,6 +161,10 @@ router.post("/landlords/:id", asyncHandler(async (req: AuthedRequest, res: Respo
     granted: Boolean(before),
     pausedAt: before?.pausedAt ?? null,
   }, { action, reason }, ownerId);
+  // The owner hears about a real change only, never a repeat of the same state.
+  const was = !before ? "OFF" : before.pausedAt ? "PAUSED" : "ON";
+  const state = action === "PAUSE" ? "PAUSED" : action === "DISABLE" ? "OFF" : "ON";
+  if (was !== state) await notifyOwner(ownerId, "long_stay_access_owner", { state, reason: state === "ON" ? null : reason }).catch(() => undefined);
   // Switched on here: partners waiting for this owner are answered too.
   if (action === "ENABLE" || action === "RESUME") {
     const settled = await settleRequestsForSwitchedOnOwner(prisma, { ownerUserId: ownerId, adminId: req.user!.id, note: "Long stay was switched on for this owner from the owner's page." }).catch(() => []);
@@ -1212,11 +1216,16 @@ router.post("/tenancies/:ref/resolve", asyncHandler(async (req: AuthedRequest, r
     const refusal = holdDecisionRefusal(await currentDisputeReason(prisma, tenancy.id), body.data);
     if (refusal) return res.status(400).json({ error: refusal });
   }
+  // What the landlord is told: the money line stays silent when it was already sent or settled.
+  let tellOwner = async () => {};
   try {
     const fromMoveIn = tenancy.status === "MOVE_IN" && body.data.to === "ACTIVE";
     if (fromMoveIn) {
-      await finishMoveIn(prisma, tenancy, "ADMIN", req.user!.id);
+      const { mismatch } = await finishMoveIn(prisma, tenancy, "ADMIN", req.user!.id);
       await prisma.tenancy.updateMany({ where: { id: tenancy.id }, data: { payoutStatus: body.data.payout } });
+      tellOwner = async () => notifyOwner(tenancy.landlordId, "long_stay_moved_in_owner", {
+        tenancyRef: tenancy.publicRef, propertyTitle: await propertyTitleOf(tenancy.propertyId), by: "ADMIN", mismatch, review: body.data.payout === "REVIEW",
+      });
     } else {
       // The decision and any transfer still in the pipeline change together: the
       // landlord can never be paid while the tenant is also owed a refund.
@@ -1234,6 +1243,10 @@ router.post("/tenancies/:ref/resolve", asyncHandler(async (req: AuthedRequest, r
       return stop;
       });
       if (stop) await afterStop(stop, req.user!.id);
+      tellOwner = async () => notifyOwner(tenancy.landlordId, "long_stay_decision_owner", {
+        tenancyRef: tenancy.publicRef, propertyTitle: await propertyTitleOf(tenancy.propertyId), to: body.data.to,
+        money: settled || stop?.outcome === "SENT" ? "UNCHANGED" : body.data.payout,
+      });
     }
   } catch (error) {
     if (error instanceof TenancyError) return res.status(error.status).json({ error: error.message });
@@ -1250,6 +1263,7 @@ router.post("/tenancies/:ref/resolve", asyncHandler(async (req: AuthedRequest, r
       await notifyAdmins("long_stay_inspection_needed", { inspectionId: request.inspection.id, inspectionRef: request.inspection.publicRef, propertyTitle: await propertyTitleOf(tenancy.propertyId) });
     }
   }
+  await tellOwner().catch(() => undefined);
   await audit(req as any, "LONG_STAY_RESOLVE", "TENANCY", { status: tenancy.status, payoutStatus: tenancy.payoutStatus }, { ...body.data, note }, tenancy.id);
   return res.json({ ok: true });
 }) as RequestHandler);
@@ -1265,6 +1279,14 @@ router.post("/tenancies/:ref/reports/close", asyncHandler(async (req: AuthedRequ
   try {
     const result = await closeReport(prisma, tenancy, req.user!.id, { ...body.data, note });
     await audit(req as any, "LONG_STAY_REPORT_CLOSE", "TENANCY", { report: result.report.code }, { outcome: body.data.outcome, note, frozen: result.frozen }, tenancy.id);
+    const about = { tenancyRef: tenancy.publicRef, propertyTitle: await propertyTitleOf(tenancy.propertyId).catch(() => null) };
+    if (result.frozen) {
+      const held = await prisma.tenancy.findUnique({ where: { id: tenancy.id }, select: { payoutStatus: true } }).catch(() => null);
+      await notifyOwner(tenancy.landlordId, "long_stay_problem_owner", { ...about, payoutHeld: held?.payoutStatus === "REVIEW" }).catch(() => undefined);
+    } else if (result.report.side === "LANDLORD" || landlordMayKnow(result.report.code)) {
+      // The landlord's own reports, and tenant reports they were told about. The admin's note stays private.
+      await notifyOwner(tenancy.landlordId, "long_stay_report_closed_owner", { ...about, problem: result.report.label, outcome: ISSUE_OUTCOMES[body.data.outcome] }).catch(() => undefined);
+    }
     return res.json({ ok: true, frozen: result.frozen, next: result.frozen ? "Frozen. Decide it under Problems." : "Report closed." });
   } catch (error) {
     if (error instanceof TenancyError) return res.status(error.status).json({ error: error.message });
@@ -1284,7 +1306,7 @@ router.post("/tenancies/:ref/claims", asyncHandler(async (req: AuthedRequest, re
     const claim = await openClaim(prisma, tenancy, req.user!.id, { ...body.data, reason: sanitizeText(body.data.reason).slice(0, 500) });
     await audit(req as any, "LONG_STAY_CLAIM_OPEN", "TENANCY", null, { claimId: claim.id, kind: claim.kind, amount: Number(claim.amount) }, tenancy.id);
     const title = (await prisma.property.findUnique({ where: { id: tenancy.propertyId }, select: { title: true } }))?.title;
-    await notifyOwner(tenancy.landlordId, "long_stay_claim_owner", { propertyTitle: title, amount: Number(claim.amount), currency: claim.currency, reason: claim.reason }).catch(() => undefined);
+    await notifyOwner(tenancy.landlordId, "long_stay_claim_owner", { tenancyRef: tenancy.publicRef, propertyTitle: title, amount: Number(claim.amount), currency: claim.currency, reason: claim.reason }).catch(() => undefined);
     await notifyUser(tenancy.tenantId, "long_stay_claim", { propertyTitle: title, amount: Number(claim.amount), currency: claim.currency }).catch(() => undefined);
     return res.status(201).json({ ok: true, id: claim.id });
   } catch (error) {

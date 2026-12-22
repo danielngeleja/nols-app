@@ -129,7 +129,7 @@ describe("the landlord's 24 hours", () => {
     expect(reservationLapsed({ status: "OFFERED", offeredAt: new Date("2026-11-21T10:00:00Z") }, now)).toBe(false);
     const db = fakeDb();
     db.tenancy.findMany = vi.fn(async () => [{ id: 5, status: "OFFERED", version: 0, tenantId: 21, landlordId: 3, propertyId: 9 }]);
-    expect(await lapseUnansweredReservations(db, now)).toEqual([{ tenantId: 21, landlordId: 3, propertyId: 9 }]);
+    expect(await lapseUnansweredReservations(db, now)).toMatchObject([{ tenantId: 21, landlordId: 3, propertyId: 9 }]);
     expect(db.tenancy.updateMany.mock.calls[0][0]).toMatchObject({ where: { id: 5, status: "OFFERED" }, data: { status: "CANCELLED", cancelledBy: "SYSTEM" } });
 
     const clash = fakeDb();

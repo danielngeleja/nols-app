@@ -1271,12 +1271,6 @@ async function writeBackSourcePaid(
         console.error(`[payout-ledger] TENANCY:${sourceId} was paid by disbursement ${disbursement.id} but is not APPROVED; not marked released`);
         void alertPayoutAdmins("payout_security_review", disbursement.id, { reason: "Long-stay payout was paid, but the tenancy had changed and was not marked as paid. Check it before paying or refunding anything." });
       }
-      if (marked) {
-        const row = await tx.tenancy.findUnique({ where: { id: sourceId }, select: { landlordId: true, property: { select: { title: true } } } });
-        if (row) {
-          void notifyUser(row.landlordId, "long_stay_payout_paid", { propertyTitle: row.property?.title, amount: Number(amount), reference: externalReferenceId }).catch(() => {});
-        }
-      }
       return;
     }
 
@@ -1320,6 +1314,27 @@ async function writeBackSourcePaid(
  * PAID transition. Only this function can move a Disbursement to
  * PAID/FAILED.
  */
+/**
+ * The landlord hears how the first-month transfer ended, once it is committed.
+ * The provider's own message is never passed on.
+ */
+async function notifyTenancyTransfer(disbursement: Disbursement, paid: boolean): Promise<void> {
+  try {
+    const row = await prisma.tenancy.findUnique({
+      where: { id: disbursement.sourceId },
+      select: { publicRef: true, landlordId: true, payoutStatus: true, property: { select: { title: true } } },
+    });
+    // Paid but not marked released is an admin alert (writeBackSourcePaid), not good news.
+    if (!row || (paid ? row.payoutStatus !== "RELEASED" : row.payoutStatus !== "APPROVED")) return;
+    await notifyOwner(row.landlordId, paid ? "long_stay_payout_paid" : "long_stay_payout_failed_owner", {
+      tenancyRef: row.publicRef, propertyTitle: row.property?.title,
+      ...(paid ? { amount: Number(disbursement.amount), reference: disbursement.externalReferenceId } : {}),
+    });
+  } catch (err) {
+    console.error(`[payout-ledger] landlord notice not sent for disbursement ${disbursement.id}`, err);
+  }
+}
+
 async function notifyOwnerDisbursementPaid(disbursement: Disbursement): Promise<void> {
   if (disbursement.sourceType !== "OWNER_INVOICE") return;
 
@@ -1700,6 +1715,10 @@ export async function applyProviderEvent(
         console.warn(`[payout-ledger] owner withdrawal failure notice not sent for disbursement ${disbursementId}`, err);
       }
     }
+  }
+
+  if (result.disbursement.sourceType === "TENANCY" && (result.transitionedToPaid || transitionedToFailed)) {
+    await notifyTenancyTransfer(result.disbursement, result.transitionedToPaid);
   }
 
   if (result.transitionedToPaid && result.disbursement.sourceType === "OWNER_INVOICE") {

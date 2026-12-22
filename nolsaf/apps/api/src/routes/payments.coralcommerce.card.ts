@@ -1067,10 +1067,10 @@ async function handleCoralNotification(kind: "callback" | "postback", encryptedV
       );
       tenancyPaid = settled.ok;
       if (settled.ok && settled.outcome === "RESERVED") {
-        const row = await prisma.tenancy.findUnique({ where: { id: tenancy.id }, select: { tenantId: true, landlordId: true, property: { select: { title: true } } } });
+        const row = await prisma.tenancy.findUnique({ where: { id: tenancy.id }, select: { publicRef: true, tenantId: true, landlordId: true, property: { select: { title: true } } } });
         if (row) {
           await notifyUser(row.tenantId, "long_stay_reserved", { propertyTitle: row.property?.title }).catch(() => undefined);
-          await notifyOwner(row.landlordId, "long_stay_reserved_owner", { propertyTitle: row.property?.title }).catch(() => undefined);
+          await notifyOwner(row.landlordId, "long_stay_reserved_owner", { tenancyRef: row.publicRef, propertyTitle: row.property?.title }).catch(() => undefined);
         }
       }
     } catch (err: any) {

@@ -173,14 +173,14 @@ export async function cancelClashingReservations(db: any, confirmed: { id: numbe
 }
 
 /** Reservations the landlord did not answer within 24 hours lapse. */
-export async function lapseUnansweredReservations(db: any, now = new Date()): Promise<Array<{ tenantId: number; landlordId: number; propertyId: number }>> {
+export async function lapseUnansweredReservations(db: any, now = new Date()): Promise<Array<{ tenantId: number; landlordId: number; propertyId: number; publicRef: string }>> {
   const cutoff = new Date(now.getTime() - CONFIRM_WITHIN_HOURS * 3_600_000);
   const rows = await db.tenancy.findMany({ where: { status: "OFFERED", offeredAt: { lt: cutoff } }, take: 200 });
-  const lapsed: Array<{ tenantId: number; landlordId: number; propertyId: number }> = [];
+  const lapsed: Array<{ tenantId: number; landlordId: number; propertyId: number; publicRef: string }> = [];
   for (const t of rows) {
     try {
       await moveTenancy(db, t, "CANCELLED", "SYSTEM", null, { cancelledAt: now, cancelledBy: "SYSTEM", cancelReason: "The landlord did not confirm within 24 hours." }, { reason: "NOT_CONFIRMED" });
-      lapsed.push({ tenantId: t.tenantId, landlordId: t.landlordId, propertyId: t.propertyId });
+      lapsed.push({ tenantId: t.tenantId, landlordId: t.landlordId, propertyId: t.propertyId, publicRef: t.publicRef });
     } catch {
       // Confirmed or closed at the same moment.
     }

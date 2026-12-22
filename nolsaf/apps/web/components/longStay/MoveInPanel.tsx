@@ -71,6 +71,7 @@ export default function MoveInPanel({ side, view, base, onChanged, children }: {
   const [reported, setReported] = useState<Severity | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState("");
+  const [photoError, setPhotoError] = useState("");
   const [uploading, setUploading] = useState(false);
   const [allPhotos, setAllPhotos] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -150,11 +151,11 @@ export default function MoveInPanel({ side, view, base, onChanged, children }: {
   const uploadPhotos = async (files: FileList | null) => {
     if (!files?.length) return;
     const picked = Array.from(files);
+    setPhotoError("");
     if (fileRef.current) fileRef.current.value = "";
-    if (picked.length > 12) { setError("Choose up to 12 photos at a time."); return; }
-    if (picked.some((f) => !["image/jpeg", "image/png"].includes(f.type) || f.size > 2 * 1024 * 1024)) { setError("Use JPG or PNG photos up to 2MB each."); return; }
+    if (picked.length > 12) { setPhotoError("Choose up to 12 photos at a time."); return; }
+    if (picked.some((f) => !["image/jpeg", "image/png"].includes(f.type) || f.size > 2 * 1024 * 1024)) { setPhotoError("Use JPG or PNG photos up to 2 MB each."); return; }
     setUploading(true);
-    setError("");
     try {
       const urls: string[] = [];
       for (const file of picked) {
@@ -164,9 +165,11 @@ export default function MoveInPanel({ side, view, base, onChanged, children }: {
         const uploaded = (await apiClient.post("/api/uploads/cloudinary/upload?folder=uploads", form, { headers: { "Content-Type": "multipart/form-data" } })).data as { secure_url: string };
         urls.push(uploaded.secure_url);
       }
-      await post("photos", "photos", { urls });
-    } catch {
-      setError("Could not upload the photos. Try again.");
+      await apiClient.post(`${base}/tenancies/${ref}/photos`, { urls });
+      await onChanged();
+    } catch (requestError: any) {
+      const reason = requestError?.config?.url?.endsWith("/photos") ? requestError?.response?.data?.error : null;
+      setPhotoError(reason || "Could not upload the photos. Try again.");
     } finally {
       setUploading(false);
     }
@@ -381,10 +384,11 @@ export default function MoveInPanel({ side, view, base, onChanged, children }: {
                 : closed ? "None were added" : canPhoto ? "Proof of how the home looked" : "Open at move-in"}
             </p>
           </div>
-          {canPhoto && <button type="button" disabled={uploading || busy === "photos"} onClick={() => fileRef.current?.click()} className={outline}>
+          {canPhoto && <button type="button" disabled={uploading} onClick={() => fileRef.current?.click()} className={outline}>
             {uploading ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <Camera className="h-4 w-4" aria-hidden />} {uploading ? "Saving…" : photos.length ? "Add more" : "Add photos"}
           </button>}
         </div>
+        {photoError ? <p role="alert" className="m-0 mt-3 rounded-lg bg-red-50 px-3 py-2 text-[13px] font-medium text-red-800">{photoError}</p> : null}
         {photos.length ? (
           <ul className="m-0 mt-3 grid list-none grid-cols-4 gap-1.5 p-0">
             {photos.slice(0, allPhotos ? undefined : 8).map((photo, index) => (

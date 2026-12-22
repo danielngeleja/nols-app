@@ -56,7 +56,6 @@ export async function deliverBookingCaseConfirmation(bookingId: number): Promise
       let attachments: MailAttachment[] | undefined;
       try {
         const pdf = await generateBookingTicketPdf({
-          bookingId: booking.id,
           bookingCode: booking.code.code,
           guestName: booking.guestName || "Guest",
           propertyName: booking.property.title,
@@ -67,7 +66,7 @@ export async function deliverBookingCaseConfirmation(bookingId: number): Promise
           totalAmount: Number(booking.totalAmount),
           confirmedAt: new Date(),
         });
-        attachments = [{ filename: "Booking-confirmation.pdf", content: pdf }];
+        attachments = [{ filename: `NoLSAF-Booking-${booking.code.code}.pdf`, content: pdf }];
       } catch { /* Email still goes out if PDF rendering is unavailable. */ }
       await sendMail(booking.user.email, subject, html, attachments, { replyTo: "bookings@nolsaf.com" });
       channels.push("EMAIL");

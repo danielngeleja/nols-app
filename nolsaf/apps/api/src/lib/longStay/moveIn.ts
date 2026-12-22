@@ -142,9 +142,10 @@ export async function addConditionPhotos(db: any, tenancy: any, side: TenancySid
     throw new TenancyError("Condition photos are added from move-in day.", 409);
   }
   const clean = Array.from(new Set(urls)).filter(trusted);
-  if (!clean.length || clean.length !== Array.from(new Set(urls)).length) throw new TenancyError("Upload the photos again.");
-  const count = await db.tenancyEvent.count({ where: { tenancyId: tenancy.id, type: "CONDITION_PHOTOS" } });
-  if (count >= 20) throw new TenancyError("This tenancy has the most photo sets allowed. Contact NoLSAF support.", 409);
+  if (!clean.length || clean.length !== Array.from(new Set(urls)).length) throw new TenancyError("These photos were not saved. Choose them again from your device.");
+  // Counted per side: one party's photos never use up the other's room.
+  const count = await db.tenancyEvent.count({ where: { tenancyId: tenancy.id, type: "CONDITION_PHOTOS", actorRole: side } });
+  if (count >= 20) throw new TenancyError("You added photos 20 times, the most allowed for one booking. Contact NoLSAF support to add more.", 409);
   await db.tenancyEvent.create({ data: { tenancyId: tenancy.id, actorId: userId, actorRole: side, type: "CONDITION_PHOTOS", data: { urls: clean, stage: tenancy.status === "MOVE_IN" ? "MOVE_IN" : "DURING" } } });
   return { added: clean.length };
 }
@@ -154,7 +155,7 @@ export async function addConditionPhotos(db: any, tenancy: any, side: TenancySid
  * let the home on that confirmation. Nobody confirmed a week after move-in ->
  * tell admins once.
  */
-export async function autoConfirmMoveIns(db: any, now = new Date(), alert?: (tenancy: any) => Promise<unknown>) {
+export async function autoConfirmMoveIns(db: any, now = new Date(), alert?: (tenancy: any) => Promise<unknown>, onConfirmed?: (tenancy: any, mismatch: boolean) => Promise<unknown>) {
   const rows = await db.tenancy.findMany({ where: { status: "MOVE_IN" }, take: 200 });
   let auto = 0;
   let silent = 0;
@@ -164,8 +165,9 @@ export async function autoConfirmMoveIns(db: any, now = new Date(), alert?: (ten
     const first = t.landlordConfirmedAt || t.tenantConfirmedAt;
     if (one && first && now.getTime() - new Date(first).getTime() >= AUTO_CONFIRM_HOURS * 3_600_000) {
       try {
-        await finishMoveIn(db, t, one, null, now);
+        const { mismatch } = await finishMoveIn(db, t, one, null, now);
         auto += 1;
+        if (onConfirmed) await onConfirmed(t, mismatch).catch(() => undefined);
       } catch {
         // moved meanwhile
       }

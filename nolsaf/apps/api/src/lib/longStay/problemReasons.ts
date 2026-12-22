@@ -77,6 +77,10 @@ export const PROBLEM_REASONS = {
 export type ProblemCode = keyof typeof PROBLEM_REASONS;
 export const reasonOf = (code: string): Reason | null => (PROBLEM_REASONS as Record<string, Reason>)[code] ?? null;
 
+/** Tenant reports the landlord is told by name, because fixing them is the landlord's job. */
+const TOLD_TO_LANDLORD = new Set(["REPAIRS", "UTILITIES"]);
+export const landlordMayKnow = (code: string | null | undefined) => Boolean(code && TOLD_TO_LANDLORD.has(code));
+
 export function problemLabel(code: string | null | undefined): string | null {
   return code ? reasonOf(code)?.label ?? null : null;
 }

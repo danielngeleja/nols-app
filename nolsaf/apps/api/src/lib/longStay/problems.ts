@@ -21,9 +21,9 @@ import { z } from "zod";
 import { moveTenancy, TenancyError, type TenancySide } from "./tenancyService.js";
 import { withPayoutHeld } from "./payoutStop.js";
 
-import { EMERGENCY_NUMBER, HOLD_OUTCOMES, ISSUE_DEFAULT, ISSUE_OUTCOMES, PROBLEM_REASONS, problemLabel, reasonOf, reportableReasons, type HoldOutcome, type IssueOutcome, type ProblemSeverity, type Reason } from "./problemReasons.js";
+import { EMERGENCY_NUMBER, HOLD_OUTCOMES, ISSUE_DEFAULT, ISSUE_OUTCOMES, landlordMayKnow, PROBLEM_REASONS, problemLabel, reasonOf, reportableReasons, type HoldOutcome, type IssueOutcome, type ProblemSeverity, type Reason } from "./problemReasons.js";
 
-export { EMERGENCY_NUMBER, HOLD_OUTCOMES, ISSUE_OUTCOMES, PROBLEM_REASONS, problemLabel, reportableReasons };
+export { EMERGENCY_NUMBER, HOLD_OUTCOMES, ISSUE_OUTCOMES, landlordMayKnow, PROBLEM_REASONS, problemLabel, reportableReasons };
 export type { HoldOutcome, IssueOutcome, ProblemSeverity, Reason };
 export const reportSchema = z.object({
   code: z.string().trim().min(2).max(40),
