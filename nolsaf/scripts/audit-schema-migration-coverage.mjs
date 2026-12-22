@@ -81,13 +81,15 @@ for (const match of migrationSql.matchAll(
   }
 }
 
-for (const match of migrationSql.matchAll(
-  /ALTER TABLE `([^`]+)`([\s\S]*?);/gi,
+// Identifiers may be quoted or bare (20261220160000 and 20261221173000 are bare). Comments are
+// dropped first so prose such as "the two ALTER TABLE statements" is not read as a statement.
+for (const match of migrationSql.replace(/--[^\n]*/g, "").matchAll(
+  /ALTER TABLE `?([A-Za-z0-9_]+)`?([\s\S]*?);/gi,
 )) {
   const [, table, body] = match;
   const columns = tableColumns(table);
   for (const column of body.matchAll(
-    /(?:ADD\s+COLUMN(?:\s+IF\s+NOT\s+EXISTS)?|MODIFY(?:\s+COLUMN)?|CHANGE(?:\s+COLUMN)?\s+`[^`]+`)\s+`([^`]+)`/gi,
+    /(?:ADD\s+COLUMN(?:\s+IF\s+NOT\s+EXISTS)?|MODIFY(?:\s+COLUMN)?|CHANGE(?:\s+COLUMN)?\s+`?[A-Za-z0-9_]+`?)\s+`?([A-Za-z0-9_]+)`?/gi,
   )) {
     columns.add(column[1].toLowerCase());
   }
