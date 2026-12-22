@@ -252,6 +252,10 @@ export async function notifyAdmins(template: string, data: any) {
           title: "Owner asked for a visit",
           body: `${data.contactName || "An owner"} asked for a NoLSAF visit to ${data.propertyName || "their property"} in ${data.location || "an unnamed place"}${data.regionName ? ` (${data.regionName})` : " (no region chosen)"}. Request ${data.ref || ""}. ${data.regionLead ? "The regional lead was told too; assign it if they have not." : "Assign a Sales Partner in Sales, Visit requests."}`
         },
+        sales_line_requested: {
+          title: `Partner asks to sell ${data.lineLabel || "another line"}`,
+          body: `${data.partnerName || "A sales partner"}${data.agentCode ? ` (${data.agentCode})` : ""} asks NoLSAF to switch on ${data.lineLabel || "another line"}. Open the partner and change their lines; they are told at once.`
+        },
         sales_team_at_risk: {
           title: "Sales team at risk",
           body: `${data.teamName || "A sales team"} (lead ${data.leadName || "unknown"}) is at risk: ${data.reason || "warning signs found"} Review it in Sales, Teams.`
@@ -1214,6 +1218,10 @@ export async function createUserNotification(db: Pick<Prisma.TransactionClient, 
       long_stay_payout_paid: {
         title: "Long-stay payout sent",
         body: `NoLSAF sent your first-month payout${data.propertyTitle ? ` for "${data.propertyTitle}"` : ""}${data.amount ? ` (${Number(data.amount).toLocaleString("en-US")})` : ""}. Reference ${data.reference || ""}.`
+      },
+      long_stay_refund_sent: {
+        title: "Refund sent",
+        body: `NoLSAF sent your refund${data.amountText ? ` of ${data.amountText}` : ""}${data.propertyTitle ? ` for "${data.propertyTitle}"` : ""}. Reference ${data.reference || ""}. Your bank may take a few days to show it.`
       },
       long_stay_payment_expired: {
         title: "Lease closed, not paid",

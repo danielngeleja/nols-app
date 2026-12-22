@@ -19,6 +19,7 @@
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
 import { moveTenancy, TenancyError, type TenancySide } from "./tenancyService.js";
+import { withPayoutHeld } from "./payoutStop.js";
 
 import { EMERGENCY_NUMBER, HOLD_OUTCOMES, ISSUE_DEFAULT, ISSUE_OUTCOMES, PROBLEM_REASONS, problemLabel, reasonOf, reportableReasons, type HoldOutcome, type IssueOutcome, type ProblemSeverity, type Reason } from "./problemReasons.js";
 
@@ -82,11 +83,8 @@ export async function reportProblem(db: any, tenancy: any, side: TenancySide, us
   const data = { ref, code: input.code, note: input.note, side, statusBefore: tenancy.status };
 
   if (reason.severity === "HOLD") {
-    const holdPayout = ["HELD", "READY"].includes(tenancy.payoutStatus);
-    await moveTenancy(db, tenancy, "DISPUTED", side, userId, {
-      disputedAt: now,
-      ...(holdPayout ? { payoutStatus: "REVIEW" } : {}),
-    }, { ...data, reason: `${reason.label}: ${input.note}` });
+    await withPayoutHeld(db, tenancy, reason.label, userId, side, (tx, hold) =>
+      moveTenancy(tx, tenancy, "DISPUTED", side, userId, { disputedAt: now, ...hold }, { ...data, reason: `${reason.label}: ${input.note}` }));
     return { ref, severity: reason.severity, label: reason.label, frozen: true };
   }
 
@@ -94,8 +92,10 @@ export async function reportProblem(db: any, tenancy: any, side: TenancySide, us
   if (open >= MAX_OPEN_REPORTS) throw new TenancyError("NoLSAF is already following up several reports on this tenancy. Add to them by message.", 429);
   await db.tenancyEvent.create({ data: { tenancyId: tenancy.id, actorId: userId, actorRole: side, type: REPORT_EVENT, data } });
   // Danger: the money waits until NoLSAF has looked, but the tenancy runs on.
-  if (reason.severity === "EMERGENCY" && ["HELD", "READY"].includes(tenancy.payoutStatus)) {
-    await db.tenancy.updateMany({ where: { id: tenancy.id, payoutStatus: { in: ["HELD", "READY"] } }, data: { payoutStatus: "REVIEW" } });
+  if (reason.severity === "EMERGENCY") {
+    await withPayoutHeld(db, tenancy, reason.label, userId, side, async (tx, hold) => {
+      if (hold.payoutStatus) await tx.tenancy.updateMany({ where: { id: tenancy.id, payoutStatus: { in: ["HELD", "READY", "APPROVED"] } }, data: hold });
+    });
   }
   return { ref, severity: reason.severity, label: reason.label, frozen: false };
 }
@@ -145,9 +145,9 @@ export async function closeReport(db: any, tenancy: any, adminId: number, input:
   if (!report.outcomes.some((o) => o.code === input.outcome)) throw new TenancyError("That outcome does not fit the problem reported.");
   if (input.outcome === "FREEZE") {
     if (!["RESERVED", "MOVE_IN", "ACTIVE", "ENDING", "OVERDUE"].includes(tenancy.status)) throw new TenancyError("This tenancy cannot be frozen now.", 409);
-    const holdPayout = ["HELD", "READY"].includes(tenancy.payoutStatus);
-    await moveTenancy(db, tenancy, "DISPUTED", "ADMIN", adminId, { disputedAt: now, ...(holdPayout ? { payoutStatus: "REVIEW" } : {}) },
-      { ref: report.ref, code: report.code, note: report.note, side: report.side, statusBefore: tenancy.status, reason: `${report.label}: ${report.note}` });
+    await withPayoutHeld(db, tenancy, report.label, adminId, "ADMIN", (tx, hold) =>
+      moveTenancy(tx, tenancy, "DISPUTED", "ADMIN", adminId, { disputedAt: now, ...hold },
+        { ref: report.ref, code: report.code, note: report.note, side: report.side, statusBefore: tenancy.status, reason: `${report.label}: ${report.note}` }));
   }
   await db.tenancyEvent.create({ data: { tenancyId: tenancy.id, actorId: adminId, actorRole: "ADMIN", type: CLOSE_EVENT, data: { ref: report.ref, code: report.code, outcome: input.outcome, note: input.note } } });
   return { report, frozen: input.outcome === "FREEZE" };

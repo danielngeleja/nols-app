@@ -30,7 +30,8 @@ import { limitSalesLeadRead, limitSalesLeadWrite } from "../middleware/rateLimit
 import { resolvePartnerLead, propertyRef } from "../lib/salesReference.js";
 import { audit } from "../lib/audit.js";
 import { sanitizeText } from "../lib/sanitize.js";
-import { hasLine, lineForRentalMode, missingLineMessage, partnerLines } from "../lib/salesLines.js";
+import { hasLine, lineForRentalMode, partnerLines, SALES_LINES } from "../lib/salesLines.js";
+import { lineRefusalBody, lineState, requestLine } from "../lib/salesLineRequest.js";
 import { getListingProperty, submitListingProperty, updateListingProperty, type ListingScope } from "./owner.properties.js";
 import {
   ASSISTED_EDITABLE,
@@ -195,7 +196,25 @@ router.get("/leads/:id/assisted-listing", limitSalesLeadRead as any, asyncHandle
     prefill: { ownerName: lead.contactPerson ?? "", ownerPhone: lead.contactPhone ?? "", ownerEmail: lead.contactEmail ?? "" },
     listing: serializeListing(row),
     longStay: await longStayFor(row),
+    // What this partner may submit, so the listing can say so before the last step.
+    lines: await lineState(db, partnerId),
   });
+}));
+
+/**
+ * POST /api/sales/lines/request  { line }
+ * Ask NoLSAF to switch on a line this partner does not sell. One open request
+ * per line: asking again while it waits changes nothing.
+ */
+router.post("/lines/request", blockImpersonated as RequestHandler, limitSalesLeadWrite as any, asyncHandler(async (req: SalesAuthedRequest, res: Response) => {
+  const partnerId = partnerOr403(req, res);
+  if (!partnerId) return;
+  const parsed = z.object({ line: z.enum(SALES_LINES) }).strict().safeParse(req.body ?? {});
+  if (!parsed.success) return res.status(400).json({ error: "Choose the line to ask for." });
+  const result = await requestLine(db, partnerId, parsed.data.line);
+  if (result === "FAILED") return res.status(503).json({ error: "The request did not reach NoLSAF. Try again." });
+  if (result === "SENT") await audit(req as any, "SALES_LINE_REQUESTED", "SALES_PARTNER", null, { line: parsed.data.line }, partnerId);
+  return res.status(result === "SENT" ? 201 : 200).json({ result, lines: await lineState(db, partnerId) });
 }));
 
 const longStayRequestSchema = z.object({
@@ -223,7 +242,7 @@ router.post("/leads/:id/assisted-listing/long-stay-request", blockImpersonated a
   if (!row) return res.status(404).json({ error: "No listing has been started for this lead" });
   const gateRefusal = assistedGateRefusal(assistedGateOf(profile));
   if (gateRefusal) return res.status(403).json({ error: gateRefusal });
-  if (!hasLine(await partnerLines(db, partnerId), "LONG_STAY")) return res.status(403).json({ error: missingLineMessage("LONG_STAY") });
+  if (!hasLine(await partnerLines(db, partnerId), "LONG_STAY")) return res.status(403).json(await lineRefusalBody(db, partnerId, "LONG_STAY"));
 
   try {
     const result = await requestLongStayAccess(db, { assistedId: row.id, salesPartnerId: partnerId, reason: parsed.data.reason });
@@ -468,7 +487,7 @@ const requireListingLine: RequestHandler = (async (req: SalesAuthedRequest, res:
   if (!partnerId) return;
   const row = await db.salesAssistedListing.findFirst({ where: { leadId: Number(req.params.id), salesPartnerId: partnerId }, select: { property: { select: { rentalMode: true } } } });
   const line = lineForRentalMode(row?.property?.rentalMode);
-  if (row && !hasLine(await partnerLines(db, partnerId), line)) return res.status(403).json({ error: missingLineMessage(line) });
+  if (row && !hasLine(await partnerLines(db, partnerId), line)) return res.status(403).json(await lineRefusalBody(db, partnerId, line));
   return next();
 }) as RequestHandler;
 

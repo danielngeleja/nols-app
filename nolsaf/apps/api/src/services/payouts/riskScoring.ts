@@ -253,6 +253,8 @@ export async function assessDisbursementRisk(
     where: {
       payoutAccountId: disbursement.payoutAccountId,
       status: "FAILED",
+      // Stopped by NoLSAF before sending is not a failed attempt.
+      submittedAt: { not: null },
       id: { not: disbursement.id },
       createdAt: { gte: new Date(Date.now() - REPEATED_FAILURE_LOOKBACK_DAYS * 24 * 60 * 60 * 1000) },
     },

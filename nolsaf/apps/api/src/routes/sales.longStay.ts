@@ -160,7 +160,7 @@ router.get("/long-stay/inspections", limitSalesLeadRead as any, asyncHandler(asy
           furnished: r.property.longStayListing.furnished,
           utilities: r.property.longStayListing.utilities,
           // A nightly listing that also rents monthly: what the tenant gets, so that is what the partner inspects.
-          letMonthly: r.property.longStayListing.kind === "ADDON"
+          letMonthly: r.property.longStayListing.kind === "ADDON" || r.property.longStayListing.roomCode
             ? ((lines) => lines
               ? { room: lines.map((l) => addonRoomLabel(r.property.roomsSpec, l.roomCode)).join(" and "), count: lines.reduce((n, l) => n + l.maxLeases, 0) }
               : { room: null, count: 1 })(addonLines(r.property.longStayListing))

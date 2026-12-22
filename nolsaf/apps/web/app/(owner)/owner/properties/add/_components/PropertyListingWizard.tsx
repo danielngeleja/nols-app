@@ -2,7 +2,7 @@
 import type { ReactNode } from "react";
 import { useMemo, useRef, useState, useEffect, useCallback } from "react";
 import { twMerge } from "tailwind-merge";
-import { Check, Home, Building, Building2, TreePine, Hotel, HelpCircle, Car, Shield, Bus, Bed, BedDouble, BedSingle, CheckCircle2, AlertCircle, MapPin, PartyPopper,
+import { Check, Home, Building, Building2, TreePine, Hotel, HelpCircle, Car, Shield, Bus, Bed, BedDouble, BedSingle, CheckCircle2, AlertCircle, MapPin,
   Navigation, Crosshair, Users, X, ArrowRight, ImageIcon, Loader2, Hospital, Pill, Plane, Fuel, Route, Building as BuildingIcon, Lock, ExternalLink, Edit2, Clock, Bell, CalendarRange } from "lucide-react";
 import axios from "axios";import apiClient from "@/lib/apiClient";
 import { ownerPropertyPath, resolveOwnerPropertyRef } from "@/lib/ownerPropertyRefs";
@@ -17,6 +17,9 @@ import { readElectricityRule, type ElectricityRule } from "@/lib/electricityRule
 import { ROOM_ITEMS, UNIT_AMENITY_ITEMS, RoomsStep } from "./RoomsStep";
 import LeasePreviewDialog, { leaseRulesPayload, livingRuleLines } from "@/components/longStay/LeasePreviewDialog";
 import { LongStayApiBaseContext, OWNER_LONG_STAY_API } from "@/components/longStay/longStayApiBase";
+import { MonthlyInventory } from "./MonthlyInventory";
+import { SubmitIssueDialog } from "./SubmitIssueDialog";
+import { addUploadFailure, issueFrom, STEP, stepBlocker, todayEat, type ListingIssue, type MissingItem } from "./listingIssue";
 import { EMPTY_LONG_STAY_TERMS, LongStayTermsCard, RentalModeSwitch, longStayTermsComplete, longStayTermsForServer, longStayTermsFromServer, type LongStayTermsDraft } from "./LongStayTermsCard";
 import { cleanFloorUses, parseFloorUses, type FloorUses } from "./floorUses";
 import { ServicesStep } from "./ServicesStep";
@@ -174,6 +177,7 @@ const PAGE_SHELL_CLASS = "add-property-shell" as const;
 const STEPPER_WRAPPER_CLASS = "add-property-stepper" as const;
 const SIDEBAR_CARD_CLASS = "add-property-sidebar-card" as const;
 type RoomEntry = {
+  monthlyRent?: number;
   code?: string;
   roomType: string;
   beds: Record<BedKey, number>;
@@ -347,7 +351,9 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
   // Actionable card for the server-side pin↔address mismatch returned by /submit.
   const [submitMismatch, setSubmitMismatch] = useState<{ message: string; mismatches: string[]; detected: any } | null>(null);
   // Any other refused submit: shown as a card, never a browser alert.
-  const [submitIssue, setSubmitIssue] = useState<{ kind: "long_stay" | "photos" | "other"; message: string } | null>(null);
+  const [submitIssue, setSubmitIssue] = useState<ListingIssue | null>(null);
+  // A date fixed inside the issue dialog must reach payload() before the listing is sent again.
+  const [resubmit, setResubmit] = useState(false);
 
   // Load existing property if ID is provided in query params
   useEffect(() => {
@@ -564,7 +570,7 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
             }
           } catch (error) {
             console.error("Error loading property:", error);
-            alert("Failed to load property. You can still create a new one.");
+            setSubmitIssue({ kind: "reload" });
           } finally {
             setLoadingProperty(false);
           }
@@ -729,6 +735,7 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
   const [showMismatchModal, setShowMismatchModal] = useState(false);
   const [manualLat, setManualLat] = useState("");
   const [manualLng, setManualLng] = useState("");
+  const [manualPinError, setManualPinError] = useState(false);
   const [freeCancellation, setFreeCancellation] = useState<boolean>(false);
   const [paymentModes, setPaymentModes] = useState<string[]>([]);
 
@@ -857,6 +864,20 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
     return () => { active = false; };
   }, [longStayApiBase]);
   const isLongStay = rentalMode === "LONG_STAY";
+  const splitMonthly = isLongStay && bookingMode !== "ENTIRE_UNIT";
+  const [pickedMonthly, setPickedMonthly] = useState(0);
+  const monthlyIndex = Math.min(pickedMonthly, Math.max(0, definedRooms.length - 1));
+  const selectedRoom = splitMonthly ? definedRooms[monthlyIndex] : undefined;
+  const selectedTerms: LongStayTermsDraft = selectedRoom
+    ? { ...longStayTerms, monthlyRent: selectedRoom.monthlyRent || "" }
+    : longStayTerms;
+  const setMonthlyPrice = (idx: number, rent: number | "") => setDefinedRooms(list =>
+    list.map((room, i) => i === idx ? { ...room, monthlyRent: rent || undefined } : room));
+  const monthlyRatesReady = !splitMonthly || (definedRooms.length > 0 && definedRooms.every(r =>
+    Number.isSafeInteger(r.monthlyRent) && Number(r.monthlyRent) > 0 && Number(r.monthlyRent) <= 200_000_000));
+  const listingTerms: LongStayTermsDraft = splitMonthly && monthlyRatesReady
+    ? { ...longStayTerms, monthlyRent: Math.min(...definedRooms.map(r => Number(r.monthlyRent))) }
+    : longStayTerms;
   const includeEventStep = eventHireIncluded && !isLongStay;
   const stepOrder = listingStepOrder(includeEventStep);
   const canOfferLongStay = Boolean(longStayApiBase)
@@ -1246,38 +1267,31 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
     : definedRooms.some((room) => room.bookingMode === "ENTIRE_UNIT" && !hasCompleteBedrooms(room.bedrooms))
       ? "Every bedroom in the saved unit needs a name, a bed, and declared guest capacity. Edit the unit to complete it."
       : editingRoomIndex !== null ? (bookingMode === "UNITS" ? "Save or cancel your unit edits before continuing." : "Save or cancel your room edits before continuing.") : null;
-  const roomStepError = isLongStay && definedRooms.some((room) => room.bookingMode !== "ENTIRE_UNIT" || room.unitStyle === "UNIT")
-    ? "A monthly listing rents the whole home. Remove the saved rooms or units, then save the entire place."
-    : baseRoomStepError ?? (isLongStay && !longStayTermsComplete(longStayTerms) ? "Complete the monthly rent and terms." : null);
-
-  // Rooms or units that a whole-home monthly listing cannot keep.
-  const roomsBlockingMonthly = definedRooms.filter((room) => room.bookingMode !== "ENTIRE_UNIT" || room.unitStyle === "UNIT");
-  const [monthlyAsk, setMonthlyAsk] = useState(false);
+  const roomStepError = baseRoomStepError ?? (splitMonthly && new Set(definedRooms.map(room => room.roomType.trim().toLowerCase())).size !== definedRooms.length
+    ? "Give each entry a distinct name, such as Apartment A1 and Apartment A2, or group identical units by quantity."
+    : !monthlyRatesReady
+    ? "Enter a monthly rent in whole TZS for each saved type."
+    : isLongStay && !longStayTermsComplete(listingTerms) ? "Complete the monthly rent and terms."
+    : !isLongStay && definedRooms.some(room => Number(room.pricePerNight) < 5000) ? "Set nightly prices for all saved rooms or units." : null);
 
   const changeRentalMode = (next: "NIGHTLY" | "LONG_STAY") => {
-    if (next === rentalMode) { setMonthlyAsk(false); return; }
-    if (next === "LONG_STAY") {
-      // Ask in the card, never in a browser pop-up: the owner chooses to clear them or stay nightly.
-      if (roomsBlockingMonthly.length) { setMonthlyAsk(true); return; }
-      setBookingMode("ENTIRE_UNIT");
-      if (definedRooms.length === 0) { setRoomType(type || "Apartment"); setRoomsCount(1); }
-    }
-    setMonthlyAsk(false);
-    // Parking is priced per month on a long stay and per day on nightly stays.
+    if (next === rentalMode) return;
     setServices((prev: any) => ({ ...(prev || {}), parkingPeriod: next === "LONG_STAY" ? "month" : undefined }));
     setRentalMode(next);
   };
 
-  /** The owner chose monthly: drop the per-room set-up and start one whole-home unit. */
-  const clearRoomsForMonthly = () => {
-    setDefinedRooms((list) => list.filter((room) => room.bookingMode === "ENTIRE_UNIT" && room.unitStyle !== "UNIT"));
-    setEditingRoomIndex(null);
-    setBookingMode("ENTIRE_UNIT");
-    setRoomType(type || "Apartment");
-    setRoomsCount(1);
-    setMonthlyAsk(false);
-    setServices((prev: any) => ({ ...(prev || {}), parkingPeriod: "month" }));
-    setRentalMode("LONG_STAY");
+  /** Shows what is unfinished before a later step; true when the move must stop. */
+  const blockedBefore = (target: number) => {
+    const issue = stepBlocker(currentStep, target, {
+      roomError: roomStepError,
+      servicesDone: servicesCompleted,
+      parkingPriceMissing: services?.parking === "paid" && !(Number(services?.parkingPrice) > 0),
+      bathroomsMissing: !(Number(totalBathrooms) > 0),
+      guestsMissing: !(Number(maxGuests) > 0),
+      photoCount: photos.length,
+    });
+    if (issue) setSubmitIssue(issue);
+    return issue !== null;
   };
 
   const goToNextStep = () => {
@@ -1286,24 +1300,8 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
         const ok = validateBasics();
         if (!ok) return;
       }
-      if (currentStep === 1 && (monthlyAsk || (isLongStay && !canOfferLongStay))) return;
-      if (currentStep >= 2 && roomStepError) {
-        alert(roomStepError);
-        if (currentStep > 2) scrollToStep(2, true);
-        return;
-      }
-      if (currentStep === 3 && !servicesCompleted) {
-        alert('Please complete the Services section before continuing.');
-        return;
-      }
-      if (currentStep === 4 && !totalsCompleted) {
-        alert('Please complete the Totals & Description section before continuing.');
-        return;
-      }
-      if (currentStep === 5 && photos.length < 3) {
-        alert(`Please add at least 3 photos (${photos.length}/3 added).`);
-        return;
-      }
+      if (currentStep === 1 && isLongStay && !canOfferLongStay) return;
+      if (blockedBefore(currentStep + 1)) return;
       const nextStep = stepOrder[stepOrder.indexOf(currentStep) + 1];
       if (nextStep == null) return;
       setVisitedSteps(prev => new Set([...prev, nextStep]));
@@ -1325,27 +1323,12 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
     if (i === 6 && !includeEventStep && !skipValidation) i = 7;
     // Validate the current step before any forward jump
     if (!skipValidation && i > currentStep) {
-      if (currentStep === 1 && (monthlyAsk || (isLongStay && !canOfferLongStay))) return;
+      if (currentStep === 1 && isLongStay && !canOfferLongStay) return;
       if (currentStep === 0) {
         const ok = validateBasics();
         if (!ok) return;
       }
-      if (i > 2 && roomStepError) {
-        alert(roomStepError);
-        return;
-      }
-      if (currentStep === 3 && !servicesCompleted) {
-        alert('Please complete the Services section before continuing.');
-        return;
-      }
-      if (currentStep === 4 && !totalsCompleted) {
-        alert('Please complete the Totals & Description section before continuing.');
-        return;
-      }
-      if (currentStep === 5 && photos.length < 3) {
-        alert(`Please add at least 3 photos (${photos.length}/3 added).`);
-        return;
-      }
+      if (blockedBefore(i)) return;
     }
     // Mark step as visited
     setVisitedSteps(prev => new Set([...prev, i]));
@@ -1475,11 +1458,7 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
           const idx = photosRef.current.indexOf(blobUrl);
           return idx === -1 ? prev : prev.filter((_, j) => j !== idx);
         });
-        if (err?.response?.status === 401) {
-          alert("Session expired. Please log in again to upload photos.");
-        } else {
-          alert("Property photo upload failed. Please try again.");
-        }
+        setSubmitIssue((current) => addUploadFailure(current, err?.response?.status === 401));
       }).finally(() => {
         try { URL.revokeObjectURL(blobUrl); } catch {}
       });
@@ -1523,11 +1502,7 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
         setRoomImages(prev => prev.filter(u => u !== blobUrl));
         setRoomImageSaved(prev => { const idx = roomImagesRef.current.indexOf(blobUrl); return idx === -1 ? prev : prev.filter((_, j) => j !== idx); });
         setRoomImageUploading(prev => { const idx = roomImagesRef.current.indexOf(blobUrl); return idx === -1 ? prev : prev.filter((_, j) => j !== idx); });
-        if (err?.response?.status === 401) {
-          alert("Session expired. Please log in again to upload photos.");
-        } else {
-          alert("Room image upload failed. Please try again.");
-        }
+        setSubmitIssue((current) => addUploadFailure(current, err?.response?.status === 401));
       }).finally(() => {
         try { URL.revokeObjectURL(blobUrl); } catch {}
       });
@@ -1550,7 +1525,7 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
     if (bookingMode === "ROOM" && Object.values(beds).every((n) => Number(n) <= 0)) errs.push("Add at least one bed.");
     if (bookingMode === "ROOM" && (!Number.isInteger(Number(roomMaxGuests)) || Number(roomMaxGuests) < 1 || Number(roomMaxGuests) > 99)) errs.push("Declare how many guests can sleep in one room.");
     const sellableCapacity = whole ? declaredUnitCapacity : Number(roomMaxGuests);
-    if (unitPricingMode === "EXTRA_GUEST" &&
+    if (!isLongStay && unitPricingMode === "EXTRA_GUEST" &&
       (!Number.isInteger(Number(unitIncludedGuests)) || Number(unitIncludedGuests) < 1 || Number(unitIncludedGuests) >= sellableCapacity || Number(unitExtraGuestFee) <= 0)) {
       errs.push("Set how many guests the base rate includes and a positive fee per additional guest.");
     }
@@ -1561,10 +1536,14 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
         errs.push("Floor distribution must add up to the total number of rooms.");
       }
     }
-    if (errs.length) { alert(errs.join("\n")); return; }
+    if (errs.length) {
+      setSubmitIssue({ kind: "list", title: errs.length === 1 ? "One thing to fix" : `${errs.length} things to fix`, text: "Then save it again.", items: errs });
+      return;
+    }
 
     const unitBeds = whole ? aggregateBedroomBeds(unitBedrooms) : beds;
     const entry: RoomEntry = {
+      ...(editingRoomIndex !== null && definedRooms[editingRoomIndex]?.monthlyRent ? { monthlyRent: definedRooms[editingRoomIndex].monthlyRent } : {}),
       ...(editingRoomIndex !== null && definedRooms[editingRoomIndex]?.code ? { code: definedRooms[editingRoomIndex].code } : {}),
       roomType: roomType.trim(), beds: unitBeds, roomsCount: bookingMode === "ENTIRE_UNIT" ? 1 : Number(roomsCount),
       bookingMode: whole ? "ENTIRE_UNIT" : "ROOM",
@@ -1593,6 +1572,7 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
       const at = editingRoomIndex;
       setDefinedRooms(list => list.map((r, i) => (i === at ? entry : r)));
     } else {
+      if (splitMonthly) setPickedMonthly(definedRooms.length);
       setDefinedRooms(list => [...list, entry]);
     }
     if (bookingMode === "ENTIRE_UNIT") {
@@ -1800,7 +1780,7 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
       // hotelStar must be a number (1-5) or null, not a string
       hotelStar: isHotel && hotelStar && hotelStar !== "" ? (hotelStarMap[hotelStar] ?? null) : null,
 
-      roomsSpec: definedRooms,
+      roomsSpec: definedRooms.map(({ monthlyRent, ...room }) => splitMonthly ? { ...room, monthlyRent, pricePerNight: 0 } : room),
 
       totalBedrooms: numOrNull(totalBedrooms),
       totalBathrooms: totalBathrooms === "" || totalBathrooms == null ? 0 : Number(totalBathrooms),
@@ -1814,7 +1794,7 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
       ...(canOfferLongStay || isLongStay
         ? isLongStay
           // The choice is saved at once; the terms go with it once complete (submit still needs them).
-          ? { rentalMode: "LONG_STAY", longStay: longStayTermsComplete(longStayTerms) ? longStayTermsForServer(longStayTerms) : null }
+          ? { rentalMode: "LONG_STAY", longStay: monthlyRatesReady && longStayTermsComplete(listingTerms) ? longStayTermsForServer(listingTerms) : null }
           : { rentalMode: "NIGHTLY" }
         : {}),
 
@@ -1957,15 +1937,20 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
 
   function submitForReview() {
     if (!completeEnough) {
-      const missing = [
-        !(title.trim().length >= 3) ? "name" : null,
-        !regionId ? "location" : null,
-        (typeof latitude !== 'number' || typeof longitude !== 'number') ? "exact location pin" : null,
-        !(photos.length >= 3) ? "≥3 photos" : null,
-        roomStepError,
-        (isHotel && (!hotelStar || hotelStar === "")) ? "hotel star rating" : null,
-      ].filter(Boolean);
-      alert("Please complete: " + missing.join(", ") + ".");
+      const items: Array<MissingItem | null> = [
+        title.trim().length < 3 ? { label: "Property name", step: STEP.basics } : null,
+        !regionId || !district ? { label: "Region and district", step: STEP.basics } : null,
+        typeof latitude !== "number" || typeof longitude !== "number" ? { label: "Exact pin on the map", step: STEP.basics } : null,
+        isHotel && !hotelStar ? { label: "Hotel star rating", step: STEP.basics } : null,
+        roomStepError ? { label: roomStepError, step: STEP.rooms } : null,
+        photos.length < 3 ? { label: `Photos: ${photos.length} of 3 added`, step: STEP.photos } : null,
+      ];
+      setSubmitIssue({ kind: "missing", items: items.filter((item): item is MissingItem => item !== null) });
+      return;
+    }
+    // Drafts often sit for a while; catch a passed date before sending anything.
+    if (isLongStay && longStayTerms.availableFrom && longStayTerms.availableFrom < todayEat()) {
+      setSubmitIssue({ kind: "date", date: longStayTerms.availableFrom, late: false });
       return;
     }
     // The owner-placed pin is authoritative — a region mismatch no longer blocks
@@ -1984,7 +1969,7 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
         if (fetchedId) { id = fetchedId; setPropertyId(fetchedId); }
       }
       if (!id || !Number.isFinite(id)) {
-        alert("Error: Could not determine property ID. Please try again.");
+        setSubmitIssue({ kind: "retry", title: "NoLSAF could not save this", text: "Your work is still here. Try again in a moment." });
         return;
       }
       if (includeEventStep) {
@@ -2009,16 +1994,18 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
         });
         return;
       }
-      const err = data?.error ?? data ?? e?.message ?? "Submit failed";
-      const errorMsg = typeof err === "string" ? err : "Something went wrong. Please try again.";
       console.warn(`[listing submit] ${status || "network error"} ${method} ${url}`, data);
-      const longStayWaiting = status === 400 && /long stay/i.test(errorMsg) && /approv/i.test(errorMsg);
-      setSubmitIssue({
-        kind: longStayWaiting ? "long_stay" : data?.code === "PHOTO_AREAS" ? "photos" : "other",
-        message: status ? errorMsg : "We could not reach NoLSAF. Check your connection and try again.",
-      });
+      setSubmitIssue(issueFrom({ status, data, availableFrom: longStayTerms.availableFrom }));
     }
   }
+
+  useEffect(() => {
+    if (!resubmit) return;
+    setResubmit(false);
+    void executeSubmit();
+    // Runs once per request, on the render that already holds the fixed date.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [resubmit]);
 
   async function refetchLatestId(): Promise<number | undefined> {
     const r = await api.get("/api/owner/properties/mine", { params: { status: "DRAFT", pageSize: 1 } });
@@ -2252,7 +2239,7 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
 
   const stepsMeta = [
     { index: 0, title: stepShortTitles[0], completed: title.trim().length >= 3 && !!regionId && !!district && typeof latitude === 'number' && typeof longitude === 'number' },
-    { index: 1, title: stepShortTitles[1], completed: !monthlyAsk && (!isLongStay || canOfferLongStay) },
+    { index: 1, title: stepShortTitles[1], completed: !isLongStay || canOfferLongStay },
     { index: 2, title: stepShortTitles[2], completed: !roomStepError },
     { index: 3, title: stepShortTitles[3], completed: servicesCompleted },
     { index: 4, title: stepShortTitles[4], completed: totalsCompleted },
@@ -2414,25 +2401,11 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
           onPrev={goToPreviousStep}
           onNext={goToNextStep}
           eventHire={adapter.mode === "owner" || adapter.eventHireApiBase ? includeEventStep : undefined}
-          eventModeSlot={adapter.mode === "owner" || adapter.eventHireApiBase ? (
-            <div className="ap-setup-row ap-setup-booking">
-              <div className="ap-setup-heading"><h2>Event hire <span className="ap-setup-optional">Optional</span></h2><p>Only if the property has a hall, garden or space for events</p></div>
-              <div className="ap-setup-control">
-              <div className="ap-setup-booking-options" role="radiogroup" aria-label="Include event hire">
-                <button type="button" role="radio" aria-checked={!includeEventStep} className={`ap-setup-booking-choice${!includeEventStep ? " is-selected" : ""}`} onClick={() => setEventHireIncluded(false)}><Clock className="ap-setup-booking-icon" aria-hidden /><span className="ap-setup-copy"><strong>Not now</strong><small>No venue, or add it after approval</small></span><span className="ap-setup-radio" aria-hidden>{!includeEventStep ? <Check /> : null}</span></button>
-                <button type="button" role="radio" aria-checked={includeEventStep} disabled={isLongStay} className={`ap-setup-booking-choice${includeEventStep ? " is-selected" : ""}`} onClick={() => setEventHireIncluded(true)}><PartyPopper className="ap-setup-booking-icon" aria-hidden /><span className="ap-setup-copy"><strong>Include event hire</strong><small>I have a venue for weddings, meetings or parties</small></span><span className="ap-setup-radio" aria-hidden>{includeEventStep ? <Check /> : null}</span></button>
-              </div>
-              {isLongStay ? <p className="ap-setup-note">Event hire is available for nightly accommodation properties, not monthly homes.</p> : null}
-              </div>
-            </div>
-          ) : null}
+          onEventHireChange={setEventHireIncluded}
           rentalModeSlot={canOfferLongStay || isLongStay ? (
             <RentalModeSwitch
               value={rentalMode}
               onChange={changeRentalMode}
-              blocker={monthlyAsk && roomsBlockingMonthly.length ? { count: roomsBlockingMonthly.length, units: roomsBlockingMonthly.some((r) => r.unitStyle === "UNIT") } : null}
-              onClearAndSwitch={clearRoomsForMonthly}
-              onKeepNightly={() => setMonthlyAsk(false)}
               lockedReason={!canOfferLongStay && isLongStay ? (longStayEligibility?.refusal || "Long stays are not available for this listing type.") : null}
             />
           ) : longStayAskHref ? (
@@ -2454,7 +2427,12 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
           monthly={isLongStay}
           longStaySlot={isLongStay ? (
             <div className="mt-4">
-              <LongStayTermsCard value={longStayTerms} onChange={setLongStayTerms} number={definedRooms.length > 0 ? 2 : 4} bookingsOpen={Boolean(longStayEligibility?.bookingsOpen)} onPreviewLease={() => setLeasePreviewOpen(true)} />
+              {splitMonthly && definedRooms.length > 0 && <MonthlyInventory rooms={definedRooms} selected={monthlyIndex} select={setPickedMonthly} change={setMonthlyPrice} />}
+              {selectedRoom && <p className="mb-2 mt-4 text-sm text-white/80"><strong>{selectedRoom.roomType}</strong> · Rent and payout preview for one unit. Lease rules apply to all units.</p>}
+              {(!splitMonthly || selectedRoom) && <LongStayTermsCard value={selectedTerms} onChange={next => {
+                if (selectedRoom) setMonthlyPrice(monthlyIndex, next.monthlyRent);
+                setLongStayTerms(next);
+              }} number={definedRooms.length > 0 ? 2 : 4} bookingsOpen={Boolean(longStayEligibility?.bookingsOpen)} onPreviewLease={() => setLeasePreviewOpen(true)} />}
             </div>
           ) : null}
           isVisible={showRooms}
@@ -2644,7 +2622,8 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
             bathrooms: totalBathrooms,
             maxGuests: hasDeclaredInventory ? autoMaxGuests : maxGuests,
             longStay: isLongStay ? {
-              terms: longStayTerms,
+              terms: selectedTerms,
+              inventory: splitMonthly ? <MonthlyInventory rooms={definedRooms} selected={monthlyIndex} select={setPickedMonthly} /> : undefined,
               parking: (() => {
                 const sv: any = services || {};
                 if (!sv.parking || sv.parking === "no") return "No parking";
@@ -2668,7 +2647,7 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
       </div>
 
       {/* The full lease, readable from the terms card, the living rules and the review (long stay only). */}
-      {isLongStay ? <LeasePreviewDialog open={leasePreviewOpen} onClose={() => setLeasePreviewOpen(false)} terms={longStayTermsForServer(longStayTerms)} houseRules={leaseRulesPayload(houseRules)} homeTitle={title} /> : null}
+      {isLongStay ? <LeasePreviewDialog open={leasePreviewOpen} onClose={() => setLeasePreviewOpen(false)} terms={longStayTermsForServer(selectedTerms)} roomLet={selectedRoom?.roomType} houseRules={leaseRulesPayload(houseRules)} homeTitle={title} /> : null}
 
       {/* Submission Success Modal */}
       {showSubmissionSuccess && (
@@ -2799,7 +2778,7 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
                     type="number"
                     step="any"
                     value={manualLat}
-                    onChange={(e) => setManualLat(e.target.value)}
+                    onChange={(e) => { setManualLat(e.target.value); setManualPinError(false); }}
                     className="w-full h-8 rounded-lg border border-solid border-white/30 bg-white/10 px-2.5 text-xs text-white placeholder-white/40 focus:outline-none focus:ring-1 focus:ring-white/50 focus:border-white/50"
                     placeholder="-6.7924"
                   />
@@ -2810,12 +2789,13 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
                     type="number"
                     step="any"
                     value={manualLng}
-                    onChange={(e) => setManualLng(e.target.value)}
+                    onChange={(e) => { setManualLng(e.target.value); setManualPinError(false); }}
                     className="w-full h-8 rounded-lg border border-solid border-white/30 bg-white/10 px-2.5 text-xs text-white placeholder-white/40 focus:outline-none focus:ring-1 focus:ring-white/50 focus:border-white/50"
                     placeholder="39.2083"
                   />
                 </div>
               </div>
+              {manualPinError ? <p role="alert" className="m-0 mt-2 text-xs font-medium text-amber-200">Use a Lat from -90 to 90 and a Lng from -180 to 180.</p> : null}
             </div>
 
             {/* Actions */}
@@ -2841,7 +2821,7 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
                     setPinRegionMismatch(null);
                     setShowMismatchModal(false);
                   } else {
-                    alert("Please enter valid coordinates (Lat: -90 to 90, Lng: -180 to 180).");
+                    setManualPinError(true);
                   }
                 }}
                 className="flex-1 h-9 rounded-lg bg-white text-xs font-semibold text-[#02665e] hover:bg-white/90 transition shadow-sm"
@@ -2985,78 +2965,17 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
       )}
 
       {/* ── Submit refused (anything other than a location mismatch) ── */}
-      {submitIssue && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm"
-          onClick={(e) => { if (e.target === e.currentTarget) setSubmitIssue(null); }}
-        >
-          <div
-            className="relative w-full max-w-sm overflow-hidden rounded-lg bg-white shadow-2xl"
-            role="dialog"
-            aria-modal="true"
-            aria-label={submitIssue.kind === "long_stay" ? "Waiting for NoLSAF" : "Could not submit"}
-          >
-            <button
-              type="button"
-              onClick={() => setSubmitIssue(null)}
-              className="absolute right-3 top-3 rounded-md border-0 bg-transparent p-1 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
-              aria-label="Close"
-            >
-              <X className="h-4 w-4" />
-            </button>
-            <div className="px-5 pb-5 pt-6">
-              <div className={`flex h-10 w-10 items-center justify-center rounded-lg ${submitIssue.kind === "long_stay" ? "bg-[#02665e]/10 text-[#02665e]" : "bg-amber-50 text-amber-600"}`}>
-                {submitIssue.kind === "long_stay" ? <Clock className="h-5 w-5" /> : <AlertCircle className="h-5 w-5" />}
-              </div>
-              <h2 className="mb-0 mt-3 text-base font-semibold text-slate-900">
-                {submitIssue.kind === "long_stay" ? "Waiting for NoLSAF" : submitIssue.kind === "photos" ? "Label your photos" : "Could not submit"}
-              </h2>
-              <p className="mb-0 mt-1 text-sm leading-relaxed text-slate-600">
-                {submitIssue.kind === "long_stay"
-                  ? "Long stay is not switched on for this owner yet. Your listing is saved; submit once NoLSAF approves."
-                  : submitIssue.message}
-              </p>
-              <div className="mt-5 flex gap-2">
-                {submitIssue.kind === "long_stay" && adapter.longStayRequestHref ? (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => setSubmitIssue(null)}
-                      className="h-9 flex-1 rounded-md border border-solid border-slate-200 bg-white text-sm font-semibold text-slate-700 transition hover:bg-slate-50"
-                    >
-                      Later
-                    </button>
-                    <a
-                      href={adapter.longStayRequestHref}
-                      className="inline-flex h-9 flex-1 items-center justify-center gap-1.5 rounded-md bg-[#02665e] text-sm font-semibold text-white no-underline transition hover:bg-[#02554e] hover:no-underline"
-                    >
-                      Check request
-                      <ArrowRight className="h-4 w-4" />
-                    </a>
-                  </>
-                ) : submitIssue.kind === "photos" ? (
-                  <button
-                    type="button"
-                    onClick={() => { setSubmitIssue(null); scrollToStep(5, true); }}
-                    className="inline-flex h-9 flex-1 items-center justify-center gap-1.5 rounded-md border-0 bg-[#02665e] text-sm font-semibold text-white transition hover:bg-[#02554e]"
-                  >
-                    Go to photos
-                    <ArrowRight className="h-4 w-4" />
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => setSubmitIssue(null)}
-                    className="h-9 flex-1 rounded-md border-0 bg-[#02665e] text-sm font-semibold text-white transition hover:bg-[#02554e]"
-                  >
-                    Got it
-                  </button>
-                )}
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
+      {submitIssue ? (
+        <SubmitIssueDialog
+          issue={submitIssue}
+          onClose={() => setSubmitIssue(null)}
+          onStep={(step) => { setSubmitIssue(null); scrollToStep(step, true); }}
+          onRetry={() => { setSubmitIssue(null); setResubmit(true); }}
+          onDate={(day) => { setSubmitIssue(null); setLongStayTerms((terms) => ({ ...terms, availableFrom: day })); setResubmit(true); }}
+          requestHref={adapter.longStayRequestHref}
+          leaveHref={adapter.mode === "assisted" ? adapter.doneHref() : undefined}
+        />
+      ) : null}
     </div>
     </LongStayApiBaseContext.Provider>
   );

@@ -19,7 +19,8 @@ export async function payoutTrail(ids: number[]) {
       orderBy: { id: "desc" }, select: { tenancyId: true, type: true, data: true, createdAt: true },
     }),
     prisma.disbursement.findMany({
-      where: { sourceType: "TENANCY", sourceId: { in: ids }, currency: "TZS" },
+      // A transfer stopped before sending never reached the provider: it is not a failed transfer.
+      where: { sourceType: "TENANCY", sourceId: { in: ids }, currency: "TZS", NOT: { status: "FAILED", submittedAt: null } },
       orderBy: { id: "desc" }, select: transferSelect,
     }),
   ]);

@@ -15,6 +15,7 @@
  */
 import { TenancyError } from "./tenancyService.js";
 import { cancellationOf } from "./revenueFigures.js";
+import { openReports } from "./problems.js";
 import { applyClaimRecovery, planClaimRecovery, revertClaimRecovery } from "./claims.js";
 
 const PAYABLE_TENANCY_STATUSES = ["ACTIVE", "ENDING", "ENDED", "OVERDUE"];
@@ -89,15 +90,19 @@ export async function approveTenancyPayout(
   if (!account) throw new TenancyError("The landlord has no verified mobile money account to pay into.", 409);
 
   // The landlord's unpaid claims on other tenancies come out of this payout first.
-  const recovery = await planClaimRecovery(db, tenancy.landlordId, tenancy.currency, gross, tenancy.id);
-  const net = Math.round((gross - recovery.total) * 100) / 100;
+  // A deduction kept from an earlier, stopped approval still counts (payoutStop.ts).
+  const kept = Math.max(0, Number(tenancy.payoutDeduction ?? 0));
+  const available = Math.max(0, Math.round((gross - kept) * 100) / 100);
+  const recovery = await planClaimRecovery(db, tenancy.landlordId, tenancy.currency, available, tenancy.id);
+  const deduction = Math.round((kept + recovery.total) * 100) / 100;
+  const net = Math.round((available - recovery.total) * 100) / 100;
   const netTzs = settlementTzs(tenancy, net);
   if (netTzs == null || (net > 0 && netTzs < 1)) throw new TenancyError("The settlement cannot cover a whole TZS transfer.", 409);
   const flipped = await db.tenancy.updateMany({
     where: { id: tenancy.id, payoutStatus: tenancy.payoutStatus, version: tenancy.version },
     data: net > 0
-      ? { payoutStatus: "APPROVED", payoutDeduction: recovery.total || null, version: { increment: 1 } }
-      : { payoutStatus: "RELEASED", payoutDeduction: recovery.total, payoutAmount: 0, payoutSentTzs: 0, payoutReleasedAt: new Date(), version: { increment: 1 } },
+      ? { payoutStatus: "APPROVED", payoutDeduction: deduction || null, version: { increment: 1 } }
+      : { payoutStatus: "RELEASED", payoutDeduction: deduction, payoutAmount: 0, payoutSentTzs: 0, payoutReleasedAt: new Date(), version: { increment: 1 } },
   });
   if (flipped.count !== 1) throw new TenancyError("This payout changed a moment ago. Refresh.", 409);
   await applyClaimRecovery(db, recovery.allocations);
@@ -113,6 +118,10 @@ export async function approveTenancyPayout(
     // Put everything back so the admin can try again once the cause is fixed.
     await db.tenancy.updateMany({ where: { id: tenancy.id, payoutStatus: "APPROVED" }, data: { payoutStatus: tenancy.payoutStatus, payoutDeduction: tenancy.payoutDeduction ?? null } });
     await revertClaimRecovery(db, recovery.allocations);
+    // Closes the deduction above, so stopping a later payout cannot give it back twice.
+    if (recovery.allocations.length) {
+      await db.tenancyEvent.create({ data: { tenancyId: tenancy.id, actorId: adminId, actorRole: "ADMIN", type: "PAYOUT_DEDUCTION", data: { allocations: [], total: 0, reversed: true } } });
+    }
     throw error;
   }
 }
@@ -128,9 +137,26 @@ export async function tenancyPayoutSource(db: any, tenancyId: number) {
   if (!tenancy) return { ok: false as const, reason: "not found" };
   if (tenancy.payoutStatus !== "APPROVED") return { ok: false as const, reason: `payoutStatus is ${tenancy.payoutStatus}, not APPROVED` };
   if (!payable(tenancy)) return { ok: false as const, reason: `status is ${tenancy.status}` };
+  // Danger reported: nobody is paid until NoLSAF has closed the report.
+  if ((await openReports(db, [tenancy.id])).some((r) => r.severity === "EMERGENCY")) return { ok: false as const, reason: "a danger report is open; close it first" };
   const amount = settlementTzs(tenancy, landlordPayoutOf(tenancy));
   if (amount == null || amount <= 0) return { ok: false as const, reason: "no verified TZS payout amount" };
   return { ok: true as const, payeeUserId: tenancy.landlordId as number, amount, currency: "TZS" };
+}
+
+/**
+ * The last look before money leaves: why this transfer must not be sent now,
+ * or null. Takes a lock on the tenancy, so a problem reported at the same
+ * moment either lands first and stops the transfer, or waits until it is sent.
+ */
+export async function tenancySendRefusal(tx: any, disbursement: { sourceId: number; amount: unknown; currency: string }, payeeUserId: number): Promise<string | null> {
+  await tx.$queryRaw`SELECT id FROM tenancy WHERE id = ${disbursement.sourceId} FOR UPDATE`;
+  const source = await tenancyPayoutSource(tx, disbursement.sourceId);
+  if (!source.ok) return source.reason;
+  if (source.payeeUserId !== payeeUserId || source.currency !== disbursement.currency || source.amount !== Number(disbursement.amount)) {
+    return "the payee or the amount owed changed";
+  }
+  return null;
 }
 
 /** Ledger write-back when a TENANCY disbursement is PAID. Idempotent. */

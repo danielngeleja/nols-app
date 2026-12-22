@@ -1,6 +1,6 @@
 "use client";
 
-import LongStayRequestCard, { type PublicLongStay } from "./LongStayRequestCard";
+import LongStayRequestCard from "./LongStayRequestCard";
 import LongStayInspectionReport from "./LongStayInspectionReport";
 import LongStayHomeLayout, { bedroomBedsLabel } from "./LongStayHomeLayout";
 import PropertyOfferings, { isParkingAmenity } from "./PropertyOfferings";
@@ -135,7 +135,7 @@ type PublicPropertyDetail = {
   id: number;
   /** NIGHTLY or LONG_STAY (docs/LONG_STAY_RENTALS.md). */
   rentalMode?: "NIGHTLY" | "LONG_STAY";
-  longStay?: PublicLongStay | null;
+  longStay?: PublicMonthlyAddon | null;
   /** A nightly listing that also rents by the month (section 16). */
   monthly?: PublicMonthlyAddon | null;
   /** Event hire on this stay, present only when NoLSAF approved it (nightly stays). */
@@ -2102,7 +2102,8 @@ export default function PublicPropertyDetailPage() {
   const [monthlyPick, setMonthlyPick] = useState<string | null>(null);
   const monthlyOffer = useMemo(() => withMonthlyOption(property?.monthly, monthlyPick), [property?.monthly, monthlyPick]);
   const monthlyAddon = monthlySelected ? monthlyOffer : null;
-  const activeTerms = monthlyAddon || property?.longStay;
+  const monthlyHome = useMemo(() => withMonthlyOption(property?.longStay, monthlyPick), [property?.longStay, monthlyPick]);
+  const activeTerms = monthlyAddon || monthlyHome;
   const isLongStay = property?.rentalMode === "LONG_STAY" || !!monthlyAddon;
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -2459,21 +2460,21 @@ export default function PublicPropertyDetailPage() {
   // Monthly add-on on one room or unit type: only that one is the tenant's, with how many the
   // listing has of it and how many go by the month (the nightly room list is hidden on Monthly).
   const monthlyRoomRows = useMemo(() => {
-    const room = monthlyAddon?.room;
+    const room = activeTerms?.room;
     if (!room) return [];
     const same = (a: unknown, b: unknown) => String(a ?? "").trim().toLowerCase() === String(b ?? "").trim().toLowerCase();
     const exact = roomRows.find(row => row.roomCode && same(row.roomCode, room.code));
     const named = roomRows.filter(row => same(row.roomType, room.label));
     const row = exact ?? (named.length === 1 && !named[0].roomCode ? named[0] : undefined);
     return row ? [{ ...row, roomsCount: room.total ?? row.roomsCount, monthlyCount: room.monthly ?? 1 }] : [];
-  }, [roomRows, monthlyAddon?.room]);
-  const monthlyExtras = monthlyAddon?.residencyRules?.monthlyAmenities?.find(group =>
-    group.roomCode === (monthlyAddon.room?.code ?? null))?.items;
+  }, [roomRows, activeTerms?.room]);
+  const monthlyExtras = activeTerms?.residencyRules?.monthlyAmenities?.find(group =>
+    group.roomCode === (activeTerms.room?.code ?? null))?.items;
   const layoutRows = useMemo(() => {
-    const rows = monthlyAddon?.room ? monthlyRoomRows : roomRows;
+    const rows = activeTerms?.room ? monthlyRoomRows : roomRows;
     if (!monthlyExtras?.length) return rows;
     return rows.map(row => ({ ...row, amenities: [...new Set([...row.amenities, ...monthlyExtras])] }));
-  }, [monthlyAddon?.room, monthlyRoomRows, roomRows, monthlyExtras]);
+  }, [activeTerms?.room, monthlyRoomRows, roomRows, monthlyExtras]);
 
   // Guest-facing nightly price per room type, matched the same way the confirm
   // page matches it (room code first, then room type name), so the base stay
@@ -3292,7 +3293,7 @@ export default function PublicPropertyDetailPage() {
                             <Sparkles className="h-3 w-3" aria-hidden /> New on NoLSAF
                           </span>
                         )}
-                        {isLongStay && !monthlyAddon?.room && roomRows.length > 0 ? (
+                        {isLongStay && !activeTerms?.room && roomRows.length > 0 ? (
                           <a href="#roomsSection" className="inline-flex min-h-8 items-center gap-1.5 rounded-sm px-2 text-[13px] font-semibold text-[#28645a] underline underline-offset-4 hover:bg-[#edf6f3] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#39796d]">
                             <LayoutGrid className="size-3.5" aria-hidden /> View home layout
                           </a>
@@ -3416,7 +3417,7 @@ export default function PublicPropertyDetailPage() {
         <div className="mt-6 grid grid-cols-1 lg:grid-cols-3 gap-6">
           {/* Main */}
           <div className="lg:col-span-2 space-y-6">
-            {isLongStay && !monthlyAddon?.room && roomRows.length > 0 ? (
+            {isLongStay && !activeTerms?.room && roomRows.length > 0 ? (
               <LongStayHomeLayout
                 homes={layoutRows}
                 totalBedrooms={property.totalBedrooms}
@@ -3427,20 +3428,20 @@ export default function PublicPropertyDetailPage() {
             {/* Key facts. A hotel is booked by the room, so building-wide guest and
                 bathroom totals mean nothing to a guest there: show rooms and room
                 types. A home is booked whole: show guests, bedrooms, bathrooms. */}
-            {monthlyAddon?.room && !monthlyRoomRows.length && (
+            {activeTerms?.room && !monthlyRoomRows.length && (
               <section aria-label="Monthly accommodation" className="flex items-center gap-3 rounded-xl border border-solid border-[#d9e9e6] bg-[#f4faf8] p-3">
                 <Building2 className="size-5 shrink-0 text-[#02665e]" aria-hidden />
                 <div className="min-w-0">
-                  <h2 className="m-0 break-words text-[15px] font-semibold leading-5 text-slate-900">{monthlyAddon.room.label}</h2>
+                  <h2 className="m-0 break-words text-[15px] font-semibold leading-5 text-slate-900">{activeTerms.room.label}</h2>
                   <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs text-slate-700">
-                    <span>{(monthlyAddon.room.total ?? 0) > 1 ? <>Up to {monthlyAddon.room.monthly ?? 1} of {monthlyAddon.room.total} offered monthly</> : "Monthly stay"}</span>
-                    {monthlyAddon.residencyRules && <span className="inline-flex items-center gap-1"><UsersRound className="size-4 text-[#02665e]" aria-hidden />Up to {monthlyAddon.residencyRules.maxOccupants}</span>}
+                    <span>{(activeTerms.room.total ?? 0) > 1 ? <>Up to {activeTerms.room.monthly ?? 1} of {activeTerms.room.total} offered monthly</> : "Monthly stay"}</span>
+                    {activeTerms.residencyRules && <span className="inline-flex items-center gap-1"><UsersRound className="size-4 text-[#02665e]" aria-hidden />Up to {activeTerms.residencyRules.maxOccupants}</span>}
                   </div>
                 </div>
               </section>
             )}
             {/* The room or unit let by the month: its bedrooms and beds, as a monthly home shows them */}
-            {monthlyAddon?.room && monthlyRoomRows.length > 0 ? (
+            {activeTerms?.room && monthlyRoomRows.length > 0 ? (
               <LongStayHomeLayout
                 homes={layoutRows}
                 totalBedrooms={null}
@@ -3448,7 +3449,7 @@ export default function PublicPropertyDetailPage() {
                 maxOccupants={activeTerms?.residencyRules?.maxOccupants}
               />
             ) : null}
-            {(!isLongStay || (!monthlyAddon?.room && roomRows.length === 0)) && (() => {
+            {(!isLongStay || (!activeTerms?.room && roomRows.length === 0)) && (() => {
               const roomTypeCount = Array.isArray(property.roomsSpec) ? property.roomsSpec.length : 0;
               const style = listingBookingStyle(property.roomsSpec);
               const entireUnit = style === "ENTIRE";
@@ -3608,7 +3609,7 @@ export default function PublicPropertyDetailPage() {
             </div>
             )}
             {isLongStay ? (
-              <PropertyOfferings included={servicesByCategory.included} available={servicesByCategory.available} key={monthlyAddon?.room?.code ?? "home"} units={layoutRows.length || !monthlyExtras?.length ? layoutRows : [{ roomType: monthlyAddon?.room?.label ?? "Whole home", amenities: monthlyExtras, bathItems: [] }]} selectedUnit={!!monthlyAddon?.room} />
+              <PropertyOfferings included={servicesByCategory.included} available={servicesByCategory.available} key={activeTerms?.room?.code ?? "home"} units={layoutRows.length || !monthlyExtras?.length ? layoutRows : [{ roomType: activeTerms?.room?.label ?? "Whole home", amenities: monthlyExtras, bathItems: [] }]} selectedUnit={!!activeTerms?.room} />
             ) : (
               <ShortStayServices included={servicesByCategory.included} available={servicesByCategory.available} />
             )}
@@ -3662,8 +3663,31 @@ export default function PublicPropertyDetailPage() {
           {/* Side / CTA */}
           <aside className="lg:sticky lg:top-24 h-fit space-y-6">
             {/* Booking card: price, dates, live availability and the next step, in reading order */}
-            {property.rentalMode === "LONG_STAY" && property.longStay ? (
-              <LongStayRequestCard propertySlug={property.slug} propertyTitle={displayTitle(property.title)} longStay={property.longStay} />
+            {property.rentalMode === "LONG_STAY" && monthlyHome ? (
+              <div className="space-y-3">
+                {monthlyHome.room && (
+                  <section aria-label="Monthly units" className="overflow-hidden rounded-lg border border-slate-200 bg-white text-slate-950">
+                    <h3 className="m-0 flex items-center justify-between px-4 py-3 text-sm font-semibold">
+                      {(monthlyHome.options?.length ?? 0) > 1 ? "Choose your unit" : "Your unit"}
+                      <span className="text-xs font-normal text-slate-500">Rent per month</span>
+                    </h3>
+                    {monthlyHome.options?.map(option => {
+                      const room = option.room;
+                      if (!room) return null;
+                      const picked = monthlyHome.room?.code === room.code;
+                      return <button key={room.code} type="button" aria-pressed={picked} onClick={() => setMonthlyPick(room.code)}
+                        className={"flex w-full items-center gap-3 border-0 border-t border-solid border-slate-100 px-4 py-3 text-left text-sm transition-colors " + (picked ? "bg-teal-50 text-teal-900" : "bg-white hover:bg-slate-50")}>
+                        <span aria-hidden className={"size-4 shrink-0 rounded-full border-solid " + (picked ? "border-[5px] border-teal-700" : "border border-slate-300")} />
+                        <span className="min-w-0 flex-1 break-words font-semibold">{room.label || room.code}
+                          <span className="block text-xs font-normal text-slate-600">{option.availableNow ? "Available now" : option.availableFrom ? "From " + new Date(option.availableFrom).toLocaleDateString("en-GB", {day:"numeric", month:"short", year:"numeric", timeZone:"UTC"}) : "No dates available"}</span>
+                        </span>
+                        <strong className="tabular-nums">TZS {option.monthlyRent.toLocaleString("en-US")}</strong>
+                      </button>;
+                    })}
+                  </section>
+                )}
+                <LongStayRequestCard key={monthlyHome.room?.code ?? "home"} propertySlug={property.slug} propertyTitle={[displayTitle(property.title), monthlyHome.room?.label].filter(Boolean).join(" · ")} longStay={monthlyHome} roomCode={monthlyHome.room?.code ?? null} />
+              </div>
             ) : (
               <NightOrMonth by={monthlyAddon ? "month" : "night"} onChange={chooseStay} monthly={monthlyOffer} options={property.monthly?.options} onPick={pickMonthlyUnit} comparisonNightly={matchedNightly} nightlyFrom={roomNightlyPrice(selectedRoomCode) ?? finalBasePrice} propertySlug={property.slug} propertyTitle={displayTitle(property.title)}>
               {(() => {

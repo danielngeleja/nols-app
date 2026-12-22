@@ -4,6 +4,8 @@
  * GET  /api/owner/long-stay/eligibility   is long stay switched on for me, and the allowed options
  * POST /api/owner/long-stay/quote         what a tenant pays and what I receive, computed on the server
  * POST /api/owner/long-stay/lease-preview the full lease for my draft terms, with sample names and dates
+ * GET  /api/owner/long-stay/homes         my monthly homes: where each stands, what is let, what I earn
+ * PUT  /api/owner/long-stay/homes/:key/terms   rent and terms of a monthly-only home (a live home goes to NoLSAF for review)
  * GET  /api/owner/long-stay/tenancies     reservations and tenancies on my homes (scope=open|closed)
  * GET  /api/owner/long-stay/tenancies/:ref
  * POST /api/owner/long-stay/tenancies/:ref/offer/accept      confirm a reservation (within 24h): freezes the money and the lease
@@ -36,10 +38,13 @@ import multer from "multer";
 import { sanitizeText } from "../lib/sanitize.js";
 import { deleteVisitPhoto, uploadVisitPhoto } from "../lib/salesVisitPhotos.js";
 import { inspectionHistory } from "../lib/longStay/inspectionHistory.js";
-import { InspectionError, isInspectionRef, inheritedAmenities, publicInspectionReport } from "../lib/longStay/inspection.js";
+import { InspectionError, inspectionCurrent, isInspectionRef, inheritedAmenities, publicInspectionReport, requestInspection } from "../lib/longStay/inspection.js";
 import { addonEligibilityRefusal, addonRoomOptions, addonSaveSchema, addonSettingsSchema, addonView, saveAddon, submitAddon, turnOffAddon, updateAddonSettings, withdrawAddon } from "../lib/longStay/addon.js";
+import { ownerMonthlyHomes } from "../lib/longStay/ownerHomes.js";
+import { homeTermsSchema, saveHomeTerms } from "../lib/longStay/homeTerms.js";
+import { cacheKeys, invalidateCache } from "../lib/performance.js";
 import { audit as writeAudit } from "../lib/audit.js";
-import { notifyAdmins, notifyUser } from "../lib/notifications.js";
+import { notifyAdmins, notifyOwner, notifyUser } from "../lib/notifications.js";
 import { LEASE_VERSION } from "../lib/longStay/lease.js";
 import { sampleLeaseText } from "../lib/longStay/leasePreview.js";
 import { rawLivingRulesFor } from "../lib/longStay/offerService.js";
@@ -90,8 +95,13 @@ router.post("/lease-preview", asyncHandler(async (req: AuthedRequest, res: Respo
   const today = todayInEat();
   let terms;
   try {
-    terms = parseLongStayTerms({ ...(body.data.terms as any), availableFrom: (body.data.terms as any)?.availableFrom || today }, today);
+    // A home may already be available. Advance only the sample lease, never the saved terms.
+    const draft = body.data.terms as Record<string, unknown> | null;
+    const from = draft?.availableFrom;
+    const day = from == null || from === "" ? today : z.iso.date().parse(from);
+    terms = parseLongStayTerms({ ...draft, availableFrom: day < today ? today : day }, today);
   } catch (error: any) {
+    if (error instanceof z.ZodError) return res.status(400).json({ error: "Choose a valid availability date." });
     return res.status(400).json({ error: error?.message || "Finish the monthly terms first." });
   }
   const owner = await prisma.user.findUnique({ where: { id: req.user!.id }, select: { fullName: true, name: true } });
@@ -151,6 +161,41 @@ function sendListingError(res: Response, error: unknown): boolean {
   }
   return false;
 }
+
+router.get("/homes", asyncHandler(async (req: AuthedRequest, res: Response) => {
+  res.setHeader("Cache-Control", "private, no-store");
+  return res.json(await ownerMonthlyHomes(prisma, req.user!.id));
+}) as RequestHandler);
+
+router.put("/homes/:key/terms", noSupportSession, asyncHandler(async (req: AuthedRequest, res: Response) => {
+  const property = await ownListing(req, res);
+  if (!property) return;
+  const body = homeTermsSchema.safeParse(req.body ?? {});
+  if (!body.success) return res.status(400).json({ error: "Check the monthly rent and terms." });
+  const { id } = property;
+  try {
+    const saved = await prisma.$transaction(async tx => {
+      await lockPropertyCalendar(tx, id);
+      return saveHomeTerms(tx, id, req.user!.id, body.data);
+    });
+    if (saved.changed) await audit(req, "LONG_STAY_HOME_TERMS_SAVED", id, { status: saved.status });
+    await Promise.all([invalidateCache(cacheKeys.property(id)), invalidateCache("properties:list:*"), invalidateCache(cacheKeys.adminSummary())]).catch(() => undefined);
+    if (saved.sentForReview) {
+      const data = { propertyId: id, propertyTitle: saved.title, ownerId: req.user!.id };
+      await Promise.all([notifyAdmins("property_submitted", data), notifyOwner(req.user!.id, "property_submitted", data)]).catch(() => undefined);
+      // New terms do not undo a visit that already passed.
+      const passed = await prisma.longStayInspection.findFirst({ where: { propertyId: id, status: "PASSED" }, orderBy: { reviewedAt: "desc" } });
+      if (!inspectionCurrent(passed, todayInEat())) {
+        const opened = await requestInspection(prisma, id, "FIRST").catch(() => null);
+        if (opened?.created) await notifyAdmins("long_stay_inspection_needed", { inspectionId: opened.inspection.id, inspectionRef: opened.inspection.publicRef, propertyTitle: saved.title }).catch(() => undefined);
+      }
+    }
+    return res.json({ status: saved.status, sentForReview: saved.sentForReview });
+  } catch (error) {
+    if (sendListingError(res, error)) return;
+    throw error;
+  }
+}) as RequestHandler);
 
 // Include pending homes here. The approved-home calendar cannot show a failed first visit.
 router.get("/inspections", asyncHandler(async (req: AuthedRequest, res: Response) => {

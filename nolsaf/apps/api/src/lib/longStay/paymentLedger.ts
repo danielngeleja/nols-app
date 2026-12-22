@@ -8,6 +8,7 @@
  *   - a risk assessment with the reasons, so an admin sees why a row is red.
  * Pure: the route loads the rows, this file only reads them.
  */
+import { refundDueOf } from "./revenueFigures.js";
 
 export type RiskLevel = "HIGH" | "MEDIUM" | "LOW";
 export type RiskFlag = { code: string; level: "HIGH" | "MEDIUM"; text: string };
@@ -162,7 +163,7 @@ export function ledgerRow(t: any, ctx: LedgerContext, landlordPayout: number) {
       payoutDeduction: num(t.payoutDeduction) ?? 0,
       payoutReleasedAt: iso(t.payoutReleasedAt),
       nolsafKeeps,
-      refund: t.payoutStatus === "REFUND_DUE" || refunded ? { amount: paid ?? 0, done: refunded } : null,
+      refund: t.payoutStatus === "REFUND_DUE" || refunded ? { amount: refundDueOf({ ...t, paidAmount: paid }), done: refunded } : null,
     },
     balance: {
       expected: num(t.balanceDue) ?? 0,

@@ -101,7 +101,7 @@ export function RoomsStep({
 }: {
   /** The monthly terms card, shown after the home is described. */
   longStaySlot?: ReactNode;
-  /** True when the home is let by the month: whole place only, no nightly price. */
+  /** Monthly rentals set rates in the inventory panel. */
   monthly?: boolean;
   isVisible: boolean;
   sectionRef: (el: HTMLElement | null) => void;
@@ -194,7 +194,7 @@ export function RoomsStep({
   const bedsOk = bedsPerRoom > 0;
   const roomImagesOk = (roomImages?.length ?? 0) >= 3;
   const MIN_PRICE = 5000; // Minimum price in TZS
-  const priceOk = Number(pricePerNight) >= MIN_PRICE;
+  const priceOk = monthly || Number(pricePerNight) >= MIN_PRICE;
 
   const isMultiStorey = buildingType === "multi_storey";
   const floorsCountNum = Number(totalFloors);
@@ -219,15 +219,14 @@ export function RoomsStep({
 
   const floorsOk = !isMultiStorey || (roomFloors.length > 0 && roomsCountOk && floorDistSum === roomCountNum);
   const capacityOk = Number.isInteger(Number(roomMaxGuests)) && Number(roomMaxGuests) >= 1 && Number(roomMaxGuests) <= 99;
-  const guestPricingOk = unitPricingMode === "FLAT" || (Number.isInteger(Number(unitIncludedGuests)) && Number(unitIncludedGuests) >= 1 && Number(unitIncludedGuests) < Number(roomMaxGuests) && Number(unitExtraGuestFee) > 0);
+  const guestPricingOk = monthly || unitPricingMode === "FLAT" || (Number.isInteger(Number(unitIncludedGuests)) && Number(unitIncludedGuests) >= 1 && Number(unitIncludedGuests) < Number(roomMaxGuests) && Number(unitExtraGuestFee) > 0);
   const canAddRoomType = roomTypeOk && roomsCountOk && bedsOk && capacityOk && guestPricingOk && roomImagesOk && priceOk && floorsOk;
   const roomSetupOk = roomTypeOk && roomsCountOk && bedsOk && floorsOk;
   const requiredChecks = [
     { label: "Room type", done: roomTypeOk },
     { label: "Rooms, beds & guests", done: roomsCountOk && bedsOk && capacityOk && floorsOk },
     { label: "3 photos", done: roomImagesOk },
-    { label: "Nightly price", done: priceOk },
-    { label: "Guest pricing", done: guestPricingOk },
+    ...(monthly ? [] : [{ label: "Nightly price", done: priceOk }, { label: "Guest pricing", done: guestPricingOk }]),
   ];
   const completedChecks = requiredChecks.filter((item) => item.done).length;
   const savedRoomsTotal = (definedRooms || []).reduce((sum, r) => sum + (Number(r?.roomsCount) || 0), 0);
@@ -872,7 +871,7 @@ export function RoomsStep({
                 </div>
 
                 <aside className="ap-split-side">
-                  {(() => {
+                  {!monthly && (() => {
                     const roomGuests = capacityOk ? Number(roomMaxGuests) : 0;
                     const roomName = roomTypeOk ? roomType : "room";
                     const ruleText = !priceOk
@@ -1036,7 +1035,7 @@ export function RoomsStep({
                               </span>
                               <span className="block truncate text-[11.5px] text-white/55">{meta}</span>
                             </span>
-                            {Number(r.pricePerNight) > 0 ? (
+                            {!monthly && Number(r.pricePerNight) > 0 ? (
                               <span className="ap-saved-price">
                                 <strong>TZS {Number(r.pricePerNight).toLocaleString("en-US")}</strong>
                                 <span>per night</span>
@@ -1123,13 +1122,10 @@ export function RoomsStep({
                                 <div><dt>Smoking</dt><dd>{r.smoking === "yes" ? "Allowed" : "Not allowed"}</dd></div>
                                 {r.towelColor ? <div><dt>Towel colour</dt><dd>{r.towelColor}</dd></div> : null}
                                 {distLabel ? <div><dt>Floors</dt><dd>{distLabel}</dd></div> : null}
-                                <div><dt>Nightly rate</dt><dd className="font-mono tabular-nums">TZS {Number(r.pricePerNight || 0).toLocaleString("en-US")}</dd></div>
-                                <div>
-                                  <dt>All rooms, one night</dt>
-                                  <dd className="font-mono tabular-nums">
-                                    TZS {(Number(r.pricePerNight || 0) * (Number(r.roomsCount) || 0)).toLocaleString("en-US")}
-                                  </dd>
-                                </div>
+                                {!monthly && <>
+                                  <div><dt>Nightly rate</dt><dd className="font-mono tabular-nums">TZS {Number(r.pricePerNight || 0).toLocaleString("en-US")}</dd></div>
+                                  <div><dt>All rooms, one night</dt><dd className="font-mono tabular-nums">TZS {(Number(r.pricePerNight || 0) * Number(r.roomsCount || 0)).toLocaleString("en-US")}</dd></div>
+                                </>}
                               </dl>
 
                               {[
@@ -1175,6 +1171,7 @@ export function RoomsStep({
         </div>
       )}
 
+      {isVisible && longStaySlot}
       {isVisible && (
         <StepFooter
           onPrev={goToPreviousStep}

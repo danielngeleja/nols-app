@@ -7,7 +7,7 @@
  * server's fee calculator; the popup only adds up what the server returns and
  * the landlord's own estimates. The server validates every field again.
  */
-import { type ChangeEvent, useEffect, useMemo, useState } from "react";
+import { type ChangeEvent, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Banknote, CalendarRange, Check, Droplets, FileText, Home, Info, Minus, Moon, Pencil, Plus, ShieldCheck, Wallet, Wifi, X, Zap } from "lucide-react";
 import apiClient from "@/lib/apiClient";
@@ -325,7 +325,24 @@ function Total({ label, value, strong }: { label: string; value: string; strong?
 
 const TERM_CHOICES = [3, 6, 12, 24] as const;
 
-export function LongStayTermsDialog({ open, value, onClose, onSave, subtitle }: { open: boolean; value: LongStayTermsDraft; onClose: () => void; onSave: (next: LongStayTermsDraft) => void; subtitle?: string }) {
+/** One unit type's own monthly rent, when a home has several types on shared terms. */
+export type UnitRent = { code: string; label: string; rent: Num };
+
+const TERM_SECTIONS = ["Rent", "Lease", "Discount", "Bills", "Deposit", "Home and rules"];
+
+export function LongStayTermsDialog({ open, value, onClose, onSave, subtitle, units, live }: {
+  open: boolean; value: LongStayTermsDraft; onClose: () => void; onSave: (next: LongStayTermsDraft, rents: Record<string, number>) => void; subtitle?: string;
+  units?: UnitRent[];
+  /** Editing terms that are already saved: Save waits for a real, complete change and reports back here. */
+  live?: { saving: boolean; error: string; note: string; saveLabel: string; more?: React.ReactNode };
+}) {
+  const several = (units?.length ?? 0) > 1;
+  const [unitRents, setUnitRents] = useState<Record<string, Num>>({});
+  const [unitCode, setUnitCode] = useState("");
+  const [baseline, setBaseline] = useState("");
+  const [section, setSection] = useState(0);
+  const formRef = useRef<HTMLDivElement>(null);
+  const busy = Boolean(live?.saving);
   const [draft, setDraft] = useState<LongStayTermsDraft>(() => editableTerms(value));
   // null = not decided yet (required), false = no discount, true = offers one.
   const [offerDiscount, setOfferDiscount] = useState<boolean | null>(null);
@@ -334,7 +351,13 @@ export function LongStayTermsDialog({ open, value, onClose, onSave, subtitle }: 
   const [pane, setPane] = useState<"terms" | "totals">("terms");
   useEffect(() => {
     if (open) {
-      setDraft(editableTerms(value));
+      const start = editableTerms(value);
+      const rents = Object.fromEntries((units ?? []).map((u) => [u.code, value.currency === "TZS" ? u.rent : ""] as [string, Num]));
+      setDraft(several ? { ...start, monthlyRent: rents[units![0].code] } : start);
+      setUnitRents(rents);
+      setUnitCode(units?.[0]?.code ?? "");
+      setBaseline(JSON.stringify([{ ...start, monthlyRent: several ? "" : start.monthlyRent }, rents]));
+      setSection(0);
       setPane("terms");
       setOfferDiscount(Number(value.discounts.m6) || Number(value.discounts.m12) ? true : value.discountDecided ? false : null);
       setPreviewTerm(value.minTermMonths);
@@ -343,12 +366,12 @@ export function LongStayTermsDialog({ open, value, onClose, onSave, subtitle }: 
   }, [open]);
   useEffect(() => {
     if (!open) return;
-    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") onClose(); };
+    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape" && !busy) onClose(); };
     const previous = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     window.addEventListener("keydown", onKey);
     return () => { window.removeEventListener("keydown", onKey); document.body.style.overflow = previous; };
-  }, [open, onClose]);
+  }, [open, onClose, busy]);
 
   // The preview term follows the lease limits as they change.
   const maxTerm = draft.maxTermMonths ?? 24;
@@ -358,8 +381,11 @@ export function LongStayTermsDialog({ open, value, onClose, onSave, subtitle }: 
   const totals = totalsOf(draft, quote);
   const c = "TZS";
   const rent = Number(draft.monthlyRent) || 0;
-  const today = new Date().toISOString().slice(0, 10);
-  const yearOut = new Date(Date.now() + 365 * 86_400_000).toISOString().slice(0, 10);
+  // Calendar limits and the Now shortcut must use the same day as the API (EAT).
+  const eatNow = Date.now() + 3 * 3_600_000;
+  const today = new Date(eatNow).toISOString().slice(0, 10);
+  const yearOut = new Date(eatNow + 365 * 86_400_000).toISOString().slice(0, 10);
+  const pastStart = Boolean(draft.availableFrom && draft.availableFrom < today);
   const d6 = Number(draft.discounts.m6) || 0;
   const d12 = Number(draft.discounts.m12) || 0;
   const discountBad = d6 > 30 || d12 > 30 || Boolean(d6 && d12 && d12 < d6);
@@ -369,8 +395,8 @@ export function LongStayTermsDialog({ open, value, onClose, onSave, subtitle }: 
   const billsOpen = UTILITIES.filter(([k]) => draft.utilities[k] == null).length;
   const billsDone = billsOpen === 0;
   const missing = [
-    !(rent > 0) ? "Rent" : null,
-    !draft.availableFrom ? "Available from" : null,
+    !(rent > 0) || (several && units!.some((u) => !(Number(unitRents[u.code]) > 0))) ? "Rent" : null,
+    !draft.availableFrom || pastStart ? "Available from" : null,
     !discountDone ? "Discount" : null,
     !billsDone ? "Bills" : null,
     draft.securityDepositMonths == null ? "Deposit" : null,
@@ -385,9 +411,28 @@ export function LongStayTermsDialog({ open, value, onClose, onSave, subtitle }: 
   const set = <K extends keyof LongStayTermsDraft>(key: K, next: LongStayTermsDraft[K]) => setDraft((d) => ({ ...d, [key]: next }));
   const m = (n: number) => money(n, c);
   const tenantBills = UTILITIES.filter(([k]) => draft.utilities[k] === "TENANT");
+  const setRent = (next: Num) => { set("monthlyRent", next); if (several) setUnitRents((all) => ({ ...all, [unitCode]: next })); };
+  const pickUnit = (code: string) => { setUnitCode(code); set("monthlyRent", unitRents[code] ?? ""); };
+  const changed = JSON.stringify([{ ...draft, monthlyRent: several ? "" : draft.monthlyRent }, unitRents]) !== baseline;
+  const lowest = Math.min(...Object.values(unitRents).map(Number).filter((x) => x > 0));
+  const ready = [rent > 0 && !missing.includes("Rent"), Boolean(draft.availableFrom) && !pastStart, discountDone, billsDone, draft.securityDepositMonths != null,
+    draft.furnished != null && draft.noticePeriodDays != null && draft.petsAllowed != null && Number(draft.maxOccupants) >= 1 && draft.balanceMethods.length > 0];
+  const jump = (index: number) => {
+    const form = formRef.current;
+    const target = form?.querySelector<HTMLElement>(`[data-terms-section="${index + 1}"]`);
+    if (form && target) form.scrollTo({ top: target.offsetTop - form.offsetTop - 12, behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    setSection(index);
+  };
+  const onFormScroll = () => {
+    const form = formRef.current;
+    if (!form) return;
+    const atEnd = form.scrollTop + form.clientHeight >= form.scrollHeight - 4;
+    const tops = Array.from(form.querySelectorAll<HTMLElement>("[data-terms-section]")).map((el) => el.offsetTop - form.offsetTop);
+    setSection(atEnd ? tops.length - 1 : Math.max(0, tops.filter((top) => top <= form.scrollTop + 60).length - 1));
+  };
 
   return createPortal(
-    <div className="np-backdrop ls-terms-backdrop" onMouseDown={onClose}>
+    <div className="np-backdrop ls-terms-backdrop" onMouseDown={() => { if (!busy) onClose(); }}>
       {/* Phones: a full-screen sheet; larger screens: the centered two-column popup. */}
       <style>{`@media (max-width: 767px) { .ls-terms-backdrop { padding: 0 !important; align-items: stretch !important; } .ls-terms-card { height: 100dvh !important; max-height: 100dvh !important; border-radius: 0 !important; } }`}</style>
       <div role="dialog" aria-modal="true" aria-labelledby="ls-dialog-title" className="np-card ls-terms-card" style={{ maxWidth: "62rem", height: "min(52rem, calc(100dvh - 2rem))" }} onMouseDown={(event) => event.stopPropagation()}>
@@ -398,7 +443,7 @@ export function LongStayTermsDialog({ open, value, onClose, onSave, subtitle }: 
             <p className="m-0 hidden text-[12.5px] text-slate-500 sm:block">{subtitle ?? "The whole home, rented for months. Everything here goes into the lease."}</p>
           </div>
           {rent > 0 ? <span className="hidden rounded-full bg-[#02665e] px-3 py-1 text-[13px] font-bold text-white tabular-nums sm:inline">{m(rent)} / month</span> : null}
-          <button type="button" className="np-close" onClick={onClose} aria-label="Close"><X className="h-4 w-4" /></button>
+          <button type="button" className="np-close" disabled={busy} onClick={onClose} aria-label="Close"><X className="h-4 w-4" /></button>
         </header>
 
         {/* Phones: switch between the form and the totals */}
@@ -414,14 +459,34 @@ export function LongStayTermsDialog({ open, value, onClose, onSave, subtitle }: 
 
         <div className="flex min-h-0 flex-1 flex-col md:grid md:grid-cols-[minmax(0,1fr)_21rem] md:grid-rows-[minmax(0,1fr)]">
           {/* Form */}
-          <div className={`${pane === "terms" ? "block" : "hidden"} min-h-0 flex-1 space-y-3 overflow-y-auto bg-slate-50/60 p-3 sm:p-4 md:block`}>
-            <Block n={1} title="Monthly rent" sub="Enter whole Tanzanian shillings before discounts.">
+          <div className={`${pane === "terms" ? "flex" : "hidden"} min-h-0 min-w-0 flex-1 flex-col md:flex`}>
+          <nav aria-label="Sections" className="hidden shrink-0 border-0 border-b border-solid border-slate-200 bg-white px-3 md:flex">
+            {TERM_SECTIONS.map((label, index) => (
+              <button key={label} type="button" aria-current={section === index ? "true" : undefined} onClick={() => jump(index)}
+                className={`flex h-10 min-w-0 flex-auto cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap border-0 border-b-2 border-solid bg-transparent px-1.5 text-[12.5px] font-semibold [font-family:inherit] ${section === index ? "border-[#02665e] text-slate-900" : "border-transparent text-slate-500 hover:text-slate-900"}`}>
+                {ready[index] ? <Check className="h-3.5 w-3.5 text-[#02665e]" aria-label="Done" /> : <span className="h-2 w-2 rounded-full bg-amber-500" role="img" aria-label="Not finished" />}{label}
+              </button>
+            ))}
+          </nav>
+          <div ref={formRef} onScroll={onFormScroll} className="min-h-0 flex-1 space-y-3 overflow-y-auto bg-slate-50/60 p-3 sm:p-4">
+            <Block n={1} title="Monthly rent" sub={several ? "Each unit type has its own rent. The terms below are shared." : "Enter whole Tanzanian shillings before discounts."}>
               <div className="grid gap-2">
+                {several ? (
+                  <div role="radiogroup" aria-label="Unit type" className="flex flex-wrap gap-2">
+                    {units!.map((u) => (
+                      <button key={u.code} type="button" role="radio" aria-checked={u.code === unitCode} onClick={() => pickUnit(u.code)}
+                        className={`cursor-pointer rounded-lg border border-solid px-3 py-2 text-left [font-family:inherit] ${u.code === unitCode ? "border-[#02665e] bg-[#02665e]/[0.06]" : "border-slate-200 bg-white hover:border-[#02665e]/50"}`}>
+                        <span className="block text-[13px] font-semibold text-slate-900">{u.label}</span>
+                        <span className={`block text-[12px] tabular-nums ${Number(unitRents[u.code]) > 0 ? "text-slate-600" : "font-semibold text-amber-800"}`}>{Number(unitRents[u.code]) > 0 ? m(Number(unitRents[u.code])) : "Set rent"}</span>
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
                 <div className={`np-money is-big${draft.monthlyRent !== "" && !(rent > 0) ? " is-bad" : ""}`}>
                   <span>{c}</span>
                   <input autoFocus inputMode="numeric" aria-label="Monthly rent in TZS" placeholder="1,500,000"
                     value={draft.monthlyRent === "" ? "" : Number(draft.monthlyRent).toLocaleString("en-US")}
-                    onChange={(e) => readWholeTzs(e, (v) => set("monthlyRent", v))} />
+                    onChange={(e) => readWholeTzs(e, setRent)} />
                 </div>
                 {value.currency !== "TZS" && <p className="m-0 text-xs text-amber-800">Enter new rent and bill estimates in TZS. Existing leases keep their original amounts.</p>}
               </div>
@@ -443,7 +508,7 @@ export function LongStayTermsDialog({ open, value, onClose, onSave, subtitle }: 
                   </div>
                   <p className="m-0 mt-2 flex items-center gap-1.5 text-[12.5px] text-slate-600">
                     <CalendarRange className="h-3.5 w-3.5 text-[#02665e]" />
-                    Tenants can sign for <b className="text-slate-900">{draft.minTermMonths} {draft.maxTermMonths ? `to ${draft.maxTermMonths} months` : "months or longer"}</b>.
+                    <span>Tenants can sign for <b className="text-slate-900">{draft.maxTermMonths === draft.minTermMonths ? `${draft.minTermMonths} months` : `${draft.minTermMonths} ${draft.maxTermMonths ? `to ${draft.maxTermMonths} months` : "months or longer"}`}</b>.</span>
                   </p>
                 </div>
 
@@ -451,23 +516,22 @@ export function LongStayTermsDialog({ open, value, onClose, onSave, subtitle }: 
                 <div>
                   <div className="mb-1.5 flex items-baseline justify-between gap-2">
                     <p className="m-0 text-[12.5px] font-semibold text-slate-700">Paid before move-in</p>
-                    <p className="m-0 text-[12px] text-slate-500">Tap a month to change it</p>
+                    <p className="m-0 text-[12.5px] text-slate-600"><b className="text-slate-900">{draft.upfrontMonths}</b> of {draft.minTermMonths} months</p>
                   </div>
-                  <div className="flex gap-1" role="radiogroup" aria-label="Months paid before move-in">
+                  <div className="flex gap-0.5 overflow-hidden rounded-lg" role="radiogroup" aria-label="Months paid before move-in">
                     {Array.from({ length: draft.minTermMonths }, (_, i) => i + 1).map((n) => {
-                      const tone = n === 1 ? "bg-[#02665e] text-white" : n <= draft.upfrontMonths ? "bg-[#02665e]/20 text-[#02665e]" : "bg-slate-100 text-slate-400";
+                      const tone = n === 1 ? "bg-[#02665e] text-white" : n <= draft.upfrontMonths ? "bg-[#cde4df] text-[#02665e] hover:bg-[#b9d9d2]" : "bg-slate-100 text-slate-500 hover:bg-slate-200";
                       return (
                         <button key={n} type="button" role="radio" aria-checked={draft.upfrontMonths === n} aria-label={`${n} month${n === 1 ? "" : "s"} before move-in`} onClick={() => set("upfrontMonths", n)}
-                          className={`flex h-11 min-w-0 flex-1 cursor-pointer flex-col items-center justify-center rounded-md border-0 text-[11px] font-semibold [font-family:inherit] ${tone} ${draft.upfrontMonths === n ? "ring-2 ring-[#02665e] ring-offset-1" : ""}`}>
-                          <span className="text-[13px] font-bold">{n}</span>
-                          <span className="hidden text-[10px] font-medium sm:block">{n === 1 ? "NoLSAF" : n <= draft.upfrontMonths ? "You" : "Monthly"}</span>
+                          className={`grid h-10 min-w-0 flex-1 cursor-pointer place-items-center border-0 text-[13.5px] font-bold tabular-nums focus-visible:outline-2 focus-visible:-outline-offset-2 [font-family:inherit] ${tone}`}>
+                          {n}
                         </button>
                       );
                     })}
                   </div>
                   <ul className="m-0 mt-2 flex list-none flex-wrap gap-x-4 gap-y-1 p-0 text-[12px] text-slate-600">
                     <li className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm bg-[#02665e]" />Month 1 at booking, through NoLSAF</li>
-                    {draft.upfrontMonths > 1 ? <li className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm bg-[#02665e]/25" />{draft.upfrontMonths === 2 ? "Month 2" : `Months 2 to ${draft.upfrontMonths}`} to you on move-in day</li> : null}
+                    {draft.upfrontMonths > 1 ? <li className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm bg-[#cde4df]" />{draft.upfrontMonths === 2 ? "Month 2" : `Months 2 to ${draft.upfrontMonths}`} to you on move-in day</li> : null}
                     {draft.upfrontMonths < draft.minTermMonths ? <li className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm bg-slate-200" />The rest monthly, to you</li> : null}
                   </ul>
                 </div>
@@ -476,7 +540,7 @@ export function LongStayTermsDialog({ open, value, onClose, onSave, subtitle }: 
                 <div>
                   <p className="m-0 mb-1.5 text-[12.5px] font-semibold text-slate-700">Available from</p>
                   {(() => {
-                    const now = new Date(Date.now() + 3 * 3_600_000).toISOString().slice(0, 10);
+                    const now = today;
                     const d = new Date(`${now}T00:00:00Z`);
                     const firstNext = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1)).toISOString().slice(0, 10);
                     const quick = draft.availableFrom === now ? "now" : draft.availableFrom === firstNext ? "next" : draft.availableFrom ? "date" : "";
@@ -489,7 +553,7 @@ export function LongStayTermsDialog({ open, value, onClose, onSave, subtitle }: 
                     );
                   })()}
                   <p className="m-0 mt-1.5 text-[12px] text-slate-500">
-                    {draft.availableFrom ? <>Tenants can move in from <b className="text-slate-800">{new Date(`${draft.availableFrom}T00:00:00Z`).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "long", year: "numeric", timeZone: "UTC" })}</b>, and choose a date up to 60 days ahead.</> : "The earliest day a tenant can move in."}
+                    {pastStart ? <span className="font-medium text-amber-800">This date has passed. Choose Now or a future date to save your changes.</span> : draft.availableFrom ? <>Tenants can move in from <b className="text-slate-800">{new Date(`${draft.availableFrom}T00:00:00Z`).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "long", year: "numeric", timeZone: "UTC" })}</b>, and choose a date up to 60 days ahead.</> : "The earliest day a tenant can move in."}
                   </p>
                 </div>
               </div>
@@ -555,7 +619,7 @@ export function LongStayTermsDialog({ open, value, onClose, onSave, subtitle }: 
                       ) : tenant ? (
                         <div className="np-money" style={{ height: 32 }}>
                           <span>~{c}</span>
-                          <input inputMode="numeric" aria-label={label + " monthly estimate in TZS"} placeholder="50,000 / month"
+                          <input inputMode="numeric" aria-label={label + " monthly estimate in TZS"} placeholder="50,000"
                             value={typeof draft.billEstimates[key] === "number" ? Number(draft.billEstimates[key]).toLocaleString("en-US") : ""}
                             onChange={(e) => readWholeTzs(e, (v) => set("billEstimates", { ...draft.billEstimates, [key]: v }))} />
                         </div>
@@ -631,15 +695,16 @@ export function LongStayTermsDialog({ open, value, onClose, onSave, subtitle }: 
               </div>
             </Block>
           </div>
+          </div>
 
           {/* Summary */}
           <aside className={`${pane === "totals" ? "block" : "hidden"} min-h-0 flex-1 overflow-y-auto bg-white md:block md:border-0 md:border-l md:border-solid md:border-slate-200`}>
             <div className="border-0 border-b border-solid border-slate-100 bg-white px-4 pb-3 pt-4 md:sticky md:top-0 md:z-[1]">
-              <p className="m-0 text-[11px] font-bold uppercase tracking-[0.12em] text-slate-400">Summary for a lease of</p>
+              <p className="m-0 text-[12.5px] font-semibold text-slate-700">If a tenant signs for</p>
               <div className="mt-2 flex gap-1" role="radiogroup" aria-label="Lease length to preview">
                 {terms.map((t) => (
                   <button key={t} type="button" role="radio" aria-checked={term === t} onClick={() => setPreviewTerm(t)}
-                    className={`h-8 flex-1 cursor-pointer rounded-md border-0 text-[12.5px] font-semibold [font-family:inherit] ${term === t ? "bg-slate-900 text-white" : "bg-slate-100 text-slate-600 hover:bg-slate-200"}`}>{t} mo</button>
+                    className={`h-8 flex-1 cursor-pointer rounded-md border-0 text-[12.5px] font-semibold [font-family:inherit] ${term === t ? "bg-[#02665e] text-white" : "bg-slate-100 text-slate-600 hover:bg-slate-200"}`}>{t} months</button>
                 ))}
               </div>
             </div>
@@ -647,47 +712,49 @@ export function LongStayTermsDialog({ open, value, onClose, onSave, subtitle }: 
             {quote && totals ? (() => {
               const n = (x: number) => x.toLocaleString("en-US", { maximumFractionDigits: 0 });
               const disc = discountFor(draft, term);
-              const nolsaf = quote.tenantFee + quote.landlordCommission;
               const later = upfront < term ? quote.monthlyRent * (term - upfront) : 0;
+              const direct = quote.balanceDue + totals.deposit;
+              const keepPct = quote.termRent ? (totals.youOverLease / quote.termRent) * 100 : 100;
               const parts = [
-                { key: "fee", label: "NoLSAF fee", value: quote.tenantFee, cls: "bg-amber-400" },
-                { key: "m1", label: "Month 1", value: quote.monthlyRent, cls: "bg-[#02665e]" },
-                { key: "rest", label: upfront > 2 ? `Months 2 to ${upfront}` : "Month 2", value: quote.balanceDue, cls: "bg-[#5fb3aa]" },
-                { key: "dep", label: "Deposit", value: totals.deposit, cls: "bg-slate-300" },
+                { key: "now", label: "At booking", value: quote.bookingAmount, cls: "bg-amber-400" },
+                { key: "in", label: "On move-in day", value: direct, cls: "bg-[#5fb3aa]" },
               ].filter((x) => x.value > 0);
               const directItems: Array<[string, string]> = [];
               if (quote.balanceDue) directItems.push([upfront > 2 ? `Rent, months 2 to ${upfront}` : "Rent, month 2", n(quote.balanceDue)]);
               if (totals.deposit) directItems.push(["Deposit (refundable)", n(totals.deposit)]);
               return (
                 <div className="space-y-4 px-4 py-4">
-                  {/* Hero: what moving in costs, and how it splits */}
+                  {/* What the owner earns, from the server's own figures */}
+                  <div className="rounded-xl bg-[#012a26] p-4 text-white">
+                    <p className="m-0 text-[12.5px] font-semibold text-[#9fd8cc]">You keep over {term} months</p>
+                    <p className="m-0 mt-1 text-[26px] font-bold leading-none tracking-tight tabular-nums"><span className="mr-1.5 text-[13px] font-semibold text-white/70">{c}</span>{n(totals.youOverLease)}</p>
+                    <div className="mt-3 flex h-2 gap-0.5 overflow-hidden rounded-full" aria-hidden>
+                      <span className="bg-[#5eead4]" style={{ width: `${keepPct}%` }} /><span className="min-w-1 flex-1 bg-amber-400" />
+                    </div>
+                    <p className="m-0 mt-2 flex items-center justify-between gap-2 text-[12px] text-white/80"><span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-amber-400" />NoLSAF commission, once</span><span className="font-semibold tabular-nums text-white">{n(quote.landlordCommission)}</span></p>
+                    {totals.deposit ? <p className="m-0 mt-1 flex items-center justify-between gap-2 text-[12px] text-white/80"><span className="flex items-center gap-1.5"><ShieldCheck className="h-3 w-3 text-[#5eead4]" aria-hidden />Deposit you hold</span><span className="font-semibold tabular-nums text-white">{n(totals.deposit)}</span></p> : null}
+                  </div>
+
+                  {/* What moving in costs, and when it is paid */}
                   <div>
                     <div className="flex items-baseline justify-between gap-2">
-                      <p className="m-0 text-[12px] font-semibold text-slate-500">Tenant pays to move in</p>
-                      <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10.5px] font-bold text-slate-500">{c}</span>
+                      <p className="m-0 text-[13px] font-semibold text-slate-700">Tenant pays to move in</p>
+                      <p className="m-0 text-[17px] font-bold text-slate-900 tabular-nums">{n(totals.moveInTotal)}</p>
                     </div>
-                    <p className="m-0 text-[26px] font-bold leading-tight text-slate-900 tabular-nums">{n(totals.moveInTotal)}</p>
                     <p className="m-0 text-[12px] text-slate-500">
-                      {n(quote.monthlyRent)} a month{disc ? <span className="font-semibold text-[#02665e]"> ({disc}% off {n(rent)})</span> : null} · {term}-month lease
+                      {n(quote.monthlyRent)} a month{disc ? <span className="font-semibold text-[#02665e]"> ({disc}% off {n(rent)})</span> : null}
                     </p>
                     <div className="mt-2.5 flex h-2.5 overflow-hidden rounded-full bg-slate-100" aria-hidden>
                       {parts.map((x) => <span key={x.key} className={x.cls} style={{ width: `${(x.value / totals.moveInTotal) * 100}%` }} />)}
                     </div>
-                    <ul className="m-0 mt-2 grid list-none grid-cols-2 gap-x-3 gap-y-1 p-0">
-                      {parts.map((x) => (
-                        <li key={x.key} className="flex min-w-0 items-center gap-1.5 text-[11.5px] text-slate-600">
-                          <span className={`h-2 w-2 shrink-0 rounded-full ${x.cls}`} /><span className="truncate">{x.label}</span><span className="ml-auto tabular-nums text-slate-900">{n(x.value)}</span>
-                        </li>
-                      ))}
-                    </ul>
                   </div>
 
                   {/* When each payment happens */}
                   <ol className="m-0 list-none p-0">
-                    <Step dot="bg-amber-400" when="At booking" title="Card payment to NoLSAF" amount={n(quote.bookingAmount)}
-                      items={[["First month", n(quote.monthlyRent)], ["Service fee, tenant's", n(quote.tenantFee)]]} />
+                    <Step dot="bg-amber-400" when="At booking" title="Tenant pays NoLSAF" amount={n(quote.bookingAmount)}
+                      items={[["First month", n(quote.monthlyRent)], ["Tenant's service fee", n(quote.tenantFee)]]} />
                     {directItems.length ? (
-                      <Step dot="bg-[#5fb3aa]" when="Move-in day" title="Tenant pays you directly" amount={n(quote.balanceDue + totals.deposit)} items={directItems} />
+                      <Step dot="bg-[#5fb3aa]" when="Move-in day" title="Tenant pays you directly" amount={n(direct)} items={directItems} />
                     ) : null}
                     <Step dot="bg-[#02665e]" when="After move-in" title="NoLSAF pays you month 1" amount={n(quote.landlordPayout)}
                       items={[["First month", n(quote.monthlyRent)], ["Commission", `-${n(quote.landlordCommission)}`]]} last={upfront >= term} />
@@ -705,53 +772,7 @@ export function LongStayTermsDialog({ open, value, onClose, onSave, subtitle }: 
                     </div>
                   ) : null}
 
-                  {/* NoLSAF and you */}
-                  {(() => {
-                    // The lease's rent, split between you and NoLSAF's one commission. The tenant's fee is on top, not from your rent.
-                    const rentTotal = quote.termRent || totals.youOverLease + quote.landlordCommission;
-                    const keepPct = rentTotal ? (totals.youOverLease / rentTotal) * 100 : 100;
-                    const cutPct = Math.max(0, 100 - keepPct);
-                    const pct = (x: number) => `${x >= 10 || Number.isInteger(x) ? Math.round(x) : x.toFixed(1)}%`;
-                    return (
-                      <div className="relative overflow-hidden rounded-xl bg-[#012a26] p-4 text-white">
-                        <div className="pointer-events-none absolute -right-10 -top-10 h-32 w-32 rounded-full bg-[#5eead4]/10" aria-hidden />
-                        <div className="relative">
-                          <div className="flex items-center justify-between gap-2">
-                            <p className="m-0 text-[11.5px] font-semibold text-[#9fd8cc]">You keep over {term} months</p>
-                            <span className="rounded-full bg-[#5eead4] px-2 py-0.5 text-[11px] font-bold text-[#012a26] tabular-nums">{pct(keepPct)}</span>
-                          </div>
-                          <p className="m-0 mt-1 text-[28px] font-bold leading-none tracking-tight tabular-nums">{n(totals.youOverLease)}</p>
-                          <p className="m-0 mt-1 text-[11.5px] text-white/55">of {n(rentTotal)} rent</p>
-
-                          {/* One bar: your rent vs the one-time commission */}
-                          <div className="mt-3 flex h-2.5 gap-0.5 overflow-hidden rounded-full" aria-hidden>
-                            <span className="rounded-l-full bg-[#5eead4]" style={{ width: `${keepPct}%` }} />
-                            <span className="rounded-r-full bg-amber-400" style={{ width: `${Math.max(cutPct, 1.5)}%` }} />
-                          </div>
-
-                          <dl className="m-0 mt-3 grid grid-cols-2 gap-px overflow-hidden rounded-lg bg-white/10 text-[11.5px]">
-                            <div className="bg-[#012a26] px-2.5 py-2">
-                              <dt className="flex items-center gap-1.5 text-white/60"><span className="h-2 w-2 rounded-full bg-[#5eead4]" />Yours</dt>
-                              <dd className="m-0 mt-0.5 font-bold tabular-nums">{n(totals.youOverLease)}</dd>
-                            </div>
-                            <div className="bg-[#012a26] px-2.5 py-2">
-                              <dt className="flex items-center gap-1.5 text-white/60"><span className="h-2 w-2 rounded-full bg-amber-400" />Commission, once</dt>
-                              <dd className="m-0 mt-0.5 font-bold tabular-nums">{n(quote.landlordCommission)} <span className="font-normal text-white/50">{pct(cutPct)}</span></dd>
-                            </div>
-                          </dl>
-
-                          <div className="mt-3 space-y-1.5 text-[11.5px] leading-4">
-                            {totals.deposit ? (
-                              <p className="m-0 flex items-center justify-between gap-2 text-white/75"><span className="flex items-center gap-1.5"><ShieldCheck className="h-3.5 w-3.5 text-[#5eead4]" />Plus the deposit you hold</span><span className="font-semibold tabular-nums text-white">{n(totals.deposit)}</span></p>
-                            ) : null}
-                            <p className="m-0 flex items-center justify-between gap-2 text-white/55"><span>Tenant&apos;s service fee, paid on top</span><span className="tabular-nums">{n(quote.tenantFee)}</span></p>
-                            <p className="m-0 flex items-center justify-between gap-2 border-0 border-t border-solid border-white/10 pt-1.5 text-white/55"><span>NoLSAF earns in all, once</span><span className="tabular-nums">{n(nolsaf)}</span></p>
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  })()}
-                  <p className="m-0 text-[11px] leading-4 text-slate-400">NoLSAF takes nothing from the deposit, later months or bills. All amounts in {c}.</p>
+                  <p className="m-0 text-[11.5px] leading-4 text-slate-500">NoLSAF takes nothing from the deposit, later months or bills. All amounts in {c}.</p>
                 </div>
               );
             })() : (
@@ -764,7 +785,7 @@ export function LongStayTermsDialog({ open, value, onClose, onSave, subtitle }: 
           </aside>
         </div>
 
-        <footer className="flex shrink-0 items-center gap-2 border-0 border-t border-solid border-slate-200 bg-white px-3 pt-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] md:flex-wrap md:px-5 md:py-3">
+        <footer className="flex shrink-0 flex-wrap items-center gap-2 border-0 border-t border-solid border-slate-200 bg-white px-3 pt-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] md:flex-wrap md:px-5 md:py-3">
           {missing.length ? (
             <>
               <span className="mr-auto hidden flex-wrap items-center gap-1.5 text-[12px] text-slate-500 md:flex">
@@ -774,10 +795,12 @@ export function LongStayTermsDialog({ open, value, onClose, onSave, subtitle }: 
                 Still to fill: {missing.slice(0, 2).join(", ")}{missing.length > 2 ? ` +${missing.length - 2}` : ""}
               </button>
             </>
-          ) : <span className="mr-auto flex items-center gap-1.5 text-[12px] font-semibold text-emerald-700"><Check className="h-3.5 w-3.5" />Ready for the lease</span>}
-          <button type="button" className="np-btn hidden md:inline-flex" onClick={onClose}>Cancel</button>
-          <button type="button" className="np-btn is-primary" disabled={!(rent > 0) || discountBad} onClick={() => onSave({ ...draft, discounts: offerDiscount ? draft.discounts : { m6: "", m12: "" }, discountDecided: discountDone })}>
-            <Check className="h-4 w-4" /> Save terms
+          ) : live ? <span role={live.error ? "alert" : undefined} className={`mr-auto min-w-0 flex-1 basis-full text-[12.5px] md:basis-0 ${live.error ? "font-semibold text-red-700" : "text-slate-600"}`}>{live.error || (changed ? live.note : "No changes yet")}</span>
+            : <span className="mr-auto flex items-center gap-1.5 text-[12px] font-semibold text-emerald-700"><Check className="h-3.5 w-3.5" />Ready for the lease</span>}
+          {live?.more}
+          <button type="button" className="np-btn max-md:!hidden" disabled={busy} onClick={onClose}>Cancel</button>
+          <button type="button" className="np-btn is-primary max-md:ml-auto" disabled={!(rent > 0) || discountBad || pastStart || busy || Boolean(live && (missing.length || !changed))} onClick={() => onSave({ ...draft, ...(several && Number.isFinite(lowest) ? { monthlyRent: lowest } : {}), discounts: offerDiscount ? draft.discounts : { m6: "", m12: "" }, discountDecided: discountDone }, several ? Object.fromEntries(Object.entries(unitRents).map(([code, amount]) => [code, Number(amount)])) : {})}>
+            <Check className="h-4 w-4" /> {busy ? "Saving" : live?.saveLabel ?? "Save terms"}
           </button>
         </footer>
       </div>
@@ -836,12 +859,12 @@ function Block({ n, title, sub, aside, required, done, info, children }: { n: nu
   const [open, setOpen] = useState(false);
   const waiting = required && !done;
   return (
-    <section className={`rounded-lg border border-solid bg-white p-4 transition ${waiting ? "border-red-200" : "border-slate-200"}`}>
+    <section data-terms-section={n} className={`rounded-lg border border-solid bg-white p-4 transition ${waiting ? "border-red-200" : "border-slate-200"}`}>
       <div className="mb-3 flex items-start gap-3">
         <span className={`grid h-6 w-6 shrink-0 place-items-center rounded-full text-[12px] font-bold text-white ${required && done ? "bg-emerald-600" : "bg-[#02665e]"}`}>{required && done ? <Check className="h-3.5 w-3.5" aria-hidden /> : n}</span>
         <div className="min-w-0 flex-1">
           <p className="m-0 text-[14px] font-bold text-slate-900">
-            {title}<RequiredMark required={required} done={done} />
+            {title}{done ? null : <RequiredMark required={required} />}
             {info ? <InfoToggle open={open} onToggle={() => setOpen((v) => !v)} label={title} /> : null}
           </p>
           {sub ? <p className="m-0 mt-0.5 text-[12.5px] text-slate-500">{sub}</p> : null}
@@ -890,7 +913,7 @@ function Step({ dot, when, title, amount, items, last }: { dot: string; when: st
       {!last ? <span className="absolute bottom-0 left-[5px] top-4 w-px bg-slate-200" aria-hidden /> : null}
       <span className={`relative mt-1 h-[11px] w-[11px] shrink-0 rounded-full ring-2 ring-white ${dot}`} aria-hidden />
       <div className="min-w-0 flex-1">
-        <p className="m-0 text-[10.5px] font-bold uppercase tracking-wide text-slate-400">{when}</p>
+        <p className="m-0 text-[11.5px] font-semibold text-slate-500">{when}</p>
         <div className="flex items-baseline justify-between gap-2">
           <p className="m-0 truncate text-[13px] font-semibold text-slate-900">{title}</p>
           <p className="m-0 shrink-0 text-[13px] font-bold tabular-nums text-slate-900">{amount}</p>
@@ -938,16 +961,11 @@ function Line({ label, value, strong, muted, heading, sub }: { label: string; va
   );
 }
 
-export function RentalModeSwitch({ value, onChange, lockedReason, blocker, onClearAndSwitch, onKeepNightly }: {
+export function RentalModeSwitch({ value, onChange, lockedReason }: {
   value: "NIGHTLY" | "LONG_STAY";
   onChange: (next: "NIGHTLY" | "LONG_STAY") => void;
   lockedReason: string | null;
-  /** Saved rooms or units that stop the switch to monthly, when the owner just asked for it. */
-  blocker?: { count: number; units: boolean } | null;
-  onClearAndSwitch?: () => void;
-  onKeepNightly?: () => void;
 }) {
-  const what = blocker ? `${blocker.count} saved ${blocker.units ? (blocker.count === 1 ? "unit" : "units") : (blocker.count === 1 ? "room type" : "room types")}` : "";
   return (
     <div className="ap-setup-rental">
         <div className="ap-setup-rental-options" role="radiogroup" aria-label="How you rent it">
@@ -960,29 +978,7 @@ export function RentalModeSwitch({ value, onChange, lockedReason, blocker, onCle
             </button>
           ))}
         </div>
-      {blocker ? (
-        <div role="alertdialog" aria-labelledby="monthly-ask-title" className="ap-setup-blocker mt-3 rounded-lg border border-solid border-amber-200 bg-amber-50 p-3.5">
-          <p id="monthly-ask-title" className="m-0 flex items-center gap-2 text-[13.5px] font-semibold text-amber-900">
-            <Home className="h-4 w-4 shrink-0" aria-hidden />Monthly rents the whole home to one tenant
-          </p>
-          <p className="m-0 mt-1 text-[13px] leading-5 text-amber-900/80">
-            This listing has {what}, which only work for nightly guests. Switching removes them from this draft and sets the home up as one whole place. Your photos, location, description and amenities stay as they are.
-          </p>
-          <ul className="m-0 mt-2 list-none space-y-1 p-0 text-[12.5px] text-amber-900/80">
-            <li className="flex items-start gap-1.5"><Check className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />Nothing changes until you save.</li>
-            <li className="flex items-start gap-1.5"><Check className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />A live listing goes back to review, and a NoLSAF Sales Partner inspects the home before it takes tenants.</li>
-            <li className="flex items-start gap-1.5"><Check className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />Upcoming nightly bookings must finish first.</li>
-          </ul>
-          <div className="mt-3 flex flex-wrap gap-2">
-            <button type="button" onClick={onClearAndSwitch} className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-md border-0 bg-[#02665e] px-3.5 text-[13px] font-semibold text-white hover:bg-[#014e47] [font-family:inherit]">
-              <CalendarRange className="h-4 w-4" aria-hidden />Remove them and switch to monthly
-            </button>
-            <button type="button" onClick={onKeepNightly} className="inline-flex h-9 cursor-pointer items-center rounded-md border border-solid border-slate-300 bg-white px-3.5 text-[13px] font-semibold text-slate-700 hover:bg-slate-50 [font-family:inherit]">
-              Keep it by the night
-            </button>
-          </div>
-        </div>
-      ) : lockedReason ? (
+      {lockedReason ? (
         <p className="ap-setup-note">
           <Info className="h-3.5 w-3.5" aria-hidden />
           {lockedReason}

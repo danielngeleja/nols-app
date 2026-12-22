@@ -14,6 +14,7 @@ import { z } from "zod";
 import { acceptsLateHandover, moveTenancy, TenancyError, type TenancySide } from "./tenancyService.js";
 import { isTerminalTenancyStatus, isTenancyStatus } from "./tenancyState.js";
 import { syncLongStayRevenue } from "../revenueRecognition.js";
+import { withPayoutHeld } from "./payoutStop.js";
 
 export const AUTO_CONFIRM_HOURS = 72;
 /** No confirmation at all this long after move-in day: a human should call. */
@@ -132,11 +133,8 @@ export async function confirmMoveIn(db: any, tenancy: any, side: TenancySide, us
 /** Either side stops the clock; an admin decides. */
 export async function openDispute(db: any, tenancy: any, side: TenancySide, userId: number, reason: string, now = new Date()) {
   if (!["RESERVED", "MOVE_IN", "ACTIVE", "ENDING", "OVERDUE"].includes(tenancy.status)) throw new TenancyError("This cannot be disputed now.", 409);
-  const holdPayout = ["HELD", "READY"].includes(tenancy.payoutStatus);
-  await moveTenancy(db, tenancy, "DISPUTED", side, userId, {
-    disputedAt: now,
-    ...(holdPayout ? { payoutStatus: "REVIEW" } : {}),
-  }, { reason, side, statusBefore: tenancy.status });
+  await withPayoutHeld(db, tenancy, "a problem was reported", userId, side, (tx, hold) =>
+    moveTenancy(tx, tenancy, "DISPUTED", side, userId, { disputedAt: now, ...hold }, { reason, side, statusBefore: tenancy.status }));
 }
 
 export async function addConditionPhotos(db: any, tenancy: any, side: TenancySide, userId: number, urls: string[], trusted: (url: string) => boolean) {

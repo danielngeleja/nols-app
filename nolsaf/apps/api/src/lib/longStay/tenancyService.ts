@@ -15,7 +15,7 @@ import { randomBytes } from "node:crypto";
 import type { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { rowToTerms } from "./listing.js";
-import { syncLeaseBlocksAfterMove } from "./leaseBlock.js";
+import { addonLineFor, termsForLine, syncLeaseBlocksAfterMove } from "./leaseBlock.js";
 import { EMERGENCY_NUMBER, ISSUE_OUTCOMES, problemLabel, reasonOf, reportableReasons } from "./problemReasons.js";
 import { holdsBookingPayment, isTerminalTenancyStatus, isTenancyStatus, tenancyTransitionUpdate, type TenancyActor, type TenancyStatus } from "./tenancyState.js";
 
@@ -189,11 +189,12 @@ export async function tenancyView(db: any, tenancy: any, side: TenancySide) {
   ]);
   const shared = contactsShared(tenancy.status);
   const other = side === "TENANT" ? landlord : tenant;
+  const listingTerms = rowToTerms(property?.longStayListing);
   return {
     ref: tenancy.publicRef,
     status: tenancy.status,
     side,
-    home: property ? { title: property.title, key: property.nrmsBookingKey, area: [property.district, property.regionName].filter(Boolean).join(", "), terms: rowToTerms(property.longStayListing) } : null,
+    home: property ? { title: property.title, key: property.nrmsBookingKey, area: [property.district, property.regionName].filter(Boolean).join(", "), terms: tenancy.termsSnapshot?.listing ?? (listingTerms ? termsForLine(listingTerms, addonLineFor(property.longStayListing, tenancy.roomCode)) : null) } : null,
     // The landlord answers a reservation within 24 hours of it being made.
     confirmBy: tenancy.status === "OFFERED" && tenancy.offeredAt ? new Date(new Date(tenancy.offeredAt).getTime() + CONFIRM_WITHIN_HOURS * 3_600_000) : null,
     otherParty: {
@@ -201,7 +202,7 @@ export async function tenancyView(db: any, tenancy: any, side: TenancySide) {
       phone: shared ? other?.phone ?? null : null,
     },
     contactsShared: shared,
-    ...(side === "LANDLORD" ? { roomLabel: tenancy.termsSnapshot?.lease?.roomLet ?? tenancy.roomCode ?? null } : {}),
+    roomLabel: tenancy.termsSnapshot?.lease?.roomLet ?? tenancy.termsSnapshot?.requestedRoom ?? tenancy.roomCode ?? null,
     cancelReason: tenancy.cancelReason,
     offer: tenancy.moveInDate && tenancy.termMonths ? {
       moveInDate: new Date(tenancy.moveInDate).toISOString().slice(0, 10),
@@ -371,6 +372,7 @@ async function presentTenancyRows(db: any, rows: any[], side: TenancySide) {
     ref: r.publicRef,
     status: r.status,
     homeTitle: titles.get(r.propertyId) ?? null,
+    roomLabel: r.termsSnapshot?.lease?.roomLet ?? r.termsSnapshot?.requestedRoom ?? r.roomCode ?? null,
     otherPartyName: contactsShared(r.status) ? names.get(side === "TENANT" ? r.landlordId : r.tenantId) ?? null : null,
     moveInDate: r.moveInDate ? new Date(r.moveInDate).toISOString().slice(0, 10) : null,
     termMonths: r.termMonths ?? null,

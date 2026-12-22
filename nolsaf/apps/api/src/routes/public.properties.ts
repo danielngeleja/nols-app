@@ -1,9 +1,10 @@
 import { Router } from "express";
-import { currentLongStayRates, publicLongStayPrice, publicLongStayView, todayInEat } from "../lib/longStay/listing.js";
+import { currentLongStayRates, rentForTerm, publicLongStayPrice, publicLongStayView, todayInEat } from "../lib/longStay/listing.js";
 import { publicInspectionReport } from "../lib/longStay/inspection.js";
 import { publicAddonOffer } from "../lib/longStay/addon.js";
 import { toBrowseCard } from "../lib/publicPropertyDto.js";
-import { addonOnSale, MONTHLY_ON_SALE_WHERE } from "../lib/longStay/leaseBlock.js";
+import { effectiveRoomSelectionCode, roomsSpecEntries } from "../lib/roomSelectionCode.js";
+import { addonLines, addonLineFor, addonRoomLabel, termsForLine, addonOnSale, MONTHLY_ON_SALE_WHERE } from "../lib/longStay/leaseBlock.js";
 import { isLongStayCurrency, LONG_STAY_MAX_TERM_MONTHS, LONG_STAY_TERM_MONTHS, longStayOpen } from "../lib/longStay/fees.js";
 import { extractPublicKeyFromSlug } from "../lib/publicPropertyKey.js";
 import type { RequestHandler } from "express";
@@ -343,7 +344,7 @@ async function resolveLegacyPhotoUrls(propertyId: number, limit = 24): Promise<s
  * GET /api/public/properties
  * Public browse/search endpoint for APPROVED properties only.
  */
-async function browseCards(rows: Array<any>, monthlySearch: boolean) {
+async function browseCards(rows: Array<any>, monthlySearch: boolean, matchedRents?: Map<number, number>) {
   const ids = rows.map((row) => Number(row.id));
   if (!ids.length) return attachReviewRatings(rows.map(toPublicCard));
 
@@ -361,7 +362,8 @@ async function browseCards(rows: Array<any>, monthlySearch: boolean) {
   const inspected = new Set(inspections.map((row) => row.propertyId));
   return attachReviewRatings(rows.flatMap(row => {
     const terms = byProperty.get(Number(row.id));
-    const card = toBrowseCard(row, terms, inspected.has(Number(row.id)), monthlySearch);
+    const rent = matchedRents?.get(Number(row.id));
+    const card = toBrowseCard(row, terms && rent ? { ...terms, monthlyRent: new Prisma.Decimal(rent) } : terms, inspected.has(Number(row.id)), monthlySearch);
     return card ? [card] : [];
   }));
 }
@@ -548,11 +550,11 @@ const listPublicProperties: RequestHandler = async (req, res) => {
   // Price filter: match the prices guests actually see and book. Many stays have
   // no basePrice and are priced per room in roomsSpec, so filtering the column
   // alone hid them even though their card showed a price inside the range.
+  const matchedRents = new Map<number, number>();
   if (isLongStay) {
     if (rentCurrency || hasPriceRange || furnishing || leaseMonths || noDeposit) {
       where.longStayListing = { is: {
         ...(rentCurrency || hasPriceRange ? { currency: rentCurrency ?? "TZS" } : {}),
-        ...(hasPriceRange ? { monthlyRent: { gte: minPrice, lte: maxPrice } } : {}),
         ...(furnishing ? { furnished: furnishing } : {}),
         ...(leaseMonths ? {
           minTermMonths: { lte: leaseMonths },
@@ -561,10 +563,28 @@ const listPublicProperties: RequestHandler = async (req, res) => {
         ...(noDeposit ? { securityDepositMonths: 0 } : {}),
       } };
     }
-    if (minBedrooms) {
-      where.totalBedrooms = { gte: minBedrooms };
-      // A single room does not include the other bedrooms on the property.
-      if (minBedrooms > 1) where.AND.push({ longStayListing: { is: { roomCode: null } } });
+    if (minBedrooms || hasPriceRange) {
+      // Bedrooms and rent must match the same rentable unit, before pagination.
+      const candidates = await prisma.property.findMany({ where, select: {
+        id: true, totalBedrooms: true, roomsSpec: true,
+        longStayListing: { select: { roomCode: true, addonRooms: true, monthlyRent: true } },
+      } });
+      for (const p of candidates) {
+        const listing = p.longStayListing;
+        if (!listing) continue;
+        const lines = addonLines(listing);
+        const rooms = roomsSpecEntries(p.roomsSpec);
+        for (const line of lines ?? [null]) {
+          const rent = line?.monthlyRent ?? Number(listing.monthlyRent);
+          if (rent < (minPrice ?? 0) || rent > (maxPrice ?? Infinity)) continue;
+          const room: any = line && rooms.find((r: any) => effectiveRoomSelectionCode(r) === line.roomCode);
+          const bedrooms = line ? room?.unitStyle === "UNIT" ? room.bedrooms?.length ?? 0 : 1 : p.totalBedrooms ?? 0;
+          if (bedrooms < (minBedrooms ?? 0)) continue;
+          matchedRents.set(p.id, Math.min(matchedRents.get(p.id) ?? Infinity, rent));
+        }
+      }
+      if (!matchedRents.size) return res.json({ items: [], total: 0, page, pageSize });
+      where.id = { in: [...matchedRents.keys()] };
     }
     if (inspectedOn) {
       where.longStayInspections = { some: { status: "PASSED", validUntil: { gte: new Date(`${inspectedOn}T00:00:00Z`) } } };
@@ -954,7 +974,7 @@ const listPublicProperties: RequestHandler = async (req, res) => {
                 (fbItems as any[]).map((p: any) => Number(p.id)).filter((n: number) => Number.isFinite(n))
               );
               const fbItemsWithImages = applyPrimaryImages(fbItems as any[], fbImgMap);
-              const dto = await browseCards(fbItemsWithImages, isLongStay);
+              const dto = await browseCards(fbItemsWithImages, isLongStay, matchedRents);
               return {
                 items: dto,
                 total: fbCnt as number,
@@ -1003,7 +1023,7 @@ const listPublicProperties: RequestHandler = async (req, res) => {
             total = minCnt as number;
           }
 
-          const dto = await browseCards(items, isLongStay);
+          const dto = await browseCards(items, isLongStay, matchedRents);
           return { items: dto, total, page, pageSize };
         },
         {
@@ -1168,7 +1188,10 @@ const getPublicProperty: RequestHandler = async (req, res) => {
             },
           });
           // Long stay (docs/LONG_STAY_RENTALS.md): monthly terms instead of nights.
-          if (p.rentalMode === "LONG_STAY") {
+          if (p.rentalMode === "LONG_STAY" && p.longStayListing?.roomCode) {
+            (dto as any).rentalMode = "LONG_STAY";
+            (dto as any).longStay = await publicAddonOffer(prisma, id, p.longStayListing, p.roomsSpec);
+          } else if (p.rentalMode === "LONG_STAY") {
             const [tenancies, inspection, rates] = await Promise.all([
               prisma.tenancy.findMany({ where: { propertyId: id }, select: { status: true, endDate: true } }),
               publicInspectionReport(prisma, id, todayInEat()),
@@ -1921,18 +1944,23 @@ router.get("/:idOrSlug/long-stay-payment-guide.pdf", limitPaymentGuide as Reques
   if (!publicKey) return res.status(404).json({ error: "Property not found." });
   const property = await prisma.property.findFirst({
     where: { nrmsBookingKey: publicKey, status: "APPROVED", ...MONTHLY_ON_SALE_WHERE },
-    select: { title: true, district: true, regionName: true, longStayListing: true },
+    select: { title: true, district: true, regionName: true, roomsSpec: true, longStayListing: true },
   });
-  const terms = property?.longStayListing ? publicLongStayView(property.longStayListing, []) : null;
+  const view = property?.longStayListing ? publicLongStayView(property.longStayListing, []) : null;
+  const room = typeof req.query.room === "string" ? req.query.room : null;
+  const lines = addonLines(property?.longStayListing);
+  const line = room ? addonLineFor(property?.longStayListing, room) : lines?.length === 1 ? lines[0] : null;
+  if ((room || lines) && !line) return res.status(400).json({ error: "Select a unit for the payment guide." });
+  const terms = view ? termsForLine(view, line) : null;
   if (!property || !terms) return res.status(404).json({ error: "Payment guide is unavailable for this property." });
   const price = publicLongStayPrice(terms, await currentLongStayRates(prisma));
   if (!price) return res.status(404).json({ error: "Payment guide is unavailable for this property." });
   const pdf = await generateLongStayPaymentGuidePdf({
-    homeTitle: property.title,
+    homeTitle: line ? property.title + " · " + addonRoomLabel(property.roomsSpec, line.roomCode) : property.title,
     area: [property.district, property.regionName].filter(Boolean).join(", "),
     currency: terms.currency,
     termMonths: terms.minTermMonths,
-    deposit: terms.depositAmount,
+    deposit: line ? rentForTerm(terms, terms.minTermMonths) * (terms.securityDepositMonths ?? 0) : terms.depositAmount,
     utilities: terms.utilities,
     billEstimates: terms.billEstimates,
     price,

@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { AlertCircle, Building2, Check, ArrowUpRight, BadgeCheck, ChevronDown, Clock3, Download, CircleHelp, Banknote, ArrowRight, KeyRound, Landmark, Mail, ReceiptText, RefreshCw, Search } from "lucide-react";
 import apiClient from "@/lib/apiClient";
+import FirstPayoutGuide from "./FirstPayoutGuide";
 import OwnerPayoutProgress, { payoutStage, receiptDue, type PayoutTracking } from "./OwnerPayoutProgress";
 import { OWNER_PAYOUT } from "./TenancyDetail";
 
@@ -14,6 +15,7 @@ type PaymentBooking = {
   endDate?: string | null;
   ref: string;
   homeTitle: string | null;
+  roomLabel?: string | null;
   otherPartyName: string | null;
   status: string;
   currency: string | null;
@@ -180,6 +182,7 @@ function PaymentRow({ row, refresh, expand }: { row: Row; expand: boolean; refre
           </div>
           <div className="min-w-0">
             <strong className="block truncate text-sm text-slate-950">{booking.homeTitle || "Long stay"}</strong>
+            {booking.roomLabel && <span className="block text-xs font-medium text-teal-800">{booking.roomLabel}</span>}
             <span className="mt-0.5 block truncate text-xs text-slate-600">{[booking.otherPartyName, t?.district].filter(Boolean).join(" · ") || booking.ref}</span>
             {period && <span className="mt-1 block text-[11px] tabular-nums text-slate-500">{period}</span>}
           </div>
@@ -328,9 +331,9 @@ function inTab(row: Row, tab: Tab) {
 
 function exportPayments(records: Row[]) {
   const cells = [
-    ["Reference", "Property", "Tenant", "First month paid (EAT)", "Lease currency", "Move-in balance", "Payout status", "Payout currency", "Sent amount", "Sent date (EAT)", "Request date (EAT)", "Transfer reference", "Receipt confirmed (EAT)", "Settlement verified (EAT)", "TZS per USD"],
+    ["Reference", "Property", "Unit", "Tenant", "First month paid (EAT)", "Lease currency", "Move-in balance", "Payout status", "Payout currency", "Sent amount", "Sent date (EAT)", "Request date (EAT)", "Transfer reference", "Receipt confirmed (EAT)", "Settlement verified (EAT)", "TZS per USD"],
     ...records.map(({ booking, payment, label, stage }) => [
-      booking.ref, booking.homeTitle, booking.otherPartyName, date(payment?.paidAt), booking.currency,
+      booking.ref, booking.homeTitle, booking.roomLabel ?? "", booking.otherPartyName, date(payment?.paidAt), booking.currency,
       payment?.balanceDue, label, booking.tracking?.settlementPending ? "TZS" : booking.tracking?.currency ?? booking.currency, stage === "sent" ? booking.tracking?.sent ?? payment?.payoutAmount : null, stage === "sent" ? date(payment?.releasedAt) : "",
       date(booking.tracking?.requestedAt), booking.tracking?.transfer?.reference, date(booking.tracking?.receivedAt), date(booking.tracking?.settlementVerifiedAt), booking.tracking?.tzsPerUsd,
     ]),
@@ -402,7 +405,7 @@ export default function OwnerPaymentLedger({ bookings, loading, error, refresh }
   const pending = rows.filter(row => inTab(row, "pending")).length;
   const search = query.trim().toLowerCase();
   const matches = rows.filter(({ booking, label }) => (!selectedCurrency || booking.currency === selectedCurrency) &&
-    [booking.homeTitle, booking.otherPartyName, booking.ref, booking.tracking?.transfer?.reference, label].join(" ").toLowerCase().includes(search));
+    [booking.homeTitle, booking.roomLabel ?? "", booking.otherPartyName, booking.ref, booking.tracking?.transfer?.reference, label].join(" ").toLowerCase().includes(search));
   const visible = matches.filter(row => inTab(row, tab) && (stage === "all" || stage === row.stage) &&
     (!selectedMonth || (Number.isFinite(transferDate(row)) && monthFormat.format(transferDate(row)) === selectedMonth)));
   if (tab === "sent") visible.sort((a, b) => (transferDate(b) || 0) - (transferDate(a) || 0));
@@ -442,7 +445,7 @@ export default function OwnerPaymentLedger({ bookings, loading, error, refresh }
           <p className="m-0 min-w-0 flex-1 basis-72">After move-in, open Request payout, select a booking and verify your mobile money destination. NoLSAF reviews the request before finance releases TZS. Confirm receipt only after checking your wallet.</p>
           <Link className={control} href="/owner/support">Contact support <ArrowUpRight className="size-3.5" aria-hidden /></Link>
         </div>}
-        <div className="grid gap-px border-0 border-y border-solid border-neutral-200 bg-neutral-200 @xl:grid-cols-2 @4xl:grid-cols-3">
+        {ready && !populated ? null : <div className="grid gap-px border-0 border-y border-solid border-neutral-200 bg-neutral-200 @xl:grid-cols-2 @4xl:grid-cols-3">
           <button type="button" disabled={!ready} onClick={() => openSummary("sent")} className="group flex min-w-0 cursor-pointer items-center gap-3 border-0 bg-white px-4 py-3 text-left transition hover:bg-teal-50">
             <span className="grid size-8 shrink-0 place-items-center rounded-md bg-emerald-50 text-emerald-700"><Banknote className="size-4" aria-hidden /></span>
             <span className="min-w-0 flex-1">
@@ -464,10 +467,10 @@ export default function OwnerPaymentLedger({ bookings, loading, error, refresh }
             <ArrowRight className="size-4 shrink-0 text-neutral-400 group-hover:text-emerald-700" aria-hidden />
           </button>
           <div className="grid min-w-0 @xl:col-span-2 @4xl:col-span-1">{!loading && <PayoutAccount />}</div>
-        </div>
+        </div>}
       </div>
 
-      <div className={panel}>
+      {ready && !populated ? <div className="border-0 border-t border-solid border-neutral-200"><FirstPayoutGuide account={<PayoutAccount />} /></div> : <div className={panel}>
         <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 @lg:px-5">
           <h2 className="m-0 flex items-center gap-2 text-sm font-bold text-neutral-950"><ReceiptText className="size-4 text-emerald-700" aria-hidden />Payout activity</h2>
           {ready && populated && <button type="button" className={control + " disabled:cursor-default disabled:opacity-50"} disabled={!visible.length} onClick={() => exportPayments(visible)}>
@@ -535,7 +538,7 @@ export default function OwnerPaymentLedger({ bookings, loading, error, refresh }
             {rows.length >= 100 && <span>Latest 100 records only.</span>}
           </footer>}
         </>}
-      </div>
+      </div>}
     </section>
   );
 }

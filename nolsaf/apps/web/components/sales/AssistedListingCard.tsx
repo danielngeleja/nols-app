@@ -12,6 +12,7 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { AlertTriangle, ArrowRight, Building2, CheckCircle2, Clock3, Loader2, MessageSquare, PartyPopper, PauseCircle, Send, ShieldCheck } from "lucide-react";
 import apiClient from "@/lib/apiClient";
+import { LineRequestStrip, type SalesLineState } from "./SalesLineRequest";
 
 export type AssistedListingSummary = {
   granted: boolean;
@@ -57,6 +58,8 @@ type State = {
   listing: Listing | null;
   /** Null until the long-stay request table exists, or before a listing starts. */
   longStay?: LongStayAccess | null;
+  /** The lines this partner sells, and the ones they asked NoLSAF for. */
+  lines?: SalesLineState;
 };
 
 const STATUS_TEXT: Record<Listing["status"], { label: string; tone: string }> = {
@@ -78,7 +81,7 @@ function eat(value: string | null) {
  * partner asks; NoLSAF switches long stay on for the owner. While the request
  * waits the monthly terms can be written; submitting needs the approval.
  */
-function LongStayRequestPanel({ leadRef, access, editable, onChanged }: { leadRef: string; access: LongStayAccess; editable: boolean; onChanged: () => Promise<void> | void }) {
+export function LongStayRequestPanel({ leadRef, access, editable, onChanged, lines, onLines }: { leadRef: string; access: LongStayAccess; editable: boolean; onChanged: () => Promise<void> | void; lines?: SalesLineState; onLines: (next: SalesLineState) => void }) {
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -91,7 +94,10 @@ function LongStayRequestPanel({ leadRef, access, editable, onChanged }: { leadRe
       setReason("");
       await onChanged();
     } catch (requestError: any) {
-      setError(requestError?.response?.data?.error || "Could not send the request.");
+      const data = requestError?.response?.data;
+      // The line was switched off since this page loaded: show the way to ask, not an error.
+      if (data?.code === "SALES_LINE" && data.lines) onLines(data.lines);
+      else setError(data?.error || "Could not send the request.");
     } finally {
       setBusy(false);
     }
@@ -128,6 +134,9 @@ function LongStayRequestPanel({ leadRef, access, editable, onChanged }: { leadRe
   if (!editable) return null;
   if (!access.homeTypeAllowed) {
     return <p className="m-0 text-xs text-slate-500">Long stay is for houses, apartments, condos, villas, townhouses and bungalows. Set the property type in the listing steps to offer it.</p>;
+  }
+  if (lines && !lines.held.includes("LONG_STAY")) {
+    return <LineRequestStrip line="LONG_STAY" state={lines} onChange={onLines} className="" offNote="Get it on first, then ask for this owner." askedNote="We will tell you when it is on. Then ask for this owner." />;
   }
   return (
     <div className="rounded-lg border border-solid border-slate-200 px-4 py-3">
@@ -286,7 +295,10 @@ export default function AssistedListingCard({ leadRef, onChanged, onState }: { l
 
             {state.longStay && listing.status !== "CANCELLED" ? (
               <div id="long-stay-request" className="scroll-mt-24">
-                <LongStayRequestPanel leadRef={leadRef} access={state.longStay} editable={listing.editable} onChanged={load} />
+                <LongStayRequestPanel leadRef={leadRef} access={state.longStay} editable={listing.editable} onChanged={load} lines={state.lines} onLines={(lines) => setState((current) => (current ? { ...current, lines } : current))} />
+                {listing.editable && state.lines && !state.lines.held.includes("LONG_STAY") && !state.longStay.paused && (state.longStay.granted || state.longStay.request?.status === "PENDING") ? (
+                  <LineRequestStrip line="LONG_STAY" state={state.lines} onChange={(lines) => setState((current) => (current ? { ...current, lines } : current))} className="mt-3" offNote="You need it on to submit monthly terms." askedNote="You can submit monthly terms when it is on." />
+                ) : null}
               </div>
             ) : null}
 

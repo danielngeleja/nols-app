@@ -132,6 +132,7 @@ export const ADMIN_NOTIFICATION_KINDS: Record<string, AdminKind> = {
   sales_partner_payout_review: act("attention", "sales"),
   sales_partner_payout_hold: act("critical", "sales"),
   sales_referral_held: act("attention", "sales"),
+  sales_line_requested: act("attention", "sales"),
   sales_team_at_risk: act("attention", "sales"),
   sales_region_recommendation: info("sales"),
   sales_visit_request_new: act("attention", "sales"),

@@ -187,7 +187,7 @@ export function EntireUnitEditor({
           <div className="it-rows">
             <div className="it-row"><span className="it-ico"><Layers className="h-4 w-4" /></span><div><strong>Same rooms, one layout</strong><span>4 identical flats? Add once, set 4 units.</span></div></div>
             <div className="it-row"><span className="it-ico"><Plus className="h-4 w-4" /></span><div><strong>Different rooms, new layout</strong><span>A penthouse gets its own.</span></div></div>
-            <div className="it-row"><span className="it-ico"><KeyRound className="h-4 w-4" /></span><div><strong>Guests book one unit</strong><span>The rest stay free that night.</span></div></div>
+            <div className="it-row"><span className="it-ico"><KeyRound className="h-4 w-4" /></span><div><strong>Guests book one unit</strong><span>The other units stay available.</span></div></div>
           </div>
           <div className="it-example" aria-label="Example: 4 two-bedroom flats and 1 penthouse make 2 layouts and 5 units">
             <span className="it-chip">2-bedroom flat <b>×4</b></span>
@@ -195,7 +195,7 @@ export function EntireUnitEditor({
             <span className="it-sum">= 2 layouts, 5 units</span>
           </div>
         </InfoTip>
-        <p className="ap-card-sub">Add one layout at a time. Units that look the same go together.</p>
+        <p className="ap-card-sub">{monthly ? "Use separate names like A1 and A2 for individual calendars and rents. Group units only when interchangeable." : "Add one layout at a time. Units that look the same go together."}</p>
       </div>{roomType.trim() ? <span className="ap-card-tag"><Check className="h-3.5 w-3.5" aria-hidden />{unitCount} × {roomType.trim()}</span> : <span className="ap-card-tag is-todo">Required</span>}</header>
       <div className="ap-card-body">
         <div className="ap-unit-type-grid">
@@ -432,10 +432,10 @@ export function EntireUnitEditor({
               <span><BedDouble className="h-3.5 w-3.5" aria-hidden />{bedroomCount} bedroom{bedroomCount === 1 ? "" : "s"}</span>
               <span><Users className="h-3.5 w-3.5" aria-hidden />Sleeps {unit.maxGuestsPerUnit || "?"}</span>
               {monthly ? null : <span className="is-price"><Banknote className="h-3.5 w-3.5" aria-hidden />TZS {nightly.toLocaleString("en-US")}<small>/night{unitsMode ? " each" : ""}</small></span>}
-              {extraFee ? <span>Covers {unit.includedGuests}, +TZS {Number(unit.extraGuestFee).toLocaleString("en-US")} per extra guest</span> : null}
+              {!monthly && extraFee ? <span>Covers {unit.includedGuests}, +TZS {Number(unit.extraGuestFee).toLocaleString("en-US")} per extra guest</span> : null}
             </div>
           </div>
-          {unitsMode && count > 1 ? (
+          {!monthly && unitsMode && count > 1 ? (
             <div className="ap-saved-unit-total">
               <span>All {count}, one night</span>
               <strong>TZS {(nightly * count).toLocaleString("en-US")}</strong>

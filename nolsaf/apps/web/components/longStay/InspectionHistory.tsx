@@ -135,60 +135,24 @@ export function InspectionHistory({ visits, selected, onView, onSaved }: {
 }
 
 
-type HomeVisit = Pick<Visit,"ref"|"status"|"reason"> & {title: string; district: string | null; corrected: boolean; hasFailure: boolean};
-export function OwnerInspections() {
-  const [items, setItems] = useState<HomeVisit[]>([]);
-  const [selected, setSelected] = useState("");
+/** One home's visits, with the form to send fixes when a visit failed. */
+export function HomeInspection({ visitRef, onSaved }: { visitRef: string; onSaved?: () => void }) {
   const [history, setHistory] = useState<Visit[] | null>(null);
   const [version, setVersion] = useState(0);
   const [error, setError] = useState(false);
   const [saved, setSaved] = useState(false);
-  const [all, setAll] = useState(false);
   useEffect(() => {
     const controller = new AbortController();
-    const { signal } = controller;
     setError(false);
-    apiClient.get<{items: HomeVisit[]}>("/api/owner/long-stay/inspections", { signal }).then(({data}) => {
-      if (!signal.aborted) setItems(data.items);
-    }).catch(() => { if (!signal.aborted) setError(true); });
+    apiClient.get<{ history: Visit[] }>("/api/owner/long-stay/inspections/" + encodeURIComponent(visitRef), { signal: controller.signal })
+      .then(({ data }) => { if (!controller.signal.aborted) setHistory(data.history); })
+      .catch(() => { if (!controller.signal.aborted) setError(true); });
     return () => controller.abort();
-  }, [version]);
-  useEffect(() => {
-    setHistory(null);
-    if (!selected) return;
-    const controller = new AbortController();
-    const { signal } = controller;
-    apiClient.get<{history: Visit[]}>("/api/owner/long-stay/inspections/" + encodeURIComponent(selected), { signal }).then(({data}) => {
-      if (!signal.aborted) setHistory(data.history);
-    }).catch(() => { if (!signal.aborted) setError(true); });
-    return () => controller.abort();
-  }, [version, selected]);
-  const pending = items.filter(v => v.status === "FAILED" || ((v.reason === "REINSPECTION" || v.hasFailure) && !["PASSED","CANCELLED"].includes(v.status)));
-  if (!items.length && !error) return null;
-  return <section aria-label="Property inspections" className="mx-3 mt-3 border border-solid border-slate-200 text-[13px] @lg:mx-5">
-    <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-50 px-3 py-1">
-      <strong className="inline-flex items-center gap-2"><ClipboardCheck className="size-4 text-teal-700" />Inspections {pending.length > 0 && "· " + pending.length + " follow-up" + (pending.length === 1 ? "" : "s")}</strong>
-      <div className="flex items-center gap-3">
-      <button type="button" aria-label="Refresh inspection history" title="Refresh inspection history" className={link}
-        onClick={() => { setSaved(false); setVersion(n => n+1); }}><RotateCw className="size-3.5" /></button>
-      <button type="button" aria-expanded={all} className={link} onClick={() => { setSelected(""); setAll(!all); }}>{all ? "Show follow-ups only" : "All inspection histories (" + items.length + ")"}</button>
-      </div>
-    </div>
-    {error && <p role="alert" className="mx-3 my-1">Could not load inspections. <button type="button" className={link} onClick={() => setVersion(v => v + 1)}>Retry</button></p>}
-    {(all ? items : pending).map(v => <div key={v.ref} className="border-0 border-t border-solid border-slate-100">
-      <button type="button" aria-expanded={selected === v.ref} className="flex w-full cursor-pointer flex-wrap items-center gap-2 border-0 bg-white px-3 py-2.5 text-left hover:bg-teal-50" onClick={() => {
-        setSaved(false); setError(false); setHistory(null); setSelected(selected === v.ref ? "" : v.ref);
-      }}>
-        <strong>{v.title}</strong><span className="text-xs text-slate-500">{v.district}</span>
-        <span className={"ml-auto text-xs font-semibold " + (v.status === "FAILED" && !v.corrected ? "text-amber-800" : "text-teal-800")}>
-          {v.status === "FAILED" ? v.corrected ? "Corrections submitted" : "Review & submit corrections" : labels[v.status]}
-        </span><ChevronDown className={"size-4 " + (selected === v.ref ? "rotate-180" : "")} />
-      </button>
-      {selected === v.ref && <>
-        {saved && <p role="status" className="m-0 bg-teal-50 px-3 py-2 text-xs text-teal-900">Corrections sent to NoLSAF. A new visit must pass before the failed inspection is resolved.</p>}
-        {history ? <InspectionHistory visits={history} onSaved={() => { setSaved(true); setVersion(n => n+1); }} /> :
-          !error && <p role="status" className="px-3 text-xs">Loading inspection history…</p>}
-      </>}
-    </div>)}
-  </section>;
+  }, [visitRef, version]);
+  return <>
+    {saved && <p role="status" className="m-0 bg-teal-50 px-4 py-2.5 text-[13px] text-teal-900">Your fixes are with NoLSAF. A new visit must pass before tenants can reserve.</p>}
+    {error ? <p role="alert" className="m-0 px-4 py-3 text-[13px]">The inspection record could not be loaded. <button type="button" className={link} onClick={() => setVersion(v => v + 1)}>Try again</button></p>
+      : history ? <InspectionHistory visits={history} onSaved={() => { setSaved(true); setVersion(v => v + 1); onSaved?.(); }} />
+      : <p role="status" className="m-0 px-4 py-3 text-[13px] text-slate-600">Loading the inspection record</p>}
+  </>;
 }

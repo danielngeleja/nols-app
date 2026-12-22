@@ -38,6 +38,8 @@ type Item = {
   moveInConfirmedBy: string | null;
   landlordPayout: number;
   payoutReleasedAt: string | null;
+  refundDue?: number | null;
+  paymentRef?: string | null;
   disputedAt: string | null;
   area?: string;
   endDate?: string | null;
@@ -131,7 +133,7 @@ const TABS = [
 type View = (typeof TABS)[number]["key"];
 const PAYOUT_LABEL: Record<string, string> = { NONE: "Not paid", HELD: "Held", READY: "Ready to approve", REVIEW: "Needs review", APPROVED: "In Disbursements", RELEASED: "Sent", REFUND_DUE: "Refund owed", REFUNDED: "Refunded" };
 const STAY_LABEL: Record<string, string> = { OFFERED: "Awaiting landlord", ACCEPTED: "Lease to sign", AWAITING_PAYMENT: "Awaiting payment", RESERVED: "Reserved", MOVE_IN: "Moving in", ACTIVE: "Active", ENDING: "Ending", ENDED: "Ended", CANCELLED: "Cancelled", DISPUTED: "Problem reported", OVERDUE: "Overdue" };
-const EVENT_TITLE: Record<string, string> = { RESERVATION_REQUESTED: "Reservation requested", ACCEPTED: "Landlord confirmed", LEASE_ACCEPTED: "Lease signed", AWAITING_PAYMENT: "Both signatures received", RESERVED: "Card payment received", MOVE_IN: "Move-in opened", ACTIVE: "Move-in confirmed", SETTLEMENT_VERIFIED: "Finance verified TZS settlement", OWNER_PAYOUT_REQUESTED: "Owner requested payout", OWNER_PAYOUT_RECEIVED: "Owner confirmed receipt", PAYOUT_PAID: "Payout sent", PAYOUT_RECORDED: "Bank payout recorded", ISSUE_REPORTED: "Problem reported (nothing frozen)", ISSUE_RESOLVED: "Report closed" };
+const EVENT_TITLE: Record<string, string> = { RESERVATION_REQUESTED: "Reservation requested", ACCEPTED: "Landlord confirmed", LEASE_ACCEPTED: "Lease signed", AWAITING_PAYMENT: "Both signatures received", RESERVED: "Card payment received", MOVE_IN: "Move-in opened", ACTIVE: "Move-in confirmed", SETTLEMENT_VERIFIED: "Finance verified TZS settlement", OWNER_PAYOUT_REQUESTED: "Owner requested payout", OWNER_PAYOUT_RECEIVED: "Owner confirmed receipt", PAYOUT_PAID: "Payout sent", PAYOUT_STOPPED: "Payout stopped before sending", REFUND_COMPLETED: "Refund sent to tenant", PAYOUT_RECORDED: "Bank payout recorded", ISSUE_REPORTED: "Problem reported (nothing frozen)", ISSUE_RESOLVED: "Report closed" };
 
 function PayoutStatus({ status }: { status: string }) {
   const tone = status === "REVIEW" || status === "REFUND_DUE" ? "bg-amber-50 text-amber-900"
@@ -535,6 +537,29 @@ function SettlementForm({ item, busy, submit }: {
   </div>;
 }
 
+/** Records a refund already sent from the card provider. */
+function RefundForm({ item, busy, submit }: { item: Item; busy: boolean; submit: (body: { amount: number; reference: string }) => void }) {
+  const [reference, setReference] = useState("");
+  const [sent, setSent] = useState(false);
+  if (item.payoutStatus !== "REFUND_DUE" || !item.refundDue) return null;
+  const valid = /^[A-Za-z0-9][A-Za-z0-9_./:-]{3,119}$/.test(reference.trim());
+  return <section className="space-y-3 border-0 border-t border-solid border-slate-200 bg-slate-50 px-4 py-3 text-xs text-slate-700">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <strong className="text-sm text-slate-950">Refund the tenant</strong>
+      <strong className="text-base tabular-nums text-slate-950">{money(item.refundDue, item.currency)}</strong>
+    </div>
+    {item.paymentRef && <p className="m-0">Card payment · {item.paymentRef}</p>}
+    <label className="block font-semibold">Refund reference
+      <input maxLength={120} value={reference} onChange={e => { setReference(e.target.value); setSent(false); }}
+        className="mt-1 box-border block h-9 w-full rounded border border-solid border-slate-300 bg-white px-2 text-sm" />
+    </label>
+    <label className="flex items-center gap-2"><input type="checkbox" checked={sent} onChange={e => setSent(e.target.checked)} />I sent this exact amount from the card provider.</label>
+    <FinanceGrantPanel showTrigger={false} listenForRequired />
+    <button type="button" disabled={!valid || busy || !sent} className="min-h-9 cursor-pointer rounded border-0 bg-teal-800 px-3 font-semibold text-white disabled:opacity-50"
+      onClick={() => submit({ amount: item.refundDue!, reference: reference.trim() })}>Record refund</button>
+  </section>;
+}
+
 function TenancyCard({ item, onChanged, onClose }: { item: Item; onChanged: () => Promise<void>; onClose?: () => void }) {
   const [mode, setMode] = useState<"resolve" | "history" | "claim" | null>(null);
   const [claimKind, setClaimKind] = useState("UNUSED_RENT");
@@ -791,6 +816,7 @@ function TenancyCard({ item, onChanged, onClose }: { item: Item; onChanged: () =
           {transfer && <TransferTimeline trail={item.tracking} />}
         </section>
       )}
+      <RefundForm key={`refund-${item.ref}`} item={item} busy={busy} submit={body => call("refund/complete", body, "Refund recorded.")} />
       {mode === "resolve" ? (
         <div className="grid gap-2 border-0 border-t border-solid border-slate-100 p-4 sm:grid-cols-2">
           {fits ? (

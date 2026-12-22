@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { ArrowUpRight, BadgeCheck, Check, ChevronRight, CircleHelp, Clock3, History, LifeBuoy, LockKeyhole, Plus, RefreshCw, Search, Siren, X } from "lucide-react";
 import apiClient from "@/lib/apiClient";
+import NoProblemsYet from "./NoProblemsYet";
 import { TENANCY_STATUS_LABEL } from "./TenancyDetail";
 
 type Severity = "EMERGENCY" | "HOLD" | "ISSUE";
@@ -205,7 +206,7 @@ export default function OwnerProblemDesk({ bookings, loading, error, refresh }: 
       {browsing && <div className="flex flex-wrap items-center gap-2">
         <button type="button" disabled={loading} aria-label="Refresh reports" title="Refresh reports" onClick={refresh} className="grid size-9 cursor-pointer place-items-center rounded-md border-0 bg-transparent text-neutral-500 hover:bg-neutral-100"><RefreshCw className={loading ? "size-4 motion-safe:animate-spin" : "size-4"} aria-hidden /></button>
         <Link href="/owner/long-stays/bookings" className={secondary}>All bookings <ArrowUpRight className="size-3.5" aria-hidden /></Link>
-        <button type="button" className={primary} onClick={start}><Plus className="size-4" aria-hidden />Report a problem</button>
+        {(!ready || bookings.length > 0) && <button type="button" className={primary} onClick={start}><Plus className="size-4" aria-hidden />Report a problem</button>}
       </div>}
     </header>
     {!browsing ? <div className="border-0 border-t border-solid border-neutral-200">
@@ -214,7 +215,7 @@ export default function OwnerProblemDesk({ bookings, loading, error, refresh }: 
           chooseGroup("all"); setSelected(ref); setNotice(message); setMode("browse"); refresh();
         }} />}
     </div> : <>
-      <div role="group" aria-label="Filter bookings by support status" className="grid grid-cols-3 gap-2 bg-neutral-50 p-2 @lg:p-3">
+      {ready && !bookings.length ? null : <div role="group" aria-label="Filter bookings by support status" className="grid grid-cols-3 gap-2 bg-neutral-50 p-2 @lg:p-3">
         {groups.map(({ key, title, note, Icon, tone }) => (
           <button key={key} type="button" disabled={!ready} onClick={() => chooseGroup(filter === key ? "all" : key)} aria-pressed={filter === key}
             className="flex min-w-0 cursor-pointer flex-col items-start gap-1 rounded-md border-0 bg-white p-2.5 text-left ring-1 ring-neutral-200 transition hover:ring-emerald-600 aria-pressed:bg-emerald-50 aria-pressed:ring-emerald-700 @2xl:flex-row @2xl:items-center @2xl:gap-3 @2xl:px-3.5">
@@ -226,18 +227,11 @@ export default function OwnerProblemDesk({ bookings, loading, error, refresh }: 
             <span className="text-lg font-bold tabular-nums text-neutral-900">{ready ? bookings.filter(item => queue(item) === key).length : "—"}</span>
           </button>
         ))}
-      </div>
+      </div>}
       {notice && <p role="status" className="m-0 flex items-center gap-2 bg-emerald-50 px-5 py-3 text-[13px] font-medium text-emerald-900"><Check className="size-4" aria-hidden />{notice}</p>}
       {!ready ? <div className="flex items-center gap-3 p-5 text-sm text-neutral-600" role={error ? "alert" : "status"}>
         {error ? <>Reports could not be loaded. <button type="button" onClick={refresh} className={secondary}>Retry</button></> : "Loading reports…"}
-      </div> : !bookings.length ? <div className="flex flex-wrap items-center gap-3 px-4 py-5 @lg:px-5">
-        <span className="grid size-10 shrink-0 place-items-center rounded-md bg-emerald-50 text-emerald-700"><BadgeCheck className="size-5" aria-hidden /></span>
-        <div className="min-w-0 flex-1 basis-56">
-          <h2 className="m-0 text-sm font-bold">{filter === "all" ? "No reported problems" : filter === "hold" ? "No bookings on hold" : filter === "follow" ? "No reports awaiting follow-up" : "No past cases"}</h2>
-          <p className="mb-0 mt-1 text-[13px] leading-5 text-neutral-600">{filter === "hold" ? "Disputes that pause a tenancy appear here until NoLSAF decides." : filter === "follow" ? "Reports that need attention without pausing a tenancy appear here." : "Select a booking to report an issue. NoLSAF’s updates will appear here."}</p>
-        </div>
-        <button type="button" className={secondary} onClick={start}>Find a booking <ChevronRight className="size-4" aria-hidden /></button>
-      </div> : <div className="grid @3xl:grid-cols-[minmax(0,40%)_minmax(0,1fr)]">
+      </div> : !bookings.length ? <NoProblemsYet<SupportBooking> reportable={active} choose={item => { setNotice(""); setMode(item); }} pick={start} /> : <div className="grid @3xl:grid-cols-[minmax(0,40%)_minmax(0,1fr)]">
         <div className="min-w-0 border-0 border-b border-solid border-neutral-200 @3xl:border-b-0 @3xl:border-r">
           <div className="space-y-2 p-3">
             <div className="flex items-center justify-between gap-2">
@@ -269,9 +263,9 @@ export default function OwnerProblemDesk({ bookings, loading, error, refresh }: 
           <div className="flex items-center justify-center gap-3 p-6 text-sm text-neutral-600">No matching bookings. <button type="button" className={secondary} onClick={() => chooseGroup("all")}>Show all</button></div>}
       </div>}
     </>}
-    <footer className="flex flex-wrap items-center justify-between gap-2 border-0 border-t border-solid border-neutral-200 px-4 py-3 text-xs @lg:px-5">
+    {!(browsing && ready && !bookings.length) && <footer className="flex flex-wrap items-center justify-between gap-2 border-0 border-t border-solid border-neutral-200 px-4 py-3 text-xs @lg:px-5">
       <span className="inline-flex items-center gap-2 text-neutral-600"><CircleHelp className="size-4" aria-hidden />Need help with something outside a booking?</span>
       <Link className="inline-flex items-center gap-1.5 font-semibold text-emerald-800 no-underline hover:underline" href="/owner/support"><LifeBuoy className="size-4" aria-hidden />Contact support <ArrowUpRight className="size-3.5" aria-hidden /></Link>
-    </footer>
+    </footer>}
   </section>;
 }

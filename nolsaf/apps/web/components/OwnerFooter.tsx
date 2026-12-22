@@ -1,10 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { Fragment, useEffect } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { Popover, Transition } from "@headlessui/react";
 import { BookOpen, ChevronUp, FileText, Headphones } from "lucide-react";
 import SystemHealthPopover from "@/components/SystemHealthPopover";
+import apiClient from "@/lib/apiClient";
 
 const OWNER_POLICIES = [
   { href: "/owner/terms", label: "Terms" },
@@ -14,6 +15,28 @@ const OWNER_POLICIES = [
   { href: "/owner/cancellation-policy", label: "Cancellation" },
   { href: "/owner/property-owner-disbursement-policy", label: "Owner disbursements" },
 ] as const;
+
+/** Policies for services only some owners have. Same rule as the sidebar: switched on for long stay, or a live event space or booking. */
+function useServicePolicies() {
+  const [longStay, setLongStay] = useState(false);
+  const [events, setEvents] = useState(false);
+  useEffect(() => {
+    const controller = new AbortController();
+    const options = { signal: controller.signal, timeout: 10000 };
+    // If a check fails the policy stays hidden.
+    apiClient.get("/api/owner/long-stay/eligibility", options)
+      .then(({ data }) => { if (!controller.signal.aborted) setLongStay(data?.granted === true); })
+      .catch(() => undefined);
+    apiClient.get("/api/owner/event-hire/approved", options)
+      .then(({ data }) => { if (!controller.signal.aborted) setEvents(Boolean(data?.items?.length) || data?.hasBookings === true); })
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, []);
+  return [
+    ...(longStay ? [{ href: "/owner/long-stay-policy", label: "Long stays" }] : []),
+    ...(events ? [{ href: "/owner/event-hire-policy", label: "Event hire" }] : []),
+  ];
+}
 
 function getCookie(name: string): string | null {
   if (typeof document === "undefined") return null;
@@ -26,6 +49,7 @@ const footerLink = "inline-flex items-center gap-1.5 rounded-lg px-1.5 py-1 no-u
 
 /** Same slim bar as the NRMS workspace: policies, live system health, help. */
 export default function OwnerFooter() {
+  const servicePolicies = useServicePolicies();
   useEffect(() => {
     const role = getCookie("role");
     sessionStorage.setItem("navigationContext", role?.toLowerCase() || "owner");
@@ -57,7 +81,7 @@ export default function OwnerFooter() {
                 >
                   <Popover.Panel className="absolute bottom-full left-0 z-50 mb-2 w-60 overflow-hidden rounded-lg border border-solid border-neutral-200 bg-white p-1.5 shadow-[0_18px_40px_-20px_rgba(15,23,42,0.45)]">
                     <p className="m-0 px-2.5 pb-1 pt-1.5 text-[11px] font-bold text-neutral-400">Owner policies</p>
-                    {OWNER_POLICIES.map((policy) => (
+                    {[...OWNER_POLICIES, ...servicePolicies].map((policy) => (
                       <Popover.Button
                         key={policy.href}
                         as={Link}

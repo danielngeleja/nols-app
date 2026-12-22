@@ -21,12 +21,12 @@ function CollapseBtn({
   href, label, Icon, count, active,
 }: { href?: string; label: string; Icon: React.ComponentType<React.SVGProps<SVGSVGElement>>; count?: number; active?: boolean }) {
   const sty = active
-    ? { background: "rgba(255,255,255,0.18)", boxShadow: "0 2px 8px rgba(0,0,0,0.25)" }
-    : { background: "rgba(255,255,255,0.06)" };
-  const cls = "group relative flex items-center justify-center w-10 h-10 rounded-md transition-all duration-200 no-underline";
+    ? { background: "rgba(94,234,212,0.12)" }
+    : { background: "rgba(255,255,255,0.04)" };
+  const cls = "group relative flex items-center justify-center w-10 h-10 rounded-lg transition-all duration-200 no-underline";
   const inner = (
     <>
-      <Icon className="w-5 h-5" style={{ color: active ? "#ffffff" : "rgba(255,255,255,0.65)" }} aria-hidden />
+      <Icon className="w-5 h-5" style={{ color: active ? "#5eead4" : "rgba(255,255,255,0.6)" }} aria-hidden />
       {count !== undefined && count > 0 && (
         <span className="absolute -top-1 -right-1 w-[18px] h-[18px] flex items-center justify-center rounded-full text-[9px] font-black text-white"
           style={{ background: "#e11d48" }}>
@@ -85,7 +85,7 @@ function SubItem({
         {Icon ? (
           <Icon className="h-[15px] w-[15px] shrink-0" style={{ color: active ? "#5eead4" : "rgba(255,255,255,0.4)" }} aria-hidden />
         ) : null}
-        <span className="truncate text-[12.5px]" style={{ color: active ? "#ffffff" : "rgba(255,255,255,0.62)", fontWeight: active ? 600 : 500 }}>
+        <span className="truncate text-[12.5px]" style={{ color: active ? "#ffffff" : "rgba(255,255,255,0.62)", fontWeight: active ? 500 : 400 }}>
           {label}
         </span>
       </span>
@@ -125,16 +125,16 @@ function Section({
         className="w-full group flex appearance-none items-center gap-3 rounded-lg border-0 bg-transparent px-2 py-1.5 transition-colors duration-200 hover:bg-white/[0.05]"
       >
         <span
-          className="flex-shrink-0 w-8 h-8 rounded-md flex items-center justify-center transition-all duration-200"
+          className="flex-shrink-0 w-8 h-8 rounded-lg flex items-center justify-center transition-all duration-200"
           style={active
-            ? { background: "rgba(94,234,212,0.16)" }
-            : { background: "rgba(255,255,255,0.07)" }
+            ? { background: "rgba(94,234,212,0.12)" }
+            : { background: "rgba(255,255,255,0.04)" }
           }
         >
           <Icon className="w-[17px] h-[17px]" style={{ color: active ? "#5eead4" : "rgba(255,255,255,0.6)" }} aria-hidden />
         </span>
-        <span className="flex-1 text-left text-[13.5px] font-bold tracking-[-0.01em]"
-          style={{ color: isOpen || active ? "#ffffff" : "rgba(255,255,255,0.82)" }}>
+        <span className="flex-1 text-left text-[13.5px] font-medium"
+          style={{ color: isOpen || active ? "#ffffff" : "rgba(255,255,255,0.78)" }}>
           {label}
         </span>
         <ChevronDown
@@ -145,7 +145,7 @@ function Section({
       </button>
       <div className={`grid transition-[grid-template-rows,opacity] duration-300 ease-out ${isOpen ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0"}`}>
         <div className="min-h-0 overflow-hidden">
-          <div className="mb-2 ml-[24px] mt-0.5 space-y-px border-0 border-l border-solid pl-3 pr-1" style={{ borderColor: "rgba(255,255,255,0.10)" }}>
+          <div className="mb-2 ml-[24px] mt-0.5 space-y-px border-0 border-l border-solid pl-3 pr-1" style={{ borderColor: "rgba(255,255,255,0.07)" }}>
             {children}
           </div>
         </div>
@@ -167,25 +167,25 @@ function TopItem({
       href={href}
       className="group no-underline flex items-center gap-3 px-2 py-1.5 rounded-lg transition-colors duration-200 hover:bg-white/[0.05]"
       aria-current={active ? "page" : undefined}
-      style={active ? { background: "rgba(255,255,255,0.10)" } : { background: "transparent" }}
+      style={active ? { background: "rgba(94,234,212,0.08)" } : { background: "transparent" }}
     >
       <span
-        className="flex-shrink-0 w-8 h-8 rounded-md flex items-center justify-center transition-all duration-200"
-        style={active ? { background: "rgba(94,234,212,0.16)" } : { background: "rgba(255,255,255,0.07)" }}
+        className="flex-shrink-0 w-8 h-8 rounded-lg flex items-center justify-center transition-all duration-200"
+        style={active ? { background: "rgba(94,234,212,0.12)" } : { background: "rgba(255,255,255,0.04)" }}
       >
         <Icon className="w-[17px] h-[17px]" style={{ color: active ? "#5eead4" : "rgba(255,255,255,0.6)" }} aria-hidden />
       </span>
-      <span className="text-[13.5px] font-bold tracking-[-0.01em]"
-        style={{ color: active ? "#ffffff" : "rgba(255,255,255,0.82)" }}>
+      <span className="text-[13.5px] font-medium"
+        style={{ color: active ? "#ffffff" : "rgba(255,255,255,0.78)" }}>
         {label}
       </span>
-      {count !== undefined && count > 0 && <span className="ml-auto rounded-md bg-rose-500 px-1.5 py-0.5 text-[10px] font-bold text-white">{count > 99 ? "99+" : count}</span>}
+      {count !== undefined && count > 0 && <span className="ml-auto rounded-md bg-rose-400/20 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-rose-200">{count > 99 ? "99+" : count}</span>}
     </Link>
   );
 }
 
 function Divider() {
-  return <div className="h-px mx-2 my-1" style={{ background: "rgba(255,255,255,0.07)" }} />;
+  return <div className="h-px mx-2 my-1.5" style={{ background: "rgba(255,255,255,0.05)" }} />;
 }
 
 /* 
@@ -372,7 +372,7 @@ export default function OwnerSidebar({ collapsed = false, unreadCount = 0 }: { c
         className="flex h-full min-h-0 flex-col items-center gap-1.5 rounded-lg p-2"
         style={{
           background: "#012a26",
-          boxShadow: "0 8px 30px -12px rgba(1,42,38,0.6), inset 0 0 0 1px rgba(255,255,255,0.05)",
+          boxShadow: "0 10px 28px -20px rgba(1,42,38,0.5), inset 0 0 0 1px rgba(255,255,255,0.04)",
         }}
       >
         <CollapseBtn href="/owner" label="Dashboard" Icon={LayoutDashboard} active={path === "/owner"} />
@@ -410,7 +410,7 @@ export default function OwnerSidebar({ collapsed = false, unreadCount = 0 }: { c
       className="flex h-full min-h-0 flex-col overflow-hidden rounded-lg select-none"
       style={{
         background: "radial-gradient(120% 40% at 0% 0%, rgba(94,234,212,0.08) 0%, rgba(94,234,212,0) 60%), #012a26",
-        boxShadow: "0 8px 30px -12px rgba(1,42,38,0.6), inset 0 0 0 1px rgba(255,255,255,0.05)",
+        boxShadow: "0 10px 28px -20px rgba(1,42,38,0.5), inset 0 0 0 1px rgba(255,255,255,0.04)",
       }}
     >
       {/* Logo strip */}
@@ -418,7 +418,7 @@ export default function OwnerSidebar({ collapsed = false, unreadCount = 0 }: { c
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src="/assets/NoLS2025-04.png" alt="NoLSAF" className="w-7 h-7 rounded-md object-contain flex-shrink-0" />
         <div className="min-w-0">
-          <p className="text-[13px] font-black tracking-wide text-white leading-none">NoLSAF</p>
+          <p className="text-[13px] font-semibold text-white leading-none">NoLSAF</p>
           <p className="text-[9.5px] font-medium mt-[3px] leading-none" style={{ color: "rgba(255,255,255,0.38)" }}>Owner Portal</p>
         </div>
       </div>
@@ -479,11 +479,11 @@ export default function OwnerSidebar({ collapsed = false, unreadCount = 0 }: { c
       </div>
 
       {/* Sidebar buttons use `color: inherit !important` (globals.css), so the label colour is set here. */}
-      <div className="shrink-0 border-0 border-t border-solid border-white/10 bg-black/5 p-2.5 text-white">
+      <div className="shrink-0 border-0 border-t border-solid border-white/[0.06] p-2.5 text-white">
         <button
           type="button"
           onClick={() => window.dispatchEvent(new Event("toggle-owner-sidebar"))}
-          className="flex min-h-8 w-full appearance-none items-center justify-between rounded-lg border border-solid border-white/[0.06] bg-white/[0.05] px-2.5 text-[11px] font-semibold text-emerald-100/60 transition hover:bg-white/10 hover:text-white"
+          className="flex min-h-8 w-full appearance-none items-center justify-between rounded-lg border-0 bg-white/[0.04] px-2.5 text-[11.5px] font-medium text-emerald-100/60 transition hover:bg-white/10 hover:text-white"
           aria-label="Collapse owner sidebar"
         >
           Collapse sidebar

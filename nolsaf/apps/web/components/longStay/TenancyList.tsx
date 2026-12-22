@@ -9,6 +9,8 @@ import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { AlarmClock, ArrowRight, ArrowUpDown, BadgeCheck, CalendarCheck, CalendarRange, ChevronRight, ClipboardCheck, FileSignature, Home, KeyRound, Loader2, ReceiptText, Search, SlidersHorizontal, Wallet } from "lucide-react";
 import apiClient from "@/lib/apiClient";
+import { HomesAtAGlance, useOwnerHomes } from "./LongStayHomes";
+import { homeProgress } from "./homeProgress";
 import OwnerLongStayHeader from "./OwnerLongStayHeader";
 import TablePagination from "@/components/TablePagination";
 
@@ -230,11 +232,44 @@ const actionFilters = [
 
 const actionColumns = "@4xl:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)_minmax(0,1.2fr)_9rem] @4xl:gap-x-5";
 
-function OwnerActions({ items, loading, error, capped, detailBase }: {
-  items: Item[]; loading: boolean; error: string; capped: boolean; detailBase: string;
+/** Stays that are moving without the owner: who is on it, and when. */
+function ComingUp({ items, detailBase }: { items: Item[]; detailBase: string }) {
+  const rows = items.map(item => {
+    const step = ownerNextStep(item);
+    const day = step.deadline ? step.deadline.slice(0, 10) : ["RESERVED", "ACCEPTED"].includes(item.status) ? item.moveInDate : item.status === "DISPUTED" ? null : item.endDate;
+    return { item, step, day };
+  }).sort((a, b) => (a.day ?? "9999").localeCompare(b.day ?? "9999"));
+  return (
+    <section aria-labelledby="coming-up" className="border-0 border-t border-solid border-slate-200">
+      <h2 id="coming-up" className="m-0 px-4 pt-4 text-[15px] font-semibold text-slate-950 @lg:px-5">Coming up</h2>
+      <ol className="m-0 list-none px-4 pb-2 pt-1 @lg:px-5">
+        {rows.slice(0, 6).map(({ item, step, day }) => (
+          <li key={item.ref} className="border-0 border-t border-solid border-slate-100 first:border-t-0">
+            <Link href={detailBase + "/" + encodeURIComponent(item.ref) + "?tab=" + step.tab} className="group flex items-center gap-3 py-3 text-slate-900 no-underline hover:no-underline">
+              <span className="box-border grid w-12 shrink-0 place-items-center rounded-lg border border-solid border-slate-200 bg-slate-50 py-1.5 text-center">
+                {day ? <><span className="text-base font-bold leading-none tabular-nums">{Number(day.slice(8, 10))}</span><span className="mt-0.5 text-[11px] font-semibold text-slate-600">{new Date(day.slice(0, 10) + "T00:00:00Z").toLocaleDateString("en-GB", { month: "short", timeZone: "UTC" })}</span></> : <AlarmClock className="size-4 text-slate-600" aria-label="No date yet" />}
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block text-sm font-semibold group-hover:text-[#02665e]">{step.who === "Tenant" ? "Tenant: " : step.who === "NoLSAF" ? "NoLSAF: " : ""}{step.who === "Scheduled" && day && day === item.endDate ? "Lease ends" : step.text}</span>
+                <span className="block truncate text-[13px] text-slate-600">{[item.homeTitle || "Long stay", item.otherPartyName].filter(Boolean).join(" · ")}</span>
+              </span>
+              <ChevronRight className="size-4 shrink-0 text-slate-400" aria-hidden />
+            </Link>
+          </li>
+        ))}
+      </ol>
+      {rows.length > 6 && <Link href="/owner/long-stays/bookings" className="block px-5 pb-4 text-[13px] font-semibold text-[#02665e]">See all bookings</Link>}
+    </section>
+  );
+}
+
+function OwnerActions({ items, upcoming, loading, error, capped, detailBase }: {
+  items: Item[]; upcoming: Item[]; loading: boolean; error: string; capped: boolean; detailBase: string;
 }) {
   const [filter, setFilter] = useState<(typeof actionFilters)[number]["key"]>("all");
   const [search, setSearch] = useState("");
+  const homes = useOwnerHomes();
+  const yourHomes = homes.data?.homes.filter(home => homeProgress(home, homes.data?.account).who === "You").length ?? 0;
   const query = search.trim().toLowerCase();
   const rows = items.map(item => ({ item, step: ownerNextStep(item) }));
   const visible = rows.filter(({ item, step }) =>
@@ -265,12 +300,12 @@ function OwnerActions({ items, loading, error, capped, detailBase }: {
           <Loader2 className="size-4 animate-spin text-[#02665e]" aria-hidden />Loading actions…
         </p>
       ) : !rows.length ? (
-        <div role="status" className="flex items-center gap-3 border-0 border-t border-solid border-[#dcebe5] bg-[#f4faf7] px-3 py-4 @lg:px-5">
-          <BadgeCheck className="size-5 shrink-0 text-[#02665e]" aria-hidden />
-          <p className="m-0 text-[13px] leading-5 text-slate-600">
-            <strong className="mr-1 block font-semibold text-[#104b42] @2xl:inline">You’re all caught up.</strong>
-            No requests, agreements or handovers need your attention.
-          </p>
+        <div role="status" className="flex items-center gap-3 border-0 border-t border-solid border-slate-200 px-4 py-5 @lg:px-5">
+          <span className={"grid size-11 shrink-0 place-items-center rounded-lg " + (yourHomes ? "bg-amber-50 text-amber-700" : "bg-[#e8f4ef] text-[#02665e]")}>{yourHomes ? <AlarmClock className="size-5" aria-hidden /> : <BadgeCheck className="size-5" aria-hidden />}</span>
+          <div>
+            <p className="m-0 text-base font-semibold text-slate-950">{yourHomes ? (yourHomes === 1 ? "One home needs you" : yourHomes + " homes need you") : "Nothing needs you now"}</p>
+            <p className="m-0 mt-0.5 text-[13px] text-slate-600">{yourHomes ? "No booking is waiting for you." : upcoming.length ? "Here is what happens next." : "We will notify you when a tenant reserves."}</p>
+          </div>
         </div>
       ) : (
         <>
@@ -354,6 +389,11 @@ function OwnerActions({ items, loading, error, capped, detailBase }: {
           )}
         </>
       )}
+      {!loading && !error && upcoming.length > 0 && <ComingUp items={upcoming} detailBase={detailBase} />}
+      {homes.data && <section aria-labelledby="your-homes" className="border-0 border-t border-solid border-slate-200">
+        <h2 id="your-homes" className="m-0 px-4 pt-4 text-[15px] font-semibold text-slate-950 @lg:px-5">Your homes</h2>
+        <HomesAtAGlance data={homes.data} />
+      </section>}
       {capped && <p className="m-0 px-5 py-2 text-xs text-slate-600">Showing up to 100 bookings. Refresh after completing an action to update the list.</p>}
     </section>
   );
@@ -371,9 +411,9 @@ function TenancyOverview({ side, detailBase, intro, extra, hideHeading = false, 
     let active = true;
     Promise.all([
       apiClient.get<{ items: Item[] }>(`${base}/long-stay/tenancies?scope=${ownerActions ? "action" : "open"}`),
-      ownerActions ? Promise.resolve(null) : apiClient.get<{ items: Item[] }>(`${base}/long-stay/tenancies?scope=closed`),
+      apiClient.get<{ items: Item[] }>(`${base}/long-stay/tenancies?scope=${ownerActions ? "open" : "closed"}`),
     ])
-      .then(([a, b]) => { if (active) { setOpen(a.data.items); setClosed(b?.data.items ?? []); } })
+      .then(([a, b]) => { if (active) { setOpen(a.data.items); setClosed(b.data.items); } })
       .catch(() => { if (active) { setError("Could not load your long stays."); setOpen([]); setClosed([]); } });
     return () => { active = false; };
   }, [base, ownerActions]);
@@ -410,7 +450,7 @@ function TenancyOverview({ side, detailBase, intro, extra, hideHeading = false, 
     ];
 
   if (ownerActions) return (
-    <OwnerActions items={needsYou} loading={open === null} error={error} capped={(open?.length ?? 0) >= 100} detailBase={detailBase} />
+    <OwnerActions items={needsYou} upcoming={(closed ?? []).filter((i) => ownerNextStep(i).who !== "You")} loading={open === null} error={error} capped={(open?.length ?? 0) >= 100} detailBase={detailBase} />
   );
 
   return (

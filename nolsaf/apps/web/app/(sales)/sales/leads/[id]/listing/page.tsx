@@ -13,6 +13,7 @@ import { useParams } from "next/navigation";
 import { AlertTriangle, ArrowLeft, Loader2, ShieldCheck } from "lucide-react";
 import apiClient from "@/lib/apiClient";
 import SalesShell from "@/components/SalesShell";
+import { LineRequestStrip, type SalesLineState } from "@/components/sales/SalesLineRequest";
 import PropertyListingWizard, { type ListingWizardAdapter } from "@/app/(owner)/owner/properties/add/_components/PropertyListingWizard";
 
 export default function SalesAssistedListingPage() {
@@ -21,6 +22,8 @@ export default function SalesAssistedListingPage() {
   const [state, setState] = useState<"loading" | "ready" | "closed" | "error">("loading");
   const [message, setMessage] = useState("");
   const [title, setTitle] = useState("");
+  const [lines, setLines] = useState<SalesLineState | null>(null);
+  const [rentalMode, setRentalMode] = useState<string | null>(null);
 
   useEffect(() => {
     if (!/^sl_[A-Za-z0-9_-]{22}$/.test(leadRef)) {
@@ -45,6 +48,7 @@ export default function SalesAssistedListingPage() {
           setMessage("This listing is with NoLSAF now and can no longer be edited by you.");
         } else {
           setTitle(listing.propertyTitle || "");
+          setLines(response.data?.lines ?? null);
           setState("ready");
         }
       })
@@ -64,6 +68,7 @@ export default function SalesAssistedListingPage() {
       load: async () => {
         const response = await apiClient.get(`${base}/property`);
         loadedId = Number(response.data?.id) || null;
+        setRentalMode(String(response.data?.rentalMode || "NIGHTLY"));
         return response.data;
       },
       // The property already exists (created when the listing started), so
@@ -124,7 +129,10 @@ export default function SalesAssistedListingPage() {
             <Loader2 className="h-6 w-6 animate-spin" />
           </div>
         ) : state === "ready" ? (
-          <PropertyListingWizard adapter={adapter} />
+          <>
+            {lines && rentalMode ? <LineRequestStrip key={rentalMode} line={rentalMode === "LONG_STAY" ? "LONG_STAY" : "STAYS"} state={lines} onChange={setLines} /> : null}
+            <PropertyListingWizard adapter={adapter} />
+          </>
         ) : (
           <p className="m-0 flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
