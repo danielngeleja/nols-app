@@ -61,7 +61,7 @@
     "backfill:tour-operations": "tsx scripts/backfill-tour-operations.ts"
   },
   "dependencies": {
-    "axios": "^1.20.0",
+    "axios": "^1.23.0",
     "dotenv": "^17.2.3",
     "exceljs": "^4.4.0",
     "pdf-parse": "^2.4.5",
@@ -70,11 +70,11 @@
   "pnpm": {
     "overrides": {
       "@prisma/config>effect": "3.22.5",
-      "axios": "^1.20.0",
-      "africastalking>axios": "1.20.0",
+      "axios": "^1.23.0",
+      "africastalking>axios": "1.23.0",
       "africastalking>lodash": "4.18.1",
       "africastalking": {
-        "axios": "1.20.0",
+        "axios": "1.23.0",
         "lodash": "4.18.1"
       },
       "deepmerge-ts": "^8.0.2",
@@ -93,7 +93,7 @@
       "sanitize-html": "2.18.1",
       "mailparser": "3.9.3",
       "mariadb": "3.5.4",
-      "mysql2": "3.24.3",
+      "mysql2": "3.27.0",
       "js-yaml": "4.3.2",
       "jspdf": "4.2.1",
       "lodash": "4.18.1",
@@ -120,9 +120,9 @@
     "@prisma/config": {
       "effect": "3.22.5"
     },
-    "axios": "^1.20.0",
+    "axios": "^1.23.0",
     "africastalking": {
-      "axios": "1.20.0",
+      "axios": "1.23.0",
       "lodash": "4.18.1"
     },
     "deepmerge-ts": "^8.0.2",
@@ -151,7 +151,7 @@
     "magicast": "0.5.2",
     "mailparser": "3.9.3",
     "mariadb": "3.5.4",
-    "mysql2": "3.24.3",
+    "mysql2": "3.27.0",
     "js-yaml": "4.3.2",
     "jspdf": "4.2.1",
     "lodash": "4.18.1",
