@@ -176,8 +176,9 @@ describe("longStaySubmitRefusal and type changes", () => {
     expect(await longStaySubmitRefusal(fakeDb({ grant: null, listing: row }), property)).toMatch(/not switched on/);
     expect(await longStaySubmitRefusal(fakeDb({ listing: row }), { ...property, type: "LODGE" })).toMatch(/houses, apartments/);
     expect(await longStaySubmitRefusal(fakeDb(), property)).toMatch(/monthly rent and terms/);
-    expect(await longStaySubmitRefusal(fakeDb({ listing: row, roomsSpec: [{ bookingMode: "PER_ROOM" }] }), property)).toMatch(/whole home/);
-    expect(await longStaySubmitRefusal(fakeDb({ listing: row, roomsSpec: [{ bookingMode: "ENTIRE_UNIT", unitStyle: "UNIT" }] }), property)).toMatch(/whole home/);
+    // Rooms or units may be let by the month now, but only with a saved monthly rate for each.
+    expect(await longStaySubmitRefusal(fakeDb({ listing: row, roomsSpec: [{ bookingMode: "PER_ROOM" }] }), property)).toMatch(/rooms and monthly rates|incomplete/);
+    expect(await longStaySubmitRefusal(fakeDb({ listing: row, roomsSpec: [{ bookingMode: "ENTIRE_UNIT", unitStyle: "UNIT" }] }), property)).toMatch(/rooms and monthly rates|incomplete/);
   });
 
   it("stops a long-stay listing from becoming a hotel", () => {

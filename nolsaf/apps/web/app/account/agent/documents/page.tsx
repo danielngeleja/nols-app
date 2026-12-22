@@ -233,12 +233,6 @@ export default function AgentDocumentsPage() {
       setUploadSuccess(null);
 
       const url = await uploadToCloudinary(file, documentType);
-      const existingClassified = operatorProfile?.classifiedPhotos ?? {};
-      const existingProof = Array.isArray(existingClassified.proof) ? existingClassified.proof : [];
-      const mergedClassified = {
-        ...existingClassified,
-        proof: [...existingProof, url],
-      };
       const existingDocumentProofs = operatorProfile?.documentProofs ?? {};
       const expiryDateValue = docId === "license" ? licenseExpiresOn : docId === "business" ? businessExpiresOn : "";
       const expiresAt = expiryDateValue ? new Date(`${expiryDateValue}T23:59:59.999Z`).toISOString() : null;
@@ -271,7 +265,6 @@ export default function AgentDocumentsPage() {
       await api.patch("/api/agent/operator-profile", {
         ...operatorProfile,
         _preserveProfileReview: true,
-        classifiedPhotos: mergedClassified,
         documentProofs: mergedDocumentProofs,
       });
 
@@ -279,7 +272,6 @@ export default function AgentDocumentsPage() {
       setUploadSuccess(`${label} uploaded. NoLSAF will review it shortly.`);
       setOperatorProfile((prev) => ({
         ...prev,
-        classifiedPhotos: mergedClassified,
         documentProofs: mergedDocumentProofs,
       }));
       setRenewing((ids) => ids.filter((id) => id !== docId));

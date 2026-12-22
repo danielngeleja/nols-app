@@ -16,8 +16,9 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   AlertTriangle, BadgeCheck, CalendarRange, CheckCircle2, CigaretteOff, ClipboardCheck, Clock3,
-  FileText, History, Loader2, MoonStar, Pause, Phone, Play, ShieldAlert, ShieldCheck, Tag, UserRoundCheck, Users, Wallet, XCircle,
+  FileText, Loader2, MoonStar, Pause, Phone, Play, ShieldAlert, ShieldCheck, Tag, UserRoundCheck, Users, Wallet, XCircle,
 } from "lucide-react";
+import { InspectionHistory, type Visit } from "@/components/longStay/InspectionHistory";
 import apiClient from "@/lib/apiClient";
 import DocumentViewer from "@/components/admin/DocumentViewer";
 import InspectionReportReview, { type InspectionCheck, type InspectionPoint, type InspectionReport } from "./InspectionReportReview";
@@ -101,6 +102,7 @@ type Addon = {
 };
 type Data = {
   addon?: Addon | null;
+  units?: { code: string; label: string; count: number; rent: number; quote: Quote | null }[];
   rentalMode: string;
   terms: Terms | null;
   inspectionRequiredForApproval?: boolean;
@@ -111,6 +113,7 @@ type Data = {
   checklist?: InspectionCheck[];
   inspection?: Inspection | null;
   history?: HistoryRow[];
+  inspectionVisits?: Visit[];
   onboardedBy?: OnboardedBy[];
   candidates?: Candidate[];
   livingRules?: string[];
@@ -119,7 +122,7 @@ type Data = {
 
 const UTILITY_LABEL: Record<string, string> = { water: "Water", electricity: "Electricity", internet: "Internet", security: "Security", serviceCharge: "Service charge" };
 const FURNISHED_LABEL = { FURNISHED: "Furnished", SEMI: "Semi-furnished", UNFURNISHED: "Unfurnished" } as const;
-const REASON_TEXT: Record<string, string> = { FIRST: "First inspection", YEARLY: "Yearly check", AFTER_DISPUTE: "After an upheld complaint", RELISTED: "Relisted home" };
+const REASON_TEXT: Record<string, string> = { REINSPECTION: "Reinspection", FIRST: "First inspection", YEARLY: "Yearly check", AFTER_DISPUTE: "After an upheld complaint", RELISTED: "Relisted home" };
 const STATUS_TEXT: Record<string, { label: string; tone: string }> = {
   REQUESTED: { label: "No partner yet", tone: "bg-amber-50 text-amber-800 ring-amber-200" },
   INVITED: { label: "Invited, awaiting reply", tone: "bg-violet-50 text-violet-800 ring-violet-200" },
@@ -164,6 +167,7 @@ export default function LongStayReview({ propertyId, expectLongStay, onMode, onC
 }) {
   const [data, setData] = useState<Data | null>(null);
   const [loadError, setLoadError] = useState("");
+  const [unitCode, setUnitCode] = useState("");
   const [leaseOpen, setLeaseOpen] = useState(false);
   const checksKey = JSON.stringify(longStayChecks(data));
   useEffect(() => {
@@ -196,6 +200,8 @@ export default function LongStayReview({ propertyId, expectLongStay, onMode, onC
     ) : null;
   }
 
+  const unit = data.units?.find(item => item.code === unitCode) ?? data.units?.[0];
+  const quote = unit ? unit.quote : data.quote;
   const t = data.terms;
   const landlordOk = Boolean(data.landlord?.granted && !data.landlord?.paused);
   const inspection = data.inspection ?? null;
@@ -263,6 +269,15 @@ export default function LongStayReview({ propertyId, expectLongStay, onMode, onC
         {addon ? <AddonDecision addon={addon} pendingChecks={data.monthlyVerificationPending} onDecided={load} /> : null}
       </section>
 
+      {unit && <div className="rounded-md border border-slate-200 bg-white">
+        <h3 className="m-0 px-4 py-3 text-sm font-semibold">Select a unit to review its payout and lease</h3>
+        {data.units?.map(item => <button key={item.code} type="button" aria-pressed={item.code === unit.code}
+          onClick={() => setUnitCode(item.code)}
+          className={"flex w-full items-center gap-3 border-0 border-t border-solid border-slate-100 px-4 py-3 text-left text-sm " + (item.code === unit.code ? "bg-teal-50 text-teal-900" : "bg-white hover:bg-slate-50")}>
+          <span className="flex-1 font-semibold">{item.label} × {item.count}</span>
+          <span className="tabular-nums">{money(item.rent, t?.currency ?? "TZS")} / month each</span>
+        </button>)}
+      </div>}
       {/* 2 + 3. Terms, money, living rules, lease */}
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
         <Card icon={<Wallet className="h-4 w-4" />} title="Monthly terms" aside={t ? `${t.minTermMonths} months minimum` : undefined}>
@@ -271,7 +286,7 @@ export default function LongStayReview({ propertyId, expectLongStay, onMode, onC
           ) : (
             <div className="grid gap-px bg-slate-100 sm:grid-cols-2">
               <dl className="m-0 space-y-2 bg-white px-5 py-4 text-[13px]">
-                <Row label="Monthly rent" value={money(t.monthlyRent, t.currency)} strong />
+                <Row label="Monthly rent" value={money(unit?.rent ?? t.monthlyRent, t.currency)} strong />
                 <Row label="Term" value={`${t.minTermMonths}${t.maxTermMonths ? ` to ${t.maxTermMonths}` : "+"} months`} />
                 <Row label="Paid up front" value={`${t.upfrontMonths} ${t.upfrontMonths === 1 ? "month" : "months"}`} />
                 <Row label="Deposit (to landlord)" value={t.securityDepositMonths ? `${t.securityDepositMonths} ${t.securityDepositMonths === 1 ? "month" : "months"}` : "None"} />
@@ -285,15 +300,15 @@ export default function LongStayReview({ propertyId, expectLongStay, onMode, onC
                 <Row label="Bills included" value={Object.entries(t.utilities).filter(([, v]) => v === "INCLUDED").map(([k]) => UTILITY_LABEL[k] || k).join(", ") || "None"} />
                 <Row label="Bills tenant pays" value={Object.entries(t.utilities).filter(([, v]) => v !== "INCLUDED").map(([k]) => UTILITY_LABEL[k] || k).join(", ") || "None"} />
               </dl>
-              {data.quote ? (
+              {quote ? (
                 <dl className="m-0 space-y-2 bg-slate-50/60 px-5 py-4 text-[13px]">
                   <p className="m-0 text-[11px] font-semibold text-slate-400">At {t.minTermMonths} months, today&apos;s rates</p>
-                  <Row label="Tenant pays NoLSAF (card)" value={money(data.quote.bookingAmount, t.currency)} />
-                  <Row label="Tenant pays landlord at move-in" value={money(data.quote.balanceDue, t.currency)} />
-                  <Row label="Tenant fee" value={money(data.quote.tenantFee, t.currency)} muted />
-                  <Row label="Landlord commission" value={money(data.quote.landlordCommission, t.currency)} muted />
+                  <Row label="Tenant pays NoLSAF (card)" value={money(quote.bookingAmount, t.currency)} />
+                  <Row label="Tenant pays landlord at move-in" value={money(quote.balanceDue, t.currency)} />
+                  <Row label="Tenant fee" value={money(quote.tenantFee, t.currency)} muted />
+                  <Row label="Landlord commission" value={money(quote.landlordCommission, t.currency)} muted />
                   <div className="border-0 border-t border-solid border-slate-200 pt-2">
-                    <Row label="Released to landlord" value={money(data.quote.landlordPayout, t.currency)} strong />
+                    <Row label="Released to landlord" value={money(quote.landlordPayout, t.currency)} strong />
                   </div>
                 </dl>
               ) : null}
@@ -326,7 +341,7 @@ export default function LongStayReview({ propertyId, expectLongStay, onMode, onC
       {/* 4. On-site inspection */}
       <InspectionSection propertyId={propertyId} data={data} onChanged={load} />
 
-      {leaseOpen ? <AdminLeasePreview propertyId={propertyId} onClose={() => setLeaseOpen(false)} /> : null}
+      {leaseOpen ? <AdminLeasePreview key={unit?.code} room={unit?.code} propertyId={propertyId} onClose={() => setLeaseOpen(false)} /> : null}
     </div>
   );
 }
@@ -522,17 +537,17 @@ function RuleRow({ Icon, label, value, optional }: { Icon: typeof Users; label: 
   );
 }
 
-function AdminLeasePreview({ propertyId, onClose }: { propertyId: number; onClose: () => void }) {
+function AdminLeasePreview({ propertyId, room, onClose }: { room?: string; propertyId: number; onClose: () => void }) {
   const [text, setText] = useState<string | null>(null);
   const [version, setVersion] = useState("");
   const [error, setError] = useState("");
   useEffect(() => {
     let active = true;
-    apiClient.get<{ text: string; version: string }>(`/api/admin/long-stay/properties/${propertyId}/lease-preview`)
+    apiClient.get<{ text: string; version: string }>(`/api/admin/long-stay/properties/${propertyId}/lease-preview`, { params: { room } })
       .then((r) => { if (active) { setText(r.data.text); setVersion(r.data.version); } })
       .catch((e) => { if (active) setError(e?.response?.data?.error || "Could not build the lease."); });
     return () => { active = false; };
-  }, [propertyId]);
+  }, [propertyId, room]);
   const html = useMemo(() => (text ? leaseDocumentHtml({ text, version, reference: "SAMPLE", sample: true }) : ""), [text, version]);
   return (
     <DocumentViewer open title="The lease a tenant would sign" subtitle={version ? `Sample · version ${version}` : "Sample"} html={html}
@@ -589,7 +604,7 @@ function InspectionSection({ propertyId, data, onChanged }: { propertyId: number
         </div>
       ) : (
         <>
-          {data.monthlyVerificationPending && ["PASSED", "FAILED", "EXPIRED"].includes(item.status) && (
+          {data.monthlyVerificationPending && ["PASSED", "EXPIRED"].includes(item.status) && (
             <button type="button" disabled={busy !== null} onClick={() => run("open", "/api/admin/long-stay/properties/" + propertyId + "/inspection", {})}
               className="mx-4 my-3 rounded-lg border-0 bg-[#02665e] px-3 py-2 text-sm font-semibold text-white disabled:opacity-50">
               Request monthly amenity inspection
@@ -721,21 +736,8 @@ function InspectionSection({ propertyId, data, onChanged }: { propertyId: number
         </>
       )}
 
-      {(data.history?.length ?? 0) > 0 ? (
-        <div className="border-0 border-t border-solid border-slate-100 px-5 py-3.5">
-          <p className="m-0 mb-2 flex items-center gap-1.5 text-[12.5px] font-bold text-slate-700"><History className="h-3.5 w-3.5" />Earlier inspections</p>
-          <ul className="m-0 list-none space-y-1 p-0">
-            {data.history!.map((h) => (
-              <li key={h.ref} className="flex flex-wrap items-center gap-x-3 text-[12.5px] text-slate-600">
-                <span className={`rounded px-1.5 py-px text-[11px] font-semibold ring-1 ring-inset ${STATUS_TEXT[h.status]?.tone || "bg-slate-100 text-slate-600 ring-slate-200"}`}>{STATUS_TEXT[h.status]?.label || h.status}</span>
-                <span>{REASON_TEXT[h.reason] || h.reason}</span>
-                {h.partnerCode ? <span className="font-mono text-slate-500">{h.partnerCode}</span> : null}
-                <span className="text-slate-400">{h.reviewedAt ? `decided ${day(h.reviewedAt)}` : `opened ${day(h.createdAt)}`}</span>
-              </li>
-            ))}
-          </ul>
-        </div>
-      ) : null}
+      {data.inspectionVisits?.length ? <InspectionHistory visits={data.inspectionVisits} selected={item?.ref}
+        onView={ref => { window.location.assign("/admin/long-stay/inspections?ref=" + encodeURIComponent(ref)); }} /> : null}
 
       {error && !canReview ? <p role="alert" className="m-0 border-0 border-t border-solid border-red-100 bg-red-50 px-5 py-2.5 text-[12.5px] text-red-700">{error}</p> : null}
     </section>

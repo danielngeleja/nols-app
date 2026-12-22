@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 
 export const metadata: Metadata = {
-  title: "Maintenance | NoLSAF",
+  title: "Maintenance",
   description: "NoLSAF is currently undergoing scheduled maintenance.",
   robots: { index: false, follow: false },
 };

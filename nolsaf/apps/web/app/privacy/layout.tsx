@@ -6,8 +6,8 @@ export const metadata: Metadata = {
   description:
     "Learn how NoLSAF collects, uses, and protects your personal data in accordance with applicable data protection laws.",
   openGraph: {
-    title: "Privacy Policy | NoLSAF",
-    description: "How NoLSAF handles your personal data — collection, usage, storage, and your rights as a user.",
+    title: "NoLSAF | Privacy Policy",
+    description: "How NoLSAF handles your personal data: collection, usage, storage, and your rights as a user.",
   },
 };
 

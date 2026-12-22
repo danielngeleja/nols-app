@@ -8,6 +8,8 @@
  *  - the monthly terms are validated here and nowhere else;
  *  - a listing cannot leave long stay while a tenancy on it is still open.
  */
+import { Prisma } from "@prisma/client";
+import { effectiveRoomSelectionCode, roomsSpecEntries, roomTypeNameFor } from "../roomSelectionCode.js";
 import { AVAILABILITY_BLOCKING_BOOKING_STATUSES } from "../bookingStatus.js";
 import { z } from "zod";
 import {
@@ -115,11 +117,11 @@ function addDays(day: string, days: number): string {
 }
 
 const DISCOUNT = z.coerce.number().int().min(1).max(30);
-const BILL = z.coerce.number().min(0).max(100_000_000);
+const BILL = z.coerce.number().int("Enter bill estimates in whole TZS.").min(0).max(100_000_000);
 
 export const longStayTermsSchema = z.object({
   monthlyRent: z.coerce.number().positive(),
-  currency: z.enum(LONG_STAY_CURRENCIES),
+  currency: z.enum(LONG_STAY_CURRENCIES).refine((currency): boolean => currency === "TZS", "Enter monthly rent in TZS for new long stays."),
   minTermMonths: z.coerce.number().int().refine((n) => (LONG_STAY_TERM_MONTHS as readonly number[]).includes(n), "Minimum term must be 3, 6 or 12 months."),
   maxTermMonths: z.coerce.number().int().max(LONG_STAY_MAX_TERM_MONTHS).nullable().optional(),
   upfrontMonths: z.coerce.number().int().min(1),
@@ -336,19 +338,47 @@ export async function upcomingNightlyBookings(db: any, propertyId: number, now =
   return db.booking.count({ where: { propertyId, status: { in: ["NEW", ...AVAILABILITY_BLOCKING_BOOKING_STATUSES] }, checkOut: { gt: now } } });
 }
 
-/** A monthly listing is one whole home: no per-room or multi-unit set-up. */
-export function wholeHomeRefusal(roomsSpec: unknown): string | null {
-  const rooms = Array.isArray(roomsSpec) ? roomsSpec : [];
-  const split = rooms.some((r: any) => String(r?.bookingMode || "").toUpperCase() !== "ENTIRE_UNIT" || String(r?.unitStyle || "").toUpperCase() === "UNIT");
-  return split ? "A monthly listing rents the whole home. Replace the room types or units with one whole-home set-up." : null;
+/** A whole-place add-on must not consume a single room's inventory. */
+export function wholeHomeRefusal(spec: unknown): string | null {
+  return roomsSpecEntries(spec).some((r: any) => r?.bookingMode !== "ENTIRE_UNIT" || r?.unitStyle === "UNIT")
+    ? "Choose which rooms or units are available monthly." : null;
 }
 
+type MonthlyLine = { roomCode: string; maxLeases: number; monthlyRent: number };
+
+// Derive codes and capacity from the same inventory used by the property calendar.
+function monthlyLines(spec: unknown, terms: LongStayTerms): MonthlyLine[] {
+  const rooms = roomsSpecEntries(spec) as any[];
+  if (!rooms.length || (rooms.length === 1 && rooms[0]?.bookingMode === "ENTIRE_UNIT" && rooms[0]?.unitStyle !== "UNIT" && Number(rooms[0]?.roomsCount ?? 1) === 1)) return [];
+  const mode = rooms[0]?.bookingMode;
+  const seen = new Set<string>();
+  const names = new Set<string>();
+  return rooms.map(room => {
+    if (!room || room.bookingMode !== mode || !(mode === "ROOM" || (mode === "ENTIRE_UNIT" && room.unitStyle === "UNIT"))) {
+      throw new LongStayListingError("Choose one booking style for this listing.");
+    }
+    const roomCode = effectiveRoomSelectionCode(room);
+    const name = roomTypeNameFor(room).trim().toLowerCase();
+    const maxLeases = Number(room.roomsCount);
+    const monthlyRent = Number(room.monthlyRent);
+    if (!name || !roomCode || roomCode.length > 60 || seen.has(roomCode.toLowerCase()) || names.has(name)) {
+      throw new LongStayListingError("Give each room or apartment type a distinct name and a code of up to 60 characters.");
+    }
+    seen.add(roomCode.toLowerCase());
+    names.add(name);
+    if (!Number.isSafeInteger(maxLeases) || maxLeases < 1 || maxLeases > 2147483647) throw new LongStayListingError("Enter a valid number of units.");
+    if (!Number.isSafeInteger(monthlyRent) || monthlyRent < 1 || monthlyRent > 200_000_000) throw new LongStayListingError("Enter each monthly rent in whole TZS, up to 200,000,000.");
+    try { computeLongStayQuote({ monthlyRent, currency: "TZS", termMonths: terms.minTermMonths, upfrontMonths: Math.min(terms.minTermMonths, terms.upfrontMonths) }); }
+    catch { throw new LongStayListingError("Check the monthly price and lease term for " + name + "."); }
+    return { roomCode, maxLeases, monthlyRent };
+  });
+}
 async function hasOpenTenancy(db: any, propertyId: number): Promise<boolean> {
-  const rows: Array<{ status: string }> = await db.tenancy.findMany({ where: { propertyId }, select: { status: true }, take: 200 });
+  const rows: Array<{ status: string }> = await db.tenancy.findMany({ where: { propertyId }, select: { status: true } });
   return rows.some((row) => isTenancyStatus(row.status) && !isTerminalTenancyStatus(row.status));
 }
 
-export type RentalModeChange = { rentalMode: RentalMode; terms: LongStayTerms | null };
+export type RentalModeChange = { rentalMode: RentalMode; terms: LongStayTerms | null; lines?: MonthlyLine[] };
 
 const HOME_TYPES_ONLY = "Long stays are for houses, apartments, condos, villas, townhouses and bungalows.";
 
@@ -366,6 +396,7 @@ export async function validateRentalMode(db: any, input: {
   propertyType: string;
   rentalMode: RentalMode;
   terms: unknown;
+  roomsSpec?: unknown;
   assisted: boolean;
 }): Promise<RentalModeChange> {
   if (input.rentalMode === "LONG_STAY") {
@@ -388,7 +419,10 @@ export async function validateRentalMode(db: any, input: {
     }
     // The landlord may choose monthly before the terms are finished; submit still requires them.
     if (input.terms == null) return { rentalMode: "LONG_STAY", terms: null };
-    return { rentalMode: "LONG_STAY", terms: parseLongStayTerms(input.terms) };
+    const terms = parseLongStayTerms(input.terms);
+    const lines = monthlyLines(input.roomsSpec, terms);
+    if (lines.length) terms.monthlyRent = Math.min(...lines.map(line => line.monthlyRent));
+    return { rentalMode: "LONG_STAY", terms, lines };
   }
   if (input.propertyId != null) {
     // A monthly add-on keeps its leases on the nightly listing: saving the listing as nightly is its normal state.
@@ -403,7 +437,9 @@ export async function validateRentalMode(db: any, input: {
 /** Writes a change that validateRentalMode accepted. */
 export async function writeRentalMode(db: any, propertyId: number, change: RentalModeChange): Promise<void> {
   if (change.rentalMode === "LONG_STAY" && change.terms) {
-    const row = termsToRow(change.terms);
+    const lines = change.lines ?? [];
+    const row = { ...termsToRow(change.terms), roomCode: lines[0]?.roomCode ?? null,
+      maxLeases: lines[0]?.maxLeases ?? 1, addonRooms: lines.length ? lines : Prisma.DbNull };
     await db.longStayListing.upsert({ where: { propertyId }, create: { propertyId, ...row }, update: row });
   } else if (change.rentalMode === "NIGHTLY") {
     // Only a monthly-only home's terms go; a monthly add-on (kind ADDON) belongs to the nightly listing.
@@ -432,10 +468,15 @@ export async function longStaySubmitRefusal(db: any, property: { id: number; own
     db.property.findUnique({ where: { id: property.id }, select: { roomsSpec: true } }),
   ]);
   if (!row) return "Add the monthly rent and terms before submitting.";
-  const split = wholeHomeRefusal(rooms?.roomsSpec);
-  if (split) return split;
+  if (row.currency !== "TZS") return "Update the monthly rent and estimates to TZS before submitting.";
   try {
-    longStayTermsSchema.parse(rowToTerms(row));
+    const terms = longStayTermsSchema.parse(rowToTerms(row));
+    const expected = monthlyLines(rooms?.roomsSpec, terms);
+    const saved = Array.isArray(row.addonRooms) ? row.addonRooms : [];
+    if (expected.length !== saved.length || expected.some((line, i) => line.roomCode !== saved[i]?.roomCode ||
+        line.maxLeases !== saved[i]?.maxLeases || line.monthlyRent !== saved[i]?.monthlyRent)) {
+      return "Save the current rooms and monthly rates together before submitting.";
+    }
   } catch {
     return "The monthly terms are incomplete. Open them and save again.";
   }

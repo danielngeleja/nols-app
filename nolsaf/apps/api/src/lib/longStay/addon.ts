@@ -280,6 +280,7 @@ export async function submitAddon(db: any, property: PropertyRow, ownerId: numbe
   if (refusal) throw new LongStayListingError(refusal, refusal === "Not found" ? 404 : 403);
   const row = await db.longStayListing.findUnique({ where: { propertyId: property.id } });
   if (!row || row.kind !== "ADDON") throw new LongStayListingError("Add the monthly terms first.", 404);
+  if (row.currency !== "TZS") throw new LongStayListingError("Update the monthly terms to TZS before submitting.", 409);
   if (!["DRAFT", "REJECTED"].includes(row.addonStatus)) throw new LongStayListingError("This is already with NoLSAF or on sale.", 409);
   const roomRefusal = addonLinesRefusal(property.roomsSpec, addonLines(row));
   if (roomRefusal) throw new LongStayListingError(roomRefusal);
@@ -370,6 +371,7 @@ export async function publicAddonOffer(db: any, propertyId: number, row: any, ro
 export async function reviewAddon(db: any, propertyId: number, action: "APPROVE" | "REJECT" | "PAUSE" | "RESUME", note: string | null, now = new Date()) {
   const row = await db.longStayListing.findUnique({ where: { propertyId } });
   if (!row || row.kind !== "ADDON") throw new LongStayListingError("This listing has no monthly add-on.", 404);
+  if (["APPROVE", "RESUME"].includes(action) && row.currency !== "TZS") throw new LongStayListingError("The owner must enter monthly prices in TZS.", 409);
   const from: Record<typeof action, string[]> = { APPROVE: ["PENDING"], REJECT: ["PENDING"], PAUSE: ["APPROVED"], RESUME: ["PAUSED"] };
   const to: Record<typeof action, AddonStatus> = { APPROVE: "APPROVED", REJECT: "REJECTED", PAUSE: "PAUSED", RESUME: "APPROVED" };
   if (!from[action].includes(row.addonStatus)) throw new LongStayListingError(`This add-on is ${String(row.addonStatus).toLowerCase()}.`, 409);

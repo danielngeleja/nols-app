@@ -200,10 +200,14 @@ describe("syncLeaseBlock: monthly blocks nightly", () => {
     expect(db.blocks).toHaveLength(0);
   });
 
-  it("writes nothing for a monthly-only home", async () => {
-    const db = memoryDb({ tenancies: [{ ...base, status: "ACTIVE" }], rentalMode: "LONG_STAY", listing: { kind: "HOME", turnoverDays: 2 } });
-    await syncLeaseBlock(db, 7, TODAY);
-    expect(db.blocks).toHaveLength(0);
+  it("writes nothing for a whole monthly-only home, and holds one unit of a multi-unit monthly home", async () => {
+    const whole = memoryDb({ tenancies: [{ ...base, roomCode: null, status: "ACTIVE" }], rentalMode: "LONG_STAY", listing: { kind: "HOME", turnoverDays: 2 } });
+    await syncLeaseBlock(whole, 7, TODAY);
+    expect(whole.blocks).toHaveLength(0);
+    const unit = memoryDb({ tenancies: [{ ...base, status: "ACTIVE" }], rentalMode: "LONG_STAY", listing: { kind: "HOME", turnoverDays: 2 } });
+    await syncLeaseBlock(unit, 7, TODAY);
+    expect(unit.blocks).toHaveLength(1);
+    expect(unit.blocks[0]).toMatchObject({ tenancyId: 7, roomCode: "Studio" });
   });
 
   it("drops the turnover gap when the same tenant's renewal follows", async () => {

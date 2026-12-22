@@ -13,6 +13,10 @@ const photos = [1, 2, 3].map((n) => ({ publicId: `sales-visits/7/p${n}`, hash: `
 
 function fakeDb(over: Record<string, any> = {}) {
   return {
+    $queryRaw: vi.fn(async () => [{ id: 9 }]),
+    $transaction: vi.fn(function (this: any, work: (tx: any) => Promise<unknown>) {
+      return work(this);
+    }),
     property: { findUnique: vi.fn(async () => ({ ownerId: 3, latitude: -6.7925, longitude: 39.2084 })), findFirst: vi.fn() },
     propertySalesAttribution: { findFirst: vi.fn(async () => null) },
     longStayInspection: {
@@ -71,6 +75,29 @@ describe("references and validity", () => {
       refusal: value === "1" ? expect.stringMatching(/must inspect/) : null,
       opened: null,
     });
+    expect(db.longStayInspection.create).not.toHaveBeenCalled();
+  });
+
+  it("locks the home once and links the new visit without starting a nested transaction", async () => {
+    const tx = fakeDb({ $transaction: vi.fn(() => { throw new Error("nested transaction"); }) });
+    const root = { $transaction: vi.fn((work: (client: any) => Promise<unknown>) => work(tx)) };
+    tx.longStayInspection.findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce({ id: 42, publicRef: "failed", status: "FAILED" });
+    const result = await requestInspection(root, 9, "REINSPECTION", "failed");
+    expect(root.$transaction).toHaveBeenCalledTimes(1);
+    expect(tx.$transaction).not.toHaveBeenCalled();
+    expect(tx.$queryRaw).toHaveBeenCalledTimes(1);
+    expect(tx.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(tx.longStayInspection.findFirst.mock.invocationCallOrder[0]);
+    expect(result).toMatchObject({ created: true, inspection: { propertyId: 9, reason: "REINSPECTION", status: "REQUESTED", followUpOfId: 42 } });
+  });
+
+  it("returns the existing follow-up on retry and rejects an outdated failed visit", async () => {
+    const db = fakeDb();
+    const open = { id: 43, status: "ASSIGNED", followUpOfId: 42 };
+    const last = { id: 42, publicRef: "failed", status: "FAILED" };
+    db.longStayInspection.findFirst.mockResolvedValueOnce(open).mockResolvedValueOnce(last)
+      .mockResolvedValueOnce(open).mockResolvedValueOnce(last);
+    await expect(requestInspection(db, 9, "REINSPECTION", "failed")).resolves.toEqual({ inspection: open, created: false });
+    await expect(requestInspection(db, 9, "REINSPECTION", "older")).rejects.toMatchObject({ status: 409 });
     expect(db.longStayInspection.create).not.toHaveBeenCalled();
   });
 

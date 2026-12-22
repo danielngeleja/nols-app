@@ -23,6 +23,7 @@ import {
 } from "lucide-react";
 import apiClient from "@/lib/apiClient";
 import { useAdminQueryId } from "@/lib/adminRecordRefs";
+import SignInResetDialog, { IDENTITY_CHECK_LABEL, resetOutcome, type IdentityCheck } from "@/components/admin/SignInReset";
 
 type UserRow = {
   id: number;
@@ -105,6 +106,7 @@ function auditLabel(action: string) {
   if (action === "DISABLE_USER") return "Disabled account access";
   if (action === "ENABLE_USER") return "Restored account access";
   if (action === "RESET_2FA") return "Reset two-step sign-in";
+  if (action === "SIGN_IN_RESET_NOTICE_FAILED") return "Reset notice not delivered, contact the holder";
   if (action === "CORRECT_USER_TO_TRAVELLER") return "Corrected registration to traveller";
   if (action === "RETIRE_UNUSED_USER") return "Retired unused account";
   if (action === "ACCOUNT_LIFECYCLE_NOTICE_FAILED") return "Security notice needs follow-up";
@@ -123,9 +125,7 @@ export default function Page() {
   const [loading, setLoading] = useState(false);
   const [editing, setEditing] = useState<UserRow | null>(null);
   const [financeRole, setFinanceRole] = useState("NONE");
-  const [reset2FA, setReset2FA] = useState(false);
-  const [pendingReset2FA, setPendingReset2FA] = useState(false);
-  const [ackReset2FA, setAckReset2FA] = useState(false);
+  const [resetting, setResetting] = useState(false);
   const [disableUser, setDisableUser] = useState(false);
   const [pendingDisableUser, setPendingDisableUser] = useState(false);
   const [ackDisableUser, setAckDisableUser] = useState(false);
@@ -142,7 +142,7 @@ export default function Page() {
   const [lifecycleConfirmed, setLifecycleConfirmed] = useState(false);
   const deepLinkedUserIdRef = useRef<number | null>(null);
 
-  const hasPendingConfirmation = pendingReset2FA || pendingDisableUser;
+  const hasPendingConfirmation = pendingDisableUser;
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -214,12 +214,12 @@ export default function Page() {
     return () => { cancelled = true; };
   }, [editing?.id, editing?.role, editing?.deletedAt]);
 
+  const closeReset = useCallback(() => setResetting(false), []);
+
   const openEdit = (u: UserRow) => {
     setEditing(u);
     setFinanceRole(String(u.nrmsFinanceRole || "NONE").toUpperCase());
-    setReset2FA(false);
-    setPendingReset2FA(false);
-    setAckReset2FA(false);
+    setResetting(false);
     setDisableUser(Boolean(u.isDisabled));
     setPendingDisableUser(false);
     setAckDisableUser(false);
@@ -234,9 +234,7 @@ export default function Page() {
   const closeEdit = () => {
     setEditing(null);
     setFinanceRole("NONE");
-    setReset2FA(false);
-    setPendingReset2FA(false);
-    setAckReset2FA(false);
+    setResetting(false);
     setDisableUser(false);
     setPendingDisableUser(false);
     setAckDisableUser(false);
@@ -284,7 +282,6 @@ export default function Page() {
 
   const pendingChanges = editing
     ? [
-        reset2FA ? "Reset two-step sign-in" : null,
         disableUser !== Boolean(editing.isDisabled) ? (disableUser ? "Disable access" : "Restore access") : null,
         financeRole !== String(editing.nrmsFinanceRole || "NONE").toUpperCase() ? `Finance access to ${financeRole.toLowerCase()}` : null,
       ].filter(Boolean) as string[]
@@ -298,7 +295,6 @@ export default function Page() {
     }
     const body: any = {};
     // Only security, status and finance access change here; the role is fixed.
-    if (reset2FA) body.reset2FA = true;
     if (disableUser !== Boolean(editing.isDisabled)) body.disable = disableUser;
     if (financeRole !== String(editing.nrmsFinanceRole || "NONE").toUpperCase()) body.nrmsFinanceRole = financeRole;
     if (Object.keys(body).length === 0) {
@@ -615,31 +611,14 @@ export default function Page() {
                   <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-neutral-100 text-neutral-600"><KeyRound className="h-4 w-4" /></span>
                   <div className="min-w-0 flex-1">
                     <p className="m-0 text-sm font-semibold text-neutral-900">Reset two-step sign-in</p>
-                    <p className="m-0 mt-0.5 text-xs text-neutral-500">Clears their authenticator so they must set it up again. Use when a phone is lost.</p>
+                    <p className="m-0 mt-0.5 text-xs text-neutral-500">{editing.role === "ADMIN" ? "Admin passkeys are replaced through approved recovery in the Security Centre." : "For someone who lost their phone. You record how you checked them."}</p>
                   </div>
-                  {reset2FA ? (
-                    <button type="button" onClick={() => setReset2FA(false)} className="inline-flex h-8 items-center gap-1 rounded-lg border-0 bg-amber-50 px-2.5 text-xs font-semibold text-amber-800 hover:bg-amber-100">
-                      <Check className="h-3.5 w-3.5" /> Will reset <X className="h-3 w-3 opacity-60" />
-                    </button>
-                  ) : (
-                    <button type="button" onClick={() => { setPendingReset2FA(true); setAckReset2FA(false); }} disabled={pendingReset2FA} className="inline-flex h-8 items-center rounded-lg border border-solid border-neutral-300 bg-white px-2.5 text-xs font-semibold text-neutral-700 hover:bg-neutral-50 disabled:opacity-40">
+                  {editing.role !== "ADMIN" && (
+                    <button type="button" onClick={() => setResetting(true)} className="inline-flex h-8 items-center rounded-lg border border-solid border-neutral-300 bg-white px-2.5 text-xs font-semibold text-neutral-700 hover:bg-neutral-50">
                       Reset
                     </button>
                   )}
                 </div>
-                {pendingReset2FA && (
-                  <div className="mt-3 rounded-lg bg-amber-50/80 px-3.5 py-3 ring-1 ring-inset ring-amber-200">
-                    <p className="m-0 text-xs text-amber-900">They will sign in with a password only until they set up two-step sign-in again.</p>
-                    <label className="mt-2 flex cursor-pointer items-start gap-2 text-xs text-amber-900">
-                      <input type="checkbox" checked={ackReset2FA} onChange={(e) => setAckReset2FA(e.target.checked)} className="mt-0.5 h-4 w-4" />
-                      <span>I have confirmed who asked for this and I am authorised to do it.</span>
-                    </label>
-                    <div className="mt-2.5 flex justify-end gap-2">
-                      <button type="button" onClick={() => { setPendingReset2FA(false); setAckReset2FA(false); }} className="inline-flex h-8 items-center rounded-lg border border-solid border-amber-300 bg-white px-2.5 text-xs font-semibold text-amber-900 hover:bg-amber-50">Cancel</button>
-                      <button type="button" disabled={!ackReset2FA} onClick={() => { setReset2FA(true); setPendingReset2FA(false); }} className="inline-flex h-8 items-center gap-1 rounded-lg border-0 bg-amber-600 px-2.5 text-xs font-semibold text-white hover:bg-amber-700 disabled:opacity-40"><Check className="h-3.5 w-3.5" /> Confirm reset</button>
-                    </div>
-                  </div>
-                )}
               </div>
 
               {/* Finance access, admins only */}
@@ -798,7 +777,8 @@ export default function Page() {
                             <span className="block text-xs text-neutral-500">By {actor}</span>
                             {typeof row.details?.caseReference === 'string' && <span className="block text-xs text-neutral-500">Case {row.details.caseReference}</span>}
                             {typeof row.details?.verificationMethod === 'string' && <span className="block text-xs text-neutral-500">Verified via {row.details.verificationMethod === 'VERIFIED_EMAIL' ? 'account email' : row.details.verificationMethod === 'VERIFIED_PHONE' ? 'account phone' : 'support identity check'}</span>}
-                            {typeof row.details?.reason === 'string' && ['CORRECT_USER_TO_TRAVELLER', 'RETIRE_UNUSED_USER'].includes(row.action) && <span className="mt-1 block whitespace-pre-wrap text-xs leading-4 text-neutral-600">{row.details.reason}</span>}
+                            {Array.isArray(row.details?.checks) && <span className="block text-xs text-neutral-500">{row.details.checks.map((check: IdentityCheck) => IDENTITY_CHECK_LABEL[check] ?? check).join('. ')}</span>}
+                            {typeof row.details?.reason === 'string' && ['CORRECT_USER_TO_TRAVELLER', 'RETIRE_UNUSED_USER', 'RESET_2FA'].includes(row.action) && <span className="mt-1 block whitespace-pre-wrap text-xs leading-4 text-neutral-600">{row.details.reason}</span>}
                           </span>
                           <span className="shrink-0 text-[11px] tabular-nums text-neutral-400">{row.createdAt ? eat(row.createdAt) : ""}</span>
                         </li>
@@ -821,6 +801,16 @@ export default function Page() {
           </div>
         </div>
       )}
+      <SignInResetDialog
+        user={resetting && editing ? { id: editing.id, name: editing.name || editing.email || "This account" } : null}
+        onClose={closeReset}
+        onDone={(result) => {
+          const who = editing?.name || editing?.email || "Account";
+          closeEdit();
+          setNotice({ tone: result.noticeFailed ? "error" : "success", title: `Two-step sign-in reset for ${who}`, message: resetOutcome(result) });
+          void load();
+        }}
+      />
     </div>
   );
 }

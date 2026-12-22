@@ -211,3 +211,17 @@ describe("registry wiring", () => {
     expect(hasGrounder(null)).toBe(false);
   });
 });
+
+describe("booking code", () => {
+  it("says which stay has a code, from the caller's own bookings, and never the code", async () => {
+    db.responses["booking.findMany"] = [
+      { status: "CONFIRMED", checkIn: new Date("2026-12-24T00:00:00"), property: { title: "Coral Hotel" }, code: { id: 1 } },
+      { status: "NEW", checkIn: new Date("2027-01-03T00:00:00"), property: { title: "Paje House" }, code: null },
+    ];
+    const text = await ground("booking-code", customer);
+    expect(text).toContain("Coral Hotel, 24 Dec 2026: your code is ready");
+    expect(text).toContain("Paje House, 3 Jan 2027: no code yet, it is not paid for");
+    expect(db.calls[0].args.where.userId).toBe(7);
+    expect(db.calls[0].args.select.code).toEqual({ select: { id: true } });
+  });
+});

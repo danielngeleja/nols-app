@@ -199,7 +199,7 @@ export default function LongStayRequestCard({ propertySlug, propertyTitle, longS
   };
 
   return (
-    <section id="booking-card" aria-label="Long-stay terms and reservations" className="box-border min-w-0 scroll-mt-24 overflow-hidden rounded-lg border border-solid border-slate-200 bg-white">
+    <section id="booking-card" aria-label="Long-stay terms and reservations" className="stay-edge box-border min-w-0 scroll-mt-24 overflow-hidden rounded-lg border border-solid border-slate-200 bg-white">
       <header className="px-4 pb-4 pt-4 sm:px-5">
         {/* Availability: one slim strip. When reserved, how long until it frees up. */}
         {reserved ? (() => {

@@ -55,8 +55,9 @@ export async function checkTenancyPayable(db: any, tenancy: any, tenantId: numbe
 
   const amount = Number(tenancy.bookingAmount);
   const currency = String(tenancy.currency || "").toUpperCase();
-  if (!(amount > 0) || (currency !== "TZS" && currency !== "USD")) throw new TenancyError("This lease has no amount to pay. Contact NoLSAF support.", 409);
-  return { amount: currency === "TZS" ? Math.round(amount) : Math.round(amount * 100) / 100, currency: currency as "TZS" | "USD" };
+  if (currency !== "TZS") throw new TenancyError("Only TZS payments are accepted. Request a new lease in TZS.", 409);
+  if (!Number.isSafeInteger(amount) || amount <= 0) throw new TenancyError("Invalid TZS payment amount. Contact NoLSAF support.", 409);
+  return { amount, currency: "TZS" as const };
 }
 
 export type SettleResult =

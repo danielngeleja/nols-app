@@ -241,15 +241,15 @@ export default function VisitCheckIn({ leadRef: leadId, closed, onRecorded }: { 
   };
 
   return (
-    <section id="visit-mode" aria-labelledby="visit-mode-title" className="mt-5 overflow-hidden rounded-lg border border-solid border-slate-200 bg-white">
+    <section id="visit-mode" aria-labelledby="visit-mode-title" className="mt-5 overflow-hidden rounded-xl border border-solid border-slate-300 bg-white">
       <style>{`#visit-mode, #visit-mode * { box-sizing: border-box; }`}</style>
       <div className="flex flex-wrap items-center justify-between gap-3 border-0 border-b border-solid border-slate-100 px-4 py-3.5 sm:px-5">
         <div className="flex min-w-0 items-center gap-3">
           <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-[#02665e]/10 text-[#02665e]"><MapPin className="h-4 w-4" aria-hidden /></span>
           <div className="min-w-0">
-            <h2 id="visit-mode-title" className="m-0 text-sm font-bold text-slate-900">Property visits</h2>
-            <p className="m-0 mt-0.5 text-[12px] text-slate-500">
-              {visits.length ? `${visits.filter((v) => v.status === "VERIFIED").length} verified of ${visits.length}` : "Check in while you are at the property"}
+            <h2 id="visit-mode-title" className="m-0 text-[15px] font-bold text-slate-950">Property visits</h2>
+            <p className="m-0 mt-0.5 text-[12.5px] text-slate-600">
+              {visits.length ? `${visits.filter((v) => v.status === "VERIFIED").length} verified of ${visits.length}` : "Optional. Checking in at the property helps NoLSAF approve it faster."}
               {pending ? ` · ${pending} waiting to send` : ""}
             </p>
           </div>
@@ -258,7 +258,7 @@ export default function VisitCheckIn({ leadRef: leadId, closed, onRecorded }: { 
           <button
             type="button"
             onClick={() => void start()}
-            className="inline-flex h-10 items-center gap-2 rounded-lg border-0 bg-[#02665e] px-4 text-sm font-semibold text-white [font-family:inherit] transition hover:bg-[#014d47]"
+            className="inline-flex h-10 items-center gap-2 rounded-lg border border-solid border-[#02665e] bg-white px-4 text-sm font-semibold text-[#02665e] [font-family:inherit] transition hover:bg-[#02665e]/[0.07]"
           >
             <MapPin className="h-4 w-4" aria-hidden /> Check in at this property
           </button>

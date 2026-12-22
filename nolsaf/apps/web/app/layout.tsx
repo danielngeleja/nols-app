@@ -13,7 +13,7 @@ import SiteOptionalChrome from "../components/SiteOptionalChrome";
 import PerformanceMeasureGuard from "../components/PerformanceMeasureGuard";
 import RouteChromeShell from "../components/RouteChromeShell";
 import RouteProgress from "../components/RouteProgress";
-import { SITE_URL, buildRootJsonLd, seoKeywords } from "@/lib/seo";
+import { OG_IMAGE, SITE_URL, buildRootJsonLd, seoKeywords } from "@/lib/seo";
 import { serializeJsonLd } from "@/lib/safeJsonLd";
 
 export const dynamic = "force-dynamic";
@@ -28,34 +28,27 @@ export const metadata: Metadata = {
   classification: "Tourism, accommodation, transport, group stays, tour packages and travel planning",
   title: {
     default: "NoLSAF | Quality Stays, Tours & Transport",
-    template: "%s | NoLSAF",
+    template: "NoLSAF | %s",
   },
   description:
-    "NoLSAF is a verification-first tourism platform for Tanzania and East Africa: verified accommodation, tour packages, group stays, airport transfers, travel planning, and trip cost estimates.",
+    "Quality stays, tours and transport across Tanzania, in one place. Pay by M-Pesa, Airtel Money, card or bank. We hold your payment until you check in.",
   keywords: seoKeywords,
   openGraph: {
     type: "website",
     siteName: "NoLSAF",
-    title: "NoLSAF | Quality Stays, Tours & Transport",
-    description:
-      "Discover verified stays, tour packages, transport, group stays and travel planning across Tanzania, East Africa and Africa.",
-    url: SITE_URL,
+    // No title, text or address here: a shared page without its own would show the home page's.
     locale: "en_US",
     images: [
       {
-        url: `${SITE_URL}/og-default.jpg`,
+        url: OG_IMAGE.url,
         width: 1200,
         height: 630,
-        alt: "NoLSAF - Tanzania tourism, verified accommodation, tours and transport",
+        alt: "NoLSAF, stays, tours and transport in Tanzania",
       },
     ],
   },
   twitter: {
     card: "summary_large_image",
-    title: "NoLSAF | Quality Stays, Tours & Transport",
-    description:
-      "Verified accommodation, tours, transport, group stays and travel planning for Tanzania and East Africa.",
-    images: [`${SITE_URL}/og-default.jpg`],
   },
   icons: {
     icon: [{ url: "/icon", type: "image/png", sizes: "64x64" }],
@@ -66,9 +59,7 @@ export const metadata: Metadata = {
     follow: true,
     googleBot: { index: true, follow: true, "max-image-preview": "large" },
   },
-  alternates: {
-    canonical: SITE_URL,
-  },
+  // No canonical here: pages without their own would tell Google they are copies of the home page.
   other: {
     "geo.region": "TZ",
     "geo.placename": "Tanzania",

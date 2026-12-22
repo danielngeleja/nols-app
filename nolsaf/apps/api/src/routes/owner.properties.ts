@@ -1,7 +1,8 @@
 // apps/api/src/routes/owner.properties.ts
 import { Router, RequestHandler } from "express";
 import { lockPropertyCalendar } from "../lib/longStay/leaseBlock.js";
-import { addonInventoryRefusal } from "../lib/longStay/addon.js";
+import { TENANCY_DATE_HOLD_STATUSES } from "../lib/longStay/tenancyState.js";
+import { addonInventoryRefusal, publicAddonOffer } from "../lib/longStay/addon.js";
 import { prisma } from "@nolsaf/prisma";
 import { isEventHireAvailable } from "../lib/eventHire.js";
 import { isLocationLocked, locationLockRefusal } from "../lib/propertyLocationLock.js";
@@ -511,7 +512,7 @@ router.get("/mine", (async (req: AuthedRequest, res) => {
     const listSelectWithStructureAndTourism: any = {
       ...listSelectWithStructure,
       rentalMode: true,
-      longStayListing: { select: { kind: true, addonStatus: true, monthlyRent: true, currency: true, minTermMonths: true } },
+      longStayListing: { select: { kind: true, addonStatus: true, roomCode: true, monthlyRent: true, currency: true, minTermMonths: true } },
       tourismSiteId: true,
       parkPlacement: true,
       tourismSite: {
@@ -694,6 +695,7 @@ router.get("/mine", (async (req: AuthedRequest, res) => {
       if (item.rentalMode === "NIGHTLY" && longStayListing?.kind === "ADDON") out.monthlyStatus = longStayListing.addonStatus;
       if (item.rentalMode === "LONG_STAY") out.longStay = longStayListing ? {
         monthlyRent: Number(longStayListing.monthlyRent),
+        perUnit: Boolean(longStayListing.roomCode),
         currency: longStayListing.currency,
         minTermMonths: longStayListing.minTermMonths,
       } : null;
@@ -757,10 +759,12 @@ export const getListingProperty = (async (req: AuthedRequest, res) => {
           publicInspectionReport(prisma, id, today, true),
           prisma.tenancy.findMany({ where: { propertyId: id }, select: { status: true, endDate: true } }),
         ]);
-        const availability = publicLongStayView(row, tenancies, today);
+        const monthly = row?.roomCode ? await publicAddonOffer(prisma, id, row, property.roomsSpec, today) : null;
+        const availability = monthly ?? publicLongStayView(row, tenancies, today);
         Object.assign(property, {
           longStayInspection: inspection.report,
           longStayAvailability: availability && {
+            options: monthly?.options,
             availableFrom: availability.availableFrom,
             availableNow: availability.availableNow,
             reserved: availability.reserved,
@@ -872,7 +876,7 @@ router.post("/", (async (req: AuthedRequest, res) => {
     let rentalChange: RentalModeChange | null = null;
     if (parsed.rentalMode === "LONG_STAY") {
       try {
-        rentalChange = await validateRentalMode(prisma, { propertyId: null, ownerId, propertyType: parsed.type, rentalMode: "LONG_STAY", terms: parsed.longStay, assisted: false });
+        rentalChange = await validateRentalMode(prisma, { propertyId: null, ownerId, propertyType: parsed.type, rentalMode: "LONG_STAY", roomsSpec: ensureRoomsSpecCodes(parsed.roomsSpec), terms: parsed.longStay, assisted: false });
       } catch (error) {
         if (sendLongStayError(res, error)) return;
         throw error;
@@ -1211,6 +1215,7 @@ export const updateListingProperty = (async (req: AuthedRequest, res) => {
           ownerId,
           propertyType: parsed.type,
           rentalMode: parsed.rentalMode,
+          roomsSpec: ensureRoomsSpecCodes(parsed.roomsSpec),
           terms: parsed.longStay,
           assisted: Boolean(listingScopeOf(req)),
         });
@@ -1319,8 +1324,20 @@ export const updateListingProperty = (async (req: AuthedRequest, res) => {
       const refused = addonInventoryRefusal(current.longStayListing, current.roomsSpec,
         updateData.roomsSpec ?? current.roomsSpec, updateData.type ?? current.type);
       if (refused) throw new LongStayListingError(refused, 409);
-      if (rentalChange) await validateRentalMode(tx, { propertyId: id, ownerId, propertyType: parsed.type,
-        rentalMode: rentalChange.rentalMode, terms: parsed.longStay, assisted: Boolean(listingScopeOf(req)) });
+      if (current.rentalMode === "LONG_STAY" && updateData.roomsSpec != null) {
+        const signature = (spec: unknown, rates = false) => JSON.stringify((Array.isArray(spec) ? spec : []).map(r =>
+          [r.code, r.roomType, r.bookingMode, r.unitStyle, r.roomsCount, rates ? r.monthlyRent : null]));
+        if (signature(current.roomsSpec, true) !== signature(updateData.roomsSpec, true) && !rentalChange?.terms &&
+            current.longStayListing && rentalChange?.rentalMode !== "NIGHTLY") {
+          throw new LongStayListingError("Save the monthly terms with any inventory change.", 409);
+        }
+        if (signature(current.roomsSpec) !== signature(updateData.roomsSpec)) {
+          const active = await tx.tenancy.findFirst({ where: { propertyId: id, status: { in: ["OFFERED", ...TENANCY_DATE_HOLD_STATUSES] } }, select: { id: true } });
+          if (active) throw new LongStayListingError("Keep existing unit names, booking style and capacity while reservations or leases are open.", 409);
+        }
+      }
+      if (rentalChange) rentalChange = await validateRentalMode(tx, { propertyId: id, ownerId, propertyType: parsed.type,
+        rentalMode: rentalChange.rentalMode, roomsSpec: updateData.roomsSpec ?? current.roomsSpec, terms: parsed.longStay, assisted: Boolean(listingScopeOf(req)) });
       const saved = await tx.property.update({ where: { id }, data: updateData });
       if (rentalChange) await writeRentalMode(tx, id, rentalChange);
       return saved;

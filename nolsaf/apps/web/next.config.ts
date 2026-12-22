@@ -66,6 +66,16 @@ const nextConfig: NextConfig = {
       exceljs: 'exceljs/dist/exceljs.min.js',
     },
   },
+  async redirects() {
+    // The home page is /public. Temporary on purpose: browsers keep a permanent one, which would block ever moving home to "/".
+    return [{ source: '/', destination: '/public', permanent: false }];
+  },
+  async headers() {
+    // Personal links and steps of a booking. Whoever has the link can open it, Google may not list it.
+    return ['/event-confirm/:path*', '/listing-notice/:path*', '/email/:path*', '/join-team', '/workspace/:path*', '/version', '/docs/:path*', '/verify/:path+', '/menu/:path*', '/q/:path*', '/r/:path*',
+      '/nrms/group/:path*', '/nrms/supplier-order/:path*', '/public/booking/:path*', '/public/account/:path*', '/public/sales-partner/:path*']
+      .map((source) => ({ source, headers: [{ key: 'X-Robots-Tag', value: 'noindex' }] }));
+  },
   async rewrites() {
     return {
       // beforeFiles: rewrites run before filesystem/page checks.

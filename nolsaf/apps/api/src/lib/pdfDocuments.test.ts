@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildNrmsDocumentNumber, generateNrmsBillingReceiptPdf, generateNrmsInvoicePdf } from "./pdfDocuments.js";
+import { bookingQrPayload, generateBookingTicketPdf, buildNrmsDocumentNumber, generateNrmsBillingReceiptPdf, generateNrmsInvoicePdf } from "./pdfDocuments.js";
 
 describe("NRMS receipt documents", () => {
   it("renders a paid billing statement as a single-page vector PDF", async () => {
@@ -109,5 +109,26 @@ describe("NRMS receipt documents", () => {
     expect(outletTotal).toBe(800_000);
     expect(pdf.toString("latin1").match(/\/Type \/Page\b/g)?.length ?? 0).toBeGreaterThan(1);
     expect(pdf.length).toBeLessThan(2_000_000);
+  });
+});
+
+describe("traveller booking confirmation", () => {
+  const stay = {
+    bookingCode: "X3JTQ2YG", guestName: "Asha Mtumwa", propertyName: "Example Apartments",
+    checkIn: "2026-12-23T00:00:00Z", checkOut: "2027-01-01T00:00:00Z", rooms: 1, bookingStyle: "UNITS" as const, totalAmount: 1_980_000,
+  };
+  const pages = (pdf: Buffer) => (pdf.toString("latin1").match(/\/Type \/Page\b(?!s)/g) ?? []).length;
+
+  it("stays on one page, paid or not, even with very long names", async () => {
+    const long = "A very long name that keeps going well past the space it has on the page";
+    for (const data of [stay, { ...stay, paidAt: new Date(), receiptNumber: "RCT-2026-000123" }, { ...stay, guestName: long, propertyName: long, propertyLocation: long }]) {
+      const pdf = await generateBookingTicketPdf(data);
+      expect(pdf.subarray(0, 5).toString()).toBe("%PDF-");
+      expect(pages(pdf)).toBe(1);
+    }
+  });
+
+  it("puts only the check-in code in the QR, never the booking id or the guest", () => {
+    expect(JSON.parse(bookingQrPayload("X3JTQ2YG"))).toEqual({ type: "NOLSAF_BOOKING", bookingCode: "X3JTQ2YG" });
   });
 });

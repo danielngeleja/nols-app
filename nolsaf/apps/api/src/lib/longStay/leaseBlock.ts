@@ -59,8 +59,8 @@ export function addonOnSale(listing: { kind?: string | null; addonStatus?: strin
 /** Prisma filter: properties that take monthly reservations (a LONG_STAY home, or a nightly listing with an approved add-on). */
 export const MONTHLY_ON_SALE_WHERE = {
   OR: [
-    { rentalMode: "LONG_STAY" },
-    { rentalMode: "NIGHTLY", longStayListing: { is: { kind: "ADDON", addonStatus: "APPROVED" } } },
+    { rentalMode: "LONG_STAY", longStayListing: { is: { currency: "TZS" } } },
+    { rentalMode: "NIGHTLY", longStayListing: { is: { kind: "ADDON", addonStatus: "APPROVED", currency: "TZS" } } },
   ],
 };
 
@@ -113,8 +113,10 @@ export function addonContext(
   property: { id: number; rentalMode?: string | null; longStayListing?: ({ kind?: string | null } & NonNullable<AddonLinesSource>) | null },
   roomCode?: string | null,
 ): AddonContext | null {
-  if (property.rentalMode !== "NIGHTLY" || !isAddonListing(property.longStayListing)) return null;
   const lines = addonLines(property.longStayListing);
+  if (property.rentalMode === "LONG_STAY") {
+    if (!lines) return null;
+  } else if (property.rentalMode !== "NIGHTLY" || !isAddonListing(property.longStayListing)) return null;
   if (!lines) return { propertyId: property.id, roomCode: null, maxLeases: 1 };
   const line = roomCode === undefined ? lines[0] : addonLineFor(property.longStayListing, roomCode);
   if (!line) return { propertyId: property.id, roomCode: roomCode ?? null, maxLeases: 0 };
@@ -202,7 +204,7 @@ export async function syncLeaseBlock(db: any, tenancyId: number, today = todayIn
   });
   const existing = await db.propertyAvailabilityBlock.findUnique({ where: { tenancyId: tenancy.id }, select: { id: true, endDate: true } });
   const onAddon = property?.rentalMode === "NIGHTLY" && isAddonListing(property?.longStayListing);
-  if (!onAddon) {
+  if (!onAddon && !(property?.rentalMode === "LONG_STAY" && tenancy.roomCode)) {
     if (existing) await db.propertyAvailabilityBlock.delete({ where: { id: existing.id } });
     return;
   }
@@ -210,7 +212,7 @@ export async function syncLeaseBlock(db: any, tenancyId: number, today = todayIn
   const end = isoDay(tenancy.endDate);
   const renewal = end
     ? await db.tenancy.findFirst({
-        where: { propertyId: tenancy.propertyId, tenantId: tenancy.tenantId, id: { not: tenancy.id }, moveInDate: atMidnight(end), status: { in: TENANCY_DATE_HOLD_STATUSES } },
+        where: { propertyId: tenancy.propertyId, tenantId: tenancy.tenantId, roomCode: tenancy.roomCode ?? null, id: { not: tenancy.id }, moveInDate: atMidnight(end), status: { in: TENANCY_DATE_HOLD_STATUSES } },
         select: { id: true },
       })
     : null;
@@ -249,10 +251,10 @@ export async function syncLeaseBlock(db: any, tenancyId: number, today = todayIn
 export async function syncLeaseBlocksAfterMove(db: any, tenancyId: number): Promise<void> {
   if (!canSync(db)) return;
   await syncLeaseBlock(db, tenancyId);
-  const t = await db.tenancy.findUnique({ where: { id: tenancyId }, select: { propertyId: true, tenantId: true, moveInDate: true } });
+  const t = await db.tenancy.findUnique({ where: { id: tenancyId }, select: { propertyId: true, tenantId: true, roomCode: true, moveInDate: true } });
   if (!t?.moveInDate) return;
   const previous = await db.tenancy.findFirst({
-    where: { propertyId: t.propertyId, tenantId: t.tenantId, id: { not: tenancyId }, endDate: t.moveInDate },
+    where: { propertyId: t.propertyId, tenantId: t.tenantId, roomCode: t.roomCode ?? null, id: { not: tenancyId }, endDate: t.moveInDate },
     select: { id: true },
   });
   if (previous) await syncLeaseBlock(db, previous.id);
@@ -265,7 +267,7 @@ export async function syncLeaseBlocksAfterMove(db: any, tenancyId: number): Prom
  * leases were checked.
  */
 export async function reconcileLeaseBlocks(db: any, today = todayInEat()): Promise<number> {
-  const addonPropertyIds: number[] = (await db.longStayListing.findMany({ where: { kind: "ADDON" }, select: { propertyId: true }, take: 2000 }))
+  const addonPropertyIds: number[] = (await db.longStayListing.findMany({ where: { OR: [{ kind: "ADDON" }, { roomCode: { not: null } }] }, select: { propertyId: true }, take: 2000 }))
     .map((r: { propertyId: number }) => r.propertyId);
   const strayBlocks: Array<{ tenancyId: number }> = await db.propertyAvailabilityBlock.findMany({
     where: { source: LEASE_BLOCK_SOURCE, tenancyId: { not: null }, endDate: { gt: atMidnight(addDays(today, -1)) } },
@@ -352,7 +354,7 @@ async function loadOccupants(db: any, ctx: AddonContext, roomsSpec: unknown, fro
   const leaseIds = blocks.map((b: any) => b.tenancyId).filter((id: unknown): id is number => typeof id === "number");
   const predecessors = new Map<number, string>();
   if (exclude.tenantId && exclude.moveIn && leaseIds.length) {
-    const rows = await db.tenancy.findMany({ where: { id: { in: leaseIds }, tenantId: exclude.tenantId }, select: { id: true, endDate: true } });
+    const rows = await db.tenancy.findMany({ where: { id: { in: leaseIds }, tenantId: exclude.tenantId, roomCode: ctx.roomCode }, select: { id: true, endDate: true } });
     for (const r of rows) if (isoDay(r.endDate) === exclude.moveIn) predecessors.set(r.id, exclude.moveIn);
   }
 
@@ -405,6 +407,7 @@ export async function leaseCalendarRefusal(
   now = new Date(),
 ): Promise<string | null> {
   const property = await db.property.findUnique({ where: { id: ctx.propertyId }, select: { roomsSpec: true } });
+  if (ctx.maxLeases < 1) return "This unit is no longer available.";
   const capacity = optionCapacity(property?.roomsSpec, ctx.roomCode);
   if (capacity < 1) return "The room offered by the month is no longer on this listing.";
   const occupants = await loadOccupants(db, ctx, property?.roomsSpec, range.start, range.end, exclude, now);

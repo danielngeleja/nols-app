@@ -6,6 +6,7 @@ import { Fingerprint, KeyRound, Landmark, Lock, LogOut, MonitorSmartphone, Searc
 import apiClient from "@/lib/apiClient";
 import { useFinanceGrant } from "@/lib/useFinanceGrant";
 import { Empty, ErrorNote, Loading, Panel, btn, btnPrimary, field } from "@/components/events/admin/ui";
+import { IdentityChecks, MIN_RESET_REASON, checksAreEnough, type IdentityCheck } from "@/components/admin/SignInReset";
 import ActionDialog from "./ActionDialog";
 import { SeverityBadge } from "./SecurityIncidents";
 import { STATUS_LABEL, ago, apiError, eat, type IncidentRow } from "./securityApi";
@@ -28,7 +29,7 @@ const CONTROL_TEXT: Record<Control, { title: string; description: string; confir
   "force-reset": { title: "Force a password reset", description: "Signs the account out everywhere. Password sign-in is refused until the person sets a new password through Forgot password. Codes and passkeys still work.", confirm: "Force reset", danger: true, path: "/accounts/force-reset" },
   "cancel-reset": { title: "Cancel the forced reset", description: "Password sign-in works again with the current password.", confirm: "Cancel reset", path: "/accounts/cancel-reset" },
   "step-up/clear": { title: "Clear the step-up", description: "A password alone is enough to sign in again.", confirm: "Clear step-up", path: "/accounts/step-up/clear" },
-  "reset-mfa": { title: "Reset second factors", description: "Removes every passkey and the authenticator app, then signs the account out everywhere. Use when someone else may have added their own. Owners on the MFA policy must enrol again at next sign-in.", confirm: "Reset second factors", danger: true, path: "/accounts/reset-mfa" },
+  "reset-mfa": { title: "Reset second factors", description: "Removes every passkey and the authenticator app, then signs the account out everywhere. The holder is told by SMS and email, and withdrawals wait. Use when a phone is lost or someone else may have added their own.", confirm: "Reset second factors", danger: true, path: "/accounts/reset-mfa" },
   hold: { title: "Hold payouts", description: "Withdrawals pause at once and nothing goes out automatically, for owner payouts and sales withdrawals alike.", confirm: "Hold payouts", danger: true, path: "/payouts/hold" },
   release: { title: "Release payouts", description: "Withdrawals and the automatic lane start again. Needs your finance code.", confirm: "Release", path: "/payouts/release" },
 };
@@ -40,6 +41,7 @@ export default function SecuritySessions() {
   const [data, setData] = useState<Lookup | null>(null);
   const [revoke, setRevoke] = useState<{ all: true } | { sessionId: string } | null>(null);
   const [control, setControl] = useState<Control | null>(null);
+  const [checks, setChecks] = useState<IdentityCheck[]>([]);
   const finance = useFinanceGrant();
 
   const lookup = useCallback(async (value: string) => {
@@ -141,7 +143,7 @@ export default function SecuritySessions() {
                 key: "factors", icon: Fingerprint, label: "Second factors", on: false,
                 state: String(factors),
                 sub: factors ? `${data.passkeys} passkey${data.passkeys === 1 ? "" : "s"}${data.user.twoFactorEnabled ? ", authenticator app" : ""}` : "No passkey or app",
-                action: factors ? <button type="button" className={btn} onClick={() => setControl("reset-mfa")}><ShieldOff className="h-4 w-4" />Reset</button> : null,
+                action: factors ? <button type="button" className={btn} onClick={() => { setChecks([]); setControl("reset-mfa"); }}><ShieldOff className="h-4 w-4" />Reset</button> : null,
               },
               {
                 key: "payouts", icon: Landmark, label: "Payouts", on: held,
@@ -258,9 +260,13 @@ export default function SecuritySessions() {
             title={control ? CONTROL_TEXT[control].title : ""}
             description={control ? CONTROL_TEXT[control].description : undefined}
             confirmLabel={control ? CONTROL_TEXT[control].confirm : ""}
-            run={(reason) => apiClient.post(`/api/admin/security${CONTROL_TEXT[control!].path}`, { userId: data.user.id, reason })}
+            run={(reason) => apiClient.post(`/api/admin/security${CONTROL_TEXT[control!].path}`, { userId: data.user.id, reason, ...(control === "reset-mfa" ? { checks } : {}) })}
+            ready={control !== "reset-mfa" || checksAreEnough(checks)}
+            minReason={control === "reset-mfa" ? MIN_RESET_REASON : undefined}
             onDone={() => void lookup(String(data.user.id))}
-          />
+          >
+            {control === "reset-mfa" && <IdentityChecks value={checks} onChange={setChecks} />}
+          </ActionDialog>
         </>
       )}
     </div>

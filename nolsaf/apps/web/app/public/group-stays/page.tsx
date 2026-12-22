@@ -1,12 +1,12 @@
 import type { Metadata } from "next";
 import React from "react";
 import GroupStaysCard from "../../../components/GroupStaysCard";
-import { SITE_URL, seoKeywords } from "@/lib/seo";
+import { OG_IMAGE, SITE_URL, seoKeywords } from "@/lib/seo";
 
 export const metadata: Metadata = {
-  title: "Group Stays in Tanzania & East Africa",
+  title: "Group Stays: Get Offers for Your Group",
   description:
-    "Request verified group accommodation across Tanzania and East Africa with multi-room coordination, owner offers, transport support and flexible payments.",
+    "Travelling with family, school, church or work? Send one request, owners in Tanzania send you offers, and you choose the one you like.",
   keywords: [
     "group stays Tanzania",
     "group accommodation East Africa",
@@ -17,7 +17,8 @@ export const metadata: Metadata = {
   ],
   alternates: { canonical: `${SITE_URL}/public/group-stays` },
   openGraph: {
-    title: "Group Stays in Tanzania & East Africa | NoLSAF",
+    images: [OG_IMAGE],
+    title: "NoLSAF | Group Stays: Get Offers for Your Group",
     description: "Travelers share their group stay needs, then eligible property owners can respond with suitable accommodation offers.",
     url: `${SITE_URL}/public/group-stays`,
   },

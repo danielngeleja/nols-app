@@ -336,7 +336,7 @@ export default function PropertyOfferings({ included, available, units, selected
   const unitsWithFeatures = unitGroups.filter(({ groups }) => groups.length);
 
   return (
-    <section id="property-offers" aria-labelledby="property-offers-title" className="scroll-mt-24 rounded-xl border border-solid border-slate-200 bg-white p-4 sm:p-5">
+    <section id="property-offers" aria-labelledby="property-offers-title" className="stay-edge scroll-mt-24 rounded-xl border border-solid border-slate-200 bg-white p-4 sm:p-5">
       <header className="flex items-center gap-3">
         <House className="size-5 shrink-0 text-[#02665e]" aria-hidden />
         <h3 id="property-offers-title" className="m-0 text-lg font-semibold leading-6 tracking-tight text-slate-950">What this place offers</h3>

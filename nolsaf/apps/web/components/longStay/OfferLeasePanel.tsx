@@ -17,6 +17,7 @@ import StayLifecyclePanel, { type LifecycleView } from "./StayLifecyclePanel";
 
 type Side = "TENANT" | "LANDLORD";
 export type OfferLeaseView = {
+  bookingCurrency?: string;
   ref: string;
   status: string;
   home: { terms?: { minTermMonths: number; maxTermMonths: number | null; availableFrom: string } | null } | null;
@@ -27,6 +28,8 @@ export type OfferLeaseView = {
   paymentDueAt: string | null;
   paidAt?: string | null;
   moveIn?: MoveInView["moveIn"];
+  problems?: MoveInView["problems"];
+  dispute?: MoveInView["dispute"];
   payout?: MoveInView["payout"];
   endDate?: LifecycleView["endDate"];
   notice?: LifecycleView["notice"];
@@ -46,7 +49,7 @@ const btn = "inline-flex h-9 cursor-pointer items-center justify-center gap-1.5 
 const primary = `${btn} border-0 bg-[#02665e] text-white hover:bg-[#014e47]`;
 const outline = `${btn} border border-solid border-slate-300 bg-white text-slate-700 hover:bg-slate-50`;
 
-export default function OfferLeasePanel({ side, view, base, onChanged }: { side: Side; view: OfferLeaseView; base: string; onChanged: () => Promise<void> | void }) {
+export default function OfferLeasePanel({ side, view, base, onChanged, section }: { side: Side; view: OfferLeaseView; base: string; section?: "overview" | "agreement" | "handover"; onChanged: () => Promise<void> | void }) {
   const ref = encodeURIComponent(view.ref);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState("");
@@ -69,31 +72,40 @@ export default function OfferLeasePanel({ side, view, base, onChanged }: { side:
   const status = view.status;
   const archivedLease = Boolean(view.lease && !["OFFERED", "ACCEPTED", "AWAITING_PAYMENT"].includes(status));
   let body: React.ReactNode = null;
+  const lifecycle = <StayLifecyclePanel section={section === "handover" ? "handover" : undefined} side={side} view={view} base={base} onChanged={onChanged} />;
+  const handover = <MoveInPanel side={side} view={view} base={base} onChanged={onChanged}>{lifecycle}</MoveInPanel>;
 
   if (status === "OFFERED" && view.offer) body = <OfferReview side={side} view={view} post={post} busy={busy} />;
-  else if ((status === "ACCEPTED" || status === "AWAITING_PAYMENT") && view.lease && view.money) body = <LeaseBlock key={`${view.ref}:${view.lease.hash}`} side={side} view={view} base={base} post={post} busy={busy} />;
+  else if ((status === "ACCEPTED" || status === "AWAITING_PAYMENT") && view.lease && view.money) {
+    const needsTzs = view.money.currency !== "TZS";
+    body = <>
+      {needsTzs && <p className="m-0 mb-2 rounded bg-amber-50 px-4 py-3 text-sm text-amber-950">
+        This {view.money.currency} agreement is available to read. New signatures and payments require a new booking priced in TZS.
+      </p>}
+      <LeaseBlock key={`${view.ref}:${view.lease.hash}`} side={side} view={view} base={base} post={post} busy={busy} readOnly={needsTzs} />
+    </>;
+  }
   else if ((status === "RESERVED" || status === "MOVE_IN") && view.money) body = (
     <>
       <ReservedBlock side={side} view={view} />
-      <section aria-label={status === "RESERVED" ? "Booking support" : "Move-in confirmation"} className="mt-4 space-y-2 rounded-lg border border-solid border-slate-200 bg-slate-50 p-3.5">
-        {status === "RESERVED" && <h3 className="m-0 text-sm font-bold text-slate-900">Booking support</h3>}
-        <MoveInPanel side={side} view={view} base={base} onChanged={onChanged} />
-        {status === "RESERVED" && <StayLifecyclePanel side={side} view={view} base={base} onChanged={onChanged} />}
-      </section>
+      <div className="mt-5">{handover}</div>
     </>
   );
-  else if (["ACTIVE", "ENDING", "OVERDUE", "DISPUTED"].includes(status) && view.money) body = <><MoveInPanel side={side} view={view} base={base} onChanged={onChanged} /><div className="mt-3"><StayLifecyclePanel side={side} view={view} base={base} onChanged={onChanged} /></div></>;
-  else if ((status === "ENDED" || (status === "CANCELLED" && view.cancellation)) && view.money) body = <StayLifecyclePanel side={side} view={view} base={base} onChanged={onChanged} />;
-  if (!body && !archivedLease) return null;
+  else if (["ACTIVE", "ENDING", "OVERDUE", "DISPUTED"].includes(status) && view.money) body = handover;
+  else if ((status === "ENDED" || status === "CANCELLED") && view.money) body = view.moveIn?.confirmedAt ? handover : lifecycle;
+  const bodySection = status === "OFFERED" ? "overview" : ["ACCEPTED", "AWAITING_PAYMENT"].includes(status) ? "agreement" : "handover";
+  const showBody = Boolean(body && (!section || section === bodySection));
+  const showArchive = archivedLease && (!section || section === "agreement");
+  if (!showBody && !showArchive) return null;
 
   return (
-    <div className="border-0 border-t border-solid border-slate-100 px-5 py-4">
-      {archivedLease && view.lease && (
-        <div className={body ? "mb-4" : undefined}>
+    <div className={section ? "p-4 @lg:p-6" : "border-0 border-t border-solid border-slate-100 px-5 py-4"}>
+      {showArchive && view.lease && (
+        <div className={showBody ? "mb-4" : undefined}>
           <LeaseBlock key={`${view.ref}:${view.lease.hash}:document`} side={side} view={view} base={base} post={post} busy={busy} readOnly />
         </div>
       )}
-      {body}
+      {showBody && body}
       {error ? <p role="alert" className="m-0 mt-2 text-[13px] text-red-700">{error}</p> : null}
     </div>
   );
@@ -138,6 +150,11 @@ function OfferReview({ side, view, post, busy }: { side: Side; view: OfferLeaseV
   const [declining, setDeclining] = useState(false);
   const [reason, setReason] = useState("");
   const offer = view.offer!;
+  const needsTzs = view.bookingCurrency === "USD";
+  if (needsTzs && side === "TENANT") return <div className="space-y-2">
+    <p className="m-0 rounded bg-amber-50 p-3 text-sm text-amber-950">This request was priced in USD. Submit a new request once the home has a TZS price.</p>
+    <ReservationDates offer={offer} />
+  </div>;
   if (side === "TENANT") {
     const steps = [
       { label: "Request sent", Icon: Check },
@@ -194,11 +211,11 @@ function OfferReview({ side, view, post, busy }: { side: Side; view: OfferLeaseV
           </div>
         ) : (
           <>
-            <p className="m-0 mt-2 text-sm leading-5 text-slate-600">Confirm to prepare the lease at the listed terms. NoLSAF checks the tenant’s ID before signing, and payment follows signing.{view.confirmBy ? " Unanswered requests expire at the deadline." : ""}</p>
+            {needsTzs ? <p className="m-0 mt-2 text-sm text-amber-900">This request was priced in USD. Update the monthly rent in TZS and ask the tenant to book again.</p> : <p className="m-0 mt-2 text-sm leading-5 text-slate-600">Confirm to prepare the lease at the listed terms. NoLSAF checks the tenant’s ID before signing, and payment follows signing.{view.confirmBy ? " Unanswered requests expire at the deadline." : ""}</p>}
             <div className="mt-3 flex flex-wrap items-center gap-2">
-              <button type="button" disabled={busy !== null} onClick={() => post("accept", "offer/accept")} className={primary}>
+              {!needsTzs && <button type="button" disabled={busy !== null} onClick={() => post("accept", "offer/accept")} className={primary}>
                 {busy === "accept" ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <CheckCircle2 className="h-4 w-4" aria-hidden />} Confirm and prepare lease
-              </button>
+              </button>}
               <button type="button" disabled={busy !== null} onClick={() => setDeclining(true)} className={outline}>Decline</button>
             </div>
           </>
@@ -402,11 +419,12 @@ function ReservedBlock({ side, view }: { side: Side; view: OfferLeaseView }) {
         <h2 className="m-0 text-lg font-bold tracking-tight text-slate-950">{moveInDay ? "Move-in day" : "Prepare for move-in"}</h2>
         {!moveInDay && <p className="m-0 mt-1 text-sm text-slate-600">{landlord ? "Arrange the walkthrough and key handover with your tenant." : "NoLSAF holds the first month’s rent until move-in is confirmed."}</p>}
       </div>
-      {view.offer && <ReservationDates offer={view.offer} />}
-      <ol aria-label="Move-in steps" className="m-0 grid list-none grid-cols-1 gap-2 p-0 @2xl:grid-cols-3">
-        {steps.map(({ Icon, title, description }) => (
-          <li key={title} className="flex min-w-0 items-start gap-2.5 rounded-md border border-solid border-slate-200 p-3">
-            <span className="grid size-8 shrink-0 place-items-center rounded-md bg-[#edf6f2] text-[#02665e]"><Icon className="size-4" aria-hidden /></span>
+      {view.offer && !landlord && <ReservationDates offer={view.offer} />}
+      <ol aria-label="Move-in steps" className="m-0 grid list-none grid-cols-1 gap-4 p-0 @2xl:grid-cols-3 @2xl:gap-0">
+        {steps.map(({ Icon, title, description }, index) => (
+          <li key={title} className="relative flex min-w-0 items-start gap-3 @2xl:block @2xl:pr-5">
+            {index < steps.length - 1 && <span aria-hidden className="absolute -bottom-4 left-[19px] top-10 w-0.5 bg-[#cfe5de] @2xl:bottom-auto @2xl:left-10 @2xl:right-0 @2xl:top-[19px] @2xl:h-0.5 @2xl:w-auto" />}
+            <span className="relative grid size-10 shrink-0 place-items-center rounded-full bg-[#e6f3ef] text-[#02665e] @2xl:mb-2.5"><Icon className="size-4.5" aria-hidden /></span>
             <div className="min-w-0">
               <p className="m-0 text-sm font-semibold text-slate-900">{title}</p>
               <p className="m-0 mt-1 text-xs leading-relaxed text-slate-600">{description}</p>

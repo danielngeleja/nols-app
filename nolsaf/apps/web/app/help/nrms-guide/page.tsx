@@ -137,7 +137,7 @@ export const metadata: Metadata = {
   alternates: { canonical: PAGE_URL },
   openGraph: {
     type: "article",
-    title: "NRMS guide: how the rooms management system works | NoLSAF",
+    title: "NoLSAF | NRMS guide: how the rooms management system works",
     description:
       "Front desk, room calendar, housekeeping, restaurant and bar, staff roles, night audit and pay-as-you-go billing, explained module by module.",
     url: PAGE_URL,

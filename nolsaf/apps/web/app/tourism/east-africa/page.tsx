@@ -10,7 +10,7 @@ export const metadata: Metadata = {
   keywords: eastAfricaPage.keywords,
   alternates: { canonical: `${SITE_URL}/tourism/east-africa` },
   openGraph: {
-    title: `${eastAfricaPage.title} | NoLSAF`,
+    title: `NoLSAF | ${eastAfricaPage.title}`,
     description: eastAfricaPage.description,
     url: `${SITE_URL}/tourism/east-africa`,
     images: [{ url: `${SITE_URL}${eastAfricaPage.heroImage}`, width: 1200, height: 630, alt: eastAfricaPage.title }],

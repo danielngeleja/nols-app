@@ -1,3 +1,4 @@
+import { SITE_URL } from "@/lib/seo";
 import type { Metadata } from "next";
 import Link from "next/link";
 import No4PAIDemoCard from "../../../components/no4p-ai/No4PAIDemoCard";
@@ -16,6 +17,7 @@ import {
 
 export const metadata: Metadata = {
   title: "No4P AI",
+  alternates: { canonical: `${SITE_URL}/public/no4p-ai` },
   description:
     "No4P AI is the intelligence layer inside NoLS Africa—designed to help customers, owners, and drivers use sophisticated technology while pursuing their goals.",
 };

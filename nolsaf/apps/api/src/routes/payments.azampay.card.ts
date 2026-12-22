@@ -1,3 +1,4 @@
+import { callbackTrace } from "../lib/security/callbackEvidence.js";
 /**
  * AzamPay Card Checkout Routes
  *
@@ -380,6 +381,10 @@ router.get("/callback", async (req, res) => {
 
     // Basic validation — reject malformed refs to prevent log injection
     if (!ref || !/^[\w\-]+$/.test(ref) || ref.length > 100) {
+      const trace = callbackTrace(req, "Card return");
+      trace.signature = "Not applicable";
+      trace.authentication = "Read-only browser return";
+      trace.flag("Invalid payload", "Missing or malformed card return reference");
       return res.status(400).send("Invalid callback reference");
     }
 

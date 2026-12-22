@@ -104,7 +104,7 @@ export default function NightOrMonth({ monthly, options, onPick, propertySlug, p
   const at = by === "month" ? 1 : 0;
 
   return (
-    <div id="night-or-month" className="box-border overflow-hidden rounded-2xl border border-solid border-slate-200 bg-white shadow-[0_18px_40px_-24px_rgba(2,40,36,0.35)]">
+    <div id="night-or-month" className="stay-edge box-border overflow-hidden rounded-2xl border border-solid border-slate-200 bg-white shadow-[0_18px_40px_-24px_rgba(2,40,36,0.35)]">
       <style>{STYLES}</style>
 
       <div className="nom-switch relative grid grid-cols-2 border-0 border-b border-solid border-slate-100 bg-gradient-to-b from-slate-50 to-white" role="group" aria-label="How you stay">

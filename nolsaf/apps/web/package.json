@@ -12,7 +12,7 @@
     "start": "next start",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
-    "test": "node --experimental-strip-types --test listing-flow.test.mjs listing-section-visibility.test.mjs middleware.auth-boundary.test.mjs middleware.auth-login-redirect.test.mjs middleware.post-auth-routing.test.mjs post-auth-routing.test.mjs public-mobile-navigation.test.mjs nrms-report-pdf.test.mjs cookie-consent.test.mjs partnership-workspaces.test.mjs password-policy.test.mjs otp-rate-limit.test.mjs nrms-room-readiness.test.mjs nrms-room-detail.test.cjs api-error-payload.test.mjs nrms-reception-support.test.cjs lib/listingInventory.test.mjs lib/nearbyPlaceDistance.test.mjs lib/propertyBookingMode.test.mjs lib/signedClientIp.test.mjs eslint-rules/no-location-assign-relative-destination.test.mjs \"app/(owner)/owner/notifications/notificationDestination.test.mjs\" app/account/agent/notifications/notificationDestination.test.mjs"
+    "test": "node --experimental-strip-types --test \"app/(sales)/sales/distribution/noteContacts.test.mjs\" listing-flow.test.mjs listing-section-visibility.test.mjs middleware.auth-boundary.test.mjs middleware.auth-login-redirect.test.mjs middleware.post-auth-routing.test.mjs post-auth-routing.test.mjs public-mobile-navigation.test.mjs nrms-report-pdf.test.mjs cookie-consent.test.mjs partnership-workspaces.test.mjs password-policy.test.mjs otp-rate-limit.test.mjs nrms-room-readiness.test.mjs nrms-room-detail.test.cjs api-error-payload.test.mjs nrms-reception-support.test.cjs lib/listingInventory.test.mjs lib/nearbyPlaceDistance.test.mjs lib/propertyBookingMode.test.mjs \"app/(owner)/owner/properties/add/_components/listingIssue.test.mjs\" components/longStay/homeProgress.test.mjs components/longStay/ownerBooking.test.mjs lib/signedClientIp.test.mjs eslint-rules/no-location-assign-relative-destination.test.mjs \"app/(owner)/owner/notifications/notificationDestination.test.mjs\" app/account/agent/notifications/notificationDestination.test.mjs"
   },
   "dependencies": {
     "@headlessui/react": "^2.2.9",
@@ -43,7 +43,7 @@
     "react-day-picker": "^9.11.1",
     "react-dom": "^18.2.0",
     "recharts": "^2.12.7",
-    "sanitize-html": "2.18.1",
+    "sanitize-html": "2.19.0",
     "socket.io-client": "^4.8.1",
     "tailwind-merge": "^3.3.1"
   },

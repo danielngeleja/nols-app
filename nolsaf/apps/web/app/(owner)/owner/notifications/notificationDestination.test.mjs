@@ -31,6 +31,8 @@ test("long-stay alerts open the reservation and fall back to the list for legacy
   assert.deepEqual(notificationDestination({ notificationKind: "long_stay_reservation_received", tenancyRef: ref }), {
     href: `/owner/long-stays/${ref}`, label: "Review reservation",
   });
+  assert.equal(notificationDestination({ notificationKind: "long_stay_payout_paid", tenancyRef: ref })?.href, `/owner/long-stays/${ref}`);
+  assert.equal(notificationDestination({ notificationKind: "long_stay_inspection_failed" })?.href, "/owner/long-stays/homes");
   assert.equal(notificationDestination({ notificationKind: "long_stay_reservation_received" })?.href, "/owner/long-stays");
   assert.equal(notificationDestination({ notificationKind: "long_stay_reservation_received", tenancyRef: "../settings" })?.href, "/owner/long-stays");
 });

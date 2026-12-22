@@ -15,8 +15,9 @@ import { randomBytes } from "node:crypto";
 import type { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { rowToTerms } from "./listing.js";
-import { syncLeaseBlocksAfterMove } from "./leaseBlock.js";
+import { addonLineFor, termsForLine, syncLeaseBlocksAfterMove } from "./leaseBlock.js";
 import { EMERGENCY_NUMBER, ISSUE_OUTCOMES, problemLabel, reasonOf, reportableReasons } from "./problemReasons.js";
+import { disputeViewFor, loadDisputeCases } from "./disputeCase.js";
 import { holdsBookingPayment, isTerminalTenancyStatus, isTenancyStatus, tenancyTransitionUpdate, type TenancyActor, type TenancyStatus } from "./tenancyState.js";
 
 export class TenancyError extends Error {
@@ -109,6 +110,12 @@ export function tenancyReceiptAmount(tenancy: { paidAt?: unknown; paidAmount?: u
   return tenancy.paidAt && Number.isFinite(amount) && amount > 0 ? amount : null;
 }
 
+// Activation records the tenancy decision, not a declaration by either party.
+export const SETTLEMENT_STATES = ["ACTIVE", "ENDING", "OVERDUE"];
+export function acceptsLateHandover(tenancy: { status: string; moveInConfirmedAt?: Date | null }) {
+  return Boolean(tenancy.moveInConfirmedAt) && SETTLEMENT_STATES.includes(tenancy.status);
+}
+
 export async function loadOwnTenancy(db: any, ref: string, side: TenancySide, userId: number) {
   if (!isTenancyRef(ref)) throw new TenancyError("Not found", 404);
   const tenancy = await db.tenancy.findFirst({
@@ -131,6 +138,43 @@ export async function postMessage(db: any, tenancy: any, side: TenancySide, user
 
 // ---------- Views ----------
 
+type ReportEvent = {
+  type: string; actorRole: string; createdAt: Date; fromStatus?: string | null; toStatus?: string | null;
+  data?: { ref?: string; code?: string; outcome?: string } | null;
+};
+
+// Read chronological events. A held dispute ends on its own transition out of
+// DISPUTED, whereas ordinary reports are resolved against their individual refs.
+function partyReports(events: ReportEvent[], side: TenancySide) {
+  const decisions = new Map<string, { outcome: string; at: Date }>();
+  const holds = new Map<ReportEvent, { outcome: string; at: Date }>();
+  let hold: ReportEvent | undefined;
+  for (const event of events) {
+    if (event.type === "ISSUE_RESOLVED" && event.data?.ref && event.data.outcome) {
+      const outcome = ISSUE_OUTCOMES[event.data.outcome as keyof typeof ISSUE_OUTCOMES] ?? "Closed";
+      decisions.set(event.data.ref, { outcome, at: event.createdAt });
+    }
+    if (hold && event.fromStatus === "DISPUTED" && event.toStatus && event.toStatus !== "DISPUTED") {
+      const outcome = event.toStatus === "ACTIVE" ? "Tenancy continued" :
+        event.toStatus === "CANCELLED" ? "Booking cancelled" : event.toStatus === "ENDED" ? "Tenancy ended" : "Dispute resolved";
+      holds.set(hold, { outcome, at: event.createdAt });
+      hold = undefined;
+    }
+    if (event.type === "STATUS_DISPUTED") hold = event;
+  }
+  return events.filter(e => e.actorRole === side && ["ISSUE_REPORTED", "STATUS_DISPUTED"].includes(e.type))
+    .map(event => {
+      const code = event.data?.code ?? "";
+      const held = event.type === "STATUS_DISPUTED";
+      const decision = held ? holds.get(event) : decisions.get(event.data?.ref ?? "");
+      return {
+        label: problemLabel(code) ?? "Reported problem", at: event.createdAt, held,
+        severity: reasonOf(code)?.severity ?? (held ? "HOLD" : "ISSUE"),
+        closed: Boolean(decision), closedAt: decision?.at ?? null, outcome: decision?.outcome ?? null,
+      };
+    }).reverse();
+}
+
 const PUBLIC_EVENT_TYPES = new Set(["RESERVATION_REQUESTED", "MESSAGE", "STATUS_CANCELLED", "STATUS_OFFERED", "STATUS_ACCEPTED", "STATUS_AWAITING_PAYMENT", "LEASE_ACCEPTED", "STATUS_RESERVED", "STATUS_MOVE_IN", "MOVE_IN_CONFIRMED", "STATUS_ACTIVE", "STATUS_DISPUTED", "CONDITION_PHOTOS", "PAYOUT_PAID", "PAYOUT_RECORDED", "STATUS_ENDING", "STATUS_ENDED", "STATUS_OVERDUE", "RENEWAL_REQUESTED", "RENEWAL_REMINDER"]);
 
 /**
@@ -142,15 +186,17 @@ export async function tenancyView(db: any, tenancy: any, side: TenancySide) {
     db.property.findUnique({ where: { id: tenancy.propertyId }, select: { title: true, nrmsBookingKey: true, regionName: true, district: true, longStayListing: true } }),
     db.user.findUnique({ where: { id: tenancy.tenantId }, select: { name: true, fullName: true, phone: true } }),
     db.user.findUnique({ where: { id: tenancy.landlordId }, select: { name: true, fullName: true, phone: true } }),
-    db.tenancyEvent.findMany({ where: { tenancyId: tenancy.id }, orderBy: { id: "asc" }, take: 300, select: { actorRole: true, type: true, data: true, createdAt: true } }),
+    db.tenancyEvent.findMany({ where: { tenancyId: tenancy.id }, orderBy: { id: "asc" }, take: 300, select: { actorRole: true, type: true, fromStatus: true, toStatus: true, data: true, createdAt: true } }),
   ]);
+  const dispute = tenancy.status === "DISPUTED" ? (await loadDisputeCases(db, [tenancy.id])).get(tenancy.id) : null;
   const shared = contactsShared(tenancy.status);
   const other = side === "TENANT" ? landlord : tenant;
+  const listingTerms = rowToTerms(property?.longStayListing);
   return {
     ref: tenancy.publicRef,
     status: tenancy.status,
     side,
-    home: property ? { title: property.title, key: property.nrmsBookingKey, area: [property.district, property.regionName].filter(Boolean).join(", "), terms: rowToTerms(property.longStayListing) } : null,
+    home: property ? { title: property.title, key: property.nrmsBookingKey, area: [property.district, property.regionName].filter(Boolean).join(", "), terms: tenancy.termsSnapshot?.listing ?? (listingTerms ? termsForLine(listingTerms, addonLineFor(property.longStayListing, tenancy.roomCode)) : null) } : null,
     // The landlord answers a reservation within 24 hours of it being made.
     confirmBy: tenancy.status === "OFFERED" && tenancy.offeredAt ? new Date(new Date(tenancy.offeredAt).getTime() + CONFIRM_WITHIN_HOURS * 3_600_000) : null,
     otherParty: {
@@ -158,6 +204,7 @@ export async function tenancyView(db: any, tenancy: any, side: TenancySide) {
       phone: shared ? other?.phone ?? null : null,
     },
     contactsShared: shared,
+    roomLabel: tenancy.termsSnapshot?.lease?.roomLet ?? tenancy.termsSnapshot?.requestedRoom ?? tenancy.roomCode ?? null,
     cancelReason: tenancy.cancelReason,
     offer: tenancy.moveInDate && tenancy.termMonths ? {
       moveInDate: new Date(tenancy.moveInDate).toISOString().slice(0, 10),
@@ -190,6 +237,9 @@ export async function tenancyView(db: any, tenancy: any, side: TenancySide) {
       id: c.id, kind: c.kind, amount: Number(c.amount), recoveredAmount: Number(c.recoveredAmount), currency: c.currency, status: c.status, reason: c.reason, dueAt: c.dueAt, closedAt: c.closedAt,
     })),
     moveIn: {
+      acceptsLateHandover: acceptsLateHandover(tenancy),
+      landlordBalanceMethod: tenancy.landlordBalanceMethod ?? null,
+      tenantBalanceMethod: tenancy.tenantBalanceMethod ?? null,
       landlordConfirmedAt: tenancy.landlordConfirmedAt ?? null,
       tenantConfirmedAt: tenancy.tenantConfirmedAt ?? null,
       landlordBalanceAmount: tenancy.landlordBalanceAmount != null ? Number(tenancy.landlordBalanceAmount) : null,
@@ -199,25 +249,20 @@ export async function tenancyView(db: any, tenancy: any, side: TenancySide) {
       balanceMismatch: Boolean(tenancy.balanceMismatch),
     },
     // The landlord follows the payout; the tenant does not need it.
-    payout: side === "LANDLORD" ? { status: tenancy.payoutStatus, releasedAt: tenancy.payoutReleasedAt ?? null } : null,
+    payout: side === "LANDLORD" ? {
+      status: tenancy.payoutStatus,
+      releasedAt: tenancy.payoutReleasedAt ?? null,
+      amount: tenancy.payoutStatus === "RELEASED" && tenancy.payoutAmount != null ? Number(tenancy.payoutAmount) : null,
+      deduction: tenancy.payoutStatus === "RELEASED" && tenancy.payoutDeduction != null ? Number(tenancy.payoutDeduction) : null,
+    } : null,
     // Report a problem: the reasons this side can pick now, and what became of its own reports.
     problems: {
       reasons: reportableReasons(side, tenancy.status),
       emergencyNumber: EMERGENCY_NUMBER,
-      mine: (() => {
-        const outcomes = new Map<string, string>();
-        for (const e of events) if (e.type === "ISSUE_RESOLVED" && (e.data as any)?.ref) outcomes.set((e.data as any).ref, String((e.data as any).outcome));
-        return events
-          .filter((e: any) => e.actorRole === side && (e.type === "ISSUE_REPORTED" || (e.type === "STATUS_DISPUTED" && (e.data as any)?.code)))
-          .map((e: any) => {
-            const d = e.data as any;
-            const outcome = d?.ref ? outcomes.get(d.ref) : undefined;
-            return { label: problemLabel(d?.code) ?? "Problem", severity: reasonOf(d?.code ?? "")?.severity ?? "ISSUE", at: e.createdAt, held: e.type === "STATUS_DISPUTED", closed: Boolean(outcome), outcome: outcome ? ISSUE_OUTCOMES[outcome as keyof typeof ISSUE_OUTCOMES] ?? null : null };
-          })
-          .reverse()
-          .slice(0, 10);
-      })(),
+      mine: partyReports(events, side).slice(0, 10),
     },
+    // The problem NoLSAF is deciding: what this side may know, and its chance to answer.
+    dispute: disputeViewFor(dispute, side),
     createdAt: tenancy.createdAt,
     events: events.filter((e: any) => PUBLIC_EVENT_TYPES.has(e.type)).map((e: any) => ({
       by: e.actorRole === side ? "YOU" : e.actorRole === "TENANT" || e.actorRole === "LANDLORD" ? "THEM" : "NOLSAF",
@@ -231,9 +276,24 @@ export async function tenancyView(db: any, tenancy: any, side: TenancySide) {
 }
 
 /** One line per tenancy for lists. */
-export async function tenancyListItems(db: any, where: Record<string, unknown>, side: TenancySide) {
-  const rows = await db.tenancy.findMany({ where, orderBy: { updatedAt: "desc" }, take: 100 });
-  return presentTenancyRows(db, rows, side);
+export async function tenancyListItems(db: any, where: Record<string, unknown>, side: TenancySide, includeOwnerReports = false) {
+  const support = includeOwnerReports && side === "LANDLORD";
+  const rows = await db.tenancy.findMany({
+    where, orderBy: { updatedAt: "desc" }, take: 100,
+    ...(support ? { include: { events: {
+      where: { OR: [
+        { actorRole: "LANDLORD", type: { in: ["ISSUE_REPORTED", "STATUS_DISPUTED"] } },
+        { type: "ISSUE_RESOLVED" },
+        { fromStatus: "DISPUTED", toStatus: { not: null } },
+      ] },
+      select: { actorRole: true, type: true, createdAt: true, fromStatus: true, toStatus: true, data: true },
+      orderBy: { id: "asc" },
+    } } } : {}),
+  });
+  const items = await presentTenancyRows(db, rows, side);
+  if (!support) return items;
+  // Only expose owner-visible labels and decisions. Notes and raw event data stay private.
+  return items.map((item, index) => ({ ...item, ownerReports: partyReports(rows[index].events, side) }));
 }
 
 export const tenantBookingListQuery = z.object({
@@ -250,7 +310,12 @@ export async function tenantBookingPage(db: Pick<Prisma.TransactionClient, "tena
   const closed = ["CANCELLED", "ENDED"];
   const scopeWhere: Prisma.TenancyWhereInput = { ...owned, status: query.scope === "closed" ? { in: closed } : { notIn: closed } };
   const action: Prisma.TenancyWhereInput = {
-    OR: [{ status: { in: ["AWAITING_PAYMENT", "MOVE_IN"] } }, { status: "ACCEPTED", tenantLeaseAcceptedAt: null }],
+    OR: [
+      { status: "AWAITING_PAYMENT" },
+      { status: "MOVE_IN", tenantConfirmedAt: null },
+      { status: { in: SETTLEMENT_STATES }, moveInConfirmedAt: { not: null }, tenantConfirmedAt: null },
+      { status: "ACCEPTED", tenantLeaseAcceptedAt: null },
+    ],
   };
   const filters: Record<typeof query.filter, Prisma.TenancyWhereInput> = {
     all: {},
@@ -301,9 +366,10 @@ async function presentTenancyRows(db: any, rows: any[], side: TenancySide) {
   if (!rows.length) return [];
   const propertyIds = Array.from(new Set(rows.map((r: any) => r.propertyId)));
   const userIds = Array.from(new Set(rows.map((r: any) => (side === "TENANT" ? r.landlordId : r.tenantId))));
-  const [properties, users] = await Promise.all([
+  const [properties, users, cases] = await Promise.all([
     db.property.findMany({ where: { id: { in: propertyIds } }, select: { id: true, title: true } }),
     db.user.findMany({ where: { id: { in: userIds } }, select: { id: true, name: true, fullName: true } }),
+    loadDisputeCases(db, rows.filter((r: any) => r.status === "DISPUTED").map((r: any) => r.id)),
   ]);
   const titles = new Map(properties.map((p: any) => [p.id, p.title]));
   const names = new Map(users.map((u: any) => [u.id, u.fullName || u.name || null]));
@@ -311,6 +377,7 @@ async function presentTenancyRows(db: any, rows: any[], side: TenancySide) {
     ref: r.publicRef,
     status: r.status,
     homeTitle: titles.get(r.propertyId) ?? null,
+    roomLabel: r.termsSnapshot?.lease?.roomLet ?? r.termsSnapshot?.requestedRoom ?? r.roomCode ?? null,
     otherPartyName: contactsShared(r.status) ? names.get(side === "TENANT" ? r.landlordId : r.tenantId) ?? null : null,
     moveInDate: r.moveInDate ? new Date(r.moveInDate).toISOString().slice(0, 10) : null,
     termMonths: r.termMonths ?? null,
@@ -318,6 +385,21 @@ async function presentTenancyRows(db: any, rows: any[], side: TenancySide) {
     // What the next deadline is, so a list can say "confirm by" or "pay by".
     confirmBy: r.status === "OFFERED" && r.offeredAt ? new Date(new Date(r.offeredAt).getTime() + CONFIRM_WITHIN_HOURS * 3_600_000) : null,
     paymentDueAt: r.status === "AWAITING_PAYMENT" ? r.paymentDueAt ?? null : null,
+    // Set while this side still has to answer a reported problem.
+    replyBy: cases.get(r.id)?.respondent === side && !cases.get(r.id)?.reply ? cases.get(r.id)!.replyBy : null,
+    needsHandover: (r.status === "MOVE_IN" || acceptsLateHandover(r)) &&
+      !(side === "LANDLORD" ? r.landlordConfirmedAt : r.tenantConfirmedAt),
+    ...(side === "LANDLORD" ? {
+      landlordMoveInConfirmed: Boolean(r.landlordConfirmedAt),
+      landlordPayment: {
+        paidAt: r.paidAt ?? null,
+        balanceDue: r.balanceDue != null ? Number(r.balanceDue) : null,
+        payoutStatus: r.payoutStatus ?? null,
+        payoutAmount: r.payoutAmount != null && r.payoutStatus === "RELEASED" ? Number(r.payoutAmount) : null,
+        releasedAt: r.payoutReleasedAt ?? null,
+      },
+      disputedAt: r.disputedAt ?? null,
+    } : {}),
     leaseSigned: r.status === "ACCEPTED" ? { tenant: Boolean(r.tenantLeaseAcceptedAt), landlord: Boolean(r.landlordLeaseAcceptedAt) } : null,
     currency: r.currency ?? null,
     monthlyRent: r.monthlyRent != null ? Number(r.monthlyRent) : null,

@@ -15,6 +15,7 @@ import { escalateOverdueClaims } from "../lib/longStay/claims.js";
 import { notifyAdmins } from "../lib/notifications.js";
 import { todayInEat } from "../lib/longStay/listing.js";
 import { lapseInspectionInvitations } from "../lib/longStay/inspection.js";
+import { alertLateDisputes } from "../lib/longStay/disputeCase.js";
 import { reconcileLeaseBlocks } from "../lib/longStay/leaseBlock.js";
 
 const DEFAULT_INTERVAL_MS = 15 * 60 * 1000;
@@ -29,31 +30,37 @@ export async function runLongStayPayments(now = new Date()) {
   for (const lapsed of await lapseUnansweredReservations(prisma, now)) {
     const property = await prisma.property.findUnique({ where: { id: lapsed.propertyId }, select: { title: true } });
     await notifyUser(lapsed.tenantId, "long_stay_reservation_lapsed", { propertyTitle: property?.title ?? null }).catch(() => undefined);
-    await notifyOwner(lapsed.landlordId, "long_stay_reservation_lapsed_owner", { propertyTitle: property?.title ?? null }).catch(() => undefined);
+    await notifyOwner(lapsed.landlordId, "long_stay_reservation_lapsed_owner", { tenancyRef: lapsed.publicRef, propertyTitle: property?.title ?? null }).catch(() => undefined);
   }
   const expired = await expireUnpaidTenancies(prisma, now, async (tenancy) => {
     const title = await propertyTitle(tenancy.propertyId);
     await notifyUser(tenancy.tenantId, "long_stay_payment_expired", { propertyTitle: title }).catch(() => undefined);
-    await notifyOwner(tenancy.landlordId, "long_stay_payment_expired_owner", { propertyTitle: title }).catch(() => undefined);
+    await notifyOwner(tenancy.landlordId, "long_stay_payment_expired_owner", { tenancyRef: tenancy.publicRef, propertyTitle: title }).catch(() => undefined);
   });
   const moveIn = await openMoveInDay(prisma, todayInEat(now));
   // One side confirmed and the other stayed silent 72 hours: let it on that confirmation.
   const confirmed = await autoConfirmMoveIns(prisma, now, async (tenancy) => {
     await notifyAdmins("long_stay_move_in_silent", { tenancyRef: tenancy.publicRef }).catch(() => undefined);
+  }, async (tenancy, mismatch) => {
+    await notifyOwner(tenancy.landlordId, "long_stay_moved_in_owner", { tenancyRef: tenancy.publicRef, propertyTitle: await propertyTitle(tenancy.propertyId), by: "AUTO", mismatch, review: mismatch }).catch(() => undefined);
   });
   if (confirmed.auto) {
     await notifyAdmins("long_stay_payout_ready", { count: confirmed.auto, auto: true }).catch(() => undefined);
   }
+  // Problems still undecided after 5 working days: remind NoLSAF once.
+  await alertLateDisputes(prisma, now, async (tenancy) => {
+    await notifyAdmins("long_stay_dispute_late", { tenancyRef: tenancy.publicRef, propertyTitle: await propertyTitle(tenancy.propertyId) });
+  }).catch((err) => console.error("[longStayPayments] late disputes:", err?.message));
   // Past the end with no move-out: overdue. Entering the notice window: one renewal reminder.
   await sweepTenancyEndings(prisma, todayInEat(now), async (kind, tenancy) => {
     const title = await propertyTitle(tenancy.propertyId);
     if (kind === "overdue") {
       await notifyUser(tenancy.tenantId, "long_stay_overdue", { propertyTitle: title }).catch(() => undefined);
-      await notifyOwner(tenancy.landlordId, "long_stay_overdue_owner", { propertyTitle: title }).catch(() => undefined);
+      await notifyOwner(tenancy.landlordId, "long_stay_overdue_owner", { tenancyRef: tenancy.publicRef, propertyTitle: title }).catch(() => undefined);
       await notifyAdmins("long_stay_overdue_admin", { tenancyRef: tenancy.publicRef, propertyTitle: title }).catch(() => undefined);
     } else {
       await notifyUser(tenancy.tenantId, "long_stay_renewal_reminder", { propertyTitle: title }).catch(() => undefined);
-      await notifyOwner(tenancy.landlordId, "long_stay_renewal_reminder_owner", { propertyTitle: title }).catch(() => undefined);
+      await notifyOwner(tenancy.landlordId, "long_stay_renewal_reminder_owner", { tenancyRef: tenancy.publicRef, propertyTitle: title }).catch(() => undefined);
     }
   });
   // Inspection invitations a partner left unanswered for 24 hours go back to NoLSAF.
@@ -70,7 +77,8 @@ export async function runLongStayPayments(now = new Date()) {
   // Claims unpaid past 14 days: pause the landlord, recover from future payouts.
   await escalateOverdueClaims(prisma, now, async (claim) => {
     await notifyAdmins("long_stay_claim_overdue", { claimId: claim.id }).catch(() => undefined);
-    await notifyOwner(claim.landlordId, "long_stay_claim_overdue_owner", { amount: Number(claim.amount), currency: claim.currency }).catch(() => undefined);
+    const tenancy = await prisma.tenancy.findUnique({ where: { id: claim.tenancyId }, select: { publicRef: true } }).catch(() => null);
+    await notifyOwner(claim.landlordId, "long_stay_claim_overdue_owner", { tenancyRef: tenancy?.publicRef, amount: Number(claim.amount), currency: claim.currency }).catch(() => undefined);
   });
   if (expired.closed || moveIn.opened) {
     console.log(`[longStayPayments] closed ${expired.closed} unpaid, opened ${moveIn.opened} move-in days`);

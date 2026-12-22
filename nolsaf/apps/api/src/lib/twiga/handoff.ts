@@ -228,7 +228,8 @@ export function returnPathForHandoff(page: string | null | undefined): string {
   const url = new URL(safe, "https://twiga.invalid");
   url.searchParams.delete("twiga");
   url.searchParams.set("twiga", "handoff");
-  return `${url.pathname}${url.search}`;
+  // "/.//other.site" tidies up to "//other.site", which a browser reads as a site.
+  return `/${url.pathname.replace(/^\/+/, "")}${url.search}`;
 }
 
 export function acknowledgementFor(reason: HandoffReason, language: string): string {

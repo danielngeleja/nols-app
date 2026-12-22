@@ -29,7 +29,7 @@ export const paymentTrust = {
 export const tanzaniaDestinations: SeoLandingPage[] = [
   {
     slug: "zanzibar",
-    title: "Zanzibar Accommodation, Beach Holidays & Tanzania Island Travel",
+    title: "Zanzibar Travel: Beaches, Hotels & Tours",
     shortTitle: "Zanzibar",
     description:
       "Find verified Zanzibar stays, beach holiday support, Stone Town access, airport transfers and Tanzania island travel planning with NoLSAF.",
@@ -51,7 +51,7 @@ export const tanzaniaDestinations: SeoLandingPage[] = [
   },
   {
     slug: "serengeti",
-    title: "Serengeti Safari Packages, Lodges & Tanzania Wildlife Travel",
+    title: "Serengeti Safari: Packages, Lodges & Best Time",
     shortTitle: "Serengeti",
     description:
       "Plan Serengeti safari travel with verified stays, approved tour operators, driver transport and transparent payment options on NoLSAF.",
@@ -73,7 +73,7 @@ export const tanzaniaDestinations: SeoLandingPage[] = [
   },
   {
     slug: "ngorongoro",
-    title: "Ngorongoro Safari, Crater Tours & Tanzania Accommodation",
+    title: "Ngorongoro Crater Safari: Tours & Lodges",
     shortTitle: "Ngorongoro",
     description:
       "Explore Ngorongoro crater tourism with verified stays, safari operators, route planning and payment support through NoLSAF.",
@@ -95,7 +95,7 @@ export const tanzaniaDestinations: SeoLandingPage[] = [
   },
   {
     slug: "kilimanjaro",
-    title: "Mount Kilimanjaro Travel, Trekking Stays & Tanzania Transport",
+    title: "Climbing Kilimanjaro: Treks, Hotels & Transport",
     shortTitle: "Kilimanjaro",
     description:
       "Prepare Mount Kilimanjaro travel with verified accommodation, transport, route planning and Tanzania travel cost support on NoLSAF.",
@@ -117,7 +117,7 @@ export const tanzaniaDestinations: SeoLandingPage[] = [
   },
   {
     slug: "dar-es-salaam",
-    title: "Dar es Salaam Hotels, Airport Transfers & Business Travel",
+    title: "Dar es Salaam Travel: Hotels & Airport Transfers",
     shortTitle: "Dar es Salaam",
     description:
       "Book verified Dar es Salaam accommodation, airport transfers, business stays and city travel support through NoLSAF.",
@@ -139,11 +139,11 @@ export const tanzaniaDestinations: SeoLandingPage[] = [
   },
   {
     slug: "arusha",
-    title: "Arusha Accommodation, Safari Gateway Travel & Tanzania Tours",
+    title: "Arusha Travel: Hotels, Safaris & Tours",
     shortTitle: "Arusha",
     description:
       "Use NoLSAF to find verified Arusha accommodation, safari gateway transport, tour packages and northern Tanzania travel support.",
-    heroImage: "/assets/Welcome.jpg",
+    heroImage: "/assets/Mount Kilimanjaro.jpg",
     keywords: ["Arusha accommodation", "Arusha safari gateway", "Arusha tours", "northern Tanzania safari", ...seoKeywords],
     intro:
       "Arusha is a key gateway to Serengeti, Ngorongoro, Tarangire, Manyara and Kilimanjaro. It needs strong accommodation, tour and transport coordination.",
@@ -161,7 +161,7 @@ export const tanzaniaDestinations: SeoLandingPage[] = [
   },
   {
     slug: "ruaha",
-    title: "Ruaha National Park Safari, Southern Tanzania Stays & Travel",
+    title: "Ruaha National Park Safari: Tours & Lodges",
     shortTitle: "Ruaha",
     description:
       "Discover Ruaha safari travel support, southern Tanzania accommodation, transport planning and payment-friendly booking flows with NoLSAF.",
@@ -177,7 +177,7 @@ export const tanzaniaDestinations: SeoLandingPage[] = [
       "NoLScope cost awareness for trip budgeting",
     ],
     faqs: [
-      { question: "Is Ruaha included in NoLSAF Tanzania tourism coverage?", answer: "Yes. Ruaha is included as part of the Tanzania-first tourism SEO and planning layer." },
+      { question: "Is Ruaha included in NoLSAF Tanzania tourism coverage?", answer: "Yes. You can plan a Ruaha trip on NoLSAF, with stays and tours in southern Tanzania where they are listed." },
       { question: "Can NoLSAF help with southern circuit planning?", answer: "NoLSAF supports custom trip planning, accommodation discovery and transport coordination for Tanzania routes." },
     ],
   },
@@ -186,7 +186,7 @@ export const tanzaniaDestinations: SeoLandingPage[] = [
 export const servicePages: SeoLandingPage[] = [
   {
     slug: "verified-accommodation-tanzania",
-    title: "Verified Accommodation Booking in Tanzania",
+    title: "Hotel & Accommodation Booking in Tanzania",
     shortTitle: "Verified accommodation",
     description:
       "Book verified hotels, lodges, apartments, villas and guest houses in Tanzania with NoLSAF's trust-first accommodation platform.",
@@ -254,11 +254,11 @@ export const servicePages: SeoLandingPage[] = [
   },
   {
     slug: "tanzania-trip-cost-estimator",
-    title: "Tanzania Trip Cost Estimator for Safari, Beach and Local Tourism",
+    title: "Tanzania Trip Cost Calculator: Safari & Beach",
     shortTitle: "Trip cost estimator",
     description:
       "Use NoLScope to estimate Tanzania travel costs, including visa fees, park fees, accommodation, transport and activities.",
-    heroImage: "/assets/Welcome.jpg",
+    heroImage: "/assets/Serengeti baloon.jpg",
     keywords: ["Tanzania trip cost estimator", "Tanzania safari cost", "Zanzibar travel budget", "Tanzania park fees", ...seoKeywords],
     intro:
       "Travelers search for the real cost before booking. NoLScope helps estimate Tanzania travel costs before guests commit to stays, tours or transport.",
@@ -266,12 +266,12 @@ export const servicePages: SeoLandingPage[] = [
     nolsafValue: ["Free cost estimation", "Connected to NoLSAF travel flows", "Useful before booking", "Supports local and international travelers"],
     faqs: [
       { question: "What does NoLScope estimate?", answer: "NoLScope estimates items such as visa fees, park fees, transport, activities and accommodation." },
-      { question: "Is NoLScope only for Tanzania?", answer: "The current SEO focus is Tanzania, with East Africa expansion supported by the wider NoLSAF platform." },
+      { question: "Is NoLScope only for Tanzania?", answer: "Yes, for now NoLScope estimates trips in Tanzania." },
     ],
   },
   {
     slug: "payments-tanzania-east-africa",
-    title: "Travel Payment Methods in Tanzania: Mobile Money, Banks and Cards",
+    title: "Paying for Travel in Tanzania: M-Pesa, Card & Bank",
     shortTitle: "Payments",
     description:
       "NoLSAF supports friendly travel payments through mobile money/MNO channels, bank transfers and card payments for Tanzania and East Africa booking flows.",
@@ -283,14 +283,14 @@ export const servicePages: SeoLandingPage[] = [
     nolsafValue: paymentTrust.methods,
     faqs: [
       { question: "Which payment types does NoLSAF support?", answer: "NoLSAF supports friendly flows for mobile money/MNO, bank transfer and card payments where available." },
-      { question: "Why are payment methods important for tourism SEO?", answer: "Travelers search for trustworthy booking and payment options, especially when booking accommodation, transport and tours across borders." },
+      { question: "Can I pay from outside Tanzania?", answer: "Yes. Visitors can pay by international card, and mobile money works with a Tanzanian line." },
     ],
   },
 ];
 
 export const eastAfricaPage: SeoLandingPage = {
   slug: "east-africa",
-  title: "East Africa Tourism, Verified Stays, Tours and Travel Planning",
+  title: "East Africa Travel: Stays, Tours and Trip Planning",
   shortTitle: "East Africa",
   description:
     "Explore East Africa tourism with NoLSAF: Tanzania-first verified accommodation, tour packages, transport, group stays and payment-friendly travel support.",
@@ -306,7 +306,7 @@ export const eastAfricaPage: SeoLandingPage = {
     "Mobile money/MNO, bank and card payment support where available",
   ],
   faqs: [
-    { question: "Is NoLSAF focused on Tanzania or all East Africa?", answer: "The SEO strategy is Tanzania-first, with East Africa coverage supporting regional travel searches." },
+    { question: "Is NoLSAF focused on Tanzania or all East Africa?", answer: "Tanzania. Stays, tours and transport on NoLSAF are in Tanzania, and these pages help you plan the wider region." },
     { question: "What services are connected?", answer: "NoLSAF connects verified accommodation, tour packages, transport, group stays, cost estimation and payment support." },
   ],
   links: [
@@ -317,7 +317,7 @@ export const eastAfricaPage: SeoLandingPage = {
 };
 
 export const tanzaniaHub = {
-  title: "Tanzania Tourism: Verified Stays, Safaris, Tours, Transport and Payments",
+  title: "Tanzania Travel: Safaris, Beaches, Stays and Tours",
   description:
     "Plan Tanzania travel with NoLSAF. Explore verified accommodation, Zanzibar, Serengeti, Ngorongoro, Kilimanjaro, Dar es Salaam, Arusha, tour packages, group stays and payment-friendly booking flows.",
   heroImage: "/assets/Serengeti baloon.jpg",

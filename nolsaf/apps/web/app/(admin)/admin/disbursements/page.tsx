@@ -441,9 +441,15 @@ function DisbursementsView() {
   const [items, setItems] = useState<Disbursement[]>([]);
   const [sourceType, setSourceType] = useState(() => SOURCE_TYPES.includes(searchParams.get("source") || "") ? searchParams.get("source") || "" : "");
   const [lane, setLane] = useState<LaneFilter>("");
-  const [query, setQuery] = useState("");
-  const [debouncedQuery, setDebouncedQuery] = useState("");
   const [page, setPage] = useState(1);
+  const urlQuery = searchParams.get("q") ?? "";
+  const [query, setQuery] = useState(urlQuery);
+  const [debouncedQuery, setDebouncedQuery] = useState(urlQuery);
+  useEffect(() => {
+    setQuery(urlQuery);
+    setDebouncedQuery(urlQuery);
+    setPage(1);
+  }, [urlQuery]);
   const [pageSize, setPageSize] = useState(25);
   const urlSource = searchParams.get("source") || "";
   useEffect(() => {
@@ -1269,7 +1275,12 @@ function DisbursementsView() {
                         <td className="px-3 py-3 pl-5">
                           <div className="whitespace-nowrap font-mono text-[11px] font-semibold text-neutral-800">{item.externalReferenceId}</div>
                           <div className="max-w-[240px] truncate text-[11px] text-neutral-500" title={item.providerMessage || undefined}>
-                            {sourceLabel(item.sourceType)} #{item.sourceId}
+                            {item.sourceType === "TENANCY" ? (
+                              <Link href={"/admin/long-stay/tenancies?view=all&transfer=" + encodeURIComponent(item.externalReferenceId)}
+                                onClick={event => event.stopPropagation()} className="font-semibold text-teal-800 hover:underline">
+                                Long stay #{item.sourceId} · View request &amp; receipt
+                              </Link>
+                            ) : <>{sourceLabel(item.sourceType)} #{item.sourceId}</>}
                             {item.providerMessage ? <span className="text-neutral-400"> · {item.providerMessage}</span> : null}
                           </div>
                         </td>

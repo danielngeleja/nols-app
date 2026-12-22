@@ -40,7 +40,7 @@ export default function SalesDistributionPage() {
     {loading && !data ? <div className="grid min-h-64 place-items-center text-[#02665e]"><Loader2 className="h-6 w-6 animate-spin" /></div> : null}
     {data ? <>
       <SalesDistributionShare url={data.url} />
-      <DistributionSettings settings={data.collection} onChanged={() => void load()} />
+      <DistributionSettings settings={data.collection} url={data.url} heading={!data.tours?.sells || !data.tours.items.length ? "Explore your next stay" : data.properties.length ? "Stays and tours, picked for you" : "Explore your next trip"} onChanged={() => void load()} />
       {!data.lines || data.lines.some((l) => l.line !== "TOURS") ? <DistributionPicks settings={data.collection} picks={data.properties.filter((p) => p.pick)} days={data.days} onChanged={() => void load()} /> : null}
       {data.tours?.sells ? <DistributionTours tours={data.tours} settings={data.collection} days={data.days} onChanged={() => void load()} /> : null}
 

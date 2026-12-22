@@ -5,9 +5,10 @@
  * milestone 7). Each side confirms once; a problem opens a dispute that
  * freezes the tenancy for NoLSAF. The server decides what counts as let.
  */
-import { useRef, useState } from "react";
-import { AlertTriangle, Camera, Check, CheckCircle2, Clock3, Home, Loader2, Lock, PhoneCall, ShieldCheck, Siren, Wrench } from "lucide-react";
+import { useRef, useState, type ReactNode } from "react";
+import { AlertTriangle, Camera, Check, CheckCircle2, Clock3, Loader2, Lock, PhoneCall, ShieldCheck, Siren, Wrench } from "lucide-react";
 import apiClient from "@/lib/apiClient";
+import DisputeCard, { type DisputeView } from "./DisputeCard";
 
 function MoveInCheckbox({ checked, onChange, label }: { checked: boolean; onChange: (value: boolean) => void; label: string }) {
   return (
@@ -27,8 +28,10 @@ export type MoveInView = {
   ref: string;
   status: string;
   money: { currency: string; balanceDue: number } | null;
-  moveIn?: { landlordConfirmedAt: string | null; tenantConfirmedAt: string | null; landlordBalanceAmount: number | null; tenantBalanceAmount: number | null; confirmedAt: string | null; confirmedBy: string | null; balanceMismatch: boolean };
+  moveIn?: { acceptsLateHandover?: boolean; landlordBalanceMethod?: string | null; tenantBalanceMethod?: string | null; landlordConfirmedAt: string | null; tenantConfirmedAt: string | null; landlordBalanceAmount: number | null; tenantBalanceAmount: number | null; confirmedAt: string | null; confirmedBy: string | null; balanceMismatch: boolean };
   payout?: { status: string; releasedAt: string | null } | null;
+  /** The problem NoLSAF is deciding, while the booking is frozen. */
+  dispute?: DisputeView | null;
   /** Report a problem: reasons this side can pick now, and its own reports. */
   problems?: {
     reasons: Array<{ code: string; label: string; severity: Severity }>;
@@ -52,15 +55,16 @@ function day(iso: string | null | undefined) {
   return iso ? new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "Africa/Dar_es_Salaam" }) : "";
 }
 
-const btn = "inline-flex h-9 cursor-pointer items-center justify-center gap-1.5 rounded-md px-3.5 text-sm font-semibold disabled:opacity-50 [font-family:inherit]";
+const btn = "inline-flex h-9 cursor-pointer items-center justify-center gap-1.5 rounded-lg px-3.5 text-sm font-semibold disabled:opacity-50 [font-family:inherit]";
 const primary = `${btn} border-0 bg-[#02665e] text-white hover:bg-[#014e47]`;
 const outline = `${btn} border border-solid border-slate-300 bg-white text-slate-700 hover:bg-slate-50`;
 
-export default function MoveInPanel({ side, view, base, onChanged }: { side: Side; view: MoveInView; base: string; onChanged: () => Promise<void> | void }) {
+export default function MoveInPanel({ side, view, base, onChanged, children }: { side: Side; view: MoveInView; base: string; onChanged: () => Promise<void> | void; /** Shown under the photos and problems (notice and move-out). */ children?: ReactNode }) {
   const m = view.money;
   const mi = view.moveIn;
   const ref = encodeURIComponent(view.ref);
-  const [amount, setAmount] = useState(m ? String(m.balanceDue) : "");
+  const [amount, setAmount] = useState("");
+  const [saved, setSaved] = useState(false);
   const [method, setMethod] = useState<"BANK" | "MOBILE_MONEY" | "">("");
   const [keys, setKeys] = useState(false);
   const [asListed, setAsListed] = useState(false);
@@ -70,13 +74,31 @@ export default function MoveInPanel({ side, view, base, onChanged }: { side: Sid
   const [reported, setReported] = useState<Severity | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState("");
+  const [photoError, setPhotoError] = useState("");
   const [uploading, setUploading] = useState(false);
+  const [allPhotos, setAllPhotos] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
-  if (!m || !mi) return null;
+  if (!m || !mi) return <>{children}</>;
   const mine = side === "TENANT" ? mi.tenantConfirmedAt : mi.landlordConfirmedAt;
   const theirs = side === "TENANT" ? mi.landlordConfirmedAt : mi.tenantConfirmedAt;
-  const canConfirm = view.status === "MOVE_IN" && !mine;
+  const late = Boolean(mi.acceptsLateHandover && ["ACTIVE", "ENDING", "OVERDUE"].includes(view.status));
+  const closed = ["ENDED", "CANCELLED"].includes(view.status);
+  const canConfirm = (view.status === "MOVE_IN" || late) && !mine && !saved;
+  const zero = /^0+(?:[.]0+)?$/.test(amount.trim());
+  const mismatch = mi.balanceMismatch || [mi.landlordBalanceAmount, mi.tenantBalanceAmount]
+    .some(value => value != null && value !== m.balanceDue);
+  const confirmed = Number(Boolean(mine)) + Number(Boolean(theirs));
+  const tenant = side === "TENANT";
+  const declarations = [
+    { label: tenant ? "You paid" : "Tenant paid", self: tenant, at: mi.tenantConfirmedAt, value: mi.tenantBalanceAmount, via: mi.tenantBalanceMethod },
+    { label: tenant ? "Landlord received" : "You received", self: !tenant, at: mi.landlordConfirmedAt, value: mi.landlordBalanceAmount, via: mi.landlordBalanceMethod },
+  ];
+  const locked = !canConfirm && ((!mine && !saved) || view.status === "DISPUTED");
+  const waiting = view.status === "MOVE_IN" && mine && !theirs;
+  const unavailable = closed ? "This booking is closed." : view.status === "DISPUTED"
+    ? "Confirmation is paused while NoLSAF reviews the dispute. You can still add evidence."
+    : view.status === "RESERVED" ? "Confirmation opens on move-in day." : "Contact NoLSAF to check the handover record.";
   const reasons = view.problems?.reasons ?? [];
   const picked = reasons.find((r) => r.code === code) ?? null;
   const police = view.problems?.emergencyNumber ?? "112";
@@ -84,7 +106,7 @@ export default function MoveInPanel({ side, view, base, onChanged }: { side: Sid
   const myReports = view.problems?.mine ?? [];
   const openCount = myReports.filter((r) => !r.closed).length;
   const openDanger = myReports.some((r) => !r.closed && r.severity === "EMERGENCY");
-  const canReport = canDispute && view.status !== "MOVE_IN";
+  const canReport = !closed && canDispute;
   const submitProblem = async () => {
     if (!picked) return;
     if (await post("dispute", "dispute", { code: picked.code, note: reason.trim() })) {
@@ -101,6 +123,7 @@ export default function MoveInPanel({ side, view, base, onChanged }: { side: Sid
     setError("");
     try {
       await apiClient.post(`${base}/tenancies/${ref}/${path}`, body);
+      if (key === "confirm") setSaved(true);
       await onChanged();
       return true;
     } catch (requestError: any) {
@@ -112,24 +135,32 @@ export default function MoveInPanel({ side, view, base, onChanged }: { side: Sid
   };
 
   const confirm = () => {
-    if (!method) { setError("Choose how the balance was paid."); return; }
+    if (!canConfirm || busy) return;
+    if (!/^[0-9]+(?:[.][0-9]+)?$/.test(amount.trim())) { setError("Enter the actual balance, including zero if no money changed hands."); return; }
+    if (!zero && !method) { setError("Choose how the balance was paid."); return; }
     const value = Number(amount);
     if (!Number.isFinite(value) || value < 0) { setError("Enter the amount."); return; }
     if (side === "TENANT" && !(keys && asListed)) { setError("Tick both boxes, or report a problem instead."); return; }
-    void post("confirm", "move-in/confirm", side === "TENANT" ? { balanceAmount: value, method, keysReceived: true, matchesListing: true } : { balanceAmount: value, method });
+    const payment = { balanceAmount: value, method: zero ? "NONE" : method };
+    void post("confirm", "move-in/confirm", side === "TENANT" ? { ...payment, keysReceived: true, matchesListing: true } : payment);
   };
 
-  const photoCount = (view.events ?? []).reduce((count, event) =>
-    event.type === "CONDITION_PHOTOS" && event.by === "YOU" ? count + (event.photos?.length ?? 0) : count, 0);
+  const photos = (view.events ?? []).filter((event) => event.type === "CONDITION_PHOTOS")
+    .flatMap((event) => (event.photos ?? []).map((src) => ({ src, by: event.by, at: event.at })));
+  // Tenant first, then landlord, on both pages, so the two sides always compare the same way.
+  const photoGroups = [
+    { key: "tenant", label: tenant ? "Your photos" : "Tenant's photos", items: photos.filter((photo) => (photo.by === "YOU") === tenant) },
+    { key: "landlord", label: tenant ? "Landlord's photos" : "Your photos", items: photos.filter((photo) => (photo.by === "YOU") !== tenant) },
+  ].filter((group) => group.items.length);
 
   const uploadPhotos = async (files: FileList | null) => {
     if (!files?.length) return;
     const picked = Array.from(files);
+    setPhotoError("");
     if (fileRef.current) fileRef.current.value = "";
-    if (picked.length > 12) { setError("Choose up to 12 photos at a time."); return; }
-    if (picked.some((f) => !["image/jpeg", "image/png"].includes(f.type) || f.size > 2 * 1024 * 1024)) { setError("Use JPG or PNG photos up to 2MB each."); return; }
+    if (picked.length > 12) { setPhotoError("Choose up to 12 photos at a time."); return; }
+    if (picked.some((f) => !["image/jpeg", "image/png"].includes(f.type) || f.size > 2 * 1024 * 1024)) { setPhotoError("Use JPG or PNG photos up to 2 MB each."); return; }
     setUploading(true);
-    setError("");
     try {
       const urls: string[] = [];
       for (const file of picked) {
@@ -139,61 +170,81 @@ export default function MoveInPanel({ side, view, base, onChanged }: { side: Sid
         const uploaded = (await apiClient.post("/api/uploads/cloudinary/upload?folder=uploads", form, { headers: { "Content-Type": "multipart/form-data" } })).data as { secure_url: string };
         urls.push(uploaded.secure_url);
       }
-      await post("photos", "photos", { urls });
-    } catch {
-      setError("Could not upload the photos. Try again.");
+      await apiClient.post(`${base}/tenancies/${ref}/photos`, { urls });
+      await onChanged();
+    } catch (requestError: any) {
+      const reason = requestError?.config?.url?.endsWith("/photos") ? requestError?.response?.data?.error : null;
+      setPhotoError(reason || "Could not upload the photos. Try again.");
     } finally {
       setUploading(false);
     }
   };
 
   return (
-    <div className="space-y-3">
-      {/* Where it stands */}
-      {view.status === "ACTIVE" || view.status === "ENDING" ? (
-        <div className="rounded-md bg-emerald-50 px-3 py-2.5 text-[13px] text-emerald-900">
-          <p className="m-0 flex items-center gap-2 font-semibold"><Home className="h-4 w-4" />Let since {day(mi.confirmedAt)}</p>
-          <p className="m-0 mt-0.5 text-emerald-800">
-            {mi.confirmedBy === "BOTH" ? "Both of you confirmed move-in." : mi.confirmedBy === "ADMIN" ? "NoLSAF confirmed move-in." : "Confirmed by one side after 72 hours with no reply."}
-            {mi.balanceMismatch ? " The balance confirmed did not match the lease; NoLSAF is checking it." : ""}
-          </p>
-          {mi.confirmedBy ? (
-            <p className="m-0 mt-2 flex flex-wrap gap-x-3 gap-y-1 border-0 border-t border-solid border-emerald-200/70 pt-2 text-[12px] text-emerald-800/80">
-              <span>Balance, landlord: <b className="font-semibold">{mi.landlordBalanceAmount != null ? money(mi.landlordBalanceAmount, m.currency) : "not confirmed"}</b></span>
-              <span>Tenant: <b className="font-semibold">{mi.tenantBalanceAmount != null ? money(mi.tenantBalanceAmount, m.currency) : "not confirmed"}</b></span>
-            </p>
-          ) : null}
+    <div className="@container">
+      <div className="grid items-start gap-4 @3xl:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
+      <section aria-label="Move-in payment" className="@container min-w-0 overflow-hidden rounded-xl border border-solid border-slate-200 bg-white">
+        <header className="flex flex-wrap items-start justify-between gap-3 px-4 pt-4 @lg:px-5">
+          <div>
+            <h3 className="m-0 text-[15px] font-bold text-slate-950">Move-in payment</h3>
+            <p className="m-0 mt-0.5 text-[13px] text-slate-600">{m.balanceDue === 0 ? "No balance was due" : tenant ? "Paid directly to the landlord" : "Paid directly to you"}</p>
+          </div>
+          <span role="status" className={"inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold " + (mismatch ? "bg-amber-50 text-amber-900" : confirmed === 2 ? "bg-[#e6f3ef] text-[#02665e]" : "bg-slate-100 text-slate-700")}>
+            {mismatch ? <AlertTriangle className="size-3.5" aria-hidden /> : confirmed === 2 ? <Check className="size-3.5" strokeWidth={3} aria-hidden /> : <Clock3 className="size-3.5" aria-hidden />}
+            {mismatch ? "Amounts differ" : confirmed === 2 ? "Amounts match" : `${confirmed} of 2 confirmed`}
+          </span>
+        </header>
+        <p className="m-0 px-4 pt-3 text-3xl font-bold tabular-nums tracking-tight text-slate-950 [overflow-wrap:anywhere] @lg:px-5">{money(m.balanceDue, m.currency)}</p>
+        {/* What the tenant says they paid, joined to what the landlord says they received */}
+        <div className="relative mx-4 my-4 grid gap-2 @md:grid-cols-2 @lg:mx-5">
+          {declarations.map((entry) => {
+            const differs = entry.value != null && entry.value !== m.balanceDue;
+            const methodLabel = entry.via === "BANK" ? "Bank transfer" : entry.via === "MOBILE_MONEY" ? "Mobile money" : entry.via === "NONE" ? "No payment" : "";
+            return (
+              <div key={entry.label} className={"min-w-0 rounded-lg px-4 py-3.5 @md:last:pl-7 " + (differs ? "bg-amber-50" : entry.at ? "bg-[#f0f8f5]" : "bg-slate-50")}>
+                <p className="m-0 text-[13px] text-slate-600">{entry.label}</p>
+                <p className={"m-0 mt-0.5 text-base font-semibold tabular-nums [overflow-wrap:anywhere] " + (differs ? "text-amber-900" : entry.at ? "text-slate-950" : "text-slate-600")}>
+                  {entry.at ? entry.value == null ? "Confirmed" : money(entry.value, m.currency) : closed ? "Not recorded" : entry.self && saved ? "Saved" : entry.self && canConfirm ? "Confirm below" : "Not confirmed yet"}
+                </p>
+                {entry.at && <p className="m-0 mt-0.5 text-[13px] text-slate-600">{[day(entry.at), methodLabel].filter(Boolean).join(" · ")}</p>}
+              </div>
+            );
+          })}
+          <span aria-hidden className={"absolute left-1/2 top-1/2 grid size-9 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full border-4 border-solid border-white " + (mismatch ? "bg-amber-400 text-amber-950" : confirmed === 2 ? "bg-[#02665e] text-white" : "bg-slate-200 text-slate-600")}>
+            {mismatch ? <AlertTriangle className="size-3.5" /> : confirmed === 2 ? <Check className="size-4" strokeWidth={3} /> : <Clock3 className="size-3.5" />}
+          </span>
         </div>
-      ) : view.status === "DISPUTED" ? (
-        <p className="m-0 flex items-start gap-2 rounded-md bg-amber-50 px-3 py-2.5 text-[13px] text-amber-900">
-          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />A problem was reported. Everything is on hold while NoLSAF talks to both of you.
-        </p>
-      ) : null}
-
-      {/* Confirmation */}
-      {view.status === "MOVE_IN" ? (
-        mine ? (
-          <p className="m-0 flex items-start gap-2 text-[13px] text-slate-700">
-            <Clock3 className="mt-0.5 h-4 w-4 shrink-0 text-slate-400" />
-            You confirmed. {theirs ? "" : `Waiting for the ${side === "TENANT" ? "landlord" : "tenant"}. If they do not reply within 72 hours, move-in counts as confirmed.`}
-          </p>
-        ) : canConfirm && !problem ? (
-          <div className="rounded-md border border-solid border-slate-200 p-3">
-            <p className="m-0 text-[13px] font-semibold text-slate-900">{side === "TENANT" ? "Confirm your move-in" : "Confirm the balance you received"}</p>
-            <p className="m-0 mt-0.5 text-[12.5px] text-slate-500">The lease balance is {money(m.balanceDue, m.currency)}. Enter what was actually {side === "TENANT" ? "paid" : "received"}.</p>
-            <div className="mt-2 grid gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)]">
+        {(locked || mismatch || waiting || (!tenant && (mi.confirmedAt || (mine && canReport)))) && (
+          <div className="space-y-1 border-0 border-t border-solid border-slate-100 px-4 py-3 text-[13px] leading-5 text-slate-600 @lg:px-5" role="status">
+            {!tenant && mi.confirmedAt && <p className="m-0 flex items-center gap-2 font-medium text-slate-900"><ShieldCheck className="size-4 shrink-0 text-[#02665e]" aria-hidden />
+              {mi.confirmedBy === "ADMIN" ? "NoLSAF confirmed move-in" : mi.confirmedBy === "BOTH" ? "You both confirmed move-in" : mi.confirmedBy?.startsWith("AUTO_") ? "Move-in confirmed automatically after 72 hours" : "Move-in recorded"}, {day(mi.confirmedAt)}
+            </p>}
+            {!tenant && late && confirmed < 2 && <p className="m-0">Confirming now does not change the move-in date.</p>}
+            {waiting && <p className="m-0">Move-in is confirmed automatically if the {tenant ? "landlord" : "tenant"} does not respond within 72 hours.</p>}
+            {locked && <p className="m-0 flex items-center gap-2"><Lock aria-hidden className="size-3.5 shrink-0" />{unavailable}</p>}
+            {mismatch && <p className="m-0 font-medium text-amber-900">The recorded amount differs from the lease.</p>}
+            {(mismatch || (!tenant && mine)) && canReport && !problem && <button type="button" disabled={Boolean(busy)} onClick={() => { setProblem(true); setReported(null); }} className="cursor-pointer border-0 bg-transparent p-0 text-[13px] font-semibold text-[#02665e] hover:underline [font-family:inherit]">Wrong amount? Ask for a correction</button>}
+          </div>
+        )}
+        {canConfirm && (
+          <div className="border-0 border-t border-solid border-slate-100 px-4 py-4 @lg:px-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="m-0 text-sm font-bold text-slate-950">{tenant ? "Confirm what you paid" : "Confirm what you received"}</p>
+              {m.balanceDue > 0 && <button type="button" onClick={() => setAmount(String(m.balanceDue))} className="cursor-pointer rounded-full border-0 bg-[#e6f3ef] px-3 py-1.5 text-xs font-semibold text-[#02665e] hover:bg-[#d6ebe4] [font-family:inherit]">Full amount, {money(m.balanceDue, m.currency)}</button>}
+            </div>
+            <div className="mt-2 grid gap-2 @lg:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)]">
               <label className="block">
                 <span className="mb-1 block text-xs font-semibold text-slate-600">Amount ({m.currency})</span>
-                <input value={amount} onChange={(e) => setAmount(e.target.value.replace(/[^0-9.]/g, ""))} inputMode="decimal" className="h-9 w-full rounded-md border border-solid border-slate-300 px-3 text-sm outline-none focus:border-[#02665e]" />
+                <input value={amount} placeholder={tenant ? "Amount paid" : "Amount received"} onChange={(e) => setAmount(e.target.value)} inputMode="decimal" className="h-9 w-full rounded-md border border-solid border-slate-300 px-3 text-sm outline-none focus:border-[#02665e]" />
               </label>
               <div>
                 <span className="mb-1 block text-xs font-semibold text-slate-600">Paid by</span>
-                <div className="grid grid-cols-2 gap-1.5">
+                {zero ? <p className="m-0 py-2 text-xs text-neutral-600">No balance payment</p> : <div className="grid grid-cols-2 gap-1.5">
                   {([["BANK", "Bank transfer"], ["MOBILE_MONEY", "Mobile money"]] as const).map(([key, label]) => (
-                    <button key={key} type="button" onClick={() => setMethod(key)}
+                    <button key={key} type="button" aria-pressed={method === key} onClick={() => setMethod(key)}
                       className={`h-9 cursor-pointer rounded-md border border-solid text-[13px] font-semibold [font-family:inherit] ${method === key ? "border-[#02665e] bg-[#02665e]/5 text-[#02665e]" : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"}`}>{label}</button>
                   ))}
-                </div>
+                </div>}
               </div>
             </div>
             {side === "TENANT" ? (
@@ -203,22 +254,24 @@ export default function MoveInPanel({ side, view, base, onChanged }: { side: Sid
               </div>
             ) : null}
             <div className="mt-3 flex flex-wrap gap-2">
-              <button type="button" disabled={busy === "confirm"} onClick={confirm} className={primary}>
-                {busy === "confirm" ? <Loader2 className="h-4 w-4 animate-spin" /> : <ShieldCheck className="h-4 w-4" />} Confirm move-in
+              {amount.trim() && Number.isFinite(Number(amount)) && Number(amount) !== m.balanceDue && <p className="m-0 w-full text-xs font-medium text-amber-800">This differs from the lease balance. Confirm only the actual amount.</p>}
+              <button type="button" disabled={Boolean(busy) || problem || uploading} onClick={confirm} className={primary}>
+                {busy === "confirm" ? <Loader2 className="h-4 w-4 animate-spin" /> : <ShieldCheck className="h-4 w-4" />} {late ? "Save my confirmation" : "Confirm move-in"}
               </button>
-              <button type="button" onClick={() => setProblem(true)} className={`${btn} border-0 bg-transparent text-red-700 hover:bg-red-50`}>Report a problem</button>
+              {problem && <span className="self-center text-xs text-neutral-600">Finish or close the problem report first.</span>}
             </div>
           </div>
-        ) : null
-      ) : null}
+        )}
+      </section>
 
+      <div className="min-w-0 space-y-4">
       {/* Problem */}
       {problem && view.problems ? (
-        <div className="overflow-hidden rounded-lg border border-solid border-slate-200 bg-white">
+        <div className="@container overflow-hidden rounded-xl border border-solid border-slate-200 bg-white">
           {/* 1. What is it: one reason from the list */}
           <div className="p-3">
             <p className="m-0 text-[13px] font-semibold text-slate-900">What is the problem?</p>
-            <div className="mt-2 grid gap-1.5 sm:grid-cols-2" role="radiogroup" aria-label="Problem">
+            <div className="mt-2 grid gap-1.5 @md:grid-cols-2" role="radiogroup" aria-label="Problem">
               {reasons.map((r) => {
                 const on = r.code === code;
                 const tone = r.severity === "EMERGENCY"
@@ -278,17 +331,19 @@ export default function MoveInPanel({ side, view, base, onChanged }: { side: Sid
         </div>
       ) : null}
 
+      {view.dispute ? <DisputeCard dispute={view.dispute} url={`${base}/tenancies/${ref}/dispute/reply`} onChanged={onChanged} /> : null}
+
       {/* Problems: report button, the just-reported note and every report with where it stands, in one card */}
-      {!problem && (canReport || reported || myReports.length) ? (
-        <section aria-label="Problems" className={`overflow-hidden rounded-lg border border-solid bg-white ${reported === "EMERGENCY" || openDanger ? "border-red-200" : "border-slate-200"}`}>
-          <header className="flex items-center gap-2 px-3 py-2.5">
-            <span className={`grid size-7 shrink-0 place-items-center rounded-md ${openDanger ? "bg-red-50 text-red-600" : "bg-slate-100 text-slate-500"}`}><AlertTriangle className="h-3.5 w-3.5" aria-hidden /></span>
-            <p className="m-0 min-w-0 flex-1 text-[13px] font-semibold text-slate-900">
-              Problems{myReports.length ? <span className="ml-1.5 font-normal text-slate-500">{openCount ? `${openCount} open` : "all closed"}</span> : null}
-            </p>
+      {!problem ? (
+        <section aria-label="Problems" className={`overflow-hidden rounded-xl border border-solid bg-white ${reported === "EMERGENCY" || openDanger ? "border-red-200" : "border-slate-200"}`}>
+          <header className="flex flex-wrap items-center gap-3 p-4">
+            <div className="min-w-0 flex-1 basis-32">
+              <h3 className="m-0 text-[15px] font-bold text-slate-950">Problems</h3>
+              <p className="m-0 mt-0.5 text-[13px] text-slate-600">{myReports.length ? openCount ? `${openCount} open` : "All closed" : "Nothing reported"}</p>
+            </div>
             {canReport ? (
-              <button type="button" onClick={() => { setProblem(true); setReported(null); }} className={`${btn} h-8 border border-solid border-red-200 bg-white px-2.5 text-red-700 hover:bg-red-50`}>Report a problem</button>
-            ) : null}
+              <button type="button" disabled={Boolean(busy)} onClick={() => { setProblem(true); setReported(null); }} className={outline}>Report a problem</button>
+            ) : <span className="text-[13px] text-slate-600">{closed ? "Booking closed" : "Reports are closed at this stage"}</span>}
           </header>
 
           {/* Just reported: in danger, the police number stays one tap away */}
@@ -326,23 +381,44 @@ export default function MoveInPanel({ side, view, base, onChanged }: { side: Sid
       ) : null}
 
       {/* Condition photos */}
-      {canPhoto ? (
-        <div className="flex flex-col gap-2 rounded-lg border border-solid border-slate-200 px-3 py-2.5 sm:flex-row sm:items-center">
-          <input ref={fileRef} type="file" accept="image/jpeg,image/png" multiple className="hidden" onChange={(e) => void uploadPhotos(e.target.files)} />
-          <div role="status" className="min-w-0 flex-1">
-            <p className={`m-0 flex items-center gap-1.5 text-[13px] font-semibold ${photoCount ? "text-[#02665e]" : "text-slate-900"}`}>
-              {photoCount ? <CheckCircle2 className="size-4 shrink-0" aria-hidden /> : <Camera className="size-4 shrink-0 text-slate-500" aria-hidden />}
-              {photoCount ? `${photoCount} condition ${photoCount === 1 ? "photo" : "photos"} saved` : "Condition photos"}
+      <section aria-label="Condition photos" className="rounded-xl border border-solid border-slate-200 bg-white p-4">
+        <input ref={fileRef} type="file" accept="image/jpeg,image/png" multiple className="hidden" onChange={(e) => void uploadPhotos(e.target.files)} />
+        <div className="flex flex-wrap items-center gap-3">
+          <div role="status" className="min-w-0 flex-1 basis-32">
+            <h3 className="m-0 text-[15px] font-bold text-slate-950">Condition photos</h3>
+            <p className="m-0 mt-0.5 text-[13px] text-slate-600">
+              {photos.length ? <span className="inline-flex items-center gap-1.5"><Lock className="h-3.5 w-3.5 shrink-0" aria-hidden />Saved as proof. Cannot be changed or removed.</span>
+                : closed ? "None were added" : canPhoto ? "Proof of how the home looked. Check them first: they cannot be changed or removed." : "Open at move-in"}
             </p>
-            <p className="m-0 mt-0.5 text-[11.5px] text-slate-500">JPG or PNG, up to 12 at a time, 2 MB each. Kept in tenancy history.</p>
           </div>
-          <button type="button" disabled={uploading || busy === "photos"} onClick={() => fileRef.current?.click()} className={`${outline} w-full shrink-0 sm:w-auto`}>
-            {uploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Camera className="h-4 w-4" />} {uploading ? "Saving photos…" : photoCount ? "Add more" : "Add photos"}
-          </button>
+          {canPhoto && <button type="button" disabled={uploading} onClick={() => fileRef.current?.click()} className={outline}>
+            {uploading ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <Camera className="h-4 w-4" aria-hidden />} {uploading ? "Saving…" : photos.length ? "Add more" : "Add photos"}
+          </button>}
         </div>
-      ) : null}
+        {photoError ? <p role="alert" className="m-0 mt-3 rounded-lg bg-red-50 px-3 py-2 text-[13px] font-medium text-red-800">{photoError}</p> : null}
+        {photoGroups.map((group, position) => (
+          <div key={group.key} className={position ? "mt-4 border-0 border-t border-solid border-slate-300 pt-3" : "mt-3"}>
+            <h4 className="m-0 flex items-baseline justify-between gap-3 text-[13px] font-semibold text-slate-900">{group.label}<span className="font-normal text-slate-600">{group.items.length}</span></h4>
+            <ul aria-label={group.label} className="m-0 mt-2 grid list-none grid-cols-4 gap-1.5 p-0">
+              {group.items.slice(0, allPhotos ? undefined : 4).map((photo, index) => (
+                <li key={photo.src + index}>
+                  <a href={photo.src} target="_blank" rel="noopener noreferrer" title={`Added ${day(photo.at)}`} className="block aspect-square overflow-hidden rounded-lg bg-slate-100">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={photo.src} alt={`${group.label}, photo ${index + 1}`} loading="lazy" className="size-full object-cover" />
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))}
+        {photoGroups.some((group) => group.items.length > 4) && <button type="button" onClick={() => setAllPhotos((value) => !value)} className="mt-3 cursor-pointer border-0 bg-transparent p-0 text-[13px] font-semibold text-[#02665e] hover:underline [font-family:inherit]">{allPhotos ? "Show fewer" : `Show all ${photos.length}`}</button>}
+        {canPhoto && <p className="m-0 mt-2 text-xs text-slate-600">JPG or PNG, up to 12 at a time, 2 MB each.</p>}
+      </section>
 
-      {error ? <p className="m-0 text-[13px] text-red-700">{error}</p> : null}
+      {children}
+      {error ? <p role="alert" className="m-0 text-[13px] text-red-700">{error}</p> : null}
+      </div>
+      </div>
     </div>
   );
 }

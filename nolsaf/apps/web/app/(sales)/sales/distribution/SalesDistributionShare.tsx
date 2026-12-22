@@ -21,7 +21,7 @@ export default function SalesDistributionShare({ url }: { url: string }) {
   const [canShare, setCanShare] = useState(false);
   useEffect(() => { setCanShare(typeof navigator !== "undefined" && typeof navigator.share === "function"); }, []);
   const nativeShare = async () => {
-    try { await navigator.share({ title: "NoLSAF stays", text: "Explore these NoLSAF stays", url: tracked("other") }); } catch { /* Cancelled. */ }
+    try { await navigator.share({ title: "NoLSAF collection", text: "Explore my NoLSAF collection", url: tracked("other") }); } catch { /* Cancelled. */ }
   };
   // Print it on cards, flyers or a front desk sign; scans are reported as "QR code".
   const downloadQr = async () => {
@@ -51,7 +51,7 @@ export default function SalesDistributionShare({ url }: { url: string }) {
       <button role="menuitem" type="button" onClick={() => { void copy("instagram"); setOpen(false); }} className="flex w-full items-center gap-2 rounded-md border-0 bg-white px-3 py-2 text-left text-xs font-semibold text-slate-700 hover:bg-slate-50"><Instagram className="h-4 w-4" />Copy for Instagram</button>
       <button role="menuitem" type="button" onClick={() => { void copy("tiktok"); setOpen(false); }} className="flex w-full items-center gap-2 rounded-md border-0 bg-white px-3 py-2 text-left text-xs font-semibold text-slate-700 hover:bg-slate-50"><Share2 className="h-4 w-4" />Copy for TikTok</button>
       <button role="menuitem" type="button" onClick={() => { void copy("website"); setOpen(false); }} className="flex w-full items-center gap-2 rounded-md border-0 bg-white px-3 py-2 text-left text-xs font-semibold text-slate-700 hover:bg-slate-50"><Globe2 className="h-4 w-4" />Copy for website</button>
-      <a role="menuitem" href={`https://wa.me/?text=${encodeURIComponent(`Explore these NoLSAF stays: ${tracked("whatsapp")}`)}`} target="_blank" rel="noopener noreferrer" onClick={() => setOpen(false)} className="flex items-center gap-2 rounded-md px-3 py-2 text-xs font-semibold text-slate-700 no-underline hover:bg-slate-50"><MessageCircle className="h-4 w-4" />WhatsApp</a>
+      <a role="menuitem" href={`https://wa.me/?text=${encodeURIComponent(`Explore my NoLSAF collection: ${tracked("whatsapp")}`)}`} target="_blank" rel="noopener noreferrer" onClick={() => setOpen(false)} className="flex items-center gap-2 rounded-md px-3 py-2 text-xs font-semibold text-slate-700 no-underline hover:bg-slate-50"><MessageCircle className="h-4 w-4" />WhatsApp</a>
       <a role="menuitem" href={`https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(tracked("facebook"))}`} target="_blank" rel="noopener noreferrer" onClick={() => setOpen(false)} className="flex items-center gap-2 rounded-md px-3 py-2 text-xs font-semibold text-slate-700 no-underline hover:bg-slate-50"><Share2 className="h-4 w-4" />Facebook</a>
       {canShare ? <button role="menuitem" type="button" onClick={() => { void nativeShare(); setOpen(false); }} className="flex w-full items-center gap-2 rounded-md border-0 bg-white px-3 py-2 text-left text-xs font-semibold text-slate-700 hover:bg-slate-50"><Smartphone className="h-4 w-4" />Share from this phone</button> : null}
       <button role="menuitem" type="button" onClick={() => { void downloadQr(); setOpen(false); }} className="flex w-full items-center gap-2 rounded-md border-0 bg-white px-3 py-2 text-left text-xs font-semibold text-slate-700 hover:bg-slate-50"><QrCode className="h-4 w-4" />Download QR code</button>

@@ -49,6 +49,7 @@ async function loadListing(db: any, propertyId: number) {
   if (!property || property.status !== "APPROVED" || !takesMonthly(property) || !terms) {
     throw new TenancyError("This home is no longer offered for long stays.", 409);
   }
+  if (terms.currency !== "TZS") throw new TenancyError("This home needs a monthly rent in TZS.", 409);
   return { property, terms };
 }
 
@@ -124,6 +125,7 @@ export async function quoteForHome(db: any, propertyKey: string, termMonths: num
   const { property: loaded, terms: listingTerms } = await loadListing(db, property.id);
   const onAddon = Boolean(addonContext(loaded));
   const line = onAddon ? chosenLine(loaded.longStayListing, roomCode) : null;
+  if (roomCode && !line) throw new TenancyError("This unit is no longer offered.", 409);
   const terms = termsForLine(listingTerms, line);
   const max = terms.maxTermMonths ?? LONG_STAY_MAX_TERM_MONTHS;
   if (termMonths < terms.minTermMonths || termMonths > max) throw new TenancyError(`Choose a term from ${terms.minTermMonths} to ${max} months.`);
@@ -171,14 +173,14 @@ export async function cancelClashingReservations(db: any, confirmed: { id: numbe
 }
 
 /** Reservations the landlord did not answer within 24 hours lapse. */
-export async function lapseUnansweredReservations(db: any, now = new Date()): Promise<Array<{ tenantId: number; landlordId: number; propertyId: number }>> {
+export async function lapseUnansweredReservations(db: any, now = new Date()): Promise<Array<{ tenantId: number; landlordId: number; propertyId: number; publicRef: string }>> {
   const cutoff = new Date(now.getTime() - CONFIRM_WITHIN_HOURS * 3_600_000);
   const rows = await db.tenancy.findMany({ where: { status: "OFFERED", offeredAt: { lt: cutoff } }, take: 200 });
-  const lapsed: Array<{ tenantId: number; landlordId: number; propertyId: number }> = [];
+  const lapsed: Array<{ tenantId: number; landlordId: number; propertyId: number; publicRef: string }> = [];
   for (const t of rows) {
     try {
       await moveTenancy(db, t, "CANCELLED", "SYSTEM", null, { cancelledAt: now, cancelledBy: "SYSTEM", cancelReason: "The landlord did not confirm within 24 hours." }, { reason: "NOT_CONFIRMED" });
-      lapsed.push({ tenantId: t.tenantId, landlordId: t.landlordId, propertyId: t.propertyId });
+      lapsed.push({ tenantId: t.tenantId, landlordId: t.landlordId, propertyId: t.propertyId, publicRef: t.publicRef });
     } catch {
       // Confirmed or closed at the same moment.
     }
@@ -234,13 +236,15 @@ export async function createReservation(db: any, input: { tenantId: number; prop
   if (!longStayOpen()) throw new TenancyError("Long stays are not open yet.", 403);
   const property = await db.property.findFirst({
     where: { nrmsBookingKey: input.propertyKey, status: "APPROVED", ...MONTHLY_ON_SALE_WHERE },
-    select: { id: true, ownerId: true, type: true, title: true, rentalMode: true, longStayListing: true },
+    select: { id: true, ownerId: true, type: true, title: true, rentalMode: true, roomsSpec: true, longStayListing: true },
   });
   const listingTerms = rowToTerms(property?.longStayListing);
   // On an add-on the tenant rents one unit type, at that type's rent.
   const line = property && listingTerms && addonContext(property) ? chosenLine(property.longStayListing, input.roomCode) : null;
+  if (input.roomCode && !line) throw new TenancyError("This unit is no longer offered.", 409);
   const terms = listingTerms ? termsForLine(listingTerms, line) : null;
   if (!property || !terms || !isLongStayPropertyType(property.type)) throw new TenancyError("This home is not available for long stays.", 404);
+  if (terms.currency !== "TZS") throw new TenancyError("This home needs a monthly rent in TZS.", 409);
   if (property.ownerId === input.tenantId) throw new TenancyError("You cannot reserve your own home.", 403);
   if (landlordGateRefusal(await landlordGate(db, property.ownerId))) throw new TenancyError("This home is not taking reservations right now.", 409);
   const inspection = await inspectionRefusal(db, property.id, today);
@@ -248,7 +252,7 @@ export async function createReservation(db: any, input: { tenantId: number; prop
 
   const end = checkOfferTerms(terms, input, today);
   const [mine, openCount] = await Promise.all([
-    db.tenancy.findFirst({ where: { propertyId: property.id, tenantId: input.tenantId, status: { in: ["OFFERED", "ACCEPTED", "AWAITING_PAYMENT"] } }, select: { publicRef: true } }),
+    db.tenancy.findFirst({ where: { propertyId: property.id, tenantId: input.tenantId, roomCode: line?.roomCode ?? null, status: { in: ["OFFERED", "ACCEPTED", "AWAITING_PAYMENT"] } }, select: { publicRef: true } }),
     db.tenancy.count({ where: { tenantId: input.tenantId, status: { in: ["OFFERED", "ACCEPTED", "AWAITING_PAYMENT"] } } }),
   ]);
   if (mine) throw new TenancyError("You already reserved this home. Open it in your long stays.", 409);
@@ -270,7 +274,7 @@ export async function createReservation(db: any, input: { tenantId: number; prop
       landlordId: property.ownerId,
       tenantId: input.tenantId,
       status: "OFFERED",
-      termsSnapshot: { requestedVersion: version, requestedTerms: terms, requestedQuote: original },
+      termsSnapshot: { ...(ctx?.roomCode ? { requestedRoom: addonRoomLabel(property.roomsSpec, ctx.roomCode) } : {}), requestedVersion: version, requestedTerms: terms, requestedQuote: original },
       roomCode: ctx ? ctx.roomCode : null,
       currency: terms.currency,
       moveInDate: new Date(`${input.moveInDate}T00:00:00Z`),
@@ -290,6 +294,7 @@ export async function createReservation(db: any, input: { tenantId: number; prop
  */
 export async function acceptOffer(db: any, tenancy: any, landlordId: number, today = todayInEat()) {
   if (!longStayOpen()) throw new TenancyError("Long stays are not open yet.", 403);
+  if (tenancy.currency !== "TZS") throw new TenancyError("New leases require TZS. Request a new booking at the updated price.", 409);
   if (tenancy.status !== "OFFERED" || !tenancy.moveInDate || !tenancy.termMonths) throw new TenancyError("There is no reservation to confirm.", 409);
   if (reservationLapsed(tenancy)) throw new TenancyError("The 24 hours to confirm this reservation have passed.", 409);
   const refusal = landlordGateRefusal(await landlordGate(db, landlordId));
@@ -302,6 +307,7 @@ export async function acceptOffer(db: any, tenancy: any, landlordId: number, tod
   const moveIn = isoDay(tenancy.moveInDate)!;
   const end = checkOfferTerms(terms, { moveInDate: moveIn, termMonths: tenancy.termMonths }, today);
   const ctx = addonContext(property, tenancy.roomCode ?? null);
+  if (!ctx && tenancy.roomCode) throw new TenancyError("This unit is no longer offered. Request a new booking.", 409);
   if (ctx) {
     // Same row lock as nightly booking: a nightly guest and this lease can never both take the last room.
     // The lease's block is written by the ACCEPTED move below, inside this transaction.
@@ -419,6 +425,7 @@ export function leaseTextOf(tenancy: any): string | null {
  * gets 48 hours to pay. Compare-and-set on status, version and hash.
  */
 export async function acceptLease(db: any, tenancy: any, side: "TENANT" | "LANDLORD", userId: number, hash: string, now = new Date()) {
+  if (tenancy.currency !== "TZS") throw new TenancyError("New leases require TZS. Request a new booking at the updated price.", 409);
   if (tenancy.status !== "ACCEPTED") throw new TenancyError("There is no lease waiting to be accepted.", 409);
   if (!tenancy.leaseHash || hash !== tenancy.leaseHash || !leaseTextOf(tenancy)) {
     throw new TenancyError("The lease changed. Reload it, read it again, then accept.", 409);

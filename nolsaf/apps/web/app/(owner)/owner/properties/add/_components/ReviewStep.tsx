@@ -49,6 +49,7 @@ interface ReviewData {
   maxGuests?: number | "";
   /** Long stay: the monthly terms replace the nightly rates in the review. */
   longStay?: {
+    inventory?: React.ReactNode;
     terms: LongStayTermsDraft;
     parking: string;
     rules: string[];
@@ -286,6 +287,7 @@ function ReviewBody({ stepsMeta, completeEnough, onStepClick, reviewData }: Revi
         </div>
       </section>
 
+      {ls?.inventory}
       {ls ? <MonthlyReview ls={ls} /> : null}
 
       {/* ---------------------------------------------------------------

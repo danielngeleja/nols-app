@@ -4,22 +4,26 @@
  * Long-stay tenancies for admins (docs/LONG_STAY_RENTALS.md, milestone 7):
  * landlord payouts to approve, problems to decide, refunds owed, move-ins.
  * Every action is checked and audited on the server; TZS payouts continue in
- * Disbursements, USD payouts are paid by bank and recorded here.
+ * Disbursements for verified mobile money accounts.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import AdminNotificationTarget from "@/components/longStay/AdminNotificationTarget";
 import Link from "next/link";
-import { AlertTriangle, ArrowUpRight, CalendarDays, CalendarX2, CheckCircle2, HandCoins, History, Home, Inbox, KeyRound, List, Loader2, Lock, Phone, PhoneCall, Printer, RefreshCw, ShieldCheck, Siren, Undo2, Users, Wallet, Wrench, X } from "lucide-react";
+import { AlertTriangle, ArrowUpRight, CalendarDays, CalendarX2, Check as Tick, CheckCircle2, HandCoins, History, Home, Inbox, KeyRound, List, Loader2, Lock, Phone, PhoneCall, Printer, RefreshCw, ShieldCheck, Siren, Undo2, Users, Wallet, Wrench, X } from "lucide-react";
 import { adminReportPrintStyles, buildAdminReportFooter, buildAdminReportHeader, buildAdminReportWatermark, openAdminReportPrintWindow, renderAndPrintAdminReport } from "@/lib/adminReportPrint";
 import { escapeHtml } from "@/utils/html";
+import { TransferTimeline, trailLabel, type PayoutTrail } from "@/components/longStay/OwnerPayoutProgress";
+import FinanceGrantPanel from "@/components/FinanceGrantPanel";
 import apiClient from "@/lib/apiClient";
 
-type View = "payouts" | "disputes" | "reports" | "refunds" | "movein" | "ending" | "claims" | "all";
 type Item = {
   ref: string;
   status: string;
   payoutStatus: string;
+  tracking?: PayoutTrail;
+  payoutTzs?: number | null;
+  settlement?: { verifiedAt: string | null; reference: string | null; paymentRef: string | null; amount: number | null; eligible: boolean } | null;
   home: string | null;
   landlord: { name: string | null; phone: string | null };
   tenant: { name: string | null; phone: string | null };
@@ -34,6 +38,8 @@ type Item = {
   moveInConfirmedBy: string | null;
   landlordPayout: number;
   payoutReleasedAt: string | null;
+  refundDue?: number | null;
+  paymentRef?: string | null;
   disputedAt: string | null;
   area?: string;
   endDate?: string | null;
@@ -52,7 +58,9 @@ type Item = {
   /** Open reports that froze nothing (problems.ts): reason, who, note, the outcomes that fit. */
   reports?: Report[];
   /** What the current dispute is about, and the decisions that answer it (null outcomes = older free-text dispute). */
-  dispute?: { code: string | null; label: string | null; note: string | null; side: string | null; statusBefore: string | null; aboutHome: boolean; outcomes: Array<{ code: string; label: string; to: string[]; payout: string }> | null } | null;
+  dispute?: { code: string | null; label: string | null; note: string | null; side: string | null; statusBefore: string | null; aboutHome: boolean; outcomes: Array<{ code: string; label: string; to: string[]; payout: string }> | null;
+    /** The side asked to answer (null: a private report), its answer, and the two time limits. */
+    respondent?: "TENANT" | "LANDLORD" | null; replyBy?: string | null; reply?: { text: string; at: string } | null; decideBy?: string | null } | null;
 };
 type Report = { ref: string; code: string; label: string; severity: "ISSUE" | "HOLD" | "EMERGENCY"; side: string; note: string; at: string; outcomes: Array<{ code: string; label: string }> };
 
@@ -113,19 +121,21 @@ function Journey({ item }: { item: Item }) {
   );
 }
 
-const TABS: Array<{ key: View; label: string; Icon: typeof Wallet }> = [
-  { key: "payouts", label: "Payouts", Icon: Wallet },
-  { key: "disputes", label: "Problems", Icon: AlertTriangle },
-  { key: "reports", label: "Reports", Icon: Siren },
-  { key: "refunds", label: "Refunds owed", Icon: Undo2 },
-  { key: "movein", label: "Moving in", Icon: KeyRound },
-  { key: "ending", label: "Ending", Icon: CalendarX2 },
-  { key: "claims", label: "Claims", Icon: HandCoins },
-  { key: "all", label: "All", Icon: List },
-];
+const TABS = [
+  { key: "requested", label: "Owner requests", hint: "Awaiting approval", Icon: HandCoins },
+  { key: "payouts", label: "Payouts", hint: "First month to approve", Icon: Wallet },
+  { key: "disputes", label: "Problems", hint: "Money held for a decision", Icon: AlertTriangle },
+  { key: "reports", label: "Reports", hint: "To follow up, nothing frozen", Icon: Siren },
+  { key: "refunds", label: "Refunds owed", hint: "Owed back to tenants", Icon: Undo2 },
+  { key: "movein", label: "Moving in", hint: "Paid, moving in soon", Icon: KeyRound },
+  { key: "ending", label: "Ending", hint: "Notice given or overdue", Icon: CalendarX2 },
+  { key: "claims", label: "Claims", hint: "Landlords owing tenants", Icon: HandCoins },
+  { key: "all", label: "All", hint: "Every reservation", Icon: List },
+] as const;
+type View = (typeof TABS)[number]["key"];
 const PAYOUT_LABEL: Record<string, string> = { NONE: "Not paid", HELD: "Held", READY: "Ready to approve", REVIEW: "Needs review", APPROVED: "In Disbursements", RELEASED: "Sent", REFUND_DUE: "Refund owed", REFUNDED: "Refunded" };
 const STAY_LABEL: Record<string, string> = { OFFERED: "Awaiting landlord", ACCEPTED: "Lease to sign", AWAITING_PAYMENT: "Awaiting payment", RESERVED: "Reserved", MOVE_IN: "Moving in", ACTIVE: "Active", ENDING: "Ending", ENDED: "Ended", CANCELLED: "Cancelled", DISPUTED: "Problem reported", OVERDUE: "Overdue" };
-const EVENT_TITLE: Record<string, string> = { RESERVATION_REQUESTED: "Reservation requested", ACCEPTED: "Landlord confirmed", LEASE_ACCEPTED: "Lease signed", AWAITING_PAYMENT: "Both signatures received", RESERVED: "Card payment received", MOVE_IN: "Move-in opened", ACTIVE: "Move-in confirmed", PAYOUT_PAID: "Payout sent", PAYOUT_RECORDED: "Bank payout recorded", ISSUE_REPORTED: "Problem reported (nothing frozen)", ISSUE_RESOLVED: "Report closed" };
+const EVENT_TITLE: Record<string, string> = { RESERVATION_REQUESTED: "Reservation requested", ACCEPTED: "Landlord confirmed", DISPUTE_REPLY: "Answered the reported problem", DISPUTE_LATE_ALERT: "Decision time passed, NoLSAF reminded", LEASE_ACCEPTED: "Lease signed", AWAITING_PAYMENT: "Both signatures received", RESERVED: "Card payment received", MOVE_IN: "Move-in opened", ACTIVE: "Move-in confirmed", SETTLEMENT_VERIFIED: "Finance verified TZS settlement", OWNER_PAYOUT_REQUESTED: "Owner requested payout", OWNER_PAYOUT_RECEIVED: "Owner confirmed receipt", PAYOUT_PAID: "Payout sent", PAYOUT_STOPPED: "Payout stopped before sending", REFUND_COMPLETED: "Refund sent to tenant", PAYOUT_RECORDED: "Bank payout recorded", ISSUE_REPORTED: "Problem reported (nothing frozen)", ISSUE_RESOLVED: "Report closed" };
 
 function PayoutStatus({ status }: { status: string }) {
   const tone = status === "REVIEW" || status === "REFUND_DUE" ? "bg-amber-50 text-amber-900"
@@ -141,6 +151,7 @@ function day(iso: string | null) {
 }
 
 const EMPTY: Record<View, { title: string; text: string }> = {
+  requested: { title: "No requests awaiting approval", text: "Owner requests appear here until approved. Track approved transfers in Payouts." },
   payouts: { title: "No payouts waiting", text: "A landlord's first month shows here once the tenant has moved in." },
   disputes: { title: "No problems reported", text: "When a tenant or landlord reports a problem, the money is held here for your decision." },
   reports: { title: "No reports to follow up", text: "Repairs, late rent, danger and other reports that freeze nothing show here until you close them." },
@@ -155,12 +166,13 @@ export default function LongStayTenanciesPage() {
   const params = useSearchParams();
   const requestedView = params?.get("view");
   const initialView = TABS.find((tab) => tab.key === requestedView)?.key ?? "payouts";
-  const target = params?.get("ref");
+  const transfer = params?.get("transfer");
+  const target = transfer || params?.get("ref");
   const claim = initialView === "claims" ? params?.get("claim") : null;
-  return <TenancyQueue key={`${initialView}:${target ?? ""}:${claim ?? ""}`} initialView={initialView} target={target} claim={claim} />;
+  return <TenancyQueue key={`${initialView}:${target ?? ""}:${claim ?? ""}`} initialView={initialView} fromTransfer={Boolean(transfer)} target={target} claim={claim} />;
 }
 
-function TenancyQueue({ initialView, target, claim }: { initialView: View; target: string | null | undefined; claim: string | null | undefined }) {
+function TenancyQueue({ initialView, target, claim, fromTransfer }: { fromTransfer: boolean; initialView: View; target: string | null | undefined; claim: string | null | undefined }) {
   const [view, setView] = useState<View>(initialView);
   const [items, setItems] = useState<Item[] | null>(null);
   const [counts, setCounts] = useState<Partial<Record<View, number>>>({});
@@ -173,7 +185,7 @@ function TenancyQueue({ initialView, target, claim }: { initialView: View; targe
     setError("");
     try {
       // Claims have their own list; the tenancy call still refreshes the counts.
-      const response = await apiClient.get<{ items: Item[]; counts: Partial<Record<View, number>> }>("/api/admin/long-stay/tenancies", { params: { view: view === "claims" ? "payouts" : view, ref: target } });
+      const response = await apiClient.get<{ items: Item[]; counts: Partial<Record<View, number>> }>("/api/admin/long-stay/tenancies", { params: { view: view === "claims" ? "payouts" : view, ...(fromTransfer ? { transfer: target } : { ref: target }) } });
       setCounts(response.data.counts ?? {});
       setItems(view === "claims" ? [] : response.data.items);
     } catch (requestError: any) {
@@ -182,7 +194,7 @@ function TenancyQueue({ initialView, target, claim }: { initialView: View; targe
     } finally {
       setLoading(false);
     }
-  }, [view, target]);
+  }, [view, target, fromTransfer]);
   useEffect(() => { setItems(null); setSelected(null); void load(); }, [load]);
   const refreshCase = () => {
     window.dispatchEvent(new Event("nols:admin-long-stay-queue-change"));
@@ -228,25 +240,15 @@ function TenancyQueue({ initialView, target, claim }: { initialView: View; targe
       </section>
 
       {(target || claim) ? (
-        <AdminNotificationTarget href={`/admin/long-stay/tenancies?view=${view}`}>{claim ? "Claim from Notifications" : "Tenancy from Notifications"}</AdminNotificationTarget>
+        <AdminNotificationTarget href={`/admin/long-stay/tenancies?view=${view}`}>{fromTransfer ? "Tenancy from Disbursements" : claim ? "Claim from Notifications" : "Tenancy from Notifications"}</AdminNotificationTarget>
       ) : (
         /* Queue track: pick what to work on; the urgent ones say so */
         <section className="rounded-lg border border-solid border-neutral-200 bg-white p-2">
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 xl:grid-cols-8">
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-9">
             {TABS.map((t) => {
               const on = view === t.key;
               const value = t.key === "all" ? null : counts[t.key];
-              const urgent = (t.key === "payouts" || t.key === "disputes" || t.key === "reports" || t.key === "refunds" || t.key === "claims") && (value ?? 0) > 0;
-              const hint: Record<View, string> = {
-                payouts: "First month to approve",
-                disputes: "Money held for a decision",
-                reports: "To follow up, nothing frozen",
-                refunds: "Owed back to tenants",
-                movein: "Paid, moving in soon",
-                ending: "Notice given or overdue",
-                claims: "Landlords owing tenants",
-                all: "Every reservation",
-              };
+              const urgent = (t.key === "requested" || t.key === "payouts" || t.key === "disputes" || t.key === "reports" || t.key === "refunds" || t.key === "claims") && (value ?? 0) > 0;
               return (
                 <button key={t.key} type="button" onClick={() => setView(t.key)} aria-pressed={on}
                   className={`min-w-0 cursor-pointer rounded-md border border-solid p-3 text-left transition-all [font-family:inherit] ${on ? "border-neutral-900 bg-emerald-50/50" : "border-transparent bg-neutral-50/70 hover:border-neutral-200 hover:bg-white"}`}>
@@ -255,7 +257,7 @@ function TenancyQueue({ initialView, target, claim }: { initialView: View; targe
                     <t.Icon className={`h-4 w-4 shrink-0 ${urgent ? "text-amber-500" : "text-neutral-400"}`} />
                   </span>
                   <span className={`mt-2 block text-2xl font-bold tabular-nums leading-none ${urgent ? "text-amber-700" : "text-neutral-900"}`}>{value == null ? (t.key === "all" ? "All" : "...") : value}</span>
-                  <span className="mt-1 block truncate text-[11px] text-neutral-500">{hint[t.key]}</span>
+                  <span className="mt-1 block truncate text-[11px] text-neutral-500">{t.hint}</span>
                 </button>
               );
             })}
@@ -302,7 +304,10 @@ function TenancyRows({ items, onOpen }: { items: Item[]; onOpen: (item: Item) =>
             </div>
             <p className="m-0 hidden break-words text-sm text-slate-700 lg:block">{item.tenant.name || "-"}</p>
             <p className="m-0 text-xs text-slate-600 lg:text-sm"><span className="lg:hidden">Move-in · </span>{day(item.moveInDate)}</p>
-            <div className="col-start-2 row-start-1 lg:col-start-auto lg:row-start-auto"><PayoutStatus status={item.payoutStatus} /></div>
+            <div className="col-start-2 row-start-1 lg:col-start-auto lg:row-start-auto"><PayoutStatus status={item.payoutStatus} />
+              {item.settlement?.eligible && !item.settlement.verifiedAt && <span className="mt-1 block text-[11px] font-semibold text-amber-800">Verify TZS settlement</span>}
+              {item.tracking && (item.payoutStatus !== "RELEASED" || item.tracking.transfer) && trailLabel(item.tracking) && <span className="mt-1 block text-[11px] font-semibold text-teal-800">{trailLabel(item.tracking)}</span>}
+            </div>
             <button type="button" onClick={() => onOpen(item)} aria-haspopup="dialog" aria-label={`View tenancy for ${item.home || "long stay"}`} className="inline-flex min-h-8 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-[#cde2d8] bg-white px-2.5 text-xs font-semibold text-[#215b50] hover:bg-[#edf6f2] focus-visible:outline-2 focus-visible:outline-[#02665e]">
               View <ArrowUpRight className="size-3.5" aria-hidden />
             </button>
@@ -492,16 +497,81 @@ function tenancyReport(i: Item, events: TenancyEvent[], printedBy: string) {
     </div></body></html>`;
 }
 
+function SettlementForm({ item, busy, submit }: {
+  item: Item; busy: boolean;
+  submit: (body: {amount: number; reference: string; expectedPayout: number}) => void;
+}) {
+  const [total, setTotal] = useState("");
+  const [reference, setReference] = useState("");
+  const [reviewed, setReviewed] = useState(false);
+  const settlement = item.settlement;
+  if (!settlement || !item.paidAmount) return null;
+  if (settlement.verifiedAt) return <div className="mt-2 text-xs leading-5 text-slate-700">
+    <strong>Verified {money(settlement.amount, "TZS")}</strong> · {whenEat(settlement.verifiedAt)} · {settlement.reference}
+    <p className="m-0">Owner payout · {money(item.payoutTzs, "TZS")}</p>
+  </div>;
+  if (!settlement.eligible) return null;
+  const amount = Number(total);
+  const cents = Math.round(item.paidAmount * 100);
+  const expectedPayout = cents > 0 && amount > 0 && Number.isSafeInteger(amount)
+    ? Number((BigInt(Math.round(item.landlordPayout * 100)) * BigInt(amount) + BigInt(Math.floor(cents / 2))) / BigInt(cents)) : 0;
+  const valid = expectedPayout > 0 && expectedPayout <= amount && /^[A-Za-z0-9][A-Za-z0-9_./:-]{3,119}$/.test(reference.trim());
+  return <div className="mt-2 space-y-3 text-xs text-slate-700">
+    <p className="m-0 leading-5">Match the original {money(item.paidAmount, "USD")} card charge {settlement.paymentRef} to its settlement. Enter the full TZS equivalent before fees. The owner’s share is calculated from the signed lease.</p>
+    <div className="grid gap-3 sm:grid-cols-2">
+      <label className="font-semibold">Gross settlement (TZS)
+        <input inputMode="numeric" value={total} onChange={e => { if (/^[0-9]{0,10}$/.test(e.target.value)) { setTotal(e.target.value); setReviewed(false); } }}
+          className="mt-1 block h-9 w-full rounded border border-solid border-slate-300 bg-white px-2 text-sm" />
+      </label>
+      <label className="font-semibold">Transaction reference
+        <input maxLength={120} value={reference} onChange={e => { setReference(e.target.value); setReviewed(false); }}
+          className="mt-1 block h-9 w-full rounded border border-solid border-slate-300 bg-white px-2 text-sm" />
+      </label>
+    </div>
+    {expectedPayout > 0 && <div className="flex flex-wrap justify-between gap-2 bg-white px-3 py-2 tabular-nums">
+      <span>1 USD = {(amount / item.paidAmount).toLocaleString("en-US", {maximumFractionDigits: 6})} TZS</span>
+      <strong>{money(item.landlordPayout, "USD")} owner share → {money(expectedPayout, "TZS")} before claims</strong>
+    </div>}
+    <label className="flex items-center gap-2"><input type="checkbox" checked={reviewed} onChange={e => setReviewed(e.target.checked)} />I verified the amount and reference against the settlement record. Saving locks this rate.</label>
+    <FinanceGrantPanel showTrigger={false} listenForRequired />
+    <button type="button" disabled={!valid || busy || !reviewed} className="min-h-9 cursor-pointer rounded border-0 bg-teal-800 px-3 font-semibold text-white disabled:opacity-50"
+      onClick={() => submit({amount, reference: reference.trim(), expectedPayout})}>Verify TZS settlement</button>
+  </div>;
+}
+
+/** Records a refund already sent from the card provider. */
+function RefundForm({ item, busy, submit }: { item: Item; busy: boolean; submit: (body: { amount: number; reference: string }) => void }) {
+  const [reference, setReference] = useState("");
+  const [sent, setSent] = useState(false);
+  if (item.payoutStatus !== "REFUND_DUE" || !item.refundDue) return null;
+  const valid = /^[A-Za-z0-9][A-Za-z0-9_./:-]{3,119}$/.test(reference.trim());
+  return <section className="space-y-3 border-0 border-t border-solid border-slate-200 bg-slate-50 px-4 py-3 text-xs text-slate-700">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <strong className="text-sm text-slate-950">Refund the tenant</strong>
+      <strong className="text-base tabular-nums text-slate-950">{money(item.refundDue, item.currency)}</strong>
+    </div>
+    {item.paymentRef && <p className="m-0">Card payment · {item.paymentRef}</p>}
+    <label className="block font-semibold">Refund reference
+      <input maxLength={120} value={reference} onChange={e => { setReference(e.target.value); setSent(false); }}
+        className="mt-1 box-border block h-9 w-full rounded border border-solid border-slate-300 bg-white px-2 text-sm" />
+    </label>
+    <label className="flex items-center gap-2"><input type="checkbox" checked={sent} onChange={e => setSent(e.target.checked)} />I sent this exact amount from the card provider.</label>
+    <FinanceGrantPanel showTrigger={false} listenForRequired />
+    <button type="button" disabled={!valid || busy || !sent} className="min-h-9 cursor-pointer rounded border-0 bg-teal-800 px-3 font-semibold text-white disabled:opacity-50"
+      onClick={() => submit({ amount: item.refundDue!, reference: reference.trim() })}>Record refund</button>
+  </section>;
+}
+
 function TenancyCard({ item, onChanged, onClose }: { item: Item; onChanged: () => Promise<void>; onClose?: () => void }) {
-  const [mode, setMode] = useState<"manual" | "resolve" | "history" | "claim" | null>(null);
+  const [mode, setMode] = useState<"resolve" | "history" | "claim" | null>(null);
   const [claimKind, setClaimKind] = useState("UNUSED_RENT");
   const [claimAmount, setClaimAmount] = useState("");
   const [claimReason, setClaimReason] = useState("");
-  const [reference, setReference] = useState("");
   const [to, setTo] = useState("ACTIVE");
   const [payout, setPayout] = useState("READY");
   const [note, setNote] = useState("");
   const [reinspect, setReinspect] = useState(false);
+  const [heard, setHeard] = useState(false);
   const [outcome, setOutcome] = useState("");
   const [closing, setClosing] = useState<Report | null>(null);
   const [reportOutcome, setReportOutcome] = useState("");
@@ -581,10 +651,16 @@ function TenancyCard({ item, onChanged, onClose }: { item: Item; onChanged: () =
     setTo(back && o.to.includes(back) ? back : o.to[0]);
     setReinspect(o.code === "CANCEL_REFUND" && Boolean(item.dispute?.aboutHome));
   };
+  // The other side has time to answer before a decision against them (the server checks it too).
+  const other = item.status === "DISPUTED" && item.dispute?.respondent ? { name: item.dispute.respondent.toLowerCase(), phone: (item.dispute.respondent === "TENANT" ? item.tenant : item.landlord).phone } : null;
+  const stillOpen = Boolean(other && !item.dispute?.reply && item.dispute?.replyBy && Date.now() < new Date(item.dispute.replyBy).getTime());
+  const mustHear = stillOpen && (["CANCELLED", "ENDED"].includes(to) || payout !== "READY") && (!fits || Boolean(chosen));
+  const decisionLate = Boolean(item.dispute?.decideBy && Date.now() >= new Date(item.dispute.decideBy).getTime());
   const openReports = item.reports ?? [];
   const emergency = openReports.some((r) => r.severity === "EMERGENCY");
 
-  const payable = ["READY", "REVIEW"].includes(item.payoutStatus) || item.payoutStatus === "APPROVED";
+  const transfer = item.tracking?.transfer;
+  const payable = item.status !== "DISPUTED" && (!transfer || transfer.status === "FAILED") && ["READY", "REVIEW", "APPROVED"].includes(item.payoutStatus);
   const btn = "inline-flex h-8 cursor-pointer items-center justify-center gap-1.5 rounded-md px-3 text-[13px] font-semibold disabled:opacity-50 [font-family:inherit]";
   const outline = `${btn} border border-solid border-slate-300 bg-white text-slate-700 hover:bg-slate-50`;
 
@@ -699,6 +775,15 @@ function TenancyCard({ item, onChanged, onClose }: { item: Item; onChanged: () =
                   <p className="m-0 text-sm font-bold text-slate-950">{item.dispute.label ?? "Problem reported"}<span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-semibold text-amber-900">Frozen</span></p>
                   {item.dispute.note ? <p className="m-0 mt-0.5 break-words text-[13px] text-slate-700">{item.dispute.note}</p> : null}
                   <p className="m-0 mt-0.5 text-[11.5px] text-slate-500">By the {item.dispute.side === "ADMIN" ? "NoLSAF team" : (item.dispute.side ?? "party").toLowerCase()}{item.disputedAt ? ` · ${whenEat(item.disputedAt)}` : ""}</p>
+                  {item.dispute.reply && other ? (
+                    <div className="mt-2 rounded-md border border-solid border-slate-200 bg-white px-3 py-2">
+                      <p className="m-0 text-xs font-semibold text-slate-900">{other.name === "tenant" ? "Tenant" : "Landlord"}&apos;s answer<span className="ml-1.5 font-normal text-slate-600">{whenEat(item.dispute.reply.at)}</span></p>
+                      <p className="m-0 mt-0.5 whitespace-pre-wrap break-words text-[13px] text-slate-700">{item.dispute.reply.text}</p>
+                    </div>
+                  ) : (
+                    <p className="m-0 mt-1.5 text-[13px] font-medium text-slate-800">{other ? stillOpen ? `Waiting for the ${other.name}'s answer until ${whenEat(item.dispute.replyBy)}.` : `The ${other.name} did not answer within 48 hours. You can decide.` : item.dispute.code ? "Private report: the other side is not asked to answer." : "No reason was chosen, so the other side is not asked in the app. Call them before deciding."}</p>
+                  )}
+                  {item.dispute.decideBy ? <p className={`m-0 mt-1 text-[13px] font-semibold ${decisionLate ? "text-red-700" : "text-amber-900"}`}>{decisionLate ? "Late: the decision was due" : "Decide by"} {whenEat(item.dispute.decideBy)}</p> : null}
                 </div>
               </li>
             ) : null}
@@ -737,16 +822,19 @@ function TenancyCard({ item, onChanged, onClose }: { item: Item; onChanged: () =
         </section>
       ) : null}
 
-      {mode === "manual" ? (
-        <div className="border-0 border-t border-solid border-slate-100 p-4">
-          <label htmlFor={`ref-${item.ref}`} className="block text-xs font-semibold text-slate-700">Bank transfer reference for {money(item.landlordPayout, item.currency)}</label>
-          <input id={`ref-${item.ref}`} value={reference} onChange={(e) => setReference(e.target.value)} maxLength={120} className="mt-1 h-9 w-full rounded-md border border-solid border-slate-300 px-2.5 text-sm outline-none focus:border-[#02665e]" />
-          <div className="mt-2 flex gap-2">
-            <button type="button" disabled={busy || reference.trim().length < 4} onClick={() => call("payout/manual", { reference: reference.trim() }, "Payout recorded.")} className={`${btn} border-0 bg-[#02665e] text-white hover:bg-[#014e47]`}>Record payout</button>
-            <button type="button" onClick={() => setMode(null)} className={outline}>Cancel</button>
+      {item.tracking && (payable || item.tracking.requestedAt || transfer) && (
+        <section className="border-0 border-t border-solid border-slate-200 bg-slate-50 px-4 py-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <strong className="text-sm text-slate-950">{item.settlement ? item.settlement.verifiedAt ? "TZS settlement verified" : "Finance verification required" : item.currency !== "TZS" ? "TZS payouts only" : item.payoutStatus === "RELEASED" && !transfer ? "Payout settled" : trailLabel(item.tracking) || "No owner request"}</strong>
+            {transfer && <Link href={"/admin/disbursements?source=TENANCY&q=" + encodeURIComponent(transfer.reference)} className="inline-flex items-center gap-1 text-xs font-bold text-teal-800 no-underline hover:underline">View disbursement <ArrowUpRight className="size-4" /></Link>}
           </div>
-        </div>
-      ) : mode === "resolve" ? (
+          {item.tracking.requestedAt && <p className="mb-0 mt-1 text-xs text-slate-600">Owner request · {new Date(item.tracking.requestedAt).toLocaleString("en-GB", { timeZone: "Africa/Dar_es_Salaam" })} EAT</p>}
+          {item.settlement && <SettlementForm key={item.ref} item={item} busy={busy} submit={body => call("payout/settlement", body, "Settlement verified.")} />}
+          {transfer && <TransferTimeline trail={item.tracking} />}
+        </section>
+      )}
+      <RefundForm key={`refund-${item.ref}`} item={item} busy={busy} submit={body => call("refund/complete", body, "Refund recorded.")} />
+      {mode === "resolve" ? (
         <div className="grid gap-2 border-0 border-t border-solid border-slate-100 p-4 sm:grid-cols-2">
           {fits ? (
             <div className="sm:col-span-2">
@@ -791,8 +879,17 @@ function TenancyCard({ item, onChanged, onClose }: { item: Item; onChanged: () =
             <input type="checkbox" role="switch" checked={reinspect} onChange={(e) => setReinspect(e.target.checked)} className="peer sr-only" />
             <span aria-hidden="true" className="relative inline-flex h-6 w-11 shrink-0 items-center rounded-full bg-slate-500 transition-colors after:absolute after:left-1 after:size-4 after:rounded-full after:bg-white after:shadow-sm after:transition-transform after:content-[''] peer-checked:bg-[#02665e] peer-checked:after:translate-x-5 peer-focus-visible:ring-2 peer-focus-visible:ring-[#02665e] peer-focus-visible:ring-offset-2" />
           </label>
+          {mustHear && other ? (
+            <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-solid border-amber-300 bg-amber-50 px-3 py-2.5 text-sm font-semibold text-slate-900 sm:col-span-2">
+              <input type="checkbox" checked={heard} onChange={(e) => setHeard(e.target.checked)} className="peer sr-only" />
+              <span aria-hidden="true" className="mt-0.5 grid size-5 shrink-0 place-items-center rounded border-2 border-solid border-slate-500 bg-white text-transparent peer-checked:border-[#02665e] peer-checked:bg-[#02665e] peer-checked:text-white peer-focus-visible:ring-2 peer-focus-visible:ring-[#02665e] peer-focus-visible:ring-offset-2"><Tick className="size-3.5" strokeWidth={3.5} /></span>
+              <span className="min-w-0 flex-1">I spoke to the {other.name}{other.phone ? ` (${other.phone})` : ""} and heard their side
+                <span className="mt-0.5 block text-xs font-normal text-slate-700">They have not answered in the app and still have time. This is kept on record.</span>
+              </span>
+            </label>
+          ) : null}
           <div className="flex gap-2 sm:col-span-2">
-            <button type="button" disabled={busy || note.trim().length < 10 || (Boolean(fits) && !chosen)} onClick={() => call("resolve", { to, payout, note: note.trim(), reinspect, ...(chosen ? { outcome: chosen.code } : {}) }, "Decision saved.")} className={`${btn} border-0 bg-[#02665e] text-white hover:bg-[#014e47]`}>Save decision</button>
+            <button type="button" disabled={busy || note.trim().length < 10 || (Boolean(fits) && !chosen) || (mustHear && !heard)} onClick={() => call("resolve", { to, payout, note: note.trim(), reinspect, ...(mustHear && heard ? { heard: true } : {}), ...(chosen ? { outcome: chosen.code } : {}) }, "Decision saved.")} className={`${btn} border-0 bg-[#02665e] text-white hover:bg-[#014e47]`}>Save decision</button>
             <button type="button" onClick={() => setMode(null)} className={outline}>Cancel</button>
           </div>
         </div>
@@ -871,16 +968,14 @@ function TenancyCard({ item, onChanged, onClose }: { item: Item; onChanged: () =
       ) : null}
 
       <div className="flex flex-wrap items-center gap-2 border-0 border-t border-solid border-slate-100 px-4 py-2.5">
-        {payable && item.currency === "TZS" ? (
+        {payable && (item.currency === "TZS" || item.settlement?.verifiedAt) ? (
           <button type="button" disabled={busy} onClick={() => call("payout/approve", {}, "Sent to Disbursements.")} className={`${btn} border-0 bg-[#02665e] text-white hover:bg-[#014e47]`}>
-            <Wallet className="h-4 w-4" />{item.payoutStatus === "APPROVED" ? "Request again" : "Approve payout"}
+            <Wallet className="h-4 w-4" />{item.payoutStatus === "APPROVED" ? "Retry disbursement" : "Approve payout"}
           </button>
         ) : null}
-        {["READY", "REVIEW"].includes(item.payoutStatus) ? <button type="button" onClick={() => setMode("manual")} className={outline}>Record bank payout</button> : null}
         {item.status === "DISPUTED" || item.status === "MOVE_IN" || item.payoutStatus === "REVIEW" ? <button type="button" onClick={() => setMode("resolve")} className={outline}>Decide</button> : null}
         {["ACTIVE", "ENDING", "ENDED", "OVERDUE", "DISPUTED"].includes(item.status) && item.moveInConfirmedBy ? <button type="button" onClick={() => setMode("claim")} className={outline}>Open claim</button> : null}
         <button type="button" onClick={openHistory} aria-expanded={mode === "history"} className={`${outline} sm:ml-auto`}><History className="size-4 text-[#02665e]" aria-hidden />{mode === "history" ? "Hide activity" : "View activity"}</button>
-        {item.payoutStatus === "APPROVED" ? <Link href="/admin/disbursements" className="text-[13px] font-semibold text-[#02665e] no-underline hover:underline">Open Disbursements</Link> : null}
       </div>
       {message ? <p className={`m-0 px-4 pb-3 text-xs ${message.tone === "ok" ? "text-emerald-700" : "text-red-700"}`}>{message.text}</p> : null}
     </article>

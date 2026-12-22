@@ -1,0 +1,50 @@
+/* Stay page on phones: sections run edge to edge, parted by a soft band, with every
+   line of text starting 16px in. The -0.5rem undoes .public-container's phone padding
+   exactly, so nothing can be wider than the screen. Larger screens keep their cards. */
+@media (max-width: 639.98px) {
+  .stay-page .stay-edge {
+    margin-inline: -0.5rem;
+    margin-block: 0;
+    border-width: 8px 0 0;
+    border-color: #eef3f2;
+    border-radius: 0;
+    box-shadow: none;
+  }
+  /* The page's first section, its photos and a section inside another need no band. */
+  .stay-page .stay-edge-plain { border-top-width: 0; }
+  .stay-page .stay-edge .stay-edge { margin-inline: 0; border-width: 0; }
+  .stay-page .stay-edge-photos .overflow-x-auto { border-radius: 0; scrollbar-width: none; }
+  .stay-page .stay-edge-photos .overflow-x-auto::-webkit-scrollbar { display: none; }
+
+  /* Rooms: one open list, a hairline between kinds of room. */
+  .stay-page .stay-rooms { padding-inline: 0; padding-bottom: 0; }
+  .stay-page .stay-rooms > :first-child { padding-inline: 1rem; }
+  .stay-page .stay-room {
+    margin-block: 0;
+    border-width: 1px 0 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+}
+
+/* Checking dates: a light runs along the nights, and the waiting rows shimmer. */
+@keyframes stay-nights-light { from { transform: translateX(-100%); } to { transform: translateX(300%); } }
+@keyframes stay-night { 0%, 45%, 100% { background-color: #b7d5cd; transform: none; } 18% { background-color: #02665e; transform: scale(1.35); } }
+@keyframes stay-wait { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
+.stay-nights-light { animation: stay-nights-light 1.6s linear infinite; }
+.stay-night { animation: stay-night 1.6s ease-out infinite; }
+.stay-wait { position: relative; }
+.stay-wait::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.85), transparent);
+  animation: stay-wait 1.4s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .stay-nights-light, .stay-night, .stay-wait::after { animation: none; }
+  .stay-nights-light { width: 100%; opacity: 0.5; }
+}
+
+/* Links to a part of the page stop below the site header and the bar that follows. */
+.stay-page [id$="Section"], .stay-page #stay-about, .stay-page #property-offers, .stay-page #long-stay-inspection { scroll-margin-top: 8.5rem; }

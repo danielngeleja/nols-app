@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   role: "OWNER",
   userFindUnique: vi.fn(),
+  signInReset: vi.fn(),
   userFindFirst: vi.fn(),
   userUpdate: vi.fn(),
   userDocumentFindMany: vi.fn(),
@@ -32,6 +33,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@nolsaf/prisma", () => ({
   prisma: {
+    adminAudit: { findFirst: mocks.signInReset },
     user: { findUnique: mocks.userFindUnique, findFirst: mocks.userFindFirst, update: mocks.userUpdate },
     userDocument: { findMany: mocks.userDocumentFindMany },
     session: { updateMany: mocks.sessionUpdateMany },
@@ -781,6 +783,17 @@ describe("secure payout destination update", () => {
     const confirmed = await addFirstEmail();
     expect(confirmed.status, JSON.stringify(confirmed.body)).toBe(200);
     expect(confirmed.body.data.securityCooldownUntil).toBeTruthy();
+  });
+
+  it("blocks a new payout number after staff reset the two-step sign-in", async () => {
+    mocks.userFindUnique.mockResolvedValue({ id: 44, emailChangedAt: null, phoneChangedAt: null });
+    mocks.signInReset.mockResolvedValueOnce({ createdAt: new Date() });
+    const response = await request(app()).post("/account/payouts/verify").send({
+      payoutPreferred: "MOBILE_MONEY", mobileMoneyProvider: "azampesa", mobileMoneyNumber: "255700000001",
+    });
+    expect(response.status).toBe(409);
+    expect(response.body.code).toBe("PAYOUT_CONTACT_COOLDOWN");
+    expect(mocks.lookup).not.toHaveBeenCalled();
   });
 
   it("blocks payout verification during the contact security cooling period", async () => {

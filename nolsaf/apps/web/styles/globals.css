@@ -327,6 +327,9 @@ html, body {
 /* Tailwind preflight is disabled in this app, so its usual border-box reset is
    unavailable. Keep the owner workspace on one predictable sizing model:
    `w-full` includes padding and borders instead of growing beyond its parent. */
+/* Preflight would also remove the browser's 8px body margin. Without this the
+   sidebar and content sit 8px inside the fixed header, and the page scrolls. */
+body:has(.owner-workspace) { margin: 0; }
 .owner-workspace,
 .owner-workspace *,
 .owner-workspace *::before,
@@ -421,7 +424,7 @@ html, body {
   the only scrolling region; the logo and collapse action remain pinned. */
 .owner-sidebar-container { font-size: 0.875rem; }
 .owner-sidebar-container .sidebar-scroll { min-height: 0; overflow-y: auto; max-height: none; padding-bottom: 0.5rem; }
-.owner-sidebar-container a, .owner-sidebar-container button { color: inherit !important; }
+.owner-sidebar-container a, .owner-sidebar-container button { color: inherit !important; font-family: inherit; }
 
 /* Hide decorative pseudo-elements inside the sidebar */
 .admin-sidebar-fixed *::before,
@@ -1593,6 +1596,8 @@ select[title="Room type"] {
     border-radius: 0.375rem !important; /* match common rounded controls */
     transition: none !important; /* avoid animated blinking */
   }
+  /* The field around this input shows the focus instead (home search). */
+  input[data-field-focus]:focus-visible { box-shadow: none !important; }
 
   /* Keep interactive elements visually stable by removing focus transitions */
   a, button, [role="button"], .qlink { -webkit-tap-highlight-color: transparent; }

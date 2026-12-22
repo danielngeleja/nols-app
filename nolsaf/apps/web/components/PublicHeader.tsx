@@ -977,6 +977,15 @@ export default function PublicHeader({
           <div className="h-px mx-5" style={{ background: 'linear-gradient(90deg, transparent, rgba(45,212,191,0.50), transparent)' }} />
           {/* Grid */}
           <div className="overflow-y-auto px-4 py-4" style={{ maxHeight: 'calc(88vh - 106px)' }}>
+            <Link
+              href="/public/countries/tanzania"
+              onClick={() => setMobileRegionsOpen(false)}
+              className="mb-3 flex items-center gap-2.5 rounded-lg bg-[#02665e] px-3.5 py-3 text-[14px] font-semibold text-white no-underline hover:no-underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-white"
+            >
+              <Compass className="h-4 w-4 flex-none" aria-hidden />
+              <span className="flex-1">Explore Tanzania</span>
+              <ChevronRight className="h-4 w-4 flex-none" aria-hidden />
+            </Link>
             <div className="grid grid-cols-3 gap-2">
               {REGIONS.map((r: any) => (
                 <Link

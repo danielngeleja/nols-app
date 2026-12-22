@@ -170,7 +170,7 @@ export async function startRenewal(db: any, tenancy: any, tenantId: number, term
   if (!property || property.status !== "APPROVED" || !takesMonthly(property) || !terms) {
     throw new TenancyError("This home is no longer offered for long stays.", 409);
   }
-  const open = await db.tenancy.findFirst({ where: { propertyId: tenancy.propertyId, tenantId, id: { not: tenancy.id }, status: { in: ["OFFERED", "ACCEPTED", "AWAITING_PAYMENT", "RESERVED"] } }, select: { publicRef: true } });
+  const open = await db.tenancy.findFirst({ where: { propertyId: tenancy.propertyId, tenantId, roomCode: tenancy.roomCode ?? null, id: { not: tenancy.id }, status: { in: ["OFFERED", "ACCEPTED", "AWAITING_PAYMENT", "RESERVED"] } }, select: { publicRef: true } });
   if (open) return { ref: open.publicRef, existing: true };
 
   const term = Number(termMonths || tenancy.termMonths);

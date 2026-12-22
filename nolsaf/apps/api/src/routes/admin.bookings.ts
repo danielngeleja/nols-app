@@ -621,7 +621,6 @@ router.post("/:id/confirm", async (req, res) => {
       let attachments: MailAttachment[] | undefined;
       try {
         const pdfBuf = await generateBookingTicketPdf({
-          bookingId: bFull.id,
           bookingCode: result.codeVisible,
           guestName: bFull.guestName || (bFull.user as any).name || "Guest",
           propertyName: (bFull.property as any)?.title ?? "your property",
@@ -632,7 +631,7 @@ router.post("/:id/confirm", async (req, res) => {
           totalAmount: Number(bFull.totalAmount ?? 0),
           confirmedAt: new Date(),
         });
-        attachments = [{ filename: `Booking-${result.codeVisible}.pdf`, content: pdfBuf }];
+        attachments = [{ filename: `NoLSAF-Booking-${result.codeVisible}.pdf`, content: pdfBuf }];
       } catch (pdfErr) {
         console.warn("[BOOKING_CONFIRM] PDF generation failed (email will still be sent):", pdfErr);
       }

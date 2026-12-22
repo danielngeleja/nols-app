@@ -197,8 +197,11 @@ partner earns on an operator's tours unless that partner made the sale.
   an operator NoLSAF paused, leaves the collection by itself.
 - **Price:** the guest pays the operator's listed price plus NoLSAF's tour
   commission, on the normal tour checkout. The partner never sets a price.
+- **Opened:** a card opens the operator's public page with that tour selected,
+  so the guest reviews the itinerary and the operator before booking. Another
+  package they pick there only counts if it is also in the collection.
 - **Counted:** a tour opened from the collection (`sales_portfolio_tour_open`,
-  on the checkout page) and booked within 30 days
+  on the operator's page or the checkout) and booked within 30 days
   (`sales_portfolio_tour_booking`). Not when an Agency Desk link already
   credited the booking, or when the partner is the traveller.
 - **Earned (`DISTRIBUTION_TOUR`):** the contract's `distributionReferralRate`

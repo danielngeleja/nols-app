@@ -15,6 +15,7 @@
 
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { prisma } from "@nolsaf/prisma";
+import { lastStaffSignInReset, securityWait } from "./securityWait.js";
 import { Prisma } from "@prisma/client";
 import { generate6, hashCode } from "../../lib/otp.js";
 import { sendSms } from "../../lib/sms.js";
@@ -195,7 +196,7 @@ async function withdrawableReleases(ownerId: number, now: Date) {
 }
 
 export async function loadOwnerContact(ownerId: number) {
-  return prisma.user.findUnique({
+  const contact = await prisma.user.findUnique({
     where: { id: ownerId },
     select: {
       name: true,
@@ -208,6 +209,7 @@ export async function loadOwnerContact(ownerId: number) {
       phoneChangedAt: true,
     },
   });
+  return contact && { ...contact, signInResetAt: await lastStaffSignInReset(ownerId) };
 }
 
 function buildEmail(code: string, total: number, destination: string, count: number) {
@@ -278,14 +280,13 @@ export async function startWithdrawal(ownerId: number, now = new Date()) {
     throw new WithdrawalError("NO_VERIFIED_CONTACT", "Verify your phone number or email before withdrawing.");
   }
 
-  // A takeover usually starts by changing the contact the code goes to.
+  // A takeover usually starts by changing the contact the code goes to, or by
+  // getting staff to remove the two-step sign-in.
   const { recentChangeHours } = await loadPayoutSafeguards();
-  const contactChangedAt = [owner.phoneChangedAt, owner.emailChangedAt]
-    .filter((d): d is Date => !!d)
-    .sort((a, b) => b.getTime() - a.getTime())[0];
-  if (contactChangedAt && now.getTime() < contactChangedAt.getTime() + recentChangeHours * HOUR_MS) {
-    throw new WithdrawalError("CONTACT_RECENTLY_CHANGED", "Withdrawals are paused for a short time after a phone or email change.", 409, {
-      availableAfter: new Date(contactChangedAt.getTime() + recentChangeHours * HOUR_MS).toISOString(),
+  const wait = securityWait(owner, recentChangeHours, now);
+  if (wait) {
+    throw new WithdrawalError("CONTACT_RECENTLY_CHANGED", `${wait.what} recently. Withdrawals are paused for a short time.`, 409, {
+      availableAfter: wait.until.toISOString(),
     });
   }
 

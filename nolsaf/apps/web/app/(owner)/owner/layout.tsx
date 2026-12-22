@@ -256,7 +256,7 @@ export default function OwnerLayout({ children }: { children: ReactNode }) {
 
       <div className="flex min-h-0 flex-1 overflow-hidden">
         <div
-          className={`hidden shrink-0 p-3 pr-0 transition-[width] duration-300 ease-in-out md:block ${
+          className={`hidden shrink-0 p-3 pr-0 pt-2 transition-[width] duration-300 ease-in-out md:block ${
             sidebarOpen ? "w-[15rem]" : "w-[4.75rem]"
           }`}
         >
@@ -288,7 +288,7 @@ export default function OwnerLayout({ children }: { children: ReactNode }) {
         )}
 
         <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-          <main className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-2 pb-24 pt-3 sm:px-3 md:pb-3">
+          <main className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-2 pb-24 pt-3 sm:px-3 md:pb-3 md:pt-2">
             <div className="w-full min-w-0 max-w-none">{children}</div>
           </main>
 

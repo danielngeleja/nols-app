@@ -2,12 +2,13 @@
  * pdfDocuments.ts
  * ─────────────────────────────────────────────────────────────
  * Generates branded PDF documents using pdfkit (pure Node.js, no browser needed):
- *   1. generateBookingTicketPdf   — guest booking reservation ticket
+ *   1. generateBookingTicketPdf   — booking confirmation attached to traveller emails
  *   2. generatePaymentReceiptPdf  — customer payment receipt (invoice PAID)
  *   3. generateOwnerDisbursementPdf — owner disbursement notice
  */
 import { CODE128_PATTERNS, code128BValues } from "./code128.js";
 import PDFDocument from "pdfkit";
+import { makeQR } from "./qr.js";
 import { stayCountRow, type StayBookingStyle } from "./stayBookingStyle.js";
 import { randomInt } from "node:crypto";
 import { existsSync } from "node:fs";
@@ -183,74 +184,6 @@ export function registerNrmsFonts(doc: PDFKit.PDFDocument): NrmsFonts {
   doc.registerFont("NRMS-Trebuchet", regularPath);
   doc.registerFont("NRMS-Trebuchet-Bold", boldPath);
   return { regular: "NRMS-Trebuchet", bold: "NRMS-Trebuchet-Bold" };
-}
-
-/**
- * Document masthead. The wordmark and the document type stack on the left so
- * the type reads as a label rather than as part of the brand name, and the
- * identifier gets its own outlined chip on the right instead of floating as
- * loose grey text.
- */
-function drawTealHeader(doc: PDFKit.PDFDocument, title: string, subtitle: string) {
-  const bandH = 96;
-  doc.rect(0, 0, PAGE_W, bandH).fill(TEAL);
-  // Accent stripe gives the band an edge instead of ending in flat colour.
-  doc.rect(0, bandH, PAGE_W, 3.5).fill("#0b9182");
-
-  doc.font("Helvetica-Bold").fontSize(21).fillColor("#ffffff")
-    .text("NoLSAF", MARGIN, 24, { lineBreak: false });
-
-  // Hairline between the wordmark and the document type.
-  doc.save().strokeColor("#ffffff").opacity(0.28).lineWidth(0.75)
-    .moveTo(MARGIN + 1, 51).lineTo(MARGIN + 74, 51).stroke().restore();
-
-  doc.font("Helvetica-Bold").fontSize(8).fillColor("#ffffff").opacity(0.82)
-    .text(title.toUpperCase(), MARGIN + 1, 59, { characterSpacing: 2.2, lineBreak: false });
-  doc.opacity(1);
-
-  // Identifier chip, right aligned.
-  const chipText = subtitle.replace(/^[^:]+:\s*/, "");
-  const chipLabel = subtitle.includes(":") ? subtitle.split(":")[0]!.trim().toUpperCase() : "";
-  const chipW = Math.max(150, doc.font("Helvetica-Bold").fontSize(10).widthOfString(chipText) + 26);
-  const chipX = MARGIN + COL_W - chipW;
-  doc.save().roundedRect(chipX, 30, chipW, chipLabel ? 40 : 30, 6)
-    .fillOpacity(0.14).fill("#ffffff").restore();
-  if (chipLabel) {
-    doc.font("Helvetica-Bold").fontSize(6.5).fillColor("#ffffff").opacity(0.75)
-      .text(chipLabel, chipX, 37, { width: chipW, align: "center", characterSpacing: 1.4, lineBreak: false });
-    doc.opacity(1);
-  }
-  doc.font("Helvetica-Bold").fontSize(10).fillColor("#ffffff")
-    .text(chipText, chipX, chipLabel ? 50 : 39, { width: chipW, align: "center", lineBreak: false });
-
-  doc.y = 122;
-}
-
-function drawSectionLabel(doc: PDFKit.PDFDocument, label: string) {
-  doc.moveDown(0.4);
-  const y = doc.y;
-  doc.rect(MARGIN, y, COL_W, 20).fill(LIGHT_TEAL);
-  doc.font("Helvetica-Bold").fontSize(8).fillColor(DARK)
-    .text(label.toUpperCase().replace(/\bNOLSAF\b/g, "NoLSAF"), MARGIN + 8, y + 6);
-  doc.y = y + 26;
-}
-
-function drawRow(doc: PDFKit.PDFDocument, label: string, value: string, accentValue = false) {
-  const y = doc.y;
-  // subtle alternating not needed — just draw two columns
-  doc.font("Helvetica").fontSize(9).fillColor(TEXT_MUTED)
-    .text(label, MARGIN, y, { width: 160, lineBreak: false });
-  doc.font(accentValue ? "Helvetica-Bold" : "Helvetica")
-    .fillColor(accentValue ? DARK : TEXT_MAIN)
-    .text(value, MARGIN + 170, y, { width: COL_W - 170 });
-  doc.moveDown(0.15);
-}
-
-function drawDivider(doc: PDFKit.PDFDocument) {
-  doc.moveDown(0.3);
-  doc.strokeColor(BORDER).lineWidth(0.5)
-    .moveTo(MARGIN, doc.y).lineTo(MARGIN + COL_W, doc.y).stroke();
-  doc.moveDown(0.3);
 }
 
 function drawFooter(doc: PDFKit.PDFDocument, font = "Helvetica") {
@@ -452,7 +385,6 @@ function drawReceiptCard(doc: PDFKit.PDFDocument, x: number, y: number, w: numbe
 // ─── 1. Booking Ticket ────────────────────────────────────────────────────────
 
 export interface BookingTicketData {
-  bookingId: number;
   bookingCode: string;
   guestName: string;
   guestPhone?: string | null;
@@ -465,68 +397,156 @@ export interface BookingTicketData {
   bookingStyle?: StayBookingStyle;
   totalAmount: number | string;
   currency?: string;
-  includeTransport?: boolean;
-  transportDate?: Date | string | null;
-  transportOrigin?: string | null;
   confirmedAt?: Date | null;
+  /** Set only when the money was received: the document then says "Paid". */
+  paidAt?: Date | string | null;
+  receiptNumber?: string | null;
 }
 
+/** What the booking QR holds: the check-in code only, which is all the property's scanner needs. */
+export function bookingQrPayload(bookingCode: string): string {
+  return JSON.stringify({ type: "NOLSAF_BOOKING", bookingCode });
+}
+
+/** Masthead shared by the A5 traveller documents. Returns the y below the double rule. */
+function drawTravellerMasthead(doc: PDFKit.PDFDocument, fonts: NrmsFonts, x: number, y: number, w: number, title: string, reference: string | null, note: string): number {
+  doc.font(fonts.bold).fontSize(15).fillColor(TEXT_MAIN).text("NoLSAF", x, y, { lineBreak: false });
+  doc.font(fonts.regular).fontSize(7).fillColor(TEXT_MUTED)
+    .text("Quality Stay for Every Wallet", x, y + 19, { lineBreak: false });
+  doc.font(fonts.bold).fontSize(17).fillColor(TEAL)
+    .text(title, x, y, { width: w, align: "right", lineBreak: false });
+  if (reference) {
+    doc.font("Courier-Bold").fontSize(7.5).fillColor(TEXT_MAIN)
+      .text(reference, x, y + 23, { width: w, align: "right", lineBreak: false });
+  }
+  doc.font(fonts.regular).fontSize(7).fillColor(TEXT_MUTED)
+    .text(note, x, y + (reference ? 35 : 24), { width: w, align: "right", lineBreak: false });
+  const rule = y + 58;
+  doc.strokeColor(TEAL).lineWidth(1.5).moveTo(x, rule).lineTo(x + w, rule).stroke();
+  doc.strokeColor(BORDER).lineWidth(0.5).moveTo(x, rule + 3).lineTo(x + w, rule + 3).stroke();
+  return rule + 18;
+}
+
+/**
+ * The booking confirmation a traveller receives by email. Same A5 document
+ * system as the receipt below, arranged for arrival: the check-in code and QR
+ * first, then the stay, then the money. Never prints the internal booking id.
+ */
 export async function generateBookingTicketPdf(data: BookingTicketData): Promise<Buffer> {
+  const A5_W = 419.53;
+  const A5_H = 595.28;
+  const M = 34;
+  const W = A5_W - M * 2;
+  const currency = data.currency || "TZS";
+  const amount = `${currency} ${Number(data.totalAmount || 0).toLocaleString("en-US", { maximumFractionDigits: currency === "TZS" ? 0 : 2 })}`;
+  const nights = Math.max(1, Math.ceil((new Date(data.checkOut).getTime() - new Date(data.checkIn).getTime()) / 86400000));
+  const inEat = (value: Date | string, options: Intl.DateTimeFormatOptions) =>
+    new Date(value).toLocaleDateString("en-GB", { ...options, timeZone: "Africa/Dar_es_Salaam" });
+  const day = (value: Date | string) => inEat(value, { day: "numeric", month: "short", year: "numeric" });
+  const { png: qrPng } = await makeQR(bookingQrPayload(data.bookingCode));
+
   return buildBuffer((doc) => {
-    drawTealHeader(doc, "Booking Confirmation", `Issued: ${fmtDate(data.confirmedAt || new Date())}`);
+    const fonts = registerNrmsFonts(doc);
+    doc.page.margins.bottom = 0;
+    // One line that always fits: shrink first, then cut with an ellipsis.
+    const fitted = (text: string, x: number, y: number, width: number, size: number, min: number) => {
+      let s = size;
+      while (s > min && doc.fontSize(s).widthOfString(text) > width) s -= 0.5;
+      doc.fontSize(s).text(text, x, y, { width, height: s * 1.3, ellipsis: true });
+    };
+    let y = drawTravellerMasthead(doc, fonts, M, M, W, "BOOKING CONFIRMATION", data.receiptNumber || null,
+      data.paidAt ? `Paid ${day(data.paidAt)}` : `Issued ${day(data.confirmedAt || new Date())}`);
 
-    // Large booking code block
-    const codeBoxY = doc.y;
-    doc.rect(MARGIN, codeBoxY, COL_W, 56).fill("#f0fdf4");
-    doc.rect(MARGIN, codeBoxY, COL_W, 56).strokeColor("#16a34a").lineWidth(1.5).stroke();
-    doc.font("Helvetica-Bold").fontSize(9).fillColor("#166534")
-      .text("CHECK-IN CODE", MARGIN, codeBoxY + 8, { align: "center", width: COL_W });
-    doc.font("Helvetica-Bold").fontSize(30).fillColor("#14532d")
-      .text(data.bookingCode, MARGIN, codeBoxY + 22, { align: "center", width: COL_W, characterSpacing: 6 });
-    doc.y = codeBoxY + 68;
-
-    doc.font("Helvetica").fontSize(8).fillColor(TEXT_MUTED)
-      .text("Present this code to property staff on arrival", MARGIN, doc.y, { align: "center", width: COL_W });
-    doc.moveDown(0.8);
-
-    drawSectionLabel(doc, "Guest Details");
-    drawRow(doc, "Guest Name", data.guestName, true);
-    if (data.guestPhone) drawRow(doc, "Phone", data.guestPhone);
-    drawDivider(doc);
-
-    drawSectionLabel(doc, "Booking Details");
-    drawRow(doc, "Booking Reference", `#${data.bookingId}`);
-    drawRow(doc, "Property", data.propertyName, true);
-    if (data.propertyLocation) drawRow(doc, "Location", data.propertyLocation);
-    drawRow(doc, "Check-In", fmtDate(data.checkIn), true);
-    drawRow(doc, "Check-Out", fmtDate(data.checkOut), true);
-    const nights = Math.max(1, Math.ceil(
-      (new Date(data.checkOut).getTime() - new Date(data.checkIn).getTime()) / 86400000
-    ));
-    drawRow(doc, "Duration", `${nights} night${nights !== 1 ? "s" : ""}`);
-    drawRow(doc, ...stayCountRow(data.bookingStyle, data.rooms));
-    drawRow(doc, "Total Amount", fmtMoney(data.totalAmount, data.currency), true);
-    drawDivider(doc);
-
-    if (data.includeTransport) {
-      drawSectionLabel(doc, "Transport");
-      if (data.transportDate) drawRow(doc, "Pickup Date", fmtDate(data.transportDate));
-      if (data.transportOrigin) drawRow(doc, "Pickup Address", data.transportOrigin);
-      drawDivider(doc);
+    // Guest and property
+    const rightX = M + W * 0.46;
+    const leftW = W * 0.42;
+    const rightW = M + W - rightX;
+    doc.font(fonts.bold).fontSize(6.5).fillColor(TEAL)
+      .text("GUEST", M, y, { characterSpacing: 0.8, lineBreak: false })
+      .text("PROPERTY", rightX, y, { characterSpacing: 0.8, lineBreak: false });
+    doc.font(fonts.bold).fillColor(TEXT_MAIN);
+    // Long names take a second line instead of being cut.
+    const wraps = [[data.guestName, leftW], [data.propertyName, rightW]].some(([text, width]) => doc.fontSize(9).widthOfString(String(text)) > Number(width));
+    if (wraps) {
+      doc.fontSize(9.5)
+        .text(data.guestName, M, y + 13, { width: leftW, height: 25, ellipsis: true })
+        .text(data.propertyName, rightX, y + 13, { width: rightW, height: 25, ellipsis: true });
+      y += 11;
+    } else {
+      fitted(data.guestName, M, y + 13, leftW, 11, 9);
+      fitted(data.propertyName, rightX, y + 13, rightW, 11, 9);
     }
+    doc.font(fonts.regular).fillColor(TEXT_MUTED);
+    if (data.guestPhone) fitted(data.guestPhone, M, y + 30, leftW, 7.5, 7);
+    if (data.propertyLocation) fitted(data.propertyLocation, rightX, y + 30, rightW, 7.5, 7);
+    y += 56;
 
-    // Important notice
-    doc.moveDown(0.3);
-    doc.rect(MARGIN, doc.y, COL_W, 36).fill("#fff7ed");
-    const noticeY = doc.y + 6;
-    doc.font("Helvetica-Bold").fontSize(8).fillColor(AMBER)
-      .text("IMPORTANT: ", MARGIN + 10, noticeY, { lineBreak: false });
-    doc.font("Helvetica").fontSize(8).fillColor("#92400e")
-      .text("Keep this confirmation safe. Present the check-in code to property staff on arrival.", MARGIN + 70, noticeY, { width: COL_W - 80 });
-    doc.y += 44;
+    // Arrival: the one thing the traveller needs at the front desk
+    const panelH = 128;
+    const qrSize = 104;
+    doc.roundedRect(M, y, W, panelH, 10).fill(LIGHT_TEAL);
+    const qrX = M + W - qrSize - 12;
+    doc.roundedRect(qrX, y + 12, qrSize, qrSize, 6).fill("#ffffff");
+    doc.image(qrPng, qrX + 5, y + 17, { fit: [qrSize - 10, qrSize - 10] });
+    const codeW = qrX - M - 34;
+    doc.font(fonts.bold).fontSize(6.5).fillColor(TEAL)
+      .text("CHECK-IN CODE", M + 18, y + 26, { characterSpacing: 0.8, lineBreak: false });
+    doc.font("Courier-Bold").fillColor(DARK);
+    let codeSize = 32;
+    while (codeSize > 14 && doc.fontSize(codeSize).widthOfString(data.bookingCode) > codeW) codeSize -= 1;
+    doc.fontSize(codeSize).text(data.bookingCode, M + 18, y + 40, { lineBreak: false });
+    doc.font(fonts.regular).fontSize(8.5).fillColor(TEXT_MAIN)
+      .text("Show this code or QR when you arrive.", M + 18, y + 80, { width: codeW, lineGap: 1.5 });
+    y += panelH + 22;
 
-    drawFooter(doc);
-  });
+    // The stay as one line from check-in to check-out
+    doc.font(fonts.bold).fontSize(6.5).fillColor(TEAL)
+      .text("CHECK IN", M, y, { characterSpacing: 0.8, lineBreak: false });
+    doc.text("CHECK OUT", M, y, { width: W, align: "right", characterSpacing: 0.8, lineBreak: false });
+    doc.font(fonts.bold).fontSize(14).fillColor(TEXT_MAIN)
+      .text(day(data.checkIn), M, y + 12, { lineBreak: false });
+    const inW = doc.widthOfString(day(data.checkIn));
+    const outW = doc.widthOfString(day(data.checkOut));
+    doc.text(day(data.checkOut), M, y + 12, { width: W, align: "right", lineBreak: false });
+    doc.font(fonts.regular).fontSize(7.5).fillColor(TEXT_MUTED)
+      .text(inEat(data.checkIn, { weekday: "long" }), M, y + 31, { lineBreak: false })
+      .text(inEat(data.checkOut, { weekday: "long" }), M, y + 31, { width: W, align: "right", lineBreak: false });
+    const lineX1 = M + inW + 14;
+    const lineX2 = M + W - outW - 14;
+    const lineY = y + 21;
+    const stayText = `${nights} night${nights === 1 ? "" : "s"}`;
+    doc.strokeColor(TEAL).lineWidth(1).moveTo(lineX1, lineY).lineTo(lineX2, lineY).stroke();
+    doc.circle(lineX1, lineY, 2.2).fill(TEAL);
+    doc.circle(lineX2, lineY, 2.2).fill(TEAL);
+    doc.font(fonts.bold).fontSize(8);
+    const pillW = doc.widthOfString(stayText) + 16;
+    const pillX = (lineX1 + lineX2 - pillW) / 2;
+    doc.roundedRect(pillX, lineY - 8, pillW, 16, 8).fillAndStroke("#ffffff", TEAL);
+    doc.fillColor(TEAL).text(stayText, pillX, lineY - 4.5, { width: pillW, align: "center", lineBreak: false });
+    y += 58;
+
+    // What was booked and what it cost
+    const [countLabel, countValue] = stayCountRow(data.bookingStyle, data.rooms);
+    doc.strokeColor(BORDER).lineWidth(0.7).moveTo(M, y).lineTo(M + W, y).stroke();
+    y += 13;
+    doc.font(fonts.regular).fontSize(8.5).fillColor(TEXT_MUTED).text(countLabel, M, y, { lineBreak: false });
+    doc.font(fonts.bold).fontSize(9.5).fillColor(TEXT_MAIN).text(countValue, M, y - 0.5, { width: W, align: "right", lineBreak: false });
+    y += 23;
+    doc.strokeColor(BORDER).lineWidth(0.7).moveTo(M, y).lineTo(M + W, y).stroke();
+    y += 14;
+    doc.font(fonts.bold).fontSize(10).fillColor(TEXT_MAIN).text(data.paidAt ? "Total paid" : "Total", M, y + 3, { lineBreak: false });
+    doc.font(fonts.bold).fontSize(16).fillColor(TEAL).text(amount, M, y - 1, { width: W, align: "right", lineBreak: false });
+    y += 30;
+    doc.strokeColor(TEAL).lineWidth(0.8).moveTo(M, y).lineTo(M + W, y).stroke();
+    y += 12;
+    doc.font(fonts.regular).fontSize(7.5).fillColor(TEXT_MUTED)
+      .text("Keep your check-in code private until you arrive. This document is not a fiscal tax receipt.", M, y, { width: W, lineGap: 1.5 });
+
+    const footerY = A5_H - 34;
+    doc.strokeColor(BORDER).lineWidth(0.5).moveTo(M, footerY - 6).lineTo(M + W, footerY - 6).stroke();
+    doc.font(fonts.regular).fontSize(6.5).fillColor(TEXT_MUTED)
+      .text("bookings@nolsaf.com | nolsaf.com", M, footerY, { width: W, align: "center", lineBreak: false });
+  }, { size: "A5", margin: M, info: { Title: `Booking ${data.bookingCode}`, Author: "NoLSAF" } });
 }
 
 export interface CustomerBookingReceiptData {
@@ -598,20 +618,9 @@ export async function generateCustomerBookingReceiptPdf(data: CustomerBookingRec
       doc.restore();
     }
 
-    doc.font(fonts.bold).fontSize(15).fillColor(TEXT_MAIN).text("NoLSAF", M, y, { lineBreak: false });
-    doc.font(fonts.regular).fontSize(7).fillColor(TEXT_MUTED)
-      .text("Quality Stay for Every Wallet", M, y + 19, { lineBreak: false });
     const balanceDue = Math.max(0, Number(d.balanceDue || 0));
-    doc.font(fonts.bold).fontSize(17).fillColor(TEAL)
-      .text(d.title || "BOOKING RECEIPT", M, y, { width: W, align: "right", lineBreak: false });
-    doc.font("Courier-Bold").fontSize(7.5).fillColor(TEXT_MAIN)
-      .text(data.receiptNumber, M, y + 23, { width: W, align: "right", lineBreak: false });
-    doc.font(fonts.regular).fontSize(7).fillColor(TEXT_MUTED)
-      .text(data.paidAt ? `Paid ${dateOnly(data.paidAt)}` : "Payment confirmed", M, y + 35, { width: W, align: "right", lineBreak: false });
-    y += 58;
-    doc.strokeColor(TEAL).lineWidth(1.5).moveTo(M, y).lineTo(M + W, y).stroke();
-    doc.strokeColor(BORDER).lineWidth(0.5).moveTo(M, y + 3).lineTo(M + W, y + 3).stroke();
-    y += 18;
+    y = drawTravellerMasthead(doc, fonts, M, y, W, d.title || "BOOKING RECEIPT", data.receiptNumber,
+      data.paidAt ? `Paid ${dateOnly(data.paidAt)}` : "Payment confirmed");
 
     const rightX = M + W * 0.54;
     const leftW = W * 0.44;

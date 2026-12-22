@@ -25,6 +25,7 @@ import { revokeUserAuthorization } from "../lib/authorizationInvalidation.js";
 import { invalidateAuthSessionCacheForUser } from "../lib/authSessionCache.js";
 import { getRedis } from "../lib/redis.js";
 import { hasFinanceGrant } from "../lib/financeGrantStore.js";
+import { resetSignIn, signInResetFields } from "../lib/staffSignInReset.js";
 import { approveRecovery } from "../lib/privilegedRecovery.js";
 import { buildPostureSnapshot, readFleetPosture } from "../lib/security/posture.js";
 import { proxyClientIpStats } from "../lib/proxyClientIp.js";
@@ -43,8 +44,9 @@ import {
   payoutHoldState,
   readAccountControl,
   releasePayouts,
-  resetSecondFactors,
 } from "../lib/security/accountControls.js";
+
+import { incidentRecord, transactionHistory } from "../lib/security/transactionHistory.js";
 
 const router = Router();
 const db = prisma as any;
@@ -160,14 +162,41 @@ router.get("/incidents", asyncHandler(async (req, res) => {
   const where: any = {};
   if (status === "open") where.status = { in: ["OPEN", "ACKNOWLEDGED"] };
   else if (status === "closed") where.status = { in: ["RESOLVED", "FALSE_POSITIVE"] };
+  if (status === "escalated") {
+    const escalations = await prisma.auditLog.findMany({
+      where: { action: "SECURITY_INCIDENT_ESCALATED", entityId: { not: null } }, select: { entityId: true }, distinct: ["entityId"],
+    });
+    where.status = "ACKNOWLEDGED";
+    where.ruleKey = "R9";
+    where.id = { in: escalations.flatMap(row => row.entityId == null ? [] : [row.entityId]) };
+  }
   if (["P1", "P2", "P3"].includes(severity)) where.severity = severity;
-  if (RULES[rule]) where.ruleKey = rule;
+  if (status !== "escalated" && RULES[rule]) where.ruleKey = rule;
   const rows = await db.securityIncident.findMany({
     where,
-    orderBy: status === "open" ? [{ severity: "asc" }, { lastSeenAt: "desc" }] : [{ resolvedAt: "desc" }],
+    orderBy: status !== "closed" ? [{ severity: "asc" }, { lastSeenAt: "desc" }] : [{ resolvedAt: "desc" }],
     take: 200,
   });
-  res.json({ incidents: rows.map(incidentView) });
+  const callbackIds = rows.filter((i: any) => i.ruleKey === "R9").map((i: any) => i.id);
+  const flagged = new Set(callbackIds.length && status === "open" ? (await prisma.auditLog.findMany({
+    where: { action: "SECURITY_INCIDENT_ESCALATED", entityId: { in: callbackIds } }, select: { entityId: true },
+  })).map(row => row.entityId) : []);
+  res.json({ incidents: rows.map((i: any) => ({ ...incidentView(i), escalated: status === "escalated" || flagged.has(i.id) })) });
+}));
+
+// Read-only. The client supplies only an incident reference, never an arbitrary transaction ID.
+router.get("/incidents/:ref/transaction", asyncHandler(async (req, res) => {
+  res.setHeader("Cache-Control", "private, no-store");
+  const incident = await prisma.securityIncident.findUnique({
+    where: { ref: String(req.params.ref) },
+    select: { ruleKey: true, evidence: true, ref: true, lastSeenAt: true },
+  });
+  const target = incident && incidentRecord(incident);
+  if (!incident || !target) return res.status(404).json({ error: "No verified record link for this incident." });
+  await evidenceView(req, "security_incident:" + incident.ref + ":" + target.kind + ":" + target.id, "transaction history");
+  const history = await transactionHistory(target, incident.lastSeenAt);
+  if (!history) return res.status(404).json({ error: "This financial record is no longer available." });
+  return res.json(history);
 }));
 
 router.get("/incidents/:ref", asyncHandler(async (req, res) => {
@@ -183,6 +212,12 @@ router.get("/incidents/:ref", asyncHandler(async (req, res) => {
         select: { id: true, action: true, actorId: true, actorRole: true, entity: true, ip: true, ua: true, afterJson: true, createdAt: true },
       })
     : [];
+  const investigation = incident.ruleKey === "R9" ? await prisma.auditLog.findMany({
+    where: { entity: "security_incident:" + incident.ref, entityId: incident.id,
+      action: { in: ["SECURITY_INCIDENT_ACKNOWLEDGED", "SECURITY_INCIDENT_ESCALATED", "SECURITY_INCIDENT_NOTE", "SECURITY_INCIDENT_RESOLVED"] } },
+    select: { action: true, actorId: true, actor: { select: { name: true } }, createdAt: true, afterJson: true },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+  }) : [];
   const people = [incident.acknowledgedById, incident.resolvedById].filter(Boolean) as number[];
   const names = people.length ? await prisma.user.findMany({ where: { id: { in: people } }, select: { id: true, name: true } }) : [];
   const nameOf = (id: number | null) => (id ? names.find((n) => n.id === id)?.name ?? `admin ${id}` : null);
@@ -191,6 +226,12 @@ router.get("/incidents/:ref", asyncHandler(async (req, res) => {
     incident: {
       ...incidentView(incident),
       summary: ev.summary ?? null,
+      investigation: investigation.map(row => {
+        const data = row.afterJson as { status?: string; note?: string } | null;
+        return { action: row.action, at: row.createdAt, actor: row.actor?.name || (row.actorId ? "Admin #" + row.actorId : "Admin"),
+          status: data?.status, note: typeof data?.note === "string" ? data.note : "" };
+      }),
+      linkedRecord: incidentRecord(incident),
       note: incident.note ?? null,
       acknowledgedBy: nameOf(incident.acknowledgedById),
       acknowledgedAt: incident.acknowledgedAt,
@@ -202,6 +243,16 @@ router.get("/incidents/:ref", asyncHandler(async (req, res) => {
     rule: def ? { key: def.key, title: def.title, watches: def.watches, enforce: def.enforce, mode: (await ruleConfig(def.key)).mode } : null,
     audits: audits.map((a) => ({ ...a, id: String(a.id), ua: a.ua ? a.ua.slice(0, 120) : null })),
   });
+}));
+
+router.post("/incidents/:ref/investigation", requireAct, asyncHandler(async (req, res) => {
+  const body = parse(z.object({ action: z.enum(["ESCALATE", "NOTE"]), note: reason }), req.body, res);
+  if (!body) return;
+  const user = actorOf(req);
+  const result = await transitionIncident(String(req.params.ref), body.action,
+    { id: user.id, role: String(user.role), ip: req.ip, ua: req.get("user-agent") }, body.note);
+  if (!result.ok) return res.status(result.code).json({ error: result.error });
+  res.json({ ok: true, status: result.status });
 }));
 
 router.post("/incidents/:ref/acknowledge", requireAct, asyncHandler(async (req, res) => {
@@ -554,13 +605,13 @@ router.post("/accounts/step-up/clear", requireAct, asyncHandler(async (req, res)
 }));
 
 router.post("/accounts/reset-mfa", requireAct, asyncHandler(async (req, res) => {
-  const body = parse(userAction, req.body, res);
+  const body = parse(z.object({ userId: z.number().int().positive(), incidentRef, ...signInResetFields }), req.body, res);
   if (!body || !notSelf(req, res, body.userId)) return;
   const u = await existingUser(res, body.userId);
   if (!u) return;
   if (u.role === "ADMIN") return res.status(400).json({ error: "Admin passkeys are replaced through approved recovery, so an admin is never left with no way in." });
-  await recorded(req, "SECURITY_MFA_RESET", `user:${body.userId}`, { reason: body.reason, incidentRef: body.incidentRef ?? null });
-  const done = await control(res, () => resetSecondFactors(body.userId));
+  await recorded(req, "SECURITY_MFA_RESET", `user:${body.userId}`, { reason: body.reason, checks: body.checks, incidentRef: body.incidentRef ?? null });
+  const done = await control(res, () => resetSignIn({ userId: body.userId, adminId: actorOf(req).id, checks: body.checks, reason: body.reason }));
   if (!res.headersSent) res.json({ ok: true, ...(done as object) });
 }));
 

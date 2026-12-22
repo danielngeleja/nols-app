@@ -1,9 +1,11 @@
-﻿import type { Metadata } from 'next';
+﻿import { SITE_URL } from "@/lib/seo";
+import type { Metadata } from 'next';
 import Link from 'next/link';
 import { Moon, Heart, Music, Users, ShieldCheck } from 'lucide-react';
 
 export const metadata: Metadata = {
-  title: 'N-SaT | NoLSAF Service as Therapy',
+  title: 'N-SaT: Service as Therapy',
+  alternates: { canonical: `${SITE_URL}/public/n-sat` },
   description: 'N-SaT: two programmes to restore natural sleep and renew natural love through curated environments, mentorship, and peace.',
 };
 

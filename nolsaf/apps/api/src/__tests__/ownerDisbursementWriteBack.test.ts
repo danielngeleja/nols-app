@@ -123,6 +123,34 @@ describe("owner invoice disbursement write-back", () => {
 
   afterEach(() => vi.unstubAllEnvs());
 
+  it.each([["DISPUTED", 0], ["ACTIVE", 1]])("sends a long-stay payout only while the tenancy still stands (%s)", async (status, calls) => {
+    const row = ownerDisbursement("AUTHORIZED");
+    Object.assign(row, { sourceType: "TENANCY", sourceId: 5, activeSourceKey: "TENANCY:5" });
+    row.approvalFingerprint = computeApprovalFingerprint(row, row.payoutAccount);
+    const updateMany = vi.fn().mockResolvedValue({ count: 1 });
+    const tx = {
+      $queryRaw: vi.fn().mockResolvedValue([]),
+      tenancy: { findUnique: vi.fn().mockResolvedValue({
+        id: 5, status, payoutStatus: "APPROVED", landlordId: 44, currency: "TZS", monthlyRent: 160000, paidAmount: 170000,
+        moveInConfirmedAt: new Date(), termsSnapshot: { landlordPayout: 150000 },
+      }) },
+      tenancyEvent: { findMany: vi.fn().mockResolvedValue([]) },
+      disbursementEvent: { create: vi.fn().mockResolvedValue({}) },
+      disbursement: { updateMany, findUnique: vi.fn().mockResolvedValue({ ...row, status: "PROCESSING", pgReferenceId: "PG-77" }) },
+    };
+    mocks.findDisbursement.mockResolvedValue(row);
+    mocks.azamPayDisburse.mockResolvedValue({ pgReferenceId: "PG-77", message: "accepted", success: true, statusCode: 200 });
+    mocks.transaction.mockImplementation(async (callback: any) => callback(tx));
+    if (calls) await submitToAzamPay(row.id);
+    else await expect(submitToAzamPay(row.id)).rejects.toThrow(/held before sending/);
+    expect(mocks.azamPayDisburse).toHaveBeenCalledTimes(calls);
+    if (!calls) {
+      const written = [...updateMany.mock.calls, ...mocks.claimDisbursement.mock.calls].map(([q]: any) => q.data.status);
+      expect(written).toContain("SECURITY_REVIEW");
+      expect(written).not.toContain("SUBMITTED");
+    }
+  });
+
   it("moves an APPROVED owner invoice to PROCESSING after AzamPay accepts the payout", async () => {
     const authorized = ownerDisbursement("AUTHORIZED");
     const processing = { ...authorized, status: "PROCESSING", pgReferenceId: "PG-77" };

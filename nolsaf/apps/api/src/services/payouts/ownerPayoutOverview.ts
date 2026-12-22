@@ -4,6 +4,7 @@
  * Reads only.
  */
 import { prisma } from "@nolsaf/prisma";
+import { lastStaffSignInReset, securityWait } from "./securityWait.js";
 import type { Prisma } from "@prisma/client";
 import { verifiedPayoutAccounts } from "./release.js";
 import { destinationChangeAnchor, loadPayoutSafeguards } from "./riskScoring.js";
@@ -26,7 +27,8 @@ export async function buildOwnerPayoutOverview(id: number, now = new Date()) {
   const since14 = new Date(now.getTime() - 14 * 86_400_000);
   const ownerPayouts = { payoutAccount: { is: { userId: id } } } satisfies Prisma.DisbursementWhereInput;
 
-  const [account, control, safeguards, otpGuard, paidCount, paid30, failed14, waiting, recoveryDue, releases, recent] = await Promise.all([
+  const [signInResetAt, account, control, safeguards, otpGuard, paidCount, paid30, failed14, waiting, recoveryDue, releases, recent] = await Promise.all([
+    lastStaffSignInReset(id),
     verifiedPayoutAccounts(id).then((rows) => rows[0] ?? null),
     loadOwnerPayoutControl(id),
     loadPayoutSafeguards(),
@@ -52,8 +54,9 @@ export async function buildOwnerPayoutOverview(id: number, now = new Date()) {
   const hours = safeguards.recentChangeHours * 3_600_000;
   const anchor = account ? await destinationChangeAnchor(account) : null;
   const walletWaitUntil = anchor && anchor.getTime() + hours > now.getTime() ? new Date(anchor.getTime() + hours) : null;
-  const contactChangedAt = [owner.phoneChangedAt, owner.emailChangedAt].filter((d): d is Date => !!d).sort((a, b) => b.getTime() - a.getTime())[0];
-  const contactWaitUntil = contactChangedAt && contactChangedAt.getTime() + hours > now.getTime() ? new Date(contactChangedAt.getTime() + hours) : null;
+  const wait = securityWait({ ...owner, signInResetAt }, safeguards.recentChangeHours, now);
+  const contactWaitUntil = wait?.why === "CONTACT" ? wait.until : null;
+  const signInResetWaitUntil = wait?.why === "SIGN_IN_RESET" ? wait.until : null;
 
   // The route a withdrawal of today's ready balance would take, with the same
   // rules the real handoff uses (including an open refund recovery).
@@ -93,6 +96,7 @@ export async function buildOwnerPayoutOverview(id: number, now = new Date()) {
       } : null,
       walletWaitUntil,
       contactWaitUntil,
+      signInResetWaitUntil,
       codeLocked: Boolean(otpGuard?.lockedAt) || (otpGuard?.failedAttempts ?? 0) >= 3,
       wrongCodes: otpGuard?.failedAttempts ?? 0,
       failedLast14Days: failed14,

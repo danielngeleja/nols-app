@@ -3,7 +3,7 @@ import Link from "next/link";
 import NotFoundNumerals from "@/components/NotFoundNumerals";
 
 export const metadata: Metadata = {
-  title: { absolute: "404" },
+  title: "Page Not Found",
   description: "NoLSAF page not found",
 };
 

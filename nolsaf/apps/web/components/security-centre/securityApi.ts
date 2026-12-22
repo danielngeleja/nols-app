@@ -10,6 +10,7 @@ import apiClient from "@/lib/apiClient";
 
 export type Severity = "P1" | "P2" | "P3";
 export type IncidentRow = {
+  escalated?: boolean;
   ref: string;
   ruleKey: string;
   ruleTitle: string;

@@ -6,6 +6,7 @@ import { Users, Search, X, Mail, Phone, Lock, Eye, MoreVertical, XCircle, Loader
 import apiClient from "@/lib/apiClient";
 import { io, Socket } from "socket.io-client";
 import TablePagination from "@/components/TablePagination";
+import SignInResetDialog, { resetOutcome } from "@/components/admin/SignInReset";
 import { adminPath, adminRecordRef, useAdminHref } from "@/lib/adminRecordRefs";
 
 const api = apiClient;
@@ -337,20 +338,9 @@ export default function AdminUsersListPage(){
     ];
   }, [stats]);
 
-  const handleReset2FA = async (customerId: number) => {
-    if (!confirm("Are you sure you want to reset 2FA for this customer?")) return;
-    setActionLoading(customerId);
-    try {
-      await api.patch(`/api/admin/users/${customerId}`, { reset2FA: true });
-      await load();
-      setShowActionsMenu(null);
-    } catch (err) {
-      console.error("Failed to reset 2FA", err);
-      alert("Failed to reset 2FA");
-    } finally {
-      setActionLoading(null);
-    }
-  };
+  const [resetFor, setResetFor] = useState<{ id: number; name: string } | null>(null);
+  const [resetDone, setResetDone] = useState<string | null>(null);
+  const closeReset = useCallback(() => setResetFor(null), []);
 
   const handleSuspend = async (customerId: number) => {
     if (!confirm("Are you sure you want to suspend this customer?")) return;
@@ -451,11 +441,11 @@ export default function AdminUsersListPage(){
                 </a>
                 <button
                   type="button"
-                  onClick={() => handleReset2FA(customer.id)}
+                  onClick={() => { closeActionsMenu(); setResetDone(null); setResetFor({ id: customer.id, name: customer.displayName || customer.name || customer.email || "This customer" }); }}
                   className="flex w-full items-center gap-2 border-0 bg-white px-4 py-2.5 text-left text-sm text-neutral-700 hover:bg-neutral-50"
                 >
                   <Lock className="h-4 w-4 text-amber-500" />
-                  Reset 2FA
+                  Reset two-step sign-in
                 </button>
                 <button
                   type="button"
@@ -897,6 +887,17 @@ export default function AdminUsersListPage(){
           </div>
         )}
       </section>
+      <SignInResetDialog
+        user={resetFor}
+        onClose={closeReset}
+        onDone={(result) => { setResetDone(`Two-step sign-in reset for ${resetFor?.name}. ${resetOutcome(result)}`); closeReset(); void load(); }}
+      />
+      {resetDone && (
+        <div role="status" className="fixed bottom-4 left-1/2 z-[80] flex max-w-[92vw] -translate-x-1/2 items-center gap-3 rounded-lg bg-[#0b2420] px-4 py-2.5 text-[13px] text-white shadow-xl">
+          <span>{resetDone}</span>
+          <button type="button" aria-label="Dismiss" onClick={() => setResetDone(null)} className="grid h-6 w-6 shrink-0 cursor-pointer place-items-center border-0 bg-transparent text-white/80 hover:text-white"><X className="h-4 w-4" /></button>
+        </div>
+      )}
     </div>
   );
 }

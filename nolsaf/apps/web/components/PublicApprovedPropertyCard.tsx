@@ -2,13 +2,14 @@
 
 import Link from "next/link";
 import Image from "next/image";
-import { CalendarDays, Moon, MapPin, ImageIcon, Star } from "lucide-react";
+import { BedDouble, CalendarDays, Moon, MapPin, ImageIcon, Star } from "lucide-react";
 import { motion } from "framer-motion";
 
 import VerifiedIcon from "./VerifiedIcon";
 import { getPropertyCommission, calculatePriceWithCommission } from "../lib/priceUtils";
 import { PriceDisplay } from "./PriceDisplay";
 import { formatMoney } from "../lib/money";
+import { sizeText } from "../lib/homeSizes";
 import { propertyDetailHref } from "../lib/propertyNavigation";
 import { eventVenueDetailHref } from "../lib/publicEventVenue";
 
@@ -25,6 +26,11 @@ export type PublicApprovedPropertyCardData = {
   rentalMode?: "NIGHTLY" | "LONG_STAY";
   longStay?: { monthlyRent: number; currency: string; inspected: boolean } | null;
   services?: any;
+  type?: string;
+  /** Bedrooms in each kind of unit let here; 0 is a private room. */
+  bedroomSizes?: number[];
+  /** The size searched for; the price is then that unit's. */
+  matchedBedrooms?: number;
   /** Guest rating from visible reviews; null or missing when there are none. */
   rating?: { average: number; count: number } | null;
 };
@@ -84,6 +90,8 @@ export default function PublicApprovedPropertyCard({
     : monthlyView ? detail + (detail.includes("?") ? "&" : "?") + "rental=long-stay" : detail;
   const rating = p.rating && p.rating.count > 0 && p.rating.average > 0 ? p.rating : null;
   const isLongStay = monthlyView || p.rentalMode === "LONG_STAY";
+
+  const size = eventVenue ? "" : sizeText(p.type, p.bedroomSizes, p.matchedBedrooms);
 
   const dualStay = !eventVenue && Boolean(p.monthly);
   const stayLabel = dualStay ? "Nightly and monthly stays available" : "Long stay";
@@ -151,26 +159,13 @@ export default function PublicApprovedPropertyCard({
 
         {/* Location, price and action button */}
         <div className="px-3 pb-3 sm:px-4 sm:pb-4 mt-2 sm:mt-3">
-          {/* Location and rating on the left, listed rate on the right. */}
-          <div className="flex items-start justify-between gap-2 sm:gap-3">
+          {/* Location with the price, then bedrooms and rating with "per night", so every card is the same height. */}
+          <div className="flex items-center justify-between gap-2 sm:gap-3">
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-1.5 text-xs text-slate-600">
                 <MapPin className="w-3.5 h-3.5 flex-shrink-0" />
                 <span className="truncate">{p.location || "Tanzania"}</span>
               </div>
-              {rating ? (
-                <div
-                  className="mt-1 flex items-center gap-1 text-[11px] text-slate-500"
-                  aria-label={`Rated ${rating.average.toFixed(1)} out of 5 from ${rating.count} ${rating.count === 1 ? "review" : "reviews"}`}
-                >
-                  <Star className="h-3.5 w-3.5 flex-shrink-0 fill-amber-400 text-amber-400" aria-hidden />
-                  <span className="font-bold text-slate-900">{rating.average.toFixed(1)}</span>
-                  <span>({rating.count})</span>
-                </div>
-              ) : null}
-              {!!eventVenue?.capacity && (
-                <p className="m-0 mt-1 truncate text-[11px] text-slate-500">{eventVenue.capacity} guests</p>
-              )}
             </div>
             <div className="flex-shrink-0 text-right">
               {eventVenue ? (
@@ -184,8 +179,32 @@ export default function PublicApprovedPropertyCard({
               ) : (
                 <PriceDisplay amountTzs={finalPrice} className="text-sm font-bold text-slate-900" showNote={false} />
               )}
-              {(!eventVenue || eventVenue.fromPrice !== null) && <div className={`text-[11px] ${isLongStay ? "text-[#49746b]" : "text-slate-500"}`}>{eventVenue ? "starting price" : isLongStay ? "per month" : "per night"}</div>}
             </div>
+          </div>
+          <div className="flex min-h-[17px] items-center justify-between gap-1.5 leading-4">
+            <div className="flex min-w-0 flex-1 items-center gap-2 text-[11px] text-slate-500 sm:text-[11.5px]">
+              {size ? (
+                <span className="flex min-w-0 items-center gap-1 font-semibold text-slate-900 sm:gap-1.5" title={size}>
+                  <BedDouble className="h-3.5 w-3.5 flex-shrink-0 text-[#02665e]" aria-hidden />
+                  <span className="truncate">{(rating ? size.replace(/ bedrooms?$/, "") : size).replace(" and ", ", ")}</span>
+                </span>
+              ) : null}
+              {rating ? (
+                <span
+                  role="img"
+                  className="flex flex-shrink-0 items-center gap-1"
+                  aria-label={`Rated ${rating.average.toFixed(1)} out of 5 from ${rating.count} ${rating.count === 1 ? "review" : "reviews"}`}
+                >
+                  <Star className="h-3.5 w-3.5 flex-shrink-0 fill-amber-400 text-amber-400" aria-hidden />
+                  <span className="font-bold text-slate-900">{rating.average.toFixed(1)}</span>
+                  <span className="hidden sm:inline">({rating.count})</span>
+                </span>
+              ) : null}
+              {!!eventVenue?.capacity && (
+                <p className="m-0 truncate text-[11px] text-slate-500">{eventVenue.capacity} guests</p>
+              )}
+            </div>
+            {(!eventVenue || eventVenue.fromPrice !== null) && <div className={`flex-shrink-0 text-right text-[11px] ${isLongStay ? "text-[#49746b]" : "text-slate-500"}`}>{eventVenue ? "starting price" : isLongStay ? "per month" : size && p.matchedBedrooms == null && (p.bedroomSizes?.length ?? 0) > 1 ? <>lowest<span className="hidden sm:inline"> per night</span></> : "per night"}</div>}
           </div>
 
           <div className="mt-3">

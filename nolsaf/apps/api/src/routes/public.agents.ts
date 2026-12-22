@@ -16,6 +16,7 @@ import { publicCacheKey, withCache } from "../lib/performance.js";
 import { signOperatorVerificationToken, verifyOperatorVerificationToken } from "../lib/operatorVerificationToken.js";
 import { operatorCertificateChecks, operatorCertificateReference } from "../lib/propertyCertificate.js";
 import { publicOperatorProfile } from "../lib/operatorPackages.js";
+import { travellerOperatorProfile } from "../lib/operatorPublicProfile.js";
 import { nolsafTrustByPackage } from "../lib/nolsafTrust.js";
 
 const router = Router();
@@ -357,7 +358,8 @@ router.get(
             level: a.level,
             totalCompletedTrips: a.totalCompletedTrips,
             verification,
-            profile: approved ? { ...approved, tripConfidence } : null,
+            // Allowed fields only (lib/operatorPublicProfile.ts): never documents, numbers or contacts.
+            profile: approved ? { ...travellerOperatorProfile(approved, a.operatorProfile), tripConfidence } : null,
             nolsafTrust: approved
               ? nolsafTrustByPackage({ verified: Boolean(verification), level: a.level, totalCompletedTrips: a.totalCompletedTrips, profile: approved, tripConfidence })
               : {},
@@ -437,6 +439,7 @@ router.get(
         where: { publicKey, status: "ACTIVE" },
         select: {
           id: true,
+          userId: true,
           publicKey: true,
           operatorProfile: true,
           level: true,
@@ -449,14 +452,20 @@ router.get(
 
       const tripConfidenceByAgent = await buildTripConfidenceByAgent([agent.id]);
       const tripConfidence = tripConfidenceByAgent.get(agent.id) || summarizeTripConfidence([]);
-      const verification = buildPublicOperatorVerification(agent);
+      const verified = buildPublicOperatorVerification(agent);
+      // What NoLSAF approved, by kind only: never a document number or file.
+      const approvedDocs = verified && agent.userId
+        ? await prisma.userDocument.findMany({ where: { userId: agent.userId, status: "APPROVED" }, select: { type: true } })
+          .catch(() => [] as Array<{ type: string | null }>)
+        : [];
+      const verification = verified ? { ...verified, checks: operatorCertificateChecks(approvedDocs.map((doc) => doc.type)) } : null;
       return {
         id: agent.id,
         publicKey: agent.publicKey,
         level: agent.level,
         totalCompletedTrips: agent.totalCompletedTrips,
         verification,
-        profile: { ...profile, tripConfidence },
+        profile: { ...travellerOperatorProfile(profile, agent.operatorProfile), tripConfidence },
         // Where NoLSAF stands on each trip, built server side (lib/nolsafTrust.ts).
         nolsafTrust: nolsafTrustByPackage({
           verified: Boolean(verification),

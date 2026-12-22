@@ -4,6 +4,8 @@
  * GET  /api/owner/long-stay/eligibility   is long stay switched on for me, and the allowed options
  * POST /api/owner/long-stay/quote         what a tenant pays and what I receive, computed on the server
  * POST /api/owner/long-stay/lease-preview the full lease for my draft terms, with sample names and dates
+ * GET  /api/owner/long-stay/homes         my monthly homes: where each stands, what is let, what I earn
+ * PUT  /api/owner/long-stay/homes/:key/terms   rent and terms of a monthly-only home (a live home goes to NoLSAF for review)
  * GET  /api/owner/long-stay/tenancies     reservations and tenancies on my homes (scope=open|closed)
  * GET  /api/owner/long-stay/tenancies/:ref
  * POST /api/owner/long-stay/tenancies/:ref/offer/accept      confirm a reservation (within 24h): freezes the money and the lease
@@ -28,26 +30,26 @@ import { z } from "zod";
 import { prisma } from "@nolsaf/prisma";
 import { blockImpersonated, requireAuth, requireRole, type AuthedRequest } from "../middleware/auth.js";
 import { asyncHandler } from "../middleware/errorHandler.js";
-import {
-  computeLongStayQuote,
-  LONG_STAY_CURRENCIES,
-  LONG_STAY_MAX_TERM_MONTHS,
-  LONG_STAY_PROPERTY_TYPES,
-  LONG_STAY_TERM_MONTHS,
-  LongStayQuoteError,
-  longStayOpen,
-} from "../lib/longStay/fees.js";
-import { applyDiscount, currentLongStayRates, landlordGate, landlordGateRefusal, LongStayListingError, parseLongStayTerms, todayInEat } from "../lib/longStay/listing.js";
+import { longStayEligibilityBody, longStayQuoteFor } from "../lib/longStay/listingTools.js";
+import { landlordGate, landlordGateRefusal, LongStayListingError, parseLongStayTerms, todayInEat } from "../lib/longStay/listing.js";
 import { lockPropertyCalendar } from "../lib/longStay/leaseBlock.js";
 import { MONTHLY_AMENITIES } from "../lib/longStay/listing.js";
-import { inheritedAmenities } from "../lib/longStay/inspection.js";
+import multer from "multer";
+import { sanitizeText } from "../lib/sanitize.js";
+import { deleteVisitPhoto, uploadVisitPhoto } from "../lib/salesVisitPhotos.js";
+import { inspectionHistory } from "../lib/longStay/inspectionHistory.js";
+import { InspectionError, inspectionCurrent, isInspectionRef, inheritedAmenities, publicInspectionReport, requestInspection } from "../lib/longStay/inspection.js";
 import { addonEligibilityRefusal, addonRoomOptions, addonSaveSchema, addonSettingsSchema, addonView, saveAddon, submitAddon, turnOffAddon, updateAddonSettings, withdrawAddon } from "../lib/longStay/addon.js";
+import { ownerMonthlyHomes } from "../lib/longStay/ownerHomes.js";
+import { homeTermsSchema, saveHomeTerms } from "../lib/longStay/homeTerms.js";
+import { cacheKeys, invalidateCache } from "../lib/performance.js";
 import { audit as writeAudit } from "../lib/audit.js";
-import { notifyAdmins, notifyUser } from "../lib/notifications.js";
+import { notifyAdmins, notifyOwner, notifyUser } from "../lib/notifications.js";
 import { LEASE_VERSION } from "../lib/longStay/lease.js";
 import { sampleLeaseText } from "../lib/longStay/leasePreview.js";
 import { rawLivingRulesFor } from "../lib/longStay/offerService.js";
-import { acceptLeaseRoute, acceptOfferRoute, cancelReservedRoute, cancelTermsRoute, closeRequest, confirmMoveInRoute, disputeRoute, getLease, getTenancy, listTenancies, moveOutRoute, noticeRoute, photosRoute, sendMessage } from "../lib/longStay/tenancyRoutes.js";
+import { requireOwnerStrongSession } from "../lib/ownerMfaPolicy.js";
+import { ownerSettlement, acceptLeaseRoute, acceptOfferRoute, cancelReservedRoute, cancelTermsRoute, closeRequest, confirmMoveInRoute, disputeReplyRoute, disputeRoute, getLease, getTenancy, listTenancies, moveOutRoute, noticeRoute, photosRoute, sendMessage } from "../lib/longStay/tenancyRoutes.js";
 
 const router = Router();
 router.use(requireAuth as unknown as RequestHandler, requireRole("OWNER") as unknown as RequestHandler);
@@ -55,42 +57,20 @@ router.use(requireAuth as unknown as RequestHandler, requireRole("OWNER") as unk
 router.get("/eligibility", asyncHandler(async (req: AuthedRequest, res: Response) => {
   const gate = await landlordGate(prisma, req.user!.id);
   res.setHeader("Cache-Control", "no-store");
-  return res.json({
+  return res.json(longStayEligibilityBody({
     granted: gate.granted,
     paused: gate.paused,
     pauseReason: gate.pauseReason,
     refusal: landlordGateRefusal(gate),
-    bookingsOpen: longStayOpen(),
-    propertyTypes: LONG_STAY_PROPERTY_TYPES,
-    termMonths: LONG_STAY_TERM_MONTHS,
-    maxTermMonths: LONG_STAY_MAX_TERM_MONTHS,
-    currencies: LONG_STAY_CURRENCIES,
-  });
+  }));
 }) as RequestHandler);
-
-const quoteSchema = z.object({
-  monthlyRent: z.coerce.number(),
-  termMonths: z.coerce.number().int(),
-  upfrontMonths: z.coerce.number().int(),
-  currency: z.string().trim().max(3),
-  /** The listing's discount for this term, if any (1 to 30). */
-  discountPercent: z.coerce.number().int().min(0).max(30).optional(),
-}).strict();
 
 router.post("/quote", asyncHandler(async (req: AuthedRequest, res: Response) => {
   // Only a landlord with the switch on needs a quote; nobody else learns the rates this way.
   const refusal = landlordGateRefusal(await landlordGate(prisma, req.user!.id));
   if (refusal) return res.status(403).json({ error: refusal });
-  const parsed = quoteSchema.safeParse(req.body ?? {});
-  if (!parsed.success) return res.status(400).json({ error: "Send monthlyRent, termMonths, upfrontMonths and currency." });
-  try {
-    const { discountPercent = 0, ...rest } = parsed.data;
-    const quote = computeLongStayQuote({ ...rest, monthlyRent: applyDiscount(rest.monthlyRent, rest.currency, discountPercent), rates: await currentLongStayRates(prisma) });
-    return res.json({ quote });
-  } catch (error) {
-    if (error instanceof LongStayQuoteError) return res.status(400).json({ error: error.message });
-    throw error;
-  }
+  const result = await longStayQuoteFor(prisma, req.body);
+  return res.status(result.status).json(result.body);
 }) as RequestHandler);
 
 const previewSchema = z.object({
@@ -115,8 +95,13 @@ router.post("/lease-preview", asyncHandler(async (req: AuthedRequest, res: Respo
   const today = todayInEat();
   let terms;
   try {
-    terms = parseLongStayTerms({ ...(body.data.terms as any), availableFrom: (body.data.terms as any)?.availableFrom || today }, today);
+    // A home may already be available. Advance only the sample lease, never the saved terms.
+    const draft = body.data.terms as Record<string, unknown> | null;
+    const from = draft?.availableFrom;
+    const day = from == null || from === "" ? today : z.iso.date().parse(from);
+    terms = parseLongStayTerms({ ...draft, availableFrom: day < today ? today : day }, today);
   } catch (error: any) {
+    if (error instanceof z.ZodError) return res.status(400).json({ error: "Choose a valid availability date." });
     return res.status(400).json({ error: error?.message || "Finish the monthly terms first." });
   }
   const owner = await prisma.user.findUnique({ where: { id: req.user!.id }, select: { fullName: true, name: true } });
@@ -177,12 +162,145 @@ function sendListingError(res: Response, error: unknown): boolean {
   return false;
 }
 
+router.get("/homes", asyncHandler(async (req: AuthedRequest, res: Response) => {
+  res.setHeader("Cache-Control", "private, no-store");
+  return res.json(await ownerMonthlyHomes(prisma, req.user!.id));
+}) as RequestHandler);
+
+router.put("/homes/:key/terms", noSupportSession, asyncHandler(async (req: AuthedRequest, res: Response) => {
+  const property = await ownListing(req, res);
+  if (!property) return;
+  const body = homeTermsSchema.safeParse(req.body ?? {});
+  if (!body.success) return res.status(400).json({ error: "Check the monthly rent and terms." });
+  const { id } = property;
+  try {
+    const saved = await prisma.$transaction(async tx => {
+      await lockPropertyCalendar(tx, id);
+      return saveHomeTerms(tx, id, req.user!.id, body.data);
+    });
+    if (saved.changed) await audit(req, "LONG_STAY_HOME_TERMS_SAVED", id, { status: saved.status });
+    await Promise.all([invalidateCache(cacheKeys.property(id)), invalidateCache("properties:list:*"), invalidateCache(cacheKeys.adminSummary())]).catch(() => undefined);
+    if (saved.sentForReview) {
+      const data = { propertyId: id, propertyTitle: saved.title, ownerId: req.user!.id };
+      await Promise.all([notifyAdmins("property_submitted", data), notifyOwner(req.user!.id, "property_submitted", data)]).catch(() => undefined);
+      // New terms do not undo a visit that already passed.
+      const passed = await prisma.longStayInspection.findFirst({ where: { propertyId: id, status: "PASSED" }, orderBy: { reviewedAt: "desc" } });
+      if (!inspectionCurrent(passed, todayInEat())) {
+        const opened = await requestInspection(prisma, id, "FIRST").catch(() => null);
+        if (opened?.created) await notifyAdmins("long_stay_inspection_needed", { inspectionId: opened.inspection.id, inspectionRef: opened.inspection.publicRef, propertyTitle: saved.title }).catch(() => undefined);
+      }
+    }
+    return res.json({ status: saved.status, sentForReview: saved.sentForReview });
+  } catch (error) {
+    if (sendListingError(res, error)) return;
+    throw error;
+  }
+}) as RequestHandler);
+
+// Include pending homes here. The approved-home calendar cannot show a failed first visit.
+router.get("/inspections", asyncHandler(async (req: AuthedRequest, res: Response) => {
+  const visits = await prisma.longStayInspection.findMany({
+    where: { property: { ownerId: req.user!.id } },
+    orderBy: { id: "desc" },
+    select: { propertyId: true, publicRef: true, status: true, reason: true, property: { select: { title: true, district: true } },
+      corrections: { where: { ownerId: req.user!.id }, select: { id: true }, take: 1 } },
+  });
+  const failedHomes = new Set<number>();
+  const seen = new Set<number>();
+  const items: Array<{
+    ref: string;
+    title: string;
+    district: string | null;
+    status: string;
+    reason: string;
+    hasFailure: boolean;
+    corrected: boolean;
+  }> = [];
+  for (const visit of [...visits].reverse()) {
+    if (visit.status === "PASSED") failedHomes.delete(visit.propertyId);
+    if (visit.status === "FAILED") failedHomes.add(visit.propertyId);
+  }
+  for (const visit of [...visits.filter(v => v.status !== "CANCELLED"), ...visits.filter(v => v.status === "CANCELLED")]) {
+    if (seen.has(visit.propertyId)) continue;
+    seen.add(visit.propertyId);
+    items.push({ ref: visit.publicRef, title: visit.property.title, district: visit.property.district,
+      status: visit.status, reason: visit.reason, hasFailure: failedHomes.has(visit.propertyId), corrected: visit.corrections.length > 0 });
+  }
+  res.setHeader("Cache-Control", "private, no-store");
+  return res.json({ items });
+}) as RequestHandler);
+
+router.get("/inspections/:ref", asyncHandler(async (req: AuthedRequest, res: Response) => {
+  const ref = String(req.params.ref);
+  const visit = isInspectionRef(ref) && await prisma.longStayInspection.findFirst({
+    where: { publicRef: ref, property: { ownerId: req.user!.id } }, select: { propertyId: true },
+  });
+  if (!visit) return res.status(404).json({ error: "Inspection not found." });
+  res.setHeader("Cache-Control", "private, no-store");
+  return res.json({ history: await inspectionHistory(visit.propertyId, req.user!.id) });
+}) as RequestHandler);
+
+const correctionUpload = multer({ storage: multer.memoryStorage(), limits: {
+  files: 4, fields: 1, fieldSize: 8000, fileSize: 4 * 1024 * 1024,
+} }).array("photos", 4);
+const parseCorrection: RequestHandler = (req, res, next) => {
+  correctionUpload(req, res, error => {
+    if (error) return res.status(400).json({ error: "Use up to four photos, 4 MB each." });
+    next();
+  });
+};
+router.post("/inspections/:ref/corrections", noSupportSession, parseCorrection, asyncHandler(async (req: AuthedRequest, res: Response) => {
+  const ref = String(req.params.ref);
+  const ownerId = req.user!.id;
+  const visit = isInspectionRef(ref) && await prisma.longStayInspection.findFirst({
+    where: { publicRef: ref, property: { ownerId }, status: "FAILED" },
+    select: { id: true, propertyId: true, property: { select: { title: true } } },
+  });
+  if (!visit) return res.status(404).json({ error: "Failed inspection not found." });
+  const note = typeof req.body?.note === "string" ? sanitizeText(req.body.note).trim() : "";
+  if (note.length < 5 || note.length > 1500) return res.status(400).json({ error: "Describe the corrections in 5 to 1,500 characters." });
+  const files = ((req as any).files ?? []) as { buffer: Buffer; mimetype: string }[];
+  if (files.some(f => !(f.mimetype === "image/jpeg" && f.buffer.subarray(0,3).toString("hex") === "ffd8ff") &&
+      !(f.mimetype === "image/png" && f.buffer.subarray(0,8).toString("hex") === "89504e470d0a1a0a"))) {
+    return res.status(400).json({ error: "Use JPEG or PNG photos." });
+  }
+  const photos: string[] = [];
+  try {
+    for (const file of files) photos.push(await uploadVisitPhoto(file.buffer, ownerId));
+    await prisma.$transaction(async tx => {
+      await tx.$queryRaw`SELECT id FROM property WHERE id = ${visit.propertyId} FOR UPDATE`;
+      const latest = await tx.longStayInspection.findMany({
+        where: { propertyId: visit.propertyId, property: { ownerId }, status: { not: "CANCELLED" } },
+        orderBy: { id: "desc" }, select: { id: true, status: true },
+      });
+      if (latest[0]?.status === "SUBMITTED" || latest.find(v => ["PASSED","FAILED"].includes(v.status))?.id !== visit.id) {
+        throw new InspectionError("The inspection has moved on. Refresh to see the latest report.", 409);
+      }
+      const where = { inspectionId: visit.id, ownerId };
+      const previous = await tx.longStayInspectionCorrection.findFirst({ where, orderBy: { id: "desc" } });
+      if (previous?.note === note && !photos.length) throw new InspectionError("This correction is already saved.", 409);
+      await tx.longStayInspectionCorrection.create({ data: { ...where, note, photos } });
+    }, { isolationLevel: "Serializable" });
+  } catch (error) {
+    await Promise.all(photos.map(deleteVisitPhoto));
+    if (error instanceof InspectionError) return res.status(error.status).json({ error: error.message });
+    throw error;
+  }
+  await notifyAdmins("long_stay_inspection_needed", { inspectionRef: ref,
+    propertyTitle: visit.property.title, corrections: true }).catch(() => undefined);
+  return res.json({ ok: true });
+}) as RequestHandler);
+
+
 router.get("/addon/:key", asyncHandler(async (req: AuthedRequest, res: Response) => {
   const property = await ownListing(req, res);
   if (!property) return;
   res.setHeader("Cache-Control", "no-store");
   return res.json({
     eligibility: await addonEligibilityRefusal(prisma, property, req.user!.id),
+    ...(req.query.inspection === "1" ? {
+      inspection: (await publicInspectionReport(prisma, property.id, todayInEat())).report,
+    } : {}),
     amenityGroups: MONTHLY_AMENITIES,
     rooms: addonRoomOptions(property.roomsSpec).map(room => ({ ...room, inherited: inheritedAmenities(property, room.code) })),
     addon: addonView(property.longStayListing),
@@ -275,8 +393,11 @@ router.post("/tenancies/:ref/offer/accept", noSupportSession, acceptOfferRoute);
 router.post("/tenancies/:ref/offer/decline", noSupportSession, closeRequest("LANDLORD"));
 router.get("/tenancies/:ref/lease", getLease("LANDLORD"));
 router.post("/tenancies/:ref/lease/accept", noSupportSession, acceptLeaseRoute("LANDLORD"));
+router.post("/tenancies/:ref/payout/request", noSupportSession, requireOwnerStrongSession, ownerSettlement("request"));
+router.post("/tenancies/:ref/payout/receive", noSupportSession, requireOwnerStrongSession, ownerSettlement("receive"));
 router.post("/tenancies/:ref/move-in/confirm", noSupportSession, confirmMoveInRoute("LANDLORD"));
 router.post("/tenancies/:ref/dispute", noSupportSession, disputeRoute("LANDLORD"));
+router.post("/tenancies/:ref/dispute/reply", noSupportSession, disputeReplyRoute("LANDLORD"));
 router.post("/tenancies/:ref/photos", noSupportSession, photosRoute("LANDLORD"));
 router.get("/tenancies/:ref/cancel-terms", cancelTermsRoute("LANDLORD"));
 router.post("/tenancies/:ref/cancel-booking", noSupportSession, cancelReservedRoute("LANDLORD"));

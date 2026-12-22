@@ -89,7 +89,15 @@ describe("traveller long-stay booking list", () => {
       { ref: "regular", homeTitle: "Sea View", otherPartyName: null },
     ]);
     const ownedCurrent = expect.objectContaining({ tenantId: 20, status: { notIn: ["CANCELLED", "ENDED"] } });
-    const action = { OR: [{ status: { in: ["AWAITING_PAYMENT", "MOVE_IN"] } }, { status: "ACCEPTED", tenantLeaseAcceptedAt: null }] };
+    // A move-in the tenant already confirmed leaves the action list; an owner-confirmed move-in the tenant has not seen joins it.
+    const action = {
+      OR: [
+        { status: "AWAITING_PAYMENT" },
+        { status: "MOVE_IN", tenantConfirmedAt: null },
+        { status: { in: ["ACTIVE", "ENDING", "OVERDUE"] }, moveInConfirmedAt: { not: null }, tenantConfirmedAt: null },
+        { status: "ACCEPTED", tenantLeaseAcceptedAt: null },
+      ],
+    };
     const order = [{ updatedAt: "desc" }, { id: "desc" }];
     expect(h.db.tenancy.findMany).toHaveBeenNthCalledWith(1, { where: { AND: [ownedCurrent, action] }, orderBy: order, skip: 10, take: 3 });
     expect(h.db.tenancy.findMany).toHaveBeenNthCalledWith(2, { where: { AND: [ownedCurrent, { NOT: action }] }, orderBy: order, skip: 0, take: 7 });

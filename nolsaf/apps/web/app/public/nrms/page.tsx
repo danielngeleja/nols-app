@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { SITE_URL, seoKeywords } from "@/lib/seo";
 import NrmsPublicPitch from "./NrmsPublicPitch";
 
-const NRMS_TITLE = "NRMS: NoLSAF Rooms Management System";
+const NRMS_TITLE = "NRMS: Hotel Rooms Management System";
 const NRMS_SOCIAL_DESCRIPTION =
   "One workspace for your rooms, front desk, restaurant and bar, OTA channels, housekeeping and financial reporting.";
 const NRMS_OG_IMAGE = `${SITE_URL}/images/nrms/front-desk-hero.png`;
@@ -22,7 +22,7 @@ export const metadata: Metadata = {
     type: "website",
     siteName: "NoLSAF",
     locale: "en_US",
-    title: `${NRMS_TITLE} | NoLSAF`,
+    title: `NoLSAF | ${NRMS_TITLE}`,
     description: NRMS_SOCIAL_DESCRIPTION,
     url: NRMS_CANONICAL,
     images: [
@@ -36,7 +36,7 @@ export const metadata: Metadata = {
   },
   twitter: {
     card: "summary_large_image",
-    title: `${NRMS_TITLE} | NoLSAF`,
+    title: `NoLSAF | ${NRMS_TITLE}`,
     description: NRMS_SOCIAL_DESCRIPTION,
     images: [NRMS_OG_IMAGE],
   },

@@ -29,11 +29,15 @@ export default function PublicLayout({ children }: { children: ReactNode }) {
       }).catch(() => undefined);
     }
     if (!match) lastPropertyOpen.current = "";
-    // A tour opened from a partner's collection lands on its checkout.
-    if (pathname === "/public/booking/tour-confirm" && token) {
+    // A tour opened from a partner's collection lands on the operator's page. The checkout
+    // counts too, for a guest who goes on to another tour of the same collection.
+    const operator = /^\/public\/tour-packages\/operators\/([a-z0-9]{20,40})(?:\/|$)/i.exec(pathname);
+    const checkout = pathname === "/public/booking/tour-confirm";
+    if ((checkout || operator) && token) {
       const params = new URLSearchParams(window.location.search);
-      const agentKey = params.get("agentKey");
-      const packageId = params.get("packageId");
+      const shared = params.get("from") === "collection";
+      const agentKey = checkout ? params.get("agentKey") : shared ? operator?.[1] : null;
+      const packageId = checkout ? params.get("packageId") : params.get("tour");
       const key = agentKey && packageId ? `${agentKey}:${packageId}` : "";
       if (key && lastPropertyOpen.current !== `${key}:${token}`) {
         lastPropertyOpen.current = `${key}:${token}`;

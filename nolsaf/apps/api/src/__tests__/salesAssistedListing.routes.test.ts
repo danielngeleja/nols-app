@@ -261,3 +261,21 @@ describe("admin", () => {
     expect(h.db.user.update).not.toHaveBeenCalled();
   });
 });
+
+describe("submitting outside the partner's lines", () => {
+  const post = (path: string, body?: any) => request(app).post(`/api/sales${path}`).send(body);
+  it("refuses a nightly listing from a tours-only partner with the missing line", async () => {
+    h.db.salesPartnerProfile.findUnique.mockResolvedValue({ ...granted, salesLines: "TOURS" });
+    h.db.salesAssistedListing.findFirst.mockResolvedValue({ id: 40, property: { rentalMode: "NIGHTLY" } });
+    const res = await post("/leads/sl_own/assisted-listing/submit");
+    expect(res.status).toBe(403);
+    expect(res.body).toMatchObject({ code: "SALES_LINE", line: "STAYS", lines: { held: ["TOURS"] } });
+    expect(h.handlerCalls).toHaveLength(0);
+  });
+  it("accepts only a known line, for the signed-in partner, outside support sessions", async () => {
+    expect((await post("/lines/request", { line: "HOTELS" })).status).toBe(400);
+    expect((await post("/lines/request", { line: "STAYS", salesPartnerId: 1 })).status).toBe(400);
+    h.session.user = { id: 501, role: "USER", imp: true };
+    expect((await post("/lines/request", { line: "STAYS" })).status).toBe(403);
+  });
+});

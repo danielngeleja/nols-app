@@ -72,6 +72,7 @@ type OperatorVerification = {
   certificateId: string;
   approvedAt: string | null;
   verificationUrl: string | null;
+  checks: string[];
 };
 
 type VehicleAsset = {
@@ -255,6 +256,7 @@ export function OperatorProfilePreviewScreen({
   const publicAgentKey = String(publicAgentKeyProp || "").trim().toLowerCase();
   const isAdminPreview = Number.isFinite(adminAgentId) && adminAgentId > 0;
   const isPublicPreview = !isAdminPreview && /^[a-z0-9]{20,40}$/.test(publicAgentKey);
+  const fromCollection = isPublicPreview && searchParams.get("from") === "collection";
   const recommendedTour = isPublicPreview ? searchParams.get("tour")?.trim().slice(0, 120) || null : null;
   const [resolvedPublicAgentId, setResolvedPublicAgentId] = useState(0);
   // Resolved agent ID used for booking links (public or admin preview)
@@ -346,6 +348,7 @@ export function OperatorProfilePreviewScreen({
                 certificateId: verification.certificateId,
                 approvedAt: typeof verification.approvedAt === "string" ? verification.approvedAt : null,
                 verificationUrl: typeof verification.verificationUrl === "string" ? verification.verificationUrl : null,
+                checks: Array.isArray(verification.checks) ? verification.checks.filter((check: unknown): check is string => typeof check === "string") : [],
               }
             : null,
         );
@@ -1130,9 +1133,11 @@ export function OperatorProfilePreviewScreen({
               certificateId: operatorVerification.certificateId,
               approvedAt: operatorVerification.approvedAt,
               verificationUrl: operatorVerification.verificationUrl,
+              checks: operatorVerification.checks,
             } : null}
             bookingKey={isPublicPreview && effectiveAgentId > 0 ? publicAgentKey : null}
             recommendedTour={recommendedTour}
+            fromCollection={fromCollection}
             displayPrice={(raw) => {
               const base = Number(raw);
               if (!Number.isFinite(base)) return NaN;

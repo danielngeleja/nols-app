@@ -95,6 +95,12 @@ export default function TourPackagesFilterPanel() {
   const [agentsLoading, setAgentsLoading] = useState(true);
   const [systemCommission, setSystemCommission] = useState<number>(15);
 
+  // A link can open the page on a search, as Twiga's "All tours in Zanzibar" does.
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search).get("q")?.trim().slice(0, 80);
+    if (q) setSearch(q);
+  }, []);
+
   useEffect(() => {
     let cancelled = false;
 

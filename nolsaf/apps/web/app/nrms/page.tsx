@@ -157,7 +157,7 @@ export async function generateMetadata(): Promise<Metadata> {
     alternates: { canonical: PAGE_URL },
     openGraph: {
       type: "website",
-      title: "NRMS: Hotel Rooms & Reservation Management System | NoLSAF",
+      title: "NoLSAF | NRMS: Hotel Rooms & Reservation Management System",
       description:
         "Run the front desk, room calendar, housekeeping, restaurant and bar, finance and night audit for your property, with pay-as-you-go billing.",
       url: PAGE_URL,

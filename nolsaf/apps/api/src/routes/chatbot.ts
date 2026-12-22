@@ -27,15 +27,32 @@ import {
   limitChatbotLanguageChange,
   limitChatbotUpdates,
   limitChatbotMentions,
+  limitChatbotPerAddress,
+  limitChatbotMessagesPerAddress,
 } from "../middleware/rateLimit";
 import { resolveMentions, searchMentionables, type ResolvedMention } from "../lib/twiga/mentions";
 import { answerForPlace, recentPlace, withoutTokens } from "../lib/twiga/placeAnswers";
 import { parseStay } from "../lib/twiga/stayDates";
+import { helloPlaces, personalHello } from "../lib/twiga/hello";
+import { answerForWords, isAboutThisStay } from "../lib/twiga/staySearch";
+import { answerForGroups } from "../lib/twiga/groupAnswers";
+import { answerForLongStay } from "../lib/twiga/longStayAnswers";
+import { nextQuestions } from "../lib/twiga/nextQuestions";
+import type { PlaceAnswer } from "../lib/twiga/placeAnswers";
+import type { Subject } from "../lib/twiga/subject";
+import { answerForTransport } from "../lib/twiga/rideAnswers";
+import { answerForTours } from "../lib/twiga/tourSearch";
+import { answerForVenues } from "../lib/twiga/venueAnswers";
+import { CHAT_COOKIE, chatCookie } from "../lib/twiga/chatSession";
 import { markVisitorRead, readReceipts } from "../lib/twiga/readReceipts";
 import { z } from "zod";
 import crypto from "crypto";
 
 const router = Router();
+
+// Each visitor has their own limit below. This one holds for a whole address,
+// however many visitors it claims to be.
+router.use(limitChatbotPerAddress);
 
 // Supported languages
 // Swahili is first-class here: it is the primary language of the market, and
@@ -43,7 +60,13 @@ const router = Router();
 const SUPPORTED_LANGUAGES = ["en", "sw", "es", "fr", "pt", "ar", "zh"] as const;
 type SupportedLanguage = typeof SUPPORTED_LANGUAGES[number];
 
+/** Most messages sent back when a chat is opened again. */
+const HISTORY_LIMIT = 200;
+
 // Validation schemas using Zod
+/** Which subject is asked first. A message goes to the first that takes it. */
+const SUBJECTS = [["tours", answerForTours], ["transport", answerForTransport], ["events", answerForVenues], ["monthly", answerForLongStay], ["group", answerForGroups]] as const;
+
 const messageSchema = z.object({
   message: z
     .string()
@@ -54,16 +77,16 @@ const messageSchema = z.object({
   // Still accepted for backwards compatibility with deployed clients, but the
   // server ignores it: the session is derived from the token or httpOnly cookie.
   sessionId: z.string().max(100).nullish(),
-  /** Page the visitor is on, used only as the return path after sign-in. */
+  /** Page the visitor is on: the return path after sign-in, and which stay "this property" means. */
   page: z.string().max(500).nullish(),
+  /** Suggestions already on screen, so they are not made again and again. Only ever compared. */
+  shown: z.array(z.string().max(200)).max(60).nullish(),
 });
 
 const setLanguageSchema = z.object({
   language: z.enum(["en", "sw", "es", "fr", "pt", "ar", "zh"]),
   sessionId: z.string().max(100).nullish(), // ignored, see messageSchema
 });
-
-const SESSION_COOKIE = "chatbot_session_id";
 
 /**
  * Resolve the session this request is allowed to act on.
@@ -79,20 +102,17 @@ function resolveSessionId(req: Request): string {
     return `user_${authedReq.user.id}`;
   }
 
-  const cookieSessionId = req.cookies?.[SESSION_COOKIE];
-  if (typeof cookieSessionId === "string" && cookieSessionId.length > 0 && cookieSessionId.length <= 100) {
-    return cookieSessionId;
-  }
-  return `anon_${crypto.randomUUID()}`;
+  const cookieSessionId = chatCookie(req);
+  return cookieSessionId ?? `anon_${crypto.randomUUID()}`;
 }
 
 /** Issue/refresh the anonymous session cookie so the visitor can read back their own transcript. */
 function setSessionCookie(req: Request, res: Response, sessionId: string): void {
   const authedReq = req as AuthedRequest;
   if (authedReq.user?.id) return; // signed-in sessions are derived from the token, not a cookie
-  if (req.cookies?.[SESSION_COOKIE] === sessionId) return;
+  if (chatCookie(req) === sessionId) return;
 
-  res.cookie(SESSION_COOKIE, sessionId, {
+  res.cookie(CHAT_COOKIE, sessionId, {
     maxAge: 30 * 24 * 60 * 60 * 1000, // 30 days
     httpOnly: true,
     sameSite: "lax",
@@ -114,7 +134,7 @@ function canAccessConversation(
   }
 
   // Anonymous: only the browser holding the matching httpOnly cookie may read it.
-  return req.cookies?.[SESSION_COOKIE] === conversation.sessionId;
+  return chatCookie(req) === conversation.sessionId;
 }
 
 // Get or create conversation
@@ -123,6 +143,12 @@ async function getOrCreateConversation(
   userId: number | null,
   language: SupportedLanguage
 ) {
+  // A chat that has moved into an account is closed to the cookie it came from.
+  if (!userId) {
+    const owned = await prisma.chatbotConversation.findUnique({ where: { sessionId }, select: { userId: true } });
+    if (owned && owned.userId !== null) sessionId = `anon_${crypto.randomUUID()}`;
+  }
+
   // @ts-ignore - Prisma Client needs regeneration after schema changes
   const conversation = await prisma.chatbotConversation.upsert({
     where: { sessionId },
@@ -259,7 +285,7 @@ async function alertAdminsOfVisitor(
 }
 
 // POST /api/chatbot/message - Send a message to the chatbot
-router.post("/message", limitChatbotMessages, async (req: Request, res: Response) => {
+router.post("/message", limitChatbotMessagesPerAddress, limitChatbotMessages, async (req: Request, res: Response) => {
   try {
     // Validate input using Zod
     const validationResult = messageSchema.safeParse(req.body);
@@ -273,7 +299,7 @@ router.post("/message", limitChatbotMessages, async (req: Request, res: Response
       });
     }
 
-    const { message, language, page } = validationResult.data;
+    const { message, language, page, shown } = validationResult.data;
 
     // Tags are re-validated against approved listings before anything is stored.
     // `plain` is what Twiga reads: labels only, no token syntax.
@@ -289,10 +315,9 @@ router.post("/message", limitChatbotMessages, async (req: Request, res: Response
     const userId = authedReq.user?.id || null;
 
     // Derived from the token or the httpOnly cookie, never from the request body.
-    const sessionId = resolveSessionId(req);
-
     // Get or create conversation
-    const conversation = await getOrCreateConversation(sessionId, userId, lang);
+    const conversation = await getOrCreateConversation(resolveSessionId(req), userId, lang);
+    const sessionId: string = conversation.sessionId;
 
     // Save user message to database
     // @ts-ignore - Prisma Client needs regeneration after schema changes
@@ -375,16 +400,39 @@ router.post("/message", limitChatbotMessages, async (req: Request, res: Response
     // A tagged place gets a live answer from the listing itself: facts, dates,
     // availability, price and a booking link. A message that only adds dates
     // ("12 to 15 October") reuses the place tagged in the last half hour.
-    // Asking for a person, or an emergency, always wins over this.
-    const wantsPerson = registryResolution.entryId === "human-handoff" || registryResolution.entryId === "emergency";
+    // Without a tag, plain words ("2 bedroom apartment in dar") are read as a
+    // stay search. Asking for a person, an emergency, or a
+    // request for someone's password or data always wins over this.
+    const settled = ["human-handoff", "emergency", "private-access"].includes(registryResolution.entryId ?? "");
     let placeTarget: ResolvedMention | null = null;
-    if (!wantsPerson) {
+    // The subject first: "zanzibar" after a tour question means tours there, after
+    // a ride question a ride there, and on the group page a stay for the group.
+    // Tagging one stay is always about that stay.
+    const asked = { conversationId: conversation.id, messageId: userMessage.id, message: plainMessage, language: lang, page: page ?? null, found: registryResolution };
+    let subjectAnswer: PlaceAnswer | null = null, subject: Subject | null = null;
+    if (!settled && authedReq.user?.role !== "OWNER" && !mentions.some((m) => m.kind === "property")) {
+      for (const [name, answerFor] of SUBJECTS) {
+        subjectAnswer = await answerFor(asked);
+        if (subjectAnswer) { subject = name; break; }
+      }
+    }
+    if (!settled && !subjectAnswer) {
       placeTarget = mentions.find((m) => m.kind === "property") ?? mentions[0] ?? null;
-      if (!placeTarget && parseStay(withoutTokens(storedContent)).mentionsDates) {
+      const said = parseStay(withoutTokens(storedContent));
+      if (!placeTarget && said.mentionsDates) {
         placeTarget = await recentPlace(conversation.id, userMessage.id);
       }
     }
-    const placeAnswer = placeTarget ? await answerForPlace(placeTarget, storedContent, lang) : null;
+    let placeAnswer = subjectAnswer ?? (placeTarget ? await answerForPlace(placeTarget, storedContent, lang) : null);
+    if (!placeAnswer && !placeTarget && !settled && authedReq.user?.role !== "OWNER") {
+      placeAnswer = await answerForWords({ conversationId: conversation.id, messageId: userMessage.id, message: plainMessage, language: lang, found: registryResolution });
+      // "Is this property available?" means the one whose page they are on.
+      const openStay = /^\/public\/properties\/([\w-]{1,200})(?:[/?#]|$)/.exec(page ?? "")?.[1];
+      if (!placeAnswer && openStay && isAboutThisStay(plainMessage, registryResolution, parseStay(plainMessage).mentionsDates)) {
+        const { mentions: [thisStay] } = await resolveMentions(`@[This stay](property:${openStay})`);
+        if (thisStay) placeAnswer = await answerForPlace(thisStay, storedContent, lang);
+      }
+    }
 
     const resolution = placeAnswer
       ? {
@@ -428,6 +476,13 @@ router.post("/message", limitChatbotMessages, async (req: Request, res: Response
       : [releasedToTwiga && !handoffReason ? releasedToTwigaFor(lang) : null, grounded, resolution.text];
     if (handoffReason && !signInRequired) parts.push(acknowledgementFor(handoffReason, lang));
     const answer = parts.filter(Boolean).join("\n\n");
+
+    const followUps = signInRequired ? [] : await nextQuestions({
+      conversationId: conversation.id, messageId: userMessage.id, message: plainMessage, language: lang, page: page ?? null,
+      audience: authedReq.user?.role === "OWNER" ? "owner" : "customer",
+      subject: subject ?? (placeAnswer ? "stays" : null), entryId: resolution.entryId, shown: shown ?? [], unsure: resolution.shouldOfferHandoff,
+      own: resolution.shouldOfferHandoff ? [talkToPersonFollowUp(lang), ...resolution.followUps.filter((f) => f !== talkToPersonFollowUp(lang))] : resolution.followUps,
+    });
 
     // Save assistant message to database
     // @ts-ignore - Prisma Client needs regeneration after schema changes
@@ -483,12 +538,12 @@ router.post("/message", limitChatbotMessages, async (req: Request, res: Response
           timestamp: assistantMessage.createdAt.toISOString(),
           // Rendered by the widget as deep-link buttons and suggestion chips.
           links: signInRequired ? signInLinks : resolution.links,
+          // Dates and party asked about, so a tapped stay opens on them.
+          trip: signInRequired ? null : placeAnswer?.trip ?? null,
           // Unsure answers offer a person rather than handing over silently.
           followUps: signInRequired
             ? []
-            : resolution.shouldOfferHandoff
-              ? [talkToPersonFollowUp(lang), ...resolution.followUps.filter((f) => f !== talkToPersonFollowUp(lang))].slice(0, 4)
-              : resolution.followUps,
+            : followUps,
         },
       ],
       // Diagnostics for the admin console, and the signal the widget uses to
@@ -508,6 +563,22 @@ router.post("/message", limitChatbotMessages, async (req: Request, res: Response
     console.error("Chatbot message error:", error);
     return res.status(500).json({ error: "Failed to process message" });
   }
+});
+
+// GET /api/chatbot/hello - What Twiga says first: about the caller's own next
+// step when signed in, and where stays are for everyone.
+router.get("/hello", limitChatbotMentions, async (req: Request, res: Response) => {
+  const user = (req as AuthedRequest).user;
+  const quiet = (error: any) => {
+    console.warn("Twiga hello failed:", error?.message || error);
+    return null;
+  };
+  const [hello, places] = await Promise.all([
+    user?.id ? personalHello(Number(user.id), user.role ?? null).catch(quiet) : null,
+    helloPlaces().catch(quiet),
+  ]);
+  res.setHeader("Cache-Control", "private, no-store");
+  return res.json({ success: true, hello, places: places ?? [] });
 });
 
 // GET /api/chatbot/mentions?q=&context= - Suggestions for the @ tag picker.
@@ -548,7 +619,9 @@ router.get("/conversations/:sessionId", limitChatbotConversations, async (req: R
       include: {
         messages: {
           where: { role: { not: "support_context" } },
-          orderBy: { createdAt: "asc" },
+          // The latest part of a long chat; put back in order below.
+          orderBy: { id: "desc" },
+          take: HISTORY_LIMIT,
         },
       },
     });
@@ -576,7 +649,7 @@ router.get("/conversations/:sessionId", limitChatbotConversations, async (req: R
         persistTranscript: shouldPersistTranscript(status),
       },
       agentOnline: isWithHuman(status) ? await agentConsoleOnline(req) : false,
-      messages: conversation.messages.filter((msg: any) => !isAwaitingNotice(msg.content)).map((msg: any) => ({
+      messages: [...conversation.messages].reverse().filter((msg: any) => !isAwaitingNotice(msg.content)).map((msg: any) => ({
         id: msg.id,
         role: msg.role,
         content: msg.content,
@@ -610,13 +683,13 @@ router.post("/resume-after-sign-in", limitChatbotLanguageChange, async (req: Req
 
     const wantsHandoff = req.body?.handoff === true;
     const accountSessionId = `user_${userId}`;
-    const cookieSessionId = req.cookies?.[SESSION_COOKIE];
+    const cookieSessionId = chatCookie(req);
 
     // @ts-ignore - Prisma Client needs regeneration after schema changes
     let conversation = await prisma.chatbotConversation.findUnique({ where: { sessionId: accountSessionId } });
 
     const anonymous =
-      typeof cookieSessionId === "string" && cookieSessionId.startsWith("anon_") && cookieSessionId.length <= 100
+      cookieSessionId
         ? // @ts-ignore - Prisma Client needs regeneration after schema changes
           await prisma.chatbotConversation.findUnique({ where: { sessionId: cookieSessionId } })
         : null;
@@ -647,7 +720,7 @@ router.post("/resume-after-sign-in", limitChatbotLanguageChange, async (req: Req
 
     // The account session now owns the transcript; the anonymous cookie is spent.
     if (cookieSessionId) {
-      res.clearCookie(SESSION_COOKIE, { httpOnly: true, sameSite: "lax", secure: process.env.NODE_ENV === "production" });
+      res.clearCookie(CHAT_COOKIE, { httpOnly: true, sameSite: "lax", secure: process.env.NODE_ENV === "production" });
     }
 
     if (!conversation) {
@@ -780,7 +853,7 @@ router.get("/updates", limitChatbotUpdates, async (req: Request, res: Response) 
 
     // @ts-ignore - Prisma Client needs regeneration after schema changes
     const messages = await prisma.chatbotMessage.findMany({
-      where: { conversationId: conversation.id, id: { gt: after } },
+      where: { conversationId: conversation.id, id: { gt: after }, role: { not: "support_context" } },
       orderBy: { createdAt: "asc" },
       take: 50,
       select: { id: true, role: true, content: true, createdAt: true },
@@ -890,10 +963,8 @@ router.post("/set-language", limitChatbotLanguageChange, async (req: Request, re
     const authedReq = req as AuthedRequest;
     const userId = authedReq.user?.id || null;
     // Derived from the token or the httpOnly cookie, never from the request body.
-    const sessionId = resolveSessionId(req);
-    setSessionCookie(req, res, sessionId);
-
-    const conversation = await getOrCreateConversation(sessionId, userId, lang);
+    const conversation = await getOrCreateConversation(resolveSessionId(req), userId, lang);
+    setSessionCookie(req, res, conversation.sessionId);
 
     return res.json({
       success: true,

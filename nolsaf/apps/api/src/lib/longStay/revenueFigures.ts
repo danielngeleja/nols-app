@@ -27,6 +27,13 @@ export function cancellationOf(tenancy: any): LongStayCancellation | null {
   return c && typeof c === "object" ? (c as LongStayCancellation) : null;
 }
 
+/** What goes back to the tenant: the frozen cancellation split, or everything they paid. */
+export function refundDueOf(tenancy: any): number {
+  const paid = n(tenancy?.paidAmount ?? (tenancy?.paidAt ? tenancy?.bookingAmount : 0));
+  const c = cancellationOf(tenancy);
+  return Math.max(0, c ? Math.min(n(c.refundToTenant), paid) : paid);
+}
+
 export type LongStayFigures = { at: Date; currency: string; gross: number; commission: number; partnerNet: number; kind: "MOVE_IN" | "CANCELLATION" };
 
 export function longStayRevenueFigures(t: any): LongStayFigures | null {

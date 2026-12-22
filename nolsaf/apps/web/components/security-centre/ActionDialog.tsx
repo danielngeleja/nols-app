@@ -18,6 +18,8 @@ export default function ActionDialog({
   confirmLabel,
   danger,
   children,
+  ready = true,
+  minReason = 5,
   run,
   onDone,
 }: {
@@ -28,6 +30,9 @@ export default function ActionDialog({
   confirmLabel: string;
   danger?: boolean;
   children?: ReactNode;
+  /** False while something in `children` is still missing. */
+  ready?: boolean;
+  minReason?: number;
   /** Sends the request with the typed reason. Throw to show an error. */
   run: (reason: string) => Promise<unknown>;
   onDone?: () => void;
@@ -74,7 +79,7 @@ export default function ActionDialog({
             type="button"
             className={danger ? `${btnPrimary} !border-rose-700 !bg-rose-700 hover:!bg-rose-800` : btnPrimary}
             onClick={submit}
-            disabled={busy || !canAct || reason.trim().length < 5}
+            disabled={busy || !canAct || !ready || reason.trim().length < minReason}
           >
             {busy ? "Working" : confirmLabel}
           </button>

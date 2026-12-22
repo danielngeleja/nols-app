@@ -6,11 +6,13 @@ import { prisma } from "@nolsaf/prisma";
 import { AuthedRequest, blockImpersonated, getTokenFromRequest, requireAuth, requireRole } from "../middleware/auth.js";
 import { audit } from "../lib/audit.js";
 import { sanitizeText } from "../lib/sanitize.js";
+import { withReadableUrl } from "../lib/operatorDocumentFiles.js";
 import { sanitizeUserDocument } from "../lib/userDocumentSecurity.js";
 import { buildOperatorProfileSeed, mergeOperatorProfileSeed } from "../lib/operatorProfileSeed.js";
 import { computeAgentLevel, resolveTierLadder } from "../lib/agentLevel.js";
 import { buildOperatorStatement, OperatorStatementNotFound } from "../lib/operatorStatement.js";
 import { buildOperatorActivity, OperatorNotFound } from "../lib/operatorActivity.js";
+import { withoutDocumentPhotos } from "../lib/operatorPublicProfile.js";
 import { reconcileTourPackages } from "../lib/operatorPackages.js";
 import { rateLimitWithRedis as rateLimit } from "../lib/redisRateLimitStore.js";
 import { Prisma } from "@prisma/client";
@@ -1551,7 +1553,7 @@ router.get("/:id/documents", validate(getAgentParamsSchema, "params"), async (re
       } as any,
     });
 
-    return sendSuccess(res, { documents: documents.map((doc: any) => sanitizeUserDocument(doc, "AGENT")) });
+    return sendSuccess(res, { documents: documents.map((doc: any) => withReadableUrl(sanitizeUserDocument(doc, "AGENT"))) });
   } catch (err: any) {
     console.error("[GET /admin/agents/:id/documents] Error:", err);
     return sendError(res, 500, "Failed to fetch agent documents");
@@ -1627,7 +1629,7 @@ router.patch(
         }).catch(() => undefined);
       }
 
-      return sendSuccess(res, { doc }, "Document updated");
+      return sendSuccess(res, { doc: withReadableUrl(doc as any) }, "Document updated");
     } catch (err: any) {
       console.error("[PATCH /admin/agents/:id/documents/:docId] Error:", err);
       return sendError(res, 500, "Failed to update document");
@@ -1856,7 +1858,9 @@ router.patch(
       // If approving, save a snapshot for future change detection
       if (status === "APPROVED") {
         // Remove review metadata from snapshot so we compare data cleanly
-        const snapshot = { ...currentProfile };
+        const snapshot = withoutDocumentPhotos({ ...currentProfile });
+        // Never a copy of the previous approval inside this one.
+        delete snapshot.approvedSnapshot;
         delete snapshot.review;
         delete snapshot.reviewStatus;
         delete snapshot.reviewReason;

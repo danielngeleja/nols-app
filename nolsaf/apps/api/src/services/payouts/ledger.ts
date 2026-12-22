@@ -46,6 +46,7 @@ const SOURCE_LABEL: Record<string, string> = {
   TOUR_ADVANCE: "tour operator advance",
   DRIVER_TRIP: "driver payout",
   SALES_PAYOUT: "sales partner payout",
+  TENANCY: "long-stay first month",
   EVENT_HIRE: "event hire settlement",
 };
 
@@ -71,7 +72,7 @@ async function alertPayoutAdmins(kind: string, disbursementId: number, extra: Re
 }
 import { syncReadyToBatchAlert } from "./readyToBatch.js";
 import { sendMail } from "../../lib/mailer.js";
-import { markTenancyPayoutPaid } from "../../lib/longStay/payout.js";
+import { markTenancyPayoutPaid, tenancySendRefusal } from "../../lib/longStay/payout.js";
 import { getOwnerDisbursementEmail } from "../../lib/bookingEmailTemplates.js";
 import { generateOwnerDisbursementPdf } from "../../lib/pdfDocuments.js";
 import QRCode from "qrcode";
@@ -411,7 +412,7 @@ function eventHashFor(disbursementId: number, eventType: string, payload: Record
 
 async function requirePayableBank(sourceType: string, currency: string, provider: string, refresh = false) {
   // Sales partners may be paid to a bank as well as mobile money (2026-11-27).
-  if (!["OWNER_INVOICE", "OWNER_WITHDRAWAL", "TOUR_BOOKING", "TOUR_ADVANCE", "SALES_PAYOUT", "EVENT_HIRE"].includes(sourceType) ||
+  if (!["OWNER_INVOICE", "OWNER_WITHDRAWAL", "TOUR_BOOKING", "TOUR_ADVANCE", "SALES_PAYOUT", "TENANCY", "EVENT_HIRE"].includes(sourceType) ||
       currency !== "TZS" || !(await azamPayBankNames(refresh)).includes(provider)) {
     throw new PayoutStateError("This bank is unavailable for this payout.");
   }
@@ -760,7 +761,19 @@ export async function submitToAzamPay(disbursementId: number): Promise<Disbursem
   // Cross-process submission claim. Without this, two workers (or a worker
   // racing the admin retry route) can both read AUTHORIZED and both call the
   // money-out API before either stores the provider response.
-  const submissionClaim = ["OWNER_INVOICE", "OWNER_WITHDRAWAL"].includes(disbursement.sourceType)
+  let tenancyRefusal: string | null = null;
+  const submissionClaim = disbursement.sourceType === "TENANCY"
+    ? await prisma.$transaction(async (tx) => {
+        // A problem can be reported after approval, batching or release. Checked
+        // and claimed under one lock so nothing can slip in between.
+        tenancyRefusal = await tenancySendRefusal(tx, disbursement, disbursement.payoutAccount.userId);
+        if (tenancyRefusal) return { count: 0 };
+        return tx.disbursement.updateMany({
+          where: { id: disbursementId, status: "AUTHORIZED", pgReferenceId: null },
+          data: { status: "SUBMITTED", submittedAt: new Date(), securityReviewReason: null },
+        });
+      })
+    : ["OWNER_INVOICE", "OWNER_WITHDRAWAL"].includes(disbursement.sourceType)
     ? await prisma.$transaction(async (tx) => {
         // A request may have been queued on a previous day. The hard limit
         // also applies at the actual money-out boundary, across workers.
@@ -790,6 +803,10 @@ export async function submitToAzamPay(disbursementId: number): Promise<Disbursem
         where: { id: disbursementId, status: "AUTHORIZED", pgReferenceId: null },
         data: { status: "SUBMITTED", submittedAt: new Date(), securityReviewReason: null },
       });
+  if (tenancyRefusal) {
+    await divertToSecurityReview(disbursementId, `Long stay changed before sending: ${tenancyRefusal}`);
+    throw new PayoutStateError(`Disbursement ${disbursementId} was held before sending: ${tenancyRefusal}`);
+  }
   if (submissionClaim.count !== 1) {
     throw new PayoutStateError(
       `Disbursement ${disbursementId} changed state before submission; provider call was not made`
@@ -1249,11 +1266,10 @@ async function writeBackSourcePaid(
 
     if (sourceType === "TENANCY") {
       const marked = await markTenancyPayoutPaid(tx, sourceId, Number(amount), externalReferenceId, now);
-      if (marked) {
-        const row = await tx.tenancy.findUnique({ where: { id: sourceId }, select: { landlordId: true, property: { select: { title: true } } } });
-        if (row) {
-          void notifyUser(row.landlordId, "long_stay_payout_paid", { propertyTitle: row.property?.title, amount: Number(amount), reference: externalReferenceId }).catch(() => {});
-        }
+      if (!marked) {
+        // Money left but the tenancy was not waiting for it. Never stay silent.
+        console.error(`[payout-ledger] TENANCY:${sourceId} was paid by disbursement ${disbursement.id} but is not APPROVED; not marked released`);
+        void alertPayoutAdmins("payout_security_review", disbursement.id, { reason: "Long-stay payout was paid, but the tenancy had changed and was not marked as paid. Check it before paying or refunding anything." });
       }
       return;
     }
@@ -1298,6 +1314,27 @@ async function writeBackSourcePaid(
  * PAID transition. Only this function can move a Disbursement to
  * PAID/FAILED.
  */
+/**
+ * The landlord hears how the first-month transfer ended, once it is committed.
+ * The provider's own message is never passed on.
+ */
+async function notifyTenancyTransfer(disbursement: Disbursement, paid: boolean): Promise<void> {
+  try {
+    const row = await prisma.tenancy.findUnique({
+      where: { id: disbursement.sourceId },
+      select: { publicRef: true, landlordId: true, payoutStatus: true, property: { select: { title: true } } },
+    });
+    // Paid but not marked released is an admin alert (writeBackSourcePaid), not good news.
+    if (!row || (paid ? row.payoutStatus !== "RELEASED" : row.payoutStatus !== "APPROVED")) return;
+    await notifyOwner(row.landlordId, paid ? "long_stay_payout_paid" : "long_stay_payout_failed_owner", {
+      tenancyRef: row.publicRef, propertyTitle: row.property?.title,
+      ...(paid ? { amount: Number(disbursement.amount), reference: disbursement.externalReferenceId } : {}),
+    });
+  } catch (err) {
+    console.error(`[payout-ledger] landlord notice not sent for disbursement ${disbursement.id}`, err);
+  }
+}
+
 async function notifyOwnerDisbursementPaid(disbursement: Disbursement): Promise<void> {
   if (disbursement.sourceType !== "OWNER_INVOICE") return;
 
@@ -1678,6 +1715,10 @@ export async function applyProviderEvent(
         console.warn(`[payout-ledger] owner withdrawal failure notice not sent for disbursement ${disbursementId}`, err);
       }
     }
+  }
+
+  if (result.disbursement.sourceType === "TENANCY" && (result.transitionedToPaid || transitionedToFailed)) {
+    await notifyTenancyTransfer(result.disbursement, result.transitionedToPaid);
   }
 
   if (result.transitionedToPaid && result.disbursement.sourceType === "OWNER_INVOICE") {

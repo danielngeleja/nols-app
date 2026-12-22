@@ -57,7 +57,9 @@ import { AzamPayDisburseAuthError, AzamPayDisburseConfigurationError, AzamPayDis
 import { azamPayProvidersMatch, canonicalAzamPayProvider } from "../services/azampay/disbursement/providers.js";
 import { getRegistrationStatus } from "../lib/registrationLifecycle.js";
 import { loadPayoutSafeguards } from "../services/payouts/riskScoring.js";
+import { lastStaffSignInReset } from "../services/payouts/securityWait.js";
 import { buildDriverVerificationCode } from "../lib/driverVerificationCode.js";
+import { lockOperatorDocument, withReadableUrl } from "../lib/operatorDocumentFiles.js";
 import { isTravellerDocumentPublicId, signedTravellerDocumentUrl } from "../lib/travellerDocuments.js";
 
 export const router = Router();
@@ -238,12 +240,14 @@ function payoutChallengeDigest(token: string): string {
   return createHash("sha256").update(token, "utf8").digest("hex");
 }
 
-function contactSecurityVersion(user: { emailChangedAt?: Date | null; phoneChangedAt?: Date | null }): string {
-  return `${user.emailChangedAt?.toISOString() ?? "never"}|${user.phoneChangedAt?.toISOString() ?? "never"}`;
+type SecurityChangeDates = { emailChangedAt?: Date | null; phoneChangedAt?: Date | null; signInResetAt?: Date | null };
+
+function contactSecurityVersion(user: SecurityChangeDates): string {
+  return [user.emailChangedAt, user.phoneChangedAt, user.signInResetAt].map((at) => at?.toISOString() ?? "never").join("|");
 }
 
-function recentContactChange(user: { emailChangedAt?: Date | null; phoneChangedAt?: Date | null }): Date | null {
-  const values = [user.emailChangedAt, user.phoneChangedAt].filter((value): value is Date => value instanceof Date);
+function recentContactChange(user: SecurityChangeDates): Date | null {
+  const values = [user.emailChangedAt, user.phoneChangedAt, user.signInResetAt].filter((value): value is Date => value instanceof Date);
   if (values.length === 0) return null;
   const latest = values.reduce((current, value) => value.getTime() > current.getTime() ? value : current);
   return latest.getTime() > Date.now() - CONTACT_SECURITY_COOLDOWN_MS ? latest : null;
@@ -691,7 +695,11 @@ const getMe: RequestHandler = async (req, res) => {
           take: 50,
           select: { id: true, type: true, url: true, status: true, reason: true, metadata: true, createdAt: true } as any,
         });
-        const safeDocs = (docs as any[]).map((doc) => sanitizeUserDocument(doc, documentRole));
+        const safeDocs = (docs as any[]).map((doc) => {
+          const safe = sanitizeUserDocument(doc, documentRole);
+          // An operator's documents open only through a short signed link.
+          return documentRole === "AGENT" ? withReadableUrl(safe) : safe;
+        });
         (user as any).documents = safeDocs;
         (user as any).documentsUnavailable = false;
 
@@ -889,7 +897,7 @@ const upsertMyDocument: RequestHandler = async (req, res) => {
   }
 
   const type = String(parsed.data.type).toUpperCase().trim();
-  const url = parsed.data.url;
+  let url = parsed.data.url;
   const metadata = parsed.data.metadata;
 
   if (!isAllowedDocumentTypeForRole(role, type)) {
@@ -942,6 +950,9 @@ const upsertMyDocument: RequestHandler = async (req, res) => {
     }
   }
 
+  // Legal documents never stay on a public address, whichever app uploaded them.
+  if (role === "AGENT") url = await lockOperatorDocument(url);
+
   const doc = existing
     ? await prisma.userDocument.update({
         where: { id: existing.id },
@@ -988,7 +999,7 @@ const upsertMyDocument: RequestHandler = async (req, res) => {
       // the upload is saved; the alert is best effort
     }
   }
-  return sendSuccess(res, { doc });
+  return sendSuccess(res, { doc: role === "AGENT" ? withReadableUrl(doc) : doc });
 };
 router.put("/documents", upsertMyDocument as unknown as RequestHandler);
 
@@ -1753,17 +1764,18 @@ const verifyPayoutDestination: RequestHandler = async (req, res) => {
     const provider = isBank ? data.bankName : data.mobileMoneyProvider;
     const accountNumber = isBank ? data.bankAccountNumber : data.mobileMoneyNumber;
     const canonicalNumber = accountNumber.replace(/[^A-Za-z0-9]/g, "").toLowerCase();
-    const currentUser = await prisma.user.findUnique({
+    const account = await prisma.user.findUnique({
       where: { id: userId },
       select: { id: true, emailChangedAt: true, phoneChangedAt: true },
     });
-    if (!currentUser) return sendError(res, 404, "User not found");
+    if (!account) return sendError(res, 404, "User not found");
+    const currentUser = { ...account, signInResetAt: await lastStaffSignInReset(userId) };
     const contactChangedAt = recentContactChange(currentUser);
     if (contactChangedAt) {
       const cooldownUntil = new Date(contactChangedAt.getTime() + CONTACT_SECURITY_COOLDOWN_MS);
       return res.status(409).json({
         code: "PAYOUT_CONTACT_COOLDOWN",
-        error: "Payout destination changes are temporarily locked after a security contact change.",
+        error: "Payout destination changes are temporarily locked after a change to your phone, email or two-step sign-in.",
         cooldownUntil: cooldownUntil.toISOString(),
         retryable: false,
       });
@@ -1887,11 +1899,12 @@ const updatePayouts: RequestHandler = async (req, res) => {
     const provider = isBank ? data.bankName : data.mobileMoneyProvider;
     const accountNumber = isBank ? data.bankAccountNumber : data.mobileMoneyNumber;
 
-    const currentUser = await prisma.user.findUnique({
+    const saved = await prisma.user.findUnique({
       where: { id: userId },
       select: { payout: true, email: true, phone: true, emailChangedAt: true, phoneChangedAt: true },
     });
-    if (!currentUser) return sendError(res, 404, "User not found");
+    if (!saved) return sendError(res, 404, "User not found");
+    const currentUser = { ...saved, signInResetAt: await lastStaffSignInReset(userId) };
     if (challenge.contactSecurityVersion !== contactSecurityVersion(currentUser) || recentContactChange(currentUser)) {
       return res.status(409).json({
         code: "PAYOUT_CONTACT_SECURITY_CHANGED",

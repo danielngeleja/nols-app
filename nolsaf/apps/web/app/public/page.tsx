@@ -4,14 +4,14 @@ import { SITE_URL, seoKeywords } from "@/lib/seo";
 const baseMetadata: Metadata = {
   title: { absolute: "NoLSAF | Quality Stays, Tours & Transport" },
   description:
-    "Discover verified accommodation, Tanzania tour packages, airport transfers, group stays, travel planning and NoLScope cost estimates across Tanzania and East Africa.",
+    "Quality stays, tours and transport across Tanzania, in one place. Pay by M-Pesa, Airtel Money, card or bank. We hold your payment until you check in.",
   keywords: seoKeywords,
   alternates: { canonical: `${SITE_URL}/public` },
   openGraph: {
     type: "website",
     title: "NoLSAF | Quality Stays, Tours & Transport",
     description:
-      "Verified stays, tours, airport transfers, group accommodation and travel planning in one tourism platform built for Africa.",
+      "Quality stays, tours and transport across Tanzania, in one place. Pay by M-Pesa, Airtel Money, card or bank. We hold your payment until you check in.",
     url: `${SITE_URL}/public`,
     images: [{ url: `${SITE_URL}/og-default.jpg`, width: 1200, height: 630, alt: "NoLSAF tourism services" }],
   },

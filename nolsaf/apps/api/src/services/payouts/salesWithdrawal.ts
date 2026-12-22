@@ -18,6 +18,7 @@
 
 import { createHash, randomBytes } from "node:crypto";
 import { prisma } from "@nolsaf/prisma";
+import { securityWait } from "./securityWait.js";
 import { Prisma } from "@prisma/client";
 import { generate6, hashCode } from "../../lib/otp.js";
 import { notifyAdmins, notifyUser } from "../../lib/notifications.js";
@@ -171,14 +172,12 @@ async function firstBlocker(partner: NonNullable<Awaited<ReturnType<typeof loadP
     return { code: "NO_VERIFIED_CONTACT", message: "Verify your phone number or email before withdrawing." };
   }
   const { recentChangeHours } = await loadPayoutSafeguards();
-  const contactChangedAt = [contact.phoneChangedAt, contact.emailChangedAt]
-    .filter((d): d is Date => !!d)
-    .sort((a, b) => b.getTime() - a.getTime())[0];
-  if (contactChangedAt && now.getTime() < contactChangedAt.getTime() + recentChangeHours * HOUR_MS) {
+  const wait = securityWait(contact, recentChangeHours, now);
+  if (wait) {
     return {
       code: "CONTACT_RECENTLY_CHANGED",
-      message: "Withdrawals are paused for a short time after a phone or email change.",
-      availableAfter: new Date(contactChangedAt.getTime() + recentChangeHours * HOUR_MS).toISOString(),
+      message: `${wait.what} recently. Withdrawals are paused for a short time.`,
+      availableAfter: wait.until.toISOString(),
     };
   }
 

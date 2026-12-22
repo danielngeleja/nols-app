@@ -9,6 +9,7 @@ export default function robots(): MetadataRoute.Robots {
         allow: [
           "/",
           "/public/",
+          "/founders/",
           "/nrms",
           "/tourism/",
           "/services/",

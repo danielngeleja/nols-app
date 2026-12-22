@@ -7,7 +7,6 @@ import {
   User,
   ChevronRight,
   X,
-  Sparkles,
   Gavel,
   Home,
   Car,
@@ -18,11 +17,9 @@ import {
   KeyRound,
   ShieldCheck,
   Smartphone,
-  BedDouble,
   Search,
   CalendarDays,
   MapPin,
-  Megaphone,
 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, FormEvent, useMemo } from "react";
 import { createPortal } from 'react-dom';
@@ -30,23 +27,16 @@ import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import AttentionBlink from '../../components/AttentionBlink';
 import BookingFlowCard from '../../components/BookingFlowCard';
 import FounderStory from '../../components/FounderStory';
-import LatestUpdate from '../../components/LatestUpdate';
+import HomeUpdates from '../../components/home/HomeUpdates';
 import PodcastSection from '../../components/PodcastSection';
 import ScrollReveal from '../../components/ScrollReveal';
+import { SearchButton, SearchFootnote, WhereField, placeRegion, useSearchTotal } from '../../components/home/SearchPlaces';
+import PlacesToStay, { type HomePlace } from '../../components/home/PlacesToStay';
 import TravelRolesConnected from '../../components/home/TravelRolesConnected';
 import AppDownloadPromotion from '../../components/app-distribution/AppDownloadPromotion';
 import DatePicker from '../../components/ui/DatePicker';
 
 type TrustPartnerBrand = { name: string; logoUrl?: string; href?: string };
-
-const DESTINATION_IMAGES: Record<string, { src: string; position: string }> = {
-  "Dar es Salaam": { src: "/assets/five_star.jpg", position: "center 58%" },
-  Kilimanjaro: { src: "/assets/Apartments.jpg", position: "center" },
-  Zanzibar: { src: "/assets/villa.jpg", position: "center 62%" },
-  Arusha: { src: "/assets/Toursite.jpeg", position: "center" },
-  Mwanza: { src: "/assets/hotel.jpg", position: "center 68%" },
-  Dodoma: { src: "/assets/Bungalow.jpg", position: "center" },
-};
 
 function _SectionHeading({
   title,
@@ -282,9 +272,8 @@ export default function Page() {
       counts?: Record<string, number | null>;
       samples?: Record<string, PublicPropertyCardLite | null>;
     };
-    featuredDestinations?: {
-      counts?: Record<string, number | null>;
-    };
+    places?: HomePlace[];
+    listing?: { stays?: number };
   };
 
   const PROPERTY_TYPE_CARDS: Array<{
@@ -311,78 +300,12 @@ export default function Page() {
   const [trustBrands, setTrustBrands] = useState<TrustPartnerBrand[]>([]);
   const [trustBrandsLoading, setTrustBrandsLoading] = useState(true);
 
-  // Newest updates, listed inside the expanded "Latest updates" band on large screens.
-  const [latestUpdatePreviews, setLatestUpdatePreviews] = useState<{ id: string; title: string; createdAt: string; excerpt: string }[]>([]);
-  useEffect(() => {
-    if (typeof window === "undefined" || !window.matchMedia("(min-width: 1024px)").matches) return;
-    const controller = new AbortController();
-    fetch("/api/public/updates", { signal: controller.signal })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data) => {
-        const items = Array.isArray(data?.items) ? data.items : [];
-        setLatestUpdatePreviews(
-          items
-            .filter((u: any) => u?.title)
-            .slice(0, 3)
-            .map((u: any) => ({ id: String(u.id ?? u.title), title: String(u.title), createdAt: String(u.createdAt || ""), excerpt: String(u.content || "").replace(/\s+/g, " ").trim() }))
-        );
-      })
-      .catch(() => undefined);
-    return () => controller.abort();
-  }, []);
-
-  const FEATURED_DESTINATIONS = useMemo(
-    () =>
-      [
-        {
-          city: "Dar es Salaam",
-          country: "Tanzania",
-          tagline: "Coastal city stays, business travel, and quick getaways.",
-          filterParam: "region",
-        },
-        // Tanzania only while it is our live market (Nairobi was here; re-add Kenya when we launch there).
-        {
-          city: "Kilimanjaro",
-          country: "Tanzania",
-          tagline: "Moshi stays and mountain lodges near the peak.",
-          filterParam: "region",
-        },
-        {
-          city: "Zanzibar",
-          country: "Tanzania",
-          tagline: "Beachfront escapes, old town charm, and island stays.",
-          filterParam: "region",
-        },
-        {
-          city: "Arusha",
-          country: "Tanzania",
-          tagline: "Gateway to parks lodges, villas, and adventure trips.",
-          filterParam: "region",
-        },
-        {
-          city: "Mwanza",
-          country: "Tanzania",
-          tagline: "Lake views, local hospitality, and weekend retreats.",
-          filterParam: "region",
-        },
-        {
-          city: "Dodoma",
-          country: "Tanzania",
-          tagline: "New capital energy apartments, hotels, and homes.",
-          filterParam: "region",
-        },
-      ] as const,
-    []
-  );
-
-  const [featuredCityCounts, setFeaturedCityCounts] = useState<Record<string, number | null>>({});
-  const [featuredCitiesLoading, setFeaturedCitiesLoading] = useState(true);
+  const [places, setPlaces] = useState<HomePlace[]>([]);
+  const [placesLoading, setPlacesLoading] = useState(true);
 
   const [_groupStaySlide, setGroupStaySlide] = useState(0);
   const [_connectedSlide, setConnectedSlide] = useState(0);
   const [connectedServicesPaused, _setConnectedServicesPaused] = useState(false);
-  const [featuredSlide, setFeaturedSlide] = useState(0);
-  const [featuredSlidePaused, setFeaturedSlidePaused] = useState(false);
 
   const _fmtMoney = (amount: number | null | undefined, currency?: string | null) => {
     if (amount == null || !Number.isFinite(Number(amount))) return "";
@@ -424,16 +347,6 @@ export default function Page() {
       ] as const,
     []
   );
-
-  const featuredDestinationSlides = useMemo(() => {
-    const perSlide = 4;
-    const list = FEATURED_DESTINATIONS;
-    if (list.length <= perSlide) return [list];
-    const first = list.slice(0, perSlide);
-    const rest = list.slice(perSlide);
-    const fill = first.slice(0, Math.max(0, perSlide - rest.length));
-    return [first, [...rest, ...fill]];
-  }, [FEATURED_DESTINATIONS]);
 
   const groupStaySlides = useMemo(
     () =>
@@ -478,22 +391,10 @@ export default function Page() {
   }, [prefersReducedMotion, connectedServicesPaused, groupStaySlides.length, connectedSlides.length]);
 
   useEffect(() => {
-    if (prefersReducedMotion) return;
-    if (featuredSlidePaused) return;
-    if (featuredDestinationSlides.length <= 1) return;
-
-    const ms = 7000;
-    const t = window.setInterval(() => {
-      setFeaturedSlide((s) => (s + 1) % featuredDestinationSlides.length);
-    }, ms);
-    return () => window.clearInterval(t);
-  }, [prefersReducedMotion, featuredSlidePaused, featuredDestinationSlides.length]);
-
-  useEffect(() => {
     let cancelled = false;
     async function loadHomeSummary() {
       setCountsLoading(true);
-      setFeaturedCitiesLoading(true);
+      setPlacesLoading(true);
       setTrustBrandsLoading(true);
       try {
         const res = await fetch("/api/public/properties/home-summary", { cache: "no-store" });
@@ -513,7 +414,8 @@ export default function Page() {
         );
         setTypeCounts(summary?.propertyTypes?.counts ?? {});
         setTypeSamples(summary?.propertyTypes?.samples ?? {});
-        setFeaturedCityCounts(summary?.featuredDestinations?.counts ?? {});
+        setPlaces(summary?.places ?? []);
+        setStayTotal(summary?.listing?.stays || null);
         setBlinkCounts(true);
         window.setTimeout(() => setBlinkCounts(false), 1800);
       } catch {
@@ -521,11 +423,11 @@ export default function Page() {
         setTrustBrands([]);
         setTypeCounts({});
         setTypeSamples({});
-        setFeaturedCityCounts({});
+        setPlaces([]);
       } finally {
         if (!cancelled) {
           setCountsLoading(false);
-          setFeaturedCitiesLoading(false);
+          setPlacesLoading(false);
           setTrustBrandsLoading(false);
         }
       }
@@ -538,6 +440,9 @@ export default function Page() {
   
   // Search form state for hero (first slide)
   const [q, setQ] = useState('');
+  /** A place tapped under the search bar. Typing something else lets go of it. */
+  const [pickedPlace, setPickedPlace] = useState<string | null>(null);
+  const [stayTotal, setStayTotal] = useState<number | null>(null);
   const [adults, setAdults] = useState<number>(1);
   const [children, setChildren] = useState<number>(0);
   const [pets, setPets] = useState<number>(0);
@@ -625,18 +530,25 @@ export default function Page() {
     }
   };
 
-  const submitSearch = (e: FormEvent) => {
-    e.preventDefault();
-    // Build query params
+  const searchParams = () => {
     const params = new URLSearchParams();
-    if (q.trim()) params.set('q', q.trim());
-    if (adults) params.set('adults', String(adults));
+    if (pickedPlace) params.set('region', placeRegion(pickedPlace));
+    else if (q.trim()) params.set('q', q.trim());
+    if (adults > 1) params.set('adults', String(adults));
     if (children) params.set('children', String(children));
     if (pets) params.set('pets', String(pets));
     if (pregnancy) params.set('pregnancy', '1');
-    if (checkin) params.set('checkin', checkin);
-    if (checkout) params.set('checkout', checkout);
-    const href = `/public/properties?${params.toString()}`;
+    // The names the stays page reads (lib/stayTrip.ts); one guest is what it assumes already.
+    if (checkin && checkout) { params.set('checkIn', checkin); params.set('checkOut', checkout); }
+    if (guestCount > 1) params.set('guests', String(guestCount));
+    return params.toString();
+  };
+  // The button counts what the search page would show, once there is something to count.
+  const searchTotal = useSearchTotal(pickedPlace || q.trim().length > 2 || (checkin && checkout) ? searchParams() : '');
+
+  const submitSearch = (e: FormEvent) => {
+    e.preventDefault();
+    const href = `/public/properties?${searchParams()}`;
     // navigate to search results
     setMobileSearchOpen(false);
     setGuestOpen(false);
@@ -1074,18 +986,12 @@ export default function Page() {
                   <p className="mx-auto mt-3 max-w-xl text-sm leading-6 text-white/75 sm:text-base">
                     One platform for stays, transport &amp; experiences.
                   </p>
-                  <div className="mx-auto mt-5 flex max-w-md items-center" aria-hidden>
-                    <span className="h-px flex-1 bg-white/25" />
-                    <span className="mx-3 h-1.5 w-1.5 rounded-full bg-white shadow-[0_0_0_4px_rgba(255,255,255,0.14)]" />
-                    <span className="h-px flex-1 bg-white/25" />
-                  </div>
-
                 </motion.div>
 
                 <motion.div
                   animate={{ opacity: 1, y: 0 }}
                   transition={{ duration: 0.6, delay: 0.08, ease: [0.2, 0.8, 0.2, 1] }}
-                  className="mx-auto mt-6 w-full max-w-[620px]"
+                  className="mx-auto mt-6 w-full max-w-[540px]"
                 >
                 <form onSubmit={submitSearch} className="w-full pointer-events-auto">
                   <div className="md:hidden w-full max-w-md mx-auto">
@@ -1134,7 +1040,7 @@ export default function Page() {
                             <input
                               aria-label="Search query"
                               value={q}
-                              onChange={(e) => setQ(e.target.value)}
+                              onChange={(e) => { setPickedPlace(null); setQ(e.target.value); }}
                               placeholder={searchPlaceholder}
                               className="w-full min-w-0 border-0 bg-transparent text-xs font-medium text-slate-900 shadow-none outline-none placeholder:text-slate-400 focus:border-0 focus:outline-none focus:ring-0"
                             />
@@ -1188,22 +1094,15 @@ export default function Page() {
                   </div>
 
                   {/* Desktop: three labelled parts and a clear Search action, squared to match the site */}
-                  <div className="hidden h-[54px] w-full items-stretch overflow-visible rounded-lg border border-solid border-white/70 bg-white p-1 text-slate-900 shadow-[0_10px_28px_-18px_rgba(0,0,0,0.5)] md:flex">
-                    <label className="order-1 flex min-w-0 flex-[1.3] cursor-text items-center gap-2.5 rounded-md px-3 text-left transition-colors hover:bg-slate-50 focus-within:bg-slate-50">
-                      <MapPin className="h-4 w-4 flex-none text-[#02665e]" aria-hidden />
-                      <span className="min-w-0 flex-1 leading-tight">
-                        <span className="block text-[10.5px] font-semibold text-slate-500">Where</span>
-                        <input
-                          aria-label="Search query"
-                          value={q}
-                          onChange={(e) => setQ(e.target.value)}
-                          placeholder="Region, city or stay"
-                          className="w-full min-w-0 border-0 bg-transparent p-0 text-[13px] font-medium text-slate-900 shadow-none outline-none placeholder:font-normal placeholder:text-slate-400 focus:border-0 focus:outline-none focus:ring-0"
-                        />
-                      </span>
-                    </label>
-                    <span className="order-2 my-2 w-px flex-none bg-slate-200" aria-hidden />
-                      <span className="order-4 my-2 hidden w-px flex-none bg-slate-200 md:block" aria-hidden />
+                  <div className="box-border hidden h-12 w-full items-stretch overflow-visible rounded-lg bg-white p-1 text-slate-900 shadow-[0_14px_34px_-18px_rgba(0,0,0,0.55)] md:flex">
+                    <WhereField
+                      value={q}
+                      places={places}
+                      onType={(text) => { setPickedPlace(null); setQ(text); }}
+                      onPick={(name) => { setPickedPlace(name); setQ(name); }}
+                    />
+                    <span className="order-2 my-2.5 w-px flex-none bg-slate-200" aria-hidden />
+                      <span className="order-4 my-2.5 hidden w-px flex-none bg-slate-200 md:block" aria-hidden />
                       <div ref={guestRef} className="order-5 hidden min-w-0 flex-[0.8] items-center justify-center overflow-visible rounded-md px-3 text-left transition-colors hover:bg-slate-50 md:inline-flex">
                         <div className="relative w-full">
                           <button
@@ -1212,12 +1111,10 @@ export default function Page() {
                             aria-expanded={guestOpen}
                             ref={triggerRef}
                             onClick={() => { setDateOpen(false); setGuestOpen(true); }}
-                            className="flex w-full min-w-0 items-center gap-2 border-0 bg-transparent p-0 text-left text-slate-900 shadow-none outline-none"
+                            className="flex w-full min-w-0 items-center gap-3 border-0 bg-transparent p-0 text-left text-slate-900 shadow-none outline-none [font-family:inherit]"
                           >
-                            <User className="h-4 w-4 flex-none text-[#02665e]" aria-hidden />
                             <span className="min-w-0 leading-tight">
-                              <span className="block text-[10.5px] font-semibold text-slate-500">Who</span>
-                              <span className="block truncate text-[13px] font-medium text-slate-800">{guestLabel}</span>
+                              <span className="block truncate text-[13.5px] font-medium text-slate-800">{guestLabel}</span>
                             </span>
                           </button>
                         </div>
@@ -1377,13 +1274,11 @@ export default function Page() {
                           aria-label="Select dates"
                           aria-expanded={dateOpen}
                           onClick={() => { setGuestOpen(false); setDateOpen((v) => !v); }}
-                          className="flex w-full min-w-0 items-center gap-2 border-0 bg-transparent p-0 text-left text-slate-900 shadow-none outline-none"
+                          className="flex w-full min-w-0 items-center gap-3 border-0 bg-transparent p-0 text-left text-slate-900 shadow-none outline-none [font-family:inherit]"
                         >
-                          <CalendarDays className="h-4 w-4 flex-none text-[#02665e]" aria-hidden />
                           <span className="min-w-0 leading-tight">
-                            <span className="block text-[10.5px] font-semibold text-slate-500">When</span>
-                            <span className={`block w-full truncate text-[13px] font-medium ${checkin ? "text-slate-800" : "font-normal text-slate-400"}`}>
-                              {checkin ? (checkout ? formatRangeShort(checkin, checkout) : formatSingleShort(checkin)) : 'Add dates'}
+                            <span className={`block w-full truncate text-[13.5px] font-medium ${checkin ? "text-slate-800" : "text-slate-500"}`}>
+                              {checkin ? (checkout ? formatRangeShort(checkin, checkout) : formatSingleShort(checkin)) : 'Any dates'}
                             </span>
                           </span>
                         </button>
@@ -1417,47 +1312,10 @@ export default function Page() {
                           )
                         ) : null}
                       </div>
-                      <button
-                        type="submit"
-                        aria-label="Search stays"
-                        className="order-7 ml-1 hidden flex-none items-center justify-center gap-1.5 rounded-md border-0 bg-[#02665e] px-4 text-[13px] font-semibold text-white outline-none [font-family:inherit] transition-colors hover:bg-[#014e47] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#02665e]/30 md:flex"
-                      >
-                        <Search className="h-4 w-4" aria-hidden />
-                        Search
-                      </button>
+                      <SearchButton total={searchTotal} />
                     </div>
                   </form>
-                  {/* Primary CTA */}
-                  <div className="mt-5 hidden w-full justify-center sm:flex sm:mt-6">
-                    <Link href="/public/properties" aria-label="Browse all stays" className="no-underline">
-                      <span className="inline-flex min-h-9 items-center gap-2 rounded-lg bg-neutral-950 px-4 py-2 text-xs font-semibold text-white shadow-md shadow-neutral-900/10 transition hover:-translate-y-0.5 hover:bg-emerald-700">
-                        <BedDouble className="h-3.5 w-3.5 flex-shrink-0" />
-                        <span className="whitespace-nowrap">Browse all stays</span>
-                        <ChevronRight className="h-3.5 w-3.5 flex-shrink-0 opacity-70" />
-                      </span>
-                    </Link>
-                  </div>
-
-                  {/* Social proof strip */}
-                  <div className="mt-6 hidden w-full justify-center sm:flex">
-                    <div className="flex items-center gap-4 text-[11px] font-medium tracking-wide text-white/70 sm:gap-6 sm:text-xs">
-                      <span className="flex items-center gap-1.5">
-                        <BedDouble className="h-3.5 w-3.5 text-white/85" />
-                        2,500+ Stays
-                      </span>
-                      <span className="h-3 w-px bg-white/20" aria-hidden />
-                      <span className="flex items-center gap-1.5">
-                        <Sparkles className="h-3.5 w-3.5 text-white/85" />
-                        30+ Regions
-                      </span>
-                      <span className="h-3 w-px bg-white/20" aria-hidden />
-                      <span className="flex items-center gap-1.5">
-                        <span className="text-white/85">★</span>
-                        Trusted by travelers
-                      </span>
-                    </div>
-                  </div>
-
+                  <SearchFootnote total={stayTotal} />
                 </motion.div>
 
               </div>
@@ -1607,140 +1465,9 @@ export default function Page() {
             })}
           </div>
 
-          {/* ── Featured Destinations ── */}
-          {/* Header row: title on the left; slide arrows and See all together on the right */}
-          <div className="relative mt-10 border-0 border-b border-solid border-slate-200/80 pb-3 sm:mt-12">
-            <div className="flex items-center justify-between gap-4">
-              <div className="min-w-0">
-                <h2 className="m-0 text-[20px] font-bold leading-tight tracking-tight text-slate-900 sm:text-[24px]">
-                  Popular destinations
-                </h2>
-                <p className="m-0 mt-1 text-[13.5px] text-slate-500">
-                  Top places to stay in Tanzania
-                  {featuredDestinationSlides.length > 1 && (
-                    <span className="text-slate-400" aria-live="polite">
-                      {" · "}
-                      {featuredSlide + 1} of {featuredDestinationSlides.length}
-                    </span>
-                  )}
-                </p>
-              </div>
+          <PlacesToStay places={places} loading={placesLoading} />
 
-              <div className="flex shrink-0 items-center gap-2">
-                {featuredDestinationSlides.length > 1 && (
-                  <div className="hidden items-center gap-1 sm:flex">
-                    <button
-                      type="button"
-                      onClick={() => setFeaturedSlide((s) => (s - 1 + featuredDestinationSlides.length) % featuredDestinationSlides.length)}
-                      aria-label="Previous destinations"
-                      className="flex h-8 w-8 items-center justify-center rounded-full border border-solid border-slate-200 bg-white text-slate-600 transition hover:border-[#02665e]/40 hover:text-[#02665e] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#02665e]/30"
-                    >
-                      <ChevronRight className="h-4 w-4 rotate-180" aria-hidden />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setFeaturedSlide((s) => (s + 1) % featuredDestinationSlides.length)}
-                      aria-label="Next destinations"
-                      className="flex h-8 w-8 items-center justify-center rounded-full border border-solid border-slate-200 bg-white text-slate-600 transition hover:border-[#02665e]/40 hover:text-[#02665e] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#02665e]/30"
-                    >
-                      <ChevronRight className="h-4 w-4" aria-hidden />
-                    </button>
-                  </div>
-                )}
-                <Link
-                  href="/public/properties"
-                  className="group/all inline-flex items-center gap-0.5 text-[13.5px] font-semibold text-[#02665e] no-underline hover:no-underline"
-                >
-                  See all
-                  <ChevronRight className="h-4 w-4 transition-transform group-hover/all:translate-x-0.5" aria-hidden />
-                </Link>
-              </div>
-            </div>
-          </div>
-
-            <div
-              className="mt-7"
-              onMouseEnter={() => setFeaturedSlidePaused(true)}
-              onMouseLeave={() => setFeaturedSlidePaused(false)}
-              onFocus={() => setFeaturedSlidePaused(true)}
-              onBlur={() => setFeaturedSlidePaused(false)}
-            >
-              <AnimatePresence mode="wait" initial={false}>
-                <motion.div
-                  key={`featured-slide-${featuredSlide}`}
-                  initial={{ opacity: 0, y: prefersReducedMotion ? 0 : 10 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: prefersReducedMotion ? 0 : -8 }}
-                  transition={{ duration: prefersReducedMotion ? 0 : 0.42, ease: [0.22, 1, 0.36, 1] }}
-                  className="grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-5 lg:grid-cols-4"
-                >
-                  {(featuredDestinationSlides[featuredSlide] || featuredDestinationSlides[0] || []).map((d, idx) => {
-                    const filterParam = d.filterParam === "region" ? "region" : "city";
-                    const href = `/public/properties?${filterParam}=${encodeURIComponent(d.city)}`;
-                    const total = featuredCityCounts[d.city];
-
-                    const image = DESTINATION_IMAGES[d.city] || DESTINATION_IMAGES["Dar es Salaam"];
-
-                    return (
-                      <Link
-                        key={`${d.city}-${idx}`}
-                        href={href}
-                        aria-label={`Browse stays in ${d.city}${typeof total === "number" && total > 0 ? `, ${total} stays` : ""}`}
-                        className="group/card relative block min-h-[170px] overflow-hidden rounded-xl bg-[#02665e] no-underline shadow-[0_5px_18px_rgba(15,23,42,0.08)] transition-[transform,box-shadow] duration-500 ease-out hover:-translate-y-0.5 hover:no-underline hover:shadow-[0_12px_28px_rgba(15,23,42,0.13)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#02665e] focus-visible:ring-offset-4 sm:aspect-[16/10] sm:min-h-0"
-                      >
-                        <NextImage
-                          src={image.src}
-                          alt=""
-                          fill
-                          sizes="(min-width: 1024px) 25vw, (min-width: 640px) 50vw, 100vw"
-                          className="object-cover transition-transform duration-700 ease-out group-hover/card:scale-[1.03]"
-                          style={{ objectPosition: image.position }}
-                        />
-                        <div aria-hidden className="absolute inset-0 bg-gradient-to-b from-black/20 via-transparent to-black/70" />
-
-                        <div className="absolute inset-0 z-10 flex flex-col p-3.5 sm:p-4">
-                          <div className="flex justify-end">
-                            {featuredCitiesLoading ? (
-                              <span className="inline-block h-5 w-12 animate-pulse rounded bg-white/30" aria-hidden />
-                            ) : typeof total === "number" && total > 0 ? (
-                              <span className="inline-flex items-center gap-1 rounded bg-white/95 px-1.5 py-0.5 text-[11px] font-semibold text-[#02665e] shadow-sm">
-                                <span className="tabular-nums">{total.toLocaleString()}</span> {total === 1 ? "stay" : "stays"}
-                              </span>
-                            ) : null}
-                          </div>
-                          <div className="mt-auto flex items-end justify-between gap-3">
-                            <h3 className="m-0 text-[20px] font-bold leading-none tracking-tight text-white drop-shadow-sm sm:text-[22px]">{d.city}</h3>
-                            <ChevronRight className="mb-0.5 h-4 w-4 flex-none text-white/80 transition-transform duration-300 group-hover/card:translate-x-0.5" aria-hidden />
-                          </div>
-                        </div>
-                      </Link>
-                    );
-                  })}
-                </motion.div>
-              </AnimatePresence>
-
-              {featuredDestinationSlides.length > 1 && (
-                <div className="mt-6 flex items-center justify-center gap-2" aria-label="Featured destination pages">
-                  {featuredDestinationSlides.map((_, slideIndex) => {
-                    const active = slideIndex === featuredSlide;
-                    return (
-                      <button
-                        key={`featured-dot-${slideIndex}`}
-                        type="button"
-                        onClick={() => setFeaturedSlide(slideIndex)}
-                        aria-label={`Show destination page ${slideIndex + 1}`}
-                        aria-current={active ? "true" : undefined}
-                        className={`h-1.5 rounded-full transition-all duration-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#087f69]/50 focus-visible:ring-offset-4 ${
-                          active ? "w-8 bg-[#087f69]" : "w-2.5 bg-slate-300 hover:bg-slate-400"
-                        }`}
-                      />
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-
-          {/* ── Why NoLSAF: compact trust section ── */}
+          {/* ── Why NoLSAF: on phones only the promise, in one slim strip; the links repeat the menu there ── */}
           <ScrollReveal direction="up" distance={24} className="mt-10">
             <section
               aria-labelledby="why-nolsaf-heading"
@@ -1761,23 +1488,23 @@ export default function Page() {
                 />
               </div>
 
-              <div className="relative box-border grid w-full grid-cols-[minmax(0,1fr)] gap-5 p-4 sm:p-6 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)] lg:items-center lg:gap-8 lg:p-8">
+              <div className="relative box-border grid w-full grid-cols-[minmax(0,1fr)] gap-5 px-3 py-4 sm:p-6 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)] lg:items-center lg:gap-8 lg:p-8">
                 {/* Left: the promise, in one breath */}
                 <div className="min-w-0">
-                  <p className="m-0 inline-flex items-center gap-1.5 rounded-md bg-emerald-300/10 px-2 py-1 text-[11px] font-semibold tracking-[0.04em] text-emerald-200 ring-1 ring-inset ring-emerald-300/20">Why NoLSAF</p>
-                  <h2 id="why-nolsaf-heading" className="m-0 mt-3 text-[21px] font-bold leading-snug tracking-tight sm:text-[24px] lg:text-[26px]">
+                  <p className="m-0 hidden items-center gap-1.5 rounded-md bg-emerald-300/10 px-2 py-1 text-[11px] font-semibold tracking-[0.04em] text-emerald-200 ring-1 ring-inset ring-emerald-300/20 sm:inline-flex">Why NoLSAF</p>
+                  <h2 id="why-nolsaf-heading" className="m-0 text-center text-[17px] font-bold leading-snug tracking-tight sm:mt-3 sm:text-left sm:text-[24px] lg:text-[26px]">
                     Protected from search to arrival
                   </h2>
 
-                  <ul className="m-0 mt-3 flex list-none flex-wrap gap-2 p-0">
+                  <ul className="m-0 mt-3 grid list-none grid-cols-3 p-0 sm:flex sm:flex-wrap sm:gap-2">
                     {[
                       { Icon: ShieldCheck, text: "Verified listings" },
                       { Icon: Smartphone, text: "Mobile money, bank & card" },
                       { Icon: KeyRound, text: "Code on arrival" },
                     ].map(({ Icon, text }) => (
-                      <li key={text} className="inline-flex max-w-full items-center gap-1.5 rounded-lg bg-white/[0.06] py-1 pl-1.5 pr-2.5 text-[12px] font-medium text-white/80 ring-1 ring-inset ring-white/10">
-                        <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-emerald-300/15 text-emerald-300">
-                          <Icon className="h-3 w-3" aria-hidden />
+                      <li key={text} className="flex min-w-0 flex-col items-center gap-1.5 border-0 border-l border-solid border-white/10 px-1.5 text-center text-[12px] font-medium leading-4 text-white/85 first:border-l-0 sm:inline-flex sm:max-w-full sm:flex-row sm:rounded-lg sm:border-l-0 sm:bg-white/[0.06] sm:py-1 sm:pl-1.5 sm:pr-2.5 sm:ring-1 sm:ring-inset sm:ring-white/10">
+                        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-emerald-300/15 text-emerald-300 sm:h-5 sm:w-5">
+                          <Icon className="h-4 w-4 sm:h-3 sm:w-3" aria-hidden />
                         </span>
                         {text}
                       </li>
@@ -1786,16 +1513,15 @@ export default function Page() {
                 </div>
 
                 {/* Right: where to go next, as real links */}
-                <nav aria-label="NoLSAF services" className="min-w-0">
-                  <ul className="m-0 grid list-none grid-cols-[minmax(0,1fr)] overflow-hidden rounded-lg bg-white/[0.05] p-0 ring-1 ring-inset ring-white/10 sm:grid-cols-2 sm:gap-2 sm:overflow-visible sm:rounded-none sm:bg-transparent sm:ring-0">
+                <nav aria-label="NoLSAF services" className="hidden min-w-0 sm:block">
+                  <ul className="m-0 grid list-none grid-cols-2 gap-2 p-0">
                     {[
                       { title: "Verified stays", desc: "Checked properties, instant booking code", Icon: Home, href: "/public/properties" },
                       { title: "Tour packages", desc: "Trusted operators with a clear itinerary", Icon: Compass, href: "/public/tour-packages" },
                       { title: "Group stays", desc: "One request, compare real owner offers", Icon: Users, href: "/public/group-stays" },
-                      { title: "Transport", desc: "Pickup linked to your booking", Icon: Car, href: "/account/rides" },
-                      { title: "Cost estimator", desc: "See trip costs before you commit", Icon: Calculator, href: "/public/nolscope", wide: true },
-                    ].map(({ title, desc, Icon, href, wide }) => (
-                      <li key={title} className={`min-w-0 border-0 border-t border-solid border-white/10 first:border-t-0 sm:border-t-0 ${wide ? "sm:col-span-2" : ""}`}>
+                      { title: "Cost estimator", desc: "See trip costs before you commit", Icon: Calculator, href: "/public/nolscope" },
+                    ].map(({ title, desc, Icon, href }) => (
+                      <li key={title} className="min-w-0">
                         <Link
                           href={href}
                           className="group box-border flex h-full min-w-0 items-center gap-3 px-3 py-3 no-underline transition active:bg-white/[0.06] hover:no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-300/50 sm:rounded-lg sm:bg-white/[0.045] sm:ring-1 sm:ring-inset sm:ring-white/[0.08] sm:hover:bg-white/[0.08] sm:hover:ring-emerald-300/30"
@@ -1816,96 +1542,6 @@ export default function Page() {
               </div>
             </section>
           </ScrollReveal>
-          {/* ── Explore Tanzania: our current coverage, in one compact block ── */}
-          <ScrollReveal direction="up" distance={24} className="mt-10">
-            <section
-              aria-labelledby="explore-tanzania-heading"
-              className="relative box-border w-full max-w-full overflow-hidden rounded-xl text-white shadow-[0_14px_36px_-22px_rgba(1,40,36,0.7)]"
-              style={{ background: "linear-gradient(135deg, #023a35 0%, #02665e 60%, #037a70 100%)" }}
-            >
-              <div aria-hidden className="pointer-events-none absolute inset-0">
-                <div className="absolute inset-0" style={{ background: "radial-gradient(480px circle at 0% 100%, rgba(1,26,24,0.55), transparent 60%)" }} />
-                <div
-                  className="absolute inset-0 opacity-[0.12]"
-                  style={{
-                    backgroundImage: "linear-gradient(rgba(255,255,255,0.4) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,0.4) 1px, transparent 1px)",
-                    backgroundSize: "28px 28px",
-                    WebkitMaskImage: "linear-gradient(90deg, transparent 0%, #000 70%)",
-                    maskImage: "linear-gradient(90deg, transparent 0%, #000 70%)",
-                  }}
-                />
-              </div>
-
-              {/* Content centred at a readable width; the text column is capped so the places sit beside it */}
-              <div className="relative mx-auto box-border grid w-full max-w-[1040px] grid-cols-[minmax(0,1fr)] gap-5 p-4 sm:p-6 lg:grid-cols-[minmax(0,380px)_minmax(0,1fr)] lg:items-center lg:gap-10 lg:p-7">
-                <div className="min-w-0">
-                  <p className="m-0 inline-flex items-center gap-2 rounded-md bg-white/10 px-2 py-1 text-[11px] font-semibold text-white/85 ring-1 ring-inset ring-white/15">
-                    {/* Tanzania flag colours */}
-                    <span className="flex h-2 w-6 overflow-hidden rounded-sm" aria-hidden>
-                      <span className="flex-1 bg-[#1eb53a]" />
-                      <span className="flex-1 bg-[#fcd116]" />
-                      <span className="flex-1 bg-black" />
-                      <span className="flex-1 bg-[#00a3dd]" />
-                    </span>
-                    Destination
-                  </p>
-                  <h2 id="explore-tanzania-heading" className="m-0 mt-3 text-[21px] font-bold leading-snug tracking-tight sm:text-[24px] lg:text-[26px]">
-                    Explore Tanzania
-                  </h2>
-                  <p className="m-0 mt-2 max-w-[44ch] text-[13.5px] leading-relaxed text-white/70">
-                    Safaris, parks and islands. Find verified stays near the places you want to see, and arrange transport in the same booking.
-                  </p>
-                  <Link
-                    href="/public/countries/tanzania"
-                    className="mt-4 inline-flex h-10 items-center gap-1.5 rounded-lg bg-white px-4 text-[13.5px] font-semibold text-[#02665e] no-underline transition-colors hover:bg-emerald-50 hover:no-underline"
-                  >
-                    Explore Tanzania
-                    <ChevronRight className="h-4 w-4" aria-hidden />
-                  </Link>
-                </div>
-
-                {/* Popular places: live stay counts, busiest first, straight into a stay search */}
-                <nav aria-label="Popular places in Tanzania" className="min-w-0">
-                  <p className="m-0 mb-2 text-[12px] font-medium text-white/60">Popular places</p>
-                  <ul className="m-0 grid list-none grid-cols-2 gap-2 p-0">
-                    {[
-                      { name: "Zanzibar", note: "Beaches and Stone Town" },
-                      { name: "Arusha", note: "Gateway to safaris" },
-                      { name: "Dar es Salaam", note: "City and coast" },
-                      { name: "Kilimanjaro", note: "Moshi and the mountain" },
-                    ]
-                      .map((place, i) => ({ ...place, i, count: featuredCityCounts[place.name] }))
-                      .sort((x, y) => (Number(y.count ?? -1) - Number(x.count ?? -1)) || x.i - y.i)
-                      .map((place) => (
-                      <li key={place.name} className="min-w-0">
-                        <Link
-                          href={`/public/properties?q=${encodeURIComponent(place.name)}`}
-                          className="group box-border flex h-full min-w-0 items-center gap-2.5 rounded-lg bg-white/[0.07] px-3 py-2.5 no-underline ring-1 ring-inset ring-white/10 transition-colors hover:bg-white/[0.13] hover:no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/50"
-                        >
-                          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-white/10 text-emerald-200">
-                            <MapPin className="h-4 w-4" aria-hidden />
-                          </span>
-                          <span className="min-w-0 flex-1">
-                            <span className="block truncate text-[13.5px] font-semibold text-white">{place.name}</span>
-                            <span className="block truncate text-[11.5px] text-white/60">{place.note}</span>
-                          </span>
-                          {/* Live count from the home summary; quiet when there is nothing yet */}
-                          {typeof place.count === "number" ? (
-                            <span className={`shrink-0 rounded px-1.5 py-0.5 text-[11px] font-semibold tabular-nums ${place.count > 0 ? "bg-white text-[#02665e]" : "bg-white/10 text-white/55"}`}>
-                              {place.count > 0 ? `${place.count} ${place.count === 1 ? "stay" : "stays"}` : "Soon"}
-                            </span>
-                          ) : null}
-                          <ChevronRight className="hidden h-4 w-4 shrink-0 text-white/35 transition group-hover:translate-x-0.5 group-hover:text-white sm:block" aria-hidden />
-                        </Link>
-                      </li>
-                    ))}
-                  </ul>
-                </nav>
-              </div>
-            </section>
-          </ScrollReveal>
-
-          
 
           {/* Booking flow card: explain booking steps and allow driver options */}
           <ScrollReveal direction="up" distance={24} className="mt-10">
@@ -1985,101 +1621,7 @@ export default function Page() {
             </ScrollReveal>
           )}
 
-          {/* ── Latest updates. Phones: compact bar. Large screens: expanded band with the latest three updates. ── */}
-          <ScrollReveal direction="up" distance={20} className="mt-10">
-            <section
-              aria-labelledby="latest-updates-heading"
-              className="relative box-border w-full max-w-full overflow-hidden rounded-xl text-white"
-              style={{ background: "linear-gradient(135deg, #013d38 0%, #02665e 55%, #037a70 100%)" }}
-            >
-              <div aria-hidden className="pointer-events-none absolute inset-0">
-                <div className="absolute inset-0" style={{ background: "radial-gradient(520px circle at 100% 0%, rgba(255,255,255,0.14), transparent 60%), radial-gradient(420px circle at 0% 100%, rgba(1,26,24,0.45), transparent 60%)" }} />
-                <div
-                  className="absolute inset-0 hidden opacity-[0.14] lg:block"
-                  style={{
-                    backgroundImage: "radial-gradient(rgba(255,255,255,0.6) 1px, transparent 1px)",
-                    backgroundSize: "18px 18px",
-                    WebkitMaskImage: "linear-gradient(90deg, transparent 0%, #000 60%)",
-                    maskImage: "linear-gradient(90deg, transparent 0%, #000 60%)",
-                  }}
-                />
-              </div>
-
-              {/* Content centred at the same readable width as Explore Tanzania */}
-              <div className="relative mx-auto box-border grid w-full max-w-[1040px] grid-cols-[minmax(0,1fr)] gap-6 p-4 sm:p-6 lg:grid-cols-[minmax(0,360px)_minmax(0,1fr)] lg:items-center lg:gap-10 lg:p-7">
-                {/* Left: what this is */}
-                <div className="flex min-w-0 items-center justify-between gap-4 lg:block">
-                  <div className="flex min-w-0 items-center gap-3 lg:block">
-                    <span className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-white/15 ring-1 ring-inset ring-white/20">
-                      <Megaphone className="h-[18px] w-[18px]" aria-hidden />
-                      <span className="absolute -right-0.5 -top-0.5 flex h-2.5 w-2.5" aria-hidden>
-                        <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-300 opacity-70" />
-                        <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-emerald-300 ring-2 ring-[#02665e]" />
-                      </span>
-                    </span>
-                    <div className="min-w-0 lg:mt-4">
-                      <h2 id="latest-updates-heading" className="m-0 text-[18px] font-bold leading-tight tracking-tight sm:text-[21px] lg:text-[24px]">
-                        Latest updates
-                      </h2>
-                      <p className="m-0 mt-0.5 truncate text-[12.5px] text-white/70 lg:mt-2 lg:whitespace-normal lg:text-[14px] lg:leading-relaxed">
-                        New features and news from NoLSAF<span className="hidden lg:inline">, so you always know what just got better.</span>
-                      </p>
-                    </div>
-                  </div>
-                  <Link
-                    href="/updates"
-                    className="group inline-flex h-9 shrink-0 items-center gap-1 rounded-lg bg-white px-3 text-[13px] font-semibold text-[#02665e] no-underline transition-colors hover:bg-emerald-50 hover:no-underline lg:mt-5 lg:h-10 lg:px-4 lg:text-[13.5px]"
-                  >
-                    <span className="lg:hidden">View all</span>
-                    <span className="hidden lg:inline">See all updates</span>
-                    <ChevronRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" aria-hidden />
-                  </Link>
-                </div>
-
-                {/* Right (large screens): the latest three as a small timeline, with what each says and how recent it is */}
-                {latestUpdatePreviews.length > 0 && (
-                  <ol className="relative m-0 hidden list-none p-0 lg:block">
-                    <span aria-hidden className="absolute bottom-8 left-[13px] top-8 w-px bg-white/20" />
-                    {latestUpdatePreviews.map((u, index) => {
-                      const date = new Date(u.createdAt);
-                      const valid = !Number.isNaN(date.getTime());
-                      const days = valid ? Math.floor((Date.now() - date.getTime()) / 86_400_000) : null;
-                      const isRecent = days != null && days < 30;
-                      const when = days == null ? "" : days <= 0 ? "Today" : days === 1 ? "Yesterday" : days < 30 ? `${days} days ago` : date.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "Africa/Dar_es_Salaam" });
-                      return (
-                        <li key={u.id} className={index > 0 ? "mt-2" : ""}>
-                          <Link href="/updates" className="group/item relative flex items-center gap-3.5 no-underline hover:no-underline">
-                            <span
-                              aria-hidden
-                              className={`relative z-10 flex h-[27px] w-[27px] shrink-0 items-center justify-center rounded-md text-[11px] font-bold ring-4 ring-[#02665e] ${
-                                index === 0 ? "bg-emerald-300 text-[#013d38]" : "bg-white/15 text-white/80"
-                              }`}
-                            >
-                              {index + 1}
-                            </span>
-                            <span className="flex min-w-0 flex-1 items-center gap-3 rounded-lg bg-black/15 px-3.5 py-2.5 ring-1 ring-inset ring-white/10 transition-colors group-hover/item:bg-black/25 group-hover/item:ring-white/25">
-                              <span className="min-w-0 flex-1">
-                                <span className="flex items-center gap-2">
-                                  <span className="truncate text-[14px] font-semibold text-white">{u.title}</span>
-                                  {isRecent && <span className="shrink-0 rounded bg-emerald-300 px-1.5 py-px text-[10.5px] font-bold text-[#013d38]">New</span>}
-                                </span>
-                                {u.excerpt ? <span className="mt-0.5 block truncate text-[12.5px] text-white/65">{u.excerpt}</span> : null}
-                                {when ? <span className="mt-0.5 block text-[11.5px] text-white/45">{when}</span> : null}
-                              </span>
-                              <ChevronRight className="h-4 w-4 shrink-0 text-white/40 transition group-hover/item:translate-x-0.5 group-hover/item:text-white" aria-hidden />
-                            </span>
-                          </Link>
-                        </li>
-                      );
-                    })}
-                  </ol>
-                )}
-              </div>
-            </section>
-          </ScrollReveal>
-          <ScrollReveal direction="up" delay={0.1}>
-            <LatestUpdate hideTitle />
-          </ScrollReveal>
+          <HomeUpdates />
 
           <ScrollReveal direction="up" delay={0.15}>
             <PodcastSection />

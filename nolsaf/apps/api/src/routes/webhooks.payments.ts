@@ -1,3 +1,4 @@
+import { callbackTrace } from "../lib/security/callbackEvidence.js";
 // apps/api/src/routes/webhooks.payments.ts
 import { Router } from "express";
 import { prisma } from "@nolsaf/prisma";
@@ -21,7 +22,7 @@ import { invalidateOwnerReports } from "../lib/cache.js";
 import { sendSms } from "../lib/sms.js";
 import { sendMail } from "../lib/mailer.js";
 import { getBookingReceivedEmail, getTourBookingConfirmedEmail, getGroupStayConfirmedEmail, getOwnerNewBookingEmail, getOperatorTourBookedEmail } from "../lib/bookingEmailTemplates.js";
-import { generateBookingReservationPdf } from "../lib/bookingPdfGen.js";
+import { generateBookingTicketPdf } from "../lib/pdfDocuments.js";
 import { stayBookingStyle } from "../lib/stayBookingStyle.js";
 import { notifyAdmins, notifyUser } from "../lib/notifications.js";
 import { notifyAgencyPartnerAboutGroup } from "../lib/salesAgencyGroups.js";
@@ -301,42 +302,42 @@ async function notifyTravellerInvoicePaid(updatedInvoice: any, sourceInvoice: an
     const roomsQty = Math.max(1, Number((booking as any).roomsQty ?? 1));
     const code = await generateBookingCodeForBooking(bookingId);
     const bookingCode = code.code;
-    const refCode = bookingCode ?? `BK-${bookingId}`;
+    const refCode = bookingCode;
     context = { refCode, guestEmail: !!guestEmail, guestPhone: !!guestPhone };
 
-    const pdfData = {
+    const stay = {
       guestName,
       propertyName: String(booking.property?.title || "your property"),
-      bookingId,
       bookingCode,
       checkIn: booking.checkIn,
       checkOut: booking.checkOut,
       totalAmount: totalPaid,
-      roomsQty,
       bookingStyle: stayBookingStyle(booking.property?.roomsSpec),
-      currency,
-      paidAt: updatedInvoice.paidAt ?? new Date(),
     };
 
-    const [{ subject, html }, reservationPdf] = await Promise.all([
-      Promise.resolve(getBookingReceivedEmail({
-        guestName: pdfData.guestName,
-        propertyName: pdfData.propertyName,
-        bookingId: pdfData.bookingId,
-        bookingCode: pdfData.bookingCode,
-        checkIn: pdfData.checkIn,
-        checkOut: pdfData.checkOut,
-        totalAmount: pdfData.totalAmount,
-        roomsQty: pdfData.roomsQty,
-        bookingStyle: pdfData.bookingStyle,
-      })),
-      generateBookingReservationPdf(pdfData),
-    ]);
+    const { subject, html } = getBookingReceivedEmail({
+      ...stay,
+      bookingId,
+      roomsQty,
+    });
 
     if (guestEmail) {
-      await sendMail(guestEmail, subject, html, [
-        { filename: `NolSAF-Booking-${refCode}.pdf`, content: reservationPdf },
-      ], { replyTo: "bookings@nolsaf.com" });
+      // The code is in the email itself, so a PDF problem must not stop it.
+      const pdf = await generateBookingTicketPdf({
+        ...stay,
+        guestPhone,
+        propertyLocation: [booking.property?.city, booking.property?.district, booking.property?.regionName].filter(Boolean).join(", ") || null,
+        rooms: roomsQty,
+        currency,
+        paidAt: updatedInvoice.paidAt ?? new Date(),
+        receiptNumber: updatedInvoice.receiptNumber ?? null,
+      }).catch((error: any) => {
+        console.warn("[PAYMENT_CONFIRMED] Booking PDF failed; the email is still sent:", error?.message || String(error));
+        return null;
+      });
+      await sendMail(guestEmail, subject, html,
+        pdf ? [{ filename: `NoLSAF-Booking-${refCode}.pdf`, content: pdf }] : undefined,
+        { replyTo: "bookings@nolsaf.com" });
     }
 
     if (guestPhone) {
@@ -1207,6 +1208,8 @@ export function callbackFieldNames(payload: any): string {
  * AzamPay checkout callback (MNO and bank). See authenticateAzamPayWebhook.
  */
 router.post("/azampay", webhookLimiter, async (req: any, res) => {
+  const trace = callbackTrace(req, "Collections");
+  let eventUpdated = false;
   try {
     const diagIp = String(req.ip || "");
     const diagCt = req.header("content-type") || "";
@@ -1232,6 +1235,7 @@ router.post("/azampay", webhookLimiter, async (req: any, res) => {
       .split(",").map((s) => s.trim()).filter(Boolean);
     if (!arrivedThroughEdgeProxy(req.headers || {}) && !isWebhookIpAllowed(diagIp, allowedIps)) {
       console.warn(`[AzamPay Webhook] rejected: IP not allowlisted (ip=${diagIp}, allowlistSize=${allowedIps.length})`);
+      trace.flag("Authentication failed", "Source IP outside the configured allowlist");
       return res.status(403).json({ ok: false, error: "forbidden" });
     }
 
@@ -1239,6 +1243,7 @@ router.post("/azampay", webhookLimiter, async (req: any, res) => {
     const ct = diagCt;
     if (!ct.includes("application/json") && !ct.includes("text/plain")) {
       console.warn(`[AzamPay Webhook] rejected: unsupported content-type "${ct}" (ip=${diagIp})`);
+      trace.flag("Invalid payload", "Unsupported content type");
       return res.status(415).json({ ok: false, error: "Unsupported content type" });
     }
 
@@ -1260,12 +1265,28 @@ router.post("/azampay", webhookLimiter, async (req: any, res) => {
       console.warn(
         `[AzamPay Webhook] rejected: ${auth.reason} (ip=${diagIp}, throughEdge=${throughEdge}, fields=${refusedFields})`
       );
+      trace.signature = diagSigHeader ? (auth.status === 500 ? "Not checked" : "Invalid") : "Missing";
+      trace.flag(auth.status === 500 ? "Integration error" : "Authentication failed", auth.reason);
+      try {
+        const body = JSON.parse(rawBody);
+        trace.references(body.transactionId ?? body.id ?? body.reference, body.externalId ?? body.referenceId ?? body.orderId ?? body.utilityref);
+      } catch { /* No usable identifiers. */ }
       return res.status(auth.status).json({ ok: false, error: auth.error });
     }
     console.info(`[AzamPay Webhook] authenticated by ${auth.method} (ip=${diagIp}, throughEdge=${throughEdge})`);
 
-    const payload = JSON.parse(rawBody);
-    console.info(`[AzamPay Webhook] fields=${callbackFieldNames(payload)}`);
+    trace.signature = auth.method === "SIGNATURE" ? "Verified" : "Not supplied";
+    trace.authentication = { SIGNATURE: "Signature verified", SOURCE_IP: "Trusted source IP", URL_TOKEN: "Callback token verified" }[auth.method];
+    let payload: any;
+    try {
+      payload = JSON.parse(rawBody);
+      if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw new Error();
+    } catch {
+      trace.flag("Invalid payload", "Expected a JSON object");
+      return res.status(400).json({ ok: false, error: "bad request" });
+    }
+    trace.references(payload.transactionId ?? payload.id ?? payload.reference, payload.externalId ?? payload.referenceId ?? payload.orderId ?? payload.utilityref);
+    console.info(`[AzamPay Webhook fields=${callbackFieldNames(payload)}`);
 
     // ── Optional timestamp replay protection ────────
     if (process.env.AZAMPAY_WEBHOOK_ENFORCE_TIMESTAMP === "true") {
@@ -1274,6 +1295,7 @@ router.post("/azampay", webhookLimiter, async (req: any, res) => {
         const tsMs = Number(tsRaw) < 1e12 ? Number(tsRaw) * 1000 : Number(tsRaw);
         if (Number.isFinite(tsMs) && Math.abs(Date.now() - tsMs) > 5 * 60 * 1000) {
           console.warn("[Webhook] Stale timestamp rejected");
+          trace.flag("Timing anomaly", "Timestamp outside the five-minute tolerance");
           return res.status(400).json({ ok: false, error: "stale_request" });
         }
       }
@@ -1295,6 +1317,7 @@ router.post("/azampay", webhookLimiter, async (req: any, res) => {
       normalizedStatus = "SUCCESS";
     }
     if (normalizedStatus === "SUCCESS" && (!Number.isSafeInteger(amount) || amount <= 0)) {
+      trace.flag("Invalid payload", "Invalid amount on successful payment");
       return res.status(400).json({ ok: false, error: "Invalid successful payment amount" });
     }
     const webhookCurrency = String(payload.currency || "TZS").toUpperCase();
@@ -1310,6 +1333,7 @@ router.post("/azampay", webhookLimiter, async (req: any, res) => {
       : null;
 
     if (!eventId) {
+      trace.flag("Invalid payload", "Missing event or transaction ID");
       return res.status(400).json({ ok: false, error: "Missing eventId/transactionId" });
     }
 
@@ -1317,6 +1341,8 @@ router.post("/azampay", webhookLimiter, async (req: any, res) => {
     const existing = await prisma.paymentEvent.findFirst({
       where: { provider: "AZAMPAY", eventId: eventId.toString() },
     });
+
+    if (existing) trace.link("payment", existing.id);
 
     // Seeing this event before does NOT mean it was settled. The event row is
     // written before markInvoicePaid / markTourBookingPaid / markGroupBookingDepositPaid
@@ -1330,11 +1356,13 @@ router.post("/azampay", webhookLimiter, async (req: any, res) => {
     if (seenBefore && normalizedStatus === "SUCCESS" && priorPayload?.webhookVerified === true &&
       (Number(priorPayload.webhookAmount) !== amount || String(priorPayload.webhookCurrency || "TZS").toUpperCase() !== webhookCurrency)) {
       console.error("[AzamPay Webhook] conflicting amount or currency for signed replay", { eventId: String(eventId), paymentEventId: existing?.id });
+      trace.flag("Reconciliation needed", "Repeated transaction conflicts with the recorded amount or currency");
       return res.status(409).json({ ok: false, error: "Conflicting provider event" });
     }
 
     if (existing && (!seenBefore || (normalizedStatus === "SUCCESS" && priorPayload?.webhookVerified !== true))) {
       // Status changed (e.g. PENDING → SUCCESS): update in place
+      trace.impact = "Update attempted. Verify the payment event.";
       const updated = await prisma.paymentEvent.update({
         where: { id: existing.id },
         data:  {
@@ -1353,6 +1381,9 @@ router.post("/azampay", webhookLimiter, async (req: any, res) => {
       // Still run the paid-invoice logic below using the updated record id
       // by falling through with `recorded = updated`
       Object.assign(existing, updated);
+      eventUpdated = true;
+      trace.link("payment", updated.id);
+      trace.impact = "Payment event updated. Check settlement separately.";
     }
 
     // AzamPay's MNO callback does not reliably echo `externalId` (our paymentRef),
@@ -1514,6 +1545,7 @@ router.post("/azampay", webhookLimiter, async (req: any, res) => {
     }
 
     // Record the payment event (only if not already existing)
+    if (!existing) trace.impact = "Write attempted. Verify the payment event.";
     const recorded = existing ?? await prisma.paymentEvent.create({
       data: {
         provider:       "AZAMPAY",
@@ -1541,11 +1573,15 @@ router.post("/azampay", webhookLimiter, async (req: any, res) => {
       },
     });
 
+    trace.link("payment", recorded.id);
+    if (!existing) trace.impact = "Payment event created. Check settlement separately.";
+    else if (!eventUpdated) trace.impact = "Existing event found. Settlement changes unknown.";
     // Money arrived and we cannot tell what it was for. Previously this wrote a
     // PaymentEvent with all three foreign keys null and surfaced nowhere, so the
     // customer was charged and nobody knew. Alert on the first delivery only
     // (a repeat with no target is acked above, before reaching here).
     if (normalizedStatus === "SUCCESS" && !invoice && !tourBooking && !groupBooking && !nrmsPaymentToken) {
+      trace.flag("Reconciliation needed", "Successful payment has no matching booking or invoice");
       console.error(
         `[WEBHOOK] UNMATCHED successful payment: paymentEvent=${recorded.id} amount=${amount} ` +
         `channel=${paymentChannel ?? "UNKNOWN"}. External references and payer details are retained only in restricted records.`
@@ -1588,6 +1624,7 @@ router.post("/azampay", webhookLimiter, async (req: any, res) => {
         // the event and tell admins so it can be chased or written off deliberately.
         await recordPaymentVariance(recorded.id, want, amount, `invoice ${invoice.id}`);
       } else {
+        trace.flag("Reconciliation needed", "Invoice amount mismatch. Invoice not marked paid by this callback.");
         // Suspicious underpayment — log with enough detail for admin investigation.
         console.warn(
           `[WEBHOOK] Amount mismatch on invoice ${invoice?.id ?? "?"}: ` +
@@ -1609,6 +1646,8 @@ router.post("/azampay", webhookLimiter, async (req: any, res) => {
         }, "AzamPay NRMS");
       } catch (nrmsError: any) {
         const message = String(nrmsError?.message || "");
+        if (message.includes("AMOUNT_MISMATCH")) trace.flag("Reconciliation needed", "NRMS amount mismatch");
+        else trace.flag("Processing error", "NRMS reconciliation failed");
         if (!message.includes("AMOUNT_MISMATCH")) console.error("[Webhook] NRMS reconciliation failed:", message || nrmsError);
       }
     }
@@ -1626,6 +1665,7 @@ router.post("/azampay", webhookLimiter, async (req: any, res) => {
         const result = await markTourBookingPaid(tourBooking.id, amount, "AZAMPAY");
         const tourWant = Math.round(Number(tourBooking.grossAmount || 0));
         if (!result.ok && result.reason === "amount_mismatch") {
+          trace.flag("Reconciliation needed", "Amount mismatch on tour booking");
           console.warn(
             `[WEBHOOK] Amount mismatch on tour booking ${tourBooking.id}: received ${amount} TZS.`
           );
@@ -1634,6 +1674,7 @@ router.post("/azampay", webhookLimiter, async (req: any, res) => {
           await recordPaymentVariance(recorded.id, tourWant, amount, `Tour booking ${tourBooking.id}`);
         }
       } catch (tourErr) {
+        trace.flag("Processing error", "Could not complete tour payment processing");
         console.error(`[WEBHOOK] Failed to confirm tour booking ${tourBooking.id}:`, (tourErr as any)?.message ?? tourErr);
       }
     }
@@ -1644,6 +1685,7 @@ router.post("/azampay", webhookLimiter, async (req: any, res) => {
         const result = await markGroupBookingDepositPaid(groupBooking, amount, "AZAMPAY");
         const groupWant = Math.round(Number(groupBooking.depositAmount || 0));
         if (!result.ok && result.reason === "amount_mismatch") {
+          trace.flag("Reconciliation needed", "Amount mismatch on group booking deposit");
           console.warn(
             `[WEBHOOK] Amount mismatch on group booking deposit ${groupBooking.id}: ` +
             `expected ${groupWant} TZS, received ${amount} TZS.`
@@ -1653,6 +1695,7 @@ router.post("/azampay", webhookLimiter, async (req: any, res) => {
           await recordPaymentVariance(recorded.id, groupWant, amount, `Group booking ${groupBooking.id}`);
         }
       } catch (groupErr) {
+        trace.flag("Processing error", "Could not complete group payment processing");
         console.error(`[WEBHOOK] Failed to mark group booking ${groupBooking.id} deposit as paid:`, (groupErr as any)?.message ?? groupErr);
       }
     }
@@ -1664,6 +1707,7 @@ router.post("/azampay", webhookLimiter, async (req: any, res) => {
     } else {
       console.error("AzamPay webhook error:", e?.message ?? "unknown");
     }
+    if (!trace.classification) trace.flag("Processing error", "Collection handler failed. Check server logs.");
     return res.status(400).json({ ok: false, error: "bad request" });
   }
 });

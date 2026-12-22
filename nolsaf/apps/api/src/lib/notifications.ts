@@ -11,6 +11,10 @@ export async function notifyAdmins(template: string, data: any) {
   try {
     const isOwnerAccountChange = template.startsWith("owner_account_");
     const notificationTemplates: Record<string, { title: string; body: string }> = {
+      admin_access_granted: {
+        title: "A new admin was added",
+        body: `${data.by || "An admin"} gave ${data.name || "a user"} admin access. Reason: ${data.reason || "not given"}. If you did not expect this, remove the access straight away.`
+      },
       booking_guest_code_overdue: {
         title: "Guest code request still waiting",
         body: `A guest check-in code request for booking ${data.bookingReference || ""}${data.propertyTitle ? ` at "${data.propertyTitle}"` : ""} has waited ${data.minutesOpen || 30} minutes. The guest may be at the desk now. Handle it under Bookings, guest code requests.`
@@ -173,14 +177,22 @@ export async function notifyAdmins(template: string, data: any) {
         body: `A landlord did not pay a long-stay claim within 14 days. Their long stays are paused and the claim will be taken from their next long-stay payout. See Long stays, Claims.`
         },
         long_stay_payout_ready: {
-        title: data.mismatch ? "Long-stay payout to review" : "Long-stay payout to approve",
-        body: data.auto
+        title: data.ownerRequest ? "Owner requested a TZS payout" : data.lateHandover ? "Check a late handover balance" : data.mismatch ? "Long-stay payout to review" : "Long-stay payout to approve",
+        body: data.ownerRequest ? `Review the owner request for ${data.tenancyRef} in Long stays, Tenancies, Payouts.` : data.lateHandover ? `A confirmation after move-in differs from the lease balance (${data.tenancyRef}). Review both declarations and check the existing payout status.` : data.auto
           ? `${data.count || 1} long-stay move-in${Number(data.count) === 1 ? " was" : "s were"} confirmed by one side after 72 hours. Review and approve the landlord payouts in Long stays, Tenancies.`
           : `Move-in is confirmed for "${data.propertyTitle || "a home"}".${data.mismatch ? " The balance confirmed did not match the lease, so check it first." : ""} Approve the landlord payout in Long stays, Tenancies.`
         },
         long_stay_dispute_opened: {
         title: "Long-stay problem reported",
         body: `The ${data.side === "TENANT" ? "tenant" : "landlord"} of "${data.propertyTitle || "a home"}" reported a problem: "${data.reason || ""}". The tenancy and payout are frozen. Decide it in Long stays, Tenancies.`
+        },
+        long_stay_dispute_reply: {
+        title: "Long-stay problem answered",
+        body: `The ${data.side === "TENANT" ? "tenant" : "landlord"} of "${data.propertyTitle || "a home"}" answered the reported problem. Both sides are heard: decide it in Long stays, Tenancies.`
+        },
+        long_stay_dispute_late: {
+        title: "Long-stay problem past its decision time",
+        body: `The problem at "${data.propertyTitle || "a home"}" has waited more than 5 working days, with the booking and money frozen. Decide it in Long stays, Tenancies.`
         },
         long_stay_emergency_reported: {
         title: "Long-stay emergency reported",
@@ -209,8 +221,8 @@ export async function notifyAdmins(template: string, data: any) {
         body: `"${data.propertyTitle || "A nightly listing"}" ${data.changed ? "changed its monthly terms" : "wants to also rent by the month"}. Review the monthly part on the listing. The nightly listing stays on sale.`
         },
         long_stay_inspection_needed: {
-        title: "Long-stay home to inspect",
-        body: `"${data.propertyTitle || "A long-stay home"}" has an on-site inspection request. Assign a Sales Partner in Long stays, Inspections.`
+        title: data.corrections ? "Owner submitted inspection corrections" : "Long-stay home to inspect",
+        body: data.corrections ? `Review the corrections for ${data.propertyTitle || "this home"} in Long stays, Inspections.` : `"${data.propertyTitle || "A long-stay home"}" has an on-site inspection request. Assign a Sales Partner in Long stays, Inspections.`
         },
         long_stay_inspection_report: {
         title: "Inspection report to review",
@@ -251,6 +263,10 @@ export async function notifyAdmins(template: string, data: any) {
         sales_visit_request_new: {
           title: "Owner asked for a visit",
           body: `${data.contactName || "An owner"} asked for a NoLSAF visit to ${data.propertyName || "their property"} in ${data.location || "an unnamed place"}${data.regionName ? ` (${data.regionName})` : " (no region chosen)"}. Request ${data.ref || ""}. ${data.regionLead ? "The regional lead was told too; assign it if they have not." : "Assign a Sales Partner in Sales, Visit requests."}`
+        },
+        sales_line_requested: {
+          title: `Partner asks to sell ${data.lineLabel || "another line"}`,
+          body: `${data.partnerName || "A sales partner"}${data.agentCode ? ` (${data.agentCode})` : ""} asks NoLSAF to switch on ${data.lineLabel || "another line"}. Open the partner and change their lines; they are told at once.`
         },
         sales_team_at_risk: {
           title: "Sales team at risk",
@@ -561,9 +577,13 @@ export async function notifyOwner(ownerId: number, template: string, data: any) 
         title: "Your home passed inspection",
         body: `"${data.propertyTitle || "Your home"}" passed the NoLSAF inspection. It shows as inspected by NoLSAF for a year.`
       },
+      long_stay_reinspection_requested: {
+        title: "Reinspection requested",
+        body: `NoLSAF opened a follow-up visit for ${data.propertyTitle || "your home"}. Follow progress in Long stays, Homes & availability.`
+      },
       long_stay_inspection_failed: {
         title: "Your home did not pass inspection",
-        body: `"${data.propertyTitle || "Your home"}" did not pass the NoLSAF inspection.${data.note ? ` ${data.note}` : ""} Fix it and NoLSAF will inspect it again.`
+        body: `"${data.propertyTitle || "Your home"}" did not pass the NoLSAF inspection.${data.note ? ` ${data.note}` : ""} Open Long stays, Homes & availability to submit corrections and photos.`
       },
       long_stay_cancelled_owner: {
         title: "Long stay cancelled by the tenant",
@@ -595,7 +615,46 @@ export async function notifyOwner(ownerId: number, template: string, data: any) 
       },
       long_stay_moved_in_owner: {
         title: "Move-in confirmed",
-        body: `Move-in at "${data.propertyTitle || "your home"}" is confirmed. NoLSAF reviews and sends your first-month payout next.`
+        body: `Move-in at "${data.propertyTitle || "your home"}" is confirmed${data.by === "AUTO" ? " automatically, because one side did not answer within 72 hours" : data.by === "ADMIN" ? " by NoLSAF" : ""}. ${data.review
+          ? data.mismatch ? "The balance you received and the balance the tenant paid do not match, so NoLSAF checks this before sending your first-month payout." : "NoLSAF is checking this booking before sending your first-month payout."
+          : "NoLSAF reviews and sends your first-month payout next."}`
+      },
+      long_stay_payout_paid: {
+        title: "Long-stay payout sent",
+        body: `NoLSAF sent your first-month payout${data.propertyTitle ? ` for "${data.propertyTitle}"` : ""}${data.amount ? ` (TSh ${Number(data.amount).toLocaleString("en-US")})` : ""}. Reference ${data.reference || ""}. Confirm in Long stays when you receive it.`
+      },
+      long_stay_payout_failed_owner: {
+        title: "Long-stay payout did not go through",
+        body: `Your first-month payout for "${data.propertyTitle || "your home"}" did not reach your account. The money is still with NoLSAF. Check your payout account and ask for the payout again in Long stays.`
+      },
+      long_stay_problem_owner: {
+        title: "Booking under review",
+        body: `${data.problem ? `This problem was reported for "${data.propertyTitle || "your home"}": ${data.problem}.` : `A problem was reported for "${data.propertyTitle || "your home"}".`} ${data.replyBy ? `Give your side by ${data.replyBy}, before NoLSAF decides.` : "NoLSAF is reviewing it and will tell you the decision."}${data.payoutHeld ? " Your first-month payout waits until then." : ""}`
+      },
+      long_stay_issue_owner: {
+        title: "Your tenant needs something fixed",
+        body: `The tenant of "${data.propertyTitle || "your home"}" reported: ${data.problem || "a problem"}. Agree on the fix with them by message in Long stays.`
+      },
+      long_stay_report_closed_owner: {
+        title: "Problem report closed",
+        body: `NoLSAF closed the report "${data.problem || "Problem"}" for "${data.propertyTitle || "your home"}": ${data.outcome || "decided by NoLSAF"}.`
+      },
+      long_stay_decision_owner: {
+        title: "NoLSAF decided on your booking",
+        body: `${data.to === "ENDED" ? "The stay at" : "The booking for"} "${data.propertyTitle || "your home"}" ${data.to === "CANCELLED" ? "was cancelled" : data.to === "ENDED" ? "was ended" : "continues"}. ${data.money === "REFUND_DUE"
+          ? "The first month goes back to the tenant."
+          : data.money === "REVIEW" ? "The first month stays held while NoLSAF finishes its review."
+          : data.money === "READY" ? "The hold on the first month is lifted. Your payout follows the normal steps." : "Your first-month payout is not changed."}`
+      },
+      long_stay_request_withdrawn_owner: {
+        title: "Tenant withdrew",
+        body: `The tenant withdrew their reservation for "${data.propertyTitle || "your home"}" before paying. Those dates are open again.`
+      },
+      long_stay_access_owner: {
+        title: data.state === "ON" ? "Long stays are on" : data.state === "PAUSED" ? "Long stays paused" : "Long stays are off",
+        body: data.state === "ON"
+          ? "NoLSAF switched on long stays for your account. You can rent your homes by the month."
+          : `NoLSAF ${data.state === "PAUSED" ? "paused" : "switched off"} long stays for your account${data.reason ? `: ${data.reason}` : ""}. Contact NoLSAF support if you have a question.`
       },
       long_stay_confirm_move_in_owner: {
         title: "Confirm the move-in",
@@ -1207,9 +1266,23 @@ export async function createUserNotification(db: Pick<Prisma.TransactionClient, 
         title: "Confirm your move-in",
         body: `The landlord confirmed move-in at "${data.propertyTitle || "the home"}". Confirm on your side too, or report a problem, within 72 hours.`
       },
-      long_stay_payout_paid: {
-        title: "Long-stay payout sent",
-        body: `NoLSAF sent your first-month payout${data.propertyTitle ? ` for "${data.propertyTitle}"` : ""}${data.amount ? ` (${Number(data.amount).toLocaleString("en-US")})` : ""}. Reference ${data.reference || ""}.`
+      long_stay_problem: {
+        title: "Booking under review",
+        body: `${data.problem ? `This problem was reported for "${data.propertyTitle || "your home"}": ${data.problem}.` : `A problem was reported for "${data.propertyTitle || "your home"}".`} ${data.replyBy ? `Give your side in Long stays by ${data.replyBy}, before NoLSAF decides.` : "NoLSAF is reviewing it and will tell you the decision."}`
+      },
+      long_stay_decision: {
+        title: "NoLSAF decided on your booking",
+        body: `Your ${data.to === "ENDED" ? "stay at" : "booking for"} "${data.propertyTitle || "the home"}" ${data.to === "CANCELLED" ? "was cancelled" : data.to === "ENDED" ? "was ended" : "continues"}.${data.money === "REFUND_DUE"
+          ? " NoLSAF will send the first month back to you."
+          : data.money === "REVIEW" ? " The first month stays held while NoLSAF finishes its review." : ""}`
+      },
+      long_stay_report_closed: {
+        title: "Your report was closed",
+        body: `NoLSAF closed your report "${data.problem || "Problem"}" for "${data.propertyTitle || "your home"}": ${data.outcome || "decided by NoLSAF"}.`
+      },
+      long_stay_refund_sent: {
+        title: "Refund sent",
+        body: `NoLSAF sent your refund${data.amountText ? ` of ${data.amountText}` : ""}${data.propertyTitle ? ` for "${data.propertyTitle}"` : ""}. Reference ${data.reference || ""}. Your bank may take a few days to show it.`
       },
       long_stay_payment_expired: {
         title: "Lease closed, not paid",

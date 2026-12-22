@@ -59,10 +59,10 @@ export type MentionTone = "onBrand" | "twiga" | "agent" | "light";
 const TONES: Record<MentionTone, string> = {
   // on the visitor's own green bubble
   onBrand: "bg-white/15 text-white hover:bg-white/25",
-  // dark Twiga surface
-  twiga: "bg-emerald-400/10 text-emerald-200 ring-1 ring-inset ring-emerald-400/25 hover:bg-emerald-400/20",
-  // dark support surface
-  agent: "bg-amber-400/10 text-amber-100 ring-1 ring-inset ring-amber-400/25 hover:bg-amber-400/20",
+  // Twiga's light green bubble
+  twiga: "bg-white text-[#02665e] ring-1 ring-inset ring-[#02665e]/30 hover:bg-[#02665e]/10",
+  // support's light amber bubble
+  agent: "bg-white text-amber-900 ring-1 ring-inset ring-amber-400 hover:bg-amber-100",
   // light admin console
   light: "bg-[#02665e]/[0.08] text-[#02665e] ring-1 ring-inset ring-[#02665e]/20 hover:bg-[#02665e]/15",
 };
@@ -70,16 +70,16 @@ const TONES: Record<MentionTone, string> = {
 /**
  * Render text with mention tokens as linked chips.
  * `openInNewTab` for the admin console, where leaving the case file would lose
- * the reply draft.
+ * the reply draft. `trip` is the dates a reply was about, so a stay opens on them.
  */
-export function renderWithMentions(text: string, tone: MentionTone, openInNewTab = false): ReactNode[] {
+export function renderWithMentions(text: string, tone: MentionTone, openInNewTab = false, trip?: string | null): ReactNode[] {
   return parseMentions(text).map((part, i) => {
     if (part.type === "text") return part.value;
     const Icon = part.kind === "property" ? Building2 : MapPin;
     return (
       <a
         key={`m-${i}`}
-        href={part.href}
+        href={trip && part.kind === "property" ? `${part.href}?${trip}` : part.href}
         target={openInNewTab ? "_blank" : undefined}
         rel={openInNewTab ? "noopener noreferrer" : undefined}
         title={part.kind === "property" ? `Open ${part.label}` : `Stays in ${part.label}`}

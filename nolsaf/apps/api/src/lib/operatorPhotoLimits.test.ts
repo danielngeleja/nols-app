@@ -4,9 +4,9 @@ import { operatorPhotoLimit, photoLimitBreaches } from "./operatorPhotoLimits.js
 const many = (n: number, prefix = "u") => Array.from({ length: n }, (_, i) => `https://img/${prefix}${i}.jpg`);
 
 describe("operator photo limits", () => {
-  it("allows 1 logo, 8 proof items and 3 everywhere else", () => {
+  it("allows 1 logo and 3 everywhere else", () => {
     expect(operatorPhotoLimit("logo")).toBe(1);
-    expect(operatorPhotoLimit("proof")).toBe(8);
+    expect(operatorPhotoLimit("proof")).toBe(3);
     expect(operatorPhotoLimit("vehicles")).toBe(3);
     expect(operatorPhotoLimit("anything-new")).toBe(3);
   });

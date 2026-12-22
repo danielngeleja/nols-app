@@ -27,6 +27,7 @@ import {
 import { storeSalesContractPdf } from "../lib/salesContractStorage.js";
 import { DISTRIBUTION_REFERRAL_DEFAULT_RATE, DISTRIBUTION_REFERRAL_RATE_MAX } from "../lib/salesDistributionReferral.js";
 import { SALES_LINES, SALES_LINE_LABELS, checkSalesLines, formatSalesLines, partnerLines } from "../lib/salesLines.js";
+import { settleLineRequests } from "../lib/salesLineRequest.js";
 import { approveInviteInPromotion, joinTeamOnActivation } from "../lib/salesTeamInvites.js";
 import { earningRef, leadRef, propertyRef } from "../lib/salesReference.js";
 import { clearBoardCache } from "../lib/salesLeaderboard.js";
@@ -1026,6 +1027,9 @@ router.put("/partners/:id/lines", asyncHandler(async (req: AuthedRequest, res: R
   await db.salesPartnerProfile.update({ where: { id }, data: { salesLines: next } });
   await audit(req, "SALES_PARTNER_LINES_CHANGED", "SALES_PARTNER", { lines: before }, { lines: checked.lines, agentCode: partner.agentCode, reason: parsed.data!.reason }, id);
   const added = checked.lines.filter((l) => !before.includes(l)).map((l) => SALES_LINE_LABELS[l]);
+  // Close the partner's own request for a line just switched on. The change itself is already saved.
+  await settleLineRequests(db, id, checked.lines.filter((l) => !before.includes(l)), Number(req.user?.id) || null)
+    .catch((error) => console.error("[sales] could not close line requests:", error?.message ?? error));
   const removed = before.filter((l) => !checked.lines.includes(l)).map((l) => SALES_LINE_LABELS[l]);
   await notifyUser(partner.userId, "sales_partner_lines_changed", {
     added: added.join(", ") || null,

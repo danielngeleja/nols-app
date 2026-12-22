@@ -60,6 +60,8 @@ export interface TwigaEntry {
   patterns: RegExp[];
   /** If any of these match, the entry is skipped. Use to carve a specific entry out of a broad one. */
   exclude?: RegExp[];
+  /** Only a pattern hit counts, never a similar word. For entries that would be rude to get wrong. */
+  exactOnly?: boolean;
   answer: TwigaAnswer;
   /** Deep links rendered as buttons under the answer. */
   links?: TwigaLink[];

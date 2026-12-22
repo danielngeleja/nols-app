@@ -89,7 +89,7 @@ function findFuzzy(input: string, entries: TwigaEntry[], ctx: TwigaContext): Twi
   let best: (TwigaMatch & { rank: number }) | null = null;
 
   for (const entry of entries) {
-    if (!isEligible(entry, ctx)) continue;
+    if (entry.exactOnly || !isEligible(entry, ctx)) continue;
     if (entry.exclude?.some((rx) => rx.test(input))) continue;
 
     for (const rx of entry.patterns) {
