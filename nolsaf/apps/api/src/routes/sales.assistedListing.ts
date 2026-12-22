@@ -376,7 +376,7 @@ router.post("/leads/:id/assisted-listing", blockImpersonated as RequestHandler, 
     const row = await db.salesAssistedListing.findUnique({ where: { id: result.assistedId }, select: listingSelect });
     return res.status(201).json({ listing: serializeListing(row), noticeSent: smsSent });
   } catch (error: any) {
-    if (error instanceof AssistedListingError) return res.status(error.status).json({ error: error.message });
+    if (error instanceof AssistedListingError) return res.status(error.status).json({ error: error.message, ...(error.field ? { field: error.field } : {}) });
     if (error?.code === "P2002") return res.status(409).json({ error: "A listing has already been started for this lead, or that phone or email is taken. Reload and check." });
     throw error;
   }

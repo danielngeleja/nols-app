@@ -48,7 +48,7 @@ import {
 } from "../lib/salesDistributionReferral.js";
 import { loadPartnerIdentity, partnerOwnsPropertyReason } from "../lib/salesSelfDealing.js";
 import { SALES_LINE_LABELS, hasLine, lineForRentalMode, missingLineMessage, partnerLines, rentalModesFor, type SalesLine } from "../lib/salesLines.js";
-import { MAX_TOURS, isTourBlocked, liveCollectionTours, resolveBookableTour, tourBlocks, tourCard, tourCommissionPercent } from "../lib/salesDistributionTours.js";
+import { MAX_TOURS, isTourBlocked, liveCollectionTours, resolveBookableTour, tourBlocks, tourCard, tourCards, tourCommissionPercent } from "../lib/salesDistributionTours.js";
 import { approvedOperatorProfile, bookablePackages, parseTourKey, partnerIsOperatorReason, tourKey } from "../lib/salesAgencyTours.js";
 
 const db = prisma as any;
@@ -194,7 +194,7 @@ publicRouter.get("/:code", publicLimit, asyncHandler(async (req, res) => {
 async function publicTours(partnerId: number, lines: readonly SalesLine[]) {
   if (!hasLine(lines, "TOURS")) return [];
   const [live, pct] = await Promise.all([liveCollectionTours(db, partnerId), tourCommissionPercent(db)]);
-  return live.map((t) => tourCard(t.agent, t.profile, t.packageId, t.pkg, pct));
+  return tourCards(live, pct);
 }
 
 const openSchema = z.object({ token: z.string().regex(PORTFOLIO_TOKEN).nullish(), source: sourceSchema }).strict();
@@ -255,7 +255,7 @@ publicRouter.post("/property-open", maybeAuth as RequestHandler, writeLimit, asy
 }));
 
 const tourOpenSchema = z.object({ token: z.string().regex(PORTFOLIO_TOKEN), key: z.string().trim().max(170) }).strict();
-/** A tour opened from a collection (the checkout page). Counted once per 30 minutes per visit. */
+/** A tour opened from a collection (the operator's page, or its checkout). Counted once per 30 minutes per visit. */
 publicRouter.post("/tour-open", maybeAuth as RequestHandler, writeLimit, asyncHandler(async (req, res) => {
   const parsed = tourOpenSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ counted: false });
@@ -470,8 +470,8 @@ async function partnerTourReport(partnerId: number, lines: readonly SalesLine[],
     sells,
     max: MAX_TOURS,
     earnedTzs: Number(earned?._sum?.commissionAmount || 0),
-    items: live.map((t) => ({
-      ...tourCard(t.agent, t.profile, t.packageId, t.pkg, pct),
+    items: tourCards(live, pct).map((card, i) => ({ card, t: live[i] })).map(({ card, t }) => ({
+      ...card,
       opens: opensBy.get(keyOf(t.agent.id, t.packageId)) || 0,
       bookings: bookingsBy.get(keyOf(t.agent.id, t.packageId)) || { total: 0, completed: 0, confirmed: 0, unfinished: 0, cancelled: 0 },
     })),
@@ -662,9 +662,9 @@ partnerRouter.get("/distribution/tours/catalogue", settingsLimit, asyncHandler(a
     if (!profile || blocks.operators.has(agent.id)) continue;
     // A partner never sells their own operator business.
     if (identity && (await partnerIsOperatorReason(db, identity, agent.id))) continue;
-    for (const { id, pkg } of bookablePackages(profile)) {
+    for (const [turn, { id, pkg }] of bookablePackages(profile).entries()) {
       if (have.has(`${agent.id}:${id}`) || isTourBlocked(blocks, agent.id, id)) continue;
-      const card = tourCard(agent, profile, id, pkg, pct);
+      const card = tourCard(agent, profile, id, pkg, pct, turn);
       if (q && !`${card.title} ${card.operator} ${card.destination || ""} ${card.category || ""}`.toLowerCase().includes(q)) continue;
       results.push(card);
       if (results.length >= 40) break;

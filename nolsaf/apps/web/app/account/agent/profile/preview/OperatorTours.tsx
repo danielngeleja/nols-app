@@ -49,7 +49,7 @@ export type TourChoice = {
 /** Days shown before the rest move into the itinerary. */
 const SHOWN = 3;
 
-export default function OperatorTours({ tours, picked, onPick, onItinerary, money, travellers, least, most, group, onTravellers, href, closed, note }: {
+export default function OperatorTours({ tours, picked, onPick, onItinerary, money, travellers, least, most, group, onTravellers, href, closed, note, shared = -1 }: {
   tours: TourChoice[];
   picked: number;
   onPick: (index: number) => void;
@@ -62,6 +62,8 @@ export default function OperatorTours({ tours, picked, onPick, onItinerary, mone
   /** Shown instead of the button when booking is not possible here. */
   closed: string;
   note?: string;
+  /** The tour a sales partner shared with this guest. */
+  shared?: number;
 }) {
   const id = useId();
   const root = useRef<HTMLElement>(null);
@@ -109,6 +111,7 @@ export default function OperatorTours({ tours, picked, onPick, onItinerary, mone
                 ) : null}
                 <span className="min-w-0 flex-1">
                   <span className="block break-words text-[15px] font-bold leading-snug text-slate-950">{tour.name}</span>
+                  {many && n === shared ? <span className="mt-0.5 block text-[13px] font-semibold leading-snug text-[#02665e]">Shared with you</span> : null}
                   <span className="mt-0.5 block break-words text-[13px] leading-snug text-slate-600">{[tour.length, tour.place].filter(Boolean).join(", ")}</span>
                 </span>
                 <span className="flex-none text-right tabular-nums">

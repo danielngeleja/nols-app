@@ -20,7 +20,7 @@ import { notifyUser } from "../lib/notifications.js";
 import { networkReport } from "../lib/salesDistributionReport.js";
 import { autoReverseSalesCommission } from "../lib/salesCommission.js";
 import { HELD_REFERRAL_KEY, REFERRAL_LINE_COLUMNS, REFERRAL_TYPES, eatMonthRange, livePickIds, referralSettings, type ReferralLine } from "../lib/salesDistributionReferral.js";
-import { WHOLE_OPERATOR, isTourBlocked, liveCollectionTours, tourBlocks } from "../lib/salesDistributionTours.js";
+import { WHOLE_OPERATOR, isTourBlocked, liveCollectionTours, tourBlocks, tourPagePath } from "../lib/salesDistributionTours.js";
 import { approvedOperatorProfile, parseTourKey, tourKey } from "../lib/salesAgencyTours.js";
 import { earningRef, propertyRef, resolveAmong } from "../lib/salesReference.js";
 import { extractPublicKeyFromSlug } from "../lib/publicPropertyKey.js";
@@ -404,7 +404,6 @@ router.get("/distribution/:agentCode/tours", limitSalesAdminRead as any, asyncHa
         const packageId = String(r.packageId);
         const names = tourNames(agent?.operatorProfile, packageId);
         const blocked = isTourBlocked(blocks, r.operatorAgentId, packageId);
-        const params = agent?.publicKey ? new URLSearchParams({ agentKey: agent.publicKey, packageId }) : null;
         return {
           key: agent?.publicKey ? tourKey(agent.publicKey, packageId) : null,
           operatorKey: agent?.publicKey || null,
@@ -412,7 +411,7 @@ router.get("/distribution/:agentCode/tours", limitSalesAdminRead as any, asyncHa
           addedAt: r.addedAt,
           live: liveSet.has(`${r.operatorAgentId}:${packageId}`),
           blocked: blocked ? (blocks.operators.has(r.operatorAgentId) ? "OPERATOR" : "TOUR") : null,
-          href: params ? `/public/booking/tour-confirm?${params.toString()}` : null,
+          href: agent?.publicKey ? tourPagePath(agent.publicKey, names.operator, packageId) : null,
         };
       }),
     });

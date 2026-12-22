@@ -22,6 +22,7 @@ import { POST_STAY_BUFFER_DAYS, calculateSalesCommission, exclusiveTaxAmount, ro
 import {
   approvedOperatorProfile, bookablePackages, parseTourKey, partnerIsOperatorReason, partnerIsTravellerReason, tourKey, TOUR_REFUNDED_STATUSES,
 } from "./salesAgencyTours.js";
+import { isOperatorDocumentUrl } from "./operatorPublicProfile.js";
 import { PORTFOLIO_TOKEN, PORTFOLIO_WINDOW_DAYS } from "./salesDistribution.js";
 import {
   DISTRIBUTION_TOUR_TYPE, REFERRAL_SETTLE_MS, writeReferral, writeRefusedReferral, type ReferralAccrualResult,
@@ -79,15 +80,54 @@ export type TourCard = {
   currency: string;
   minPax: number;
   maxPax: number;
-  /** The normal public checkout for this package. */
+  /** The operator's public page with this tour already selected. Booking starts there. */
   href: string;
 };
 
-/** A public card for one package. Public facts only: no operator contact or ids. */
-export function tourCard(agent: { publicKey: string }, profile: Record<string, any>, packageId: string, pkg: any, commissionPercent: number): TourCard {
+/** The operator's public page with one tour selected, so a guest can review both before booking. */
+export function tourPagePath(operatorPublicKey: string, companyName: unknown, packageId: string): string {
+  const slug = String(companyName || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 80) || "tour-operator";
+  return `/public/tour-packages/operators/${encodeURIComponent(operatorPublicKey)}/${slug}?${new URLSearchParams({ tour: packageId }).toString()}`;
+}
+
+const photoList = (value: unknown): string[] =>
+  (Array.isArray(value) ? value : []).filter((v): v is string => typeof v === "string" && Boolean(v.trim())).map((v) => v.trim());
+
+const ownPhoto = (pkg: any): string | null => firstString(pkg?.images, pkg?.photos, pkg?.coverImage, pkg?.image);
+
+/**
+ * Photos a tour without its own photo may use: the operator's trip photos,
+ * then vehicles. The gallery also holds logos and staff, so it comes last,
+ * and office, proof and document files are never used.
+ */
+function operatorTripPhotos(profile: Record<string, any>): string[] {
   const classified = (profile.classifiedPhotos && typeof profile.classifiedPhotos === "object") ? profile.classifiedPhotos : {};
+  const kept = new Set([...photoList(classified.office), ...photoList(classified.proof)]);
+  for (const group of [classified.attractions, classified.vehicles, profile.gallery]) {
+    const usable = [...new Set(photoList(group))].filter((url) => !kept.has(url) && !isOperatorDocumentUrl(url));
+    if (usable.length) return usable;
+  }
+  return [];
+}
+
+/**
+ * Cards for a list of tours. Tours of one operator that have no photo of their
+ * own take that operator's trip photos in turn, so two cards only match when
+ * the photos run out.
+ */
+export function tourCards(tours: ReadonlyArray<{ agent: { publicKey: string }; profile: Record<string, any>; packageId: string; pkg: any }>, commissionPercent: number): TourCard[] {
+  const used = new Map<string, number>();
+  return tours.map((t) => {
+    const turn = used.get(t.agent.publicKey) ?? 0;
+    if (!ownPhoto(t.pkg)) used.set(t.agent.publicKey, turn + 1);
+    return tourCard(t.agent, t.profile, t.packageId, t.pkg, commissionPercent, turn);
+  });
+}
+
+/** A public card for one package. Public facts only: no operator contact or ids. */
+export function tourCard(agent: { publicKey: string }, profile: Record<string, any>, packageId: string, pkg: any, commissionPercent: number, photoTurn = 0): TourCard {
+  const shared = operatorTripPhotos(profile);
   const minPax = Math.max(1, num(pkg?.minPax) || 1);
-  const params = new URLSearchParams({ agentKey: agent.publicKey, packageId });
   return {
     key: tourKey(agent.publicKey, packageId),
     title: String(pkg?.name || pkg?.title || "Tour package"),
@@ -95,13 +135,12 @@ export function tourCard(agent: { publicKey: string }, profile: Record<string, a
     destination: pkg?.destination ? String(pkg.destination) : null,
     category: pkg?.category ? String(pkg.category) : null,
     duration: pkg?.duration ? String(pkg.duration) : null,
-    // The package's own photo first, then the operator's trip photos; never office or proof shots.
-    photo: firstString(pkg?.images, pkg?.photos, pkg?.coverImage, pkg?.image, classified.attractions, profile.gallery, classified.vehicles),
+    photo: ownPhoto(pkg) ?? shared[photoTurn % Math.max(1, shared.length)] ?? null,
     pricePerPerson: clientPricePerPerson(num(pkg?.pricePerPerson || pkg?.price), commissionPercent),
     currency: String(pkg?.currency || "TZS").slice(0, 3).toUpperCase(),
     minPax,
     maxPax: Math.max(minPax, num(pkg?.maxPax) || minPax),
-    href: `/public/booking/tour-confirm?${params.toString()}`,
+    href: tourPagePath(agent.publicKey, profile.companyName, packageId),
   };
 }
 

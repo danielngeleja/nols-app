@@ -8,9 +8,9 @@
  * by SMS, and the partner then fills in the normal listing steps. Nothing here
  * sets a password or payout detail for the owner: those stay with the owner.
  */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import Link from "next/link";
-import { AlertTriangle, ArrowRight, Building2, CheckCircle2, Clock3, Loader2, MessageSquare, PartyPopper, PauseCircle, Send, ShieldCheck } from "lucide-react";
+import { AlertTriangle, ArrowRight, Building2, CheckCircle2, Clock3, ClipboardList, Loader2, MessageSquare, PartyPopper, PauseCircle, Send, ShieldCheck, Wallet } from "lucide-react";
 import apiClient from "@/lib/apiClient";
 import { LineRequestStrip, type SalesLineState } from "./SalesLineRequest";
 
@@ -152,7 +152,7 @@ export function LongStayRequestPanel({ leadRef, access, editable, onChanged, lin
         maxLength={500}
         rows={2}
         placeholder="Owner wants 12-month tenants for the 2-bedroom apartment"
-        className="mt-2 w-full rounded-lg border border-solid border-slate-200 px-3 py-2 text-sm text-slate-800 outline-none focus:border-emerald-400"
+        className="mt-2 w-full rounded-lg border border-solid border-[#7c8b99] px-3 py-2 text-sm text-slate-800 outline-none focus:border-emerald-400"
       />
       {error ? <p className="mb-0 mt-1 text-xs text-red-700">{error}</p> : null}
       <button
@@ -168,9 +168,31 @@ export function LongStayRequestPanel({ leadRef, access, editable, onChanged, lin
   );
 }
 
+/** What happens after the partner starts, in order. */
+const NEXT_STEPS = [
+  { Icon: MessageSquare, title: "Owner gets an SMS" },
+  { Icon: ClipboardList, title: "You fill in the listing" },
+  { Icon: ShieldCheck, title: "NoLSAF checks it" },
+  { Icon: Wallet, title: "Owner sets their payout" },
+];
+
+const FIELD = "h-11 w-full rounded-lg border border-solid bg-white px-3 text-sm text-slate-900 outline-none transition-[border-color,box-shadow] [font-family:inherit] placeholder:text-slate-500 focus:border-[#02665e] focus:ring-[3px] focus:ring-[#02665e]/15";
+
+function Field({ id, label, hint, error, children }: { id: string; label: string; hint?: string; error?: string; children: (props: { id: string; className: string; "aria-invalid": boolean; "aria-describedby": string | undefined }) => ReactNode }) {
+  const note = error || hint;
+  return (
+    <div className="min-w-0">
+      <label htmlFor={id} className="mb-1.5 block text-[13px] font-semibold text-slate-800">{label}</label>
+      {children({ id, className: `${FIELD} ${error ? "border-red-600" : "border-[#7c8b99] hover:border-slate-600"}`, "aria-invalid": Boolean(error), "aria-describedby": note ? `${id}-note` : undefined })}
+      {note ? <p id={`${id}-note`} role={error ? "alert" : undefined} className={`m-0 mt-1.5 text-[12px] leading-4 ${error ? "font-medium text-red-700" : "text-slate-600"}`}>{note}</p> : null}
+    </div>
+  );
+}
+
 export default function AssistedListingCard({ leadRef, onChanged, onState }: { leadRef: string; onChanged?: () => void; onState?: (summary: AssistedListingSummary | null) => void }) {
   const [state, setState] = useState<State | null>(null);
   const [error, setError] = useState("");
+  const [errorField, setErrorField] = useState<"phone" | "email" | null>(null);
   const [busy, setBusy] = useState(false);
   const [form, setForm] = useState({ ownerName: "", ownerPhone: "", ownerEmail: "" });
   const [confirmed, setConfirmed] = useState(false);
@@ -204,6 +226,7 @@ export default function AssistedListingCard({ leadRef, onChanged, onState }: { l
   const start = async () => {
     setBusy(true);
     setError("");
+    setErrorField(null);
     try {
       await apiClient.post(`/api/sales/leads/${leadRef}/assisted-listing`, {
         ownerName: form.ownerName,
@@ -214,10 +237,18 @@ export default function AssistedListingCard({ leadRef, onChanged, onState }: { l
       await load();
       onChanged?.();
     } catch (requestError: any) {
-      setError(requestError?.response?.data?.error || "Could not start the listing.");
+      const data = requestError?.response?.data;
+      setError(data?.error || "Could not start the listing.");
+      setErrorField(data?.field === "phone" || data?.field === "email" ? data.field : null);
     } finally {
       setBusy(false);
     }
+  };
+
+  /** Typing in the field that was refused clears its message. */
+  const edit = (key: keyof typeof form, value: string) => {
+    setForm((current) => ({ ...current, [key]: value }));
+    if ((errorField === "phone" && key === "ownerPhone") || (errorField === "email" && key === "ownerEmail")) { setError(""); setErrorField(null); }
   };
 
   const blocker = state.gate.refusal
@@ -225,16 +256,16 @@ export default function AssistedListingCard({ leadRef, onChanged, onState }: { l
     || (state.openDrafts >= state.maxOpenDrafts ? `You have ${state.openDrafts} listings in progress. Submit some before starting another.` : null);
 
   return (
-    <section id="assisted-listing" className="mt-4 overflow-hidden rounded-lg border border-slate-200 bg-white">
+    <section id="assisted-listing" className="mt-4 overflow-hidden rounded-xl border border-solid border-slate-300 bg-white">
       <style>{`#assisted-listing, #assisted-listing * { box-sizing: border-box; }`}</style>
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-4 py-3 sm:px-5">
-        <div className="flex items-center gap-2">
-          <span className="grid h-9 w-9 place-items-center rounded-md bg-emerald-50 text-emerald-700">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-0 border-b border-solid border-slate-200 px-4 py-3.5 sm:px-5">
+        <div className="flex min-w-0 items-center gap-3">
+          <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-[#02665e]/10 text-[#02665e]">
             <Building2 className="h-4 w-4" />
           </span>
           <div>
-            <h2 className="m-0 text-sm font-black text-slate-900">List it for the owner</h2>
-            <p className="mb-0 mt-0.5 text-[11px] text-slate-500">Listing submitted on the owner&apos;s behalf, with SMS updates to the owner.</p>
+            <h2 className="m-0 text-[15px] font-bold text-slate-950">List it for the owner</h2>
+            <p className="mb-0 mt-0.5 text-[12.5px] text-slate-600">You do the listing, the owner keeps the account.</p>
           </div>
         </div>
         {listing ? (
@@ -244,9 +275,9 @@ export default function AssistedListingCard({ leadRef, onChanged, onState }: { l
         ) : null}
       </div>
 
-      <div className="px-4 py-3 sm:px-5">
-        {error ? (
-          <p className="mb-3 mt-0 flex items-start gap-2 rounded-xl border border-red-100 bg-red-50 px-4 py-3 text-sm text-red-700">
+      <div className="px-4 py-4 sm:px-5">
+        {error && !errorField ? (
+          <p className="mb-3 mt-0 flex items-start gap-2 rounded-lg border border-solid border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-800">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
             {error}
           </p>
@@ -332,74 +363,64 @@ export default function AssistedListingCard({ leadRef, onChanged, onState }: { l
             {blocker}
           </p>
         ) : (
-          <div id="assisted-listing-start" className="space-y-3">
-            <div className="grid gap-3 sm:grid-cols-3">
-              <label className="block">
-                <span className="mb-1.5 block text-[11px] font-bold text-slate-600">Owner's full name</span>
-                <input
-                  id="assisted-owner-name"
-                  value={form.ownerName}
-                  onChange={(event) => setForm({ ...form, ownerName: event.target.value })}
-                  maxLength={160}
-                  className="min-h-11 w-full rounded-xl border border-slate-200 px-3 text-sm text-slate-800 outline-none focus:border-emerald-400 focus:ring-2 focus:ring-emerald-100"
-                />
-              </label>
-              <label className="block">
-                <span className="mb-1.5 block text-[11px] font-bold text-slate-600">Owner's mobile number</span>
-                <input
-                  value={form.ownerPhone}
-                  onChange={(event) => setForm({ ...form, ownerPhone: event.target.value })}
-                  inputMode="tel"
-                  placeholder="0712 345 678"
-                  maxLength={40}
-                  className="min-h-11 w-full rounded-xl border border-slate-200 px-3 text-sm text-slate-800 outline-none focus:border-emerald-400 focus:ring-2 focus:ring-emerald-100"
-                />
-              </label>
-              <label className="block">
-                <span className="mb-1.5 block text-[11px] font-bold text-slate-600">Owner's email</span>
-                <input
-                  value={form.ownerEmail}
-                  onChange={(event) => setForm({ ...form, ownerEmail: event.target.value })}
-                  type="email"
-                  inputMode="email"
-                  autoCapitalize="off"
-                  placeholder="owner@gmail.com"
-                  maxLength={190}
-                  className="min-h-11 w-full rounded-xl border border-slate-200 px-3 text-sm text-slate-800 outline-none focus:border-emerald-400 focus:ring-2 focus:ring-emerald-100"
-                />
-                <span className="mt-1 block text-[11px] leading-4 text-slate-500">The owner confirms it with a code before it becomes their login.</span>
-              </label>
+          <div id="assisted-listing-start">
+            <div className="grid gap-4 md:grid-cols-3">
+              <Field id="assisted-owner-name" label="Owner's full name">
+                {(props) => <input {...props} value={form.ownerName} onChange={(event) => edit("ownerName", event.target.value)} maxLength={160} autoComplete="off" />}
+              </Field>
+              <Field id="assisted-owner-phone" label="Owner's mobile number" error={errorField === "phone" ? error : undefined} hint="If they already have an owner account, the listing joins it.">
+                {(props) => <input {...props} value={form.ownerPhone} onChange={(event) => edit("ownerPhone", event.target.value)} inputMode="tel" placeholder="0712 345 678" maxLength={40} autoComplete="off" />}
+              </Field>
+              <Field id="assisted-owner-email" label="Owner's email" error={errorField === "email" ? error : undefined} hint="A new owner confirms it with a code before it works.">
+                {(props) => <input {...props} value={form.ownerEmail} onChange={(event) => edit("ownerEmail", event.target.value)} type="email" inputMode="email" autoCapitalize="off" placeholder="owner@gmail.com" maxLength={190} autoComplete="off" />}
+              </Field>
             </div>
-            {!state.hasVerifiedVisit ? (
-              <p className="m-0 flex items-start gap-2 rounded-xl border border-sky-100 bg-sky-50 px-3 py-2 text-xs leading-5 text-sky-900">
-                <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                No on-site visit recorded. You can still list it; a check-in at the property helps NoLSAF approve it faster.
-              </p>
-            ) : null}
-            <label className="flex items-start gap-2 text-xs leading-5 text-slate-600">
-              <input type="checkbox" checked={confirmed} onChange={(event) => setConfirmed(event.target.checked)} className="mt-1" />
-              <span>
-                The owner agreed with me in person that I list this property for them. I understand NoLSAF will text them now, the owner sets their own payout details, and I cannot change the listing after I submit it.
-              </span>
-            </label>
+
+            {/* One line from here to the owner being paid; it stands upright on phones. */}
+            <ol aria-label="What happens next" className="m-0 mt-5 grid list-none p-0 sm:grid-cols-4">
+              {NEXT_STEPS.map(({ Icon, title }, n) => {
+                const last = n === NEXT_STEPS.length - 1;
+                return (
+                  <li key={title} className="relative flex min-w-0 items-center gap-2.5 pb-3 last:pb-0 sm:block sm:pb-0 sm:pr-3">
+                    {last ? null : <span aria-hidden className="absolute bottom-0 left-[15px] top-8 w-0.5 bg-[#9fcfc5] sm:bottom-auto sm:left-8 sm:right-0 sm:top-[15px] sm:h-0.5 sm:w-auto" />}
+                    <span aria-hidden className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-[#e3f1ee] text-[#02665e]"><Icon className="h-4 w-4" /></span>
+                    <span className="block text-[13px] font-semibold leading-snug text-slate-800 sm:mt-1.5">{title}</span>
+                  </li>
+                );
+              })}
+            </ol>
+
             {(() => {
               const missing = form.ownerName.trim().length < 3 ? "Add the owner's full name"
                 : form.ownerPhone.trim().length < 9 ? "Add the owner's mobile number"
                 : !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(form.ownerEmail.trim()) ? "Add the owner's email"
-                : !confirmed ? "Tick the box to confirm the owner agreed"
+                : errorField ? "Correct the field in red"
+                : !confirmed ? "Tick to confirm"
                 : null;
-              return <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-                <button
-                  type="button"
-                  disabled={busy || Boolean(missing)}
-                  onClick={start}
-                  className="inline-flex min-h-10 items-center gap-2 rounded-md border-0 bg-[#073c35] px-4 text-sm font-bold text-white transition hover:opacity-90 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-500"
-                >
-                  {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
-                  {busy ? "Starting" : "Start listing"}
-                </button>
-                <span className="text-xs text-slate-500">{missing ?? "NoLSAF texts the owner as soon as you start."}</span>
-              </div>;
+              return (
+                <div className={`mt-5 flex flex-col gap-3 rounded-lg border border-solid px-3.5 py-3 transition-colors sm:flex-row sm:items-center sm:justify-between sm:gap-5 ${confirmed ? "border-[#02665e] bg-[#02665e]/[0.05]" : "border-slate-300 bg-slate-50"}`}>
+                  <label className="flex min-w-0 cursor-pointer items-start gap-3">
+                    <input type="checkbox" checked={confirmed} onChange={(event) => setConfirmed(event.target.checked)} className="m-0 mt-px h-5 w-5 shrink-0 cursor-pointer rounded border-2 border-solid border-[#7c8b99] bg-white text-[#02665e] accent-[#02665e] checked:border-[#02665e] checked:bg-[#02665e] focus-visible:ring-2 focus-visible:ring-[#02665e]/40 focus-visible:ring-offset-2" />
+                    <span className="min-w-0">
+                      <span className="block text-sm font-semibold leading-snug text-slate-900">The owner agreed with me in person that I list this property for them.</span>
+                      <span className="mt-0.5 block text-[12.5px] leading-snug text-slate-600">I understand NoLSAF texts them now, they set their own payout details, and I cannot change the listing after I submit it.</span>
+                    </span>
+                  </label>
+                  <div className="flex shrink-0 flex-col gap-1.5 sm:items-center">
+                    <button
+                      type="button"
+                      disabled={busy || Boolean(missing)}
+                      onClick={start}
+                      className="inline-flex h-11 items-center justify-center gap-2 rounded-lg border-0 bg-[#02665e] px-5 text-sm font-bold text-white [font-family:inherit] transition-colors hover:bg-[#014d47] disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-600"
+                    >
+                      {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+                      {busy ? "Starting" : "Start listing"}
+                      {busy ? null : <ArrowRight className="h-4 w-4" aria-hidden />}
+                    </button>
+                    {missing ? <span className="text-center text-[12px] text-slate-600">{missing}</span> : null}
+                  </div>
+                </div>
+              );
             })()}
           </div>
         )}

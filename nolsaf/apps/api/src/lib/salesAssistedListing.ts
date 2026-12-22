@@ -58,7 +58,8 @@ const PROPERTY_TYPES = new Set([
 ]);
 
 export class AssistedListingError extends Error {
-  constructor(public status: number, message: string) {
+  /** The start-form field the refusal is about, so the form can point at it. */
+  constructor(public status: number, message: string, public field?: "phone" | "email") {
     super(message);
   }
 }
@@ -128,13 +129,16 @@ export type OwnerAccountResult = { ownerUserId: number; outcome: "CREATED" | "AT
  */
 export async function resolveOwnerAccount(tx: any, salesPartnerId: number, input: OwnerAccountInput): Promise<OwnerAccountResult> {
   const phone = canonicalOwnerPhone(input.phone);
-  if (!phone) throw new AssistedListingError(400, "Enter the owner's Tanzanian mobile number, for example 0712 345 678.");
+  if (!phone) throw new AssistedListingError(400, "Enter the owner's Tanzanian mobile number, for example 0712 345 678.", "phone");
   const email = input.email ? String(input.email).trim().toLowerCase() : null;
 
   const identity = await loadPartnerIdentity(tx, salesPartnerId);
   if (!identity) throw new AssistedListingError(403, "Sales partner context required");
-  if (identity.phones.has(phoneKey(phone) ?? "") || (email && identity.emails.has(email))) {
-    throw new AssistedListingError(409, "The owner must be a different person from you. Enter the owner's own phone number.");
+  if (identity.phones.has(phoneKey(phone) ?? "")) {
+    throw new AssistedListingError(409, "The owner must be a different person from you. Enter the owner's own phone number.", "phone");
+  }
+  if (email && identity.emails.has(email)) {
+    throw new AssistedListingError(409, "The owner must be a different person from you. Enter the owner's own email.", "email");
   }
 
   const byPhone = await tx.user.findFirst({
@@ -147,23 +151,23 @@ export async function resolveOwnerAccount(tx: any, salesPartnerId: number, input
 
   if (byPhone) {
     if (byPhone.id === identity.userId) {
-      throw new AssistedListingError(409, "The owner must be a different person from you. Enter the owner's own phone number.");
+      throw new AssistedListingError(409, "The owner must be a different person from you. Enter the owner's own phone number.", "phone");
     }
     if (byEmail && byEmail.id !== byPhone.id) {
-      throw new AssistedListingError(409, "That email belongs to a different NoLSAF account from the phone number. Leave the email empty or check it.");
+      throw new AssistedListingError(409, "This email belongs to a different NoLSAF account from the phone number. Check it, or ask the owner for another email.", "email");
     }
     if (byPhone.suspendedAt || byPhone.isDisabled) {
-      throw new AssistedListingError(409, "This owner's NoLSAF account cannot take new listings. Contact NoLSAF support.");
+      throw new AssistedListingError(409, "This owner's NoLSAF account cannot take new listings. Contact NoLSAF support.", "phone");
     }
     if (String(byPhone.role).toUpperCase() !== "OWNER") {
       // One role per account: never turn a guest, driver or operator into an owner silently.
-      throw new AssistedListingError(409, "This phone number already belongs to another kind of NoLSAF account. Contact NoLSAF support to list this property.");
+      throw new AssistedListingError(409, "This phone number already belongs to another kind of NoLSAF account. Ask the owner for another number, or contact NoLSAF support.", "phone");
     }
     return { ownerUserId: byPhone.id, outcome: "ATTACHED_EXISTING", phone };
   }
 
   if (byEmail) {
-    throw new AssistedListingError(409, "That email already belongs to another NoLSAF account. Leave the email empty or check it.");
+    throw new AssistedListingError(409, "This email already belongs to another NoLSAF account. Check it, or ask the owner for another email.", "email");
   }
 
   const name = String(input.name).trim().slice(0, 160);

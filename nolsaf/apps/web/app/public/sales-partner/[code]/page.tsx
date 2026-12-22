@@ -5,13 +5,14 @@ import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import Image from "next/image";
 import { motion } from "framer-motion";
-import { ArrowRight, ArrowUpRight, Building2, CalendarCheck2, CircleCheck, Compass, FileText, MapPin, Search, ShieldCheck, Star, Users } from "lucide-react";
+import { ArrowRight, ArrowUpRight, Building2, CalendarCheck2, CircleCheck, FileText, MapPin, Search, ShieldCheck, Star } from "lucide-react";
 import apiClient from "@/lib/apiClient";
+import { rememberCollection } from "@/lib/collectionReturn";
+import TourCard, { TOUR_CARD_CSS, type Tour } from "./TourCard";
 import { readSalesPortfolioToken, saveSalesPortfolioToken } from "@/lib/salesPortfolioToken";
 
 type CardPrice = { kind: "NIGHT"; amount: number; currency: string } | { kind: "MONTHLY"; amount: number; currency: string; deposit: number };
 type Property = { pinned?: boolean; slug: string; title: string; type: string; location: string; city: string | null; regionName: string | null; district: string | null; ward: string | null; primaryImage: string | null; rentalMode: string; cardPrice: CardPrice | null; rating: { average: number; count: number } | null };
-type Tour = { key: string; title: string; operator: string; destination: string | null; category: string | null; duration: string | null; photo: string | null; pricePerPerson: number; currency: string; minPax: number; maxPax: number; href: string };
 type Portfolio = { partner: { name: string; note: string | null; verifyUrl: string | null }; properties: Property[]; total: number; pageSize: number; lines?: string[]; tours?: Tour[] };
 
 function source(): string | undefined {
@@ -165,26 +166,15 @@ export default function SalesPartnerPublicPortfolio() {
                   </> : p.cardPrice?.kind === "NIGHT" ? <><div className="flex items-end justify-between gap-2"><div><p className="m-0 text-[10px] font-medium text-neutral-500">Nightly rate from</p><strong className="mt-0.5 block text-[16px] font-bold tabular-nums text-emerald-800">{money(p.cardPrice.amount, p.cardPrice.currency)} <span className="text-[10px] font-normal text-neutral-500">/ night</span></strong></div><span className="grid h-7 w-7 shrink-0 place-items-center rounded-md bg-emerald-50 text-emerald-800 transition group-hover:bg-emerald-100" aria-hidden="true"><ArrowUpRight className="h-4 w-4" /></span></div><p className="m-0 mt-1 text-[10px] leading-4 text-neutral-500">Choose dates for the stay total</p></> : <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-800">View price and availability <ArrowRight className="h-3.5 w-3.5" /></span>}
                 </div>
               </div>
-              <div className="relative m-2 ml-0 min-h-36 overflow-hidden rounded-md bg-gradient-to-br from-emerald-50 to-stone-100">{p.primaryImage ? <Image src={p.primaryImage} alt={p.title} fill sizes="(min-width: 640px) 124px, 100px" unoptimized={!p.primaryImage.includes("res.cloudinary.com")} className="object-cover transition duration-500 group-hover:scale-[1.03]" /> : <Building2 className="absolute left-1/2 top-1/2 h-7 w-7 -translate-x-1/2 -translate-y-1/2 text-emerald-800/25" />}</div>
+              <div className="relative m-2 ml-0 min-h-36 overflow-hidden rounded-md bg-gradient-to-br from-emerald-50 to-stone-100">{p.primaryImage ? <Image src={p.primaryImage} alt={p.title} fill sizes="(min-width: 640px) 340px, 300px" unoptimized={!p.primaryImage.includes("res.cloudinary.com")} className="object-cover transition duration-500 group-hover:scale-[1.03]" /> : <Building2 className="absolute left-1/2 top-1/2 h-7 w-7 -translate-x-1/2 -translate-y-1/2 text-emerald-800/25" />}</div>
             </Link>
           </motion.div>)}
         </div> : <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-solid border-stone-200 bg-white px-4 py-5"><div><h3 className="m-0 text-sm font-bold">{query || mode !== "ALL" ? "No stays match your search" : "No stays in this collection yet"}</h3><p className="m-0 mt-1 text-xs text-neutral-500">{query || mode !== "ALL" ? "Try another search or stay type." : "You can explore all stays on NoLSAF."}</p></div>{query || mode !== "ALL" ? <button type="button" onClick={() => { setQuery(""); setMode("ALL"); }} className="cursor-pointer border-0 bg-transparent text-xs font-bold text-emerald-800 underline">Clear filters</button> : <Link href="/public/properties" className="inline-flex items-center gap-1 text-xs font-bold text-emerald-800">All stays <ArrowRight className="h-3.5 w-3.5" /></Link>}</div>}</> : null}
         {withTours && (mode === "ALL" || mode === "TOURS") ? <section aria-label="Tours" className={mode === "ALL" && data.properties.length ? "mt-8" : ""}>
-          <p className="m-0 text-[11px] font-bold uppercase tracking-[0.12em] text-neutral-400">{tours.length} {tours.length === 1 ? "tour" : "tours"}</p>
-          {tours.length ? <div className="mt-3 grid gap-3 md:grid-cols-2">
-            {tours.map((t, index) => <motion.div key={t.key} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.22, delay: Math.min(index, 6) * 0.025 }}>
-              <Link href={`${t.href}${token ? `&sdv=${token}` : ""}`} className="group grid h-full min-h-40 grid-cols-[minmax(0,1fr)_108px] overflow-hidden rounded-lg border border-solid border-stone-200 bg-white text-neutral-950 no-underline shadow-[0_5px_20px_rgba(38,35,28,0.04)] transition hover:-translate-y-0.5 hover:border-emerald-200 hover:shadow-[0_10px_28px_rgba(6,78,59,0.09)] sm:grid-cols-[minmax(0,1fr)_132px]">
-                <div className="flex min-w-0 flex-col px-3 py-3 sm:px-4 sm:py-3.5">
-                  <p className="m-0 text-[10px] font-bold uppercase tracking-[0.12em] text-emerald-700">{["Tour", t.category, t.duration].filter(Boolean).join(" · ")}</p>
-                  <h3 className="m-0 mt-1 line-clamp-2 text-[15px] font-bold leading-5 text-neutral-950">{stayName(t.title)}</h3>
-                  <p className="m-0 mt-1 flex min-w-0 items-start gap-1 text-[12px] leading-4 text-neutral-500"><MapPin className="mt-0.5 h-3 w-3 shrink-0" /><span className="line-clamp-2 min-w-0">{[t.destination ? placeName(t.destination) : null, `by ${t.operator}`].filter(Boolean).join(", ")}</span></p>
-                  <div className="mt-auto min-w-0 border-0 border-t border-solid border-stone-100 pt-2.5">
-                    <div className="flex items-end justify-between gap-2"><div><p className="m-0 text-[10px] font-medium text-neutral-500">Price per person</p><strong className="mt-0.5 block text-[16px] font-bold tabular-nums text-emerald-800">{money(t.pricePerPerson, t.currency)}</strong></div><span className="grid h-7 w-7 shrink-0 place-items-center rounded-md bg-emerald-50 text-emerald-800 transition group-hover:bg-emerald-100" aria-hidden="true"><ArrowUpRight className="h-4 w-4" /></span></div>
-                    <p className="m-0 mt-1 flex items-center gap-1 text-[10px] leading-4 text-neutral-500"><Users className="h-3 w-3" aria-hidden="true" />{t.minPax === t.maxPax ? `${t.minPax} ${t.minPax === 1 ? "traveller" : "travellers"}` : `${t.minPax} to ${t.maxPax} travellers`}</p>
-                  </div>
-                </div>
-                <div className="relative m-2 ml-0 min-h-36 overflow-hidden rounded-md bg-gradient-to-br from-emerald-50 to-stone-100">{t.photo ? <Image src={t.photo} alt={t.title} fill sizes="(min-width: 640px) 124px, 100px" unoptimized={!t.photo.includes("res.cloudinary.com")} className="object-cover transition duration-500 group-hover:scale-[1.03]" /> : <Compass className="absolute left-1/2 top-1/2 h-7 w-7 -translate-x-1/2 -translate-y-1/2 text-emerald-800/25" />}</div>
-              </Link>
+          <p className="m-0 text-[13px] text-slate-600"><b className="text-slate-950">{tours.length}</b> {tours.length === 1 ? "tour" : "tours"}</p>
+          {tours.length ? <div className="mt-3 grid grid-cols-[minmax(0,1fr)] gap-4 md:grid-cols-2 md:gap-5"><style>{TOUR_CARD_CSS}</style>
+            {tours.map((t, index) => <motion.div key={t.key} className="min-w-0" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.22, delay: Math.min(index, 6) * 0.025 }}>
+              <TourCard tour={t} href={`${t.href}&from=collection${token ? `&sdv=${token}` : ""}`} price={money(t.pricePerPerson, t.currency)} onOpen={() => rememberCollection(`/public/sales-partner/${code}`)} />
             </motion.div>)}
           </div> : <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-solid border-stone-200 bg-white px-4 py-5"><div><h3 className="m-0 text-sm font-bold">No tours match your search</h3><p className="m-0 mt-1 text-xs text-neutral-500">Try another search.</p></div><button type="button" onClick={() => setQuery("")} className="cursor-pointer border-0 bg-transparent text-xs font-bold text-emerald-800 underline">Clear search</button></div>}
         </section> : null}

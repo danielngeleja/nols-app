@@ -53,6 +53,8 @@ import {
   Wrench,
   X,
 } from "lucide-react";
+import { collectionToReturnTo } from "@/lib/collectionReturn";
+import { tourLengthText, tourName, tourStops } from "@/lib/tourCardText";
 import OperatorHero from "./OperatorHero";
 import OperatorFleet from "./OperatorFleet";
 import OperatorIntro from "./OperatorIntro";
@@ -217,6 +219,7 @@ export default function OperatorPublicProfile({
   bookingKey,
   displayPrice,
   recommendedTour = null,
+  fromCollection = false,
   previewOnly = false,
 }: {
   profile: PublicOperatorProfileData;
@@ -226,6 +229,8 @@ export default function OperatorPublicProfile({
   bookingKey: string | null;
   displayPrice: (raw: unknown) => number;
   recommendedTour?: string | null;
+  /** A sales partner shared this tour: select it, but let the guest see the operator first. */
+  fromCollection?: boolean;
   previewOnly?: boolean;
 }) {
   const [lightbox, setLightbox] = useState<number | null>(null);
@@ -307,9 +312,9 @@ export default function OperatorPublicProfile({
     const plan = (pkg.itinerary || []).map((day, n) => ({ day: Number(day.day) || n + 1, title: String(day.title || "").trim(), activities: (day.events || []).filter((event) => event.activity).length })).sort((a, b) => a.day - b.day);
     return {
       key: String(pkg.id || index),
-      name: pkg.name || `Tour ${index + 1}`,
-      length: durationText(pkg.duration),
-      place: pkg.destination || "",
+      name: pkg.name ? tourName(pkg.name) : `Tour ${index + 1}`,
+      length: tourLengthText(pkg.duration) ?? durationText(pkg.duration),
+      place: tourStops(pkg.destination || null).join(", "),
       price: Number.isFinite(price) && price > 0 ? price : null,
       currency: String(pkg.currency || "USD").toUpperCase(),
       days: tourDays(pkg),
@@ -372,7 +377,11 @@ export default function OperatorPublicProfile({
   const guides = Number(p.guidesAvailable) || 0;
 
   const share = async () => {
-    const url = typeof window !== "undefined" ? window.location.href : "";
+    // The page itself, without the private visit code of whoever is sharing it.
+    const link = new URL(window.location.href);
+    link.searchParams.delete("sdv");
+    link.searchParams.delete("from");
+    const url = link.toString();
     try {
       if (navigator.share) {
         await navigator.share({ title: p.companyName, text: `Tours by ${p.companyName} on NoLSAF`, url });
@@ -390,7 +399,9 @@ export default function OperatorPublicProfile({
   // and an estimated total. Starts on the lowest-priced tour.
   const [pickedTour, setPickedTour] = useState<number | null>(() => recommendedIndex >= 0 ? recommendedIndex : null);
   const [travellers, setTravellers] = useState(1);
-  const [detailsFor, setDetailsFor] = useState<number | null>(() => recommendedIndex >= 0 ? recommendedIndex : null);
+  const [detailsFor, setDetailsFor] = useState<number | null>(() => recommendedIndex >= 0 && !fromCollection ? recommendedIndex : null);
+  const [collection, setCollection] = useState<string | null>(null);
+  useEffect(() => { if (fromCollection) setCollection(collectionToReturnTo()); }, [fromCollection]);
   const selectedIdx = pickedTour ?? cheapest?.index ?? 0;
   const selected = tours[selectedIdx] || null;
   const selMin = Math.max(1, Number(selected?.minPax) || 1);
@@ -433,6 +444,8 @@ export default function OperatorPublicProfile({
         shareNote={shareNote}
         verified={Boolean(verified)}
         verification={verification}
+        collection={collection}
+        shared={fromCollection && recommendedIndex >= 0 ? { name: tourName(tours[recommendedIndex].name || "Your tour"), onItinerary: () => setDetailsFor(recommendedIndex) } : null}
       />
 
       <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-3">
@@ -730,6 +743,7 @@ export default function OperatorPublicProfile({
               onTravellers={setTravellers}
               href={selHref}
               closed={previewOnly ? "Booking opens on your live profile" : "Booking unavailable"}
+              shared={fromCollection ? recommendedIndex : -1}
               note={recommendedTour && recommendedIndex < 0 ? "The recommended tour is no longer listed." : undefined}
             />
           ) : null}

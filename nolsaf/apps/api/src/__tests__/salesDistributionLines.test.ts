@@ -3,7 +3,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { checkSalesLines, formatSalesLines, lineForRentalMode, parseSalesLines, partnerLines, rentalModesFor } from "../lib/salesLines.js";
-import { accrueDistributionTour, recordPortfolioTourBooking, tourCard } from "../lib/salesDistributionTours.js";
+import { accrueDistributionTour, recordPortfolioTourBooking, tourCard, tourCards } from "../lib/salesDistributionTours.js";
 import { accrueDistributionLongStay } from "../lib/salesDistributionLongStay.js";
 import { HELD_REFERRAL_KEY } from "../lib/salesDistributionReferral.js";
 
@@ -80,10 +80,18 @@ describe("lines of business", () => {
 });
 
 describe("tour cards", () => {
-  it("show the price the guest pays and link to the normal checkout", () => {
+  it("show the price the guest pays and open the operator's page with the tour selected", () => {
     const card = tourCard({ publicKey: "cm1operatorkey000000000" }, { companyName: "Kili Trails", gallery: ["g.jpg"] }, "pkg-1", { name: "Kili 6 days", pricePerPerson: 1000, currency: "usd", minPax: 2 }, 10);
     expect(card).toMatchObject({ title: "Kili 6 days", operator: "Kili Trails", pricePerPerson: 1100, currency: "USD", minPax: 2, photo: "g.jpg" });
-    expect(card.href).toBe("/public/booking/tour-confirm?agentKey=cm1operatorkey000000000&packageId=pkg-1");
+    expect(card.href).toBe("/public/tour-packages/operators/cm1operatorkey000000000/kili-trails?tour=pkg-1");
+  });
+
+  it("give each tour of an operator its own trip photo, never a logo, office or proof shot", () => {
+    const agent = { publicKey: "cm1operatorkey000000000" };
+    const profile = { companyName: "Kili Trails", gallery: ["logo.jpg"], classifiedPhotos: { attractions: ["a.jpg", "b.jpg"], office: ["o.jpg"], proof: ["p.jpg"] } };
+    const tour = (id: string, pkg: any = {}) => ({ agent, profile, packageId: id, pkg });
+    expect(tourCards([tour("1"), tour("2", { images: ["own.jpg"] }), tour("3"), tour("4")], 10).map((c) => c.photo)).toEqual(["a.jpg", "own.jpg", "b.jpg", "a.jpg"]);
+    expect(tourCard(agent, { gallery: ["o.jpg", "p.jpg"], classifiedPhotos: { office: ["o.jpg"], proof: ["p.jpg"] } }, "1", {}, 10).photo).toBeNull();
   });
 });
 

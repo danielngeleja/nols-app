@@ -111,6 +111,15 @@ describe("resolveOwnerAccount", () => {
     await expect(resolveOwnerAccount(fakeTx([{ id: 44, role: "OWNER", email: "taken@example.com" }]), PARTNER_ID, { name: "Asha Mussa", phone: "0712345678", email: "taken@example.com" }))
       .rejects.toThrow(/email already belongs/);
   });
+
+  it("says which field to correct, and never to leave the required email empty", async () => {
+    const start = (users: any[], input: any) => resolveOwnerAccount(fakeTx(users), PARTNER_ID, { name: "Asha Mussa", phone: "0712345678", ...input }).catch((e) => e);
+    const taken = await start([{ id: 44, role: "OWNER", email: "taken@example.com" }], { email: "taken@example.com" });
+    const mismatch = await start([{ id: 31, role: "OWNER", phone: "+255712345678" }, { id: 44, role: "OWNER", email: "taken@example.com" }], { email: "taken@example.com" });
+    const customer = await start([{ id: 9, role: "CUSTOMER", phone: "+255712345678" }], {});
+    expect([taken.field, mismatch.field, customer.field]).toEqual(["email", "email", "phone"]);
+    for (const error of [taken, mismatch]) expect(error.message).not.toMatch(/leave the email empty/i);
+  });
 });
 
 describe("notice token and SMS", () => {

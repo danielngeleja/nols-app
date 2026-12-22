@@ -1740,7 +1740,7 @@ export default function Page() {
               )}
             </div>
 
-          {/* ── Why NoLSAF: compact trust section ── */}
+          {/* ── Why NoLSAF: on phones only the promise, in one slim strip; the links repeat the menu there ── */}
           <ScrollReveal direction="up" distance={24} className="mt-10">
             <section
               aria-labelledby="why-nolsaf-heading"
@@ -1761,23 +1761,23 @@ export default function Page() {
                 />
               </div>
 
-              <div className="relative box-border grid w-full grid-cols-[minmax(0,1fr)] gap-5 p-4 sm:p-6 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)] lg:items-center lg:gap-8 lg:p-8">
+              <div className="relative box-border grid w-full grid-cols-[minmax(0,1fr)] gap-5 px-3 py-4 sm:p-6 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)] lg:items-center lg:gap-8 lg:p-8">
                 {/* Left: the promise, in one breath */}
                 <div className="min-w-0">
-                  <p className="m-0 inline-flex items-center gap-1.5 rounded-md bg-emerald-300/10 px-2 py-1 text-[11px] font-semibold tracking-[0.04em] text-emerald-200 ring-1 ring-inset ring-emerald-300/20">Why NoLSAF</p>
-                  <h2 id="why-nolsaf-heading" className="m-0 mt-3 text-[21px] font-bold leading-snug tracking-tight sm:text-[24px] lg:text-[26px]">
+                  <p className="m-0 hidden items-center gap-1.5 rounded-md bg-emerald-300/10 px-2 py-1 text-[11px] font-semibold tracking-[0.04em] text-emerald-200 ring-1 ring-inset ring-emerald-300/20 sm:inline-flex">Why NoLSAF</p>
+                  <h2 id="why-nolsaf-heading" className="m-0 text-center text-[17px] font-bold leading-snug tracking-tight sm:mt-3 sm:text-left sm:text-[24px] lg:text-[26px]">
                     Protected from search to arrival
                   </h2>
 
-                  <ul className="m-0 mt-3 flex list-none flex-wrap gap-2 p-0">
+                  <ul className="m-0 mt-3 grid list-none grid-cols-3 p-0 sm:flex sm:flex-wrap sm:gap-2">
                     {[
                       { Icon: ShieldCheck, text: "Verified listings" },
                       { Icon: Smartphone, text: "Mobile money, bank & card" },
                       { Icon: KeyRound, text: "Code on arrival" },
                     ].map(({ Icon, text }) => (
-                      <li key={text} className="inline-flex max-w-full items-center gap-1.5 rounded-lg bg-white/[0.06] py-1 pl-1.5 pr-2.5 text-[12px] font-medium text-white/80 ring-1 ring-inset ring-white/10">
-                        <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-emerald-300/15 text-emerald-300">
-                          <Icon className="h-3 w-3" aria-hidden />
+                      <li key={text} className="flex min-w-0 flex-col items-center gap-1.5 border-0 border-l border-solid border-white/10 px-1.5 text-center text-[12px] font-medium leading-4 text-white/85 first:border-l-0 sm:inline-flex sm:max-w-full sm:flex-row sm:rounded-lg sm:border-l-0 sm:bg-white/[0.06] sm:py-1 sm:pl-1.5 sm:pr-2.5 sm:ring-1 sm:ring-inset sm:ring-white/10">
+                        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-emerald-300/15 text-emerald-300 sm:h-5 sm:w-5">
+                          <Icon className="h-4 w-4 sm:h-3 sm:w-3" aria-hidden />
                         </span>
                         {text}
                       </li>
@@ -1786,16 +1786,15 @@ export default function Page() {
                 </div>
 
                 {/* Right: where to go next, as real links */}
-                <nav aria-label="NoLSAF services" className="min-w-0">
-                  <ul className="m-0 grid list-none grid-cols-[minmax(0,1fr)] overflow-hidden rounded-lg bg-white/[0.05] p-0 ring-1 ring-inset ring-white/10 sm:grid-cols-2 sm:gap-2 sm:overflow-visible sm:rounded-none sm:bg-transparent sm:ring-0">
+                <nav aria-label="NoLSAF services" className="hidden min-w-0 sm:block">
+                  <ul className="m-0 grid list-none grid-cols-2 gap-2 p-0">
                     {[
                       { title: "Verified stays", desc: "Checked properties, instant booking code", Icon: Home, href: "/public/properties" },
                       { title: "Tour packages", desc: "Trusted operators with a clear itinerary", Icon: Compass, href: "/public/tour-packages" },
                       { title: "Group stays", desc: "One request, compare real owner offers", Icon: Users, href: "/public/group-stays" },
-                      { title: "Transport", desc: "Pickup linked to your booking", Icon: Car, href: "/account/rides" },
-                      { title: "Cost estimator", desc: "See trip costs before you commit", Icon: Calculator, href: "/public/nolscope", wide: true },
-                    ].map(({ title, desc, Icon, href, wide }) => (
-                      <li key={title} className={`min-w-0 border-0 border-t border-solid border-white/10 first:border-t-0 sm:border-t-0 ${wide ? "sm:col-span-2" : ""}`}>
+                      { title: "Cost estimator", desc: "See trip costs before you commit", Icon: Calculator, href: "/public/nolscope" },
+                    ].map(({ title, desc, Icon, href }) => (
+                      <li key={title} className="min-w-0">
                         <Link
                           href={href}
                           className="group box-border flex h-full min-w-0 items-center gap-3 px-3 py-3 no-underline transition active:bg-white/[0.06] hover:no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-300/50 sm:rounded-lg sm:bg-white/[0.045] sm:ring-1 sm:ring-inset sm:ring-white/[0.08] sm:hover:bg-white/[0.08] sm:hover:ring-emerald-300/30"
@@ -1816,96 +1815,6 @@ export default function Page() {
               </div>
             </section>
           </ScrollReveal>
-          {/* ── Explore Tanzania: our current coverage, in one compact block ── */}
-          <ScrollReveal direction="up" distance={24} className="mt-10">
-            <section
-              aria-labelledby="explore-tanzania-heading"
-              className="relative box-border w-full max-w-full overflow-hidden rounded-xl text-white shadow-[0_14px_36px_-22px_rgba(1,40,36,0.7)]"
-              style={{ background: "linear-gradient(135deg, #023a35 0%, #02665e 60%, #037a70 100%)" }}
-            >
-              <div aria-hidden className="pointer-events-none absolute inset-0">
-                <div className="absolute inset-0" style={{ background: "radial-gradient(480px circle at 0% 100%, rgba(1,26,24,0.55), transparent 60%)" }} />
-                <div
-                  className="absolute inset-0 opacity-[0.12]"
-                  style={{
-                    backgroundImage: "linear-gradient(rgba(255,255,255,0.4) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,0.4) 1px, transparent 1px)",
-                    backgroundSize: "28px 28px",
-                    WebkitMaskImage: "linear-gradient(90deg, transparent 0%, #000 70%)",
-                    maskImage: "linear-gradient(90deg, transparent 0%, #000 70%)",
-                  }}
-                />
-              </div>
-
-              {/* Content centred at a readable width; the text column is capped so the places sit beside it */}
-              <div className="relative mx-auto box-border grid w-full max-w-[1040px] grid-cols-[minmax(0,1fr)] gap-5 p-4 sm:p-6 lg:grid-cols-[minmax(0,380px)_minmax(0,1fr)] lg:items-center lg:gap-10 lg:p-7">
-                <div className="min-w-0">
-                  <p className="m-0 inline-flex items-center gap-2 rounded-md bg-white/10 px-2 py-1 text-[11px] font-semibold text-white/85 ring-1 ring-inset ring-white/15">
-                    {/* Tanzania flag colours */}
-                    <span className="flex h-2 w-6 overflow-hidden rounded-sm" aria-hidden>
-                      <span className="flex-1 bg-[#1eb53a]" />
-                      <span className="flex-1 bg-[#fcd116]" />
-                      <span className="flex-1 bg-black" />
-                      <span className="flex-1 bg-[#00a3dd]" />
-                    </span>
-                    Destination
-                  </p>
-                  <h2 id="explore-tanzania-heading" className="m-0 mt-3 text-[21px] font-bold leading-snug tracking-tight sm:text-[24px] lg:text-[26px]">
-                    Explore Tanzania
-                  </h2>
-                  <p className="m-0 mt-2 max-w-[44ch] text-[13.5px] leading-relaxed text-white/70">
-                    Safaris, parks and islands. Find verified stays near the places you want to see, and arrange transport in the same booking.
-                  </p>
-                  <Link
-                    href="/public/countries/tanzania"
-                    className="mt-4 inline-flex h-10 items-center gap-1.5 rounded-lg bg-white px-4 text-[13.5px] font-semibold text-[#02665e] no-underline transition-colors hover:bg-emerald-50 hover:no-underline"
-                  >
-                    Explore Tanzania
-                    <ChevronRight className="h-4 w-4" aria-hidden />
-                  </Link>
-                </div>
-
-                {/* Popular places: live stay counts, busiest first, straight into a stay search */}
-                <nav aria-label="Popular places in Tanzania" className="min-w-0">
-                  <p className="m-0 mb-2 text-[12px] font-medium text-white/60">Popular places</p>
-                  <ul className="m-0 grid list-none grid-cols-2 gap-2 p-0">
-                    {[
-                      { name: "Zanzibar", note: "Beaches and Stone Town" },
-                      { name: "Arusha", note: "Gateway to safaris" },
-                      { name: "Dar es Salaam", note: "City and coast" },
-                      { name: "Kilimanjaro", note: "Moshi and the mountain" },
-                    ]
-                      .map((place, i) => ({ ...place, i, count: featuredCityCounts[place.name] }))
-                      .sort((x, y) => (Number(y.count ?? -1) - Number(x.count ?? -1)) || x.i - y.i)
-                      .map((place) => (
-                      <li key={place.name} className="min-w-0">
-                        <Link
-                          href={`/public/properties?q=${encodeURIComponent(place.name)}`}
-                          className="group box-border flex h-full min-w-0 items-center gap-2.5 rounded-lg bg-white/[0.07] px-3 py-2.5 no-underline ring-1 ring-inset ring-white/10 transition-colors hover:bg-white/[0.13] hover:no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/50"
-                        >
-                          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-white/10 text-emerald-200">
-                            <MapPin className="h-4 w-4" aria-hidden />
-                          </span>
-                          <span className="min-w-0 flex-1">
-                            <span className="block truncate text-[13.5px] font-semibold text-white">{place.name}</span>
-                            <span className="block truncate text-[11.5px] text-white/60">{place.note}</span>
-                          </span>
-                          {/* Live count from the home summary; quiet when there is nothing yet */}
-                          {typeof place.count === "number" ? (
-                            <span className={`shrink-0 rounded px-1.5 py-0.5 text-[11px] font-semibold tabular-nums ${place.count > 0 ? "bg-white text-[#02665e]" : "bg-white/10 text-white/55"}`}>
-                              {place.count > 0 ? `${place.count} ${place.count === 1 ? "stay" : "stays"}` : "Soon"}
-                            </span>
-                          ) : null}
-                          <ChevronRight className="hidden h-4 w-4 shrink-0 text-white/35 transition group-hover:translate-x-0.5 group-hover:text-white sm:block" aria-hidden />
-                        </Link>
-                      </li>
-                    ))}
-                  </ul>
-                </nav>
-              </div>
-            </section>
-          </ScrollReveal>
-
-          
 
           {/* Booking flow card: explain booking steps and allow driver options */}
           <ScrollReveal direction="up" distance={24} className="mt-10">

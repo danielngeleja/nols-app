@@ -29,7 +29,7 @@ const CSS = `
 @media (prefers-reduced-motion: reduce) { .oh-cover { transition: none; } .oh-ring { animation: none; } }
 `;
 
-export default function OperatorHero({ name, logoUrl, years, rating, location, tourCount, onSeeTours, photos, stops, onOpen, onShare, shareNote, verified, verification }: {
+export default function OperatorHero({ name, logoUrl, years, rating, location, tourCount, onSeeTours, photos, stops, onOpen, onShare, shareNote, verified, verification, collection = null, shared = null }: {
   name: string;
   logoUrl: string | null;
   years: number;
@@ -44,6 +44,10 @@ export default function OperatorHero({ name, logoUrl, years, rating, location, t
   shareNote: string | null;
   verified: boolean;
   verification: HeroVerification;
+  /** The partner collection the guest came from, when there is one to go back to. */
+  collection?: string | null;
+  /** The tour a partner shared, kept in reach while the guest looks around. */
+  shared?: { name: string; onItinerary: () => void } | null;
 }) {
   const [cover, setCover] = useState(0);
   const [showChecks, setShowChecks] = useState(false);
@@ -57,9 +61,18 @@ export default function OperatorHero({ name, logoUrl, years, rating, location, t
   return (
     <>
     {/* Back stands on the page, not on the photo, as on the stay pages. */}
-    <Link href="/public/tour-packages" className="mb-3 inline-flex h-9 items-center gap-1.5 rounded-md border border-solid border-[#02665e]/15 bg-[#02665e]/[0.07] px-3 text-xs font-semibold text-[#02665e] no-underline transition-colors duration-200 hover:bg-[#02665e]/[0.13] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#02665e]/40">
-      <ChevronLeft className="h-3.5 w-3.5" aria-hidden /> All tours
+    <div className="mb-3 flex min-w-0 items-center justify-between gap-3">
+    <Link href={collection ?? "/public/tour-packages"} className="inline-flex flex-none h-9 items-center gap-1.5 rounded-md border border-solid border-[#02665e]/15 bg-[#02665e]/[0.07] px-3 text-xs font-semibold text-[#02665e] no-underline transition-colors duration-200 hover:bg-[#02665e]/[0.13] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#02665e]/40">
+      <ChevronLeft className="h-3.5 w-3.5" aria-hidden /> {collection ? <span>Back<span className="hidden sm:inline"> to the collection</span></span> : "All tours"}
     </Link>
+    {shared ? (
+      <button type="button" onClick={shared.onItinerary} aria-haspopup="dialog" className="group inline-flex h-9 min-w-0 cursor-pointer items-center gap-2 rounded-md border-0 bg-[#02665e] px-3 text-xs text-white transition-colors [font-family:inherit] hover:bg-[#014e48] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#02665e]/40 focus-visible:ring-offset-2">
+        <span className="hidden flex-none text-white/80 md:inline">Shared with you</span>
+        <span className="truncate font-bold">{shared.name}</span>
+        <span className="inline-flex flex-none items-center gap-1 border-0 border-l border-solid border-white/25 pl-2 font-semibold">Itinerary<ChevronRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" aria-hidden /></span>
+      </button>
+    ) : null}
+    </div>
     <section aria-label={name} className={`oh relative isolate flex flex-col justify-between overflow-hidden rounded-2xl bg-[#053b35] text-white ${photos.length ? "min-h-[500px] md:min-h-[clamp(480px,42vw,600px)]" : "min-h-[300px]"}`}>
       <style>{CSS}</style>
       {photos.length ? (

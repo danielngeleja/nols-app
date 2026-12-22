@@ -176,6 +176,7 @@ export default function PublicFooter(_props: { withRail?: boolean }) {
                   { href: "/public/tour-packages", label: "Tour packages" },
                   { href: "/public/group-stays", label: "Group stays" },
                   { href: "/public/nolscope", label: "Cost estimator" },
+                  { href: "/public/countries/tanzania", label: "Explore Tanzania" },
                 ],
               },
               {
