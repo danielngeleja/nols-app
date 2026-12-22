@@ -62,7 +62,7 @@ export function payoutStage(t: PayoutTracking) {
 }
 const date = (value: string) => new Date(value).toLocaleString("en-GB", { timeZone: "Africa/Dar_es_Salaam", dateStyle: "medium", timeStyle: "short" }) + " EAT";
 const amount = (n: number) => "TZS " + n.toLocaleString("en-US");
-const button = "inline-flex min-h-9 cursor-pointer items-center justify-center gap-2 rounded-md border-0 bg-[#02665e] px-3 text-xs font-bold text-white no-underline transition hover:bg-[#014e47] hover:text-white disabled:opacity-60";
+const button = "inline-flex min-h-9 cursor-pointer items-center justify-center gap-2 rounded-lg border-0 bg-[#02665e] px-3.5 text-[13px] font-semibold text-white no-underline transition hover:bg-[#014e47] hover:text-white disabled:opacity-60";
 const providers: Record<string, string> = { mpesa: "M-Pesa", vodacom: "M-Pesa", airtel: "Airtel Money", tigo: "Mixx by Yas", yas: "Mixx by Yas", halopesa: "HaloPesa", azampesa: "AzamPesa" };
 
 export function TransferTimeline({ trail }: { trail: PayoutTrail }) {
@@ -99,7 +99,7 @@ export default function OwnerPayoutProgress({ tracking: t, bookingRef, onChanged
   const [error, setError] = useState("");
   if (t.status.startsWith("REFUND") || t.status === "NONE") return null;
   if (t.currency !== "TZS" && !t.settlementPending) return <p className="my-2 rounded-md bg-amber-50 p-3 text-xs leading-5 text-amber-900">
-    This lease is in {t.currency}. Only TZS mobile money payouts are supported. <Link href="/owner/support" className="font-semibold underline">Contact support</Link>
+    This lease is in {t.currency}. Payouts are sent in TZS only. <Link href="/owner/support" className="font-semibold underline">Contact support</Link>
   </p>;
   const transfer = t.transfer;
   const account = t.account;
@@ -128,30 +128,33 @@ export default function OwnerPayoutProgress({ tracking: t, bookingRef, onChanged
       setError(typeof message === "string" ? message : "Could not confirm the update. Refresh the booking before retrying.");
     } finally { setBusy(false); }
   }
-  return <section aria-label="Payout tracking" className={embedded ? "min-w-0" : "@container my-3 rounded-md border border-solid border-neutral-200 bg-white p-3.5"}>
+  return <section aria-label="Payout tracking" className={embedded ? "min-w-0" : "@container mt-3 min-w-0"}>
     {!embedded && <>
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div>
-        <p className="m-0 text-[10px] font-bold uppercase tracking-[0.12em] text-neutral-500">{t.settlementPending ? "Owner share before conversion" : paid ? "Settlement" : transfer ? "Transfer amount" : "Before claim deductions"}</p>
-        <p className="mb-0 mt-1 text-lg font-bold tabular-nums text-neutral-950">{t.settlementPending && t.leaseShare ? "USD " + t.leaseShare.toLocaleString("en-US") : value == null || (!paid && !value) ? "Amount pending" : amount(value)}</p>
+        <p className="m-0 text-[13px] text-slate-600">{t.settlementPending ? "Your share, before conversion to TZS" : paid ? "Settlement" : transfer ? "Transfer amount" : "Before claim deductions"}</p>
+        <p className="mb-0 mt-0.5 text-2xl font-bold tabular-nums tracking-tight text-slate-950">{t.settlementPending && t.leaseShare ? "USD " + t.leaseShare.toLocaleString("en-US") : value == null || (!paid && !value) ? "Amount pending" : amount(value)}</p>
       </div>
-      <span className={"inline-flex items-center gap-1.5 rounded px-2 py-1 text-xs font-semibold " + (failed || security || t.status === "REVIEW" ? "bg-amber-50 text-amber-900" : "bg-emerald-50 text-emerald-800")}>
+      <span className={"inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold " + (failed || security || t.status === "REVIEW" || t.canAsk ? "bg-amber-50 text-amber-900" : "bg-emerald-50 text-emerald-800")}>
         {t.receivedAt ? <CheckCircle2 className="size-4" aria-hidden /> : <Wallet className="size-4" aria-hidden />}{label}
       </span>
     </div>
     {t.deduction > 0 && <p className="mb-0 mt-1 text-xs text-neutral-600">{t.leaseCurrency || t.currency} {t.deduction.toLocaleString("en-US")} applied to claims</p>}
-    {(!paid || transfer) && <ol className="my-3 grid list-none grid-cols-5 gap-1 p-0">
+    {(!paid || transfer) && <ol className="my-5 grid list-none grid-cols-5 p-0">
       {["Request", "Review", "Finance", "Transfer", "Receipt"].map((name, i) =>
-        <li key={name} aria-current={step === i ? "step" : undefined} className="min-w-0 text-[10px] font-semibold text-neutral-600 @lg:text-xs">
-          <span className={"mb-1.5 block h-1 rounded-sm " + (i < step ? "bg-emerald-600" : i === step ? failed || security ? "bg-amber-500" : "bg-teal-400" : "bg-neutral-200")} />
+        <li key={name} aria-current={step === i ? "step" : undefined} className={"relative min-w-0 text-center text-[11px] @md:text-xs " + (i === step ? "font-semibold text-slate-950" : "font-medium text-slate-600")}>
+          {i > 0 && <span aria-hidden className={"absolute right-1/2 top-[11px] h-0.5 w-full " + (i <= step ? "bg-[#02665e]" : "bg-slate-200")} />}
+          <span aria-hidden className={"relative z-10 mx-auto mb-1.5 grid size-6 place-items-center rounded-full " + (i < step ? "bg-[#02665e] text-white" : i === step ? failed || security ? "bg-amber-400" : "bg-white ring-2 ring-inset ring-[#02665e]" : "bg-white ring-2 ring-inset ring-slate-200")}>
+            {i < step ? <Check className="size-3.5" strokeWidth={3} /> : i === step && !failed && !security ? <span className="size-2 rounded-full bg-[#02665e]" /> : null}
+          </span>
           {name}
         </li>)}
     </ol>}
     </>}
-    <div className="text-xs leading-5 text-neutral-600">
-      {t.settlementPending && t.status !== "HELD" && <p className="mb-1 mt-0">Finance will verify the exchange rate from the original payment before approving your TZS payout.</p>}
+    <div className="text-[13px] leading-5 text-slate-600">
+      {t.settlementPending && t.status !== "HELD" && <p className="mb-1 mt-0">Paid in TZS. NoLSAF checks the exchange rate of the tenant's payment before sending it.</p>}
       {t.settlementVerifiedAt && <p className="mb-1 mt-0 font-medium text-teal-800">TZS settlement verified · {date(t.settlementVerifiedAt)}{t.tzsPerUsd && <span className="block tabular-nums">1 USD = {t.tzsPerUsd.toLocaleString("en-US", {maximumFractionDigits: 6})} TZS</span>}</p>}
-      {t.canAsk ? !account ? <Link className="font-semibold text-teal-800 underline" href="/owner/payouts/account">Verify a mobile money account to request this payout</Link>
+      {t.canAsk ? !account ? <Link className={button + " mt-1"} href="/owner/payouts/account">Add a payout account<ArrowUpRight className="size-4" aria-hidden /></Link>
         : <>
           <p className="m-0 font-semibold text-neutral-900">{providers[account.provider.toLowerCase()] ?? account.provider} · •••• {account.suffix}</p>
           {account.availableAt ? "Security wait until " + date(account.availableAt) : t.changed ? "The payout account changed. Review the new destination before renewing." : t.settlementPending ? null : "NoLSAF reviews requests before finance releases funds. Outstanding claims may reduce the amount."}
@@ -159,7 +162,7 @@ export default function OwnerPayoutProgress({ tracking: t, bookingRef, onChanged
         : failed ? "Transfer failed. NoLSAF must review the failed attempt before retrying."
         : security ? "Finance is checking this transfer. No new request is needed."
         : t.receivedAt ? "You confirmed receipt on " + date(t.receivedAt)
-        : receipt ? "Check your mobile money balance. Confirm only after the funds arrive."
+        : receipt ? "Check your account balance. Confirm only after the funds arrive."
         : paid && t.sent === 0 ? "No funds remain to transfer."
         : t.status === "HELD" ? "The first month is held until move-in is confirmed."
         : transfer ? "Last transfer update · " + date(transfer.updatedAt)

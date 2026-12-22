@@ -11,7 +11,8 @@
  *   RELEASED settled by ledger payment or fully applied to claims
  *   REFUND_DUE / REFUNDED   the money goes back to the tenant instead
  *
- * All transfers require admin approval and TZS mobile money disbursement.
+ * All transfers require admin approval and are sent in TZS to the landlord's
+ * verified bank or mobile money account.
  */
 import { TenancyError } from "./tenancyService.js";
 import { cancellationOf } from "./revenueFigures.js";
@@ -58,10 +59,10 @@ export function settlementTzs(t: any, leaseAmount: number): number | null {
   return Number((BigInt(share) * BigInt(total) + BigInt(paid) / 2n) / BigInt(paid));
 }
 
-/** The landlord's verified, active mobile-money account (default first). */
+/** The landlord's verified, active payout account, bank or mobile money (default first). */
 export async function landlordPayoutAccount(db: any, landlordId: number) {
   const accounts = await db.payoutAccount.findMany({
-    where: { userId: landlordId, isActive: true, isVerified: true, type: "MOBILE_MONEY" },
+    where: { userId: landlordId, isActive: true, isVerified: true, type: { in: ["BANK", "MOBILE_MONEY"] } },
     orderBy: [{ isDefault: "desc" }, { id: "asc" }],
     take: 1,
   });
@@ -87,7 +88,7 @@ export async function approveTenancyPayout(
   if (!settlementTzs(tenancy, gross)) throw new TenancyError("A verified TZS settlement is required before approval.", 409);
   const account = await landlordPayoutAccount(db, tenancy.landlordId);
   if (expectedAccountId != null && account?.id !== expectedAccountId) throw new TenancyError("Payout account changed. Refresh.", 409);
-  if (!account) throw new TenancyError("The landlord has no verified mobile money account to pay into.", 409);
+  if (!account) throw new TenancyError("The landlord has no verified payout account to pay into.", 409);
 
   // The landlord's unpaid claims on other tenancies come out of this payout first.
   // A deduction kept from an earlier, stopped approval still counts (payoutStop.ts).

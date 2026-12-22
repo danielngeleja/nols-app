@@ -24,7 +24,7 @@ export type LifecycleView = {
 };
 type Terms = { by: string; daysToMoveIn: number; refundToTenant: number; landlordPayout: number; nolsafKeeps: number };
 
-const btn = "inline-flex h-9 cursor-pointer items-center justify-center gap-1.5 rounded-md px-3.5 text-sm font-semibold disabled:opacity-50 [font-family:inherit]";
+const btn = "inline-flex h-9 cursor-pointer items-center justify-center gap-1.5 rounded-lg px-3.5 text-sm font-semibold disabled:opacity-50 [font-family:inherit]";
 const outline = `${btn} border border-solid border-slate-300 bg-white text-slate-700 hover:bg-slate-50`;
 const primary = `${btn} border-0 bg-[#02665e] text-white hover:bg-[#014e47]`;
 
@@ -90,11 +90,17 @@ export default function StayLifecyclePanel({ side, view, base, onChanged, sectio
   else if (["RESERVED", "MOVE_IN"].includes(view.status)) restrictions.push("Notice and lease changes open once the stay is active.");
   else if (view.status === "ENDING") restrictions.push("Notice is already recorded.");
   else if (view.status === "OVERDUE") restrictions.push("The lease has reached its end date.");
-  if (!closed && !hold && side === "LANDLORD" && !canMoveOut) restrictions.push(view.endDate ? "Move-out opens on " + day(view.endDate) + "." : "Move-out requires an end date.");
-  if (!closed && !hold && side === "TENANT" && !canRenew) restrictions.push("Renewal is available during the last 60 days of an active lease.");
+  if (!closed && !hold && side === "LANDLORD" && !canMoveOut) restrictions.push(view.endDate ? "You can confirm move-out from " + day(view.endDate) + "." : "Move-out needs an end date.");
+  if (!closed && !hold && side === "TENANT" && !canRenew) restrictions.push(view.status === "ACTIVE" && view.endDate ? "You can renew from " + day(new Date(Date.parse(view.endDate + "T00:00:00Z") - 60 * 86_400_000).toISOString()) + "." : "Renewal opens in the last 60 days of an active lease.");
 
   return (
-    <div className="space-y-3">
+    <div className={section === "money" ? "space-y-3" : "space-y-3 rounded-xl border border-solid border-slate-200 bg-white p-4"}>
+      {section !== "money" && (
+        <div>
+          <h3 className="m-0 text-[15px] font-bold text-slate-950">{["RESERVED", "MOVE_IN"].includes(view.status) ? "Changes to this booking" : side === "TENANT" ? "Renew or move out" : "Notice and move-out"}</h3>
+          {restrictions.length > 0 && <p className="m-0 mt-0.5 text-[13px] leading-5 text-slate-600">{restrictions.join(" ")}</p>}
+        </div>
+      )}
       {/* A cancelled paid booking: what happened to the money */}
       {section !== "handover" && view.status === "CANCELLED" && view.cancellation ? (
         <div className="rounded-md bg-slate-50 px-3 py-2.5 text-[13px] text-slate-700">
@@ -141,12 +147,6 @@ export default function StayLifecyclePanel({ side, view, base, onChanged, sectio
         </div>
       ) : null}
 
-      {section !== "money" && (
-        <div className="border-0 border-t border-solid border-neutral-200 pt-3">
-          <h3 className="m-0 text-[13px] font-semibold text-neutral-900">Notice &amp; move-out</h3>
-          {restrictions.length > 0 && <p className="mb-0 mt-1 text-xs leading-5 text-neutral-600">{restrictions.join(" ")}</p>}
-        </div>
-      )}
       {/* Actions */}
       {section === "money" ? null : mode === "cancel" && view.status === "RESERVED" ? (
         <div className="rounded-md border border-solid border-red-200 bg-red-50/40 p-3 text-[13px]">
@@ -184,14 +184,14 @@ export default function StayLifecyclePanel({ side, view, base, onChanged, sectio
       ) : (
         <div className="flex flex-wrap gap-2">
           {view.status === "RESERVED" ? <button type="button" onClick={openCancel} className={`${btn} border-0 bg-transparent px-0 text-red-700 hover:underline`}><XCircle className="h-4 w-4" />Cancel the booking</button> : null}
-          <button type="button" disabled={view.status !== "ACTIVE"} onClick={() => { setMode("notice"); setReason(""); }} className={outline}><CalendarX2 className="h-4 w-4" />{view.notice ? "Notice given" : "Give notice"}</button>
-          {side === "TENANT" ? (
-            <button type="button" disabled={!canRenew || busy === "renew"} onClick={async () => { const data = await post("renew", "renew"); if (data?.ref) router.push(`/account/bookings/long-stays/${encodeURIComponent(data.ref)}`); }} className={primary}>
+          {view.status === "ACTIVE" ? <button type="button" onClick={() => { setMode("notice"); setReason(""); }} className={outline}><CalendarX2 className="h-4 w-4" />Give notice</button> : null}
+          {side === "TENANT" && canRenew ? (
+            <button type="button" disabled={busy === "renew"} onClick={async () => { const data = await post("renew", "renew"); if (data?.ref) router.push(`/account/bookings/long-stays/${encodeURIComponent(data.ref)}`); }} className={primary}>
               {busy === "renew" ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCcw className="h-4 w-4" />}Renew my stay
             </button>
           ) : null}
-          {side === "LANDLORD" ? (
-            <button type="button" disabled={!canMoveOut || busy === "moveout"} onClick={() => post("moveout", "move-out")} className={primary}><LogOut className="h-4 w-4" />Confirm the tenant moved out</button>
+          {side === "LANDLORD" && canMoveOut ? (
+            <button type="button" disabled={busy === "moveout"} onClick={() => post("moveout", "move-out")} className={primary}><LogOut className="h-4 w-4" />Confirm the tenant moved out</button>
           ) : null}
         </div>
       )}

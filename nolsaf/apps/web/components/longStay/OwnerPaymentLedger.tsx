@@ -442,7 +442,7 @@ export default function OwnerPaymentLedger({ bookings, loading, error, refresh }
           </div>
         </header>
         {help && <div className="flex flex-wrap items-center gap-3 border-0 border-t border-solid border-neutral-100 px-5 py-3 text-xs leading-5 text-neutral-600">
-          <p className="m-0 min-w-0 flex-1 basis-72">After move-in, open Request payout, select a booking and verify your mobile money destination. NoLSAF reviews the request before finance releases TZS. Confirm receipt only after checking your wallet.</p>
+          <p className="m-0 min-w-0 flex-1 basis-72">After move-in, open Request payout, select a booking and verify your bank or mobile money account. NoLSAF reviews the request before finance releases TZS. Confirm receipt only after checking your account.</p>
           <Link className={control} href="/owner/support">Contact support <ArrowUpRight className="size-3.5" aria-hidden /></Link>
         </div>}
         {ready && !populated ? null : <div className="grid gap-px border-0 border-y border-solid border-neutral-200 bg-neutral-200 @xl:grid-cols-2 @4xl:grid-cols-3">
@@ -485,7 +485,7 @@ export default function OwnerPaymentLedger({ bookings, loading, error, refresh }
           </div>}
           {requestable.length > 0 && <div className="mx-4 mb-2 flex flex-wrap items-center justify-between gap-2 rounded-md bg-emerald-50 px-3 py-2.5 @lg:mx-5">
             <div><p className="m-0 text-sm font-bold tabular-nums text-teal-950">{cash(requestTotal, "TZS")} <span className="text-xs font-normal">before claim deductions</span></p>
-              <p className="mb-0 mt-0.5 text-xs text-teal-800">{requestable.length} {requestable.length === 1 ? "booking" : "bookings"} · Each request needs a verified mobile money account.</p></div>
+              <p className="mb-0 mt-0.5 text-xs text-teal-800">{requestable.length} {requestable.length === 1 ? "booking" : "bookings"} · Each request needs a verified payout account.</p></div>
             <button type="button" className={primary} onClick={() => openSummary("request")}>Review payouts <ArrowRight className="size-4" aria-hidden /></button>
           </div>}
           <div role="group" aria-label="Transaction filters" className="flex flex-wrap items-center gap-x-4 border-0 border-b border-solid border-neutral-200 px-4 @lg:gap-x-6 @lg:px-5">

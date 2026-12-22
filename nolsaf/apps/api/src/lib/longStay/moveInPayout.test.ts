@@ -96,7 +96,7 @@ describe("landlord payout", () => {
     expect(landlordPayoutOf({ ...active, termsSnapshot: { landlordPayout: 9_000_000 } })).toBe(0);
   });
 
-  it("approval requests a TENANCY disbursement once, to a verified mobile money account", async () => {
+  it("approval requests a TENANCY disbursement once, to a verified bank or mobile money account", async () => {
     const d = db();
     const request = vi.fn(async () => ({ id: 77 }));
     expect(await approveTenancyPayout(d, active, 1, request)).toEqual({ disbursementId: 77, recovered: 0, net: 1_050_000 });
@@ -104,9 +104,18 @@ describe("landlord payout", () => {
     expect(request).toHaveBeenCalledWith(expect.objectContaining({ sourceType: "TENANCY", sourceId: 1, payoutAccountId: 44 }));
   });
 
+  it("pays the landlord's bank account when that is the verified one, and asks for one when there is none", async () => {
+    const findMany = vi.fn(async () => [{ id: 45, type: "BANK" }]);
+    const bankRequest = vi.fn(async () => ({ id: 10 }));
+    await approveTenancyPayout(db(active, { payoutAccount: { findMany } }), active, 1, bankRequest);
+    expect(findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ isActive: true, isVerified: true, type: { in: ["BANK", "MOBILE_MONEY"] } }) }));
+    expect(bankRequest).toHaveBeenCalledWith(expect.objectContaining({ payoutAccountId: 45 }));
+    await expect(approveTenancyPayout(db(active, { payoutAccount: { findMany: vi.fn(async () => []) } }), active, 1, vi.fn())).rejects.toThrow(/verified payout account/);
+  });
+
   it("refuses USD, a missing account, an unconfirmed move-in, and puts the status back if the ledger refuses", async () => {
     await expect(approveTenancyPayout(db(), { ...active, currency: "USD" }, 1, vi.fn())).rejects.toThrow(/Only TZS/);
-    await expect(approveTenancyPayout(db(active, { payoutAccount: { findMany: vi.fn(async () => []) } }), active, 1, vi.fn())).rejects.toThrow(/mobile money/);
+    await expect(approveTenancyPayout(db(active, { payoutAccount: { findMany: vi.fn(async () => []) } }), active, 1, vi.fn())).rejects.toThrow(/verified payout account/);
     await expect(approveTenancyPayout(db(), { ...active, status: "MOVE_IN" }, 1, vi.fn())).rejects.toThrow(/not confirmed/);
     const d = db();
     await expect(approveTenancyPayout(d, active, 1, vi.fn(async () => { throw new Error("ledger said no"); }))).rejects.toThrow(/ledger said no/);

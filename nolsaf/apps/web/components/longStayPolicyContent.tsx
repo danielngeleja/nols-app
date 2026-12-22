@@ -105,7 +105,7 @@ export const LONG_STAY_POLICY_SECTIONS = numberPolicy([
       ["Confirming Move-In", "You and the tenant each confirm the move-in in the app. If one of you confirms and the other neither confirms nor reports a problem within 72 hours, the move-in is treated as confirmed."],
       ["When Your Payout Is Due", "After move-in is confirmed, the first month's rent less the commission becomes ready for payment and appears in Payments and payouts."],
       ["Review Before Payment", "NoLSAF approves each long-stay payout before it is sent, to protect you and the tenant."],
-      ["Payout Account", "Payouts are sent in Tanzanian shillings to your verified mobile money account. You must have an active, verified account in your own name. NoLSAF is not responsible for a delay caused by missing or wrong account details."],
+      ["Payout Account", "Payouts are sent in Tanzanian shillings to your verified bank or mobile money account. You must have an active, verified account in your own name. NoLSAF is not responsible for a delay caused by missing or wrong account details."],
       ["Payout on Hold", "Your payout is held while NoLSAF decides a problem that stopped the move-in, or reviews a report of danger. It is released, reduced or refunded to the tenant according to the decision."],
     ],
   },

@@ -120,7 +120,7 @@ export async function ownerPayoutAction(ownerId: number, ref: string, action: "r
       const account = await landlordPayoutAccount(tx, ownerId);
       if (!destination || !account || account.id !== destination.id || destination.id !== input.accountId ||
           destination.changedAt !== input.changedAt || new Date(account.destinationChangedAt ?? account.createdAt).toISOString() !== destination.changedAt) {
-        throw new TenancyError("Your verified mobile money account changed. Refresh before requesting.", 409);
+        throw new TenancyError("Your verified payout account changed. Refresh before requesting.", 409);
       }
       if (destination.availableAt) throw new TenancyError("The account security wait is still active.", 409);
       const live = await tx.disbursement.findFirst({ where: { sourceType: "TENANCY", sourceId: t.id, status: { not: "FAILED" } } });
@@ -154,7 +154,7 @@ export async function checkRequestedDestination(tenancy: { id: number; landlordI
     where: { tenancyId: tenancy.id, type: requested, actorRole: "LANDLORD" }, orderBy: { id: "desc" },
   });
   const destination = await payoutDestination(tenancy.landlordId);
-  if (!destination || destination.availableAt) throw new TenancyError("A verified mobile money account outside its security wait is required.", 409);
+  if (!destination || destination.availableAt) throw new TenancyError("A verified payout account outside its security wait is required.", 409);
   const snapshot = last?.data as { accountId?: number; changedAt?: string } | undefined;
   if (last && (snapshot?.accountId !== destination.id || snapshot?.changedAt !== destination.changedAt)) {
     throw new TenancyError("The payout destination changed. Ask the owner to renew the request.", 409);
