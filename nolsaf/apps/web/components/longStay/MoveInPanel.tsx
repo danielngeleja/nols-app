@@ -8,6 +8,7 @@
 import { useRef, useState, type ReactNode } from "react";
 import { AlertTriangle, Camera, Check, CheckCircle2, Clock3, Loader2, Lock, PhoneCall, ShieldCheck, Siren, Wrench } from "lucide-react";
 import apiClient from "@/lib/apiClient";
+import DisputeCard, { type DisputeView } from "./DisputeCard";
 
 function MoveInCheckbox({ checked, onChange, label }: { checked: boolean; onChange: (value: boolean) => void; label: string }) {
   return (
@@ -29,6 +30,8 @@ export type MoveInView = {
   money: { currency: string; balanceDue: number } | null;
   moveIn?: { acceptsLateHandover?: boolean; landlordBalanceMethod?: string | null; tenantBalanceMethod?: string | null; landlordConfirmedAt: string | null; tenantConfirmedAt: string | null; landlordBalanceAmount: number | null; tenantBalanceAmount: number | null; confirmedAt: string | null; confirmedBy: string | null; balanceMismatch: boolean };
   payout?: { status: string; releasedAt: string | null } | null;
+  /** The problem NoLSAF is deciding, while the booking is frozen. */
+  dispute?: DisputeView | null;
   /** Report a problem: reasons this side can pick now, and its own reports. */
   problems?: {
     reasons: Array<{ code: string; label: string; severity: Severity }>;
@@ -327,6 +330,8 @@ export default function MoveInPanel({ side, view, base, onChanged, children }: {
           </div>
         </div>
       ) : null}
+
+      {view.dispute ? <DisputeCard dispute={view.dispute} url={`${base}/tenancies/${ref}/dispute/reply`} onChanged={onChanged} /> : null}
 
       {/* Problems: report button, the just-reported note and every report with where it stands, in one card */}
       {!problem ? (

@@ -36,7 +36,7 @@ import { buildPropertySlug, nightlyPriceOptions, toPublicCard } from "../lib/pub
 import { currentLongStayRates, publicLongStayPrice, publicLongStayView } from "../lib/longStay/listing.js";
 import { extractPublicKeyFromSlug } from "../lib/publicPropertyKey.js";
 import {
-  bookingOutcome, checkCollectionNote, eatDayKeys, eatPeriodStart, isLikelyBot, MAX_PINNED, newDistributionCode, newPortfolioToken,
+  bookingOutcome, checkCollectionNote, eatDayKeys, eatPeriodStart, isLikelyBot, MAX_PINNED, newDistributionCode, newPortfolioToken, publicNote,
   PORTFOLIO_SOURCES, PORTFOLIO_TOKEN, PORTFOLIO_WINDOW_DAYS, publicPartnerName, REPEAT_OPEN_WINDOW_MS,
 } from "../lib/salesDistribution.js";
 import { collectionState, tenancyOutcome } from "../lib/salesDistributionReport.js";
@@ -178,7 +178,7 @@ publicRouter.get("/:code", publicLimit, asyncHandler(async (req, res) => {
   return res.json({
     partner: {
       name: publicPartnerName(partner.user, partner.distributionNameStyle),
-      note: partner.distributionNote || null,
+      note: publicNote(partner.distributionNote),
       region: partner.region,
       verifyUrl: activeCard ? cardVerifyUrl(cardToken(activeCard)) : null,
     },

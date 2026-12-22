@@ -26,7 +26,7 @@ vi.mock("../lib/mailer.js", () => ({ sendMail: vi.fn() }));
 vi.mock("../lib/revenueRecognition.js", () => ({ syncLongStayRevenue: vi.fn(async () => undefined) }));
 
 import { notifyOwner } from "../lib/notifications.js";
-import { closeRequest, disputeRoute } from "../lib/longStay/tenancyRoutes.js";
+import { closeRequest, disputeReplyRoute, disputeRoute } from "../lib/longStay/tenancyRoutes.js";
 import { autoConfirmMoveIns } from "../lib/longStay/moveIn.js";
 import { applyProviderEvent } from "../services/payouts/ledger.js";
 
@@ -36,23 +36,47 @@ const app = express();
 app.use(express.json());
 app.use((req: any, _res, next) => { req.user = { id: 20, role: "CUSTOMER" }; next(); });
 app.post("/:ref/dispute", disputeRoute("TENANT"));
+app.post("/:ref/reply", disputeReplyRoute("TENANT"));
 app.post("/:ref/close", closeRequest("TENANT"));
 
 const ownerNotes = () => h.db.notification.create.mock.calls.map(([q]: any) => q.data).filter((d: any) => d.ownerId === 3);
+const tenantNotes = () => h.db.notification.create.mock.calls.map(([q]: any) => q.data).filter((d: any) => d.userId === 20 && !d.ownerId);
+const freeze = (code: string | null, side: string) => ({ tenancyId: 7, type: "STATUS_DISPUTED", actorRole: side, createdAt: new Date(), data: { code, side } });
 const load = (over: any = {}) => { h.db.tenancy.findFirst.mockResolvedValue({ ...row, ...over }); h.db.tenancy.findUnique.mockResolvedValue({ ...row, ...over }); };
 
-beforeEach(() => { vi.clearAllMocks(); load(); });
+beforeEach(() => { vi.clearAllMocks(); h.db.tenancyEvent.findMany.mockResolvedValue([]); load(); });
 
 describe("tenant reports", () => {
   const report = (code: string) => request(app).post(`/${REF}/dispute`).send({ code, note: "Private words from the tenant" });
 
-  it("tells the landlord a freeze, without the reason or the tenant's words", async () => {
+  it("asks the landlord to answer a freeze, without the tenant's words", async () => {
     h.db.tenancy.findUnique.mockResolvedValue({ ...row, payoutStatus: "REVIEW" });
+    h.db.tenancyEvent.findMany.mockResolvedValue([freeze("NOT_AS_LISTED", "TENANT")]);
     await report("NOT_AS_LISTED").expect(200);
     const [note] = ownerNotes();
     expect(note).toMatchObject({ title: "Booking under review", meta: { tenancyRef: REF, notificationKind: "long_stay_problem_owner" } });
-    expect(note.body).toContain("payout waits");
-    expect(JSON.stringify(note)).not.toMatch(/Private words|not the one listed/);
+    expect(note.body).toMatch(/not the one listed.*Give your side by .* EAT.*payout waits/);
+    expect(JSON.stringify(note)).not.toContain("Private words");
+    expect(tenantNotes()).toEqual([]);
+  });
+  it("does not say what was reported when the report has no reason to answer", async () => {
+    h.db.tenancyEvent.findMany.mockResolvedValue([freeze(null, "TENANT")]);
+    await request(app).post(`/${REF}/dispute`).send({ reason: "He came in at night and shouted" }).expect(200);
+    expect(ownerNotes()[0].body).toContain("will tell you the decision");
+    expect(JSON.stringify(ownerNotes())).not.toContain("shouted");
+  });
+  it("takes one answer from the side that was asked", async () => {
+    load({ status: "DISPUTED" });
+    const answer = () => request(app).post(`/${REF}/reply`).send({ text: "I paid on time by bank transfer" });
+    h.db.tenancyEvent.findMany.mockResolvedValue([freeze("NOT_AS_LISTED", "TENANT")]);
+    await answer().expect(409); // the reporter is not asked
+    h.db.tenancyEvent.findMany.mockResolvedValue([freeze("BALANCE_UNPAID", "LANDLORD")]);
+    await answer().expect(200);
+    expect(h.db.tenancyEvent.create).toHaveBeenCalledWith({ data: expect.objectContaining({ type: "DISPUTE_REPLY", actorRole: "TENANT" }) });
+    h.db.tenancyEvent.findMany.mockResolvedValue([freeze("BALANCE_UNPAID", "LANDLORD"), { tenancyId: 7, type: "DISPUTE_REPLY", actorRole: "TENANT", createdAt: new Date(), data: { text: "I paid" } }]);
+    await answer().expect(409);
+    load({ status: "ACTIVE" });
+    await answer().expect(409);
   });
   it("names repairs, which the landlord must act on", async () => {
     await report("REPAIRS").expect(200);
@@ -103,7 +127,7 @@ describe("payout result", () => {
 
 describe("every long-stay owner message", () => {
   const read = (path: string) => readFileSync(join(__dirname, path), "utf8");
-  const files = ["../lib/longStay/tenancyRoutes.ts", "../routes/admin.longStay.ts", "../workers/longStayPayments.ts", "../routes/payments.coralcommerce.card.ts", "../services/payouts/ledger.ts"];
+  const files = ["../lib/longStay/disputeNotices.ts", "../lib/longStay/tenancyRoutes.ts", "../routes/admin.longStay.ts", "../workers/longStayPayments.ts", "../routes/payments.coralcommerce.card.ts", "../services/payouts/ledger.ts"];
   const kinds = [...new Set(files.flatMap((f) => [...read(f).matchAll(/"(long_stay_\w+)"/g)].map((m) => m[1])))]
     .filter((k) => /_owner$|^long_stay_(message|lease_waiting|payout_paid|addon_decided|inspection_passed|inspection_failed|reinspection_requested)$/.test(k));
 
@@ -116,7 +140,7 @@ describe("every long-stay owner message", () => {
   it("carries the booking in every booking message", () => {
     const calls = files.flatMap((f) => [...read(f).matchAll(/notifyOwner\([^;]*?"(long_stay_\w+)"[^;]*;/g)]);
     const about = /addon|inspection|access_owner/;
-    const missing = calls.filter(([text, kind]) => !about.test(kind) && !/tenancyRef|\.\.\.(data|about)/.test(text)).map((m) => m[1]);
+    const missing = calls.filter(([text, kind]) => !about.test(kind) && !/tenancyRef|\.\.\.(data|about)|, data\)/.test(text)).map((m) => m[1]);
     expect(calls.length).toBeGreaterThan(15);
     expect(missing).toEqual([]);
   });

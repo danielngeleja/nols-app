@@ -195,6 +195,7 @@ export default function TenancyDetail({ side, tenancyRef, backHref }: { side: Si
   const paidWorkspace = Boolean(receiptHref || view.contactsShared || (!openBeforeLease && ownerPayout));
   const stage = ownerNextStep({
     ...view, leaseSigned: view.lease ? { landlord: Boolean(view.lease.landlordAcceptedAt) } : null,
+    replyBy: view.dispute?.canReply ? view.dispute.replyBy : null,
     landlordMoveInConfirmed: Boolean(view.moveIn?.landlordConfirmedAt),
     needsHandover: Boolean(view.moveIn?.acceptsLateHandover && !view.moveIn.landlordConfirmedAt),
   });

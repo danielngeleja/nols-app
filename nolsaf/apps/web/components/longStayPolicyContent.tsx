@@ -151,6 +151,8 @@ export const LONG_STAY_POLICY_SECTIONS = numberPolicy([
     clauses: [
       ["Reporting a Problem", "Report late rent, damage, broken rules, too many occupants or any other problem in Problems and support, with enough detail for NoLSAF to understand it."],
       ["Danger", <>In danger, call <strong>112</strong> first and then report it in the app. NoLSAF may hold a payout while a report of danger is open.</>],
+      ["Your Right to Answer", "When a problem freezes the booking, the party that did not report it is asked for its side and has 48 hours to answer in the app, with photos if needed. NoLSAF does not decide against that party before then unless it has already answered or NoLSAF has spoken to it. NoLSAF keeps reports of danger, harassment or similar matters private and does not ask the other party to answer them."],
+      ["Time for a Decision", "NoLSAF aims to decide within 5 working days after a problem freezes the booking. Working days are Monday to Friday. If a case needs longer, it stays open until NoLSAF decides, and the money remains held."],
       ["Settling Between the Parties", "You and the tenant should first try to settle a disagreement in good faith. Either of you may ask NoLSAF to help. NoLSAF acts as a facilitator between you."],
       ["Decisions About Money NoLSAF Holds", "NoLSAF decides what happens to money it holds, using the lease, the app records, the photos and what each party has said. It tells both parties the outcome."],
       ["Courts and Tribunals", "Nothing in this policy stops either party from taking a dispute under the lease to the District Land and Housing Tribunal or another competent court or tribunal in Tanzania."],

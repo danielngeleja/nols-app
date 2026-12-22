@@ -10,7 +10,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import AdminNotificationTarget from "@/components/longStay/AdminNotificationTarget";
 import Link from "next/link";
-import { AlertTriangle, ArrowUpRight, CalendarDays, CalendarX2, CheckCircle2, HandCoins, History, Home, Inbox, KeyRound, List, Loader2, Lock, Phone, PhoneCall, Printer, RefreshCw, ShieldCheck, Siren, Undo2, Users, Wallet, Wrench, X } from "lucide-react";
+import { AlertTriangle, ArrowUpRight, CalendarDays, CalendarX2, Check as Tick, CheckCircle2, HandCoins, History, Home, Inbox, KeyRound, List, Loader2, Lock, Phone, PhoneCall, Printer, RefreshCw, ShieldCheck, Siren, Undo2, Users, Wallet, Wrench, X } from "lucide-react";
 import { adminReportPrintStyles, buildAdminReportFooter, buildAdminReportHeader, buildAdminReportWatermark, openAdminReportPrintWindow, renderAndPrintAdminReport } from "@/lib/adminReportPrint";
 import { escapeHtml } from "@/utils/html";
 import { TransferTimeline, trailLabel, type PayoutTrail } from "@/components/longStay/OwnerPayoutProgress";
@@ -58,7 +58,9 @@ type Item = {
   /** Open reports that froze nothing (problems.ts): reason, who, note, the outcomes that fit. */
   reports?: Report[];
   /** What the current dispute is about, and the decisions that answer it (null outcomes = older free-text dispute). */
-  dispute?: { code: string | null; label: string | null; note: string | null; side: string | null; statusBefore: string | null; aboutHome: boolean; outcomes: Array<{ code: string; label: string; to: string[]; payout: string }> | null } | null;
+  dispute?: { code: string | null; label: string | null; note: string | null; side: string | null; statusBefore: string | null; aboutHome: boolean; outcomes: Array<{ code: string; label: string; to: string[]; payout: string }> | null;
+    /** The side asked to answer (null: a private report), its answer, and the two time limits. */
+    respondent?: "TENANT" | "LANDLORD" | null; replyBy?: string | null; reply?: { text: string; at: string } | null; decideBy?: string | null } | null;
 };
 type Report = { ref: string; code: string; label: string; severity: "ISSUE" | "HOLD" | "EMERGENCY"; side: string; note: string; at: string; outcomes: Array<{ code: string; label: string }> };
 
@@ -133,7 +135,7 @@ const TABS = [
 type View = (typeof TABS)[number]["key"];
 const PAYOUT_LABEL: Record<string, string> = { NONE: "Not paid", HELD: "Held", READY: "Ready to approve", REVIEW: "Needs review", APPROVED: "In Disbursements", RELEASED: "Sent", REFUND_DUE: "Refund owed", REFUNDED: "Refunded" };
 const STAY_LABEL: Record<string, string> = { OFFERED: "Awaiting landlord", ACCEPTED: "Lease to sign", AWAITING_PAYMENT: "Awaiting payment", RESERVED: "Reserved", MOVE_IN: "Moving in", ACTIVE: "Active", ENDING: "Ending", ENDED: "Ended", CANCELLED: "Cancelled", DISPUTED: "Problem reported", OVERDUE: "Overdue" };
-const EVENT_TITLE: Record<string, string> = { RESERVATION_REQUESTED: "Reservation requested", ACCEPTED: "Landlord confirmed", LEASE_ACCEPTED: "Lease signed", AWAITING_PAYMENT: "Both signatures received", RESERVED: "Card payment received", MOVE_IN: "Move-in opened", ACTIVE: "Move-in confirmed", SETTLEMENT_VERIFIED: "Finance verified TZS settlement", OWNER_PAYOUT_REQUESTED: "Owner requested payout", OWNER_PAYOUT_RECEIVED: "Owner confirmed receipt", PAYOUT_PAID: "Payout sent", PAYOUT_STOPPED: "Payout stopped before sending", REFUND_COMPLETED: "Refund sent to tenant", PAYOUT_RECORDED: "Bank payout recorded", ISSUE_REPORTED: "Problem reported (nothing frozen)", ISSUE_RESOLVED: "Report closed" };
+const EVENT_TITLE: Record<string, string> = { RESERVATION_REQUESTED: "Reservation requested", ACCEPTED: "Landlord confirmed", DISPUTE_REPLY: "Answered the reported problem", DISPUTE_LATE_ALERT: "Decision time passed, NoLSAF reminded", LEASE_ACCEPTED: "Lease signed", AWAITING_PAYMENT: "Both signatures received", RESERVED: "Card payment received", MOVE_IN: "Move-in opened", ACTIVE: "Move-in confirmed", SETTLEMENT_VERIFIED: "Finance verified TZS settlement", OWNER_PAYOUT_REQUESTED: "Owner requested payout", OWNER_PAYOUT_RECEIVED: "Owner confirmed receipt", PAYOUT_PAID: "Payout sent", PAYOUT_STOPPED: "Payout stopped before sending", REFUND_COMPLETED: "Refund sent to tenant", PAYOUT_RECORDED: "Bank payout recorded", ISSUE_REPORTED: "Problem reported (nothing frozen)", ISSUE_RESOLVED: "Report closed" };
 
 function PayoutStatus({ status }: { status: string }) {
   const tone = status === "REVIEW" || status === "REFUND_DUE" ? "bg-amber-50 text-amber-900"
@@ -569,6 +571,7 @@ function TenancyCard({ item, onChanged, onClose }: { item: Item; onChanged: () =
   const [payout, setPayout] = useState("READY");
   const [note, setNote] = useState("");
   const [reinspect, setReinspect] = useState(false);
+  const [heard, setHeard] = useState(false);
   const [outcome, setOutcome] = useState("");
   const [closing, setClosing] = useState<Report | null>(null);
   const [reportOutcome, setReportOutcome] = useState("");
@@ -648,11 +651,16 @@ function TenancyCard({ item, onChanged, onClose }: { item: Item; onChanged: () =
     setTo(back && o.to.includes(back) ? back : o.to[0]);
     setReinspect(o.code === "CANCEL_REFUND" && Boolean(item.dispute?.aboutHome));
   };
+  // The other side has time to answer before a decision against them (the server checks it too).
+  const other = item.status === "DISPUTED" && item.dispute?.respondent ? { name: item.dispute.respondent.toLowerCase(), phone: (item.dispute.respondent === "TENANT" ? item.tenant : item.landlord).phone } : null;
+  const stillOpen = Boolean(other && !item.dispute?.reply && item.dispute?.replyBy && Date.now() < new Date(item.dispute.replyBy).getTime());
+  const mustHear = stillOpen && (["CANCELLED", "ENDED"].includes(to) || payout !== "READY") && (!fits || Boolean(chosen));
+  const decisionLate = Boolean(item.dispute?.decideBy && Date.now() >= new Date(item.dispute.decideBy).getTime());
   const openReports = item.reports ?? [];
   const emergency = openReports.some((r) => r.severity === "EMERGENCY");
 
   const transfer = item.tracking?.transfer;
-  const payable = (!transfer || transfer.status === "FAILED") && ["READY", "REVIEW", "APPROVED"].includes(item.payoutStatus);
+  const payable = item.status !== "DISPUTED" && (!transfer || transfer.status === "FAILED") && ["READY", "REVIEW", "APPROVED"].includes(item.payoutStatus);
   const btn = "inline-flex h-8 cursor-pointer items-center justify-center gap-1.5 rounded-md px-3 text-[13px] font-semibold disabled:opacity-50 [font-family:inherit]";
   const outline = `${btn} border border-solid border-slate-300 bg-white text-slate-700 hover:bg-slate-50`;
 
@@ -767,6 +775,15 @@ function TenancyCard({ item, onChanged, onClose }: { item: Item; onChanged: () =
                   <p className="m-0 text-sm font-bold text-slate-950">{item.dispute.label ?? "Problem reported"}<span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-semibold text-amber-900">Frozen</span></p>
                   {item.dispute.note ? <p className="m-0 mt-0.5 break-words text-[13px] text-slate-700">{item.dispute.note}</p> : null}
                   <p className="m-0 mt-0.5 text-[11.5px] text-slate-500">By the {item.dispute.side === "ADMIN" ? "NoLSAF team" : (item.dispute.side ?? "party").toLowerCase()}{item.disputedAt ? ` · ${whenEat(item.disputedAt)}` : ""}</p>
+                  {item.dispute.reply && other ? (
+                    <div className="mt-2 rounded-md border border-solid border-slate-200 bg-white px-3 py-2">
+                      <p className="m-0 text-xs font-semibold text-slate-900">{other.name === "tenant" ? "Tenant" : "Landlord"}&apos;s answer<span className="ml-1.5 font-normal text-slate-600">{whenEat(item.dispute.reply.at)}</span></p>
+                      <p className="m-0 mt-0.5 whitespace-pre-wrap break-words text-[13px] text-slate-700">{item.dispute.reply.text}</p>
+                    </div>
+                  ) : (
+                    <p className="m-0 mt-1.5 text-[13px] font-medium text-slate-800">{other ? stillOpen ? `Waiting for the ${other.name}'s answer until ${whenEat(item.dispute.replyBy)}.` : `The ${other.name} did not answer within 48 hours. You can decide.` : item.dispute.code ? "Private report: the other side is not asked to answer." : "No reason was chosen, so the other side is not asked in the app. Call them before deciding."}</p>
+                  )}
+                  {item.dispute.decideBy ? <p className={`m-0 mt-1 text-[13px] font-semibold ${decisionLate ? "text-red-700" : "text-amber-900"}`}>{decisionLate ? "Late: the decision was due" : "Decide by"} {whenEat(item.dispute.decideBy)}</p> : null}
                 </div>
               </li>
             ) : null}
@@ -862,8 +879,17 @@ function TenancyCard({ item, onChanged, onClose }: { item: Item; onChanged: () =
             <input type="checkbox" role="switch" checked={reinspect} onChange={(e) => setReinspect(e.target.checked)} className="peer sr-only" />
             <span aria-hidden="true" className="relative inline-flex h-6 w-11 shrink-0 items-center rounded-full bg-slate-500 transition-colors after:absolute after:left-1 after:size-4 after:rounded-full after:bg-white after:shadow-sm after:transition-transform after:content-[''] peer-checked:bg-[#02665e] peer-checked:after:translate-x-5 peer-focus-visible:ring-2 peer-focus-visible:ring-[#02665e] peer-focus-visible:ring-offset-2" />
           </label>
+          {mustHear && other ? (
+            <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-solid border-amber-300 bg-amber-50 px-3 py-2.5 text-sm font-semibold text-slate-900 sm:col-span-2">
+              <input type="checkbox" checked={heard} onChange={(e) => setHeard(e.target.checked)} className="peer sr-only" />
+              <span aria-hidden="true" className="mt-0.5 grid size-5 shrink-0 place-items-center rounded border-2 border-solid border-slate-500 bg-white text-transparent peer-checked:border-[#02665e] peer-checked:bg-[#02665e] peer-checked:text-white peer-focus-visible:ring-2 peer-focus-visible:ring-[#02665e] peer-focus-visible:ring-offset-2"><Tick className="size-3.5" strokeWidth={3.5} /></span>
+              <span className="min-w-0 flex-1">I spoke to the {other.name}{other.phone ? ` (${other.phone})` : ""} and heard their side
+                <span className="mt-0.5 block text-xs font-normal text-slate-700">They have not answered in the app and still have time. This is kept on record.</span>
+              </span>
+            </label>
+          ) : null}
           <div className="flex gap-2 sm:col-span-2">
-            <button type="button" disabled={busy || note.trim().length < 10 || (Boolean(fits) && !chosen)} onClick={() => call("resolve", { to, payout, note: note.trim(), reinspect, ...(chosen ? { outcome: chosen.code } : {}) }, "Decision saved.")} className={`${btn} border-0 bg-[#02665e] text-white hover:bg-[#014e47]`}>Save decision</button>
+            <button type="button" disabled={busy || note.trim().length < 10 || (Boolean(fits) && !chosen) || (mustHear && !heard)} onClick={() => call("resolve", { to, payout, note: note.trim(), reinspect, ...(mustHear && heard ? { heard: true } : {}), ...(chosen ? { outcome: chosen.code } : {}) }, "Decision saved.")} className={`${btn} border-0 bg-[#02665e] text-white hover:bg-[#014e47]`}>Save decision</button>
             <button type="button" onClick={() => setMode(null)} className={outline}>Cancel</button>
           </div>
         </div>

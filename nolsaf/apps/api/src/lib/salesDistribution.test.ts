@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { bookingOutcome, checkCollectionNote, eatDayKeys, eatPeriodStart, isLikelyBot, publicPartnerName, recordPortfolioBooking, recordPortfolioTenancy } from "./salesDistribution.js";
+import { bookingOutcome, checkCollectionNote, eatDayKeys, eatPeriodStart, isLikelyBot, publicNote, publicPartnerName, recordPortfolioBooking, recordPortfolioTenancy } from "./salesDistribution.js";
 
 describe("distribution helpers", () => {
   it("starts periods at EAT midnight", () => {
@@ -15,6 +15,18 @@ describe("distribution helpers", () => {
     expect(checkCollectionNote("see www.example.com").ok).toBe(false);
     expect(checkCollectionNote("  Places I checked   in person. ")).toEqual({ ok: true, note: "Places I checked in person." });
     expect(checkCollectionNote("")).toEqual({ ok: true, note: null });
+  });
+
+  it("blocks phone numbers written in words, in English and Swahili", () => {
+  for (const bad of ["Call zero seven one two three four five six seven eight", "Zero-seven-one-two, three four five", "piga sifuri saba moja mbili tatu nne tano sita saba nane", "07 one two 345 six78", "zeroseventwotwothreefour five six", "oh seven double five triple two one", "seven hundred and twelve, three four five six seven"]) expect(checkCollectionNote(bad).ok, bad).toBe(false);
+  for (const fine of ["Two homes, one near the beach, open since 2019", "From one hundred and fifty thousand to two hundred thousand shillings", "One, two or three bedrooms from TSh 150,000 since 2024 and 2025, two hosts", "Vyumba viwili, dakika kumi na tano kutoka mjini", "Karibu sana, moja kwa moja kutoka 2024"]) expect(checkCollectionNote(fine).ok, fine).toBe(true);
+    expect(publicNote("Call zero seven one two three four five six")).toBeNull();
+    expect(publicNote("Places I checked in person.")).toBe("Places I checked in person.");
+  });
+
+  it("blocks emails and links written in words", () => {
+  for (const bad of [...["asha at gmail dot com", "Write to asha (at) example", "asha at example dot co dot tz", "asha kwenye example nukta com", "ashaatgmail", "ashaatgmaildotcom", "asha g mail", "My gmail is asha m", "asha at outlook dotcom"], "See my homes on example dot com"]) expect(checkCollectionNote(bad).ok, bad).toBe(false);
+  for (const fine of ["Meet me at the beach, near the dot on the map", "The outlook over the bay is lovely", "All checked in person. Come and see", "Homes at Mikocheni. Me and my team visit them", "Karibu kwenye nyumba zetu nzuri"]) expect(checkCollectionNote(fine).ok, fine).toBe(true);
   });
 
   it("recognises previews but not phone browsers", () => {

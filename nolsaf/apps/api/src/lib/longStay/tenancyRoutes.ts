@@ -12,6 +12,8 @@ import { notifyAdmins, notifyOwner, notifyUser } from "../notifications.js";
 import { isTrustedUserDocumentUrl } from "../userDocumentSecurity.js";
 import { addConditionPhotos, confirmMoveIn, disputeSchema, ensureMoveInDay, landlordConfirmSchema, openDispute, photosSchema, tenantConfirmSchema } from "./moveIn.js";
 import { EMERGENCY_NUMBER, landlordMayKnow, reportProblem, reportSchema } from "./problems.js";
+import { loadDisputeCases, REPLY_EVENT, replySchema } from "./disputeCase.js";
+import { tellFrozen } from "./disputeNotices.js";
 import { todayInEat } from "./listing.js";
 import { cancelReserved, cancelSchema, cancellationTerms, confirmMoveOut, giveNotice, noticeSchema, startRenewal } from "./lifecycle.js";
 import { closeClaim } from "./claims.js";
@@ -88,8 +90,9 @@ export function listTenancies(side: TenancySide): RequestHandler {
           { status: "MOVE_IN", landlordConfirmedAt: null },
           { status: { in: SETTLEMENT_STATES }, moveInConfirmedAt: { not: null }, landlordConfirmedAt: null },
           { status: { in: ["ACTIVE", "ENDING", "OVERDUE"] }, endDate: { lte: today } },
+          { status: "DISPUTED" },
         ],
-      }, side);
+      }, side).then((rows) => rows.filter((row) => row.status !== "DISPUTED" || row.replyBy));
       res.setHeader("Cache-Control", "private, no-store");
       return res.json({ items });
     }
@@ -262,20 +265,25 @@ export function confirmMoveInRoute(side: TenancySide): RequestHandler {
   });
 }
 
-/**
- * What the landlord hears of a tenant's report. A freeze is told without the
- * reason. Only repairs and cut utilities are named, because the landlord must
- * act on them; every other report (danger, harassment, money) stays with NoLSAF.
- */
-async function tellLandlordOfReport(tenancy: any, title: string | null, code: string | null, label: string | null, frozen: boolean) {
-  const data = { tenancyRef: tenancy.publicRef, propertyTitle: title };
-  if (frozen) {
-    const payoutHeld = ["HELD", "READY", "REVIEW", "APPROVED"].includes(tenancy.payoutStatus)
-      && (await prisma.tenancy.findUnique({ where: { id: tenancy.id }, select: { payoutStatus: true } }).catch(() => null))?.payoutStatus === "REVIEW";
-    await notifyOwner(tenancy.landlordId, "long_stay_problem_owner", { ...data, payoutHeld }).catch(() => undefined);
-  } else if (landlordMayKnow(code)) {
-    await notifyOwner(tenancy.landlordId, "long_stay_issue_owner", { ...data, problem: label }).catch(() => undefined);
-  }
+/** The other side answers what was reported, once, before NoLSAF decides. Only NoLSAF reads it. */
+export function disputeReplyRoute(side: TenancySide): RequestHandler {
+  return guard(async (req, res) => {
+    const body = replySchema.safeParse(req.body ?? {});
+    if (!body.success) return res.status(400).json({ error: "Write your answer in 10 to 1000 characters." });
+    const text = sanitizeText(body.data.text).trim();
+    if (text.length < 10) return res.status(400).json({ error: "Write your answer in 10 to 1000 characters." });
+    const tenancy = await prisma.$transaction(async (tx) => {
+      const tenancy = await loadOwnTenancy(tx, String(req.params.ref), side, req.user!.id);
+      const found = tenancy.status === "DISPUTED" ? (await loadDisputeCases(tx, [tenancy.id])).get(tenancy.id) : null;
+      if (!found) throw new TenancyError("There is no open problem to answer.", 409);
+      if (found.respondent !== side) throw new TenancyError("This problem does not need an answer from you.", 409);
+      if (found.reply) throw new TenancyError("Your answer is already with NoLSAF.", 409);
+      await tx.tenancyEvent.create({ data: { tenancyId: tenancy.id, actorId: req.user!.id, actorRole: side, type: REPLY_EVENT, data: { text } } });
+      return tenancy;
+    }, { isolationLevel: "Serializable" });
+    await notifyAdmins("long_stay_dispute_reply", { tenancyRef: tenancy.publicRef, propertyTitle: await propertyTitle(tenancy.propertyId), side }).catch(() => undefined);
+    res.json({ ok: true });
+  });
 }
 
 export function disputeRoute(side: TenancySide): RequestHandler {
@@ -289,7 +297,12 @@ export function disputeRoute(side: TenancySide): RequestHandler {
       const meta = { tenancyRef: tenancy.publicRef, propertyTitle: await propertyTitle(tenancy.propertyId), side, reason: `${result.label}: ${note.slice(0, 160)}` };
       const kind = result.severity === "HOLD" ? "long_stay_dispute_opened" : result.severity === "EMERGENCY" ? "long_stay_emergency_reported" : "long_stay_issue_reported";
       await notifyAdmins(kind, meta).catch(() => undefined);
-      if (side === "TENANT") await tellLandlordOfReport(tenancy, meta.propertyTitle, report.data.code, result.label, result.frozen);
+      if (result.frozen) await tellFrozen(tenancy, meta.propertyTitle, side);
+      // Only repairs and cut utilities are named to the landlord, because fixing
+      // them is the landlord's job. Every other report stays with NoLSAF.
+      else if (side === "TENANT" && landlordMayKnow(report.data.code)) {
+        await notifyOwner(tenancy.landlordId, "long_stay_issue_owner", { tenancyRef: tenancy.publicRef, propertyTitle: meta.propertyTitle, problem: result.label }).catch(() => undefined);
+      }
       return res.json({ ok: true, severity: result.severity, frozen: result.frozen, status: result.frozen ? "DISPUTED" : tenancy.status, emergencyNumber: result.severity === "EMERGENCY" ? EMERGENCY_NUMBER : null });
     }
     const body = disputeSchema.safeParse(req.body ?? {});
@@ -298,7 +311,7 @@ export function disputeRoute(side: TenancySide): RequestHandler {
     const reason = sanitizeText(body.data.reason).slice(0, 1000);
     await openDispute(prisma, tenancy, side, req.user!.id, reason);
     await notifyAdmins("long_stay_dispute_opened", { tenancyRef: tenancy.publicRef, propertyTitle: await propertyTitle(tenancy.propertyId), side, reason: reason.slice(0, 200) }).catch(() => undefined);
-    if (side === "TENANT") await tellLandlordOfReport(tenancy, await propertyTitle(tenancy.propertyId), null, null, true);
+    await tellFrozen(tenancy, await propertyTitle(tenancy.propertyId), side);
     res.json({ ok: true, status: "DISPUTED" });
   });
 }

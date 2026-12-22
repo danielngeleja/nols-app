@@ -29,6 +29,7 @@ export type OfferLeaseView = {
   paidAt?: string | null;
   moveIn?: MoveInView["moveIn"];
   problems?: MoveInView["problems"];
+  dispute?: MoveInView["dispute"];
   payout?: MoveInView["payout"];
   endDate?: LifecycleView["endDate"];
   notice?: LifecycleView["notice"];

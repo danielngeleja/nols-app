@@ -17,6 +17,7 @@ import { z } from "zod";
 import { rowToTerms } from "./listing.js";
 import { addonLineFor, termsForLine, syncLeaseBlocksAfterMove } from "./leaseBlock.js";
 import { EMERGENCY_NUMBER, ISSUE_OUTCOMES, problemLabel, reasonOf, reportableReasons } from "./problemReasons.js";
+import { disputeViewFor, loadDisputeCases } from "./disputeCase.js";
 import { holdsBookingPayment, isTerminalTenancyStatus, isTenancyStatus, tenancyTransitionUpdate, type TenancyActor, type TenancyStatus } from "./tenancyState.js";
 
 export class TenancyError extends Error {
@@ -187,6 +188,7 @@ export async function tenancyView(db: any, tenancy: any, side: TenancySide) {
     db.user.findUnique({ where: { id: tenancy.landlordId }, select: { name: true, fullName: true, phone: true } }),
     db.tenancyEvent.findMany({ where: { tenancyId: tenancy.id }, orderBy: { id: "asc" }, take: 300, select: { actorRole: true, type: true, fromStatus: true, toStatus: true, data: true, createdAt: true } }),
   ]);
+  const dispute = tenancy.status === "DISPUTED" ? (await loadDisputeCases(db, [tenancy.id])).get(tenancy.id) : null;
   const shared = contactsShared(tenancy.status);
   const other = side === "TENANT" ? landlord : tenant;
   const listingTerms = rowToTerms(property?.longStayListing);
@@ -259,6 +261,8 @@ export async function tenancyView(db: any, tenancy: any, side: TenancySide) {
       emergencyNumber: EMERGENCY_NUMBER,
       mine: partyReports(events, side).slice(0, 10),
     },
+    // The problem NoLSAF is deciding: what this side may know, and its chance to answer.
+    dispute: disputeViewFor(dispute, side),
     createdAt: tenancy.createdAt,
     events: events.filter((e: any) => PUBLIC_EVENT_TYPES.has(e.type)).map((e: any) => ({
       by: e.actorRole === side ? "YOU" : e.actorRole === "TENANT" || e.actorRole === "LANDLORD" ? "THEM" : "NOLSAF",
@@ -362,9 +366,10 @@ async function presentTenancyRows(db: any, rows: any[], side: TenancySide) {
   if (!rows.length) return [];
   const propertyIds = Array.from(new Set(rows.map((r: any) => r.propertyId)));
   const userIds = Array.from(new Set(rows.map((r: any) => (side === "TENANT" ? r.landlordId : r.tenantId))));
-  const [properties, users] = await Promise.all([
+  const [properties, users, cases] = await Promise.all([
     db.property.findMany({ where: { id: { in: propertyIds } }, select: { id: true, title: true } }),
     db.user.findMany({ where: { id: { in: userIds } }, select: { id: true, name: true, fullName: true } }),
+    loadDisputeCases(db, rows.filter((r: any) => r.status === "DISPUTED").map((r: any) => r.id)),
   ]);
   const titles = new Map(properties.map((p: any) => [p.id, p.title]));
   const names = new Map(users.map((u: any) => [u.id, u.fullName || u.name || null]));
@@ -380,6 +385,8 @@ async function presentTenancyRows(db: any, rows: any[], side: TenancySide) {
     // What the next deadline is, so a list can say "confirm by" or "pay by".
     confirmBy: r.status === "OFFERED" && r.offeredAt ? new Date(new Date(r.offeredAt).getTime() + CONFIRM_WITHIN_HOURS * 3_600_000) : null,
     paymentDueAt: r.status === "AWAITING_PAYMENT" ? r.paymentDueAt ?? null : null,
+    // Set while this side still has to answer a reported problem.
+    replyBy: cases.get(r.id)?.respondent === side && !cases.get(r.id)?.reply ? cases.get(r.id)!.replyBy : null,
     needsHandover: (r.status === "MOVE_IN" || acceptsLateHandover(r)) &&
       !(side === "LANDLORD" ? r.landlordConfirmedAt : r.tenantConfirmedAt),
     ...(side === "LANDLORD" ? {

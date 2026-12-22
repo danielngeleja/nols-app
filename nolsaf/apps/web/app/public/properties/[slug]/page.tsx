@@ -4,8 +4,12 @@ import LongStayRequestCard from "./LongStayRequestCard";
 import LongStayInspectionReport from "./LongStayInspectionReport";
 import LongStayHomeLayout, { bedroomBedsLabel } from "./LongStayHomeLayout";
 import PropertyOfferings, { isParkingAmenity } from "./PropertyOfferings";
-import ShortStayServices from "./ShortStayServices";
+import StayOverview from "./StayOverview";
+import StayDock from "./StayDock";
+import type { StayPart } from "./RoomBar";
+import { textBlocks } from "@/lib/stayOffer";
 import "mapbox-gl/dist/mapbox-gl.css";
+import "@/styles/stay-edge.css";
 
 import Image from "next/image";
 import { createPortal } from "react-dom";
@@ -25,6 +29,8 @@ import { useParams, useRouter } from "next/navigation";
 import { fetchAccountSession } from "@/lib/accountSession";
 import { captureShareToken, createShareLink } from "@/lib/propertyShareToken";
 import { goBackFromProperty, propertyShareFallbackUrl } from "@/lib/propertyNavigation";
+import { readTrip } from "@/lib/stayTrip";
+import { rememberStay, toRecentStay } from "@/lib/recentStays";
 
 import {
   MapPin,
@@ -35,7 +41,6 @@ import {
   ChevronLeft,
   ImageIcon,
   Eye,
-  FileText,
   Quote,
   Tag,
   Car,
@@ -73,8 +78,6 @@ import {
   Share2,
   AlertCircle,
   Clock,
-  PlayCircle,
-  ExternalLink as ExternalLinkIcon,
   Heart,
   Copy,
   Mail,
@@ -87,7 +90,6 @@ import {
   LogIn,
   LogOut,
   Wifi,
-  QrCode,
   Star,
   Check,
   LayoutGrid,
@@ -125,11 +127,24 @@ import {
 import { BATHROOM_ICONS, OTHER_AMENITIES_ICONS } from "../../../../lib/amenityIcons";
 import { PriceDisplay } from "@/components/PriceDisplay";
 
-import { PropertyGalleryImage, PropertyPhotoGrid } from "@/components/PropertyPhotoGrid";
+import { PropertyPhotoGrid } from "@/components/PropertyPhotoGrid";
+import PhotoTour from "@/components/PhotoTour";
 import EventHireOffer from "./EventHireOffer";
 import { availableNightlyChoice, comparisonRate, exactMonthlyCode } from "./stayComparison";
 import NightOrMonth, { type PublicMonthlyAddon, withMonthlyOption } from "./NightOrMonth";
 import type { PublicEventHire } from "@/lib/publicEventVenue";
+
+/** The page's buttons: one slim shape. Solid is kept for booking and paying; the rest are light. */
+const BUTTON_SHAPE = "box-border inline-flex h-10 flex-none cursor-pointer items-center justify-center gap-1.5 rounded-md px-4 text-[13.5px] font-semibold leading-none [font-family:inherit] transition-[background-color,border-color,transform] duration-150 active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100 disabled:cursor-not-allowed";
+const BUTTON_SOLID = `${BUTTON_SHAPE} border-0 bg-[#02665e] text-white hover:bg-[#014e47] disabled:bg-slate-300 disabled:active:scale-100`;
+const BUTTON_LIGHT = `${BUTTON_SHAPE} border border-solid border-[#bcd8d2] bg-white text-[#02665e] hover:border-[#02665e] hover:bg-[#f1f8f6]`;
+/** Back, save and share: on the photos on a phone, beside the name on larger screens. */
+const HEAD_BUTTON = "box-border inline-flex h-10 w-10 flex-none cursor-pointer items-center justify-center rounded-md border-0 shadow-[0_2px_10px_rgba(15,23,42,0.18)] sm:border sm:border-solid sm:border-slate-200 sm:shadow-none sm:hover:border-[#02665e]";
+const BUTTON_CHECKING = "disabled:!cursor-progress disabled:!bg-[#dcebe7] !text-[#02665e]";
+
+function CheckingSpinner() {
+  return <span aria-hidden className="box-border inline-block h-3.5 w-3.5 flex-none animate-spin rounded-full border-2 border-solid border-current !border-r-transparent" />;
+}
 
 type PublicPropertyDetail = {
   id: number;
@@ -1004,6 +1019,7 @@ function roomOptionsFrom(availability: any): Array<{ code: string; label: string
 function PropertyAvailabilityChecker({
   propertyId,
   onAvailability,
+  onFailed,
   onDatesChange,
   refreshSignal,
   dates,
@@ -1020,6 +1036,8 @@ function PropertyAvailabilityChecker({
 }: {
   propertyId: number;
   onAvailability?: (data: any | null) => void;
+  /** Told when a check starts (false) and when it ends without an answer (true). */
+  onFailed?: (failed: boolean) => void;
   onDatesChange?: (checkIn: string, checkOut: string) => void;
   refreshSignal?: number;
   dates?: { checkIn: string; checkOut: string };
@@ -1043,19 +1061,20 @@ function PropertyAvailabilityChecker({
   const [checkIn, setCheckIn] = useState<string>("");
   const [checkOut, setCheckOut] = useState<string>("");
   const [loading, setLoading] = useState(false);
-  const [availability, setAvailability] = useState<any>(null);
+  /** The last answer, kept with the dates it was given for so it can never stand for others. */
+  const [answer, setAnswer] = useState<{ dates: string; data: any } | null>(null);
+  const datesKey = checkIn && checkOut ? `${checkIn}|${checkOut}` : "";
+  const availability = answer && answer.dates === datesKey ? answer.data : null;
   const [error, setError] = useState<string | null>(null);
   const [checkInPickerOpen, setCheckInPickerOpen] = useState(false);
   const [checkOutPickerOpen, setCheckOutPickerOpen] = useState(false);
   const [priceSort, setPriceSort] = useState<"asc" | "desc">("asc");
-  const inFlightRef = useRef(false);
   const debounceTimerRef = useRef<any>(null);
+  const failedRef = useRef(false);
   const abortRef = useRef<AbortController | null>(null);
-  const lastRunAtRef = useRef<number>(0);
   const [lastUpdatedAt, setLastUpdatedAt] = useState<number>(0);
   const [, setNowTick] = useState(0);
   const runCheckNow = useCallback(async () => {
-    if (inFlightRef.current) return;
     if (!checkIn || !checkOut) return;
     const checkInDate = parseBookingDateOnly(checkIn);
     const checkOutDate = parseBookingDateOnly(checkOut);
@@ -1072,15 +1091,15 @@ function PropertyAvailabilityChecker({
       setError("Check-out date must be after check-in date");
       return;
     }
-    // Simple throttle: avoid bursts when both date pickers fire quickly.
-    const nowMs = Date.now();
-    if (nowMs - lastRunAtRef.current < 800) return;
-    lastRunAtRef.current = nowMs;
     // Cancel any previous request (date changes)
     if (abortRef.current) abortRef.current.abort();
     const controller = new AbortController();
     abortRef.current = controller;
-    inFlightRef.current = true;
+    // A check that hangs must end in an answer the guest can act on.
+    let tooSlow = false;
+    const limit = window.setTimeout(() => { tooSlow = true; controller.abort(); }, 20_000);
+    failedRef.current = false;
+    onFailed?.(false);
     setLoading(true);
     setError(null);
     try {
@@ -1096,29 +1115,33 @@ function PropertyAvailabilityChecker({
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Failed to check availability");
-      setAvailability(data);
+      if (controller.signal.aborted) return;
+      setAnswer({ dates: `${checkIn}|${checkOut}`, data });
       onAvailability?.(data);
       setLastUpdatedAt(Date.now());
     } catch (err: any) {
-      if (err?.name === "AbortError") return;
-      const msg = err?.message || "Failed to check availability";
+      if (controller.signal.aborted && !tooSlow) return;
+      const msg = tooSlow ? "This is taking too long. Please try again." : err instanceof TypeError ? "We could not check these dates. Please check your connection and try again." : err?.message || "Failed to check availability";
       setError(msg);
+      failedRef.current = true;
+      onFailed?.(true);
       // If we get rate-limited, keep the last known availability visible.
       if (!/Too many availability requests/i.test(msg)) {
-        setAvailability(null);
+        setAnswer(null);
         onAvailability?.(null);
       }
     } finally {
-      setLoading(false);
-      inFlightRef.current = false;
+      window.clearTimeout(limit);
+      // A newer check may already be running; it owns the loading state then.
+      if (abortRef.current === controller) { abortRef.current = null; setLoading(false); }
     }
-  }, [checkIn, checkOut, onAvailability, propertyId]);
-  const scheduleCheck = useCallback(() => {
+  }, [checkIn, checkOut, onAvailability, onFailed, propertyId]);
+  const scheduleCheck = useCallback((wait: number) => {
     if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
     debounceTimerRef.current = setTimeout(() => {
       debounceTimerRef.current = null;
       void runCheckNow();
-    }, 1500);
+    }, wait);
   }, [runCheckNow]);
   const incomingCheckIn = dates?.checkIn || "";
   const incomingCheckOut = dates?.checkOut || "";
@@ -1128,17 +1151,20 @@ function PropertyAvailabilityChecker({
     if (incomingCheckIn !== checkIn) setCheckIn(incomingCheckIn);
     if (incomingCheckOut !== checkOut) setCheckOut(incomingCheckOut);
   }, [incomingCheckIn, incomingCheckOut, checkIn, checkOut]);
-  // Live updates: whenever the date range changes, auto-check (debounced).
+  // New dates: drop any check still running for the old ones and ask again at once.
+  // The same dates with a new refreshSignal (a live update) can wait a little longer.
+  const askedRef = useRef("");
   useEffect(() => {
-    if (!checkIn || !checkOut) return;
-    scheduleCheck();
-  }, [checkIn, checkOut, scheduleCheck]);
-  // Live updates: socket/parent can bump refreshSignal to re-check (debounced).
-  useEffect(() => {
-    if (refreshSignal == null) return;
-    if (!checkIn || !checkOut) return;
-    scheduleCheck();
-  }, [refreshSignal, checkIn, checkOut, scheduleCheck]);
+    const changed = askedRef.current !== datesKey;
+    askedRef.current = datesKey;
+    if (changed) abortRef.current?.abort();
+    if (!datesKey) return;
+    scheduleCheck(changed ? 300 : failedRef.current ? 0 : 1500);
+    return () => {
+      // Leaving, or remounting: let the next run count as new again.
+      if (debounceTimerRef.current) askedRef.current = "";
+    };
+  }, [datesKey, refreshSignal, scheduleCheck]);
   useEffect(() => {
     return () => {
       if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
@@ -1253,7 +1279,7 @@ function PropertyAvailabilityChecker({
                   onSelectAction={(s) => {
                     const date = Array.isArray(s) ? s[0] : s;
                     setError(null);
-                    setAvailability(null);
+                    setAnswer(null);
                     onAvailability?.(null);
                     setCheckIn(date);
                     onDatesChange?.(date, checkOut);
@@ -1281,14 +1307,14 @@ function PropertyAvailabilityChecker({
                   onSelectAction={(s) => {
                     const date = Array.isArray(s) ? s[0] : s;
                     setError(null);
-                    setAvailability(null);
+                    setAnswer(null);
                     onAvailability?.(null);
                     setCheckOut(date);
                     onDatesChange?.(checkIn, date);
                     setCheckOutPickerOpen(false);
                   }}
                   onCloseAction={() => setCheckOutPickerOpen(false)}
-                  minDate={checkIn || localIsoDate()}
+                  minDate={checkIn || localIsoDate()} initialViewDate={checkIn || undefined}
                 />
               </div>
             </>
@@ -1300,23 +1326,27 @@ function PropertyAvailabilityChecker({
           {error ? (
             <div className="flex items-start gap-2 rounded-xl border border-solid border-rose-200 bg-rose-50 px-3 py-2.5 text-[13px] text-rose-700">
               <AlertCircle className="mt-px h-4 w-4 flex-none" aria-hidden />
-              <span>{error}</span>
+              <span className="min-w-0 flex-1">{error}</span>
             </div>
           ) : isChecking ? (
             <div aria-busy="true">
-              <p className="m-0 flex items-center gap-2 text-[13px] font-medium text-slate-600">
-                <span className="relative flex h-2.5 w-2.5" aria-hidden>
-                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-brand/40" />
-                  <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-brand" />
-                </span>
-                Checking live availability{nights > 0 ? ` for ${nights} night${nights === 1 ? "" : "s"}` : ""}
+              <p className="m-0 flex items-center gap-2 text-[13.5px] font-semibold text-[#02665e]">
+                <CheckingSpinner />
+                Checking {nights > 0 ? `${nights} night${nights === 1 ? "" : "s"}` : "your dates"}
               </p>
-              <div className="mt-3 space-y-2">
-                {[0, 1, 2].map((i) => (
-                  <div key={i} className="flex h-[52px] items-center gap-3 rounded-xl border border-solid border-slate-100 bg-white px-3">
-                    <span className="h-4 w-4 flex-none animate-pulse rounded-full bg-slate-100" />
-                    <span className="h-3 flex-1 animate-pulse rounded bg-slate-100" style={{ maxWidth: `${55 - i * 10}%` }} />
-                    <span className="ml-auto h-3 w-16 animate-pulse rounded bg-slate-100" />
+              {/* One stop per night, joined; the light travels from check-in to check-out. */}
+              <span className="stay-nights relative mt-3 flex items-center justify-between" aria-hidden>
+                <span className="absolute inset-x-1 top-1/2 h-0.5 -translate-y-1/2 overflow-hidden rounded-full bg-[#d3e5e0]"><span className="stay-nights-light block h-full w-1/3 rounded-full bg-[#02665e]" /></span>
+                {Array.from({ length: Math.min(Math.max(nights, 1), 13) + 1 }, (_, i, all = Math.min(Math.max(nights, 1), 13)) => (
+                  <span key={i} className="stay-night relative h-2.5 w-2.5 rounded-full bg-[#b7d5cd]" style={{ animationDelay: `${(i / all) * 1.1}s` }} />
+                ))}
+              </span>
+              <div className="mt-3.5 space-y-2" aria-hidden>
+                {[0, 1].map((i) => (
+                  <div key={i} className="stay-wait flex h-[52px] items-center gap-3 overflow-hidden rounded-lg border border-solid border-slate-200 bg-white px-3.5">
+                    <span className="h-4 w-4 flex-none rounded-full bg-[#dfe9e7]" />
+                    <span className="h-3 flex-1 rounded bg-[#dfe9e7]" style={{ maxWidth: `${48 - i * 12}%` }} />
+                    <span className="ml-auto h-3 w-16 rounded bg-[#dfe9e7]" />
                   </div>
                 ))}
               </div>
@@ -1333,8 +1363,8 @@ function PropertyAvailabilityChecker({
                     {nights > 0 && <span className="font-normal text-slate-500">· {nights} night{nights === 1 ? "" : "s"}</span>}
                   </p>
                   {loading && (
-                    <span className="inline-flex items-center gap-1.5 text-[11px] text-slate-400">
-                      <span className="h-2.5 w-2.5 animate-spin rounded-full border border-solid border-slate-300 border-t-brand" aria-hidden />
+                    <span className="inline-flex items-center gap-1.5 text-[12px] font-medium text-[#02665e]">
+                      <CheckingSpinner />
                       Updating
                     </span>
                   )}
@@ -1552,7 +1582,7 @@ function PropertyAvailabilityChecker({
                         setCheckOutPickerOpen(false);
                       }}
                       onCloseAction={() => setCheckOutPickerOpen(false)}
-                      minDate={checkIn || localIsoDate()}
+                      minDate={checkIn || localIsoDate()} initialViewDate={checkIn || undefined}
                     />
                   </div>
                 </>
@@ -2000,7 +2030,7 @@ function RoomQuickViewModal({
             type="button"
             onClick={() => check()}
             disabled={loading || !checkIn || !checkOut}
-            className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#02665e] text-white py-3.5 text-sm font-bold hover:bg-[#014e47] active:scale-[0.98] transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+            className={`${BUTTON_SOLID} !h-11 w-full`}
           >
             {loading ? (
               <>
@@ -2045,7 +2075,7 @@ function RoomQuickViewModal({
             type="button"
             onClick={() => router.push(bookUrl)}
             disabled={!canBook}
-            className="inline-flex items-center justify-center rounded-xl bg-[#02665e] text-white py-3.5 text-sm font-bold hover:bg-[#014e47] active:scale-[0.98] transition-all disabled:opacity-40 disabled:cursor-not-allowed"
+            className={`${BUTTON_SOLID} !h-11`}
           >
             Book now
           </button>
@@ -2055,7 +2085,7 @@ function RoomQuickViewModal({
               onClose();
               setTimeout(() => document.getElementById("roomsSection")?.scrollIntoView({ behavior: "smooth", block: "start" }), 100);
             }}
-            className="inline-flex items-center justify-center rounded-xl border border-solid border-slate-200 bg-white text-slate-700 py-3.5 text-sm font-semibold hover:bg-slate-50 active:scale-[0.98] transition-all"
+            className={`${BUTTON_LIGHT} !h-11`}
           >
             View rooms
           </button>
@@ -2158,7 +2188,6 @@ export default function PublicPropertyDetailPage() {
     comfort: 0,
   });
   const [aboutExpanded, setAboutExpanded] = useState(false);
-  const [verificationDetailsOpen, setVerificationDetailsOpen] = useState(false);
   const [systemCommission, setSystemCommission] = useState<number>(0);
   const [isOwner, setIsOwner] = useState<boolean>(false);
   const [isFavorite, setIsFavorite] = useState(false);
@@ -2178,17 +2207,20 @@ export default function PublicPropertyDetailPage() {
     return () => document.removeEventListener("keydown", onKey);
   }, [showShareMenu]);
   const [selectedDates, setSelectedDates] = useState<{ checkIn: string; checkOut: string }>({ checkIn: "", checkOut: "" });
-  // Pre-fill dates from a link (Twiga's "Book these dates" passes ?checkIn=&checkOut=),
+  const [guestsAsked, setGuestsAsked] = useState(0);
+  // Pre-fill dates and people from a link (the stays list, or Twiga's "Book these dates" passes ?checkIn=&checkOut=),
   // so the availability checker runs for the dates the visitor already asked about.
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const checkIn = params.get("checkIn") ?? "";
-    const checkOut = params.get("checkOut") ?? "";
-    const isDay = (value: string) => /^\d{4}-\d{2}-\d{2}$/.test(value);
-    if (isDay(checkIn) && isDay(checkOut) && checkOut > checkIn) setSelectedDates({ checkIn, checkOut });
+    const { checkIn, checkOut, guests } = readTrip(new URLSearchParams(window.location.search));
+    if (checkIn) setSelectedDates({ checkIn, checkOut });
+    setGuestsAsked(guests);
   }, []);
+  /** What the booking page needs, with the number of people when the guest already said it. */
+  const bookingParams = (values: Record<string, string>) =>
+    new URLSearchParams(guestsAsked ? { ...values, adults: String(guestsAsked) } : values);
   const [roomQuickView, setRoomQuickView] = useState<null | { roomType: string; floor: number }>(null);
   const [availabilityData, setAvailabilityData] = useState<any | null>(null);
+  const [availabilityFailed, setAvailabilityFailed] = useState(false);
   const [selectedRoomCode, setSelectedRoomCode] = useState<string | null>(null);
   const [datePickerSignal, setDatePickerSignal] = useState(0);
 
@@ -2233,6 +2265,7 @@ export default function PublicPropertyDetailPage() {
     if (current.checkIn !== checkIn || current.checkOut !== checkOut) {
       setSelectedRoomCode(null);
       setAvailabilityData(null);
+      setAvailabilityFailed(false);
     }
     const next = { checkIn, checkOut };
     selectedDatesRef.current = next;
@@ -2395,6 +2428,11 @@ export default function PublicPropertyDetailPage() {
       mounted = false;
     };
   }, [slug]);
+  // Remember the visit, however they got here, so browsing can offer the way back.
+  useEffect(() => {
+    const stay = toRecentStay(property, monthlySelected, Date.now());
+    if (stay) rememberStay(stay);
+  }, [property, monthlySelected]);
   useEffect(() => {
     if (!property?.id) return;
     let mounted = true;
@@ -2448,6 +2486,19 @@ export default function PublicPropertyDetailPage() {
   
 
   // Calculate final price with commission
+  /** The parts of the page the following bar can go to; it shows only those that are there. */
+  const dockParts = useMemo(() => {
+    const style = listingBookingStyle(property?.roomsSpec);
+    return [
+      { id: "stay-about", label: "About" },
+      { id: "property-offers", label: "Amenities" },
+      { id: "long-stay-inspection", label: "Inspection" },
+      { id: "roomsSection", label: style === "UNITS" ? "Units" : style === "ENTIRE" ? "The place" : "Rooms" },
+      { id: "reviewsSection", label: "Reviews" },
+      { id: "rulesSection", label: "Rules" },
+      { id: "areaSection", label: "Location" },
+    ];
+  }, [property?.roomsSpec]);
   const finalBasePrice = useMemo(() => {
     if (!property?.basePrice) return null;
     const commission = getPropertyCommission(property, systemCommission);
@@ -2731,53 +2782,13 @@ export default function PublicPropertyDetailPage() {
     const { amenities, included, available } = normalizeOwnerDeclaredServices(servicesObj, servicesArray, isLongStay);
     return { paymentModes: finalPaymentModes, freeCancellation, groupStay, nearby, amenities, included, available };
   }, [servicesArray, servicesObj, isLongStay]);
-  const [lightboxOpen, setLightboxOpen] = useState(false);
-  const [activeIdx, setActiveIdx] = useState(0);
-  const [allPhotosOpen, setAllPhotosOpen] = useState(false);
-  const [allPhotosShown, setAllPhotosShown] = useState(false);
+  /** Where the photo tour starts, or null while it is closed. It waits on a photo the guest chose. */
+  const [tourStart, setTourStart] = useState<{ at: number; chosen: boolean } | null>(null);
   const [photoPortalReady, setPhotoPortalReady] = useState(false);
 
   useEffect(() => {
     setPhotoPortalReady(true);
   }, []);
-  const openLightbox = (idx: number) => {
-    setActiveIdx(Math.max(0, Math.min(idx, lightboxImages.length - 1)));
-    setLightboxOpen(true);
-  };
-  const closeLightbox = () => setLightboxOpen(false);
-  const openAllPhotos = () => {
-    setAllPhotosOpen(true);
-    requestAnimationFrame(() => setAllPhotosShown(true));
-  };
-  const closeAllPhotos = () => {
-    setAllPhotosShown(false);
-    window.setTimeout(() => setAllPhotosOpen(false), 180);
-  };
-  useEffect(() => {
-    if (!allPhotosOpen && !lightboxOpen) return;
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        if (lightboxOpen) setLightboxOpen(false);
-        if (allPhotosOpen) closeAllPhotos();
-      }
-      if (lightboxOpen && lightboxImages.length > 1) {
-        if (e.key === "ArrowRight") setActiveIdx((i) => (i >= lightboxImages.length - 1 ? 0 : i + 1));
-        if (e.key === "ArrowLeft") setActiveIdx((i) => (i <= 0 ? lightboxImages.length - 1 : i - 1));
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.body.style.overflow = prev;
-      window.removeEventListener("keydown", onKeyDown);
-    };
-  }, [allPhotosOpen, lightboxOpen, lightboxImages.length]);
-  // Keep the active thumbnail centred in the filmstrip
-  useEffect(() => {
-    if (!lightboxOpen) return;
-    document.getElementById(`lb-thumb-${activeIdx}`)?.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" });
-  }, [activeIdx, lightboxOpen]);
   // Photo tour sections: room photos are matched to their room type through the
   // owner's room groups; everything else belongs to the property itself.
   const photoSections = useMemo(() => {
@@ -2790,7 +2801,8 @@ export default function PublicPropertyDetailPage() {
     const spec: any[] = Array.isArray((property as any)?.roomsSpec) ? (property as any).roomsSpec : [];
     for (const r of spec) {
       const imgs: unknown[] = Array.isArray(r?.roomImages) ? r.roomImages : [];
-      const label = `${String(r?.roomType || r?.name || "Room").trim() || "Room"} room`;
+      const type = String(r?.roomType || r?.name || "Room").trim() || "Room";
+      const label = r?.bookingMode === "ENTIRE_UNIT" || /\broom$/i.test(type) ? type : `${type} room`;
       for (const u of imgs) {
         const i = indexOf.get(String(u || ""));
         if (i === undefined || claimed.has(i)) continue;
@@ -2817,79 +2829,35 @@ export default function PublicPropertyDetailPage() {
       ...Array.from(rooms, ([label, idxs], n) => ({ key: `room-${n}`, label, idxs })),
     ].filter((sec) => sec.idxs.length > 0);
   }, [lightboxImages, property]);
-  const scrollToPhotoSection = (key: string) => {
-    setActiveTourKey(key);
-    document.getElementById(`photo-tour-${key}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
-  };
-  const [activeTourKey, setActiveTourKey] = useState<string>("");
-  // Until the reader scrolls, the first section (not always "property") is active.
-  const shownTourKey = photoSections.some((s) => s.key === activeTourKey) ? activeTourKey : photoSections[0]?.key;
-  // Highlight the section being viewed in the index as the tour scrolls
-  useEffect(() => {
-    if (!allPhotosOpen) return;
-    const root = document.getElementById("photo-tour-scroll");
-    if (!root || typeof IntersectionObserver === "undefined") return;
-    const io = new IntersectionObserver(
-      (entries) => {
-        const visible = entries.filter((e) => e.isIntersecting).sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
-        const id = visible[0]?.target.getAttribute("data-tour-key");
-        if (id) setActiveTourKey(id);
-      },
-      { root, rootMargin: "-15% 0px -70% 0px", threshold: 0 }
-    );
-    root.querySelectorAll("[data-tour-key]").forEach((el) => io.observe(el));
-    return () => io.disconnect();
-  }, [allPhotosOpen, photoSections]);
-
-  const openFromGrid = (idx: number) => {
-    // Close grid first, then open lightbox to keep UX clean.
-    setAllPhotosShown(false);
-    setAllPhotosOpen(false);
-    setActiveIdx(Math.max(0, Math.min(idx, lightboxImages.length - 1)));
-    requestAnimationFrame(() => setLightboxOpen(true));
-  };
+  /** What each stop of the photo tour can say: the room's beds and price, or how many photos. */
+  const photoChapters = photoSections.map((section) => {
+    const room = section.key.startsWith("room-") && !isLongStay
+      ? roomRows.find((row) => section.label === row.roomType || section.label === `${row.roomType} room`) : undefined;
+    const beds = room?.bedsSummary && room.bedsSummary !== "-" ? `${room.bedsSummary} bed${/^1 [A-Za-z]+$/.test(room.bedsSummary) ? "" : "s"}` : "";
+    const facts = room ? [beds, room.maxGuestsPerUnit ? `Sleeps ${room.maxGuestsPerUnit}` : "", room.pricePerNight ? `${fmtMoney(room.pricePerNight, property?.currency || "TZS")} a night` : ""].filter(Boolean) : [];
+    return { key: section.key, label: room?.roomType ?? section.label, facts: facts.length ? facts : [`${section.idxs.length} photo${section.idxs.length === 1 ? "" : "s"}`], photos: section.idxs.map((i) => lightboxImages[i]!) };
+  });
+  const openPhotoTour = (photo?: number) => setTourStart({ at: photo == null ? 0 : Math.max(0, photoSections.flatMap((section) => section.idxs).indexOf(photo)), chosen: photo != null });
   if (loading) {
     // The page's own shape, in still blocks, so the content fills in without jumping
     const Bone = ({ className = "" }: { className?: string }) => <span aria-hidden className={`block rounded-md bg-slate-100 ${className}`} />;
     return (
-      <main className="min-h-screen bg-white text-slate-900 header-offset" aria-busy="true">
+      <main className="stay-page min-h-screen bg-white text-slate-900" aria-busy="true">
         <span role="status" className="sr-only">Loading property</span>
-        <div className="public-container py-8">
-          {/* Header card */}
-          <div className="rounded-2xl border border-solid border-slate-100 bg-white px-5 pb-6 pt-5 shadow-[0_4px_24px_rgba(2,102,94,0.08)] sm:rounded-3xl sm:px-8 sm:pb-7 sm:pt-6">
-            <div className="mb-5 flex items-center justify-between gap-3">
-              <Bone className="h-7 w-20 rounded-full" />
-              <div className="flex items-center gap-2">
-                <span aria-hidden className="inline-flex items-center gap-2 rounded-full bg-[#02665e]/[0.06] px-3 py-1.5 text-[11.5px] font-semibold text-[#02665e]">
-                  <span className="pv-spinner" style={{ width: 14, height: 14, borderWidth: 2 }} />
-                  Loading property
-                </span>
-                <Bone className="h-9 w-9 rounded-full" />
-                <Bone className="h-9 w-9 rounded-full" />
-              </div>
+        <div className="public-container pb-8 pt-0 sm:pt-4">
+          {/* Header row, the same height as the real one */}
+          <div className="stay-edge stay-edge-plain flex items-center gap-3 px-4 pb-3 pt-2.5 sm:px-0 sm:pb-0 sm:pt-0">
+            <Bone className="h-6 w-6 flex-none rounded-md" />
+            <div className="min-w-0 flex-1 py-1">
+              <Bone className="h-6 w-2/3 max-w-[260px] rounded-md" />
+              <Bone className="mt-2 h-4 w-4/5 max-w-[340px]" />
             </div>
-            <div className="flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
-              <div className="min-w-0 flex-1">
-                <Bone className="h-3 w-20" />
-                <Bone className="mt-4 h-9 w-3/4 max-w-[420px] rounded-lg" />
-                <div className="mt-4 flex items-center gap-3">
-                  <Bone className="h-4 w-48" />
-                  <Bone className="h-4 w-28" />
-                </div>
-              </div>
-              <div className="flex w-full max-w-[420px] items-center gap-3 rounded-2xl border border-solid border-slate-100 p-3.5 lg:w-[420px]">
-                <Bone className="h-11 w-11 flex-shrink-0 rounded-full" />
-                <div className="min-w-0 flex-1">
-                  <Bone className="h-4 w-36" />
-                  <Bone className="mt-2 h-3 w-full" />
-                </div>
-              </div>
-            </div>
+            <span aria-hidden className="pv-spinner flex-none" style={{ width: 16, height: 16, borderWidth: 2 }} />
           </div>
 
           {/* Gallery */}
-          <div className="mt-6 grid grid-cols-1 gap-3 md:grid-cols-3">
-            <div className="pv-skeleton relative flex aspect-[16/10] items-center justify-center rounded-2xl md:col-span-2 md:aspect-auto md:min-h-[420px]">
+          <div className="stay-edge stay-edge-plain mt-3.5 grid grid-cols-1 gap-3 md:grid-cols-3">
+            <div className="pv-skeleton relative flex aspect-[4/3] items-center justify-center rounded-none sm:rounded-2xl md:col-span-2 md:aspect-auto md:min-h-[420px]">
               <span className="pv-spinner" />
             </div>
             <div className="grid grid-cols-2 gap-3 md:grid-cols-1">
@@ -2977,14 +2945,14 @@ export default function PublicPropertyDetailPage() {
   }
   if (missing) {
     return (
-      <main className="min-h-screen bg-white text-slate-900 header-offset">
+      <main className="min-h-screen bg-white text-slate-900">
         <StayNotFound />
       </main>
     );
   }
   if (error || !property) {
     return (
-      <main className="min-h-screen bg-white text-slate-900 header-offset">
+      <main className="min-h-screen bg-white text-slate-900">
         <div className="public-container py-10">
           <button
             type="button"
@@ -3009,350 +2977,275 @@ export default function PublicPropertyDetailPage() {
   }
 
   return (
-    <main className="min-h-screen bg-white text-slate-900 header-offset">
-      <div className="public-container pb-8 pt-3 sm:py-8">
-        {/* Property header card */}
-        <div className="relative overflow-hidden rounded-xl bg-white border border-solid border-slate-200 shadow-[0_2px_12px_rgba(2,102,94,0.06)]">
-          <div className="relative px-5 sm:px-8 pt-5 sm:pt-6 pb-6 sm:pb-7">
-            {/* Subtle radial tint */}
-            <div className="pointer-events-none absolute inset-0" style={{ background: 'radial-gradient(ellipse 80% 60% at 100% 0%,rgba(2,180,245,0.05),transparent 65%)' }} aria-hidden />
-            <div className="relative z-10">
-              {/* Top row: Back pill + action buttons */}
-              <div className="flex items-center justify-between gap-3 mb-5">
-                <button
-                  type="button"
-                  onClick={goBack}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-md px-3 text-xs font-semibold transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#02665e]/20"
-                  style={{ color: '#02665e', background: 'rgba(2,102,94,0.07)', border: '1px solid rgba(2,102,94,0.15)' }}
-                  onMouseEnter={(e) => (e.currentTarget.style.background = 'rgba(2,102,94,0.13)')}
-                  onMouseLeave={(e) => (e.currentTarget.style.background = 'rgba(2,102,94,0.07)')}
-                  aria-label="Back"
-                >
-                  <ChevronLeft className="w-3.5 h-3.5" />
-                  Back
-                </button>
-                {/* Favorite + Share */}
-                <div className="flex items-center gap-2 flex-shrink-0">
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      if (!property?.id || favoriteLoading) return;
-                      setFavoriteLoading(true);
-                      try {
-                        if (isFavorite) {
-                          const res = await fetch(`/api/customer/saved-properties/${property.id}`, {
-                            method: "DELETE",
-                            credentials: "include",
-                          });
-                          if (res.ok) {
-                            setIsFavorite(false);
-                          } else {
-                            const json = await res.json().catch(() => ({}));
-                            if (json.error?.includes("not found")) {
-                              setIsFavorite(false);
-                            } else {
-                              setFavoriteNotice(json.error || "Failed to remove from saved list. Please try again.");
-                            }
-                          }
-                        } else {
-                          const propertyId = Number(property.id);
-                          if (!propertyId || isNaN(propertyId)) {
-                            setFavoriteNotice("Invalid property ID");
-                            setFavoriteLoading(false);
-                            return;
-                          }
-                          const res = await fetch(`/api/customer/saved-properties`, {
-                            method: "POST",
-                            headers: { "Content-Type": "application/json" },
-                            credentials: "include",
-                            body: JSON.stringify({ propertyId }),
-                          });
-                          const json = await res.json().catch(() => ({}));
-                          if (res.ok) {
-                            setIsFavorite(true);
-                          } else if (res.status === 401 || res.status === 403) {
-                            setShowSaveLoginPrompt(true);
-                            
-
-                          } else {
-                            const errorMsg = json.error || json.message || "Failed to save property. Please try again.";
-                            const normalizedError = String(errorMsg || "").toLowerCase(); if (normalizedError.includes("log in") || normalizedError.includes("login") || normalizedError.includes("unauthorized") || normalizedError.includes("forbidden") || normalizedError.includes("not authenticated")) { setShowSaveLoginPrompt(true); } else { setFavoriteNotice(errorMsg); }
-                          }
-                        }
-                      } catch (e: any) {
-                        setFavoriteNotice("Network error. Please check your connection and try again.");
-                      } finally {
-                        setFavoriteLoading(false);
-                      }
-                    }}
-                    disabled={favoriteLoading}
-                    className="inline-flex items-center justify-center w-9 h-9 rounded-md transition-colors duration-200 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#02665e]/20 disabled:opacity-50 disabled:cursor-not-allowed"
-                    style={{
-                      background: isFavorite ? 'rgba(244,63,94,0.10)' : 'rgba(2,102,94,0.07)',
-                      border: isFavorite ? '1px solid rgba(244,63,94,0.25)' : '1px solid rgba(2,102,94,0.15)',
-                      color: isFavorite ? '#e11d48' : '#64748b',
-                    }}
-                    aria-label={isFavorite ? "Remove from favorites" : "Add to favorites"}
-                  >
-                    {favoriteLoading ? (
-                      <LogoSpinner size="sm" ariaLabel="Saving" />
-                    ) : (
-                      <Heart className={`w-4 h-4 transition-all duration-300 ${isFavorite ? "fill-current scale-110" : "scale-100"}`} />
-                    )}
-                  </button>
-                  <div className="relative">
-                    <button
-                      type="button"
-                      onClick={() => setShowShareMenu(!showShareMenu)}
-                      className="inline-flex items-center justify-center w-9 h-9 rounded-md transition-colors duration-200 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#02665e]/20"
-                      style={{
-                        background: showShareMenu ? 'rgba(2,102,94,0.12)' : 'rgba(2,102,94,0.07)',
-                        border: '1px solid rgba(2,102,94,0.15)',
-                        color: '#02665e',
-                      }}
-                      aria-label="Share property"
-                    >
-                      <Share2 className={`w-4 h-4 transition-transform duration-300 ${showShareMenu ? "rotate-12" : ""}`} />
-                    </button>
-                    {showShareMenu && typeof document !== "undefined" && createPortal(
-                      <div className="fixed inset-0 z-[1000] flex items-end justify-center sm:items-center sm:p-4" role="dialog" aria-modal="true" aria-labelledby="share-dialog-title">
-                        <div
-                          className="absolute inset-0 bg-slate-900/40 backdrop-blur-[2px]"
-                          onClick={() => setShowShareMenu(false)}
-                          aria-hidden="true"
-                        />
-                        <div className="relative w-full rounded-t-3xl border-0 bg-white shadow-card sm:max-w-[420px] sm:rounded-2xl sm:border sm:border-solid sm:border-slate-200">
-                          <div className="mx-auto mt-2.5 h-1 w-10 rounded-full bg-slate-200 sm:hidden" aria-hidden="true" />
-                          <div className="px-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-4 sm:p-6">
-                            {/* Header */}
-                            <div className="flex items-start justify-between gap-3">
-                              <div className="min-w-0">
-                                <h2 id="share-dialog-title" className="m-0 text-base font-bold text-slate-900">Share this stay</h2>
-                                <p className="m-0 mt-0.5 truncate text-sm text-slate-500">{property.title}</p>
-                              </div>
-                              <button
-                                type="button"
-                                onClick={() => setShowShareMenu(false)}
-                                className="-mr-1.5 -mt-1 inline-flex h-9 w-9 flex-none items-center justify-center rounded-full border-0 bg-transparent text-slate-500 transition hover:bg-slate-100 hover:text-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/30"
-                                aria-label="Close"
-                              >
-                                <X className="h-5 w-5" />
-                              </button>
-                            </div>
-
-                            {/* Link + copy. Every action mints a tracked link first, so
-                                the token is in the URL the recipient actually receives. */}
-                            <div className="mt-4 flex items-center gap-2 rounded-xl border border-solid border-slate-200 bg-slate-50 p-1.5 pl-3">
-                              <span className="min-w-0 flex-1 truncate text-sm text-slate-600">
-                                {typeof window !== "undefined" ? `${window.location.host}${window.location.pathname}` : ""}
-                              </span>
-                              <button
-                                type="button"
-                                onClick={async () => {
-                                  const fallback = propertyShareFallbackUrl(window.location.href);
-                                  const url = property?.id
-                                    ? await createShareLink(property.id, "COPY_LINK", fallback)
-                                    : fallback;
-                                  navigator.clipboard.writeText(url).then(() => {
-                                    setCopyLinkSuccess(true);
-                                    setTimeout(() => setCopyLinkSuccess(false), 2000);
-                                  }).catch(() => {});
-                                }}
-                                className={`inline-flex flex-none items-center gap-1.5 rounded-lg border-0 px-3.5 py-2 text-sm font-semibold text-white transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 [font-family:inherit] ${copyLinkSuccess ? "bg-emerald-600" : "bg-brand hover:bg-brand-700"}`}
-                              >
-                                {copyLinkSuccess ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
-                                {copyLinkSuccess ? "Copied" : "Copy link"}
-                              </button>
-                            </div>
-
-                            {/* Share targets */}
-                            <div className="mt-5 grid grid-cols-4 gap-2">
-                              {([
-                                {
-                                  key: "WHATSAPP" as const,
-                                  label: "WhatsApp",
-                                  glyph: (
-                                    <svg viewBox="0 0 24 24" className="h-5 w-5" fill="#25D366" aria-hidden="true">
-                                      <path d="M17.47 14.38c-.3-.15-1.76-.87-2.03-.97-.27-.1-.47-.15-.67.15-.2.3-.77.97-.94 1.17-.17.2-.35.22-.64.07-.3-.15-1.26-.46-2.4-1.48-.88-.79-1.48-1.76-1.66-2.06-.17-.3-.02-.46.13-.61.13-.13.3-.35.45-.52.15-.17.2-.3.3-.5.1-.2.05-.37-.03-.52-.07-.15-.67-1.61-.92-2.2-.24-.58-.49-.5-.67-.51h-.57c-.2 0-.52.07-.79.37-.27.3-1.04 1.02-1.04 2.48s1.07 2.88 1.21 3.08c.15.2 2.1 3.2 5.08 4.49.71.31 1.26.49 1.69.63.71.22 1.36.19 1.87.12.57-.09 1.76-.72 2-1.41.25-.7.25-1.29.17-1.41-.07-.13-.27-.2-.57-.35M12.05 21.4h-.01a9.35 9.35 0 0 1-4.77-1.31l-.34-.2-3.55.93.95-3.46-.22-.36a9.36 9.36 0 0 1-1.44-4.99c0-5.17 4.21-9.38 9.39-9.38 2.5 0 4.86.98 6.63 2.75a9.32 9.32 0 0 1 2.74 6.64c0 5.17-4.21 9.38-9.38 9.38m7.98-17.36A11.2 11.2 0 0 0 12.05.75C5.83.75.77 5.8.77 12.03c0 1.99.52 3.93 1.51 5.64L.67 23.25l5.7-1.5a11.26 11.26 0 0 0 5.67 1.45h.01c6.22 0 11.28-5.06 11.28-11.28 0-3.01-1.17-5.85-3.3-7.98" />
-                                    </svg>
-                                  ),
-                                  build: (url: string) => `https://wa.me/?text=${encodeURIComponent(`${property.title} - ${url}`)}`,
-                                  newTab: true,
-                                },
-                                {
-                                  key: "FACEBOOK" as const,
-                                  label: "Facebook",
-                                  glyph: <Facebook className="h-5 w-5 text-[#1877F2]" fill="currentColor" strokeWidth={0} />,
-                                  build: (url: string) => `https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(url)}`,
-                                  newTab: true,
-                                },
-                                {
-                                  key: "TWITTER" as const,
-                                  label: "X",
-                                  glyph: (
-                                    <svg viewBox="0 0 24 24" className="h-[18px] w-[18px]" fill="#0f172a" aria-hidden="true">
-                                      <path d="M18.24 2.25h3.31l-7.23 8.26 8.5 11.24h-6.66l-5.21-6.82-5.97 6.82H1.67l7.73-8.84L1.25 2.25h6.83l4.71 6.23 5.45-6.23Zm-1.16 17.52h1.83L7.08 4.13H5.12l11.96 15.64Z" />
-                                    </svg>
-                                  ),
-                                  build: (url: string) => `https://twitter.com/intent/tweet?url=${encodeURIComponent(url)}&text=${encodeURIComponent(property.title)}`,
-                                  newTab: true,
-                                },
-                                {
-                                  key: "EMAIL" as const,
-                                  label: "Email",
-                                  glyph: <Mail className="h-5 w-5 text-slate-700" />,
-                                  build: (url: string) => `mailto:?subject=${encodeURIComponent(property.title)}&body=${encodeURIComponent(url)}`,
-                                  newTab: false,
-                                },
-                              ]).map((target) => (
-                                <button
-                                  key={target.key}
-                                  type="button"
-                                  onClick={async () => {
-                                    setShowShareMenu(false);
-                                    const fallback = propertyShareFallbackUrl(window.location.href);
-                                    const url = property?.id
-                                      ? await createShareLink(property.id, target.key, fallback)
-                                      : fallback;
-                                    const destination = target.build(url);
-                                    if (target.newTab) {
-                                      window.open(destination, "_blank", "noopener,noreferrer");
-                                    } else {
-                                      window.location.href = destination;
-                                    }
-                                  }}
-                                  className="group flex flex-col items-center gap-1.5 rounded-xl border-0 bg-transparent px-1 py-2 transition hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/30 [font-family:inherit]"
-                                >
-                                  <span className="inline-flex h-12 w-12 items-center justify-center rounded-full border border-solid border-slate-200 bg-white transition group-hover:border-slate-300 group-hover:shadow-sm">
-                                    {target.glyph}
-                                  </span>
-                                  <span className="text-xs font-medium text-slate-700">{target.label}</span>
-                                </button>
-                              ))}
-                            </div>
-
-                            {canNativeShare && (
-                              <button
-                                type="button"
-                                onClick={async () => {
-                                  const fallback = propertyShareFallbackUrl(window.location.href);
-                                  const url = property?.id
-                                    ? await createShareLink(property.id, "NATIVE", fallback)
-                                    : fallback;
-                                  try {
-                                    await navigator.share({ title: property.title, url });
-                                    setShowShareMenu(false);
-                                  } catch {
-                                    // Cancelled from the system sheet; keep this one open.
-                                  }
-                                }}
-                                className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-xl border border-solid border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/30 [font-family:inherit]"
-                              >
-                                <Share2 className="h-4 w-4" />
-                                More options
-                              </button>
-                            )}
-                          </div>
-                        </div>
-                      </div>,
-                      document.body
-                    )}
-                  </div>
-                </div>
-              </div>
-              {/* Title + location */}
-              <div className="mb-5 flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between lg:gap-8">
-                <div className="min-w-0">
-                  <p className="m-0 mb-1.5 inline-flex items-center gap-1.5 text-[12px] font-semibold sm:mb-2 sm:text-xs" style={{ color: '#02665e' }}>
-                    <span className="h-1.5 w-1.5 rounded-full bg-[#02665e]" aria-hidden />
-                    {propertyTypeLabel(property.type)}
-                  </p>
-                  <h1 className="m-0 text-[26px] font-bold leading-[1.15] tracking-tight text-slate-900 [overflow-wrap:anywhere] [text-wrap:balance] sm:text-4xl sm:leading-[1.1] lg:text-[2.75rem]" title={property.title}>
-                    {displayTitle(property.title)}
-                  </h1>
-                  {(() => {
-                    const avg = Number(reviewsData?.stats?.averageRating ?? 0);
-                    const count = Number(reviewsData?.stats?.totalReviews ?? 0);
-                    return (
-                      <div className="mt-2.5 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5 text-sm">
-                        {location && (
-                          <span className="inline-flex min-w-0 items-center gap-1.5">
-                            <MapPin className="w-3.5 h-3.5 flex-shrink-0 text-slate-400" />
-                            <span className="font-medium text-slate-500 truncate">{location}</span>
-                          </span>
-                        )}
-                        {location && <span aria-hidden className="hidden h-3.5 w-px bg-slate-200 sm:block" />}
-                        {count > 0 ? (
-                          <span className="inline-flex items-center gap-1 text-slate-600">
-                            <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400" aria-hidden />
-                            <span className="font-semibold tabular-nums text-slate-900">{avg.toFixed(1)}</span>
-                            <span>({count} review{count === 1 ? "" : "s"})</span>
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-[#02665e]/[0.07] px-2.5 py-0.5 text-[12.5px] font-semibold text-[#02665e]">
-                            <Sparkles className="h-3 w-3" aria-hidden /> New on NoLSAF
-                          </span>
-                        )}
+    <main className="stay-page min-h-screen bg-white text-slate-900">
+      <div className="public-container pb-8 pt-0 sm:pt-4">
+        {/* Top of the stay: the name, then the photos. On phones back, save and share sit on the photos, so the
+            name has the full width; on larger screens they stand beside it. */}
+        <div className="relative grid grid-cols-1 sm:grid-cols-[auto_minmax(0,1fr)_auto] sm:items-center sm:gap-x-4">
+          <button type="button" onClick={goBack} aria-label="Back to properties" title="Back to properties" className={`${HEAD_BUTTON} group z-10 col-start-1 row-start-2 ml-1 mt-3 self-start bg-white text-slate-800 hover:text-[#02665e] sm:col-start-auto sm:row-start-auto sm:m-0 sm:self-center`}>
+            <ChevronLeft className="h-5 w-5 transition-transform duration-200 group-hover:-translate-x-0.5 motion-reduce:transition-none" aria-hidden />
+          </button>
+          <header id="stay-top" className="col-start-1 row-start-1 min-w-0 px-2 pb-3 pt-2.5 sm:col-start-auto sm:row-start-auto sm:p-0">
+            <h1 className="m-0 text-balance text-[26px] font-bold leading-[1.15] tracking-[-0.02em] text-slate-950 [overflow-wrap:anywhere] sm:text-[34px]" title={property.title}>
+              {displayTitle(property.title)}
+              {!isLongStay && verificationRecord.status === "VERIFIED" ? (
+                <Link href="/verification-policy" aria-label="Verified by NoLSAF. How we verify" title="Verified by NoLSAF" className="ml-2 inline-flex align-[-4px] text-[#02665e] transition-transform hover:scale-110 motion-reduce:transition-none sm:align-[-3px]">
+                  <BadgeCheck className="h-6 w-6 fill-[#02665e] text-white sm:h-7 sm:w-7" aria-hidden />
+                </Link>
+              ) : null}
+            </h1>
+            {(() => {
+              const avg = Number(reviewsData?.stats?.averageRating ?? 0);
+              const count = Number(reviewsData?.stats?.totalReviews ?? 0);
+              const mapped = Boolean(property.latitude && property.longitude);
+              const link = "text-slate-700 no-underline hover:text-[#02665e] hover:underline hover:underline-offset-4";
+              return (
+                <div className="mt-2 flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1.5 text-[14px] leading-snug text-slate-700 sm:mt-1.5 sm:text-[15px] [&_svg]:h-[17px] [&_svg]:w-[17px] [&_svg]:flex-none">
+                  <span className="inline-flex items-center gap-1.5"><Home className="text-[#02665e]" aria-hidden />{propertyTypeLabel(property.type)}</span>
+                  {location ? mapped
+                    ? <a href="#areaSection" className={`inline-flex items-center gap-1.5 min-w-0 ${link}`}><MapPin className="text-[#02665e]" aria-hidden />{location}</a>
+                    : <span className="inline-flex items-center gap-1.5 min-w-0"><MapPin className="text-[#02665e]" aria-hidden />{location}</span> : null}
+                  {count > 0 ? (
+                    <a href="#reviewsSection" className={`inline-flex items-center gap-1.5 ${link}`}><Star className="fill-amber-400 text-amber-400" aria-hidden /><strong className="font-semibold tabular-nums text-slate-950">{avg.toFixed(1)}</strong>{count} review{count === 1 ? "" : "s"}</a>
+                  ) : <span className="inline-flex items-center gap-1.5 font-semibold text-[#02665e]"><Sparkles aria-hidden />New on NoLSAF</span>}
+                  {isLongStay ? (
+                    <a href="#long-stay-inspection" className="inline-flex items-center gap-1.5 font-semibold text-[#02665e] no-underline hover:underline"><ShieldCheck aria-hidden />{activeTerms?.inspected ? "Inspected by NoLSAF" : "Inspection status"}</a>
+                  ) : null}
                         {isLongStay && !activeTerms?.room && roomRows.length > 0 ? (
                           <a href="#roomsSection" className="inline-flex min-h-8 items-center gap-1.5 rounded-sm px-2 text-[13px] font-semibold text-[#28645a] underline underline-offset-4 hover:bg-[#edf6f3] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#39796d]">
                             <LayoutGrid className="size-3.5" aria-hidden /> View home layout
                           </a>
                         ) : null}
-                      </div>
-                    );
-                  })()}
                 </div>
+              );
+            })()}
+          </header>
+          <div className="z-10 col-start-1 row-start-2 mr-1 mt-3 flex flex-none items-center gap-2 self-start justify-self-end sm:col-start-auto sm:row-start-auto sm:m-0 sm:self-center">
+            <button
+              type="button"
+              onClick={async () => {
+                if (!property?.id || favoriteLoading) return;
+                setFavoriteLoading(true);
+                try {
+                  if (isFavorite) {
+                    const res = await fetch(`/api/customer/saved-properties/${property.id}`, {
+                      method: "DELETE",
+                      credentials: "include",
+                    });
+                    if (res.ok) {
+                      setIsFavorite(false);
+                    } else {
+                      const json = await res.json().catch(() => ({}));
+                      if (json.error?.includes("not found")) {
+                        setIsFavorite(false);
+                      } else {
+                        setFavoriteNotice(json.error || "Failed to remove from saved list. Please try again.");
+                      }
+                    }
+                  } else {
+                    const propertyId = Number(property.id);
+                    if (!propertyId || isNaN(propertyId)) {
+                      setFavoriteNotice("Invalid property ID");
+                      setFavoriteLoading(false);
+                      return;
+                    }
+                    const res = await fetch(`/api/customer/saved-properties`, {
+                      method: "POST",
+                      headers: { "Content-Type": "application/json" },
+                      credentials: "include",
+                      body: JSON.stringify({ propertyId }),
+                    });
+                    const json = await res.json().catch(() => ({}));
+                    if (res.ok) {
+                      setIsFavorite(true);
+                    } else if (res.status === 401 || res.status === 403) {
+                      setShowSaveLoginPrompt(true);
+                      
 
-                {isLongStay ? (
-                  <a href="#long-stay-inspection" className="box-border flex w-full min-w-0 max-w-full flex-none items-center gap-3 rounded-[5px] border border-solid border-slate-200 bg-white px-4 py-3 text-slate-900 no-underline hover:border-[#02665e]/50 sm:w-auto">
-                    <ShieldCheck className="h-5 w-5 shrink-0 text-[#02665e]" aria-hidden />
-                    <span className="min-w-0 flex-1">
-                      <span className="block text-sm font-semibold">{activeTerms?.inspected ? "Inspected by NoLSAF" : "On-site inspection"}</span>
-                      <span className="block text-xs text-slate-600">{activeTerms?.inspected ? "View the inspection report" : "View inspection status"}</span>
-                    </span>
-                    <ChevronDown className="h-4 w-4 shrink-0 text-[#02665e]" aria-hidden />
-                  </a>
-                ) : (
-                /* Verified strip: one mark, the claim with its three checks, and the policy link
-                   as its own column so nothing floats. Wraps cleanly on phones. */
-                <div className="box-border flex w-full flex-none items-center gap-3 rounded-lg border border-solid border-slate-200 bg-white py-2.5 pl-3 pr-2 sm:w-auto lg:min-w-[360px]">
-                  <span className="grid h-9 w-9 flex-none place-items-center rounded-full bg-[#02665e] text-white shadow-[0_0_0_4px_rgba(2,102,94,0.1)]">
-                    <BadgeCheck className="h-[18px] w-[18px]" aria-hidden />
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <p className="m-0 text-[13.5px] font-bold leading-tight text-slate-900">Verified by NoLSAF</p>
-                    <ul className="m-0 mt-1 flex list-none flex-wrap items-center gap-y-0.5 p-0 text-[11.5px] font-medium text-slate-500">
-                      {["Site visited", "Location checked", "Documents reviewed"].map((item, i) => (
-                        <li key={item} className="inline-flex items-center whitespace-nowrap">
-                          {i > 0 && <span className="mx-1.5 h-1 w-1 rounded-full bg-slate-300" aria-hidden />}
-                          {item}
-                        </li>
-                      ))}
-                    </ul>
+                    } else {
+                      const errorMsg = json.error || json.message || "Failed to save property. Please try again.";
+                      const normalizedError = String(errorMsg || "").toLowerCase(); if (normalizedError.includes("log in") || normalizedError.includes("login") || normalizedError.includes("unauthorized") || normalizedError.includes("forbidden") || normalizedError.includes("not authenticated")) { setShowSaveLoginPrompt(true); } else { setFavoriteNotice(errorMsg); }
+                    }
+                  }
+                } catch (e: any) {
+                  setFavoriteNotice("Network error. Please check your connection and try again.");
+                } finally {
+                  setFavoriteLoading(false);
+                }
+              }}
+              disabled={favoriteLoading}
+              className={`${HEAD_BUTTON} transition-colors duration-200 active:scale-95 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#02665e] disabled:cursor-not-allowed disabled:opacity-50 ${isFavorite ? "bg-white text-rose-600" : "bg-white text-slate-800 hover:text-[#02665e]"}`}
+              aria-label={isFavorite ? "Remove from favorites" : "Add to favorites"}
+            >
+              {favoriteLoading ? (
+                <LogoSpinner size="sm" ariaLabel="Saving" />
+              ) : (
+                <Heart className={`h-5 w-5 transition-all duration-300 ${isFavorite ? "fill-current scale-110" : "scale-100"}`} />
+              )}
+            </button>
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setShowShareMenu(!showShareMenu)}
+                className={`${HEAD_BUTTON} transition-colors duration-200 active:scale-95 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#02665e] ${showShareMenu ? "bg-[#e4f1ed] text-[#02665e]" : "bg-white text-slate-800 hover:text-[#02665e]"}`}
+                aria-label="Share property"
+              >
+                <Share2 className={`h-5 w-5 transition-transform duration-300 ${showShareMenu ? "rotate-12" : ""}`} />
+              </button>
+              {showShareMenu && typeof document !== "undefined" && createPortal(
+                <div className="fixed inset-0 z-[1000] flex items-end justify-center sm:items-center sm:p-4" role="dialog" aria-modal="true" aria-labelledby="share-dialog-title">
+                  <div
+                    className="absolute inset-0 bg-slate-900/40 backdrop-blur-[2px]"
+                    onClick={() => setShowShareMenu(false)}
+                    aria-hidden="true"
+                  />
+                  <div className="relative w-full rounded-t-3xl border-0 bg-white shadow-card sm:max-w-[420px] sm:rounded-2xl sm:border sm:border-solid sm:border-slate-200">
+                    <div className="mx-auto mt-2.5 h-1 w-10 rounded-full bg-slate-200 sm:hidden" aria-hidden="true" />
+                    <div className="px-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-4 sm:p-6">
+                      {/* Header */}
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <h2 id="share-dialog-title" className="m-0 text-base font-bold text-slate-900">Share this stay</h2>
+                          <p className="m-0 mt-0.5 truncate text-sm text-slate-500">{property.title}</p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setShowShareMenu(false)}
+                          className="-mr-1.5 -mt-1 inline-flex h-9 w-9 flex-none items-center justify-center rounded-full border-0 bg-transparent text-slate-500 transition hover:bg-slate-100 hover:text-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/30"
+                          aria-label="Close"
+                        >
+                          <X className="h-5 w-5" />
+                        </button>
+                      </div>
+
+                      {/* Link + copy. Every action mints a tracked link first, so
+                          the token is in the URL the recipient actually receives. */}
+                      <div className="mt-4 flex items-center gap-2 rounded-xl border border-solid border-slate-200 bg-slate-50 p-1.5 pl-3">
+                        <span className="min-w-0 flex-1 truncate text-sm text-slate-600">
+                          {typeof window !== "undefined" ? `${window.location.host}${window.location.pathname}` : ""}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const fallback = propertyShareFallbackUrl(window.location.href);
+                            const url = property?.id
+                              ? await createShareLink(property.id, "COPY_LINK", fallback)
+                              : fallback;
+                            navigator.clipboard.writeText(url).then(() => {
+                              setCopyLinkSuccess(true);
+                              setTimeout(() => setCopyLinkSuccess(false), 2000);
+                            }).catch(() => {});
+                          }}
+                          className={`inline-flex flex-none items-center gap-1.5 rounded-lg border-0 px-3.5 py-2 text-sm font-semibold text-white transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 [font-family:inherit] ${copyLinkSuccess ? "bg-emerald-600" : "bg-brand hover:bg-brand-700"}`}
+                        >
+                          {copyLinkSuccess ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
+                          {copyLinkSuccess ? "Copied" : "Copy link"}
+                        </button>
+                      </div>
+
+                      {/* Share targets */}
+                      <div className="mt-5 grid grid-cols-4 gap-2">
+                        {([
+                          {
+                            key: "WHATSAPP" as const,
+                            label: "WhatsApp",
+                            glyph: (
+                              <svg viewBox="0 0 24 24" className="h-5 w-5" fill="#25D366" aria-hidden="true">
+                                <path d="M17.47 14.38c-.3-.15-1.76-.87-2.03-.97-.27-.1-.47-.15-.67.15-.2.3-.77.97-.94 1.17-.17.2-.35.22-.64.07-.3-.15-1.26-.46-2.4-1.48-.88-.79-1.48-1.76-1.66-2.06-.17-.3-.02-.46.13-.61.13-.13.3-.35.45-.52.15-.17.2-.3.3-.5.1-.2.05-.37-.03-.52-.07-.15-.67-1.61-.92-2.2-.24-.58-.49-.5-.67-.51h-.57c-.2 0-.52.07-.79.37-.27.3-1.04 1.02-1.04 2.48s1.07 2.88 1.21 3.08c.15.2 2.1 3.2 5.08 4.49.71.31 1.26.49 1.69.63.71.22 1.36.19 1.87.12.57-.09 1.76-.72 2-1.41.25-.7.25-1.29.17-1.41-.07-.13-.27-.2-.57-.35M12.05 21.4h-.01a9.35 9.35 0 0 1-4.77-1.31l-.34-.2-3.55.93.95-3.46-.22-.36a9.36 9.36 0 0 1-1.44-4.99c0-5.17 4.21-9.38 9.39-9.38 2.5 0 4.86.98 6.63 2.75a9.32 9.32 0 0 1 2.74 6.64c0 5.17-4.21 9.38-9.38 9.38m7.98-17.36A11.2 11.2 0 0 0 12.05.75C5.83.75.77 5.8.77 12.03c0 1.99.52 3.93 1.51 5.64L.67 23.25l5.7-1.5a11.26 11.26 0 0 0 5.67 1.45h.01c6.22 0 11.28-5.06 11.28-11.28 0-3.01-1.17-5.85-3.3-7.98" />
+                              </svg>
+                            ),
+                            build: (url: string) => `https://wa.me/?text=${encodeURIComponent(`${property.title} - ${url}`)}`,
+                            newTab: true,
+                          },
+                          {
+                            key: "FACEBOOK" as const,
+                            label: "Facebook",
+                            glyph: <Facebook className="h-5 w-5 text-[#1877F2]" fill="currentColor" strokeWidth={0} />,
+                            build: (url: string) => `https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(url)}`,
+                            newTab: true,
+                          },
+                          {
+                            key: "TWITTER" as const,
+                            label: "X",
+                            glyph: (
+                              <svg viewBox="0 0 24 24" className="h-5 w-5" fill="#0f172a" aria-hidden="true">
+                                <path d="M18.24 2.25h3.31l-7.23 8.26 8.5 11.24h-6.66l-5.21-6.82-5.97 6.82H1.67l7.73-8.84L1.25 2.25h6.83l4.71 6.23 5.45-6.23Zm-1.16 17.52h1.83L7.08 4.13H5.12l11.96 15.64Z" />
+                              </svg>
+                            ),
+                            build: (url: string) => `https://twitter.com/intent/tweet?url=${encodeURIComponent(url)}&text=${encodeURIComponent(property.title)}`,
+                            newTab: true,
+                          },
+                          {
+                            key: "EMAIL" as const,
+                            label: "Email",
+                            glyph: <Mail className="h-5 w-5 text-slate-700" />,
+                            build: (url: string) => `mailto:?subject=${encodeURIComponent(property.title)}&body=${encodeURIComponent(url)}`,
+                            newTab: false,
+                          },
+                        ]).map((target) => (
+                          <button
+                            key={target.key}
+                            type="button"
+                            onClick={async () => {
+                              setShowShareMenu(false);
+                              const fallback = propertyShareFallbackUrl(window.location.href);
+                              const url = property?.id
+                                ? await createShareLink(property.id, target.key, fallback)
+                                : fallback;
+                              const destination = target.build(url);
+                              if (target.newTab) {
+                                window.open(destination, "_blank", "noopener,noreferrer");
+                              } else {
+                                window.location.href = destination;
+                              }
+                            }}
+                            className="group flex flex-col items-center gap-1.5 rounded-xl border-0 bg-transparent px-1 py-2 transition hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/30 [font-family:inherit]"
+                          >
+                            <span className="inline-flex h-12 w-12 items-center justify-center rounded-full border border-solid border-slate-200 bg-white transition group-hover:border-slate-300 group-hover:shadow-sm">
+                              {target.glyph}
+                            </span>
+                            <span className="text-xs font-medium text-slate-700">{target.label}</span>
+                          </button>
+                        ))}
+                      </div>
+
+                      {canNativeShare && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const fallback = propertyShareFallbackUrl(window.location.href);
+                            const url = property?.id
+                              ? await createShareLink(property.id, "NATIVE", fallback)
+                              : fallback;
+                            try {
+                              await navigator.share({ title: property.title, url });
+                              setShowShareMenu(false);
+                            } catch {
+                              // Cancelled from the system sheet; keep this one open.
+                            }
+                          }}
+                          className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-xl border border-solid border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/30 [font-family:inherit]"
+                        >
+                          <Share2 className="h-4 w-4" />
+                          More options
+                        </button>
+                      )}
+                    </div>
                   </div>
-                  <Link
-                    href="/verification-policy"
-                    aria-label="How we verify properties"
-                    className="inline-flex h-8 flex-none items-center gap-0.5 self-center rounded-md pl-2 pr-1 text-[12px] font-semibold text-[#02665e] no-underline transition-colors hover:bg-[#02665e]/[0.06]"
-                  >
-                    <span className="hidden sm:inline">How we verify</span>
-                    <ChevronRight className="h-4 w-4" aria-hidden />
-                  </Link>
-                </div>
-                )}
-              </div>
+                </div>,
+                document.body
+              )}
             </div>
           </div>
-        </div>
         {/* Gallery */}
-        <div className="mt-6">
+        <div className="stay-edge stay-edge-plain stay-edge-photos col-start-1 row-start-2 min-w-0 sm:col-span-3 sm:col-start-auto sm:row-start-auto sm:mt-4">
           {hero ? (
             <PropertyPhotoGrid
               photos={gallery}
               total={images.length}
               title={property.title}
-              onOpenPhoto={openLightbox}
-              onShowAll={openAllPhotos}
+              onOpenPhoto={openPhotoTour}
+              onShowAll={() => openPhotoTour()}
             />
           ) : (
             <div>
@@ -3360,7 +3253,7 @@ export default function PublicPropertyDetailPage() {
               <div className="grid grid-cols-1 md:grid-cols-3 gap-3 rounded-2xl overflow-hidden border border-solid border-slate-200">
                 <button
                   type="button"
-                  onClick={() => openAllPhotos()}
+                  onClick={() => openPhotoTour()}
                   className={[
                     "relative md:col-span-2 aspect-[16/10] bg-slate-100 rounded-2xl overflow-hidden cursor-pointer",
                     "motion-safe:transition-transform motion-safe:duration-200 motion-safe:ease-out",
@@ -3385,7 +3278,7 @@ export default function PublicPropertyDetailPage() {
                     <button
                       key={i}
                       type="button"
-                      onClick={() => openAllPhotos()}
+                      onClick={() => openPhotoTour()}
                       className={[
                         "relative aspect-[16/10] bg-slate-100 rounded-xl overflow-hidden cursor-pointer",
                         "motion-safe:transition-transform motion-safe:duration-200 motion-safe:ease-out",
@@ -3414,9 +3307,23 @@ export default function PublicPropertyDetailPage() {
             </div>
           )}
         </div>
-        <div className="mt-6 grid grid-cols-1 lg:grid-cols-3 gap-6">
+        </div>
+        <StayDock
+          title={displayTitle(property.title)}
+          parts={dockParts}
+          action={isLongStay ? undefined : (
+            <>
+              <span className="text-[13px] text-slate-600">From <strong className="text-[16px] font-bold text-slate-950"><PriceDisplay amountTzs={finalBasePrice} showNote={false} /></strong> / night</span>
+              <button type="button" className={BUTTON_SOLID} onClick={() => {
+                document.getElementById("booking-card")?.scrollIntoView({ behavior: "smooth", block: "center" });
+                if (!selectedDates.checkIn || !selectedDates.checkOut) window.setTimeout(() => setDatePickerSignal((n) => n + 1), 500);
+              }}>{selectedDates.checkIn && selectedDates.checkOut ? "See my dates" : "Check availability"}</button>
+            </>
+          )}
+        />
+        <div className="mt-0 grid grid-cols-1 gap-0 sm:mt-6 sm:gap-6 lg:grid-cols-3">
           {/* Main */}
-          <div className="lg:col-span-2 space-y-6">
+          <div className="space-y-0 sm:space-y-6 lg:col-span-2">
             {isLongStay && !activeTerms?.room && roomRows.length > 0 ? (
               <LongStayHomeLayout
                 homes={layoutRows}
@@ -3474,10 +3381,39 @@ export default function PublicPropertyDetailPage() {
                     property.totalBathrooms ? { Icon: Bath, text: plural(property.totalBathrooms, "bathroom", "bathrooms") } : null,
                   ]
               ).filter(Boolean) as Array<{ Icon: any; text: string }>;
+              if (!isLongStay) {
+                const beds = (summary: string) => summary && summary !== "-" ? `${summary} bed${/^1 [A-Za-z]+$/.test(summary) ? "" : "s"}` : "";
+                const home = entireUnit ? roomRows.find((row) => row.bookingMode === "ENTIRE_UNIT") : undefined;
+                const counted = !home && roomRows.length > 0 && roomRows.every((row) => (row.roomsCount ?? 0) > 0);
+                const parts: StayPart[] = home
+                  ? home.bedrooms.map((bedroom) => ({ label: bedroom.name, count: null, detail: beds(bedroom.bedsSummary) }))
+                  : counted ? roomRows.map((row, k) => ({
+                      label: row.roomType,
+                      count: row.roomsCount,
+                      noun: unitsListing ? "unit" : "room",
+                      detail: (unitsListing ? "" : beds(row.bedsSummary)) || (row.maxGuestsPerUnit ? `sleeps ${row.maxGuestsPerUnit}` : ""),
+                      price: row.pricePerNight,
+                      photos: ((property.roomsSpec as any[])[k]?.roomImages ?? []).filter((url: unknown) => typeof url === "string"),
+                    })) : [];
+                const amount = parts.reduce((sum, part) => sum + (part.count ?? 0), 0);
+                const said = facts.map(({ text }) => text);
+                return (
+                <StayOverview
+                  headline={home ? `The whole place${property.maxGuests ? `, for ${plural(property.maxGuests, "guest", "guests")}` : ""}` : counted ? `${plural(amount, unitsListing ? "unit" : "room", unitsListing ? "units" : "rooms")} to choose from` : said.join(", ")}
+                  detail={home ? said.slice(property.maxGuests ? 1 : 0).join(", ") : ""}
+                  parts={parts}
+                  about={about}
+                  included={servicesByCategory.included}
+                  available={servicesByCategory.available}
+                  verification={verificationRecord}
+                  videoUrl={property.verificationVideoUrl}
+                />
+                );
+              }
               if (!facts.length) return null;
               return (
                 <dl
-                  className="m-0 grid gap-px overflow-hidden rounded-lg border border-solid border-slate-200 bg-slate-200"
+                  className="stay-edge m-0 grid gap-px overflow-hidden rounded-lg border border-solid border-slate-200 bg-slate-200"
                   style={{ gridTemplateColumns: `repeat(${facts.length}, minmax(0, 1fr))` }}
                 >
                   {facts.map(({ Icon, text }) => {
@@ -3498,7 +3434,7 @@ export default function PublicPropertyDetailPage() {
               );
             })()}
             {/* Description */}
-            <section aria-labelledby="property-about-title" className="rounded-xl border border-solid border-slate-200 bg-white px-3.5 py-3 sm:px-4">
+            {isLongStay ? <section aria-labelledby="property-about-title" className="stay-edge rounded-xl border border-solid border-slate-200 bg-white px-4 py-4 sm:py-3">
               <div className="flex items-center justify-between gap-2">
                 <h2 id="property-about-title" className="m-0 flex items-center gap-2 text-[15px] font-semibold leading-5 text-slate-900">
                   <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-[#e4f6f1] text-[#02665e]">
@@ -3522,103 +3458,17 @@ export default function PublicPropertyDetailPage() {
               <p id="property-about-description" className="m-0 mt-2 whitespace-pre-wrap break-words text-[14px] leading-[1.6] text-slate-700">
                 {aboutExpanded ? about.text : about.collapsed}
               </p>
-            </section>
-            {isLongStay ? (
-              <LongStayInspectionReport report={activeTerms?.inspectionReport} inspected={activeTerms?.inspected} />
-            ) : (
-            <div className="@container overflow-hidden rounded-xl border border-solid border-[#d5e7e2] bg-white">
-              <div className="flex flex-col gap-3 bg-gradient-to-r from-[#eff9f6] to-white px-4 py-3 @min-[620px]:flex-row @min-[620px]:items-center @min-[620px]:justify-between">
-                <div className="flex items-center gap-2.5">
-                  <ShieldCheck className="size-6 shrink-0 text-[#02665e]" aria-hidden />
-                  <div>
-                    <h2 className="m-0 text-base font-semibold leading-6 text-slate-950">Physical verification</h2>
-                  </div>
-                </div>
-                {verificationRecord.status === "VERIFIED" ? (
-                  <ol aria-label="Verification progress" className="m-0 flex list-none items-center justify-between gap-1 p-0 text-[11px] font-semibold text-[#025d55] @min-[400px]:gap-2 @min-[400px]:text-xs">
-                    {[
-                      { label: "Reviewed", Icon: FileText },
-                      { label: "Verified", Icon: ShieldCheck },
-                      { label: "Approved", Icon: BadgeCheck },
-                    ].map(({ label, Icon }, index) => (
-                      <li key={label} className="flex flex-1 items-center gap-1 first:flex-none @min-[400px]:gap-2">
-                        {index > 0 && <span aria-hidden className="h-px min-w-2 flex-1 bg-[#81bcb0] @min-[400px]:min-w-6" />}
-                        <span className="flex flex-col items-center gap-1 @min-[350px]:flex-row">
-                          <Icon className="size-4 shrink-0" aria-hidden />{label}
-                        </span>
-                      </li>
-                    ))}
-                  </ol>
-                ) : (
-                  <span className="w-fit rounded-full bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-800">Verification pending</span>
-                )}
-              </div>
-              <div className="border-0 border-t border-solid border-[#dcece7] px-3 py-1.5">
-                <div className="flex flex-wrap items-center justify-between gap-x-2">
-                  {verificationRecord.verificationUrl && (
-                    <a href={verificationRecord.verificationUrl} target="_blank" rel="noopener noreferrer"
-                      className="inline-flex min-h-11 items-center gap-1.5 rounded-lg px-1 text-[13px] font-semibold text-[#02665e] no-underline hover:underline focus-visible:outline-[#02665e]">
-                      <QrCode className="size-4" aria-hidden />View certificate
-                      <ExternalLinkIcon className="size-3.5" aria-hidden />
-                    </a>
-                  )}
-                  <button type="button" onClick={() => setVerificationDetailsOpen(open => !open)}
-                    className="inline-flex min-h-11 cursor-pointer items-center gap-1 rounded-lg border-0 bg-transparent px-1 text-xs font-semibold text-slate-700 hover:text-[#02665e] focus-visible:outline-[#02665e]"
-                    aria-expanded={verificationDetailsOpen} aria-controls="property-verification-details">
-                    {verificationDetailsOpen ? "Hide details" : "Details"}
-                    {verificationDetailsOpen ? <ChevronUp className="size-4" aria-hidden /> : <ChevronDown className="size-4" aria-hidden />}
-                  </button>
-                </div>
-
-                {verificationDetailsOpen ? (
-                  <div id="property-verification-details" className="px-1 py-2">
-                    <div>
-                      <div className="text-sm font-semibold text-slate-950">{verificationRecord.status === "VERIFIED" ? "What NoLSAF checked" : "What NoLSAF checks"}</div>
-                      <div className="mt-3 grid gap-2 sm:grid-cols-2">
-                        {verificationRecord.checklist.map((item: string) => (
-                          <div key={item} className="flex items-center gap-2 rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-700 ring-1 ring-slate-200">
-                            {verificationRecord.status === "VERIFIED" && <CheckCircle2 className="size-4 shrink-0 text-emerald-600" aria-hidden />}
-                            <span>{item}</span>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  </div>
-                ) : null}
-
-                {property?.verificationVideoUrl ? (
-                  <a
-                    href={property.verificationVideoUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="mt-5 inline-flex items-center gap-2 rounded-xl border border-solid border-[#02665e]/20 bg-white px-4 py-2 text-sm font-semibold text-[#02665e] no-underline hover:bg-[#02665e]/5"
-                  >
-                    <PlayCircle className="h-4 w-4" />
-                    View verification media
-                    <ExternalLinkIcon className="h-3.5 w-3.5" />
-                  </a>
-                ) : null}
-
-                {verificationDetailsOpen ? (
-                  <div className="mt-5 flex items-start gap-2 border-t border-slate-100 pt-4 text-xs text-slate-600">
-                    <CheckCircle2 className="h-4 w-4 text-emerald-600 flex-shrink-0 mt-0.5" />
-                    <span>NoLSAF updates this record after reviewing the property.</span>
-                  </div>
-                ) : null}
-              </div>
-            </div>
-            )}
+            </section> : null}
+            {isLongStay ? <LongStayInspectionReport report={activeTerms?.inspectionReport} inspected={activeTerms?.inspected} /> : null}
             {isLongStay ? (
               <PropertyOfferings included={servicesByCategory.included} available={servicesByCategory.available} key={activeTerms?.room?.code ?? "home"} units={layoutRows.length || !monthlyExtras?.length ? layoutRows : [{ roomType: activeTerms?.room?.label ?? "Whole home", amenities: monthlyExtras, bathItems: [] }]} selectedUnit={!!activeTerms?.room} />
-            ) : (
-              <ShortStayServices included={servicesByCategory.included} available={servicesByCategory.available} />
-            )}
+            ) : null}
             {!isLongStay && property.eventHire ? <EventHireOffer offer={property.eventHire} slug={property.slug} /> : null}
 
             {property.nrmsMenuUrl ? (
                 <Link
                   href={property.nrmsMenuUrl}
-                  className="group mt-3 flex items-center gap-3 rounded-2xl p-3.5 no-underline shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md"
+                  className="group my-4 flex items-center gap-3 rounded-2xl p-3.5 no-underline shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md"
                   style={{ border: "1.5px solid rgba(2, 102, 94, 0.45)", background: "linear-gradient(135deg, rgba(2,102,94,0.07), rgba(2,102,94,0.02))" }}
                 >
                   <span className="inline-flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-full bg-[#02665e] text-white shadow-sm">
@@ -3640,12 +3490,12 @@ export default function PublicPropertyDetailPage() {
                 </Link>
             ) : null}
             {/* Payment Methods (mobile/tablet only; on large screens it sits in the right column) */}
-            <div className="lg:hidden rounded-2xl border border-solid border-slate-200 bg-white p-5">
+            <div className="stay-edge lg:hidden rounded-2xl border border-solid border-slate-200 bg-white p-4 sm:p-5">
               <div className="flex items-center gap-2">
-                <span className="inline-flex h-11 w-11 items-center justify-center rounded-xl bg-[#02665e]/10 text-[#02665e]">
-                  <CreditCard className="w-6 h-6" aria-hidden />
+                <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-[#02665e]/10 text-[#02665e]">
+                  <CreditCard className="h-5 w-5" aria-hidden />
                 </span>
-                <h2 className="text-2xl font-semibold text-slate-900">Payment Methods</h2>
+                <h2 className="m-0 text-lg font-semibold text-slate-900">Payment Methods</h2>
               </div>
               <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-3">
                 {servicesByCategory.paymentModes.slice(0, 6).map((m) => (
@@ -3661,7 +3511,7 @@ export default function PublicPropertyDetailPage() {
             </div>
           </div>
           {/* Side / CTA */}
-          <aside className="lg:sticky lg:top-24 h-fit space-y-6">
+          <aside className="h-fit space-y-0 sm:space-y-6 lg:sticky lg:top-32">
             {/* Booking card: price, dates, live availability and the next step, in reading order */}
             {property.rentalMode === "LONG_STAY" && monthlyHome ? (
               <div className="space-y-3">
@@ -3697,19 +3547,20 @@ export default function PublicPropertyDetailPage() {
                 ? Math.max(0, Math.round((parseBookingDateOnly(co).getTime() - parseBookingDateOnly(ci).getTime()) / 86_400_000))
                 : 0;
               const soldOut = hasDates && availabilityData && availabilityData.available === false;
-              const checkingAvailability = hasDates && availabilityData == null;
+              const checkFailed = hasDates && availabilityData == null && availabilityFailed;
+              const checkingAvailability = hasDates && availabilityData == null && !checkFailed;
               const hasRoomSelection = Boolean(selectedRoomCode);
               const canRequestBooking = hasDates && availabilityData?.available === true && hasRoomSelection;
               const bookingStyle = listingBookingStyle(property.roomsSpec);
               const entireUnit = bookingStyle === "ENTIRE";
               const unitsListing = bookingStyle === "UNITS";
-              const bookingActionLabel = !hasDates ? "Check availability" : checkingAvailability ? "Checking availability" : soldOut ? "Not available" : !hasRoomSelection ? (entireUnit ? "Choose the whole unit" : unitsListing ? "Choose a unit to continue" : "Choose a room to continue") : (entireUnit ? "Request entire place" : "Request booking");
+              const bookingActionLabel = !hasDates ? "Check availability" : checkFailed ? "Try again" : checkingAvailability ? "Checking dates" : soldOut ? "Not available" : !hasRoomSelection ? (entireUnit ? "Choose the whole unit" : unitsListing ? "Choose a unit to continue" : "Choose a room to continue") : (entireUnit ? "Request entire place" : "Request booking");
               // A selected room gives an exact base rate; guest-dependent charges
               // are added after the guest count is entered at checkout.
               const selectedNightly = roomNightlyPrice(selectedRoomCode);
               const nightly = selectedNightly ?? finalBasePrice;
               return (
-                <div id="booking-card" className="box-border scroll-mt-24 rounded-2xl border border-solid border-slate-200 bg-white p-5 shadow-[0_18px_40px_-24px_rgba(2,40,36,0.35)]">
+                <div id="booking-card" className="stay-edge box-border scroll-mt-24 rounded-2xl border border-solid border-slate-200 bg-white px-4 py-5 sm:px-5 shadow-[0_18px_40px_-24px_rgba(2,40,36,0.35)]">
                   <div className="flex items-baseline gap-1.5">
                     <span className="text-[13px] text-slate-500">From</span>
                     <span className="text-[24px] font-bold leading-none tracking-tight text-slate-900">
@@ -3723,6 +3574,7 @@ export default function PublicPropertyDetailPage() {
                       compact
                       propertyId={property.id}
                       onAvailability={handleBookingAvailability}
+                      onFailed={setAvailabilityFailed}
                       onDatesChange={handleBookingDatesChange}
                       refreshSignal={availabilityRefreshTick}
                       dates={selectedDates}
@@ -3739,18 +3591,20 @@ export default function PublicPropertyDetailPage() {
 
                   <button
                     type="button"
-                    disabled={hasDates && !canRequestBooking}
+                    disabled={hasDates && !canRequestBooking && !checkFailed}
                     onClick={() => {
                       if (!hasDates) {
                         setDatePickerSignal((n) => n + 1);
                         return;
                       }
+                      if (checkFailed) { setAvailabilityRefreshTick((n) => n + 1); return; }
                       if (!canRequestBooking || !selectedRoomCode) return;
-                      const params = new URLSearchParams({ property: property.slug, checkIn: ci, checkOut: co, roomCode: selectedRoomCode });
+                      const params = bookingParams({ property: property.slug, checkIn: ci, checkOut: co, roomCode: selectedRoomCode });
                       router.push(`/public/booking/confirm?${params.toString()}`);
                     }}
-                    className="mt-3 inline-flex h-12 w-full items-center justify-center gap-2 rounded-xl border-0 bg-[#02665e] text-[15px] font-semibold text-white shadow-sm transition-colors hover:bg-[#014e47] active:bg-[#013a35] disabled:cursor-not-allowed disabled:bg-slate-300"
+                    className={`${BUTTON_SOLID} mt-3 !h-11 w-full !text-[14.5px] ${checkingAvailability ? BUTTON_CHECKING : ""}`}
                   >
+                    {checkingAvailability ? <CheckingSpinner /> : null}
                     {bookingActionLabel}
                     {(!hasDates || canRequestBooking) && <ChevronRight className="h-4 w-4" aria-hidden />}
                   </button>
@@ -3787,19 +3641,21 @@ export default function PublicPropertyDetailPage() {
                           </div>
                           <button
                             type="button"
-                            disabled={hasDates && !canRequestBooking}
+                            disabled={hasDates && !canRequestBooking && !checkFailed}
                             onClick={() => {
                               if (canRequestBooking && selectedRoomCode) {
-                                const params = new URLSearchParams({ property: property.slug, checkIn: ci, checkOut: co, roomCode: selectedRoomCode });
+                                const params = bookingParams({ property: property.slug, checkIn: ci, checkOut: co, roomCode: selectedRoomCode });
                                 router.push(`/public/booking/confirm?${params.toString()}`);
                                 return;
                               }
+                              if (checkFailed) { setAvailabilityRefreshTick((n) => n + 1); return; }
                               if (hasDates) return;
                               document.getElementById("booking-card")?.scrollIntoView({ behavior: "smooth", block: "start" });
                               window.setTimeout(() => setDatePickerSignal((n) => n + 1), 450);
                             }}
-                            className="inline-flex h-11 flex-none items-center gap-1.5 rounded-xl border-0 bg-[#02665e] px-4 text-[14px] font-semibold text-white shadow-sm transition-colors hover:bg-[#014e47] disabled:bg-slate-300"
+                            className={`${BUTTON_SOLID} ${checkingAvailability ? BUTTON_CHECKING : ""}`}
                           >
+                            {checkingAvailability ? <CheckingSpinner /> : null}
                             {bookingActionLabel}
                           </button>
                         </div>
@@ -3814,10 +3670,10 @@ export default function PublicPropertyDetailPage() {
             {/* Payment Methods (large screens: right column, touches the right layout frame) */}
             <div className="hidden lg:block rounded-2xl border border-solid border-slate-200 bg-white p-5">
               <div className="flex items-center gap-2">
-                <span className="inline-flex h-11 w-11 items-center justify-center rounded-xl bg-[#02665e]/10 text-[#02665e]">
-                  <CreditCard className="w-6 h-6" aria-hidden />
+                <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-[#02665e]/10 text-[#02665e]">
+                  <CreditCard className="h-5 w-5" aria-hidden />
                 </span>
-                <h2 className="text-2xl font-semibold text-slate-900">Payment Methods</h2>
+                <h2 className="m-0 text-lg font-semibold text-slate-900">Payment Methods</h2>
               </div>
               <div className="mt-4 grid grid-cols-1 gap-3">
                 {servicesByCategory.paymentModes.slice(0, 6).map((m) => (
@@ -3835,7 +3691,7 @@ export default function PublicPropertyDetailPage() {
         </div>
         {/* Building visualization (owner-declared) */}
         {!isLongStay && property.roomsSpec && property.roomsSpec.length > 0 && !property.roomsSpec.some((room: any) => room?.bookingMode === "ENTIRE_UNIT") && (
-          <div className="mt-6 rounded-2xl border border-solid border-slate-200 bg-white shadow-sm overflow-hidden">
+          <div className="stay-edge mt-6 rounded-2xl border border-solid border-slate-200 bg-white shadow-sm overflow-hidden">
             {/* Content (the component draws the section header with live totals) */}
             <div className="p-4 sm:p-5">
               {(() => {
@@ -3933,18 +3789,18 @@ export default function PublicPropertyDetailPage() {
           />
         )}
         {!isLongStay && (
-        <div id="roomsSection" className="mt-6 rounded-2xl border border-solid border-slate-200 bg-white p-5">
+        <div id="roomsSection" className="stay-edge stay-rooms mt-6 scroll-mt-24 rounded-2xl border border-solid border-slate-200 bg-white p-5">
           <div className="flex items-center gap-2">
             <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-[#02665e]/10 text-[#02665e]">
               <DoorClosed className="w-5 h-5" aria-hidden />
             </span>
-            <h2 className="text-lg font-semibold text-slate-900">{listingBookingStyle(property.roomsSpec) === "UNITS" ? "Units" : listingBookingStyle(property.roomsSpec) === "ENTIRE" ? "The entire place" : "Rooms"}</h2>
+            <h2 className="m-0 text-lg font-semibold text-slate-900">{listingBookingStyle(property.roomsSpec) === "UNITS" ? "Units" : listingBookingStyle(property.roomsSpec) === "ENTIRE" ? "The entire place" : "Rooms"}</h2>
           </div>
           {(() => {
             const rows = roomRows;
             if (!rows.length) return <p className="mt-2 text-sm text-slate-600">Room details coming soon.</p>;
             return (
-              <div className="mt-5 space-y-4">
+              <div className="mt-4 space-y-0 sm:mt-5 sm:space-y-4">
                 {rows.map((r, idx) => {
                   const descOpen = openRoomDesc.has(idx);
                   const amenOpen = openRoomAmen.has(idx);
@@ -3975,7 +3831,7 @@ export default function PublicPropertyDetailPage() {
                     specs.push({ key: `pol-${i}`, label: sp.label, value: sp.value, Icon: pol.Icon || Check });
                   });
                   const reserve = () => {
-                    const params = new URLSearchParams({ property: property.slug });
+                    const params = bookingParams({ property: property.slug, ...(selectedDates.checkIn && selectedDates.checkOut ? selectedDates : {}) });
                     if (r.roomCode) {
                       params.set("roomCode", r.roomCode);
                     } else {
@@ -3986,12 +3842,13 @@ export default function PublicPropertyDetailPage() {
                   };
                   return (
                     <motion.div
+                      id={`room-kind-${idx}`}
                       key={r.roomType + "-" + idx}
                       transition={{ duration: 0.42, delay: idx * 0.07, ease: [0.2, 0.8, 0.2, 1] }}
-                      className="flex flex-col overflow-hidden rounded-lg border border-solid border-slate-200 bg-white shadow-sm transition-shadow duration-300 hover:shadow-md sm:rounded-2xl md:flex-row"
+                      className="stay-room scroll-mt-24 flex flex-col overflow-hidden rounded-lg border border-solid border-slate-200 bg-white shadow-sm transition-shadow duration-300 hover:shadow-md sm:rounded-2xl md:flex-row"
                     >
                       {/* Details: phones get one card with flat sections inside, not boxes in boxes */}
-                      <div className="min-w-0 flex-1 p-3.5 sm:p-5">
+                      <div className="min-w-0 flex-1 px-4 py-4 sm:p-5">
                         {/* Header */}
                         <div className="flex items-center gap-3">
                           <span className="inline-flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full bg-[#02665e] text-[13px] font-bold tabular-nums text-white">
@@ -4016,7 +3873,7 @@ export default function PublicPropertyDetailPage() {
 
                         {/* Spec strip */}
                         {specs.length ? (
-                          <div className="mt-3.5 grid grid-cols-2 overflow-hidden rounded-md border border-solid border-slate-200 sm:grid-cols-4 sm:rounded-xl">
+                          <div className="mt-3.5 grid grid-cols-2 overflow-hidden border-0 border-y border-solid border-slate-200 sm:grid-cols-4 sm:rounded-xl sm:border">
                             {specs.map(({ key, label, value, Icon }, i) => (
                               <div
                                 key={key}
@@ -4039,20 +3896,24 @@ export default function PublicPropertyDetailPage() {
 
                         {/* Description */}
                         {r.description ? (
-                          <p className="m-0 mt-3.5 text-[13.5px] leading-relaxed text-slate-600">
-                            <span style={descOpen ? undefined : { display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden" }}>
-                              {r.description}
-                            </span>
+                          <div className="mt-3.5 min-w-0 break-words text-[13.5px] leading-relaxed text-slate-600">
+                            <div id={`room-about-${idx}`}>
+                              {descOpen
+                                ? textBlocks(r.description).map((block, n) => <p key={n} className={`m-0 ${n ? "mt-2.5" : ""}`}>{block}</p>)
+                                : <p className="m-0 line-clamp-2">{r.description}</p>}
+                            </div>
                             {String(r.description).length > 160 ? (
                               <button
                                 type="button"
                                 onClick={() => setOpenRoomDesc((prev) => toggleInSet(prev, idx))}
-                                className="mt-0.5 cursor-pointer border-0 bg-transparent p-0 text-[12.5px] font-semibold text-[#02665e] hover:underline"
+                                aria-expanded={descOpen}
+                                aria-controls={`room-about-${idx}`}
+                                className="mt-1.5 block cursor-pointer border-0 bg-transparent p-0 text-[12.5px] font-semibold text-[#02665e] hover:underline"
                               >
                                 {descOpen ? "Show less" : "Read more"}
                               </button>
                             ) : null}
-                          </p>
+                          </div>
                         ) : null}
 
                         {/* Phones: a heading and one divided list, full width. Larger screens: the boxed two-column version. */}
@@ -4204,7 +4065,7 @@ export default function PublicPropertyDetailPage() {
                           <button
                             type="button"
                             onClick={reserve}
-                            className="inline-flex h-11 cursor-pointer items-center justify-center rounded-xl border-0 bg-[#02665e] px-6 text-sm font-bold text-white shadow-sm transition-colors hover:bg-[#014e47] active:scale-[0.98] md:w-full"
+                            className={`${BUTTON_SOLID} min-w-[104px] md:w-full`}
                           >
                             {r.unitStyle === "UNIT" ? "Book this unit" : r.bookingMode === "ENTIRE_UNIT" ? "Book entire place" : "Pay now"}
                           </button>
@@ -4223,8 +4084,8 @@ export default function PublicPropertyDetailPage() {
         </div>
         )}
         {/* Guest reviews: the verdict on the left, the voices on the right */}
-        <div className="mt-6 overflow-hidden rounded-2xl border border-solid border-slate-200 bg-white">
-          <div className="flex items-center justify-between gap-3 border-0 border-b border-solid border-slate-100 px-5 py-4 sm:px-6">
+        <div id="reviewsSection" className="stay-edge mt-6 overflow-hidden rounded-2xl border border-solid border-slate-200 bg-white">
+          <div className="flex items-center justify-between gap-3 border-0 border-b border-solid border-slate-100 px-4 py-4 sm:px-6">
             <div className="flex items-center gap-3">
               <span className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-[#02665e]/10 text-[#02665e]">
                 <MessageSquare className="h-5 w-5" aria-hidden />
@@ -4238,7 +4099,7 @@ export default function PublicPropertyDetailPage() {
               <button
                 type="button"
                 onClick={() => setReviewFormOpen((v) => !v)}
-                className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border-0 bg-[#02665e] px-3.5 text-[13px] font-semibold text-white shadow-sm transition-colors hover:bg-[#014e47]"
+                className={`${BUTTON_LIGHT} !h-9 whitespace-nowrap !px-3 !text-[13px]`}
               >
                 {reviewFormOpen ? "Close form" : "Write a review"}
               </button>
@@ -4246,9 +4107,9 @@ export default function PublicPropertyDetailPage() {
           </div>
 
           {reviewsError ? (
-            <div className="m-5 rounded-lg border border-solid border-rose-200 bg-rose-50 p-3 text-sm text-rose-700">{reviewsError}</div>
+            <div className="m-4 rounded-lg border border-solid border-rose-200 bg-rose-50 p-3 text-sm text-rose-700">{reviewsError}</div>
           ) : reviewsLoading ? (
-            <div className="px-6 py-8 text-sm text-slate-500">Loading reviews...</div>
+            <div className="px-4 py-8 text-sm text-slate-500 sm:px-6">Loading reviews...</div>
           ) : (() => {
             const list = reviewsData?.reviews ?? [];
             const avg = Number(reviewsData?.stats?.averageRating ?? 0);
@@ -4267,7 +4128,7 @@ export default function PublicPropertyDetailPage() {
               <div>
                 {/* The verdict: one band, three columns */}
                 <div className="grid grid-cols-1 border-0 border-b border-solid border-slate-100 md:grid-cols-[minmax(0,0.8fr)_minmax(0,1fr)_minmax(0,1fr)]">
-                  <div className="flex items-center gap-4 px-5 py-5 sm:px-6">
+                  <div className="flex items-center gap-4 px-4 py-5 sm:px-6">
                     <span className="text-[48px] font-black leading-none tabular-nums text-slate-900">{avg > 0 ? avg.toFixed(1) : "0.0"}</span>
                     <div>
                       <StarRow value={Math.round(avg)} />
@@ -4278,7 +4139,7 @@ export default function PublicPropertyDetailPage() {
                     </div>
                   </div>
 
-                  <div className="border-0 border-t border-solid border-slate-100 px-5 py-4 sm:px-6 md:border-l md:border-t-0">
+                  <div className="border-0 border-t border-solid border-slate-100 px-4 py-4 sm:px-6 md:border-l md:border-t-0">
                     <div className="mb-2 text-[10.5px] font-bold uppercase tracking-[0.08em] text-slate-400">Rating breakdown</div>
                     <div className="space-y-1">
                       {dist.map((d) => (
@@ -4293,7 +4154,7 @@ export default function PublicPropertyDetailPage() {
                     </div>
                   </div>
 
-                  <div className="border-0 border-t border-solid border-slate-100 px-5 py-4 sm:px-6 md:border-l md:border-t-0">
+                  <div className="border-0 border-t border-solid border-slate-100 px-4 py-4 sm:px-6 md:border-l md:border-t-0">
                     <div className="mb-2 text-[10.5px] font-bold uppercase tracking-[0.08em] text-slate-400">By category</div>
                     {categories.some((c) => c.value > 0) ? (
                       <div className="grid grid-cols-2 gap-x-4 gap-y-2">
@@ -4471,7 +4332,7 @@ export default function PublicPropertyDetailPage() {
                     setReviewSubmitting(false);
                   }
                           }}
-                          className="inline-flex h-10 cursor-pointer items-center justify-center rounded-lg border-0 bg-[#02665e] px-5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-[#014e47] disabled:cursor-not-allowed disabled:opacity-50"
+                          className={BUTTON_SOLID}
                         >
                           {reviewSubmitting ? "Submitting..." : "Submit review"}
                         </button>
@@ -4498,8 +4359,8 @@ export default function PublicPropertyDetailPage() {
           })()}
         </div>
         {/* Nightly guest rules */}
-        {!isLongStay && <div className="overflow-hidden rounded-2xl border border-solid border-slate-200 bg-white shadow-sm nols-entrance">
-          <div className="flex items-center justify-between gap-3 border-0 border-b border-solid border-slate-100 px-5 py-4 sm:px-6">
+        {!isLongStay && <div id="rulesSection" className="stay-edge mt-6 overflow-hidden rounded-2xl border border-solid border-slate-200 bg-white shadow-sm nols-entrance">
+          <div className="flex items-center justify-between gap-3 border-0 border-b border-solid border-slate-100 px-4 py-4 sm:px-6">
             <div className="flex items-center gap-3">
               <span className="inline-flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl bg-[#02665e]/10 text-[#02665e]">
                 <Home className="h-5 w-5" aria-hidden />
@@ -4569,7 +4430,7 @@ export default function PublicPropertyDetailPage() {
               Icon: any;
               note?: string;
             }) => (
-              <div className="flex h-full flex-col px-5 py-4 sm:px-6">
+              <div className="flex h-full flex-col px-4 py-4 sm:px-6">
                 <div className="text-[10.5px] font-bold uppercase tracking-[0.08em] text-slate-400">{label}</div>
                 <div className="mt-2.5 flex items-center gap-3">
                   <span
@@ -4594,7 +4455,7 @@ export default function PublicPropertyDetailPage() {
               <>
                 {/* Row one: the day, then the two yes or no rules */}
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)]">
-                  <div className="px-5 py-4 sm:px-6 md:col-span-2 lg:col-span-1">
+                  <div className="px-4 py-4 sm:px-6 md:col-span-2 lg:col-span-1">
                     <div className="text-[10.5px] font-bold uppercase tracking-[0.08em] text-slate-400">Arrival and departure</div>
                     <div className="mt-2.5 grid grid-cols-2 gap-3">
                       <div className="flex items-center gap-2.5">
@@ -4682,7 +4543,7 @@ export default function PublicPropertyDetailPage() {
 
                 {/* Electricity: shown when the guest pays for some or all of it */}
                 {houseRules.electricity && guestPaysElectricity(houseRules.electricity) ? (
-                  <div className="flex items-start gap-3 border-0 border-t border-solid border-slate-100 bg-amber-50/60 px-5 py-4 sm:px-6">
+                  <div className="flex items-start gap-3 border-0 border-t border-solid border-slate-100 bg-amber-50/60 px-4 py-4 sm:px-6">
                     <span className="inline-flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-full bg-amber-100 text-amber-700">
                       <Zap className="h-5 w-5" aria-hidden />
                     </span>
@@ -4699,7 +4560,7 @@ export default function PublicPropertyDetailPage() {
                 {/* Row two: the host's own words when there are any, then the house basics */}
                 <div className="border-0 border-t border-solid border-slate-100">
                   {houseRules.other ? (
-                    <div className="border-0 border-b border-solid border-slate-100 px-5 py-4 sm:px-6">
+                    <div className="border-0 border-b border-solid border-slate-100 px-4 py-4 sm:px-6">
                       <div className="mb-2 flex items-center gap-2 text-[10.5px] font-bold uppercase tracking-[0.08em] text-[#02665e]">
                         <MessageSquare className="h-3.5 w-3.5" aria-hidden />
                         From the host
@@ -4709,7 +4570,7 @@ export default function PublicPropertyDetailPage() {
                       </blockquote>
                     </div>
                   ) : null}
-                  <div className="px-5 py-4 sm:px-6">
+                  <div className="px-4 py-4 sm:px-6">
                     <div className="mb-2.5 flex items-center gap-2 text-[10.5px] font-bold uppercase tracking-[0.08em] text-[#02665e]">
                       <ShieldCheck className="h-3.5 w-3.5" aria-hidden />
                       Good to know
@@ -4828,7 +4689,7 @@ export default function PublicPropertyDetailPage() {
             </div>
           );
           return (
-            <section aria-labelledby="area-title" className="mt-6 overflow-hidden rounded-2xl border border-solid border-[#dce8e5] bg-white shadow-[0_8px_28px_-22px_rgba(3,65,56,0.3)]">
+            <section id="areaSection" aria-labelledby="area-title" className="stay-edge mt-6 overflow-hidden rounded-2xl border border-solid border-[#dce8e5] bg-white shadow-[0_8px_28px_-22px_rgba(3,65,56,0.3)]">
               <header className="flex flex-wrap items-center justify-between gap-3 bg-gradient-to-r from-[#f2faf8] to-white px-4 py-4 sm:px-6">
                 <div className="min-w-0">
                   <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.14em] text-[#02665e]">
@@ -4846,10 +4707,10 @@ export default function PublicPropertyDetailPage() {
                   </div>
                 ) : (
                   <div className="flex flex-wrap items-center gap-2">
-                    <a href={directionsUrl} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-10 items-center gap-2 rounded-xl bg-[#02665e] px-3.5 text-[13px] font-semibold text-white no-underline transition-colors hover:bg-[#014e47]">
+                    <a href={directionsUrl} target="_blank" rel="noopener noreferrer" className={`${BUTTON_SOLID} no-underline`}>
                       <Navigation className="size-4" aria-hidden />Directions
                     </a>
-                    <a href={mapsUrl} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-10 items-center gap-2 rounded-xl bg-white px-3 text-[13px] font-semibold text-[#02665e] no-underline ring-1 ring-inset ring-[#d1e2df] hover:bg-[#eff8f6]">
+                    <a href={mapsUrl} target="_blank" rel="noopener noreferrer" className={`${BUTTON_LIGHT} no-underline`}>
                       Open in Maps <ExternalLink className="size-3.5" aria-hidden />
                     </a>
                   </div>
@@ -4926,248 +4787,21 @@ export default function PublicPropertyDetailPage() {
           );
         })()}
         </div>
-      {/* Lightbox: one photo, full screen, with a filmstrip */}
-      {photoPortalReady && lightboxOpen && lightboxImages.length > 0 ? createPortal((
-        <div
-          className="fixed inset-0 z-[2147483647] flex flex-col bg-[#0b0f12] text-white"
-          style={{ isolation: "isolate" }}
-          role="dialog"
-          aria-modal="true"
-          aria-label="Photo gallery"
-        >
-          {/* Top bar */}
-          <div className="flex items-center justify-between gap-3 px-4 py-3 sm:px-6">
-            <div className="min-w-0 leading-tight">
-              <div className="truncate text-sm font-bold text-white sm:text-[15px]">{property.title}</div>
-              <div className="mt-0.5 text-xs text-white/60">
-                <span className="font-semibold text-white/85">{activeIdx + 1} / {lightboxImages.length}</span>
-                {(() => {
-                  const sec = photoSections.find((x) => x.idxs.includes(activeIdx));
-                  return sec && photoSections.length > 1 ? <span> · {sec.label}</span> : null;
-                })()}
-              </div>
-            </div>
-            <div className="flex flex-shrink-0 items-center gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setLightboxOpen(false);
-                  openAllPhotos();
-                }}
-                className="hidden h-10 cursor-pointer items-center gap-2 rounded-full border-0 bg-white/10 px-4 text-[13px] font-semibold text-white transition-colors hover:bg-white/20 sm:inline-flex"
-              >
-                <LayoutGrid className="h-4 w-4" />
-                All photos
-              </button>
-              <button
-                type="button"
-                className="inline-flex h-10 w-10 cursor-pointer items-center justify-center rounded-full border-0 bg-white/10 text-white transition-colors hover:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
-                onClick={closeLightbox}
-                aria-label="Close photo gallery"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-          </div>
-
-          {/* Stage: the photo fills the height; empty space closes */}
-          <div
-            className="relative flex min-h-0 flex-1 items-center justify-center px-2 sm:px-20"
-            onClick={(e) => {
-              if (e.target === e.currentTarget) closeLightbox();
-            }}
-          >
-            <div className="relative h-full w-full max-w-6xl">
-              <PropertyGalleryImage
-                src={lightboxImages[activeIdx]}
-                alt={`${property.title} photo ${activeIdx + 1}`}
-                sizes="(min-width: 1280px) 1150px, 100vw"
-                className="object-contain"
-                priority
-              />
-            </div>
-            {lightboxImages.length > 1 ? (
-              <>
-                <button
-                  type="button"
-                  className="absolute left-2 top-1/2 flex h-12 w-12 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full border-0 bg-white/10 text-white transition-colors hover:bg-white/25 sm:left-5"
-                  onClick={() => setActiveIdx((i) => (i <= 0 ? lightboxImages.length - 1 : i - 1))}
-                  aria-label="Previous photo"
-                >
-                  <ChevronLeft className="h-6 w-6" />
-                </button>
-                <button
-                  type="button"
-                  className="absolute right-2 top-1/2 flex h-12 w-12 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full border-0 bg-white/10 text-white transition-colors hover:bg-white/25 sm:right-5"
-                  onClick={() => setActiveIdx((i) => (i >= lightboxImages.length - 1 ? 0 : i + 1))}
-                  aria-label="Next photo"
-                >
-                  <ChevronRight className="h-6 w-6" />
-                </button>
-              </>
-            ) : null}
-          </div>
-
-          {/* Filmstrip */}
-          {lightboxImages.length > 1 ? (
-            <div className="px-4 pb-4 pt-3 sm:px-6">
-              <div className="mx-auto flex max-w-6xl gap-2 overflow-x-auto py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-                {lightboxImages.map((src, i) => (
-                  <button
-                    key={`${src}-${i}`}
-                    id={`lb-thumb-${i}`}
-                    type="button"
-                    onClick={() => setActiveIdx(i)}
-                    aria-label={`View photo ${i + 1}`}
-                    aria-current={i === activeIdx ? "true" : undefined}
-                    className={[
-                      "relative h-14 w-20 flex-shrink-0 cursor-pointer overflow-hidden rounded-lg border-0 bg-white/5 p-0 transition-opacity sm:h-16 sm:w-24",
-                      i === activeIdx ? "opacity-100 ring-2 ring-white ring-offset-2 ring-offset-[#0b0f12]" : "opacity-45 hover:opacity-90",
-                    ].join(" ")}
-                  >
-                    <PropertyGalleryImage src={src} alt="" sizes="96px" />
-                  </button>
-                ))}
-              </div>
-            </div>
-          ) : null}
-        </div>
-      ), document.body) : null}
-      {/* All photos: an editorial photo tour, the property first, then each room type */}
-      {photoPortalReady && allPhotosOpen ? createPortal((
-        <div
-          className="fixed inset-0 z-[2147483647] bg-white"
-          style={{ isolation: "isolate" }}
-          role="dialog"
-          aria-modal="true"
-          aria-label="All photos"
-        >
-          <div
-            className={[
-              "relative flex h-dvh w-full flex-col overflow-hidden bg-white",
-              "transition-opacity duration-200 ease-out motion-reduce:transition-none",
-              allPhotosShown ? "opacity-100" : "opacity-0",
-            ].join(" ")}
-          >
-            {/* Header */}
-            <div className="border-0 border-b border-solid border-slate-200 bg-white">
-              <div className="mx-auto flex w-full max-w-[1200px] items-center justify-between gap-3 px-4 py-3 sm:px-6">
-                <div className="min-w-0 leading-tight">
-                  <div className="truncate text-base font-bold text-slate-950 sm:text-lg">{property.title}</div>
-                  <div className="mt-0.5 text-xs text-slate-500 sm:text-sm">
-                    {lightboxImages.length.toLocaleString()} photos
-                    {photoSections.length > 1 ? ` · ${photoSections.length} sections` : ""}
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={closeAllPhotos}
-                  className="inline-flex h-10 w-10 flex-shrink-0 cursor-pointer items-center justify-center rounded-full border border-solid border-slate-200 bg-white text-slate-700 shadow-sm hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#02665e]/30"
-                  aria-label="Close"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
-            </div>
-
-            <div id="photo-tour-scroll" className="flex-1 overflow-y-auto bg-white">
-              {photoSections.length > 1 ? (
-                <nav className="pt-chips" aria-label="Photo sections">
-                  {photoSections.map((sec) => (
-                    <button
-                      key={sec.key}
-                      type="button"
-                      onClick={() => scrollToPhotoSection(sec.key)}
-                      className={`pt-chip${shownTourKey === sec.key ? " is-active" : ""}`}
-                    >
-                      {sec.label} · {sec.idxs.length}
-                    </button>
-                  ))}
-                </nav>
-              ) : null}
-
-              <div className="pt-layout">
-                {photoSections.length > 1 ? (
-                  <nav className="pt-index" aria-label="Photo sections">
-                    <p className="pt-index-title">Photo tour</p>
-                    {photoSections.map((sec) => (
-                      <button
-                        key={sec.key}
-                        type="button"
-                        onClick={() => scrollToPhotoSection(sec.key)}
-                        className={`pt-index-item${shownTourKey === sec.key ? " is-active" : ""}`}
-                        aria-current={shownTourKey === sec.key ? "true" : undefined}
-                      >
-                        <span className="pt-index-thumb">
-                          <PropertyGalleryImage src={lightboxImages[sec.idxs[0]]} alt="" sizes="56px" className="object-cover" />
-                        </span>
-                        <span className="min-w-0">
-                          <span className="pt-index-label">{sec.label}</span>
-                          <span className="pt-index-count">{sec.idxs.length} photos</span>
-                        </span>
-                      </button>
-                    ))}
-                  </nav>
-                ) : null}
-
-                <div className={photoSections.length > 1 ? "" : "lg:col-span-2"}>
-                  {photoSections.map((sec) => {
-                    // Balanced blocks: trios alternate sides, then a pair or a single
-                    const blocks: Array<{ kind: "trio" | "pair" | "single"; idxs: number[]; flip: boolean }> = [];
-                    let at = 0;
-                    let trios = 0;
-                    while (sec.idxs.length - at >= 3) {
-                      blocks.push({ kind: "trio", idxs: sec.idxs.slice(at, at + 3), flip: trios % 2 === 1 });
-                      at += 3;
-                      trios += 1;
-                    }
-                    const left = sec.idxs.slice(at);
-                    if (left.length === 2) blocks.push({ kind: "pair", idxs: left, flip: false });
-                    if (left.length === 1) blocks.push({ kind: "single", idxs: left, flip: false });
-
-                    return (
-                      <section key={sec.key} id={`photo-tour-${sec.key}`} data-tour-key={sec.key} className="pt-section">
-                        <div className="pt-section-head">
-                          <h3 className="pt-section-title">{sec.label}</h3>
-                          <span className="pt-section-rule" aria-hidden />
-                          <span className="pt-section-count">{sec.idxs.length} photos</span>
-                        </div>
-                        {blocks.map((block, bi) => (
-                          <div
-                            key={`${sec.key}-${bi}`}
-                            className={`pt-block pt-${block.kind}${block.flip ? " is-flip" : ""}`}
-                          >
-                            {block.idxs.map((i, n) => {
-                              const big = block.kind === "trio" ? n === 0 : block.kind === "single";
-                              return (
-                                <button
-                                  key={`${sec.key}-${i}`}
-                                  type="button"
-                                  onClick={() => openFromGrid(i)}
-                                  className="pt-tile"
-                                  aria-label={`Open photo ${i + 1} of ${lightboxImages.length}`}
-                                >
-                                  <PropertyGalleryImage
-                                    src={lightboxImages[i]}
-                                    alt={`${property.title} photo ${i + 1}`}
-                                    sizes={big ? "(min-width: 1024px) 700px, 100vw" : "(min-width: 1024px) 340px, 50vw"}
-                                    className="object-cover"
-                                  />
-                                  <span className="pt-tile-num">{i + 1} / {lightboxImages.length}</span>
-                                </button>
-                              );
-                            })}
-                          </div>
-                        ))}
-                      </section>
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      ), document.body) : null}
+      {/* All photos as a journey: the place first, then each room type */}
+      {photoPortalReady && tourStart && lightboxImages.length ? createPortal(
+        <PhotoTour
+          name={property.title}
+          chapters={photoChapters}
+          start={tourStart.at}
+          autoPlay={!tourStart.chosen}
+          onClose={() => setTourStart(null)}
+          action={!isLongStay && roomRows.length ? {
+            label: listingBookingStyle(property.roomsSpec) === "UNITS" ? "See units" : listingBookingStyle(property.roomsSpec) === "ENTIRE" ? "See the place" : "See rooms",
+            onClick: () => { setTourStart(null); requestAnimationFrame(() => document.getElementById("roomsSection")?.scrollIntoView({ behavior: "smooth", block: "start" })); },
+          } : undefined}
+        />,
+        document.body,
+      ) : null}
       {/* Room for the phone booking bar so it never covers the last section */}
       <div aria-hidden className="h-20 lg:hidden" />
     </main>

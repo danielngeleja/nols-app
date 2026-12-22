@@ -3,16 +3,17 @@
  * never a dump of a hundred. Enforced on save, so no client can get around it.
  *
  * - logo: 1
- * - proof: 8, because NoLSAF attaches the operator's verified documents
- *   (BRELA, TIN, licences, ID: up to 5) to this group, plus up to 3 photos
  * - every other group: 3
+ *
+ * Legal documents (BRELA, TIN, licences, ID) are never photos: they live on
+ * the Documents page only (lib/operatorPublicProfile.ts).
  *
  * A profile saved before this rule may already hold more. It is not broken:
  * it can be saved as it is or with fewer photos, but never gain one while it
  * is over the limit.
  */
 export const OPERATOR_PHOTO_LIMIT_DEFAULT = 3;
-export const OPERATOR_PHOTO_LIMITS: Record<string, number> = { logo: 1, proof: 8 };
+export const OPERATOR_PHOTO_LIMITS: Record<string, number> = { logo: 1 };
 
 export function operatorPhotoLimit(category: string): number {
   return OPERATOR_PHOTO_LIMITS[category] ?? OPERATOR_PHOTO_LIMIT_DEFAULT;

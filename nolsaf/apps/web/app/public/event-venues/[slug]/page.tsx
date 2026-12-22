@@ -69,7 +69,7 @@ export default async function PublicEventVenuePage({ params, searchParams }: Pag
           {location && <p className="m-0 mt-2 flex items-center gap-2 text-sm text-slate-600 sm:text-base"><MapPin className="h-4 w-4 shrink-0" aria-hidden />{location}</p>}
         </header>
 
-        <EventVenueGallery photos={photos} title={title} />
+        <EventVenueGallery photos={photos} title={title} offer={offer} />
 
         <div className="mt-6 grid gap-7 lg:mt-8 lg:grid-cols-[minmax(0,1fr)_22rem] lg:gap-10">
           <aside aria-labelledby="event-booking-heading" className="self-start rounded-lg border border-solid border-slate-200 bg-white p-5 shadow-sm lg:col-start-2 lg:row-start-1">

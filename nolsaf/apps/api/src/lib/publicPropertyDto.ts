@@ -2,6 +2,7 @@ import type { PropertyImage } from "@prisma/client";
 import { APPROX_LOCATION_RADIUS_M, approximateCoordinates, hasPublicExactLocation } from "./propertyLocationPrivacy.js";
 import { discountedNightlyNet, roomDiscountPercent } from "./roomDiscount.js";
 import { isPhotoArea } from "./photoAreas.js";
+import { homeSizes } from "./homeSizes.js";
 
 const DEFAULT_PROPERTY_VERIFICATION_METHOD = "Site visit and listing review";
 
@@ -28,6 +29,10 @@ export type PublicPropertyCard = {
   maxGuests: number | null;
   totalBedrooms: number | null;
   totalBathrooms: number | null;
+  /** Bedrooms in each kind of unit let here; 0 is a private room. */
+  bedroomSizes: number[];
+  /** The size that was searched for; basePrice is then that unit's price. */
+  matchedBedrooms?: number;
 };
 
 export type PublicPropertyDetail = {
@@ -402,6 +407,7 @@ export function toPublicCard(p: any): PublicPropertyCard {
     rentalMode,
     longStay,
     maxGuests: typeof p.maxGuests === "number" ? p.maxGuests : (p.maxGuests != null ? Number(p.maxGuests) : null),
+    bedroomSizes: homeSizes(p),
     totalBedrooms: typeof p.totalBedrooms === "number" ? p.totalBedrooms : (p.totalBedrooms != null ? Number(p.totalBedrooms) : null),
     totalBathrooms: typeof p.totalBathrooms === "number" ? p.totalBathrooms : (p.totalBathrooms != null ? Number(p.totalBathrooms) : null),
   };

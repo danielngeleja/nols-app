@@ -32,7 +32,7 @@ vi.mock("../middleware/auth.js", () => ({
   blockImpersonated: (_req: any, _res: any, next: any) => next(),
 }));
 import adminRouter from "../routes/admin.longStay.js";
-import { notifyOwner } from "../lib/notifications.js";
+import { notifyOwner, notifyUser } from "../lib/notifications.js";
 
 const app = express();
 app.use(express.json());
@@ -63,6 +63,15 @@ describe("deciding a problem with a transfer in the pipeline", () => {
     expect(h.db.disbursement.updateMany.mock.calls[0][0].data).toMatchObject({ status: "FAILED", activeSourceKey: null });
     expect(written()).toEqual(["REFUND_DUE"]);
     expect(notifyOwner).toHaveBeenCalledWith(3, "long_stay_decision_owner", expect.objectContaining({ tenancyRef: REF, to: "CANCELLED", money: "REFUND_DUE" }));
+    expect(notifyUser).toHaveBeenCalledWith(20, "long_stay_decision", expect.objectContaining({ tenancyRef: REF, to: "CANCELLED", money: "REFUND_DUE" }));
+  });
+  it("does not decide against a landlord who still has time to answer", async () => {
+    h.db.tenancyEvent.findMany.mockResolvedValue([{ tenancyId: 7, type: "STATUS_DISPUTED", actorRole: "TENANT", createdAt: new Date(), data: { code: "KEYS_NOT_GIVEN", side: "TENANT" } }]);
+    await decide("REFUND_DUE").expect(409);
+    expect(written()).toEqual([]);
+    expect(notifyOwner).not.toHaveBeenCalled();
+    await request(app).post(`/api/admin/long-stay/tenancies/${REF}/resolve`).send({ to: "CANCELLED", payout: "REFUND_DUE", note: "Checked with both sides", heard: true }).expect(200);
+    expect(written()).toEqual(["REFUND_DUE"]);
   });
   it("refuses a refund once AzamPay has the money, and keeps APPROVED when the stay continues", async () => {
     h.db.disbursement.findFirst.mockResolvedValue({ id: 77, status: "PROCESSING", pgReferenceId: "PG", submittedAt: new Date(), batch: null });

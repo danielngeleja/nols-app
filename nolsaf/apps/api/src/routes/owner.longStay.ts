@@ -49,7 +49,7 @@ import { LEASE_VERSION } from "../lib/longStay/lease.js";
 import { sampleLeaseText } from "../lib/longStay/leasePreview.js";
 import { rawLivingRulesFor } from "../lib/longStay/offerService.js";
 import { requireOwnerStrongSession } from "../lib/ownerMfaPolicy.js";
-import { ownerSettlement, acceptLeaseRoute, acceptOfferRoute, cancelReservedRoute, cancelTermsRoute, closeRequest, confirmMoveInRoute, disputeRoute, getLease, getTenancy, listTenancies, moveOutRoute, noticeRoute, photosRoute, sendMessage } from "../lib/longStay/tenancyRoutes.js";
+import { ownerSettlement, acceptLeaseRoute, acceptOfferRoute, cancelReservedRoute, cancelTermsRoute, closeRequest, confirmMoveInRoute, disputeReplyRoute, disputeRoute, getLease, getTenancy, listTenancies, moveOutRoute, noticeRoute, photosRoute, sendMessage } from "../lib/longStay/tenancyRoutes.js";
 
 const router = Router();
 router.use(requireAuth as unknown as RequestHandler, requireRole("OWNER") as unknown as RequestHandler);
@@ -397,6 +397,7 @@ router.post("/tenancies/:ref/payout/request", noSupportSession, requireOwnerStro
 router.post("/tenancies/:ref/payout/receive", noSupportSession, requireOwnerStrongSession, ownerSettlement("receive"));
 router.post("/tenancies/:ref/move-in/confirm", noSupportSession, confirmMoveInRoute("LANDLORD"));
 router.post("/tenancies/:ref/dispute", noSupportSession, disputeRoute("LANDLORD"));
+router.post("/tenancies/:ref/dispute/reply", noSupportSession, disputeReplyRoute("LANDLORD"));
 router.post("/tenancies/:ref/photos", noSupportSession, photosRoute("LANDLORD"));
 router.get("/tenancies/:ref/cancel-terms", cancelTermsRoute("LANDLORD"));
 router.post("/tenancies/:ref/cancel-booking", noSupportSession, cancelReservedRoute("LANDLORD"));

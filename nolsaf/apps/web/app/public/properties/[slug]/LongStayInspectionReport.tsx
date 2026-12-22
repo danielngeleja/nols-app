@@ -185,7 +185,7 @@ export default function LongStayInspectionReport({ report, inspected, inspector 
   const hasRecorded = score !== null;
 
   return (
-    <section id="long-stay-inspection" aria-labelledby="long-stay-inspection-title" className="scroll-mt-24 rounded-xl border border-solid border-slate-200 bg-white p-4 sm:p-5">
+    <section id="long-stay-inspection" aria-labelledby="long-stay-inspection-title" className="stay-edge scroll-mt-24 rounded-xl border border-solid border-slate-200 bg-white p-4 sm:p-5">
       <header className="flex flex-wrap items-start gap-x-3 gap-y-2 sm:flex-nowrap">
         <span className="grid h-10 w-10 shrink-0 place-items-center rounded-md bg-emerald-50 text-[#02665e]">
           <ShieldCheck className="h-5 w-5" aria-hidden />

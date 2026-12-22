@@ -1961,11 +1961,11 @@ export default function FloatingChatWidget({
           }}
           aria-label={unreadCount > 0 ? `Open chat, ${unreadCount} new replies` : "Open chat with Twiga"}
           title="Ask Twiga (Ctrl + /)"
-          className="twiga-launcher group fixed flex h-12 items-center gap-2 rounded-xl border-0 bg-brand px-3.5 text-white shadow-[0_12px_28px_-12px_rgba(2,102,94,0.75)] transition-colors hover:bg-[#014e47] [font-family:inherit]"
+          className="twiga-launcher group fixed flex h-10 items-center gap-2 rounded-md border-0 bg-brand px-2.5 text-white shadow-[0_6px_16px_-8px_rgba(2,102,94,0.7)] transition-colors hover:bg-[#014e47] [font-family:inherit]"
           style={{ ...anchor, bottom: "20px" }}
         >
           {/* A ring that keeps pulsing until the reply is read. */}
-          {unreadCount > 0 && <span className="absolute inset-0 animate-ping rounded-xl bg-amber-400/40" aria-hidden />}
+          {unreadCount > 0 && <span className="absolute inset-0 animate-ping rounded-md bg-amber-400/40" aria-hidden />}
           <span className="relative flex-shrink-0">
             <MessageCircle className="h-5 w-5" />
             {/* Twiga is always available: a small online dot */}

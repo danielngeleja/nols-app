@@ -182,6 +182,14 @@ export async function notifyAdmins(template: string, data: any) {
         title: "Long-stay problem reported",
         body: `The ${data.side === "TENANT" ? "tenant" : "landlord"} of "${data.propertyTitle || "a home"}" reported a problem: "${data.reason || ""}". The tenancy and payout are frozen. Decide it in Long stays, Tenancies.`
         },
+        long_stay_dispute_reply: {
+        title: "Long-stay problem answered",
+        body: `The ${data.side === "TENANT" ? "tenant" : "landlord"} of "${data.propertyTitle || "a home"}" answered the reported problem. Both sides are heard: decide it in Long stays, Tenancies.`
+        },
+        long_stay_dispute_late: {
+        title: "Long-stay problem past its decision time",
+        body: `The problem at "${data.propertyTitle || "a home"}" has waited more than 5 working days, with the booking and money frozen. Decide it in Long stays, Tenancies.`
+        },
         long_stay_emergency_reported: {
         title: "Long-stay emergency reported",
         body: `The ${data.side === "TENANT" ? "tenant" : "landlord"} of "${data.propertyTitle || "a home"}" reported danger: "${data.reason || ""}". They were shown the police number. Call them now, then record the outcome in Long stays, Tenancies.`
@@ -617,7 +625,7 @@ export async function notifyOwner(ownerId: number, template: string, data: any) 
       },
       long_stay_problem_owner: {
         title: "Booking under review",
-        body: `A problem was reported for "${data.propertyTitle || "your home"}". NoLSAF is reviewing it and will tell you the decision.${data.payoutHeld ? " Your first-month payout waits until then." : ""}`
+        body: `${data.problem ? `This problem was reported for "${data.propertyTitle || "your home"}": ${data.problem}.` : `A problem was reported for "${data.propertyTitle || "your home"}".`} ${data.replyBy ? `Give your side by ${data.replyBy}, before NoLSAF decides.` : "NoLSAF is reviewing it and will tell you the decision."}${data.payoutHeld ? " Your first-month payout waits until then." : ""}`
       },
       long_stay_issue_owner: {
         title: "Your tenant needs something fixed",
@@ -1253,6 +1261,20 @@ export async function createUserNotification(db: Pick<Prisma.TransactionClient, 
       long_stay_confirm_move_in: {
         title: "Confirm your move-in",
         body: `The landlord confirmed move-in at "${data.propertyTitle || "the home"}". Confirm on your side too, or report a problem, within 72 hours.`
+      },
+      long_stay_problem: {
+        title: "Booking under review",
+        body: `${data.problem ? `This problem was reported for "${data.propertyTitle || "your home"}": ${data.problem}.` : `A problem was reported for "${data.propertyTitle || "your home"}".`} ${data.replyBy ? `Give your side in Long stays by ${data.replyBy}, before NoLSAF decides.` : "NoLSAF is reviewing it and will tell you the decision."}`
+      },
+      long_stay_decision: {
+        title: "NoLSAF decided on your booking",
+        body: `Your ${data.to === "ENDED" ? "stay at" : "booking for"} "${data.propertyTitle || "the home"}" ${data.to === "CANCELLED" ? "was cancelled" : data.to === "ENDED" ? "was ended" : "continues"}.${data.money === "REFUND_DUE"
+          ? " NoLSAF will send the first month back to you."
+          : data.money === "REVIEW" ? " The first month stays held while NoLSAF finishes its review." : ""}`
+      },
+      long_stay_report_closed: {
+        title: "Your report was closed",
+        body: `NoLSAF closed your report "${data.problem || "Problem"}" for "${data.propertyTitle || "your home"}": ${data.outcome || "decided by NoLSAF"}.`
       },
       long_stay_refund_sent: {
         title: "Refund sent",

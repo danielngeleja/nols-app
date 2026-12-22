@@ -15,6 +15,7 @@ import { escalateOverdueClaims } from "../lib/longStay/claims.js";
 import { notifyAdmins } from "../lib/notifications.js";
 import { todayInEat } from "../lib/longStay/listing.js";
 import { lapseInspectionInvitations } from "../lib/longStay/inspection.js";
+import { alertLateDisputes } from "../lib/longStay/disputeCase.js";
 import { reconcileLeaseBlocks } from "../lib/longStay/leaseBlock.js";
 
 const DEFAULT_INTERVAL_MS = 15 * 60 * 1000;
@@ -46,6 +47,10 @@ export async function runLongStayPayments(now = new Date()) {
   if (confirmed.auto) {
     await notifyAdmins("long_stay_payout_ready", { count: confirmed.auto, auto: true }).catch(() => undefined);
   }
+  // Problems still undecided after 5 working days: remind NoLSAF once.
+  await alertLateDisputes(prisma, now, async (tenancy) => {
+    await notifyAdmins("long_stay_dispute_late", { tenancyRef: tenancy.publicRef, propertyTitle: await propertyTitle(tenancy.propertyId) });
+  }).catch((err) => console.error("[longStayPayments] late disputes:", err?.message));
   // Past the end with no move-out: overdue. Entering the notice window: one renewal reminder.
   await sweepTenancyEndings(prisma, todayInEat(now), async (kind, tenancy) => {
     const title = await propertyTitle(tenancy.propertyId);

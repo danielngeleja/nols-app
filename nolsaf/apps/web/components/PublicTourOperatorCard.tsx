@@ -85,15 +85,14 @@ export default function PublicTourOperatorCard({
   const companyName = profile.companyName || "Approved Tour Operator";
 
   // Lead with a photo that sells the trip: attractions, then the gallery,
-  // then vehicles; office and verification-proof shots only as a last resort.
+  // then vehicles; office shots only as a last resort. Proof is never public.
   const classified = profile.classifiedPhotos || {};
   const photo = [
     ...(classified.attractions || []),
     ...(profile.gallery || []),
     ...(classified.vehicles || []),
     ...(classified.office || []),
-    ...(classified.proof || []),
-  ].find(Boolean) || null;
+  ].find((url) => Boolean(url) && !(classified.proof || []).includes(url)) || null;
 
   const profileCommission = toFiniteNumber((profile as any)?.commissionPercent);
   const effectiveCommissionPercent = Math.max(0, profileCommission ?? toFiniteNumber(commissionPercent) ?? 0);

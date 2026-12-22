@@ -41,6 +41,13 @@ export function writeEventVenueFilters(params: URLSearchParams, filters: EventVe
   });
 }
 
+/** Venues for this search: the right occasion and place, and of those the ones that hold the guests. */
+export function matchingVenues(all: Venue[], query: string, { kind, guests, seating, region }: EventVenueFilters) {
+  const q = query.trim().toLowerCase();
+  const base = all.filter(v => (!kind || v.eventTypes.includes(kind)) && (!region || v.regionName === region) && (!q || `${v.title} ${v.location} ${v.regionName ?? ""}`.toLowerCase().includes(q)));
+  return { base, fits: base.filter(v => !guests || ((seating === "SEATED" ? v.capacitySeated : v.capacityStanding) ?? 0) >= guests) };
+}
+
 export function useEventVenues(enabled: boolean) {
   const [data, setData] = useState<{ venues: Venue[]; failed: boolean } | null>(null);
 
@@ -188,10 +195,7 @@ export default function EventVenuesBrowse({ query, resultsHref, data, filters, s
   const all = venues ?? [];
   const failed = data?.failed ?? false;
   const capacity = (v: Venue) => (seating === "SEATED" ? v.capacitySeated : v.capacityStanding) ?? 0;
-  const q = query.trim().toLowerCase();
-
-  const base = all.filter(v => (!kind || v.eventTypes.includes(kind)) && (!region || v.regionName === region) && (!q || `${v.title} ${v.location} ${v.regionName ?? ""}`.toLowerCase().includes(q)));
-  const fits = base.filter(v => !guests || capacity(v) >= guests);
+  const { base, fits } = matchingVenues(all, query, filters);
   const tooSmall = base.length - fits.length;
   const shown = [...fits].sort((a, b) => {
     if (sort === "price") return (a.fromPrice ?? Infinity) - (b.fromPrice ?? Infinity);
@@ -203,7 +207,8 @@ export default function EventVenuesBrowse({ query, resultsHref, data, filters, s
 
   return (
     <section id="event-venue-results" aria-labelledby="event-venue-heading">
-      <div className="flex items-end justify-between gap-3 border-0 border-b border-solid border-slate-100 pb-2.5">
+      {/* With no choices made, the open tab above already names and counts this list. */}
+      <div className={kind || guests || region || sort !== "match" ? "flex items-end justify-between gap-3" : "sr-only"}>
         <div className="min-w-0">
           <h2 id="event-venue-heading" className="m-0 text-[15px] font-semibold tracking-tight text-slate-900">
             {kind ? `${eventLabel(kind)} venues` : "All event venues"}{region ? ` in ${region}` : ""}

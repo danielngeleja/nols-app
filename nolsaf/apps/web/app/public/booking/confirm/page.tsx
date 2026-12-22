@@ -11,6 +11,7 @@ import {
   Calendar,
   Users,
   ChevronLeft,
+  ChevronDown,
   CheckCircle2,
   Bike,
   Bus,
@@ -30,6 +31,7 @@ import {
   Globe,
   ChevronRight,
 } from "lucide-react";
+import "@/styles/stay-edge.css";
 import LogoSpinner from "@/components/LogoSpinner";
 import ElectricityAgreement from "@/components/booking/ElectricityAgreement";
 import { guestPaysElectricity, readElectricityRule } from "@/lib/electricityRule";
@@ -1451,7 +1453,7 @@ export default function BookingConfirmPage() {
   }
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-slate-50 via-blue-50/30 to-slate-50">
+    <div className="stay-page min-h-screen bg-white sm:bg-slate-50">
       {/* Header */}
       <div className="bg-white/80 backdrop-blur-sm border-b border-slate-200/60 shadow-sm sticky top-0 z-10">
         <div className="public-container flex items-center gap-4 py-3">
@@ -1498,12 +1500,12 @@ export default function BookingConfirmPage() {
         </div>
       </div>
 
-      <div className="public-container py-8 lg:py-12">
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 lg:gap-8">
+      <div className="public-container pb-8 pt-0 sm:pt-8 lg:py-12">
+        <div className="grid grid-cols-1 gap-0 sm:gap-6 lg:grid-cols-3 lg:gap-8">
           {/* Main Content */}
-          <div className="lg:col-span-2 space-y-6">
-            {/* Your stay: property, dates timeline, guests and live availability in one connected card */}
-            <div className="box-border overflow-hidden rounded-2xl border border-solid border-slate-200 bg-white shadow-[0_18px_40px_-28px_rgba(2,40,36,0.35)]">
+          <div className="space-y-0 sm:space-y-6 lg:col-span-2">
+            {/* Your stay: property, dates, live availability and guests in one connected piece */}
+            <div className="stay-edge stay-edge-plain box-border overflow-hidden rounded-2xl border border-solid border-slate-200 bg-white shadow-[0_18px_40px_-28px_rgba(2,40,36,0.35)]">
               {property && (() => {
                 const tidy = (s: unknown) => {
                   const v = String(s ?? "").trim();
@@ -1525,7 +1527,7 @@ export default function BookingConfirmPage() {
                   const d = new Date(iso);
                   if (isNaN(d.getTime())) return null;
                   return {
-                    weekday: d.toLocaleDateString("en-GB", { weekday: "short" }),
+                    weekday: d.toLocaleDateString("en-GB", { weekday: "long" }),
                     day: d.toLocaleDateString("en-GB", { day: "numeric", month: "short" }),
                     year: d.getFullYear(),
                   };
@@ -1576,31 +1578,29 @@ export default function BookingConfirmPage() {
                 return (
                   <>
                     {/* Property */}
-                    <div className="flex items-center gap-4 border-0 border-b border-solid border-slate-100 px-5 py-4 sm:px-6">
-                      <span className="flex h-12 w-12 flex-none items-center justify-center rounded-xl bg-[#02665e]/10 text-[#02665e]">
+                    <div className="flex items-center gap-3.5 px-4 pt-4 sm:px-6 sm:pt-5">
+                      <span className="relative flex h-16 w-16 flex-none items-center justify-center overflow-hidden rounded-lg bg-[#e4f1ed] text-[#02665e]">
                         <Hotel className="h-6 w-6" aria-hidden />
+                        {property.primaryImage && (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img src={property.primaryImage} alt="" className="absolute inset-0 !h-full w-full object-cover" referrerPolicy="no-referrer" onError={(e) => { e.currentTarget.style.display = "none"; }} />
+                        )}
                       </span>
                       <div className="min-w-0 flex-1">
-                        <p className="m-0 text-[11px] font-bold uppercase tracking-[0.12em] text-[#02665e]">Your stay</p>
-                        <h2 className="m-0 truncate text-[20px] font-bold leading-tight text-slate-900">{property.title}</h2>
-                        <p className="m-0 mt-1 flex min-w-0 items-center gap-1.5 text-[13px] text-slate-500">
-                          <MapPin className="h-3.5 w-3.5 flex-none text-slate-400" aria-hidden />
-                          <span className="truncate">{place || "Location not specified"}</span>
-                          {property.type && (
-                            <span className="ml-1 flex-none rounded-md bg-slate-100 px-1.5 py-0.5 text-[11px] font-semibold capitalize text-slate-600">
-                              {String(property.type).toLowerCase().replace(/_/g, " ")}
-                            </span>
-                          )}
+                        <p className="m-0 text-[12.5px] font-semibold text-[#02665e]">Your stay</p>
+                        <h2 className="m-0 mt-0.5 truncate text-[19px] font-bold leading-tight text-slate-950">{property.title}</h2>
+                        <p className="m-0 mt-1 truncate text-[13px] text-slate-600">
+                          {[property.type ? String(property.type).toLowerCase().replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase()) : "", place].filter(Boolean).join(" in ") || "Location not specified"}
                         </p>
                       </div>
                     </div>
 
-                    {/* Dates timeline: check-in, nights, check-out */}
-                    <div className="px-5 pt-5 sm:px-6">
-                      <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-stretch gap-2 sm:gap-3">
+                    {/* The two dates joined by one line, which also carries the answer: running while we check, then free or not */}
+                    <div className="px-4 pt-4 sm:px-6">
+                      <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 sm:gap-5">
                         {([
-                          { key: "in", label: "Check-in", day: inDay, open: () => setCheckInPickerOpen(true), ref: checkInBtnRef, align: "text-left" },
-                          { key: "out", label: "Check-out", day: outDay, open: () => setCheckOutPickerOpen(true), ref: checkOutBtnRef, align: "text-right" },
+                          { key: "in", label: "Check-in", day: inDay, open: () => setCheckInPickerOpen(true), ref: checkInBtnRef },
+                          { key: "out", label: "Check-out", day: outDay, open: () => setCheckOutPickerOpen(true), ref: checkOutBtnRef },
                         ] as const).map((cell, i) => {
                           const btn = (
                             <button
@@ -1608,43 +1608,50 @@ export default function BookingConfirmPage() {
                               ref={cell.ref}
                               type="button"
                               onClick={cell.open}
-                              className={`group box-border min-w-0 rounded-xl border border-solid border-slate-200 bg-slate-50/60 px-3.5 py-3 transition-colors hover:border-[#02665e]/50 hover:bg-white ${cell.align}`}
+                              aria-label={`${cell.label}, ${cell.day ? `${cell.day.weekday} ${cell.day.day} ${cell.day.year}` : "no date yet"}. Change`}
+                              className={`group min-w-0 rounded-md border-0 bg-transparent px-0 py-1 [font-family:inherit] ${i ? "text-right" : "text-left"}`}
                             >
-                              <span className={`flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.08em] text-slate-500 ${i === 1 ? "justify-end" : ""}`}>
-                                <Calendar className="h-3.5 w-3.5 text-[#02665e]" aria-hidden />
-                                {cell.label}
+                              <span className="block text-[12.5px] text-slate-600">{cell.label}</span>
+                              <span className={`mt-0.5 flex items-center gap-1 text-[20px] font-bold leading-tight tracking-tight transition-colors group-hover:text-[#02665e] ${i ? "justify-end" : ""} ${cell.day ? "text-slate-950" : "text-[#02665e]"}`}>
+                                {cell.day ? cell.day.day : "Add date"}
+                                <ChevronDown className="h-4 w-4 flex-none text-[#02665e]" aria-hidden />
                               </span>
-                              {cell.day ? (
-                                <>
-                                  <span className="mt-1 block truncate text-[18px] font-bold leading-tight text-slate-900">{cell.day.day}</span>
-                                  <span className="block text-[12px] text-slate-500">
-                                    {cell.day.weekday} · {cell.day.year}
-                                  </span>
-                                </>
-                              ) : (
-                                <span className="mt-1 block text-[15px] font-semibold text-slate-400">Add date</span>
-                              )}
-                              <span className="mt-1 block text-[11.5px] font-semibold text-[#02665e] opacity-0 transition-opacity group-hover:opacity-100">Change</span>
+                              <span className="block text-[12.5px] text-slate-600">{cell.day ? cell.day.weekday : "\u00a0"}</span>
                             </button>
                           );
-                          if (i === 0) {
-                            return [
-                              btn,
-                              <div key="nights" className="flex min-w-[64px] flex-col items-center justify-center" aria-hidden>
-                                <span className="flex w-full items-center">
-                                  <span className="h-px flex-1 border-0 border-t border-dashed border-[#02665e]/40" />
-                                  <span className="mx-1 flex h-2 w-2 flex-none rounded-full bg-[#02665e]" />
-                                  <span className="h-px flex-1 border-0 border-t border-dashed border-[#02665e]/40" />
-                                </span>
-                                <span className="mt-1.5 whitespace-nowrap rounded-full bg-[#02665e] px-2.5 py-0.5 text-[12px] font-bold text-white">
-                                  {nights > 0 ? `${nights} night${nights !== 1 ? "s" : ""}` : "Nights"}
-                                </span>
-                              </div>,
-                            ];
-                          }
-                          return btn;
+                          if (i) return btn;
+                          const free = status === "available", taken = status === "unavailable", checking = status === "checking";
+                          const tone = free ? "bg-[#02665e]" : taken ? "bg-amber-500" : "bg-[#c3dcd6]";
+                          return [
+                            btn,
+                            <div key="nights" className="relative flex items-center justify-center self-center" aria-hidden>
+                              <span className={`absolute left-0 h-2 w-2 rounded-full transition-colors duration-500 ${tone}`} />
+                              <span className="absolute inset-x-1 h-0.5 overflow-hidden bg-[#d3e5e0]">
+                                <span className={`block h-full origin-left transition-transform duration-700 ease-out motion-reduce:transition-none ${free || taken ? `scale-x-100 ${tone}` : "scale-x-0"}`} />
+                                {checking ? <span className="stay-nights-light absolute inset-y-0 left-0 w-1/3 bg-[#02665e]" /> : null}
+                              </span>
+                              <span className={`absolute right-0 h-2 w-2 rounded-full transition-colors duration-500 ${tone}`} />
+                              <span className={`relative whitespace-nowrap rounded-md border border-solid bg-white px-2 py-1 text-[12.5px] font-semibold leading-none transition-colors duration-500 ${free ? "border-[#02665e] text-[#02665e]" : taken ? "border-amber-500 text-amber-800" : "border-[#c3dcd6] text-slate-700"}`}>
+                                {nights > 0 ? `${nights} night${nights !== 1 ? "s" : ""}` : "Nights"}
+                              </span>
+                            </div>,
+                          ];
                         })}
                       </div>
+
+                      {/* Live availability, in one line under the dates it belongs to */}
+                      <p className={`m-0 mt-3 flex items-start gap-2 text-[13.5px] leading-snug ${status === "unavailable" ? "text-amber-900" : "text-slate-700"}`} aria-live="polite">
+                        {status === "available" ? <CheckCircle2 className="mt-px h-4 w-4 flex-none text-[#02665e]" aria-hidden />
+                          : status === "checking" ? <span aria-hidden className="mt-px box-border h-4 w-4 flex-none animate-spin rounded-full border-2 border-solid border-[#02665e] !border-r-transparent" />
+                          : status === "unavailable" ? <AlertCircle className="mt-px h-4 w-4 flex-none text-amber-600" aria-hidden />
+                          : <Info className="mt-px h-4 w-4 flex-none text-slate-500" aria-hidden />}
+                        <span className="min-w-0">
+                          {status === "available" ? <><strong className="font-semibold text-[#02665e]">Available for your dates.</strong> Add your details below to book it.</>
+                            : status === "checking" ? <strong className="font-semibold text-[#02665e]">Checking {nights > 0 ? `${nights} night${nights !== 1 ? "s" : ""}` : "your dates"}</strong>
+                            : status === "unavailable" ? (availabilityState.message || "Not available for these dates. Try other dates or another room type.")
+                            : hasDates ? "Choose a check-out date after your check-in." : "Add both dates to check availability."}
+                        </span>
+                      </p>
 
                       {checkInPickerOpen && (
                         <>
@@ -1673,6 +1680,7 @@ export default function BookingConfirmPage() {
                           <div className="fixed left-1/2 top-1/2 z-[200] -translate-x-1/2 -translate-y-1/2">
                             <DatePicker
                               selected={bookingData?.checkOut || undefined}
+                              initialViewDate={bookingData?.checkIn || undefined}
                               onSelectAction={(s) => {
                                 const date = Array.isArray(s) ? s[0] : s;
                                 if (bookingData && date) {
@@ -1704,23 +1712,23 @@ export default function BookingConfirmPage() {
                     </div>
 
                     {/* Guests */}
-                    <div className="px-5 pt-3 sm:px-6">
-                      <div className="rounded-xl border border-solid border-slate-200">
+                    <div className="mt-4 border-0 border-t border-solid border-slate-200 px-4 py-1 sm:px-6">
+                      <div>
                         <button
                           type="button"
                           onClick={() => setIsGuestSelectorOpen(!isGuestSelectorOpen)}
                           aria-expanded={isGuestSelectorOpen}
-                          className="box-border flex w-full items-center gap-3 rounded-xl border-0 bg-transparent px-3.5 py-3 text-left transition-colors hover:bg-slate-50"
+                          className="group box-border flex min-h-12 w-full items-center gap-2.5 border-0 bg-transparent p-0 text-left [font-family:inherit]"
                         >
-                          <Users className="h-4 w-4 flex-none text-[#02665e]" aria-hidden />
-                          <span className="min-w-0 flex-1">
-                            <span className="block text-[11px] font-bold uppercase tracking-[0.08em] text-slate-500">Guests</span>
-                            <span className="block truncate text-[15px] font-semibold text-slate-900">{guestsLabel}</span>
+                          <Users className="h-[18px] w-[18px] flex-none text-[#02665e]" aria-hidden />
+                          <span className="min-w-0 flex-1 truncate text-[15px] font-semibold text-slate-950"><span className="sr-only">Guests: </span>{guestsLabel}</span>
+                          <span className="flex flex-none items-center gap-1 text-[13px] font-semibold text-[#02665e] group-hover:underline">
+                            {isGuestSelectorOpen ? "Done" : "Change"}
+                            <ChevronDown className={`h-4 w-4 transition-transform motion-reduce:transition-none ${isGuestSelectorOpen ? "rotate-180" : ""}`} aria-hidden />
                           </span>
-                          <span className="flex-none text-[12.5px] font-semibold text-[#02665e]">{isGuestSelectorOpen ? "Done" : "Edit"}</span>
                         </button>
                         {isGuestSelectorOpen && bookingData && (
-                          <div className="divide-y divide-slate-100 border-0 border-t border-solid border-slate-100 px-3.5">
+                          <div className="border-0 border-t border-solid border-slate-200 py-1">
                             {counter("Adults", adults, 1, (n) => setBookingData({ ...bookingData, adults: n }))}
                             {counter("Children", children, 0, (n) => setBookingData({ ...bookingData, children: n }))}
                             {counter("Pets", pets, 0, (n) => setBookingData({ ...bookingData, pets: n }))}
@@ -1728,66 +1736,16 @@ export default function BookingConfirmPage() {
                         )}
                       </div>
                     </div>
-                    {selectionCapacityExceeded && <p className="m-0 px-5 pt-2 text-[12px] font-semibold text-rose-700" role="alert">This selection sleeps up to {declaredCapacity * roomsQty} guests. Reduce the guest count or choose another room.</p>}
+                    {selectionCapacityExceeded && <p className="m-0 px-4 pb-3 text-[12.5px] font-semibold text-rose-700 sm:px-6" role="alert">This selection sleeps up to {declaredCapacity * roomsQty} guests. Reduce the guest count or choose another room.</p>}
 
-                    {/* Live availability, attached to the choices above */}
-                    <div className="px-5 pb-5 pt-3 sm:px-6">
-                      <div
-                        className={`flex items-start gap-3 rounded-xl px-3.5 py-3 ${
-                          status === "available"
-                            ? "bg-emerald-50 text-emerald-900"
-                            : status === "unavailable"
-                              ? "bg-amber-50 text-amber-900"
-                              : "bg-slate-50 text-slate-700"
-                        }`}
-                        aria-live="polite"
-                      >
-                        <span className="mt-0.5 flex-none">
-                          {status === "available" ? (
-                            <span className="relative flex h-2.5 w-2.5">
-                              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-60" />
-                              <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-emerald-500" />
-                            </span>
-                          ) : status === "checking" ? (
-                            <LogoSpinner size="sm" ariaLabel="Checking availability" />
-                          ) : status === "unavailable" ? (
-                            <AlertCircle className="h-4 w-4 text-amber-600" />
-                          ) : (
-                            <Info className="h-4 w-4 text-slate-400" />
-                          )}
-                        </span>
-                        <div className="min-w-0 text-[13px]">
-                          <p className="m-0 font-semibold">
-                            {status === "available"
-                              ? "Available for your dates"
-                              : status === "checking"
-                                ? "Checking live availability"
-                                : status === "unavailable"
-                                  ? "Not available for these dates"
-                                  : hasDates
-                                    ? "Availability will show here"
-                                    : "Add both dates to check availability"}
-                          </p>
-                          <p className="m-0 mt-0.5 opacity-80">
-                            {status === "available"
-                              ? "Rooms can go quickly. Finish your details below to hold it."
-                              : status === "unavailable"
-                                ? availabilityState.message || "Try different dates or another room type."
-                                : status === "checking"
-                                  ? "This takes a moment."
-                                  : "We check the property in real time."}
-                          </p>
-                        </div>
-                      </div>
-                    </div>
                   </>
                 );
               })()}
             </div>
 
             {/* Guest details: who is checking in */}
-            <div className="box-border overflow-hidden rounded-2xl border border-solid border-slate-200 bg-white shadow-[0_18px_40px_-28px_rgba(2,40,36,0.35)]">
-              <div className="flex items-center gap-4 border-0 border-b border-solid border-slate-100 px-5 py-4 sm:px-6">
+            <div className="stay-edge box-border overflow-hidden rounded-2xl border border-solid border-slate-200 bg-white shadow-[0_18px_40px_-28px_rgba(2,40,36,0.35)]">
+              <div className="flex items-center gap-4 border-0 border-b border-solid border-slate-100 px-4 py-4 sm:px-6">
                 <span className="flex h-12 w-12 flex-none items-center justify-center rounded-xl bg-[#02665e]/10 text-[#02665e]">
                   <UserRound className="h-6 w-6" aria-hidden />
                 </span>
@@ -1807,13 +1765,13 @@ export default function BookingConfirmPage() {
                 )}
               </div>
               {prefilledFromAccount && (
-                <p className="m-0 flex items-center gap-1.5 border-0 border-b border-solid border-slate-100 bg-emerald-50/60 px-5 py-2 text-[12px] text-emerald-800 sm:hidden">
+                <p className="m-0 flex items-center gap-1.5 border-0 border-b border-solid border-slate-100 bg-emerald-50/60 px-4 py-2 text-[12px] text-emerald-800 sm:hidden">
                   <CheckCircle2 className="h-3.5 w-3.5 flex-none" aria-hidden />
                   Filled from your account. Edit anything if needed.
                 </p>
               )}
 
-              <form onSubmit={handleSubmit} className="space-y-4 overflow-x-hidden px-5 py-5 sm:px-6">
+              <form onSubmit={handleSubmit} className="space-y-4 overflow-x-hidden px-4 py-5 sm:px-6">
                 {(() => {
                   const phoneOk = Boolean(normalizedPhoneForApi);
                   const emailOk = Boolean(normalizedEmailForApi) && isValidEmail(normalizedEmailForApi);
@@ -2969,7 +2927,7 @@ export default function BookingConfirmPage() {
                       <button
                         type="submit"
                         disabled={blocked}
-                        className="group flex h-14 w-full items-center justify-between gap-3 rounded-xl border-0 bg-[#02665e] px-5 text-white shadow-[0_12px_28px_-14px_rgba(2,102,94,0.8)] transition-colors hover:bg-[#014e47] active:bg-[#013a35] disabled:cursor-not-allowed disabled:bg-slate-300 disabled:shadow-none"
+                        className="group flex h-[52px] w-full items-center justify-between gap-3 rounded-md border-0 bg-[#02665e] px-4 text-white [font-family:inherit] transition-colors hover:bg-[#014e47] active:bg-[#013a35] disabled:cursor-not-allowed disabled:bg-slate-300 disabled:shadow-none"
                       >
                         {submitting ? (
                           <span className="flex w-full items-center justify-center gap-2 text-[15px] font-semibold">
@@ -3071,7 +3029,7 @@ export default function BookingConfirmPage() {
               };
 
               return (
-                <div className="box-border overflow-hidden rounded-lg border border-solid border-slate-200 bg-white shadow-[0_8px_24px_-20px_rgba(2,40,36,0.35)] lg:sticky lg:top-24">
+                <div className="stay-edge box-border overflow-hidden rounded-lg border border-solid border-slate-200 bg-white shadow-[0_8px_24px_-20px_rgba(2,40,36,0.35)] lg:sticky lg:top-24">
                   {/* Photo header with the stay's name, so this card clearly belongs to that property */}
                   <div className="relative h-32 overflow-hidden" style={{ background: "linear-gradient(135deg, #013d38 0%, #02665e 70%, #037a70 100%)" }}>
                     {property?.primaryImage && (
@@ -3079,7 +3037,7 @@ export default function BookingConfirmPage() {
                       <img src={property.primaryImage} alt="" className="absolute inset-0 h-full w-full object-cover" referrerPolicy="no-referrer" />
                     )}
                     <div aria-hidden className="absolute inset-0 bg-gradient-to-t from-[#011a18]/90 via-[#011a18]/40 to-transparent" />
-                    <div className="absolute inset-x-0 bottom-0 px-5 pb-3.5 text-white">
+                    <div className="absolute inset-x-0 bottom-0 px-4 sm:px-5 pb-3.5 text-white">
                       <p className="m-0 text-[11.5px] font-semibold text-emerald-200">Price details</p>
                       <p className="m-0 mt-0.5 truncate text-[17px] font-bold leading-tight" title={property?.title || undefined}>{name}</p>
                       {place && (
@@ -3093,7 +3051,7 @@ export default function BookingConfirmPage() {
 
                   {/* Stay strip */}
                   {/* Stay strip: the two dates joined by a line that carries the length of the stay */}
-                  <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 border-0 border-b border-solid border-slate-100 px-5 py-3">
+                  <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 border-0 border-b border-solid border-slate-100 px-4 sm:px-5 py-3">
                     <div className="min-w-0">
                       <p className="m-0 text-[11.5px] text-slate-500">Check-in</p>
                       <p className="m-0 truncate text-[13.5px] font-semibold text-slate-900">{short(inDate)}</p>
@@ -3110,7 +3068,7 @@ export default function BookingConfirmPage() {
                       <p className="m-0 truncate text-[13.5px] font-semibold text-slate-900">{short(outDate)}</p>
                     </div>
                   </div>
-                  <p className="m-0 flex flex-wrap items-center gap-x-3 gap-y-1 border-0 border-b border-solid border-slate-100 px-5 py-2 text-[12px] text-slate-500">
+                  <p className="m-0 flex flex-wrap items-center gap-x-3 gap-y-1 border-0 border-b border-solid border-slate-100 px-4 sm:px-5 py-2 text-[12px] text-slate-500">
                     <span className="inline-flex items-center gap-1">
                       <Users className="h-3.5 w-3.5 text-slate-400" aria-hidden />
                       {guests} guest{guests !== 1 ? "s" : ""}
@@ -3123,7 +3081,7 @@ export default function BookingConfirmPage() {
                   </p>
 
                   {/* Breakdown */}
-                  <div className="px-5 py-4">
+                  <div className="px-4 sm:px-5 py-4">
                     <dl className="m-0 space-y-2.5 text-[13.5px]">
                       <div className="flex items-start justify-between gap-3">
                         <dt className="min-w-0 text-slate-600">
@@ -3171,7 +3129,7 @@ export default function BookingConfirmPage() {
                   </div>
 
                   {/* Assurances, made specific */}
-                  <div className="space-y-3 border-0 border-t border-solid border-slate-100 bg-slate-50/70 px-5 py-4">
+                  <div className="space-y-3 border-0 border-t border-solid border-slate-100 bg-slate-50/70 px-4 sm:px-5 py-4">
                     <div className="flex items-start gap-2.5">
                       <span className={`mt-px flex h-6 w-6 flex-none items-center justify-center rounded-full ${cancelOpen ? "bg-emerald-100 text-emerald-700" : "bg-slate-200 text-slate-500"}`}>
                         <CheckCircle2 className="h-3.5 w-3.5" aria-hidden />

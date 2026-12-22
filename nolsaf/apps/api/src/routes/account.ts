@@ -58,6 +58,7 @@ import { azamPayProvidersMatch, canonicalAzamPayProvider } from "../services/aza
 import { getRegistrationStatus } from "../lib/registrationLifecycle.js";
 import { loadPayoutSafeguards } from "../services/payouts/riskScoring.js";
 import { buildDriverVerificationCode } from "../lib/driverVerificationCode.js";
+import { lockOperatorDocument, withReadableUrl } from "../lib/operatorDocumentFiles.js";
 import { isTravellerDocumentPublicId, signedTravellerDocumentUrl } from "../lib/travellerDocuments.js";
 
 export const router = Router();
@@ -691,7 +692,11 @@ const getMe: RequestHandler = async (req, res) => {
           take: 50,
           select: { id: true, type: true, url: true, status: true, reason: true, metadata: true, createdAt: true } as any,
         });
-        const safeDocs = (docs as any[]).map((doc) => sanitizeUserDocument(doc, documentRole));
+        const safeDocs = (docs as any[]).map((doc) => {
+          const safe = sanitizeUserDocument(doc, documentRole);
+          // An operator's documents open only through a short signed link.
+          return documentRole === "AGENT" ? withReadableUrl(safe) : safe;
+        });
         (user as any).documents = safeDocs;
         (user as any).documentsUnavailable = false;
 
@@ -889,7 +894,7 @@ const upsertMyDocument: RequestHandler = async (req, res) => {
   }
 
   const type = String(parsed.data.type).toUpperCase().trim();
-  const url = parsed.data.url;
+  let url = parsed.data.url;
   const metadata = parsed.data.metadata;
 
   if (!isAllowedDocumentTypeForRole(role, type)) {
@@ -942,6 +947,9 @@ const upsertMyDocument: RequestHandler = async (req, res) => {
     }
   }
 
+  // Legal documents never stay on a public address, whichever app uploaded them.
+  if (role === "AGENT") url = await lockOperatorDocument(url);
+
   const doc = existing
     ? await prisma.userDocument.update({
         where: { id: existing.id },
@@ -988,7 +996,7 @@ const upsertMyDocument: RequestHandler = async (req, res) => {
       // the upload is saved; the alert is best effort
     }
   }
-  return sendSuccess(res, { doc });
+  return sendSuccess(res, { doc: role === "AGENT" ? withReadableUrl(doc) : doc });
 };
 router.put("/documents", upsertMyDocument as unknown as RequestHandler);
 

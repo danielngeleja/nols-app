@@ -20,6 +20,7 @@ import { ownerNextStep } from "./ownerNextStep";
 type Item = {
   landlordMoveInConfirmed?: boolean;
   needsHandover?: boolean;
+  replyBy?: string | null;
   ref: string;
   status: string;
   homeTitle: string | null;
@@ -85,6 +86,7 @@ function nextStep(item: Item, side: Side): { text: string; urgent: boolean } | n
   if (s === "OFFERED") return { text: item.confirmBy ? `Response window · ${left(item.confirmBy)}` : "The landlord will respond next", urgent: false };
   if (s === "ACCEPTED") return item.leaseSigned?.tenant ? { text: "Waiting for the landlord to sign", urgent: false } : { text: "Read and sign the lease", urgent: true };
   if (s === "AWAITING_PAYMENT") return { text: item.paymentDueAt ? `Pay the first month · ${left(item.paymentDueAt)}` : "Pay the first month", urgent: true };
+  if (s === "DISPUTED") return item.replyBy ? { text: `Answer the reported problem · ${left(item.replyBy)}`, urgent: true } : { text: "NoLSAF is reviewing a problem", urgent: false };
   if (item.needsHandover || (s === "MOVE_IN" && item.needsHandover == null)) return { text: "Confirm your payment and keys", urgent: true };
   if (s === "MOVE_IN") return { text: "Your handover is recorded", urgent: false };
   return null;

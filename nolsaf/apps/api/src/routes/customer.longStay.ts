@@ -28,7 +28,7 @@ import { canReplaceApprovedId, isTenantRole, prepareIdentity, TenantIdentityErro
 import { reserveSchema } from "../lib/longStay/tenancyService.js";
 import { createReservation, quoteForHome } from "../lib/longStay/offerService.js";
 import { createEnquiry, EnquiryError, enquirySchema, enquiryView } from "../lib/longStay/enquiry.js";
-import { acceptLeaseRoute, cancelReservedRoute, cancelTermsRoute, claimReceivedRoute, closeRequest, confirmMoveInRoute, disputeRoute, getLease, getTenancy, listTenancies, noticeRoute, photosRoute, renewRoute, sendMessage, sendTenancyError } from "../lib/longStay/tenancyRoutes.js";
+import { acceptLeaseRoute, cancelReservedRoute, cancelTermsRoute, claimReceivedRoute, closeRequest, confirmMoveInRoute, disputeReplyRoute, disputeRoute, getLease, getTenancy, listTenancies, noticeRoute, photosRoute, renewRoute, sendMessage, sendTenancyError } from "../lib/longStay/tenancyRoutes.js";
 import { extractPublicKeyFromSlug } from "../lib/publicPropertyKey.js";
 import { sanitizeText } from "../lib/sanitize.js";
 import { longStayReceipt } from "../lib/longStay/receipt.js";
@@ -244,6 +244,7 @@ router.get("/tenancies/:ref/lease", getLease("TENANT"));
 router.post("/tenancies/:ref/lease/accept", blockImpersonated as RequestHandler, acceptLeaseRoute("TENANT"));
 router.post("/tenancies/:ref/move-in/confirm", blockImpersonated as RequestHandler, confirmMoveInRoute("TENANT"));
 router.post("/tenancies/:ref/dispute", blockImpersonated as RequestHandler, disputeRoute("TENANT"));
+router.post("/tenancies/:ref/dispute/reply", blockImpersonated as RequestHandler, disputeReplyRoute("TENANT"));
 router.post("/tenancies/:ref/photos", blockImpersonated as RequestHandler, photosRoute("TENANT"));
 router.get("/tenancies/:ref/cancel-terms", cancelTermsRoute("TENANT"));
 router.post("/tenancies/:ref/cancel-booking", blockImpersonated as RequestHandler, cancelReservedRoute("TENANT"));

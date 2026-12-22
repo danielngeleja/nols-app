@@ -8,6 +8,8 @@ type Booking = {
   confirmBy?: string | null;
   paymentDueAt?: string | null;
   endDate?: string | null;
+  /** Set while the landlord still has to answer a reported problem. */
+  replyBy?: string | null;
 };
 
 export function ownerNextStep(booking: Booking, today = new Date().toISOString().slice(0, 10)): {
@@ -26,7 +28,9 @@ export function ownerNextStep(booking: Booking, today = new Date().toISOString()
     case "MOVE_IN": return booking.landlordMoveInConfirmed
       ? { who: "Tenant", text: "Confirm the handover", tab: "handover" }
       : { who: "You", text: "Confirm the move-in balance and handover", tab: "handover" };
-    case "DISPUTED": return { who: "NoLSAF", text: "Review the reported problem", tab: "activity" };
+    case "DISPUTED": return booking.replyBy
+      ? { who: "You", text: "Answer the reported problem", tab: "handover", deadline: booking.replyBy }
+      : { who: "NoLSAF", text: "Review the reported problem", tab: "activity" };
     case "OVERDUE":
     case "ENDING":
     case "ACTIVE":

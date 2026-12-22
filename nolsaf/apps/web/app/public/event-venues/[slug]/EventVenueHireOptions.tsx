@@ -19,7 +19,7 @@ export default function EventVenueHireOptions({ packages, cleaningFee, venueSlug
   const cleaning = cleaningFee ?? 0;
   return (
     <section aria-labelledby="venue-packages" className={styles.packageSection}>
-      <h2 id="venue-packages" className="m-0 text-2xl font-semibold tracking-tight text-slate-900">Hire options</h2>
+      <h2 id="venue-packages" className="m-0 scroll-mt-24 text-2xl font-semibold tracking-tight text-slate-900">Hire options</h2>
       <p className="m-0 mt-1 text-sm leading-5 text-slate-600">Venue hire includes the NoLSAF service fee.</p>
 
       <ul className={styles.packageList}>

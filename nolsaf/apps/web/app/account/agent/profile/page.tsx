@@ -379,7 +379,7 @@ const photoCategories = [
 
 /** Same rule as the API (lib/operatorPhotoLimits.ts): a few strong photos per group. */
 function photoLimit(category: string): number {
-  return category === "logo" ? 1 : category === "proof" ? 8 : 3;
+  return category === "logo" ? 1 : 3;
 }
 
 function id() {
@@ -1573,7 +1573,7 @@ export default function AgentOperatorProfileEditor() {
         setError("Logo allows only one photo. Please upload a single image.");
         return;
       }
-      // Photo policy (enforced by the API too): logo 1, proof 8, every other group 3.
+      // Photo policy (enforced by the API too): logo 1, every other group 3.
       if (category !== "logo") {
         const limit = photoLimit(category);
         const room = limit - (profile.classifiedPhotos[category] ?? []).length;
@@ -1609,7 +1609,8 @@ export default function AgentOperatorProfileEditor() {
         return {
           ...p,
           companyLogoUrl: category === "logo" && urls[0] ? urls[0] : p.companyLogoUrl,
-          gallery: [...galleryWithoutOldLogo, ...urls],
+          // Proof is for NoLSAF's review, never part of the public gallery.
+          gallery: category === "proof" ? galleryWithoutOldLogo : [...galleryWithoutOldLogo, ...urls],
           classifiedPhotos,
         };
       });
@@ -2977,6 +2978,9 @@ async function persistProfileDraft(showSuccessMessage = true) {
                 const completedPackageSteps = packageChecklist.filter((item) => item.done).length;
                 const packageCompletion = Math.round((completedPackageSteps / packageChecklist.length) * 100);
                 const nextPackageStep = packageChecklist.find((item) => !item.done);
+                // Travellers see only the days written here, so say how many are still missing.
+                const tourLength = Number(/^\s*(\d+)\s*(?:days?\b|$)/i.exec(String(pkg.duration || ""))?.[1]) || 0;
+                const daysToWrite = (pkg.itinerary || []).length ? Math.max(0, tourLength - pkg.itinerary.length) : 0;
                 if (anyPackageExpanded && !isExpanded) return null;
                 const normalizedDiscountCondition = String(pkg.discountCondition || "").trim();
                 const normalizedDiscountUnit = String(pkg.discountUnit || "").trim();
@@ -3034,6 +3038,18 @@ async function persistProfileDraft(showSuccessMessage = true) {
                       <p className={`m-0 mt-1 text-[11.5px] ${isComplete ? "font-medium text-emerald-700" : "text-amber-700"}`}>
                         {isComplete ? "Ready to sell" : nextPackageStep ? `${completedPackageSteps} of 4 done · next ${nextPackageStep.label.toLowerCase()}` : `${packageCompletion}% set up`}
                       </p>
+                      {daysToWrite && !isExpanded ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setStep(4);
+                            setExpandedPackageIds((prev) => ({ ...prev, [pkg.id]: true }));
+                          }}
+                          className="mt-0.5 cursor-pointer appearance-none border-0 bg-transparent p-0 text-left text-[12px] font-semibold text-amber-800 [font-family:inherit] hover:underline"
+                        >
+                          Write {daysToWrite} more day{daysToWrite === 1 ? "" : "s"}
+                        </button>
+                      ) : null}
                     </div>
 
                     <div className="flex items-center gap-1.5 lg:justify-end">
@@ -3667,6 +3683,12 @@ async function persistProfileDraft(showSuccessMessage = true) {
                             </p>
                           </div>
 
+                          {daysToWrite ? (
+                            <p className="m-0 mt-3 rounded-md bg-amber-50 px-3 py-2.5 text-[13.5px] leading-6 text-amber-950">
+                              <strong>This tour is {tourLength} days, and {pkg.itinerary.length} {pkg.itinerary.length === 1 ? "is" : "are"} written.</strong> Add the other {daysToWrite === 1 ? "day" : daysToWrite}, so travellers can see the whole trip before they book.
+                            </p>
+                          ) : null}
+
                           <ol className="m-0 mt-4 list-none p-0">
                             {pkg.itinerary.map((day, i) => {
                               const events = day.events || [];
@@ -4220,7 +4242,7 @@ async function persistProfileDraft(showSuccessMessage = true) {
               team: "Real guides and drivers build trust. Smiling faces in uniform or at work are ideal.",
               office: "Shows you are an established business with a real address.",
               attractions: "The trips themselves: wildlife, beaches, mountains, camps. These sell your tours.",
-              proof: "Permits, awards or certificates. Seen by NoLSAF during review; only proof you choose to share is public.",
+              proof: "Permits, awards or certificates. Only NoLSAF sees them during review. They are never shown to travellers.",
             };
             const requiredDone = REQUIRED.filter((key) => (profile.classifiedPhotos[key] ?? []).length > 0).length;
             const removePhoto = (key: string, url: string, count: number, index: number) => {

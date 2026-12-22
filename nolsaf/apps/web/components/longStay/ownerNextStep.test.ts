@@ -11,6 +11,7 @@ test("owner queue moves work to the next responsible party", () => {
   assert.equal(ownerNextStep({ status: "MOVE_IN", landlordMoveInConfirmed: false }).who, "You");
   assert.equal(ownerNextStep({ status: "MOVE_IN", landlordMoveInConfirmed: true }).who, "Tenant");
   assert.equal(ownerNextStep({ status: "DISPUTED" }).who, "NoLSAF");
+  assert.deepEqual(ownerNextStep({ status: "DISPUTED", replyBy: "2026-12-24T09:00:00Z" }), { who: "You", text: "Answer the reported problem", tab: "handover", deadline: "2026-12-24T09:00:00Z" });
 });
 
 test("move-out is actionable on or after the end date", () => {

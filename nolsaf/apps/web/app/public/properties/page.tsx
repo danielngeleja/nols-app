@@ -1,7 +1,7 @@
 "use client";
 
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { motion } from "framer-motion";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AnimatePresence, motion, MotionConfig } from "framer-motion";
 import { createPortal } from "react-dom";
 import { useRouter, useSearchParams } from "next/navigation";
 import type { LucideIcon } from "lucide-react";
@@ -37,8 +37,6 @@ import {
   ShoppingBag,
   Store,
   PartyPopper,
-  BedDouble,
-  CalendarRange,
   Gamepad2,
   Dumbbell,
   Tag,
@@ -53,14 +51,19 @@ import {
   UserCircle,
   SearchX,
   ArrowRight,
-  Clock,
   ArrowUpDown,
 } from "lucide-react";
 import SectionSeparator from "../../../components/SectionSeparator";
 import { REGIONS } from "@/lib/tzRegions";
 import { REGIONS_FULL_DATA } from "@/lib/tzRegionsFull";
 import PublicApprovedPropertyCard, { type PublicApprovedPropertyCardData } from "../../../components/PublicApprovedPropertyCard";
-import EventVenuesBrowse, { EventVenueSearchControls, useEventVenues, writeEventVenueFilters } from "./EventVenuesBrowse";
+import HomeFinder, { HOME_EXTRAS } from "./HomeFinder";
+import BrowseTabs from "./BrowseTabs";
+import TripPicker from "./TripPicker";
+import { readTrip, TRIP_KEYS, writeTrip } from "@/lib/stayTrip";
+import { homeSizeName, onlyHomes } from "@/lib/homeSizes";
+import RecentStays from "../../../components/RecentStays";
+import EventVenuesBrowse, { EventVenueSearchControls, matchingVenues, useEventVenues, writeEventVenueFilters } from "./EventVenuesBrowse";
 import { readEventVenueSearch } from "@/lib/publicEventVenue";
 
 type PublicPropertyCard = PublicApprovedPropertyCardData & {
@@ -77,6 +80,8 @@ type ListResponse = {
   total: number;
   page: number;
   pageSize: number;
+  /** Places per bedroom count, sent when only homes are searched. */
+  sizes?: Record<string, number>;
 };
 
 function pageChoices(page: number, totalPages: number): Array<number | string> {
@@ -265,9 +270,8 @@ function buildQuery(searchParams: { toString(): string } | null | undefined) {
   if (!qp.get("pageSize")) qp.set("pageSize", "24");
   if (!qp.get("page")) qp.set("page", "1");
   if (!qp.get("rental")) qp.set("rental", "all");
-  // Guests are chosen later during booking (dates/adults/children),
-  // so we intentionally ignore guests filtering at browse level.
-  qp.delete("guests");
+  // An old link can carry dates that have passed; those are dropped, not sent.
+  writeTrip(qp, readTrip(qp));
   return qp;
 }
 
@@ -510,35 +514,6 @@ export default function PropertiesPage() {
   const [searchInput, setSearchInput] = useState(q);
   const searchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Recently viewed properties — persisted in localStorage (max 4)
-  type RecentProperty = PublicApprovedPropertyCardData;
-  const RECENT_KEY = "nolsaf_recent_properties";
-  const [recentProperties, setRecentProperties] = useState<RecentProperty[]>([]);
-  useEffect(() => {
-    try {
-      const stored = localStorage.getItem(RECENT_KEY);
-      if (stored) setRecentProperties(JSON.parse(stored));
-    } catch {}
-  }, []);
-  const addRecentProperty = useCallback((prop: RecentProperty) => {
-    setRecentProperties((prev) => {
-      const next = [prop, ...prev.filter((p) => p.slug !== prop.slug)].slice(0, 4);
-      try { localStorage.setItem(RECENT_KEY, JSON.stringify(next)); } catch {}
-      return next;
-    });
-  }, []);
-  const removeRecentProperty = useCallback((slug: string) => {
-    setRecentProperties((prev) => {
-      const next = prev.filter((p) => p.slug !== slug);
-      try { localStorage.setItem(RECENT_KEY, JSON.stringify(next)); } catch {}
-      return next;
-    });
-  }, []);
-  const clearRecentProperties = useCallback(() => {
-    setRecentProperties([]);
-    try { localStorage.removeItem(RECENT_KEY); } catch {}
-  }, []);
-
   // Sync local input when URL q changes externally (e.g. chip removal, clear filters)
   useEffect(() => { setSearchInput(q); }, [q]);
 
@@ -701,7 +676,9 @@ export default function PropertiesPage() {
     const maxPrice = getParam(qp, "maxPrice");
     if (minPrice || maxPrice) chips.push({ key: "price", label: `Price: ${minPrice || "0"}–${maxPrice || "∞"}`, onRemove: () => remove(["minPrice", "maxPrice"]) });
     const types = parseTypesParam(qp);
-    if (types.length) chips.push({ key: "types", label: `Type: ${types.join(", ")}`, onRemove: () => remove(["types", "type"]) });
+    if (types.length) chips.push({ key: "types", label: types.map((type) => PROPERTY_TYPES.find((row) => row.key === type)?.label ?? type).join(", "), onRemove: () => remove(["types", "type", "bedrooms"]) });
+    const bedrooms = homeSizeName(getParam(qp, "bedrooms"));
+    if (bedrooms) chips.push({ key: "bedrooms", label: bedrooms, onRemove: () => remove(["bedrooms"]) });
     const amenities = parseAmenitiesParam(qp);
     if (amenities.length) chips.push({ key: "amenities", label: `Amenities: ${amenities.join(", ")}`, onRemove: () => remove(["amenities", "services"]) });
     const nearbyServices = parseCsvParam(qp, "nearbyServices");
@@ -727,7 +704,7 @@ export default function PropertiesPage() {
       setLoading(true);
       setError(null);
       try {
-        const res = await fetch(`/api/public/properties?${qp.toString()}`, { cache: "no-store" });
+        const res = await fetch(`/api/public/properties?${qp.toString()}${onlyHomes(parseTypesParam(qp)) ? "&sizes=1" : ""}`, { cache: "no-store" });
         if (!res.ok) throw new Error(`Failed to load properties (${res.status})`);
         const json = (await res.json()) as ListResponse;
         if (!mounted) return;
@@ -748,7 +725,9 @@ export default function PropertiesPage() {
 
   // No-results recovery: suggest only places that actually have approved stays,
   // never the place the guest just searched.
-  const showNoMatches = !loading && !error && (data?.items?.length ?? 0) === 0 && appliedChips.length > 0;
+  const trip = useMemo(() => readTrip(qp), [qp]);
+  const hasTrip = Boolean(trip.guests || (trip.checkIn && getParam(qp, "rental") !== "long-stay"));
+  const showNoMatches = !loading && !error && (data?.items?.length ?? 0) === 0 && (appliedChips.length > 0 || hasTrip);
   const [topCities, setTopCities] = useState<Array<{ city: string; count: number }> | null>(null);
   useEffect(() => {
     if (!showNoMatches || topCities) return;
@@ -844,6 +823,7 @@ export default function PropertiesPage() {
     next.delete("type");
     if (draft.types.length) next.set("types", draft.types.join(","));
     else next.delete("types");
+    if (!onlyHomes(draft.types)) next.delete("bedrooms");
 
     // amenities
     next.delete("services");
@@ -902,7 +882,7 @@ export default function PropertiesPage() {
 
   const clearFilters = () => {
     const next = new URLSearchParams(qp.toString());
-    ["q","sort","region","district","ward","street","minPrice","maxPrice","types","type","amenities","services","nearbyServices","paymentModes","freeCancellation","groupStay","nearLat","nearLng","radiusKm","city"].forEach((k) => next.delete(k));
+    ["q","sort","region","district","ward","street","minPrice","maxPrice","types","type","bedrooms","amenities","services","nearbyServices","paymentModes","freeCancellation","groupStay","nearLat","nearLng","radiusKm","city",...TRIP_KEYS].forEach((k) => next.delete(k));
     next.set("page", "1");
     router.push(propertiesUrl(next));
     closeFilters();
@@ -935,14 +915,12 @@ export default function PropertiesPage() {
     );
   };
 
-  // One results line for phone and desktop: what is listed, how many, and in
-  // what order. The range only appears when there is more than one page.
   const sortNow = getParam(qp, "sort");
   const rentalChoice = getParam(qp, "rental");
   const rental = rentalChoice === "all" && (getParam(qp, "minPrice") || getParam(qp, "maxPrice") || sortNow === "price_asc" || sortNow === "price_desc")
     ? "nightly" : rentalChoice;
   const browsingEvents = rental === "events";
-  const eventVenues = useEventVenues(browsingEvents);
+  const eventVenues = useEventVenues(true);
   const eventSearch = readEventVenueSearch(qp);
   const updateEventSearch = (update: (params: URLSearchParams) => void) => {
     if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
@@ -956,23 +934,8 @@ export default function PropertiesPage() {
     : sortNow === "price_asc" ? "Lowest price first" : sortNow === "price_desc" ? "Highest price first" : "Newest first";
   const firstShown = (page - 1) * pageSize + 1;
   const lastShown = Math.min(page * pageSize, total);
-  const resultsHeading = (
-    <div className="flex items-end justify-between gap-3 border-0 border-b border-solid border-slate-100 pb-2.5">
-      <div className="min-w-0">
-        <h2 className="m-0 text-[15px] font-semibold tracking-tight text-slate-900">
-          {appliedChips.length > 0 || q ? "Matching stays" : "All stays"}
-        </h2>
-        <p className="m-0 mt-0.5 text-xs text-slate-500">
-          <span className="font-semibold tabular-nums text-slate-700">{total.toLocaleString()}</span> approved {total === 1 ? "stay" : "stays"}
-          {totalPages > 1 && <> · showing <span className="tabular-nums">{firstShown}–{lastShown}</span></>}
-        </p>
-      </div>
-      <p className="m-0 shrink-0 text-right text-xs text-slate-500">
-        {sortLabel}
-        {totalPages > 1 && <span className="hidden sm:inline"> · page {page} of {totalPages}</span>}
-      </p>
-    </div>
-  );
+  const resultsNote = browsingEvents || loading || !total ? undefined
+    : totalPages > 1 ? `${sortLabel}, ${firstShown.toLocaleString("en-US")} to ${lastShown.toLocaleString("en-US")} of ${total.toLocaleString("en-US")}` : sortLabel;
 
   return (
     <main className="relative min-h-screen bg-white text-slate-900 header-offset">
@@ -985,10 +948,10 @@ export default function PropertiesPage() {
                 initial={{ opacity: 0, y: 12 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ duration: 0.4, ease: [0.22, 0.8, 0.32, 1] }}
-                className="relative overflow-hidden rounded-xl px-4 py-4 sm:px-6 sm:py-5"
+                className="relative z-30 rounded-xl px-3.5 py-3 sm:px-5 sm:py-3.5"
                 style={{ background: 'linear-gradient(120deg, #012623 0%, #023a35 55%, #02574f 100%)' }}
               >
-                  <div className="pointer-events-none absolute inset-0" aria-hidden>
+                  <div className="pointer-events-none absolute inset-0 overflow-hidden rounded-xl" aria-hidden>
                     <div className="absolute inset-0" style={{ background: 'radial-gradient(420px circle at 100% 0%, rgba(52,211,153,0.16), transparent 60%)' }} />
                     <div
                       className="absolute inset-0 opacity-[0.12]"
@@ -1002,7 +965,7 @@ export default function PropertiesPage() {
                   </div>
 
                   <div className="relative z-10 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-                    <h1 className="m-0 text-xl font-bold leading-tight tracking-tight text-white sm:text-2xl">
+                    <h1 className="m-0 text-lg font-bold leading-6 tracking-tight text-white sm:text-xl">
                       {q
                         ? <>{`Results for `}<span className="text-emerald-300">&ldquo;{q}&rdquo;</span></>
                         : browsingEvents ? "Find an event venue" : "Find your stay"}
@@ -1011,25 +974,29 @@ export default function PropertiesPage() {
                       <BadgeCheck className="h-3.5 w-3.5 text-emerald-300" aria-hidden />
                       {loading
                         ? 'Loading stays'
-                        : <><span className="font-semibold text-white/90">{total.toLocaleString()}</span>{` verified ${total === 1 ? 'stay' : 'stays'} across Tanzania`}</>}
+                        : <><span className="font-semibold text-white/90">{total.toLocaleString()}</span>{trip.checkIn && rental !== "long-stay" ? ` ${total === 1 ? 'stay' : 'stays'} free on your dates` : ` verified ${total === 1 ? 'stay' : 'stays'} across Tanzania`}</>}
                     </p>}
                   </div>
 
-                  {/* Search bar: field, price order, filters */}
-                  <div className="relative z-10 mt-3 flex items-center gap-1 rounded-lg bg-white p-1 shadow-[0_8px_24px_-12px_rgba(0,0,0,0.55)] sm:mt-4">
-                    <label className="relative flex min-w-0 flex-1 items-center">
-                      <span className="sr-only">{browsingEvents ? "Search event venues" : "Search properties"}</span>
-                      <Search className="pointer-events-none absolute left-3 h-4 w-4 text-slate-400" aria-hidden />
+                  {/* One bar: where, when, who, then price order and filters. On phones when and who sit on a second line. */}
+                  <div className="relative z-20 mt-2 flex flex-wrap items-center rounded-lg has-[[data-days]]:rounded-b-none bg-white shadow-[0_8px_24px_-12px_rgba(0,0,0,0.55)] sm:mt-2.5">
+                    <label className="group/where order-1 flex h-11 min-w-0 flex-1 cursor-text items-center gap-2.5 pl-3.5 pr-2 lg:h-[50px]">
+                      <Search className={`h-[18px] w-[18px] flex-none transition-colors group-focus-within/where:text-[#02665e] ${searchInput ? "text-[#02665e]" : "text-slate-400"}`} aria-hidden />
+                      <span className="min-w-0 flex-1">
+                      <span aria-hidden className="hidden text-[12px] font-bold leading-4 text-[#02665e] lg:block">Where</span>
                       <input
                         type="search"
                         value={searchInput}
                         onChange={(e) => onSearchChange(e.target.value)}
+                        aria-label={browsingEvents ? "Search event venues" : "Search properties"}
                         placeholder={browsingEvents ? "Region, city or venue name" : "Region, city or property name"}
                         enterKeyHint="search"
-                        className="box-border h-10 w-full min-w-0 rounded-md border-0 bg-transparent pl-9 pr-2 text-[14px] text-slate-900 outline-none placeholder:text-slate-400"
+                        className="box-border h-10 w-full min-w-0 border-0 bg-transparent p-0 text-[14px] text-slate-900 outline-none [font-family:inherit] placeholder:text-slate-500 lg:h-5 lg:leading-5"
                       />
+                      </span>
                     </label>
 
+                    <div className={`flex flex-none items-center gap-1 p-1 lg:pr-2 ${browsingEvents ? "order-2" : "order-2 lg:order-4 lg:border-0 lg:border-l lg:border-solid lg:border-slate-200/80 lg:pl-2"}`}>
                     {browsingEvents ? (
                       <EventVenueSearchControls
                         data={eventVenues}
@@ -1056,7 +1023,7 @@ export default function PropertiesPage() {
                         <button
                           type="button"
                           onClick={() => setSort(nextSort(cur))}
-                          className={`flex h-10 flex-none items-center justify-center gap-1.5 rounded-md border-0 px-2.5 text-[13px] font-semibold [font-family:inherit] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#02665e]/30 sm:px-3 ${
+                          className={`flex h-9 flex-none items-center justify-center gap-1.5 rounded-md border-0 px-2.5 text-[13px] font-semibold [font-family:inherit] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#02665e]/30 sm:px-3 ${
                             cur ? "bg-[#02665e]/[0.08] text-[#02665e]" : "bg-transparent text-slate-600 hover:bg-slate-100"
                           }`}
                           aria-label={label}
@@ -1075,7 +1042,7 @@ export default function PropertiesPage() {
                       onClick={openFilters}
                       aria-label={appliedChips.length > 0 ? `Filters, ${appliedChips.length} applied` : "Filters"}
                       title="Filters"
-                      className="relative flex h-10 flex-none items-center justify-center gap-1.5 rounded-md border-0 bg-[#02665e] px-3 text-[13px] font-semibold text-white [font-family:inherit] transition-colors hover:bg-[#014e47] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#02665e]/40 sm:px-4"
+                      className="relative flex h-9 flex-none items-center justify-center gap-1.5 rounded-md border-0 bg-[#02665e] px-3 text-[13px] font-semibold text-white [font-family:inherit] transition-colors hover:bg-[#014e47] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#02665e]/40 sm:px-4"
                     >
                       <SlidersHorizontal className="h-4 w-4" aria-hidden />
                       <span className="hidden sm:inline">Filters</span>
@@ -1087,7 +1054,20 @@ export default function PropertiesPage() {
                     </button>
                     </>}
                   </div>
+                  {!browsingEvents && (
+                    <TripPicker
+                      trip={trip}
+                      showDates={rental !== "long-stay"}
+                      onChange={(chosen) => {
+                        const next = writeTrip(new URLSearchParams(qp.toString()), chosen);
+                        next.set("page", "1");
+                        router.push(propertiesUrl(next), { scroll: false });
+                      }}
+                    />
+                  )}
+                  </div>
 
+                  {/* Kinds of stay; once only homes are searched they give way to the home finder. */}
                   {/* One-tap type picks: toggles the same `types` filter the Filters panel sets */}
                   {!browsingEvents && (() => {
                     const active = parseTypesParam(qp);
@@ -1100,31 +1080,72 @@ export default function PropertiesPage() {
                       next.delete("type");
                       if (set.size) next.set("types", [...set].join(","));
                       else next.delete("types");
-                      router.push(propertiesUrl(next));
+                      if (!onlyHomes([...set])) next.delete("bedrooms");
+                      router.push(propertiesUrl(next), { scroll: false });
                     };
                     const QUICK = ["HOTEL", "LODGE", "GUEST_HOUSE", "APARTMENT", "VILLA", "HOMESTAY"];
+                    const change = (update: (next: URLSearchParams) => void) => {
+                      const next = new URLSearchParams(qp.toString());
+                      next.set("page", "1");
+                      update(next);
+                      router.push(propertiesUrl(next), { scroll: false });
+                    };
+                    const homes = onlyHomes(active);
+                    const extras = parseAmenitiesParam(qp) as string[];
                     return (
-                      <div className="relative z-10 -mx-1 mt-3 flex gap-1.5 overflow-x-auto px-1 pb-0.5 [scrollbar-width:none]" role="group" aria-label="Quick property types">
+                      <MotionConfig reducedMotion="user">
+                      <div className="relative z-10 grid pt-2.5 [&>*]:col-start-1 [&>*]:row-start-1">
+                      <AnimatePresence initial={false}>
+                      {homes ? (
+                      <motion.div key="home" exit={{ opacity: 0, transition: { duration: 0.12 } }} className="-mx-1 min-w-0 overflow-x-auto px-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                          <HomeFinder
+                            name={active.map((key) => PROPERTY_TYPES.find((t) => t.key === key)?.label ?? key).join(" or ")}
+                            layoutId={`kind-${active[0]}`}
+                            size={getParam(qp, "bedrooms")}
+                            sizes={data?.sizes}
+                            extras={extras}
+                            onSize={(bedrooms) => change((next) => setOrDelete(next, "bedrooms", bedrooms))}
+                            onExtra={(tag) => change((next) => {
+                              const chosen = extras.includes(tag) ? extras.filter((one) => one !== tag) : [...extras, tag];
+                              next.delete("services");
+                              setOrDelete(next, "amenities", chosen.join(","));
+                            })}
+                            onLeave={() => change((next) => {
+                              // What was asked of a home does not follow the guest to the hotels.
+                              ["type", "types", "bedrooms", "services"].forEach((key) => next.delete(key));
+                              setOrDelete(next, "amenities", extras.filter((one) => !HOME_EXTRAS.some(({ tag }) => tag === one)).join(","));
+                            })}
+                          />
+                      </motion.div>
+                      ) : (
+                      <motion.div key="kinds" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, transition: { duration: 0.14 } }} transition={{ duration: 0.25 }} className="min-w-0">
+                      <div className="-mx-1 flex gap-1.5 overflow-x-auto px-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" role="group" aria-label="Quick property types">
                         {QUICK.map((key) => {
                           const on = active.includes(key);
                           const label = PROPERTY_TYPES.find((t) => t.key === key)?.label ?? key;
                           return (
-                            <button
+                            <motion.button
+                              layoutId={`kind-${key}`}
                               key={key}
                               type="button"
                               aria-pressed={on}
                               onClick={() => toggleType(key)}
-                              className={`h-8 flex-none rounded-md border border-solid px-3 text-[12.5px] font-semibold [font-family:inherit] transition-colors ${
+                              className={`h-8 flex-none whitespace-nowrap rounded-md border border-solid px-3 text-[12.5px] font-semibold [font-family:inherit] transition-colors ${
                                 on
                                   ? "border-white bg-white text-[#02665e]"
                                   : "border-white/20 bg-white/[0.06] text-white/85 hover:border-white/40 hover:bg-white/10 hover:text-white"
                               }`}
                             >
                               {label}
-                            </button>
+                            </motion.button>
                           );
                         })}
                       </div>
+                      </motion.div>
+                      )}
+                      </AnimatePresence>
+                      </div>
+                      </MotionConfig>
                     );
                   })()}
               </motion.div>
@@ -1132,115 +1153,32 @@ export default function PropertiesPage() {
             </div>
           </div>
 
-          <SectionSeparator pillLabel="Browse" className="my-5" />
+          {/* Stays opened before; the property page remembers them */}
+          {appliedChips.length === 0 && !hasTrip && !q && <RecentStays systemCommission={systemCommission} resultsHref={resultsHref} />}
 
-          {/* One switcher: thin dividers between options, hidden beside the selected one. "All stays" needs no icon. */}
-          <div role="group" aria-label="What to browse" className="mb-4 inline-flex max-w-full items-center overflow-x-auto rounded-md border border-solid border-slate-200 bg-white p-1 [scrollbar-width:none]">
-            {([
-              { key: "all", label: "All stays", Icon: null },
-              { key: "nightly", label: "Nightly", Icon: BedDouble },
-              { key: "long-stay", label: "Long stays", Icon: CalendarRange },
-              { key: "events", label: "Event venues", Icon: PartyPopper },
-            ] as const).map(({ key, label, Icon }, i, all) => (
-              <Fragment key={key}>
-              {i > 0 && (
-                <span
-                  aria-hidden
-                  className={`mx-0.5 h-4 w-px flex-none transition-opacity ${rental === key || rental === all[i - 1].key ? "bg-transparent" : "bg-slate-200"}`}
-                />
-              )}
-              <button
-                type="button"
-                aria-pressed={rental === key}
-                onClick={() => {
-                  const next = new URLSearchParams(qp.toString());
-                  next.set("rental", key);
-                  next.set("page", "1");
-                  next.delete("minPrice");
-                  next.delete("maxPrice");
-                  if (sortNow === "price_asc" || sortNow === "price_desc") next.delete("sort");
-                  router.push(propertiesUrl(next));
-                }}
-                className={`inline-flex min-h-9 flex-none cursor-pointer items-center gap-1.5 whitespace-nowrap rounded border-0 px-3.5 text-sm font-semibold [font-family:inherit] transition-colors ${rental === key ? "bg-[#02665e] text-white" : "bg-transparent text-slate-600 hover:bg-slate-50 hover:text-[#02665e]"}`}
-              >
-                {Icon ? <Icon className={`size-4 shrink-0 ${rental === key ? "" : "text-slate-400"}`} aria-hidden /> : null}
-                {label}
-              </button>
-              </Fragment>
-            ))}
+          <div className="mb-2 mt-3">
+            <BrowseTabs
+              search={qp.toString()}
+              active={rental}
+              total={loading || error ? null : total}
+              venues={eventVenues && !eventVenues.failed ? matchingVenues(eventVenues.venues, q, eventSearch.filters).fits.length : null}
+              note={resultsNote}
+              onChoose={(params) => router.push(propertiesUrl(params), { scroll: false })}
+            />
           </div>
 
           {/* Event venues are their own browse mode, not stays: own finder and venue cards. */}
           {browsingEvents ? <EventVenuesBrowse query={q} resultsHref={resultsHref} data={eventVenues} {...eventSearch} /> : (<>
-          {/* Filters row */}
-          <div className="flex flex-col gap-3">
-
-
-            {/* Applied filter chips */}
-            {appliedChips.length > 0 && (
-              <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-slate-200/80 bg-gradient-to-r from-white to-slate-50/90 p-2 shadow-sm">
-                {appliedChips.map((c) => (
-                  <button
-                    key={c.key}
-                    type="button"
-                    onClick={c.onRemove}
-                    className={`group inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-semibold transition-all ${
-                      c.key === "q"
-                        ? "border-cyan-200 bg-cyan-50 text-cyan-900 hover:border-cyan-300 hover:bg-cyan-100"
-                        : "border-slate-200 bg-white text-slate-800 hover:border-slate-300 hover:bg-slate-50"
-                    }`}
-                    title="Remove filter"
-                  >
-                    {c.key === "q" && <Search className="w-3.5 h-3.5 text-cyan-600" />}
-                    <span className="truncate max-w-[14rem]">{c.label}</span>
-                    <X className="w-3.5 h-3.5 text-slate-500 group-hover:text-slate-700" />
-                  </button>
-                ))}
-                <button
-                  type="button"
-                  onClick={() => clearFilters()}
-                  className="ml-auto inline-flex items-center gap-1.5 rounded-full border border-rose-200 bg-rose-50 px-3.5 py-1.5 text-xs font-semibold text-rose-700 transition-colors hover:border-rose-300 hover:bg-rose-100"
-                >
-                  <SearchX className="w-3.5 h-3.5" />
-                  Reset filters
+          {/* What the list is narrowed to; each part comes off on its own */}
+          {appliedChips.length > 0 && (
+            <div className="mb-4 flex flex-wrap items-center gap-2">
+              {appliedChips.map((c) => (
+                <button key={c.key} type="button" onClick={c.onRemove} aria-label={`Remove ${c.label}`} className="group inline-flex h-8 max-w-full cursor-pointer items-center gap-1.5 rounded-full border-0 bg-[#e6f1ee] pl-3 pr-2 text-[13px] font-semibold text-[#07574f] [font-family:inherit] transition-colors hover:bg-[#d3e6e1]">
+                  <span className="max-w-[14rem] truncate">{c.label}</span>
+                  <X className="h-3.5 w-3.5 flex-none" aria-hidden />
                 </button>
-              </div>
-            )}
-          </div>
-
-          {/* ── Recently Viewed Properties ── */}
-          {recentProperties.length > 0 && !loading && appliedChips.length === 0 && !q && (
-            <div className="rounded-2xl border border-amber-100/80 bg-amber-50/40 p-3 sm:p-4 space-y-3">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <span className="inline-flex items-center justify-center w-6 h-6 rounded-lg bg-white border border-amber-200/70 shadow-sm">
-                    <Clock className="w-3 h-3 text-amber-500" />
-                  </span>
-                  <span className="text-[11px] font-bold text-amber-700/80 uppercase tracking-wider">Recently viewed</span>
-                </div>
-                <button
-                  type="button"
-                  onClick={clearRecentProperties}
-                  className="text-[11px] font-medium text-slate-400 hover:text-rose-500 transition-colors"
-                >
-                  Clear all
-                </button>
-              </div>
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-                {recentProperties.map((rp) => (
-                  <div key={rp.slug} className="relative">
-                    <PublicApprovedPropertyCard p={rp} systemCommission={systemCommission} resultsHref={resultsHref} />
-                    <button
-                      type="button"
-                      onClick={() => removeRecentProperty(rp.slug)}
-                      className="absolute top-2 right-2 z-10 p-1 rounded-full bg-white/80 backdrop-blur-sm border border-slate-200 shadow-sm hover:bg-red-50 hover:border-red-200 transition-all"
-                      aria-label={`Remove ${rp.title}`}
-                    >
-                      <X className="w-3 h-3 text-slate-500 hover:text-red-500" />
-                    </button>
-                  </div>
-                ))}
-              </div>
+              ))}
+              {appliedChips.length > 1 && <button type="button" onClick={() => clearFilters()} className="h-8 cursor-pointer border-0 bg-transparent px-1.5 text-[13px] font-semibold text-slate-600 [font-family:inherit] hover:text-[#02665e] hover:underline">Clear all</button>}
             </div>
           )}
 
@@ -1279,7 +1217,8 @@ export default function PropertiesPage() {
 
           {showNoMatches && (() => {
             const searched = getParam(qp, "q") || getParam(qp, "city");
-            const onlySearch = appliedChips.length === 1 && Boolean(searched);
+            const onlySearch = appliedChips.length === 1 && Boolean(searched) && !hasTrip;
+            const onlyTrip = !appliedChips.length && hasTrip;
             const searchedLc = searched.toLowerCase();
             const places = (topCities ?? [])
               .filter((c) => {
@@ -1306,11 +1245,13 @@ export default function PropertiesPage() {
                       <SearchX className="h-6 w-6 text-brand" />
                     </div>
                     <h3 className="text-lg font-bold text-slate-900 sm:text-xl">
-                      {searched ? <>No stays found for &ldquo;{searched}&rdquo;</> : "No stays match your filters"}
+                      {searched ? <>No stays found for &ldquo;{searched}&rdquo;</> : onlyTrip ? (trip.checkIn ? "No stays are free for this trip" : "No stay sleeps that many together") : "No stays match your filters"}
                     </h3>
                     <p className="mx-auto mt-2 max-w-md text-sm leading-relaxed text-slate-500">
                       {onlySearch
                         ? "Check the spelling, try a nearby area, or pick one of the places below."
+                        : onlyTrip ? "Try other dates or fewer guests above."
+                        : hasTrip ? "Try other dates, fewer guests or fewer filters."
                         : "Try removing a filter above, or pick one of the places below."}
                     </p>
                     <button
@@ -1318,7 +1259,7 @@ export default function PropertiesPage() {
                       onClick={() => clearFilters()}
                       className="mt-5 inline-flex items-center justify-center gap-2 rounded-xl border-0 bg-brand px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-brand-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 [font-family:inherit]"
                     >
-                      {onlySearch ? "Clear search" : "Clear all filters"}
+                      {onlySearch ? "Clear search" : onlyTrip ? "See all stays" : "Clear all filters"}
                       <ArrowRight className="h-4 w-4" />
                     </button>
                   </div>
@@ -1360,7 +1301,7 @@ export default function PropertiesPage() {
             );
           })()}
 
-          {!loading && !error && (data?.items?.length ?? 0) === 0 && appliedChips.length === 0 && (
+          {!loading && !error && (data?.items?.length ?? 0) === 0 && appliedChips.length === 0 && !hasTrip && (
             <motion.div
               initial={{ opacity: 0, y: 12 }}
               animate={{ opacity: 1, y: 0 }}
@@ -1451,8 +1392,6 @@ export default function PropertiesPage() {
             <>
               {/* ── Mobile ── */}
               <div className="sm:hidden space-y-4">
-                {resultsHeading}
-
                 {/* Phones: a plain two-column grid, so every stay is visible while scrolling down */}
                 <div className="grid grid-cols-2 gap-3">
                   {(data?.items ?? []).map((p, idx) => (
@@ -1463,7 +1402,6 @@ export default function PropertiesPage() {
                       whileInView={{ opacity: 1, y: 0 }}
                       viewport={{ once: true, amount: 0.2 }}
                       transition={{ duration: 0.3, delay: (idx % 2) * 0.04, ease: [0.22, 0.8, 0.32, 1] }}
-                      onClick={() => addRecentProperty(p)}
                     >
                       <PublicApprovedPropertyCard
                         p={p}
@@ -1479,7 +1417,6 @@ export default function PropertiesPage() {
               </div>
 
               {/* ── Desktop: full grid (all items) ── */}
-              <div className="mb-4 hidden sm:block">{resultsHeading}</div>
               <div className="hidden sm:grid grid-cols-2 lg:grid-cols-5 gap-5">
                 {(data?.items ?? []).map((p, idx) => (
                   <motion.div
@@ -1487,7 +1424,6 @@ export default function PropertiesPage() {
                     initial={{ opacity: 0, y: 20 }}
                     animate={{ opacity: 1, y: 0 }}
                     transition={{ duration: 0.40, delay: Math.min(idx, 9) * 0.06, ease: [0.2, 0.8, 0.2, 1] }}
-                    onClick={() => addRecentProperty(p)}
                   >
                     <PublicApprovedPropertyCard
                       p={p}

@@ -72,6 +72,7 @@ type OperatorVerification = {
   certificateId: string;
   approvedAt: string | null;
   verificationUrl: string | null;
+  checks: string[];
 };
 
 type VehicleAsset = {
@@ -346,6 +347,7 @@ export function OperatorProfilePreviewScreen({
                 certificateId: verification.certificateId,
                 approvedAt: typeof verification.approvedAt === "string" ? verification.approvedAt : null,
                 verificationUrl: typeof verification.verificationUrl === "string" ? verification.verificationUrl : null,
+                checks: Array.isArray(verification.checks) ? verification.checks.filter((check: unknown): check is string => typeof check === "string") : [],
               }
             : null,
         );
@@ -1130,6 +1132,7 @@ export function OperatorProfilePreviewScreen({
               certificateId: operatorVerification.certificateId,
               approvedAt: operatorVerification.approvedAt,
               verificationUrl: operatorVerification.verificationUrl,
+              checks: operatorVerification.checks,
             } : null}
             bookingKey={isPublicPreview && effectiveAgentId > 0 ? publicAgentKey : null}
             recommendedTour={recommendedTour}

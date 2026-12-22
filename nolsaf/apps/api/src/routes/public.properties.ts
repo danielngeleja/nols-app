@@ -13,9 +13,11 @@ import { nightlyPriceOptions, serviceTagSet, toPublicCard, toPublicDetail } from
 import { publicEventHireView, publicEventMultiDayEstimates } from "../lib/eventHirePublic.js";
 import { Prisma } from "@prisma/client";
 import QRCode from "qrcode";
+import { homeUnits, parseSize, sizeBucket } from "../lib/homeSizes.js";
 import { withCache, cacheKeys, cacheTags, measureTime, publicCacheKey } from "../lib/performance.js";
 import { REAL_BOOKING_STATUSES } from "../lib/bookingStatus.js";
 import { calculateAvailability } from "../lib/availabilityCalculator.js";
+import { freeRoomsOf, freeStays, parseStayDates, STAY_AVAILABILITY_SELECT, type StayAvailability } from "../lib/stayAvailability.js";
 import { publicAvailabilityRoomFilter } from "../lib/publicAvailabilityFilter.js";
 import { signPropertyVerificationToken, verifyPropertyVerificationToken } from "../lib/propertyVerificationToken.js";
 import {
@@ -48,6 +50,16 @@ const limitPaymentGuide = rateLimitWithRedis({
   limit: 30,
   standardHeaders: "draft-7",
   legacyHeaders: false,
+});
+
+// A search with dates checks every matching stay's calendar, so it costs more than plain browsing.
+const limitDatedSearch = rateLimitWithRedis({
+  windowMs: 60_000,
+  limit: process.env.NODE_ENV === "production" ? 120 : 10_000,
+  standardHeaders: "draft-7",
+  legacyHeaders: false,
+  message: { error: "Too many searches. Please wait a moment." },
+  skip: (req) => !req.query.checkIn,
 });
 
 const router = Router();
@@ -344,7 +356,9 @@ async function resolveLegacyPhotoUrls(propertyId: number, limit = 24): Promise<s
  * GET /api/public/properties
  * Public browse/search endpoint for APPROVED properties only.
  */
-async function browseCards(rows: Array<any>, monthlySearch: boolean, matchedRents?: Map<number, number>) {
+type MatchedUnits = Map<number, { bedrooms: number; price: number | null }>;
+
+async function browseCards(rows: Array<any>, monthlySearch: boolean, matchedRents?: Map<number, number>, matchedUnits?: MatchedUnits) {
   const ids = rows.map((row) => Number(row.id));
   if (!ids.length) return attachReviewRatings(rows.map(toPublicCard));
 
@@ -364,7 +378,10 @@ async function browseCards(rows: Array<any>, monthlySearch: boolean, matchedRent
     const terms = byProperty.get(Number(row.id));
     const rent = matchedRents?.get(Number(row.id));
     const card = toBrowseCard(row, terms && rent ? { ...terms, monthlyRent: new Prisma.Decimal(rent) } : terms, inspected.has(Number(row.id)), monthlySearch);
-    return card ? [card] : [];
+    const unit = matchedUnits?.get(Number(row.id));
+    if (!card || !unit) return card ? [card] : [];
+    // The size they asked for, at that size's price, not the cheapest thing at the address.
+    return [{ ...card, matchedBedrooms: unit.bedrooms, basePrice: card.rentalMode === "NIGHTLY" ? unit.price ?? card.basePrice : card.basePrice }];
   }));
 }
 
@@ -412,11 +429,16 @@ const listPublicProperties: RequestHandler = async (req, res) => {
   const furnishing = isLongStay && ["FURNISHED", "SEMI", "UNFURNISHED"].includes(furnishingParam) ? furnishingParam : undefined;
   const bedroomsParam = Number(req.query.minBedrooms);
   const minBedrooms = isLongStay && Number.isInteger(bedroomsParam) && bedroomsParam > 0 ? bedroomsParam : undefined;
+  const size = parseSize(req.query.bedrooms);
+  const wantsSizes = req.query.sizes === "1";
   const monthsParam = Number(req.query.leaseMonths);
   const leaseMonths = isLongStay && Number.isInteger(monthsParam)
     && monthsParam >= LONG_STAY_TERM_MONTHS[0] && monthsParam <= LONG_STAY_MAX_TERM_MONTHS ? monthsParam : undefined;
   const noDeposit = isLongStay && req.query.noDeposit === "true";
   const inspectedOn = isLongStay && req.query.inspectedOnly === "true" ? todayInEat() : undefined;
+  // Dates only mean something for stays sold by the night; monthly homes are asked for, not booked.
+  const stayDates = isLongStay ? null : parseStayDates(req.query.checkIn, req.query.checkOut);
+  if (stayDates === "invalid") return res.status(400).json({ error: "invalid_dates" });
   const hasLongStayFilters = Boolean(rentCurrency || furnishing || minBedrooms || leaseMonths || noDeposit || inspectedOn);
 
   const where: any = {
@@ -604,7 +626,9 @@ const listPublicProperties: RequestHandler = async (req, res) => {
   }
 
   if (guests !== undefined) {
-    where.maxGuests = { gte: guests };
+    // No limit written down is no limit, the same as at booking.
+    where.AND = Array.isArray(where.AND) ? where.AND : [];
+    where.AND.push({ OR: [{ maxGuests: { gte: guests } }, { maxGuests: null }, { maxGuests: 0 }] });
   }
 
   // Nearby filter (lat/lng required)
@@ -617,6 +641,67 @@ const listPublicProperties: RequestHandler = async (req, res) => {
       { latitude: { gte: box.minLat, lte: box.maxLat } },
       { longitude: { gte: box.minLng, lte: box.maxLng } }
     );
+  }
+
+  // Dates: only stays with a room to sell for every night asked for.
+  let free: Map<number, StayAvailability> | undefined;
+  if (stayDates) {
+    try {
+      const candidates = await prisma.property.findMany({ where: { AND: [where, { rentalMode: "NIGHTLY" }] }, select: STAY_AVAILABILITY_SELECT });
+      free = await freeStays(candidates, stayDates, guests);
+    } catch (e) {
+      console.error("[public.properties] dates filter failed", e);
+      return res.status(500).json({ error: "availability_unavailable" });
+    }
+    if (!free.size) return res.json({ items: [], total: 0, page, pageSize, ...(wantsSizes ? { sizes: {} } : {}) });
+    where.id = { in: [...free.keys()] };
+  }
+
+  // Bedrooms: match the unit itself, so size and price belong to the same home.
+  // `sizes` says how many places have each size, for the choices on the page.
+  const matchedUnits: MatchedUnits = new Map();
+  let sizes: Record<string, number> | undefined;
+  let idsByPrice: number[] | undefined;
+  if (size !== undefined || wantsSizes) {
+    const candidates = await prisma.property.findMany({ where, select: {
+      id: true, rentalMode: true, basePrice: true, totalBedrooms: true, roomsSpec: true,
+      longStayListing: { select: { roomCode: true, addonRooms: true, monthlyRent: true } },
+    } });
+    const lo = minPrice ?? 0, hi = maxPrice ?? Infinity;
+    sizes = {};
+    for (const p of candidates) {
+      let units = homeUnits(p);
+      if (isLongStay) {
+        const listing = p.longStayListing;
+        const lines = listing ? addonLines(listing) : null;
+        const rooms = roomsSpecEntries(p.roomsSpec);
+        units = lines
+          ? lines.flatMap((line) => {
+              const room = rooms.find((r: any) => effectiveRoomSelectionCode(r) === line.roomCode);
+              return room ? homeUnits({ roomsSpec: [room], totalBedrooms: rooms.length === 1 ? p.totalBedrooms : null }).map((unit) => ({ ...unit, price: line.monthlyRent })) : [];
+            })
+          : units.slice(0, 1).map((unit) => ({ ...unit, price: Number(listing?.monthlyRent) || null }));
+      }
+      const answer = free?.get(p.id);
+      if (answer) units = units.filter((unit) => freeRoomsOf(answer, unit.code, p.roomsSpec) !== 0);
+      if (hasPriceRange) units = units.filter((unit) => unit.price != null && unit.price >= lo && unit.price <= hi);
+      for (const bucket of new Set(units.map((unit) => sizeBucket(unit.bedrooms)))) sizes[bucket] = (sizes[bucket] ?? 0) + 1;
+      if (size === undefined) continue;
+      const best = units.filter((unit) => sizeBucket(unit.bedrooms) === size).sort((a, b) => (a.price ?? Infinity) - (b.price ?? Infinity))[0];
+      if (!best) continue;
+      matchedUnits.set(p.id, best);
+      if (isLongStay && best.price != null) matchedRents.set(p.id, best.price);
+    }
+    if (size !== undefined) {
+      if (!matchedUnits.size) return res.json({ items: [], total: 0, page, pageSize, ...(wantsSizes ? { sizes } : {}) });
+      where.id = { in: [...matchedUnits.keys()] };
+      if (priceDirection && !isLongStay) {
+        const turn = priceDirection === "asc" ? 1 : -1;
+        idsByPrice = [...matchedUnits].sort(([idA, a], [idB, b]) => a.price == null || b.price == null
+          ? Number(a.price == null) - Number(b.price == null) || idB - idA
+          : (a.price - b.price) * turn || idB - idA).map(([id]) => id).slice(skip, skip + pageSize);
+      }
+    }
   }
 
   const orderBy: any[] = [];
@@ -636,6 +721,9 @@ const listPublicProperties: RequestHandler = async (req, res) => {
       minPrice, maxPrice, guests,
       nearLat, nearLng, radiusKm,
       page, pageSize, sort, rental,
+      ...(size !== undefined ? { size } : {}),
+      // Keyed by what is free now, not by the dates, so a room that sells drops out at once.
+      ...(free ? { free: [...free.keys()].sort((a, b) => a - b), dated: [req.query.checkIn, req.query.checkOut] } : {}),
       ...(hasLongStayFilters ? { rentCurrency, furnishing, minBedrooms, leaseMonths, noDeposit, inspectedOn } : {}),
     });
 
@@ -648,7 +736,7 @@ const listPublicProperties: RequestHandler = async (req, res) => {
 
           try {
             const isParkBrowse =
-              !isLongStay && !hasLongStayFilters &&
+              !isLongStay && !hasLongStayFilters && size === undefined && !stayDates &&
               !!tourismSiteSlug &&
               !q &&
               !region &&
@@ -666,7 +754,7 @@ const listPublicProperties: RequestHandler = async (req, res) => {
               sort !== "price_desc";
 
             const isSimpleBrowse =
-              !isLongStay && !hasLongStayFilters &&
+              !isLongStay && !hasLongStayFilters && size === undefined && !stayDates &&
               !q &&
               !region &&
               !district &&
@@ -684,7 +772,7 @@ const listPublicProperties: RequestHandler = async (req, res) => {
               sort !== "price_desc";
 
             const isLatestApprovedTypeBrowse =
-              !isLongStay && !hasLongStayFilters &&
+              !isLongStay && !hasLongStayFilters && size === undefined && !stayDates &&
               sort === "latest_approved" &&
               types.length > 0 &&
               !q &&
@@ -900,10 +988,7 @@ const listPublicProperties: RequestHandler = async (req, res) => {
             } else {
               const [dbItems, cnt] = await Promise.all([
                 prisma.property.findMany({
-                  where,
-                  skip,
-                  take: pageSize,
-                  orderBy,
+                  ...(idsByPrice ? { where: { id: { in: idsByPrice } } } : { where, skip, take: pageSize, orderBy }),
                   select: {
                     id: true,
                     nrmsBookingKey: true,
@@ -929,6 +1014,7 @@ const listPublicProperties: RequestHandler = async (req, res) => {
                 prisma.property.count({ where }),
               ]);
               items = dbItems as any[];
+              if (idsByPrice) items.sort((a, b) => idsByPrice.indexOf(a.id) - idsByPrice.indexOf(b.id));
               total = cnt as number;
               // Resolve primary images for all filtered results in one query.
               const imgMap = await batchResolvePrimaryImages(
@@ -974,7 +1060,7 @@ const listPublicProperties: RequestHandler = async (req, res) => {
                 (fbItems as any[]).map((p: any) => Number(p.id)).filter((n: number) => Number.isFinite(n))
               );
               const fbItemsWithImages = applyPrimaryImages(fbItems as any[], fbImgMap);
-              const dto = await browseCards(fbItemsWithImages, isLongStay, matchedRents);
+              const dto = await browseCards(fbItemsWithImages, isLongStay, matchedRents, matchedUnits);
               return {
                 items: dto,
                 total: fbCnt as number,
@@ -1023,7 +1109,7 @@ const listPublicProperties: RequestHandler = async (req, res) => {
             total = minCnt as number;
           }
 
-          const dto = await browseCards(items, isLongStay, matchedRents);
+          const dto = await browseCards(items, isLongStay, matchedRents, matchedUnits);
           return { items: dto, total, page, pageSize };
         },
         {
@@ -1039,7 +1125,7 @@ const listPublicProperties: RequestHandler = async (req, res) => {
     // Redis caching (withCache) still provides performance benefits.
     res.set('Cache-Control', 'no-store');
     
-    return res.json(result);
+    return res.json(wantsSizes ? { ...(result as object), sizes } : result);
   } catch (err: any) {
     console.error("public.properties.list failed", err);
     if (err instanceof Prisma.PrismaClientKnownRequestError && (err.code === "P2021" || err.code === "P2022")) {
@@ -1248,7 +1334,7 @@ const getPublicProperty: RequestHandler = async (req, res) => {
   }
 };
 
-router.get("/", listPublicProperties);
+router.get("/", limitDatedSearch as RequestHandler, listPublicProperties);
 
 /**
  * GET /api/public/properties/home-summary

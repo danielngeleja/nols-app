@@ -492,7 +492,7 @@ function SubmittedProfileCard({
   const trackRef = useRef<HTMLDivElement>(null);
   const companyName = String(profile.companyName || "Submitted tour profile");
   const classified = profile.classifiedPhotos && typeof profile.classifiedPhotos === "object" ? (profile.classifiedPhotos as Record<string, unknown>) : {};
-  const photos = [...stringList(classified.attractions), ...stringList(classified.proof), ...stringList(classified.office), ...stringList(classified.vehicles)].slice(0, 6);
+  const photos = [...stringList(classified.attractions), ...stringList(classified.proof).filter((url) => !url.includes("/agent-documents/")), ...stringList(classified.office), ...stringList(classified.vehicles)].slice(0, 6);
   const services = [...stringList(profile.services), ...stringList(profile.addOns), ...stringList(profile.tourismTypes)].filter((item, index, arr) => item && arr.indexOf(item) === index);
   const packages = Array.isArray(profile.packageItems) ? profile.packageItems : [];
   const packagePrices = packages
@@ -1400,7 +1400,7 @@ function AdminAgentDetail({ agentId }: { agentId: number }) {
   };
   const profilePhotos = (() => {
     const c = submittedProfileRaw.classifiedPhotos && typeof submittedProfileRaw.classifiedPhotos === "object" ? submittedProfileRaw.classifiedPhotos as Record<string, unknown> : {};
-    return Object.values(c).reduce<number>((n, v) => n + stringList(v).length, 0);
+    return Object.values(c).reduce<number>((n, v) => n + stringList(v).filter((url) => !url.includes("/agent-documents/")).length, 0);
   })();
   const profilePackages = Array.isArray(submittedProfileRaw.packageItems) ? submittedProfileRaw.packageItems.length : 0;
   const profileServices = new Set([...stringList(submittedProfileRaw.services), ...stringList(submittedProfileRaw.addOns), ...stringList(submittedProfileRaw.tourismTypes)]).size;

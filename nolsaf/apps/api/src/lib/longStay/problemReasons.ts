@@ -81,6 +81,13 @@ export const reasonOf = (code: string): Reason | null => (PROBLEM_REASONS as Rec
 const TOLD_TO_LANDLORD = new Set(["REPAIRS", "UTILITIES"]);
 export const landlordMayKnow = (code: string | null | undefined) => Boolean(code && TOLD_TO_LANDLORD.has(code));
 
+/**
+ * Reports the other side may be asked to answer, so they are told what was
+ * reported. Danger, harassment, money and "something else" are never here.
+ */
+const ASK_OTHER_SIDE = new Set(["KEYS_NOT_GIVEN", "NOT_AS_LISTED", "REPAIRS", "UTILITIES", "TENANT_NO_SHOW", "BALANCE_UNPAID", "RENT_LATE", "RULES_BROKEN", "OVER_OCCUPIED"]);
+export const mayAskOtherSide = (code: string | null | undefined) => Boolean(code && ASK_OTHER_SIDE.has(code));
+
 export function problemLabel(code: string | null | undefined): string | null {
   return code ? reasonOf(code)?.label ?? null : null;
 }

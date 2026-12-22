@@ -35,6 +35,8 @@ import { checkAdvanceExposure } from "../lib/tourPayoutControls.js";
 import { classifyOperatorCaseResponsibility } from "../lib/tourCaseResponsibility.js";
 import { operatorPackageRegister, reconcileTourPackages } from "../lib/operatorPackages.js";
 import { OPERATOR_CONTRACT_CURRENT_VERSION, effectiveOperatorContractVersion, loadOperatorContractTemplate } from "../lib/operatorContract.js";
+import { readableOperatorDocumentUrl } from "../lib/operatorDocumentFiles.js";
+import { withoutDocumentPhotos } from "../lib/operatorPublicProfile.js";
 import { photoLimitBreaches, photoLimitMessage } from "../lib/operatorPhotoLimits.js";
 import { customerRecordReference, isCustomerRecordReference, matchesCustomerRecordReference } from "../lib/customerBookingReference.js";
 import { previewRecoveryDeductions } from "../lib/tourRecoveryOffset.js";
@@ -1186,7 +1188,8 @@ router.get(
     // Sync checklist-facing document proof fields from canonical UserDocument records.
     // The web checklist writes to /api/account/documents, so /api/agent/me should expose
     // those uploads under operatorProfile.documentProofs for consistent UI hydration.
-    const operatorProfile = ((agent as any).operatorProfile ?? {}) as Record<string, any>;
+    // Documents are never photos: older profiles had both in one list.
+    const operatorProfile = withoutDocumentPhotos(((agent as any).operatorProfile ?? {}) as Record<string, any>);
     try {
       if ((prisma as any).userDocument && agent.user?.id) {
         const docs = await prisma.userDocument.findMany({
@@ -1238,7 +1241,7 @@ router.get(
             id: doc.id,
             type: doc.type,
             reason: doc.reason || null,
-            url: String(doc.url),
+            url: readableOperatorDocumentUrl(String(doc.url)),
             status: String(doc.status || "PENDING").toUpperCase(),
             uploadedAt: String(md.uploadedAt || doc.createdAt?.toISOString?.() || ""),
             approvedAt: md.approvedAt ? String(md.approvedAt) : null,
@@ -1256,21 +1259,7 @@ router.get(
           ...(toProof(nationalIdDoc) ? { nationalId: toProof(nationalIdDoc) } : null),
         };
 
-        const existingClassified = operatorProfile.classifiedPhotos && typeof operatorProfile.classifiedPhotos === "object"
-          ? operatorProfile.classifiedPhotos
-          : {};
-        const existingProofList = Array.isArray((existingClassified as any).proof)
-          ? (existingClassified as any).proof.filter((v: unknown) => typeof v === "string")
-          : [];
-        const canonicalProofUrls = [brelaDoc?.url, tinDoc?.url, tourismDoc?.url, businessDoc?.url, nationalIdDoc?.url]
-          .filter((v): v is string => typeof v === "string" && v.length > 0);
-        const mergedProofList = Array.from(new Set([...existingProofList, ...canonicalProofUrls]));
-
         (operatorProfile as any).documentProofs = mergedDocumentProofs;
-        (operatorProfile as any).classifiedPhotos = {
-          ...existingClassified,
-          proof: mergedProofList,
-        };
       }
     } catch {
       // Non-blocking fallback: keep existing operator profile response.
@@ -1335,9 +1324,12 @@ router.patch(
       });
     }
 
+    // Legal documents and proof photos never enter what travellers see, whatever the client sends.
+    const profileInput = withoutDocumentPhotos(parsed.data);
+
     // Photo policy: a few strong photos per group, enforced here so no client can bypass it.
-    const previousPhotos = (gate.agent.operatorProfile as any)?.classifiedPhotos;
-    const breaches = photoLimitBreaches(parsed.data.classifiedPhotos, previousPhotos);
+    const previousPhotos = (withoutDocumentPhotos(gate.agent.operatorProfile) as any)?.classifiedPhotos;
+    const breaches = photoLimitBreaches(profileInput.classifiedPhotos, previousPhotos);
     if (breaches.length) {
       return res.status(400).json({
         ok: false,
@@ -1356,7 +1348,7 @@ router.patch(
     );
     const updated = await prisma.agent.update({
       where: { id: gate.agent.id },
-      data: { operatorProfile: { ...parsed.data, packageItems: packageGuard.items, ...serverOwnedFields } as any },
+      data: { operatorProfile: { ...profileInput, packageItems: packageGuard.items, ...serverOwnedFields } as any },
       select: { id: true, operatorProfile: true, updatedAt: true },
     });
 
@@ -1503,7 +1495,7 @@ router.post(
     if (!gate.ok) return res.status(gate.status).json({ ok: false, error: gate.error, message: gate.message });
 
     const agent = gate.agent;
-    const profile = (agent?.operatorProfile ?? {}) as Record<string, any>;
+    const profile = withoutDocumentPhotos((agent?.operatorProfile ?? {}) as Record<string, any>);
 
     // Validate required fields for submission
     const requiredFields = ["companyName", "contactEmail", "contactPhone", "description", "tourismTypes"];
@@ -1528,7 +1520,8 @@ router.post(
     // Fallback to last approved snapshot if no prior submission snapshot exists.
     const previousSubmittedSnapshot = profile?.review?.submittedSnapshot;
     const approvedSnapshot = profile?.approvedSnapshot;
-    const baselineSnapshot = previousSubmittedSnapshot || approvedSnapshot;
+    // Tidied the same way, so documents leaving the photo groups never read as a change.
+    const baselineSnapshot = withoutDocumentPhotos(previousSubmittedSnapshot || approvedSnapshot);
     const changes = detectProfileChanges(profile, baselineSnapshot);
     const changeSummary = formatChangesSummary(changes);
 
