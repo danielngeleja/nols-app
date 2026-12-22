@@ -142,11 +142,13 @@ export default function MoveInPanel({ side, view, base, onChanged, children }: {
     void post("confirm", "move-in/confirm", side === "TENANT" ? { ...payment, keysReceived: true, matchesListing: true } : payment);
   };
 
-  const photoCount = (view.events ?? []).reduce((count, event) =>
-    event.type === "CONDITION_PHOTOS" && event.by === "YOU" ? count + (event.photos?.length ?? 0) : count, 0);
-
   const photos = (view.events ?? []).filter((event) => event.type === "CONDITION_PHOTOS")
     .flatMap((event) => (event.photos ?? []).map((src) => ({ src, by: event.by, at: event.at })));
+  // Tenant first, then landlord, on both pages, so the two sides always compare the same way.
+  const photoGroups = [
+    { key: "tenant", label: tenant ? "Your photos" : "Tenant's photos", items: photos.filter((photo) => (photo.by === "YOU") === tenant) },
+    { key: "landlord", label: tenant ? "Landlord's photos" : "Your photos", items: photos.filter((photo) => (photo.by === "YOU") !== tenant) },
+  ].filter((group) => group.items.length);
 
   const uploadPhotos = async (files: FileList | null) => {
     if (!files?.length) return;
@@ -380,8 +382,8 @@ export default function MoveInPanel({ side, view, base, onChanged, children }: {
           <div role="status" className="min-w-0 flex-1 basis-32">
             <h3 className="m-0 text-[15px] font-bold text-slate-950">Condition photos</h3>
             <p className="m-0 mt-0.5 text-[13px] text-slate-600">
-              {photos.length ? [photoCount ? `${photoCount} from you` : "", photos.length - photoCount ? `${photos.length - photoCount} from the ${tenant ? "landlord" : "tenant"}` : ""].filter(Boolean).join(", ")
-                : closed ? "None were added" : canPhoto ? "Proof of how the home looked" : "Open at move-in"}
+              {photos.length ? <span className="inline-flex items-center gap-1.5"><Lock className="h-3.5 w-3.5 shrink-0" aria-hidden />Saved as proof. Cannot be changed or removed.</span>
+                : closed ? "None were added" : canPhoto ? "Proof of how the home looked. Check them first: they cannot be changed or removed." : "Open at move-in"}
             </p>
           </div>
           {canPhoto && <button type="button" disabled={uploading} onClick={() => fileRef.current?.click()} className={outline}>
@@ -389,19 +391,22 @@ export default function MoveInPanel({ side, view, base, onChanged, children }: {
           </button>}
         </div>
         {photoError ? <p role="alert" className="m-0 mt-3 rounded-lg bg-red-50 px-3 py-2 text-[13px] font-medium text-red-800">{photoError}</p> : null}
-        {photos.length ? (
-          <ul className="m-0 mt-3 grid list-none grid-cols-4 gap-1.5 p-0">
-            {photos.slice(0, allPhotos ? undefined : 8).map((photo, index) => (
-              <li key={photo.src + index} className="relative">
-                <a href={photo.src} target="_blank" rel="noopener noreferrer" title={`${photo.by === "YOU" ? "You" : tenant ? "Landlord" : "Tenant"}, ${day(photo.at)}`} className="block aspect-square overflow-hidden rounded-lg bg-slate-100">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={photo.src} alt={`Condition photo ${index + 1}`} loading="lazy" className="size-full object-cover" />
-                </a>
-              </li>
-            ))}
-          </ul>
-        ) : null}
-        {photos.length > 8 && <button type="button" onClick={() => setAllPhotos((value) => !value)} className="mt-2 cursor-pointer border-0 bg-transparent p-0 text-[13px] font-semibold text-[#02665e] hover:underline [font-family:inherit]">{allPhotos ? "Show fewer" : `Show all ${photos.length}`}</button>}
+        {photoGroups.map((group, position) => (
+          <div key={group.key} className={position ? "mt-4 border-0 border-t border-solid border-slate-300 pt-3" : "mt-3"}>
+            <h4 className="m-0 flex items-baseline justify-between gap-3 text-[13px] font-semibold text-slate-900">{group.label}<span className="font-normal text-slate-600">{group.items.length}</span></h4>
+            <ul aria-label={group.label} className="m-0 mt-2 grid list-none grid-cols-4 gap-1.5 p-0">
+              {group.items.slice(0, allPhotos ? undefined : 4).map((photo, index) => (
+                <li key={photo.src + index}>
+                  <a href={photo.src} target="_blank" rel="noopener noreferrer" title={`Added ${day(photo.at)}`} className="block aspect-square overflow-hidden rounded-lg bg-slate-100">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={photo.src} alt={`${group.label}, photo ${index + 1}`} loading="lazy" className="size-full object-cover" />
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))}
+        {photoGroups.some((group) => group.items.length > 4) && <button type="button" onClick={() => setAllPhotos((value) => !value)} className="mt-3 cursor-pointer border-0 bg-transparent p-0 text-[13px] font-semibold text-[#02665e] hover:underline [font-family:inherit]">{allPhotos ? "Show fewer" : `Show all ${photos.length}`}</button>}
         {canPhoto && <p className="m-0 mt-2 text-xs text-slate-600">JPG or PNG, up to 12 at a time, 2 MB each.</p>}
       </section>
 
