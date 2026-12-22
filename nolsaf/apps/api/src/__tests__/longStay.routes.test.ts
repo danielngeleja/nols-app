@@ -19,6 +19,7 @@ const h = vi.hoisted(() => {
     longStayEnquiry: { findMany: fn(), count: fn() },
     notification: { create: fn(), findMany: fn(), count: fn(), updateMany: fn() },
     $transaction: vi.fn(async (operation: (tx: any) => unknown) => operation(db)),
+    $queryRaw: vi.fn(async () => []),
   };
   return { db, session: { user: { id: 1, role: "ADMIN" } as any } };
 });
@@ -134,13 +135,13 @@ describe("owner quote", () => {
   beforeEach(() => { h.session.user = { id: 3, role: "OWNER" }; });
 
   it("is closed until NoLSAF switches the landlord on", async () => {
-    const res = await request(app).post("/api/owner/long-stay/quote").send({ monthlyRent: 4500, termMonths: 6, upfrontMonths: 6, currency: "USD" });
+    const res = await request(app).post("/api/owner/long-stay/quote").send({ monthlyRent: 4500, termMonths: 6, upfrontMonths: 6, currency: "TZS" });
     expect(res.status).toBe(403);
   });
 
   it("returns the server's amounts for a switched-on landlord", async () => {
     h.db.longStayLandlordGrant.findUnique.mockResolvedValue({ enabledAt: new Date(), pausedAt: null, pauseReason: null });
-    const res = await request(app).post("/api/owner/long-stay/quote").send({ monthlyRent: 4500, termMonths: 6, upfrontMonths: 6, currency: "USD" });
+    const res = await request(app).post("/api/owner/long-stay/quote").send({ monthlyRent: 4500, termMonths: 6, upfrontMonths: 6, currency: "TZS" });
     expect(res.status).toBe(200);
     expect(res.body.quote).toMatchObject({ bookingAmount: 5580, balanceDue: 22500, landlordPayout: 3150 });
   });
@@ -195,7 +196,7 @@ describe("home inspection invitations", () => {
       latitude: "-6.81", longitude: "39.24",
       salesPartner: { agentCode: "NSA-DAR-0042", user: { name: "Partner" } },
       checklist: { ACCESS: "FAIL", findings: { ACCESS: { note: "Road is washed out", photoIndex: 2 } } },
-      photos: [{}, {}, {}], recommendation: "PASS",
+      photos: [{}, {}, {}], recommendation: "PASS", corrections: [],
     };
     h.db.longStayInspection.count.mockResolvedValue(57);
     h.db.longStayInspection.findMany.mockResolvedValue([record]);

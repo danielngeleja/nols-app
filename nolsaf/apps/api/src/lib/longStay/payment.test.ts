@@ -32,7 +32,9 @@ describe("payment references", () => {
 
 describe("checkTenancyPayable", () => {
   it("charges the frozen booking amount", async () => {
-    expect(await checkTenancyPayable(fakeDb(), awaiting, 20, NOW)).toEqual({ amount: 5580, currency: "USD" });
+    expect(await checkTenancyPayable(fakeDb(), { ...awaiting, currency: "TZS" }, 20, NOW)).toEqual({ amount: 5580, currency: "TZS" });
+    // New checkouts are TZS only; an older USD lease has to be re-offered in TZS.
+    await expect(checkTenancyPayable(fakeDb(), awaiting, 20, NOW)).rejects.toThrow(/Only TZS/);
   });
 
   it("refuses another account, a closed window, an unsigned lease, an unverified tenant or a paused landlord", async () => {

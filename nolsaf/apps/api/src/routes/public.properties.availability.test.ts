@@ -83,7 +83,7 @@ describe("approved browse cards", () => {
     expect(response.status).toBe(200);
     expect(response.body.items).toMatchObject([{ id: 10, stayView: "month", monthly: { monthlyRent: 450000, inspected: true } }]);
     expect(db.property.findMany.mock.calls.at(-1)?.[0].where.AND[0].OR).toContainEqual({
-      rentalMode: "NIGHTLY", longStayListing: { is: { kind: "ADDON", addonStatus: "APPROVED" } },
+      rentalMode: "NIGHTLY", longStayListing: { is: { kind: "ADDON", addonStatus: "APPROVED", currency: "TZS" } },
     });
   });
 

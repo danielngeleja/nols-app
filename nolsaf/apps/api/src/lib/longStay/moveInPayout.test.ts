@@ -14,7 +14,7 @@ const base = {
 function db(row: any = base, over: Record<string, any> = {}) {
   return {
     tenancy: { updateMany: vi.fn(async () => ({ count: 1 })), findUnique: vi.fn(async () => row), findMany: vi.fn(async () => [row]) },
-    tenancyEvent: { create: vi.fn(), count: vi.fn(async () => 0) },
+    tenancyEvent: { create: vi.fn(), count: vi.fn(async () => 0), findMany: vi.fn(async () => []) },
     payoutAccount: { findMany: vi.fn(async () => [{ id: 44 }]) },
     tenancyClaim: { findMany: vi.fn(async () => []), update: vi.fn() },
     ...over,
@@ -114,7 +114,7 @@ describe("landlord payout", () => {
   });
 
   it("refuses USD, a missing account, an unconfirmed move-in, and puts the status back if the ledger refuses", async () => {
-    await expect(approveTenancyPayout(db(), { ...active, currency: "USD" }, 1, vi.fn())).rejects.toThrow(/Only TZS/);
+    await expect(approveTenancyPayout(db(), { ...active, currency: "USD" }, 1, vi.fn())).rejects.toThrow(/verified TZS settlement/);
     await expect(approveTenancyPayout(db(active, { payoutAccount: { findMany: vi.fn(async () => []) } }), active, 1, vi.fn())).rejects.toThrow(/verified payout account/);
     await expect(approveTenancyPayout(db(), { ...active, status: "MOVE_IN" }, 1, vi.fn())).rejects.toThrow(/not confirmed/);
     const d = db();
@@ -125,7 +125,7 @@ describe("landlord payout", () => {
   it("the ledger pays only an APPROVED TZS tenancy, and marks it released once", async () => {
     expect(await tenancyPayoutSource(db({ ...active, payoutStatus: "APPROVED" }), 1)).toMatchObject({ ok: true, payeeUserId: 3, amount: 1_050_000, currency: "TZS" });
     expect(await tenancyPayoutSource(db(active), 1)).toMatchObject({ ok: false });
-    const d = db();
+    const d = db({ ...active, payoutStatus: "APPROVED" });
     expect(await markTenancyPayoutPaid(d, 1, 1_050_000, "NoLSAF-L-1", NOW)).toBe(true);
     expect(d.tenancy.updateMany.mock.calls[0][0]).toMatchObject({ where: { id: 1, payoutStatus: "APPROVED" }, data: { payoutStatus: "RELEASED" } });
   });

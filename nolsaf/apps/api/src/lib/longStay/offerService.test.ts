@@ -7,7 +7,7 @@ import { termsToRow } from "./listing.js";
 
 const TODAY = "2026-11-21";
 const listing = termsToRow({
-  monthlyRent: 4500, currency: "USD", minTermMonths: 6, upfrontMonths: 6, furnished: "FURNISHED",
+  monthlyRent: 4500, currency: "TZS", minTermMonths: 6, upfrontMonths: 6, furnished: "FURNISHED",
   utilities: { water: "INCLUDED", electricity: "TENANT", internet: "TENANT", security: "INCLUDED", serviceCharge: "INCLUDED" },
   securityDepositMonths: 1, noticePeriodDays: 30, balanceMethods: ["BANK"], residencyRules: { petsAllowed: false, maxOccupants: 4 }, availableFrom: "2026-12-01",
 } as any);
@@ -78,14 +78,14 @@ describe("createReservation", () => {
     const db = fakeDb();
     const { tenancy } = await createReservation(db, input, TODAY, NOW);
     expect(tenancy.publicRef).toMatch(/^tn_/);
-    expect(db.tenancy.create.mock.calls[0][0].data).toMatchObject({ status: "OFFERED", tenantId: 20, landlordId: 3, propertyId: 9, termMonths: 6, currency: "USD", offeredAt: NOW });
+    expect(db.tenancy.create.mock.calls[0][0].data).toMatchObject({ status: "OFFERED", tenantId: 20, landlordId: 3, propertyId: 9, termMonths: 6, currency: "TZS", offeredAt: NOW });
     expect(db.tenancy.create.mock.calls[0][0].data.endDate).toEqual(new Date("2027-07-01T00:00:00Z"));
     expect(db.tenancyEvent.create.mock.calls[0][0].data).toMatchObject({ type: "RESERVATION_REQUESTED", toStatus: "OFFERED" });
     // A monthly-only home, or a nightly listing with an approved monthly add-on (section 16).
     expect((db.property.findFirst as any).mock.calls[0][0].where).toEqual({
       nrmsBookingKey: input.propertyKey,
       status: "APPROVED",
-      OR: [{ rentalMode: "LONG_STAY" }, { rentalMode: "NIGHTLY", longStayListing: { is: { kind: "ADDON", addonStatus: "APPROVED" } } }],
+      OR: [{ rentalMode: "LONG_STAY", longStayListing: { is: { currency: "TZS" } } }, { rentalMode: "NIGHTLY", longStayListing: { is: { kind: "ADDON", addonStatus: "APPROVED", currency: "TZS" } } }],
     });
   });
 
@@ -143,17 +143,17 @@ describe("the landlord's 24 hours", () => {
 });
 
 describe("acceptOffer", () => {
-  const offered = { id: 1, publicRef: "tn_abcdefghijklmnopqrstuv", propertyId: 9, tenantId: 20, status: "OFFERED", version: 3, moveInDate: new Date("2027-01-01T00:00:00Z"), termMonths: 6 };
+  const offered = { id: 1, publicRef: "tn_abcdefghijklmnopqrstuv", propertyId: 9, tenantId: 20, status: "OFFERED", version: 3, moveInDate: new Date("2027-01-01T00:00:00Z"), termMonths: 6, currency: "TZS" };
 
   it("freezes the spec's money and the lease, computed on the server", async () => {
     const db = fakeDb();
     const result = await acceptOffer(db, offered, 3, TODAY);
     const data = db.tenancy.updateMany.mock.calls[0][0].data;
-    expect(data).toMatchObject({ status: "ACCEPTED", currency: "USD", monthlyRent: 4500, tenantFee: 1080, landlordCommission: 1350, bookingAmount: 5580, balanceDue: 22500, leaseVersion: LEASE_VERSION });
+    expect(data).toMatchObject({ status: "ACCEPTED", currency: "TZS", monthlyRent: 4500, tenantFee: 1080, landlordCommission: 1350, bookingAmount: 5580, balanceDue: 22500, leaseVersion: LEASE_VERSION });
     expect(data.termsSnapshot.landlordPayout).toBe(3150);
     expect(data.leaseHash).toBe(result.leaseHash);
     expect(data.termsSnapshot.leaseText).toBe(buildLease(data.termsSnapshot.lease));
-    expect(leaseTextOf({ termsSnapshot: data.termsSnapshot, leaseHash: data.leaseHash })).toContain("USD 22,500");
+    expect(leaseTextOf({ termsSnapshot: data.termsSnapshot, leaseHash: data.leaseHash })).toContain("TZS 22,500");
   });
 
   describe("on a monthly add-on (section 16)", () => {
@@ -275,12 +275,12 @@ describe("lease", () => {
 describe("acceptLease", () => {
   const input = {
     tenancyRef: "tn_x", tenantName: "Sarah", landlordName: "Mr Juma", homeTitle: "Sea View Flats", homeArea: "",
-    moveInDate: "2027-01-01", endDate: "2027-07-01", termMonths: 6, upfrontMonths: 6, currency: "USD", monthlyRent: 4500,
+    moveInDate: "2027-01-01", endDate: "2027-07-01", termMonths: 6, upfrontMonths: 6, currency: "TZS", monthlyRent: 4500,
     firstMonthViaNolsaf: 4500, tenantFee: 1080, balanceDue: 22500, securityDepositMonths: 0, noticePeriodDays: 30, furnished: "FURNISHED",
     utilities: {}, balanceMethods: ["BANK"], petsAllowed: null, maxOccupants: null,
   };
   const hash = leaseHash(buildLease(input));
-  const accepted = { id: 1, status: "ACCEPTED", version: 4, leaseHash: hash, leaseVersion: LEASE_VERSION, termsSnapshot: { lease: input }, tenantLeaseAcceptedAt: null, landlordLeaseAcceptedAt: null };
+  const accepted = { id: 1, status: "ACCEPTED", version: 4, currency: "TZS", leaseHash: hash, leaseVersion: LEASE_VERSION, termsSnapshot: { lease: input }, tenantLeaseAcceptedAt: null, landlordLeaseAcceptedAt: null };
 
   it("needs the exact text's hash", async () => {
     await expect(acceptLease(fakeDb(), accepted, "TENANT", 20, "f".repeat(64))).rejects.toMatchObject({ status: 409 });
@@ -322,7 +322,7 @@ describe("living rules in the lease", () => {
   it("always carries the standard rules, and the landlord's own only when set", () => {
     const base = {
       tenancyRef: "tn_x", tenantName: "Sarah", landlordName: "Mr Juma", homeTitle: "Sea View Flats", homeArea: "",
-      moveInDate: "2027-01-01", endDate: "2027-07-01", termMonths: 6, upfrontMonths: 6, currency: "USD", monthlyRent: 4500,
+      moveInDate: "2027-01-01", endDate: "2027-07-01", termMonths: 6, upfrontMonths: 6, currency: "TZS", monthlyRent: 4500,
       firstMonthViaNolsaf: 4500, tenantFee: 1080, balanceDue: 22500, securityDepositMonths: 1, noticePeriodDays: 30, furnished: "FURNISHED",
       utilities: {}, balanceMethods: ["BANK"], petsAllowed: false, maxOccupants: 4,
     };

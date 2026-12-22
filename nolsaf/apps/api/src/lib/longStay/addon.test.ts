@@ -273,7 +273,7 @@ describe("turnOffAddon", () => {
 describe("reviewAddon", () => {
   it.each(["APPROVE", "RESUME"] as const)("requires current unit evidence for %s even with optional inspections", async action => {
     vi.stubEnv("LONG_STAY_REQUIRE_INSPECTION", "0");
-    const row = { kind: "ADDON", addonStatus: action === "APPROVE" ? "PENDING" : "PAUSED", roomCode: "Studio", maxLeases: 1,
+    const row = { kind: "ADDON", addonStatus: action === "APPROVE" ? "PENDING" : "PAUSED", roomCode: "Studio", maxLeases: 1, currency: "TZS",
       residencyRules: { monthlyAmenities: [{ roomCode: "Studio", items: ["Borehole"] }] } };
     const { db } = fakeDb(row);
     const checks = monthlyChecks({ ...property, longStayListing: row });
@@ -290,12 +290,12 @@ describe("reviewAddon", () => {
   });
 
   it("approves a pending add-on, needs a reason to reject, and refuses while long stays are closed", async () => {
-    const pending = fakeDb({ kind: "ADDON", addonStatus: "PENDING", roomCode: "Studio", maxLeases: 1 });
+    const pending = fakeDb({ kind: "ADDON", addonStatus: "PENDING", roomCode: "Studio", maxLeases: 1, currency: "TZS" });
     await expect(reviewAddon(pending.db, 9, "REJECT", null)).rejects.toThrow(/reason/);
     expect(await reviewAddon(pending.db, 9, "APPROVE", null)).toEqual({ from: "PENDING", to: "APPROVED" });
 
     vi.stubEnv("LONG_STAY_OPEN", "");
-    const closed = fakeDb({ kind: "ADDON", addonStatus: "PENDING", roomCode: "Studio", maxLeases: 1 });
+    const closed = fakeDb({ kind: "ADDON", addonStatus: "PENDING", roomCode: "Studio", maxLeases: 1, currency: "TZS" });
     await expect(reviewAddon(closed.db, 9, "APPROVE", null)).rejects.toThrow(/not open/);
   });
 });
