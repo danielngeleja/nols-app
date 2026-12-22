@@ -6,6 +6,8 @@ import { Ban, CheckCircle2, KeyRound, Landmark, LogOut, MessageSquareOff, Shield
 import apiClient from "@/lib/apiClient";
 import { Empty, ErrorNote, Loading, Panel, Segments, btn, field } from "@/components/events/admin/ui";
 import ActionDialog from "./ActionDialog";
+import TransactionHistory, { type RecordLink } from "./TransactionHistory";
+import CallbackReview, { type ReviewEntry } from "./CallbackReview";
 import CenterModal from "./CenterModal";
 import {
   SEVERITY_STYLE,
@@ -28,6 +30,8 @@ type Detail = {
     acknowledgedAt: string | null;
     resolvedBy: string | null;
     resolvedAt: string | null;
+    investigation?: ReviewEntry[];
+    linkedRecord?: RecordLink | null;
     subjectKey: string | null;
   };
   rule: { key: string; title: string; watches: string; enforce: string | null; mode: string } | null;
@@ -35,6 +39,7 @@ type Detail = {
 };
 
 type Dialog =
+  | { kind: "investigate"; action: "NOTE" | "ESCALATE" }
   | { kind: "ack" }
   | { kind: "resolve"; resolution: "RESOLVED" | "FALSE_POSITIVE" }
   | { kind: "block"; target: string }
@@ -75,7 +80,8 @@ export default function SecurityIncidents() {
   const router = useRouter();
   const params = useSearchParams();
   const { access } = useSecurity();
-  const [status, setStatus] = useState<"open" | "closed">("open");
+  const queue = params.get("queue");
+  const status = queue === "escalated" || queue === "closed" ? queue : "open";
   const severity = (params.get("severity") || "") as Severity | "";
   const openRef = params.get("incident");
   const [rows, setRows] = useState<IncidentRow[] | null>(null);
@@ -121,7 +127,7 @@ export default function SecurityIncidents() {
   };
   const close = () => {
     setDetail(null);
-    setQuery({ incident: null });
+    setQuery({ incident: null, view: null });
   };
 
   const counts = useMemo(() => {
@@ -130,7 +136,14 @@ export default function SecurityIncidents() {
     return c;
   }, [rows]);
 
-  const inc = detail?.incident;
+  const inc = detail?.incident.ref === openRef ? detail?.incident : undefined;
+  const review = inc?.ruleKey === "R9";
+  const escalated = inc?.investigation?.some(entry => entry.action === "SECURITY_INCIDENT_ESCALATED");
+  const classification = inc?.summary?.classification;
+  const reviewTitle = typeof classification === "string" ? classification : "Callback review";
+  const channel = [inc?.summary?.provider, inc?.summary?.channel].filter((item,i,all) => typeof item === "string" && all.indexOf(item) === i).join(" · ");
+
+  const transaction = params.get("view") === "transaction" ? inc?.linkedRecord : null;
   const closed = inc?.status === "RESOLVED" || inc?.status === "FALSE_POSITIVE";
   const userId = inc?.subjectType === "user" && inc.subjectKey ? Number(inc.subjectKey.split(":")[1]) : null;
   const ip = inc?.subjectType === "ip" ? inc.subjectKey : (inc?.summary?.ip as string | undefined) ?? null;
@@ -144,9 +157,10 @@ export default function SecurityIncidents() {
         <Segments
           label="Incident status"
           value={status}
-          onChange={setStatus}
+          onChange={(v) => setQuery({ queue: v === "open" ? null : v })}
           items={[
             { key: "open", label: "Open queue", count: status === "open" ? rows?.length ?? null : undefined, warm: true },
+            { key: "escalated", label: "Escalated" },
             { key: "closed", label: "Closed" },
           ]}
         />
@@ -168,7 +182,7 @@ export default function SecurityIncidents() {
         {!rows ? (
           <Loading>Loading incidents</Loading>
         ) : !rows.length ? (
-          <Empty icon={<ShieldCheck className="h-5 w-5" />} title={status === "open" ? "Nothing needs a human right now" : "No closed incidents yet"}>
+          <Empty icon={<ShieldCheck className="h-5 w-5" />} title={status === "open" ? "Nothing needs a human right now" : status === "escalated" ? "No callbacks awaiting escalation review" : "No closed incidents yet"}>
             Rules keep watching on the server whether or not this page is open.
           </Empty>
         ) : (
@@ -186,16 +200,18 @@ export default function SecurityIncidents() {
               </thead>
               <tbody>
                 {rows.map((r) => (
-                  <tr key={r.ref} onClick={() => setQuery({ incident: r.ref })} className="cursor-pointer border-0 border-t border-solid border-neutral-100 hover:bg-[#02665e]/[0.04]">
+                  <tr key={r.ref} onClick={() => setQuery({ incident: r.ref, view: null })} className="cursor-pointer border-0 border-t border-solid border-neutral-100 hover:bg-[#02665e]/[0.04]">
                     <td className="px-3 py-2"><SeverityBadge s={r.severity} /></td>
                     <td className="px-3 py-2">
-                      <p className="m-0 font-semibold text-neutral-900">{r.ruleTitle}</p>
+                      <button type="button" className="cursor-pointer border-0 bg-transparent p-0 text-left text-[13px] font-semibold text-neutral-900 hover:text-teal-800 hover:underline" onClick={(e) => { e.stopPropagation(); setQuery({ incident: r.ref, view: null }); }}>
+                        {r.ruleKey === "R9" && r.subjectLabel.includes(" · ") ? r.subjectLabel.split(" · ").at(-1) : r.ruleTitle}
+                      </button>
                       <p className="m-0 text-[11px] text-neutral-500">{r.ruleKey}{r.autoResponse ? " · automatic response taken" : ""}</p>
                     </td>
-                    <td className="max-w-[16rem] truncate px-3 py-2 font-mono text-[12px] text-neutral-700">{r.subjectLabel}</td>
+                    <td className="max-w-[16rem] truncate px-3 py-2 text-[12px] text-neutral-700" title={r.subjectLabel}>{r.ruleKey === "R9" && r.subjectLabel.includes(" · ") ? r.subjectLabel.split(" · ").slice(0,-1).join(" · ") : r.subjectLabel}</td>
                     <td className="px-3 py-2 text-right font-semibold tabular-nums">{r.eventCount}</td>
                     <td className="whitespace-nowrap px-3 py-2 text-neutral-600" title={eat(r.lastSeenAt)}>{ago(r.lastSeenAt)}</td>
-                    <td className="px-3 py-2 text-neutral-700">{STATUS_LABEL[r.status]}</td>
+                    <td className="px-3 py-2 text-neutral-700">{r.escalated ? <strong className="text-amber-800">Escalated</strong> : STATUS_LABEL[r.status]}</td>
                   </tr>
                 ))}
               </tbody>
@@ -208,21 +224,26 @@ export default function SecurityIncidents() {
         open={Boolean(openRef)}
         onClose={close}
         locked={Boolean(dialog)}
-        kicker={inc ? `${inc.ruleKey} · ${inc.ref}` : "Incident"}
-        title={inc?.ruleTitle ?? "Loading"}
+        review={review}
+        kicker={review && inc ? (channel || inc.subjectLabel) + " · " + inc.ref : inc ? `${inc.ruleKey} · ${inc.ref}` : "Incident"}
+        title={transaction ? "Transaction history" : review ? reviewTitle : inc?.ruleTitle ?? "Loading"}
         status={
           inc && (
             <>
               <SeverityBadge s={inc.severity} />
+              {review ? <><span className="text-xs font-semibold text-slate-700">{!closed && escalated ? "Escalated" : STATUS_LABEL[inc.status]} · {detail?.rule?.mode ?? "Unknown mode"}</span>{!transaction && <button type="button" className="ml-auto cursor-pointer border-0 bg-transparent text-xs font-semibold text-teal-800 hover:underline" onClick={() => void loadDetail(inc.ref)}>Refresh evidence</button>}</> : <>
               <span className="rounded-md bg-white/15 px-2 py-0.5 text-[11px] font-semibold text-white">{STATUS_LABEL[inc.status]}</span>
               {detail?.rule && <span className="rounded-md bg-white/10 px-2 py-0.5 text-[11px] text-white/80">Rule mode {detail.rule.mode}</span>}
+              </>}
             </>
           )
         }
         footer={
-          inc && !closed ? (
-            <div className="flex flex-wrap justify-end gap-2">
+          inc && !closed && !transaction && (!review || access?.canAct) ? (
+            <div className="flex flex-wrap items-center justify-end gap-2">
               {inc.status === "OPEN" && <button type="button" className={btn} onClick={() => setDialog({ kind: "ack" })}>Acknowledge</button>}
+              {review && <button type="button" className={btn} onClick={() => setDialog({ kind: "investigate", action: "NOTE" })}>Add note</button>}
+              {review && !escalated && <button type="button" className={btn} onClick={() => setDialog({ kind: "investigate", action: "ESCALATE" })}>Escalate</button>}
               <button type="button" className={btn} onClick={() => setDialog({ kind: "resolve", resolution: "FALSE_POSITIVE" })}>False positive</button>
               <button type="button" className={`${btn} !border-[#02665e] !bg-[#02665e] !text-white hover:!bg-[#014f49]`} onClick={() => setDialog({ kind: "resolve", resolution: "RESOLVED" })}>
                 <CheckCircle2 className="h-4 w-4" />Resolve
@@ -235,6 +256,13 @@ export default function SecurityIncidents() {
           <ErrorNote>{detailError}</ErrorNote>
         ) : !detail || !inc ? (
           <Loading>Loading evidence</Loading>
+        ) : transaction ? (
+          <TransactionHistory key={inc.ref} incident={inc.ref} target={transaction} back={() => setQuery({ view: null })} />
+        ) : review ? (
+          <>
+            <CallbackReview incident={inc} openHistory={() => setQuery({ view: "transaction" })} />
+            {!closed && !access?.canAct && <p className="m-0 mt-3 text-xs text-amber-800">Read only. Sign in again with your passkey to update or resolve this incident.</p>}
+          </>
         ) : (
           <div className="space-y-4">
             <div className="grid grid-cols-3 gap-2">
@@ -288,7 +316,7 @@ export default function SecurityIncidents() {
               </div>
             )}
 
-            <div>
+            {(inc.ruleKey !== "R9" || detail.audits.length > 0) && <div>
               <p className="m-0 mb-2 text-[12px] font-semibold text-neutral-700">Evidence from the audit log</p>
               {!detail.audits.length ? (
                 <p className="m-0 text-[12.5px] text-neutral-500">This rule works from live signals, so there are no audit rows; the figures above are the evidence.</p>
@@ -311,7 +339,7 @@ export default function SecurityIncidents() {
                   </table>
                 </div>
               )}
-            </div>
+            </div>}
 
             {(inc.acknowledgedBy || inc.resolvedBy || inc.note) && (
               <div className="rounded-md border border-solid border-neutral-200 bg-neutral-50 p-3 text-[12.5px] text-neutral-700">
@@ -328,6 +356,15 @@ export default function SecurityIncidents() {
       {inc && (
         <>
           <ActionDialog
+            open={dialog?.kind === "investigate"}
+            onClose={() => setDialog(null)}
+            title={dialog?.kind === "investigate" && dialog.action === "ESCALATE" ? "Escalate for internal review" : "Record an investigation note"}
+            description={dialog?.kind === "investigate" && dialog.action === "ESCALATE" ? "This incident will appear in the Escalated queue until closed. Describe what needs review. No payment will be changed." : "Record the evidence checked and what remains to investigate. Saving a note acknowledges an open incident. Omit secrets and full account numbers."}
+            confirmLabel={dialog?.kind === "investigate" && dialog.action === "ESCALATE" ? "Escalate" : "Save note"}
+            run={(note) => post("/incidents/" + inc.ref + "/investigation", { action: dialog?.kind === "investigate" ? dialog.action : undefined, note })}
+            onDone={() => void loadDetail(inc.ref)}
+          />
+          <ActionDialog
             open={dialog?.kind === "ack"}
             onClose={() => setDialog(null)}
             title="Acknowledge this incident"
@@ -340,7 +377,7 @@ export default function SecurityIncidents() {
             open={dialog?.kind === "resolve"}
             onClose={() => setDialog(null)}
             title={dialog?.kind === "resolve" && dialog.resolution === "FALSE_POSITIVE" ? "Mark as a false positive" : "Resolve this incident"}
-            description={dialog?.kind === "resolve" && dialog.resolution === "FALSE_POSITIVE" ? "Counted against this rule on the Rules screen, so its thresholds can be tuned before it enforces." : "A new event for the same subject opens a new incident."}
+            description={dialog?.kind === "resolve" && dialog.resolution === "FALSE_POSITIVE" ? "Counted against this rule on the Rules screen, so its thresholds can be tuned before it enforces." : review ? "Record the verified outcome, financial impact and any follow-up. Closing this incident does not change the transaction." : "A new event for the same subject opens a new incident."}
             confirmLabel={dialog?.kind === "resolve" && dialog.resolution === "FALSE_POSITIVE" ? "Mark false positive" : "Resolve"}
             run={(reason) => post(`/incidents/${inc.ref}/resolve`, { resolution: dialog?.kind === "resolve" ? dialog.resolution : "RESOLVED", note: reason })}
             onDone={() => void loadDetail(inc.ref)}

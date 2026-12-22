@@ -43,6 +43,20 @@ export function landlordPayoutOf(tenancy: any): number {
   return Math.max(0, Math.round((gross - (deduction > 0 ? deduction : 0)) * 100) / 100);
 }
 
+// Keep claims and booking accounts in the original currency. Convert only
+// the frozen owner's share, rounding once to whole shillings at disbursement.
+export function settlementTzs(t: any, leaseAmount: number): number | null {
+  if (!Number.isFinite(leaseAmount) || leaseAmount < 0) return null;
+  if (t.currency === "TZS") return Number.isSafeInteger(leaseAmount) ? leaseAmount : null;
+  const total = Number(t.settlementTzs);
+  const paid = Math.round(Number(t.paidAmount) * 100);
+  const share = Math.round(leaseAmount * 100);
+  if (t.currency !== "USD" || !t.paidAt || !t.settlementReference || !t.settlementVerifiedAt || !t.settlementVerifiedBy ||
+      !Number.isSafeInteger(total) || total <= 0 || !Number.isSafeInteger(paid) || paid <= 0 ||
+      !Number.isSafeInteger(share) || share > paid) return null;
+  return Number((BigInt(share) * BigInt(total) + BigInt(paid) / 2n) / BigInt(paid));
+}
+
 /** The landlord's verified, active mobile-money account (default first). */
 export async function landlordPayoutAccount(db: any, landlordId: number) {
   const accounts = await db.payoutAccount.findMany({
@@ -69,7 +83,7 @@ export async function approveTenancyPayout(
   if (!["READY", "REVIEW"].includes(tenancy.payoutStatus)) throw new TenancyError(`The payout is ${String(tenancy.payoutStatus).toLowerCase()}, not waiting for approval.`, 409);
   const gross = landlordPayoutGross(tenancy);
   if (!(gross > 0)) throw new TenancyError("There is no payout amount on this tenancy.", 409);
-  if (String(tenancy.currency).toUpperCase() !== "TZS") throw new TenancyError("Only TZS mobile money payouts are supported.", 409);
+  if (!settlementTzs(tenancy, gross)) throw new TenancyError("A verified TZS settlement is required before approval.", 409);
   const account = await landlordPayoutAccount(db, tenancy.landlordId);
   if (expectedAccountId != null && account?.id !== expectedAccountId) throw new TenancyError("Payout account changed. Refresh.", 409);
   if (!account) throw new TenancyError("The landlord has no verified mobile money account to pay into.", 409);
@@ -77,11 +91,13 @@ export async function approveTenancyPayout(
   // The landlord's unpaid claims on other tenancies come out of this payout first.
   const recovery = await planClaimRecovery(db, tenancy.landlordId, tenancy.currency, gross, tenancy.id);
   const net = Math.round((gross - recovery.total) * 100) / 100;
+  const netTzs = settlementTzs(tenancy, net);
+  if (netTzs == null || (net > 0 && netTzs < 1)) throw new TenancyError("The settlement cannot cover a whole TZS transfer.", 409);
   const flipped = await db.tenancy.updateMany({
     where: { id: tenancy.id, payoutStatus: tenancy.payoutStatus, version: tenancy.version },
     data: net > 0
       ? { payoutStatus: "APPROVED", payoutDeduction: recovery.total || null, version: { increment: 1 } }
-      : { payoutStatus: "RELEASED", payoutDeduction: recovery.total, payoutAmount: 0, payoutReleasedAt: new Date(), version: { increment: 1 } },
+      : { payoutStatus: "RELEASED", payoutDeduction: recovery.total, payoutAmount: 0, payoutSentTzs: 0, payoutReleasedAt: new Date(), version: { increment: 1 } },
   });
   if (flipped.count !== 1) throw new TenancyError("This payout changed a moment ago. Refresh.", 409);
   await applyClaimRecovery(db, recovery.allocations);
@@ -91,7 +107,7 @@ export async function approveTenancyPayout(
   if (!(net > 0)) return { disbursementId: null, recovered: recovery.total, net: 0 };
   try {
     const disbursement = await requestDisbursement({ sourceType: "TENANCY", sourceId: tenancy.id, payoutAccountId: account.id, requestedById: adminId, remarks: `Long stay ${tenancy.publicRef}` });
-    await db.tenancyEvent.create({ data: { tenancyId: tenancy.id, actorId: adminId, actorRole: "ADMIN", type: "PAYOUT_APPROVED", data: { disbursementId: disbursement.id, amount: net, recovered: recovery.total } } });
+    await db.tenancyEvent.create({ data: { tenancyId: tenancy.id, actorId: adminId, actorRole: "ADMIN", type: "PAYOUT_APPROVED", data: { disbursementId: disbursement.id, amount: netTzs, currency: "TZS", recovered: recovery.total, recoveryCurrency: tenancy.currency } } });
     return { disbursementId: disbursement.id, recovered: recovery.total, net };
   } catch (error) {
     // Put everything back so the admin can try again once the cause is fixed.
@@ -112,20 +128,25 @@ export async function tenancyPayoutSource(db: any, tenancyId: number) {
   if (!tenancy) return { ok: false as const, reason: "not found" };
   if (tenancy.payoutStatus !== "APPROVED") return { ok: false as const, reason: `payoutStatus is ${tenancy.payoutStatus}, not APPROVED` };
   if (!payable(tenancy)) return { ok: false as const, reason: `status is ${tenancy.status}` };
-  if (String(tenancy.currency).toUpperCase() !== "TZS") return { ok: false as const, reason: "only TZS can be paid through AzamPay" };
-  const amount = landlordPayoutOf(tenancy);
-  if (!(amount > 0)) return { ok: false as const, reason: "no payout amount" };
+  const amount = settlementTzs(tenancy, landlordPayoutOf(tenancy));
+  if (amount == null || amount <= 0) return { ok: false as const, reason: "no verified TZS payout amount" };
   return { ok: true as const, payeeUserId: tenancy.landlordId as number, amount, currency: "TZS" };
 }
 
 /** Ledger write-back when a TENANCY disbursement is PAID. Idempotent. */
 export async function markTenancyPayoutPaid(tx: any, tenancyId: number, amount: number, reference: string, now: Date) {
+  const tenancy = await tx.tenancy.findUnique({ where: { id: tenancyId } });
+  if (!tenancy || tenancy.payoutStatus !== "APPROVED") return false;
+  const original = landlordPayoutOf(tenancy);
+  if (!(amount > 0) || settlementTzs(tenancy, original) !== amount) {
+    throw new TenancyError("The transfer differs from the approved TZS settlement.", 409);
+  }
   const updated = await tx.tenancy.updateMany({
-    where: { id: tenancyId, currency: "TZS", payoutStatus: "APPROVED" },
-    data: { payoutStatus: "RELEASED", payoutAmount: amount, payoutReleasedAt: now },
+    where: { id: tenancyId, payoutStatus: "APPROVED" },
+    data: { payoutStatus: "RELEASED", payoutAmount: original, payoutSentTzs: amount, payoutReleasedAt: now },
   });
   if (updated.count === 1) {
-    await tx.tenancyEvent.create({ data: { tenancyId, actorRole: "SYSTEM", type: "PAYOUT_PAID", data: { reference, amount } } });
+    await tx.tenancyEvent.create({ data: { tenancyId, actorRole: "SYSTEM", type: "PAYOUT_PAID", data: { reference, amount, currency: "TZS" } } });
   }
   return updated.count === 1;
 }

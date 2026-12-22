@@ -7,7 +7,7 @@
  * server's fee calculator; the popup only adds up what the server returns and
  * the landlord's own estimates. The server validates every field again.
  */
-import { useEffect, useMemo, useState } from "react";
+import { type ChangeEvent, useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { Banknote, CalendarRange, Check, Droplets, FileText, Home, Info, Minus, Moon, Pencil, Plus, ShieldCheck, Wallet, Wifi, X, Zap } from "lucide-react";
 import apiClient from "@/lib/apiClient";
@@ -69,7 +69,7 @@ export const EMPTY_LONG_STAY_TERMS: LongStayTermsDraft = {
 /** Mirrors the server's rules closely enough to know when the terms are worth sending. */
 export function longStayTermsComplete(t: LongStayTermsDraft): boolean {
   const rent = Number(t.monthlyRent);
-  const wholeOk = t.currency === "TZS" ? Number.isInteger(rent) : Math.round(rent * 100) === rent * 100;
+  const wholeOk = t.currency === "TZS" && Number.isInteger(rent);
   const d6 = Number(t.discounts.m6) || 0;
   const d12 = Number(t.discounts.m12) || 0;
   return rent > 0 && wholeOk
@@ -139,10 +139,28 @@ function money(value: number, currency: string) {
   const d = currency === "TZS" ? 0 : 2;
   return `${currency} ${value.toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d })}`;
 }
-const amount = (raw: string, currency: string): Num => {
-  const clean = raw.replace(currency === "TZS" ? /[^0-9]/g : /[^0-9.]/g, "").slice(0, 12);
-  return clean === "" ? "" : Number(clean);
-};
+// Editing a saved foreign-currency listing requires fresh prices, never a currency relabel.
+function editableTerms(value: LongStayTermsDraft): LongStayTermsDraft {
+  return value.currency === "TZS" ? value : { ...value, currency: "TZS", monthlyRent: "", billEstimates: {} };
+}
+
+export function readWholeTzs(event: ChangeEvent<HTMLInputElement>, update: (amount: Num) => void) {
+  const input = event.currentTarget;
+  const raw = input.value.trim();
+  const digits = raw.replace(/[,\s]/g, "");
+  // Typing into a grouped number shifts its commas until the next render.
+  const edit = event.nativeEvent as InputEvent;
+  const regrouping = edit.inputType?.startsWith("delete") || (edit.inputType === "insertText" && /^[0-9]$/.test(edit.data ?? ""));
+  const valid = regrouping ? /^[0-9,\s]*$/.test(raw) : /^(?:[0-9]*|[0-9]{1,3}(?:[,\s][0-9]{3})+)$/.test(raw);
+  if (!valid || digits.length > 12 || (raw && !digits)) {
+    input.setCustomValidity("Enter whole Tanzanian shillings, for example 1,500,000.");
+    input.reportValidity();
+    input.setCustomValidity("");
+    return;
+  }
+  update(digits ? Number(digits) : "");
+}
+
 /** The discount a lease of this length gets, as the server applies it. */
 function discountFor(t: LongStayTermsDraft, months: number) {
   const m6 = Number(t.discounts.m6) || 0;
@@ -160,7 +178,7 @@ export function useLongStayQuote(t: LongStayTermsDraft, term: number = t.minTerm
   const key = JSON.stringify([apiBase, t.monthlyRent, term, t.upfrontMonths, t.currency, discount]);
   useEffect(() => {
     const rent = Number(t.monthlyRent);
-    if (!(rent > 0)) return;
+    if (t.currency !== "TZS" || !Number.isSafeInteger(rent) || rent <= 0) return;
     let active = true;
     const timer = window.setTimeout(() => {
       apiClient.post<{ quote: Quote }>(`${apiBase}/quote`, {
@@ -173,6 +191,7 @@ export function useLongStayQuote(t: LongStayTermsDraft, term: number = t.minTerm
     return () => { active = false; window.clearTimeout(timer); };
   }, [t.monthlyRent, term, t.upfrontMonths, t.currency, discount, apiBase, key]);
   const current = result?.key === key ? result : null;
+  if (t.currency !== "TZS") return { quote: null, error: "Set monthly rent in TZS to see the payment breakdown.", discount };
   return { quote: current?.quote ?? null, error: current?.error ?? "", discount };
 }
 
@@ -225,7 +244,7 @@ export function LongStayTermsCard({ value, onChange, number, bookingsOpen, onPre
           <button type="button" onClick={() => setOpen(true)} className="flex w-full cursor-pointer items-center gap-3 rounded-lg border border-dashed border-white/20 bg-white/[0.03] p-4 text-left hover:border-teal-400/60 [font-family:inherit]">
             <span className="grid h-10 w-10 shrink-0 place-items-center rounded-md bg-teal-400/15 text-teal-300"><Wallet className="h-5 w-5" /></span>
             <span className="min-w-0 flex-1">
-              <span className="block text-[14px] font-semibold text-white">Set the monthly rent and terms</span>
+              <span className="block text-[14px] font-semibold text-white">Set monthly rent in TZS and choose lease terms</span>
               <span className="block text-[12.5px] text-white/55">Rent, lease length, discounts, bills, deposit and house rules, with the totals worked out for you.</span>
             </span>
             <Plus className="h-5 w-5 text-teal-300" />
@@ -307,7 +326,7 @@ function Total({ label, value, strong }: { label: string; value: string; strong?
 const TERM_CHOICES = [3, 6, 12, 24] as const;
 
 export function LongStayTermsDialog({ open, value, onClose, onSave, subtitle }: { open: boolean; value: LongStayTermsDraft; onClose: () => void; onSave: (next: LongStayTermsDraft) => void; subtitle?: string }) {
-  const [draft, setDraft] = useState<LongStayTermsDraft>(value);
+  const [draft, setDraft] = useState<LongStayTermsDraft>(() => editableTerms(value));
   // null = not decided yet (required), false = no discount, true = offers one.
   const [offerDiscount, setOfferDiscount] = useState<boolean | null>(null);
   const [previewTerm, setPreviewTerm] = useState<number>(value.minTermMonths);
@@ -315,7 +334,7 @@ export function LongStayTermsDialog({ open, value, onClose, onSave, subtitle }: 
   const [pane, setPane] = useState<"terms" | "totals">("terms");
   useEffect(() => {
     if (open) {
-      setDraft(value);
+      setDraft(editableTerms(value));
       setPane("terms");
       setOfferDiscount(Number(value.discounts.m6) || Number(value.discounts.m12) ? true : value.discountDecided ? false : null);
       setPreviewTerm(value.minTermMonths);
@@ -337,14 +356,14 @@ export function LongStayTermsDialog({ open, value, onClose, onSave, subtitle }: 
   const term = terms.includes(previewTerm as any) ? previewTerm : draft.minTermMonths;
   const { quote, error } = useLongStayQuote(draft, term);
   const totals = totalsOf(draft, quote);
-  const c = draft.currency;
+  const c = "TZS";
   const rent = Number(draft.monthlyRent) || 0;
   const today = new Date().toISOString().slice(0, 10);
   const yearOut = new Date(Date.now() + 365 * 86_400_000).toISOString().slice(0, 10);
   const d6 = Number(draft.discounts.m6) || 0;
   const d12 = Number(draft.discounts.m12) || 0;
   const discountBad = d6 > 30 || d12 > 30 || Boolean(d6 && d12 && d12 < d6);
-  const discounted = (pct: number) => (c === "TZS" ? Math.round((rent * (100 - pct)) / 100) : Math.round(rent * (100 - pct)) / 100);
+  const discounted = (pct: number) => Math.round((rent * (100 - pct)) / 100);
   const upfront = Math.min(draft.upfrontMonths, term);
   const discountDone = offerDiscount === false || (offerDiscount === true && (d6 > 0 || d12 > 0) && !discountBad);
   const billsOpen = UTILITIES.filter(([k]) => draft.utilities[k] == null).length;
@@ -396,15 +415,15 @@ export function LongStayTermsDialog({ open, value, onClose, onSave, subtitle }: 
         <div className="flex min-h-0 flex-1 flex-col md:grid md:grid-cols-[minmax(0,1fr)_21rem] md:grid-rows-[minmax(0,1fr)]">
           {/* Form */}
           <div className={`${pane === "terms" ? "block" : "hidden"} min-h-0 flex-1 space-y-3 overflow-y-auto bg-slate-50/60 p-3 sm:p-4 md:block`}>
-            <Block n={1} title="Rent" sub="What the tenant pays you each month, before any discount.">
-              <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
+            <Block n={1} title="Monthly rent" sub="Enter whole Tanzanian shillings before discounts.">
+              <div className="grid gap-2">
                 <div className={`np-money is-big${draft.monthlyRent !== "" && !(rent > 0) ? " is-bad" : ""}`}>
                   <span>{c}</span>
-                  <input autoFocus inputMode="decimal" aria-label="Monthly rent" placeholder={c === "TZS" ? "1,500,000" : "1,200"}
-                    value={draft.monthlyRent === "" ? "" : c === "TZS" ? Number(draft.monthlyRent).toLocaleString("en-US") : String(draft.monthlyRent)}
-                    onChange={(e) => set("monthlyRent", amount(e.target.value, c))} />
+                  <input autoFocus inputMode="numeric" aria-label="Monthly rent in TZS" placeholder="1,500,000"
+                    value={draft.monthlyRent === "" ? "" : Number(draft.monthlyRent).toLocaleString("en-US")}
+                    onChange={(e) => readWholeTzs(e, (v) => set("monthlyRent", v))} />
                 </div>
-                <Seg value={c} options={[["TZS", "TZS"], ["USD", "USD"]]} onChange={(x) => set("currency", x as "TZS" | "USD")} tall />
+                {value.currency !== "TZS" && <p className="m-0 text-xs text-amber-800">Enter new rent and bill estimates in TZS. Existing leases keep their original amounts.</p>}
               </div>
             </Block>
 
@@ -536,8 +555,9 @@ export function LongStayTermsDialog({ open, value, onClose, onSave, subtitle }: 
                       ) : tenant ? (
                         <div className="np-money" style={{ height: 32 }}>
                           <span>~{c}</span>
-                          <input inputMode="decimal" aria-label={`${label} a month, estimate`} placeholder={c === "TZS" ? "50,000 / month" : "/ month"} value={draft.billEstimates[key] === undefined || draft.billEstimates[key] === "" ? "" : c === "TZS" ? Number(draft.billEstimates[key]).toLocaleString("en-US") : String(draft.billEstimates[key])}
-                            onChange={(e) => set("billEstimates", { ...draft.billEstimates, [key]: amount(e.target.value, c) })} />
+                          <input inputMode="numeric" aria-label={label + " monthly estimate in TZS"} placeholder="50,000 / month"
+                            value={typeof draft.billEstimates[key] === "number" ? Number(draft.billEstimates[key]).toLocaleString("en-US") : ""}
+                            onChange={(e) => readWholeTzs(e, (v) => set("billEstimates", { ...draft.billEstimates, [key]: v }))} />
                         </div>
                       ) : <span className="hidden text-right text-[12px] text-emerald-700 sm:block">Included</span>}
                     </li>
@@ -625,7 +645,7 @@ export function LongStayTermsDialog({ open, value, onClose, onSave, subtitle }: 
             </div>
 
             {quote && totals ? (() => {
-              const n = (x: number) => x.toLocaleString("en-US", { minimumFractionDigits: c === "TZS" ? 0 : 2, maximumFractionDigits: c === "TZS" ? 0 : 2 });
+              const n = (x: number) => x.toLocaleString("en-US", { maximumFractionDigits: 0 });
               const disc = discountFor(draft, term);
               const nolsaf = quote.tenantFee + quote.landlordCommission;
               const later = upfront < term ? quote.monthlyRent * (term - upfront) : 0;

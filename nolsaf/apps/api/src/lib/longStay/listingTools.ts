@@ -7,7 +7,6 @@
 import { z } from "zod";
 import {
   computeLongStayQuote,
-  LONG_STAY_CURRENCIES,
   LONG_STAY_MAX_TERM_MONTHS,
   LONG_STAY_PROPERTY_TYPES,
   LONG_STAY_TERM_MONTHS,
@@ -25,15 +24,15 @@ export function longStayEligibilityBody(input: { granted: boolean; paused: boole
     propertyTypes: LONG_STAY_PROPERTY_TYPES,
     termMonths: LONG_STAY_TERM_MONTHS,
     maxTermMonths: LONG_STAY_MAX_TERM_MONTHS,
-    currencies: LONG_STAY_CURRENCIES,
+    currencies: ["TZS"],
   };
 }
 
 export const longStayQuoteSchema = z.object({
-  monthlyRent: z.coerce.number(),
+  monthlyRent: z.coerce.number().int().positive(),
   termMonths: z.coerce.number().int(),
   upfrontMonths: z.coerce.number().int(),
-  currency: z.string().trim().max(3),
+  currency: z.literal("TZS"),
   discountPercent: z.coerce.number().int().min(0).max(30).optional(),
 }).strict();
 
@@ -41,7 +40,7 @@ export type ToolResult = { status: number; body: any };
 
 export async function longStayQuoteFor(db: any, raw: unknown): Promise<ToolResult> {
   const parsed = longStayQuoteSchema.safeParse(raw ?? {});
-  if (!parsed.success) return { status: 400, body: { error: "Send monthlyRent, termMonths, upfrontMonths and currency." } };
+  if (!parsed.success) return { status: 400, body: { error: "Enter monthly rent in whole TZS and select the lease and upfront periods." } };
   try {
     const { discountPercent = 0, ...rest } = parsed.data;
     const quote = computeLongStayQuote({ ...rest, monthlyRent: applyDiscount(rest.monthlyRent, rest.currency, discountPercent), rates: await currentLongStayRates(db) });

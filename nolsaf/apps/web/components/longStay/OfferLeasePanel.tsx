@@ -17,6 +17,7 @@ import StayLifecyclePanel, { type LifecycleView } from "./StayLifecyclePanel";
 
 type Side = "TENANT" | "LANDLORD";
 export type OfferLeaseView = {
+  bookingCurrency?: string;
   ref: string;
   status: string;
   home: { terms?: { minTermMonths: number; maxTermMonths: number | null; availableFrom: string } | null } | null;
@@ -72,7 +73,15 @@ export default function OfferLeasePanel({ side, view, base, onChanged, section }
   let body: React.ReactNode = null;
 
   if (status === "OFFERED" && view.offer) body = <OfferReview side={side} view={view} post={post} busy={busy} />;
-  else if ((status === "ACCEPTED" || status === "AWAITING_PAYMENT") && view.lease && view.money) body = <LeaseBlock key={`${view.ref}:${view.lease.hash}`} side={side} view={view} base={base} post={post} busy={busy} />;
+  else if ((status === "ACCEPTED" || status === "AWAITING_PAYMENT") && view.lease && view.money) {
+    const needsTzs = view.money.currency !== "TZS";
+    body = <>
+      {needsTzs && <p className="m-0 mb-2 rounded bg-amber-50 px-4 py-3 text-sm text-amber-950">
+        This {view.money.currency} agreement is available to read. New signatures and payments require a new booking priced in TZS.
+      </p>}
+      <LeaseBlock key={`${view.ref}:${view.lease.hash}`} side={side} view={view} base={base} post={post} busy={busy} readOnly={needsTzs} />
+    </>;
+  }
   else if ((status === "RESERVED" || status === "MOVE_IN") && view.money) body = (
     <>
       <ReservedBlock side={side} view={view} />
@@ -147,6 +156,11 @@ function OfferReview({ side, view, post, busy }: { side: Side; view: OfferLeaseV
   const [declining, setDeclining] = useState(false);
   const [reason, setReason] = useState("");
   const offer = view.offer!;
+  const needsTzs = view.bookingCurrency === "USD";
+  if (needsTzs && side === "TENANT") return <div className="space-y-2">
+    <p className="m-0 rounded bg-amber-50 p-3 text-sm text-amber-950">This request was priced in USD. Submit a new request once the home has a TZS price.</p>
+    <ReservationDates offer={offer} />
+  </div>;
   if (side === "TENANT") {
     const steps = [
       { label: "Request sent", Icon: Check },
@@ -203,11 +217,11 @@ function OfferReview({ side, view, post, busy }: { side: Side; view: OfferLeaseV
           </div>
         ) : (
           <>
-            <p className="m-0 mt-2 text-sm leading-5 text-slate-600">Confirm to prepare the lease at the listed terms. NoLSAF checks the tenant’s ID before signing, and payment follows signing.{view.confirmBy ? " Unanswered requests expire at the deadline." : ""}</p>
+            {needsTzs ? <p className="m-0 mt-2 text-sm text-amber-900">This request was priced in USD. Update the monthly rent in TZS and ask the tenant to book again.</p> : <p className="m-0 mt-2 text-sm leading-5 text-slate-600">Confirm to prepare the lease at the listed terms. NoLSAF checks the tenant’s ID before signing, and payment follows signing.{view.confirmBy ? " Unanswered requests expire at the deadline." : ""}</p>}
             <div className="mt-3 flex flex-wrap items-center gap-2">
-              <button type="button" disabled={busy !== null} onClick={() => post("accept", "offer/accept")} className={primary}>
+              {!needsTzs && <button type="button" disabled={busy !== null} onClick={() => post("accept", "offer/accept")} className={primary}>
                 {busy === "accept" ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <CheckCircle2 className="h-4 w-4" aria-hidden />} Confirm and prepare lease
-              </button>
+              </button>}
               <button type="button" disabled={busy !== null} onClick={() => setDeclining(true)} className={outline}>Decline</button>
             </div>
           </>

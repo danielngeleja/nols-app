@@ -1,3 +1,4 @@
+import { callbackTrace } from "../lib/security/callbackEvidence.js";
 /**
  * AzamPay Disbursement Callback
  *
@@ -100,15 +101,22 @@ router.post(
   limitAzampayDisbursementCallback,
   asyncHandler(async (req: Request, res: Response) => {
     const clientIp = String(req.ip || "").replace("::ffff:", "");
+    const trace = callbackTrace(req, "Disbursements");
+    trace.signature = "Not used for payouts";
+    trace.references(req.body?.pgReferenceId, req.body?.initiatorReferenceId);
     const auth = authorizeDisbursementCallback(req, clientIp);
     if (!auth.ok) {
       console.warn(`[AzamPay Disbursement Callback] rejected: ${auth.reason}`);
+      if (auth.reason?.startsWith("no callback")) trace.flag("Integration error", "Payout callback authentication is not configured");
+      else trace.flag("Authentication failed", auth.reason?.startsWith("IP") ? "Source IP outside the configured allowlist" : "Shared secret missing or invalid");
       return res.status(403).json({ ok: false, error: "forbidden" });
     }
 
+    trace.authentication = "Configured payout checks passed";
     const parsed = azamPayDisbursementCallbackSchema.safeParse(req.body);
     if (!parsed.success) {
       console.warn("[AzamPay Disbursement Callback] rejected: invalid payload shape", parsed.error.flatten());
+      trace.flag("Invalid payload", "Payout notification has invalid or missing fields");
       // Still 200 — AzamPay should not endlessly retry a payload we will never accept.
       return res.status(200).json({ ok: false, error: "invalid_payload" });
     }
@@ -125,17 +133,21 @@ router.post(
       },
     });
     if (!disbursement) {
+      trace.flag("Reconciliation needed", "No payout matches the supplied reference");
       // Unknown reference: log for review, but do not error — nothing to retry into existence.
       console.warn(`[AzamPay Disbursement Callback] no disbursement for externalReferenceId=${cb.initiatorReferenceId}`);
       return res.status(200).json({ ok: true, matched: false });
     }
 
+    trace.link("disbursement", disbursement.id);
     const mismatch = validateDisbursementCallbackCorrelation(disbursement, cb);
     if (mismatch) {
       console.error(
         `[AzamPay Disbursement Callback] ${mismatch.code} on disbursement ${disbursement.id}: ` +
           `expected ${mismatch.expected}, received ${mismatch.received}`
       );
+      trace.flag("Reconciliation needed", "Payout " + mismatch.code.replace(/_/g, " "));
+      trace.impact = "Exception recording attempted. Verify payout status.";
       if (mismatch.code === "amount_mismatch") {
         await recordAmountMismatch(disbursement.id, {
           expected: mismatch.expected,
@@ -151,6 +163,7 @@ router.post(
           payload: cb,
         });
       }
+      trace.impact = "Payout result not applied. Check the disbursement for a review flag.";
       return res.status(200).json({ ok: true, matched: true, flagged: mismatch.code });
     }
 

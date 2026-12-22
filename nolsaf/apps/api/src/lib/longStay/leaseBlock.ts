@@ -59,8 +59,8 @@ export function addonOnSale(listing: { kind?: string | null; addonStatus?: strin
 /** Prisma filter: properties that take monthly reservations (a LONG_STAY home, or a nightly listing with an approved add-on). */
 export const MONTHLY_ON_SALE_WHERE = {
   OR: [
-    { rentalMode: "LONG_STAY" },
-    { rentalMode: "NIGHTLY", longStayListing: { is: { kind: "ADDON", addonStatus: "APPROVED" } } },
+    { rentalMode: "LONG_STAY", longStayListing: { is: { currency: "TZS" } } },
+    { rentalMode: "NIGHTLY", longStayListing: { is: { kind: "ADDON", addonStatus: "APPROVED", currency: "TZS" } } },
   ],
 };
 

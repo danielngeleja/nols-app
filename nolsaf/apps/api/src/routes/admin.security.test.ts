@@ -253,3 +253,54 @@ describe("Security Centre reading", () => {
     expect(res.body.incidents[0]).toMatchObject({ ref: "si_testincident01", ruleTitle: "Account targeted" });
   });
 });
+
+
+describe("R9 callback review", () => {
+  const path = "/api/admin/security/incidents/si_testincident01";
+  const queue = "/api/admin/security/incidents?status=escalated";
+  beforeEach(() => {
+    Object.assign(h.db.incidents[0], { ruleKey: "R9", severity: "P1", subjectType: "provider", evidence: { summary: { transactionRef: "****1001" } } });
+  });
+
+  it("keeps the investigation and removes resolved incidents from escalation", async () => {
+    const api = request(app(fresh()));
+    for (const action of ["NOTE", "ESCALATE"]) {
+      await api.post(path + "/investigation").send({ action, note: "Review " + action }).expect(200);
+    }
+    expect((await api.get(queue).expect(200)).body.incidents).toMatchObject([{ escalated: true, status: "ACKNOWLEDGED" }]);
+    await api.post(path + "/resolve").send({ resolution: "RESOLVED", note: "Reconciled" }).expect(200);
+    expect((await api.get(queue).expect(200)).body.incidents).toEqual([]);
+    const detail = await api.get(path).expect(200);
+    expect(detail.body.incident.investigation.map((item: any) => item.note)).toEqual(["Review NOTE", "Review ESCALATE", "Reconciled"]);
+    await api.post(path + "/investigation").send({ action: "NOTE", note: reason }).expect(409);
+  });
+
+  it("requires a fresh passkey and rejects escalation of unrelated incidents", async () => {
+    await request(app(stale())).post(path + "/investigation").send({ action: "ESCALATE", note: reason }).expect(403);
+    h.db.incidents[0].ruleKey = "R2";
+    await request(app(fresh())).post(path + "/investigation").send({ action: "ESCALATE", note: reason }).expect(400);
+    expect(h.db.incidents[0].status).toBe("OPEN");
+  });
+
+  it("does not let a masked reference or query parameter select a financial record", async () => {
+    await request(app(fresh())).get(path + "/transaction?id=101").expect(404);
+  });
+
+  it("uses the internal payout ID and includes provider events without raw data", async () => {
+    h.db.incidents[0].evidence.summary.linkedRecord = { kind: "disbursement", id: 77 };
+    const now = new Date();
+    const findUnique = vi.fn(async () => ({
+      sourceType: "TOUR_BOOKING", sourceId: 5, currency: "TZS", amount: 200000, status: "PROCESSING",
+      createdAt: now, events: [{ eventType: "AMOUNT_MISMATCH", createdAt: now, payload: "sensitive" }],
+    }));
+    h.db.prisma.disbursement = { findUnique };
+    try {
+      const response = await request(app(fresh())).get(path + "/transaction?id=101").expect(200);
+      expect(findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 77 } }));
+      expect(response.body.entries).toContainEqual(expect.objectContaining({ title: "AMOUNT_MISMATCH" }));
+      expect(response.text).not.toContain("sensitive");
+    } finally {
+      delete h.db.prisma.disbursement;
+    }
+  });
+});

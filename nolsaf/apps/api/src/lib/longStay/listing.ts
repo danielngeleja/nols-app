@@ -115,11 +115,11 @@ function addDays(day: string, days: number): string {
 }
 
 const DISCOUNT = z.coerce.number().int().min(1).max(30);
-const BILL = z.coerce.number().min(0).max(100_000_000);
+const BILL = z.coerce.number().int("Enter bill estimates in whole TZS.").min(0).max(100_000_000);
 
 export const longStayTermsSchema = z.object({
   monthlyRent: z.coerce.number().positive(),
-  currency: z.enum(LONG_STAY_CURRENCIES),
+  currency: z.enum(LONG_STAY_CURRENCIES).refine((currency): boolean => currency === "TZS", "Enter monthly rent in TZS for new long stays."),
   minTermMonths: z.coerce.number().int().refine((n) => (LONG_STAY_TERM_MONTHS as readonly number[]).includes(n), "Minimum term must be 3, 6 or 12 months."),
   maxTermMonths: z.coerce.number().int().max(LONG_STAY_MAX_TERM_MONTHS).nullable().optional(),
   upfrontMonths: z.coerce.number().int().min(1),
@@ -432,6 +432,7 @@ export async function longStaySubmitRefusal(db: any, property: { id: number; own
     db.property.findUnique({ where: { id: property.id }, select: { roomsSpec: true } }),
   ]);
   if (!row) return "Add the monthly rent and terms before submitting.";
+  if (row.currency !== "TZS") return "Update the monthly rent and estimates to TZS before submitting.";
   const split = wholeHomeRefusal(rooms?.roomsSpec);
   if (split) return split;
   try {

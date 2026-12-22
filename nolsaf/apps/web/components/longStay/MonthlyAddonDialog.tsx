@@ -17,6 +17,7 @@ import LeasePreviewDialog from "@/components/longStay/LeasePreviewDialog";
 import {
   EMPTY_LONG_STAY_TERMS,
   LongStayTermsDialog,
+  readWholeTzs,
   longStayTermsComplete,
   longStayTermsForServer,
   longStayTermsFromServer,
@@ -51,7 +52,6 @@ function linesFrom(rooms: RoomOption[], addon: Addon | null): Record<string, Lin
   }));
 }
 
-const digits = (v: string) => v.replace(/[^\d]/g, "");
 const grouped = (v: string) => (v ? Number(v).toLocaleString("en-US") : "");
 type Payload = { amenityGroups?: Record<string, string[]>; eligibility: string | null; rooms: RoomOption[]; addon: Addon | null; houseRules?: unknown };
 
@@ -331,7 +331,7 @@ export default function MonthlyAddonDialog({ propertyKey, propertyTitle, onClose
                           <Chip>{terms.minTermMonths}{terms.maxTermMonths ? `-${terms.maxTermMonths}` : "+"} months</Chip>
                           <Chip>{terms.upfrontMonths} {terms.upfrontMonths === 1 ? "month" : "months"} up front</Chip>
                           {terms.securityDepositMonths != null ? <Chip>{terms.securityDepositMonths ? `${terms.securityDepositMonths} mo deposit` : "No deposit"}</Chip> : null}
-                          {!termsComplete ? <Chip warn>Terms unfinished</Chip> : null}
+                          {terms.currency !== "TZS" ? <Chip warn>Set new rent in TZS</Chip> : !termsComplete ? <Chip warn>Terms unfinished</Chip> : null}
                         </span>
                       </span>
                       <span className="grid h-9 w-9 shrink-0 place-items-center rounded bg-slate-100 text-slate-600 group-hover:bg-[#02665e] group-hover:text-white"><Pencil className="h-4 w-4" aria-hidden /></span>
@@ -340,7 +340,7 @@ export default function MonthlyAddonDialog({ propertyKey, propertyTitle, onClose
                     <>
                       <span className="grid h-11 w-11 shrink-0 place-items-center rounded bg-[#02665e] text-white"><Plus className="h-5 w-5" aria-hidden /></span>
                       <span className="min-w-0 flex-1">
-                        <span className="block text-[15px] font-bold text-slate-900">Set rent and terms</span>
+                        <span className="block text-[15px] font-bold text-slate-900">Set monthly rent in TZS</span>
                         <span className="block text-[12.5px] text-slate-500">Rent, lease length, deposit, bills</span>
                       </span>
                       <ArrowRight className="h-5 w-5 text-[#02665e]" aria-hidden />
@@ -396,7 +396,7 @@ export default function MonthlyAddonDialog({ propertyKey, propertyTitle, onClose
                                 <span className="flex h-9 items-center gap-2 rounded border border-solid border-slate-300 bg-white px-2.5 focus-within:border-[#02665e]">
                                 <Tag className={`h-4 w-4 shrink-0 ${l.rent ? "text-[#02665e]" : "text-slate-400"}`} aria-hidden />
                                 <span className="text-[12.5px] font-semibold text-slate-500">{terms.currency}</span>
-                                <input inputMode="numeric" aria-label={`${r.label} monthly rent`} value={grouped(l.rent)} onChange={(e) => setLine(r.code, { rent: digits(e.target.value).slice(0, 12) })}
+                                <input inputMode="numeric" aria-label={`${r.label} monthly rent`} value={grouped(l.rent)} disabled={terms.currency !== "TZS"} onChange={(e) => readWholeTzs(e, (v) => setLine(r.code, { rent: String(v) }))}
                                   placeholder={rent > 0 ? grouped(String(rent)) : "Rent"}
                                   className="h-full min-w-0 flex-1 border-0 bg-transparent text-[15px] font-bold tabular-nums text-slate-900 outline-none placeholder:font-semibold placeholder:text-slate-600 [font-family:inherit]" />
                                 </span>
@@ -646,7 +646,13 @@ export default function MonthlyAddonDialog({ propertyKey, propertyTitle, onClose
         value={terms}
         subtitle={!wholeAllowed ? "Shared by every unit type let by the month. Each type can have its own rent. Everything here goes into the lease." : undefined}
         onClose={() => setTermsOpen(false)}
-        onSave={(next) => { setTerms(next); setTermsOpen(false); }}
+        onSave={(next) => {
+          if (terms.currency !== next.currency) {
+            setLines(current => Object.fromEntries(Object.entries(current).map(([key, line]) => [key, { ...line, rent: "" }])));
+          }
+          setTerms(next);
+          setTermsOpen(false);
+        }}
       />
 
       <LeasePreviewDialog

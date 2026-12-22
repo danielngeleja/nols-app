@@ -7,6 +7,7 @@
 //   beforeSmsCode    R10 OTP pumping, SMS pauses, R21 identifier tripwire
 //   securityGate     IP blocks, R21 secret/link tripwires, and on response:
 //                    R8 admin probing, R9 callback forgery, R16 signed link abuse
+import { callbackFinding } from "./callbackEvidence.js";
 import crypto from "node:crypto";
 import type { NextFunction, Request, Response } from "express";
 import { prisma } from "@nolsaf/prisma";
@@ -256,20 +257,35 @@ async function afterResponse(req: Request, path: string, status: number, ip: str
     }
   }
 
-  // R9 rejected payment and webhook callbacks
-  if (status === 400 || status === 401 || status === 403) {
-    const provider = callbackProvider(req.method, path);
-    if (provider) {
+  // R9: keep unrelated failures separate, including discrepancies acknowledged with HTTP 200.
+  const finding = callbackFinding(req);
+  if (finding || status === 400 || status === 401 || status === 403) {
+    const route = callbackProvider(req.method, path);
+    if (route || finding) {
       const r9 = await ruleConfig("R9");
       if (r9.mode !== "OFF") {
-        const n = await countInWindow(`r9:${provider}`, r9.thresholds.windowMinutes * MIN);
-        if (n >= r9.thresholds.failures) {
+        const endpoint = route ?? "callback";
+        const provider = (finding || endpoint.includes("azampay")) ? "AzamPay"
+          : endpoint.includes("coralcommerce") ? "CoralCommerce"
+          : endpoint.includes("nrms") ? "NRMS" : endpoint;
+        const channel = finding?.channel ?? endpoint;
+        const category = finding?.classification ?? "Unclassified rejection";
+        // A later callback on a different record must never overwrite this incident's link.
+        const linked = finding?.linkedRecord;
+        const subject = finding ? [endpoint, channel, category, ...(linked ? [linked.kind, linked.id] : [])].join(":") : endpoint;
+        const n = await countInWindow("r9:" + subject, r9.thresholds.windowMinutes * MIN);
+        const immediate = category === "Reconciliation needed" || category === "Processing error" || category === "Integration error";
+        if (immediate || n >= r9.thresholds.failures) {
           await openIncident({
-            ruleKey: "R9",
-            subjectType: "provider",
-            subjectKey: provider,
-            subjectLabel: provider,
-            summary: { rejected: n, windowMinutes: r9.thresholds.windowMinutes, lastStatus: status, lastIp: ip },
+            ruleKey: "R9", subjectType: "provider", subjectKey: subject,
+            subjectLabel: finding ? [provider, channel, category].join(" · ") : endpoint,
+            summary: {
+              provider, channel, classification: category, reason: finding?.reason ?? "Handler did not report a cause",
+              signature: finding?.signature ?? "Unknown", authentication: finding?.authentication ?? "Unknown",
+              transactionRef: finding?.transactionRef ?? null, paymentRef: finding?.paymentRef ?? null,
+              linkedRecord: linked ?? null, record: finding?.record ?? null, impact: finding?.impact ?? "Unknown — check financial records",
+              observations: n, windowMinutes: r9.thresholds.windowMinutes, lastStatus: status, lastIp: ip,
+            },
             throttleMs: MIN,
           });
         }
@@ -336,7 +352,7 @@ export function securityGate(req: Request, res: Response, next: NextFunction) {
   const path = String(req.originalUrl || req.url || "").split("?")[0];
   res.on("finish", () => {
     const status = res.statusCode;
-    if (status < 400 && !path.startsWith("/api/public/")) return;
+    if (status < 400 && !callbackFinding(req) && !path.startsWith("/api/public/")) return;
     quiet(afterResponse(req, path, status, ip));
   });
   next();

@@ -28,16 +28,8 @@ import { z } from "zod";
 import { prisma } from "@nolsaf/prisma";
 import { blockImpersonated, requireAuth, requireRole, type AuthedRequest } from "../middleware/auth.js";
 import { asyncHandler } from "../middleware/errorHandler.js";
-import {
-  computeLongStayQuote,
-  LONG_STAY_CURRENCIES,
-  LONG_STAY_MAX_TERM_MONTHS,
-  LONG_STAY_PROPERTY_TYPES,
-  LONG_STAY_TERM_MONTHS,
-  LongStayQuoteError,
-  longStayOpen,
-} from "../lib/longStay/fees.js";
-import { applyDiscount, currentLongStayRates, landlordGate, landlordGateRefusal, LongStayListingError, parseLongStayTerms, todayInEat } from "../lib/longStay/listing.js";
+import { longStayEligibilityBody, longStayQuoteFor } from "../lib/longStay/listingTools.js";
+import { landlordGate, landlordGateRefusal, LongStayListingError, parseLongStayTerms, todayInEat } from "../lib/longStay/listing.js";
 import { lockPropertyCalendar } from "../lib/longStay/leaseBlock.js";
 import { MONTHLY_AMENITIES } from "../lib/longStay/listing.js";
 import multer from "multer";
@@ -60,42 +52,20 @@ router.use(requireAuth as unknown as RequestHandler, requireRole("OWNER") as unk
 router.get("/eligibility", asyncHandler(async (req: AuthedRequest, res: Response) => {
   const gate = await landlordGate(prisma, req.user!.id);
   res.setHeader("Cache-Control", "no-store");
-  return res.json({
+  return res.json(longStayEligibilityBody({
     granted: gate.granted,
     paused: gate.paused,
     pauseReason: gate.pauseReason,
     refusal: landlordGateRefusal(gate),
-    bookingsOpen: longStayOpen(),
-    propertyTypes: LONG_STAY_PROPERTY_TYPES,
-    termMonths: LONG_STAY_TERM_MONTHS,
-    maxTermMonths: LONG_STAY_MAX_TERM_MONTHS,
-    currencies: LONG_STAY_CURRENCIES,
-  });
+  }));
 }) as RequestHandler);
-
-const quoteSchema = z.object({
-  monthlyRent: z.coerce.number(),
-  termMonths: z.coerce.number().int(),
-  upfrontMonths: z.coerce.number().int(),
-  currency: z.string().trim().max(3),
-  /** The listing's discount for this term, if any (1 to 30). */
-  discountPercent: z.coerce.number().int().min(0).max(30).optional(),
-}).strict();
 
 router.post("/quote", asyncHandler(async (req: AuthedRequest, res: Response) => {
   // Only a landlord with the switch on needs a quote; nobody else learns the rates this way.
   const refusal = landlordGateRefusal(await landlordGate(prisma, req.user!.id));
   if (refusal) return res.status(403).json({ error: refusal });
-  const parsed = quoteSchema.safeParse(req.body ?? {});
-  if (!parsed.success) return res.status(400).json({ error: "Send monthlyRent, termMonths, upfrontMonths and currency." });
-  try {
-    const { discountPercent = 0, ...rest } = parsed.data;
-    const quote = computeLongStayQuote({ ...rest, monthlyRent: applyDiscount(rest.monthlyRent, rest.currency, discountPercent), rates: await currentLongStayRates(prisma) });
-    return res.json({ quote });
-  } catch (error) {
-    if (error instanceof LongStayQuoteError) return res.status(400).json({ error: error.message });
-    throw error;
-  }
+  const result = await longStayQuoteFor(prisma, req.body);
+  return res.status(result.status).json(result.body);
 }) as RequestHandler);
 
 const previewSchema = z.object({

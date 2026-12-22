@@ -49,6 +49,7 @@ async function loadListing(db: any, propertyId: number) {
   if (!property || property.status !== "APPROVED" || !takesMonthly(property) || !terms) {
     throw new TenancyError("This home is no longer offered for long stays.", 409);
   }
+  if (terms.currency !== "TZS") throw new TenancyError("This home needs a monthly rent in TZS.", 409);
   return { property, terms };
 }
 
@@ -241,6 +242,7 @@ export async function createReservation(db: any, input: { tenantId: number; prop
   const line = property && listingTerms && addonContext(property) ? chosenLine(property.longStayListing, input.roomCode) : null;
   const terms = listingTerms ? termsForLine(listingTerms, line) : null;
   if (!property || !terms || !isLongStayPropertyType(property.type)) throw new TenancyError("This home is not available for long stays.", 404);
+  if (terms.currency !== "TZS") throw new TenancyError("This home needs a monthly rent in TZS.", 409);
   if (property.ownerId === input.tenantId) throw new TenancyError("You cannot reserve your own home.", 403);
   if (landlordGateRefusal(await landlordGate(db, property.ownerId))) throw new TenancyError("This home is not taking reservations right now.", 409);
   const inspection = await inspectionRefusal(db, property.id, today);
@@ -290,6 +292,7 @@ export async function createReservation(db: any, input: { tenantId: number; prop
  */
 export async function acceptOffer(db: any, tenancy: any, landlordId: number, today = todayInEat()) {
   if (!longStayOpen()) throw new TenancyError("Long stays are not open yet.", 403);
+  if (tenancy.currency !== "TZS") throw new TenancyError("New leases require TZS. Request a new booking at the updated price.", 409);
   if (tenancy.status !== "OFFERED" || !tenancy.moveInDate || !tenancy.termMonths) throw new TenancyError("There is no reservation to confirm.", 409);
   if (reservationLapsed(tenancy)) throw new TenancyError("The 24 hours to confirm this reservation have passed.", 409);
   const refusal = landlordGateRefusal(await landlordGate(db, landlordId));
@@ -419,6 +422,7 @@ export function leaseTextOf(tenancy: any): string | null {
  * gets 48 hours to pay. Compare-and-set on status, version and hash.
  */
 export async function acceptLease(db: any, tenancy: any, side: "TENANT" | "LANDLORD", userId: number, hash: string, now = new Date()) {
+  if (tenancy.currency !== "TZS") throw new TenancyError("New leases require TZS. Request a new booking at the updated price.", 409);
   if (tenancy.status !== "ACCEPTED") throw new TenancyError("There is no lease waiting to be accepted.", 409);
   if (!tenancy.leaseHash || hash !== tenancy.leaseHash || !leaseTextOf(tenancy)) {
     throw new TenancyError("The lease changed. Reload it, read it again, then accept.", 409);

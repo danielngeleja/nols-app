@@ -156,6 +156,8 @@ export const SECURITY_EVENTS: Record<string, SecurityEventDef> = {
 
   // The Security Centre's own actions (every one audited before it runs)
   SECURITY_INCIDENT_ACKNOWLEDGED: ev("PLATFORM", "info", "admin"),
+  SECURITY_INCIDENT_ESCALATED: ev("PLATFORM", "info", "admin"),
+  SECURITY_INCIDENT_NOTE: ev("PLATFORM", "info", "admin"),
   SECURITY_INCIDENT_RESOLVED: ev("PLATFORM", "info", "admin"),
   SECURITY_EVIDENCE_VIEW: ev("DATA_ACCESS", "info", "admin"),
   SECURITY_ACCOUNT_UNLOCKED: ev("PLATFORM", "notice"),

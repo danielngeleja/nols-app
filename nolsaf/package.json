@@ -24,7 +24,7 @@
   },
   "scripts": {
     "postinstall": "node scripts/patch-minimatch-compat.mjs && prisma generate",
-    "dev": "concurrently -n api,web -c green,cyan \"npm --workspace=@nolsaf/api run dev\" \"npm --workspace=@nolsaf/web run dev\"",
+    "dev": "concurrently --kill-others-on-fail -n api,web -c green,cyan \"npm --workspace=@nolsaf/api run dev\" \"node scripts/wait-for-local-api.mjs && npm --workspace=@nolsaf/web run dev\"",
     "dev:flow": "powershell -NoProfile -ExecutionPolicy Bypass -File start-dev.ps1",
     "dev:npm": "npm run dev",
     "build": "npm run --workspaces --if-present build",

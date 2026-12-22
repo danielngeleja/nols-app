@@ -34,7 +34,8 @@ import { Router, type RequestHandler, type Response } from "express";
 import { z } from "zod";
 import { prisma } from "@nolsaf/prisma";
 import type { Prisma } from "@prisma/client";
-import { requireAuth, requireRole, type AuthedRequest } from "../middleware/auth.js";
+import { requireFinanceGrant } from "../middleware/financeGrant.js";
+import { requireAuth, requireRole, blockImpersonated, type AuthedRequest } from "../middleware/auth.js";
 import { hasWorkspaceAccess, loadSalesPartnerContext } from "../middleware/salesWorkspace.js";
 import { asyncHandler } from "../middleware/errorHandler.js";
 import { audit, auditOrThrow } from "../lib/audit.js";
@@ -51,7 +52,7 @@ import { CONTRACT_EARNING_STATUSES, isContractEarning } from "../lib/salesPartne
 import { isTravellerDocumentPublicId, signedTravellerDocumentUrl } from "../lib/travellerDocuments.js";
 import { isTenancyRef, moveTenancy, TenancyError } from "../lib/longStay/tenancyService.js";
 import { checkRequestedDestination, payoutTrail } from "../lib/longStay/payoutTracking.js";
-import { approveTenancyPayout, landlordPayoutAccount, landlordPayoutOf } from "../lib/longStay/payout.js";
+import { approveTenancyPayout, landlordPayoutAccount, landlordPayoutOf, landlordPayoutGross, payable, settlementTzs } from "../lib/longStay/payout.js";
 import { finishMoveIn } from "../lib/longStay/moveIn.js";
 import { claimCloseSchema, claimSchema, closeClaim, openClaim } from "../lib/longStay/claims.js";
 import { syncLongStayRevenue } from "../lib/revenueRecognition.js";
@@ -929,7 +930,7 @@ async function propertyTitleOf(propertyId: number) {
 // ---------- Tenancies: move-in, disputes and payouts (milestone 7) ----------
 
 const TENANCY_VIEWS: Record<string, any> = {
-  requested: { currency: "TZS", payoutStatus: { in: ["READY", "REVIEW"] }, events: { some: { type: "OWNER_PAYOUT_REQUESTED", actorRole: "LANDLORD" } } },
+  requested: { payoutStatus: { in: ["READY", "REVIEW"] }, events: { some: { type: "OWNER_PAYOUT_REQUESTED", actorRole: "LANDLORD" } } },
   payouts: { payoutStatus: { in: ["READY", "REVIEW", "APPROVED"] } },
   disputes: { status: "DISPUTED" },
   // Open reports that freeze nothing (repairs, late rent, danger): filled in per request from problems.ts.
@@ -1020,6 +1021,12 @@ router.get("/tenancies", asyncHandler(async (req: AuthedRequest, res: Response) 
       balanceMismatch: t.balanceMismatch,
       moveInConfirmedBy: t.moveInConfirmedBy,
       landlordPayout: landlordPayoutOf(t),
+      payoutTzs: settlementTzs(t, landlordPayoutOf(t)),
+      settlement: t.currency === "USD" && t.paidAt ? {
+        verifiedAt: t.settlementVerifiedAt ?? null, reference: t.settlementReference ?? null,
+        amount: t.settlementTzs == null ? null : Number(t.settlementTzs),
+        paymentRef: t.paymentRef, eligible: payable(t) && ["READY","REVIEW"].includes(t.payoutStatus) && landlordPayoutGross(t) > 0,
+      } : null,
       payoutReleasedAt: t.payoutReleasedAt,
       disputedAt: t.disputedAt,
       // The fuller picture for the tenancy card.
@@ -1069,7 +1076,47 @@ router.get("/tenancies/:ref/events", asyncHandler(async (req: AuthedRequest, res
   return res.json({ events: events.map((e: any) => ({ ...e, problem: problemOfEvent(e) })) });
 }) as RequestHandler);
 
-router.post("/tenancies/:ref/payout/approve", asyncHandler(async (req: AuthedRequest, res: Response) => {
+router.post("/tenancies/:ref/payout/settlement", blockImpersonated as RequestHandler, requireFinanceGrant as RequestHandler,
+  asyncHandler(async (req: AuthedRequest, res: Response) => {
+    const input = z.object({
+      amount: z.number().int().positive().max(9_999_999_999),
+      reference: z.string().trim().min(4).max(120).regex(/^[A-Za-z0-9][A-Za-z0-9_./:-]+$/),
+      expectedPayout: z.number().int().positive(),
+    }).strict().safeParse(req.body);
+    if (!input.success) return res.status(400).json({ error: "Enter the gross TZS settlement and a unique transaction reference." });
+    const t = await adminTenancyByRef(String(req.params.ref));
+    if (!t) return res.status(404).json({ error: "Booking not found." });
+    const adminId = req.user!.id;
+    if ([t.landlordId, t.tenantId].includes(adminId)) return res.status(403).json({ error: "You cannot verify your own settlement." });
+    if (t.currency !== "USD" || !t.paidAt || !payable(t) || !["READY","REVIEW"].includes(t.payoutStatus) ||
+        t.settlementVerifiedAt || !(Number(t.paidAmount) > 0) || Number(t.paidAmount) !== Number(t.bookingAmount)) {
+      return res.status(409).json({ error: "This payment cannot be verified. Refresh the booking and check the original charge." });
+    }
+    const data = { settlementReference: input.data.reference.toUpperCase(), settlementTzs: input.data.amount,
+      settlementVerifiedAt: new Date(), settlementVerifiedBy: adminId };
+    const payout = settlementTzs({ ...t, ...data }, landlordPayoutOf(t));
+    if (!payout || payout !== input.data.expectedPayout) return res.status(409).json({ error: "The payout changed. Refresh and verify the amount again." });
+    try {
+      await prisma.$transaction(async tx => {
+        const result = await tx.tenancy.updateMany({
+          where: { id: t.id, version: t.version, payoutStatus: t.payoutStatus, settlementVerifiedAt: null, settlementReference: null },
+          data: { ...data, version: { increment: 1 } },
+        });
+        if (result.count !== 1) throw new TenancyError("Settlement changed. Refresh before continuing.", 409);
+        await tx.tenancyEvent.create({ data: { tenancyId: t.id, actorRole: "ADMIN", actorId: adminId, type: "SETTLEMENT_VERIFIED",
+          data: { currency: "TZS", ownerShare: payout } } });
+        await auditOrThrow(tx as any, req as any, "LONG_STAY_SETTLEMENT_VERIFIED", "TENANCY", null,
+          { ...data, settlementVerifiedAt: data.settlementVerifiedAt.toISOString(), paidUsd: Number(t.paidAmount), ownerShareTzs: payout }, t.id);
+      });
+    } catch (error: any) {
+      if (error instanceof TenancyError) return res.status(error.status).json({ error: error.message });
+      if (error?.code === "P2002") return res.status(409).json({ error: "That settlement reference is already recorded." });
+      throw error;
+    }
+    return res.json({ ok: true, next: "TZS settlement verified. Review the payout before approval." });
+  }) as RequestHandler);
+
+router.post("/tenancies/:ref/payout/approve", blockImpersonated as RequestHandler, asyncHandler(async (req: AuthedRequest, res: Response) => {
   const tenancy = await adminTenancyByRef(String(req.params.ref));
   if (!tenancy) return res.status(404).json({ error: "Not found" });
   if (tenancy.landlordId === req.user!.id || tenancy.tenantId === req.user!.id) return res.status(403).json({ error: "You cannot approve a payout on your own tenancy." });

@@ -182,7 +182,14 @@ async function alertNewIncident(ref: string, ruleKey: string) {
   }
 }
 
-export type IncidentTransition = "ACKNOWLEDGE" | "RESOLVED" | "FALSE_POSITIVE";
+const incidentActions = {
+  ACKNOWLEDGE: { action: "SECURITY_INCIDENT_ACKNOWLEDGED" },
+  NOTE: { action: "SECURITY_INCIDENT_NOTE" },
+  ESCALATE: { action: "SECURITY_INCIDENT_ESCALATED" },
+  RESOLVED: { action: "SECURITY_INCIDENT_RESOLVED" },
+  FALSE_POSITIVE: { action: "SECURITY_INCIDENT_RESOLVED" },
+} as const;
+export type IncidentTransition = keyof typeof incidentActions;
 
 /** Changes status and writes the audit row in one transaction. */
 export async function transitionIncident(
@@ -197,14 +204,15 @@ export async function transitionIncident(
   const closed = incident.status === "RESOLVED" || incident.status === "FALSE_POSITIVE";
   if (closed) return { ok: false, code: 409, error: "Incident is already closed" };
   if (to === "ACKNOWLEDGE" && incident.status === "ACKNOWLEDGED") return { ok: false, code: 409, error: "Already acknowledged" };
+  const review = to === "ESCALATE" || to === "NOTE";
+  if (review && incident.ruleKey !== "R9") return { ok: false, code: 400, error: "Only callback incidents support investigation updates." };
   const now = new Date();
-  const data =
-    to === "ACKNOWLEDGE"
-      ? { status: "ACKNOWLEDGED", acknowledgedById: actor.id, acknowledgedAt: now, note }
-      : { status: to, resolution: to, resolvedById: actor.id, resolvedAt: now, openKey: null, note };
-  const action = to === "ACKNOWLEDGE" ? "SECURITY_INCIDENT_ACKNOWLEDGED" : "SECURITY_INCIDENT_RESOLVED";
-  await db.$transaction([
-    db.securityIncident.update({ where: { id: incident.id }, data }),
+  const data = to === "ACKNOWLEDGE" || review
+    ? { status: "ACKNOWLEDGED", note, ...(incident.status === "OPEN" ? { acknowledgedById: actor.id, acknowledgedAt: now } : {}) }
+    : { status: to, resolution: to, resolvedById: actor.id, resolvedAt: now, openKey: null, note };
+  const { action } = incidentActions[to];
+  const saved = await db.$transaction([
+    db.securityIncident.update({ where: { id: incident.id, status: incident.status, updatedAt: incident.updatedAt }, data }),
     db.auditLog.create({
       data: {
         actorId: actor.id,
@@ -220,6 +228,10 @@ export async function transitionIncident(
         ...auditRetentionFields(action, "security_incident", now),
       },
     }),
-  ]);
+  ]).catch((error: { code?: string }) => {
+    if (error?.code === "P2025") return null;
+    throw error;
+  });
+  if (!saved) return { ok: false, code: 409, error: "Incident changed. Refresh the incident before recording your decision." };
   return { ok: true, status: data.status };
 }

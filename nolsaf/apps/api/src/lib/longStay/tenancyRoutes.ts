@@ -116,7 +116,7 @@ export function getTenancy(side: TenancySide): RequestHandler {
   return guard(async (req, res) => {
     const tenancy = await loadOwnTenancy(prisma, String(req.params.ref), side, req.user!.id);
     res.setHeader("Cache-Control", "private, no-store");
-    const view = await tenancyView(prisma, tenancy, side);
+    const view = { ...await tenancyView(prisma, tenancy, side), bookingCurrency: tenancy.currency };
     if (side === "LANDLORD") {
       const tracking = await ownerPayouts(req.user!.id, [tenancy.publicRef]);
       return res.json({ ...view, tracking: tracking.get(tenancy.publicRef) });

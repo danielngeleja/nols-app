@@ -1,6 +1,6 @@
 import { prisma } from "@nolsaf/prisma";
 import { destinationChangeAnchor, loadPayoutSafeguards } from "../../services/payouts/riskScoring.js";
-import { landlordPayoutAccount, landlordPayoutGross, payable } from "./payout.js";
+import { landlordPayoutAccount, landlordPayoutGross, payable, settlementTzs } from "./payout.js";
 import { loadOwnTenancy, TenancyError } from "./tenancyService.js";
 
 const requested = "OWNER_PAYOUT_REQUESTED";
@@ -56,29 +56,46 @@ export async function payoutDestination(ownerId: number) {
 
 type Destination = Awaited<ReturnType<typeof payoutDestination>>;
 function eligible(t: { currency: string; payoutStatus: string }) {
-  return t.currency === "TZS" && payable(t) && ["READY", "REVIEW"].includes(t.payoutStatus)
+  return ["TZS", "USD"].includes(t.currency) && payable(t) && ["READY", "REVIEW"].includes(t.payoutStatus)
     && landlordPayoutGross(t) > 0;
 }
 
 export async function ownerPayouts(ownerId: number, refs: string[]) {
   if (!refs.length) return new Map();
-  const rows = await prisma.tenancy.findMany({ where: { landlordId: ownerId, publicRef: { in: refs } } });
+  const rows = await prisma.tenancy.findMany({
+    where: { landlordId: ownerId, publicRef: { in: refs } },
+    include: { property: { select: {
+      photos: true, district: true,
+      images: { where: { status: "READY" }, orderBy: { id: "asc" }, take: 1, select: { thumbnailUrl: true, url: true } },
+    } } },
+  });
   const [trail, account] = await Promise.all([
     payoutTrail(rows.map(t => t.id)),
-    rows.some(t => eligible(t) || (t.currency === "TZS" && t.payoutStatus === "APPROVED")) ? payoutDestination(ownerId) : null,
+    rows.some(t => eligible(t) || (t.payoutStatus === "APPROVED" && !!settlementTzs(t, landlordPayoutGross(t)))) ? payoutDestination(ownerId) : null,
   ]);
   return new Map(rows.map(t => {
     const state = trail.get(t.id)!;
     const { request, ...publicState } = state;
-    const retry = t.payoutStatus === "APPROVED" && state.transfer?.status === "FAILED" && t.currency === "TZS" && payable(t);
+    const retry = t.payoutStatus === "APPROVED" && state.transfer?.status === "FAILED" && !!settlementTzs(t, landlordPayoutGross(t)) && payable(t);
     const changed = Boolean(state.requestedAt && (eligible(t) || retry) && account && (request?.accountId !== account.id || request?.changedAt !== account.changedAt));
     const canAsk = retry ? changed : eligible(t) && (!state.requestedAt || changed) && !state.transfer;
+    const grossTzs = settlementTzs(t, landlordPayoutGross(t));
+    const converted = t.currency === "USD" && grossTzs != null;
+    const cover = t.property.images[0];
+    const legacy = Array.isArray(t.property.photos) ? t.property.photos[0] : null;
+    const photo = cover?.thumbnailUrl || cover?.url || (typeof legacy === "string" ? legacy : null);
     return [t.publicRef, {
-      ...publicState, changed, canAsk, account: canAsk ? account : null, currency: t.currency,
-      amount: t.currency === "TZS" && !t.payoutStatus.startsWith("REFUND") ? landlordPayoutGross(t) : null,
+      photo, district: t.property.district,
+      commission: t.landlordCommission == null ? null : Number(t.landlordCommission),
+      ...publicState, changed, canAsk, account: canAsk ? account : null, currency: converted ? "TZS" : t.currency,
+      amount: !t.payoutStatus.startsWith("REFUND") ? grossTzs : null,
+      settlementPending: t.currency === "USD" && !converted && !!t.paidAt && ["READY","REVIEW","HELD"].includes(t.payoutStatus),
+      settlementVerifiedAt: t.settlementVerifiedAt ?? null,
+      tzsPerUsd: converted ? Number(t.settlementTzs) / Number(t.paidAmount) : null,
+      leaseCurrency: t.currency, leaseShare: landlordPayoutGross(t),
       deduction: Number(t.payoutDeduction ?? 0), status: t.payoutStatus,
       paidAt: t.paidAt, movedAt: t.moveInConfirmedAt, releasedAt: t.payoutReleasedAt,
-      sent: t.payoutStatus === "RELEASED" && t.payoutAmount != null ? Number(t.payoutAmount) : null,
+      sent: t.payoutStatus === "RELEASED" && t.payoutAmount != null ? Number(t.payoutSentTzs ?? t.payoutAmount) : null,
     }] as const;
   }));
 }
@@ -89,7 +106,7 @@ export async function ownerPayoutAction(ownerId: number, ref: string, action: "r
   const destination: Destination = action === "request" ? await payoutDestination(ownerId) : null;
   return prisma.$transaction(async tx => {
     const t = await loadOwnTenancy(tx, ref, "LANDLORD", ownerId);
-    if (t.currency !== "TZS") throw new TenancyError("Only TZS payouts are supported.", 409);
+    if (!["TZS","USD"].includes(t.currency)) throw new TenancyError("Only TZS payouts are supported.", 409);
     const type = action === "request" ? requested : received;
     const previous = await tx.tenancyEvent.findFirst({ where: { tenancyId: t.id, type, actorRole: "LANDLORD" }, orderBy: { id: "desc" } });
     const prior = previous?.data as { accountId?: number; changedAt?: string } | undefined;
@@ -107,12 +124,15 @@ export async function ownerPayoutAction(ownerId: number, ref: string, action: "r
       if (destination.availableAt) throw new TenancyError("The account security wait is still active.", 409);
       const live = await tx.disbursement.findFirst({ where: { sourceType: "TENANCY", sourceId: t.id, status: { not: "FAILED" } } });
       if (live) throw new TenancyError("This payout is already in disbursements.", 409);
-      data = { accountId: destination.id, changedAt: destination.changedAt, amount: landlordPayoutGross(t), currency: "TZS" };
+      const gross = landlordPayoutGross(t);
+      const amount = settlementTzs(t, gross);
+      data = { accountId: destination.id, changedAt: destination.changedAt, leaseAmount: gross, leaseCurrency: t.currency,
+        currency: "TZS", ...(amount == null ? {} : { amount }) };
     } else {
       const paid = await tx.disbursement.findFirst({
         where: { sourceType: "TENANCY", sourceId: t.id, currency: "TZS", status: "PAID", externalReferenceId: input.reference },
       });
-      if (!input.reference || !paid || t.payoutStatus !== "RELEASED" || !(Number(t.payoutAmount) > 0) || Number(t.payoutAmount) !== Number(paid.amount)) {
+      if (!input.reference || !paid || t.payoutStatus !== "RELEASED" || !(Number(t.payoutSentTzs ?? t.payoutAmount) > 0) || settlementTzs(t, Number(t.payoutAmount)) !== Number(paid.amount) || Number(t.payoutSentTzs ?? t.payoutAmount) !== Number(paid.amount)) {
         throw new TenancyError("Only a completed transfer can be acknowledged.", 409);
       }
       data = { reference: paid.externalReferenceId, amount: Number(paid.amount), currency: "TZS" };
@@ -128,7 +148,7 @@ export async function ownerPayoutAction(ownerId: number, ref: string, action: "r
 }
 
 export async function checkRequestedDestination(tenancy: { id: number; landlordId: number; currency: string }) {
-  if (tenancy.currency !== "TZS") throw new TenancyError("Only TZS mobile money payouts are supported.", 409);
+  if (!settlementTzs(tenancy, landlordPayoutGross(tenancy))) throw new TenancyError("Verify the TZS settlement before approval.", 409);
   const last = await prisma.tenancyEvent.findFirst({
     where: { tenancyId: tenancy.id, type: requested, actorRole: "LANDLORD" }, orderBy: { id: "desc" },
   });

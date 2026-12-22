@@ -1,3 +1,4 @@
+import { callbackTrace } from "../lib/security/callbackEvidence.js";
 import { Router, type RequestHandler } from "express";
 import { typedPrisma as prisma } from "@nolsaf/prisma";
 
@@ -108,9 +109,39 @@ router.post("/:connectionId", (async (req, res) => {
   const headers = Object.fromEntries(Object.entries(req.headers).map(([key, value]) => [key.toLowerCase(), Array.isArray(value) ? value[0] : value]));
   const adapter = new AzamPayOwnerCollectionAdapter({ environment: connection.environment as "SANDBOX" | "STAGING" | "PRODUCTION", capabilities: connection.capabilities });
   const verified = await adapter.verifyAndNormalizeWebhook({ rawBody, headers, sourceIp: req.ip });
-  if (!verified.ok) return res.status(401).json({ received: false });
+  const trace = callbackTrace(req, "Owner collections");
+  if (!verified.ok) {
+    const configured = Boolean(process.env.AZAMPAY_OWNER_WEBHOOK_SECRET);
+    const supplied = headers[(process.env.AZAMPAY_OWNER_WEBHOOK_SIGNATURE_HEADER || "x-azampay-signature").toLowerCase()];
+    if (verified.code === "invalid_signature") {
+      trace.signature = !configured ? "Not checked" : supplied ? "Invalid" : "Missing";
+      if (!configured) trace.flag("Integration error", "Owner signing secret is not configured");
+      else trace.flag("Authentication failed", supplied ? "Invalid owner callback signature" : "Missing owner callback signature");
+    } else {
+      trace.signature = "Verified";
+      trace.authentication = "Signature verified";
+      trace.flag("Invalid payload", verified.message);
+    }
+    return res.status(401).json({ received: false });
+  }
+  trace.references(verified.event.providerEventId, verified.event.providerRef);
+  trace.signature = "Verified";
+  trace.authentication = "Signature verified";
   const result = await ingestProviderEvent(prisma, connectionId, verified.event);
-  if (!result.ok) return res.status(401).json({ received: false });
+  if (!result.ok) {
+    trace.flag("Processing error", "Owner payment event rejected after verification");
+    trace.impact = "Unknown. Check owner payment events.";
+    return res.status(401).json({ received: false });
+  }
+  if (result.state === "REVIEW" || result.state === "UNMATCHED" || result.state === "WRONG_MERCHANT") {
+    trace.link("inbox", result.inboxId);
+    trace.impact = "Provider event saved for review. Verify settlement separately.";
+    trace.flag("Reconciliation needed", {
+      REVIEW: "Owner payment requires review. Check the provider inbox for details.",
+      UNMATCHED: "Owner payment has no matching intent",
+      WRONG_MERCHANT: "Merchant does not match the owner payment",
+    }[result.state]);
+  }
   // Projection is idempotent, so replaying an already-processed success also
   // repairs a prior write-back failure instead of leaving paid money stranded.
   if (result.state === "PROCESSED" && result.intentStatus === "SUCCEEDED") await projectSettledPayment(result.intentId);

@@ -2,13 +2,16 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { ArrowUpRight, BadgeCheck, ChevronDown, Clock3, Download, CircleHelp, Banknote, ArrowRight, KeyRound, Landmark, Mail, ReceiptText, RefreshCw, Search } from "lucide-react";
+import { AlertCircle, Building2, Check, ArrowUpRight, BadgeCheck, ChevronDown, Clock3, Download, CircleHelp, Banknote, ArrowRight, KeyRound, Landmark, Mail, ReceiptText, RefreshCw, Search } from "lucide-react";
 import apiClient from "@/lib/apiClient";
 import OwnerPayoutProgress, { payoutStage, receiptDue, type PayoutTracking } from "./OwnerPayoutProgress";
 import { OWNER_PAYOUT } from "./TenancyDetail";
 
 type PaymentBooking = {
   tracking?: PayoutTracking;
+  monthlyRent?: number | null;
+  moveInDate?: string | null;
+  endDate?: string | null;
   ref: string;
   homeTitle: string | null;
   otherPartyName: string | null;
@@ -31,6 +34,7 @@ const stages = [
   { key: "review", label: "In review or queued", color: "bg-indigo-500" },
   { key: "sent", label: "Sent", color: "bg-teal-600" },
   { key: "refund", label: "Refunds", color: "bg-rose-500" },
+  { key: "blocked", label: "Settlement verification", color: "bg-amber-500" },
   { key: "other", label: "Other records", color: "bg-slate-600" },
 ] as const;
 type Stage = typeof stages[number]["key"];
@@ -40,7 +44,6 @@ const stageForStatus: Record<string, Stage> = {
 };
 const control = "inline-flex min-h-9 cursor-pointer items-center justify-center gap-1.5 rounded border border-solid border-[#ccddd9] bg-white px-3 text-xs font-semibold text-[#075b50] no-underline transition-colors hover:bg-[#eff8f5] focus-visible:outline-teal-700";
 const primary = "inline-flex min-h-9 items-center justify-center gap-1.5 rounded bg-[#02665e] px-3 text-xs font-semibold text-white no-underline hover:bg-[#014e47] hover:text-white focus-visible:outline-teal-700";
-const columns = "@4xl:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_1rem]";
 const dateFormat = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short", timeZone: "Africa/Dar_es_Salaam" });
 
 function date(iso?: string | null) {
@@ -55,7 +58,8 @@ function paymentInfo(booking: PaymentBooking) {
   const payment = booking.landlordPayment;
   const code = payment?.payoutStatus || "NONE";
   const waiting = booking.status === "AWAITING_PAYMENT" && !payment?.paidAt;
-  const stage: Stage = code === "RELEASED" && payment?.payoutAmount === 0 ? "other" : stageForStatus[code] ?? (waiting ? "payment" : "other");
+  const blocked = Boolean(booking.tracking?.settlementPending && code !== "HELD");
+  const stage: Stage = blocked ? "blocked" : code === "RELEASED" && payment?.payoutAmount === 0 ? "other" : stageForStatus[code] ?? (waiting ? "payment" : "other");
   const handover = booking.needsHandover ?? (booking.status === "MOVE_IN" && booking.landlordMoveInConfirmed === false);
   const label = (booking.tracking && payoutStage(booking.tracking)) ?? OWNER_PAYOUT[code]?.label ?? (waiting ? "Awaiting payment" : "No payout recorded");
   const detail = handover ? "Complete your handover record with the balance you received. " + (OWNER_PAYOUT[code]?.detail ?? "")
@@ -63,14 +67,14 @@ function paymentInfo(booking: PaymentBooking) {
     : OWNER_PAYOUT[code]?.detail ?? (waiting ? "The tenant still needs to pay the first month." : "Open the booking for the full payment history.");
   const request = Boolean(booking.tracking?.canAsk);
   const acknowledge = Boolean(booking.tracking && receiptDue(booking.tracking));
-  return { booking, payment, stage, handover, label, detail, request, acknowledge };
+  return { booking, payment, stage, handover, label, detail, request, acknowledge, blocked };
 }
 
 type Row = ReturnType<typeof paymentInfo>;
 
 function PayoutEnquiry({ row }: { row: Row }) {
   const [email, setEmail] = useState(process.env.NEXT_PUBLIC_SUPPORT_EMAIL || "support@nolsaf.com");
-  const [note, setNote] = useState(row.stage === "sent" ? "Please help me trace this transfer." : "Please confirm the current status and whether you need anything from me.");
+  const [note, setNote] = useState(row.blocked ? "Please confirm the status of the TZS settlement for this " + row.booking.currency + " lease." : row.stage === "sent" ? "Please help me trace this transfer." : "Please confirm the current status and whether you need anything from me.");
   useEffect(() => {
     const controller = new AbortController();
     fetch("/api/public/support", { signal: controller.signal })
@@ -81,7 +85,7 @@ function PayoutEnquiry({ row }: { row: Row }) {
     return () => controller.abort();
   }, []);
   const subject = "Long-stay payout · " + row.booking.ref;
-  const body = ["Hello NoLSAF,", "", "Booking " + row.booking.ref, "Status: " + row.label, "", note.trim()].join("\n");
+  const body = ["Hello NoLSAF,", "", "Booking " + row.booking.ref, "Status: " + row.label, ...(row.booking.tracking?.transfer ? ["Transfer: " + row.booking.tracking.transfer.reference] : []), "", note.trim()].join("\n");
   return (
     <div className="mt-3 grid gap-2 border-0 border-t border-solid border-[#d9e7e3] pt-3">
       <label className="grid gap-1.5 text-xs font-semibold text-slate-800">
@@ -100,61 +104,133 @@ function PayoutEnquiry({ row }: { row: Row }) {
   );
 }
 
-function PaymentRow({ row, refresh, expand }: { row: Row; expand: boolean; refresh: () => void }) {
-  const { booking, payment, stage, label, detail, handover } = row;
-  const [asking, setAsking] = useState(false);
-  const href = "/owner/long-stays/" + encodeURIComponent(booking.ref);
-  const released = stage === "sent";
-  const amount = released ? cash(payment?.payoutAmount, booking.currency) : "—";
-  const tone = released ? "text-emerald-800 bg-emerald-50" : stage === "refund" || handover ? "text-amber-900 bg-amber-50"
-    : stage === "review" ? "text-indigo-800 bg-indigo-50" : "text-slate-700 bg-slate-100";
-  return (
-    <li className="border-0 border-t border-solid border-[#e2ebe8]">
-      <details className="group" open={expand || undefined}>
-        <summary className={"grid cursor-pointer list-none grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 px-3 py-3 text-[13px] text-slate-800 transition-colors hover:bg-[#f7fbfa] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-teal-700 group-open:bg-[#f4faf8] @lg:px-5 [&::-webkit-details-marker]:hidden " + columns}>
-          <span className="min-w-0 [overflow-wrap:anywhere]">
-            <strong className="block text-sm font-semibold text-slate-950">{booking.homeTitle || "Long stay"}</strong>
-            <span className="mt-0.5 block text-xs text-slate-500">{[booking.otherPartyName, booking.ref].filter(Boolean).join(" · ")}</span>
-          </span>
-          <span className="col-span-2 row-start-2 min-w-0 @4xl:col-span-1 @4xl:row-auto">
-            <span className="font-medium">{payment?.paidAt ? "First month paid" : stage === "payment" ? "Awaiting payment" : "Payment unconfirmed"}</span>
-            {payment?.paidAt && <span className="mt-0.5 block text-xs text-slate-500">{date(payment.paidAt)}</span>}
-          </span>
-          <span className="col-span-2 flex flex-wrap items-center gap-1.5 @4xl:col-span-1">
-            <span className={"inline-flex items-center gap-1.5 rounded px-2 py-1 text-xs font-semibold " + tone}>
-              <span className="size-1.5 shrink-0 rounded-full bg-current" />{label}
-            </span>
-            {handover && <span className="text-xs font-semibold text-amber-800">Handover pending</span>}
-          </span>
-          <span className="col-span-2 min-w-0 text-xs text-slate-500 @4xl:col-span-1 @4xl:text-right">
-            {released ? <>
-              <strong className="block text-sm font-semibold tabular-nums text-slate-950">{amount === "—" ? "Amount unavailable" : amount}</strong>
-              {date(payment?.releasedAt)}
-            </> : row.request && booking.tracking?.amount ? <strong className="text-sm font-bold tabular-nums text-teal-800">{cash(booking.tracking.amount, "TZS")}<span className="block text-[11px] font-normal text-neutral-500">Before deductions</span></strong> : stage === "refund" ? "Tenant refund" : stage === "other" ? "—" : "No transfer yet"}
-          </span>
-          <ChevronDown className="col-start-2 row-start-1 size-4 text-[#02665e] transition-transform group-open:rotate-180 motion-reduce:transition-none @4xl:col-auto @4xl:row-auto" aria-hidden />
-        </summary>
-        <div className="bg-[#f4faf8] px-3 pb-4 @lg:px-5">
-          {booking.tracking && <OwnerPayoutProgress bookingRef={booking.ref} tracking={booking.tracking} onChanged={refresh} />}
-          <div className="flex flex-wrap items-center justify-between gap-3 border-0 border-t border-solid border-[#d9e7e3] pt-3">
-            <div className="min-w-0 flex-1 basis-64">
-              {(!booking.tracking || stage === "refund" || stage === "payment" || handover) && <p className="m-0 text-[13px] leading-5 text-slate-800">{handover ? "Complete the move-in balance record." : detail}</p>}
-              {payment?.balanceDue != null && <p className="mb-0 mt-1 text-xs text-slate-600">Lease balance at move-in · <strong className="tabular-nums">{cash(payment.balanceDue, booking.currency)}</strong></p>}
-            </div>
-            <div className="flex flex-wrap gap-2">
-              {handover && <Link className={primary} href={href + "?tab=handover"}>Review handover</Link>}
-              <Link className={control} href={href + "?tab=money"}>Money details <ArrowUpRight className="size-3.5" aria-hidden /></Link>
-              <button type="button" className={control} aria-expanded={asking} onClick={() => setAsking(value => !value)}>
-                <Mail className="size-3.5" aria-hidden />{asking ? "Close enquiry" : "Ask NoLSAF"}
-              </button>
-            </div>
-          </div>
-          {asking && <PayoutEnquiry row={row} />}
-        </div>
-      </details>
-    </li>
-  );
+function stayDate(value?: string | null) {
+  return value ? new Date(value).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "Africa/Dar_es_Salaam" }) : "";
 }
+
+function PaymentPath({ row }: { row: Row }) {
+  const t = row.booking.tracking;
+  const paid = row.payment?.paidAt;
+  const transfer = t?.transfer;
+  const refund = row.stage === "refund";
+  const finished = row.stage === "sent" || t?.sent === 0;
+  const milestones: Array<{ label: string; at?: string | null; done?: boolean }> = refund ? [
+    { label: "Payment", at: paid },
+    { label: "Refund", at: null, done: t?.status === "REFUNDED" },
+  ] : [
+    { label: "Payment", at: paid },
+    ...(row.booking.status === "CANCELLED" ? [] : [{ label: "Move-in", at: t?.movedAt }]),
+    ...(t?.requestedAt ? [{ label: "Request", at: t.requestedAt }] : []),
+    { label: row.blocked ? "Verify TZS" : "Approval", at: t?.approvedAt, done: Boolean(transfer) || finished },
+    { label: t?.sent === 0 ? "Settled" : "Transfer", at: transfer?.paidAt || row.payment?.releasedAt, done: finished },
+    ...(t?.sent === 0 || (finished && !transfer) ? [] : [{ label: "Receipt", at: t?.receivedAt }]),
+  ];
+  const active = row.blocked ? milestones.findIndex(m => m.label === "Verify TZS") :
+    milestones.findIndex(m => !m.at && !m.done);
+  return <ol aria-label="Payment progress" className="m-0 flex min-w-0 list-none overflow-x-auto px-0 py-1">
+    {milestones.map((m,i) => {
+      const done = Boolean(m.at || m.done);
+      const current = active === i;
+      const warning = current && (row.blocked || transfer?.status === "FAILED" || t?.status === "REVIEW");
+      return <li key={m.label} aria-current={current ? "step" : undefined} className="relative min-w-[3.25rem] flex-1 text-center">
+        {i > 0 && <span aria-hidden className={"absolute right-1/2 top-2.5 h-px w-full " + (done ? "bg-teal-500" : "bg-slate-200")} />}
+        <span className={"relative mx-auto grid size-5 place-items-center rounded-full ring-4 ring-white " +
+          (done ? "bg-teal-700 text-white" : warning ? "bg-amber-100 text-amber-900" : current ? "bg-teal-100 text-teal-800" : "bg-slate-100 text-slate-400")}>
+          {done ? <Check aria-hidden className="size-3" strokeWidth={3} /> : warning ? <AlertCircle aria-hidden className="size-3.5" /> : <span className="size-1.5 rounded-full bg-current" />}
+        </span>
+        <span className={"mt-1.5 block text-[11px] font-semibold " + (warning ? "text-amber-800" : done || current ? "text-teal-900" : "text-slate-500")}>
+          {m.label}{done && <span className="sr-only"> completed</span>}
+        </span>
+        {m.at && <time dateTime={m.at} className="mt-0.5 hidden text-[10px] text-slate-500 @sm:block">{stayDate(m.at).replace(/ [0-9]{4}$/, "")}</time>}
+      </li>;
+    })}
+  </ol>;
+}
+
+function PaymentRow({ row, refresh, expand }: { row: Row; expand: boolean; refresh: () => void }) {
+  const { booking, payment, stage, label, detail, handover, blocked } = row;
+  const [asking, setAsking] = useState(false);
+  const [imageError, setImageError] = useState(false);
+  const href = "/owner/long-stays/" + encodeURIComponent(booking.ref);
+  const t = booking.tracking;
+  const photo = t?.photo;
+  const net = t?.sent ?? t?.transfer?.amount ?? (t?.amount ? t.amount : payment?.payoutAmount);
+  const sent = stage === "sent";
+  const warning = blocked || t?.transfer?.status === "FAILED" || t?.status === "REVIEW";
+  const period = [stayDate(booking.moveInDate), stayDate(booking.endDate)].filter(Boolean).join(" – ");
+  const showTracker = t && (t.settlementPending || t.currency === "TZS") && t.status !== "NONE" && stage !== "refund";
+  const summary = blocked ? "Owner share before conversion" : sent ? "Transferred" : stage === "refund" ? "Tenant refund" :
+    t?.transfer ? "Transfer amount" : t?.sent === 0 ? "Settled" : "Estimated payout";
+  const amount = blocked || stage === "refund" || stage === "payment" || net == null ? null : net;
+  const entries = [
+    ["First month’s rent", cash(booking.monthlyRent, booking.currency)],
+    ...(t?.commission != null && booking.status !== "CANCELLED" && stage !== "refund" ? [["Owner commission", cash(t.commission, booking.currency)]] : []),
+    ...(t?.leaseCurrency === "USD" && t.leaseShare && stage !== "refund" ? [["Owner share before claims", cash(t.leaseShare, "USD")]] : []),
+    ...(t?.deduction ? [["Applied to claims", cash(t.deduction, booking.currency)]] : []),
+    ...(payment?.balanceDue != null ? [["Due directly to owner at move-in", cash(payment.balanceDue, booking.currency)]] : []),
+  ];
+  return <li className="border-0 border-t border-solid border-neutral-200 bg-white">
+    <details className="group" open={expand || undefined}>
+      <summary className="grid cursor-pointer list-none grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-4 px-4 py-4 focus-visible:outline-teal-700 @lg:px-5 @4xl:grid-cols-[minmax(0,1.1fr)_minmax(20rem,1.5fr)_minmax(9rem,0.7fr)_1rem] [&::-webkit-details-marker]:hidden">
+        <div className="flex min-w-0 items-center gap-3">
+          <div className="grid size-12 shrink-0 place-items-center overflow-hidden rounded-md bg-teal-50 text-teal-800 @lg:size-14">
+            {photo && /^(https:\/\/|\/(?!\/))/.test(photo) && !imageError ?
+              // eslint-disable-next-line @next/next/no-img-element
+              <img alt="" loading="lazy" className="size-full object-cover" src={photo} onError={() => setImageError(true)} /> : <Building2 className="size-6" aria-hidden />}
+          </div>
+          <div className="min-w-0">
+            <strong className="block truncate text-sm text-slate-950">{booking.homeTitle || "Long stay"}</strong>
+            <span className="mt-0.5 block truncate text-xs text-slate-600">{[booking.otherPartyName, t?.district].filter(Boolean).join(" · ") || booking.ref}</span>
+            {period && <span className="mt-1 block text-[11px] tabular-nums text-slate-500">{period}</span>}
+          </div>
+        </div>
+        <div className="col-span-2 row-start-2 min-w-0 @4xl:col-span-1 @4xl:row-auto"><PaymentPath row={row} /></div>
+        <div className="col-span-2 flex min-w-0 flex-wrap items-center justify-between gap-1 @4xl:col-span-1 @4xl:flex-col @4xl:items-end @4xl:text-right">
+          <div>
+            <span className="block text-[11px] font-medium text-slate-500">{summary}</span>
+            {(amount != null || (blocked && t?.leaseShare)) ? <strong className="block text-base tabular-nums tracking-tight text-slate-950">{blocked ? cash(t?.leaseShare, booking.currency) : cash(amount, t?.currency ?? booking.currency)}</strong> : null}
+          </div>
+          <span className={"inline-flex items-center gap-1.5 rounded px-2 py-1 text-[11px] font-semibold " + (warning ? "bg-amber-50 text-amber-900" : sent || row.request ? "bg-teal-50 text-teal-800" : "bg-slate-100 text-slate-700")}>
+            <span className="size-1.5 rounded-full bg-current" aria-hidden />{row.acknowledge ? "Confirm receipt" : label}
+          </span>
+        </div>
+        <ChevronDown aria-hidden className="col-start-2 row-start-1 size-4 text-slate-500 transition-transform group-open:rotate-180 @4xl:col-auto @4xl:row-auto" />
+      </summary>
+      <div className="mx-4 border-0 border-t border-solid border-neutral-200 pb-3 @lg:mx-5">
+        <div className="grid gap-4 py-4 @2xl:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)] @2xl:gap-6">
+          <div>
+            <div className="flex flex-wrap items-center justify-between gap-1">
+              <strong className="text-[13px] text-slate-900">Lease breakdown</strong>
+              {payment?.paidAt && <span className="text-xs text-teal-800">First month paid · {date(payment.paidAt)}</span>}
+            </div>
+            <dl className="mb-0 mt-2 space-y-1.5">
+              {entries.map(([name,value]) => <div key={name} className="flex flex-wrap justify-between gap-x-3 text-xs">
+                <dt className="text-slate-600">{name}</dt><dd className="m-0 font-semibold tabular-nums text-slate-900">{value}</dd>
+              </div>)}
+            </dl>
+          </div>
+          <div className="min-w-0 border-0 border-t border-solid border-neutral-200 pt-3 @2xl:border-l @2xl:border-t-0 @2xl:pl-6 @2xl:pt-0">
+            <strong className="mb-1 block text-[13px] text-slate-900">{blocked ? "TZS settlement" : stage === "refund" ? "Refund status" : "Payout details"}</strong>
+            {showTracker && t ? <OwnerPayoutProgress embedded bookingRef={booking.ref} tracking={t} onChanged={refresh} />
+              : <p className="m-0 text-xs leading-5 text-slate-600">{detail}</p>}
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-2 border-0 border-t border-solid border-neutral-100 pt-3">
+          <span className="min-w-0 select-all break-all font-mono text-[11px] text-slate-500">Booking {booking.ref}</span>
+          <div className="flex flex-wrap items-center gap-2">
+            {handover && <Link className={primary} href={href + "?tab=handover"}>Review handover</Link>}
+            <Link className={control} href={href + "?tab=money"}>Booking details <ArrowUpRight className="size-3.5" aria-hidden /></Link>
+            <button type="button" className={control} aria-expanded={asking} onClick={() => setAsking(value => !value)}>
+              <Mail className="size-3.5" aria-hidden />{asking ? "Close enquiry" : "Ask NoLSAF"}
+            </button>
+          </div>
+        </div>
+        {asking && <PayoutEnquiry row={row} />}
+      </div>
+    </details>
+  </li>;
+}
+
 
 type Account = {
   type: string;
@@ -215,7 +291,7 @@ function PayoutAccount() {
   }, [account, waiting]);
 
   return (
-    <Link href="/owner/payouts/account" title="Manage payout account" className="group flex min-w-0 items-center gap-3 rounded-md bg-white px-3.5 py-3 text-neutral-900 no-underline ring-1 ring-neutral-200 transition hover:ring-emerald-500">
+    <Link href="/owner/payouts/account" title="Manage payout account" className="group flex min-w-0 items-center gap-3 bg-white px-4 py-3 text-neutral-900 no-underline transition hover:bg-teal-50">
       <span className="grid size-8 shrink-0 place-items-center rounded-md bg-sky-50 text-sky-700"><Landmark className="size-4" aria-hidden /></span>
       <div className="min-w-0 flex-1">
         <p className={eyebrow}>Payout account</p>
@@ -235,7 +311,7 @@ function PayoutAccount() {
 }
 
 const eyebrow = "m-0 text-[10px] font-bold uppercase tracking-[0.12em] text-neutral-500";
-const panel = "overflow-hidden rounded-lg bg-white shadow-[0_14px_38px_-32px_rgba(15,23,42,0.5)] ring-1 ring-neutral-200";
+const panel = "min-w-0 bg-white";
 const tool = "inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-md border-0 bg-transparent px-2.5 text-xs font-semibold text-neutral-600 no-underline transition hover:bg-neutral-100 hover:text-emerald-800 disabled:cursor-default disabled:opacity-50";
 const tabs = [
   ["all", "All activity"], ["request", "Request payout"], ["pending", "Pending"], ["sent", "Sent"], ["refund", "Refunds"], ["handover", "Needs action"],
@@ -245,18 +321,18 @@ type Tab = typeof tabs[number][0];
 function inTab(row: Row, tab: Tab) {
   if (tab === "all") return true;
   if (tab === "request") return row.request;
-  if (tab === "handover") return row.handover || row.acknowledge;
-  if (tab === "pending") return ["held", "review", "payment"].includes(row.stage);
+  if (tab === "handover") return row.handover || row.acknowledge || (row.blocked && row.request) || (row.request && !row.booking.tracking?.account);
+  if (tab === "pending") return (row.blocked && !row.request) || (!row.request && ["held", "review", "payment"].includes(row.stage));
   return row.stage === tab;
 }
 
 function exportPayments(records: Row[]) {
   const cells = [
-    ["Reference", "Property", "Tenant", "First month paid (EAT)", "Currency", "Move-in balance", "Payout status", "Sent amount", "Sent date (EAT)", "Request date (EAT)", "Transfer reference", "Receipt confirmed (EAT)"],
+    ["Reference", "Property", "Tenant", "First month paid (EAT)", "Lease currency", "Move-in balance", "Payout status", "Payout currency", "Sent amount", "Sent date (EAT)", "Request date (EAT)", "Transfer reference", "Receipt confirmed (EAT)", "Settlement verified (EAT)", "TZS per USD"],
     ...records.map(({ booking, payment, label, stage }) => [
       booking.ref, booking.homeTitle, booking.otherPartyName, date(payment?.paidAt), booking.currency,
-      payment?.balanceDue, label, stage === "sent" ? payment?.payoutAmount : null, stage === "sent" ? date(payment?.releasedAt) : "",
-      date(booking.tracking?.requestedAt), booking.tracking?.transfer?.reference, date(booking.tracking?.receivedAt),
+      payment?.balanceDue, label, booking.tracking?.settlementPending ? "TZS" : booking.tracking?.currency ?? booking.currency, stage === "sent" ? booking.tracking?.sent ?? payment?.payoutAmount : null, stage === "sent" ? date(payment?.releasedAt) : "",
+      date(booking.tracking?.requestedAt), booking.tracking?.transfer?.reference, date(booking.tracking?.receivedAt), date(booking.tracking?.settlementVerifiedAt), booking.tracking?.tzsPerUsd,
     ]),
   ];
   const csv = cells.map(row => row.map(value => {
@@ -320,8 +396,8 @@ export default function OwnerPaymentLedger({ bookings, loading, error, refresh }
   const months = Array.from(new Set(transfers.map(row => monthFormat.format(transferDate(row)))));
   const selectedMonth = tab === "sent" && months.includes(month) ? month : "";
   const latest = transfers[0];
-  const handovers = rows.filter(row => row.handover || row.acknowledge).length;
-  const requestable = rows.filter(row => row.request);
+  const actionCount = rows.filter(row => inTab(row, "handover")).length;
+  const requestable = rows.filter(row => row.request && !row.blocked);
   const requestTotal = requestable.reduce((sum, row) => sum + (row.booking.tracking?.amount ?? 0), 0);
   const pending = rows.filter(row => inTab(row, "pending")).length;
   const search = query.trim().toLowerCase();
@@ -334,16 +410,17 @@ export default function OwnerPaymentLedger({ bookings, loading, error, refresh }
   let incomplete = false;
   for (const row of visible) {
     if (row.stage !== "sent") continue;
-    const { currency: code } = row.booking;
-    if (!code || row.payment?.payoutAmount == null) { incomplete = true; continue; }
-    totals.set(code, (totals.get(code) ?? 0) + Math.round(row.payment.payoutAmount * 100));
+    const code = row.booking.tracking?.currency ?? row.booking.currency;
+    const sentAmount = row.booking.tracking?.sent ?? row.payment?.payoutAmount;
+    if (!code || sentAmount == null) { incomplete = true; continue; }
+    totals.set(code, (totals.get(code) ?? 0) + Math.round(sentAmount * 100));
   }
   const selectTab = (next: Tab) => { setTab(next); setStage("all"); setMonth(""); };
   const openSummary = (next: Tab) => { selectTab(next); setCurrency(""); setQuery(""); };
   const ready = !loading && !error;
 
   return (
-    <section aria-labelledby="ledger-heading" className="@container my-2 space-y-4 text-neutral-900">
+    <section aria-labelledby="ledger-heading" className="@container my-2 overflow-hidden rounded-md border border-solid border-neutral-200 bg-white text-neutral-900">
       <div className={panel}>
         <header className="flex flex-wrap items-center gap-x-5 gap-y-2 px-4 py-3.5 @lg:px-5">
           <div className="min-w-0 flex-auto">
@@ -365,24 +442,24 @@ export default function OwnerPaymentLedger({ bookings, loading, error, refresh }
           <p className="m-0 min-w-0 flex-1 basis-72">After move-in, open Request payout, select a booking and verify your mobile money destination. NoLSAF reviews the request before finance releases TZS. Confirm receipt only after checking your wallet.</p>
           <Link className={control} href="/owner/support">Contact support <ArrowUpRight className="size-3.5" aria-hidden /></Link>
         </div>}
-        <div className="grid gap-2 bg-neutral-50 p-3 shadow-[inset_0_1px_0_0_#f1f5f9] @xl:grid-cols-2 @4xl:grid-cols-3">
-          <button type="button" disabled={!ready} onClick={() => openSummary("sent")} className="group flex min-w-0 cursor-pointer items-center gap-3 rounded-md border-0 bg-white px-3.5 py-3 text-left ring-1 ring-neutral-200 transition hover:ring-emerald-500">
+        <div className="grid gap-px border-0 border-y border-solid border-neutral-200 bg-neutral-200 @xl:grid-cols-2 @4xl:grid-cols-3">
+          <button type="button" disabled={!ready} onClick={() => openSummary("sent")} className="group flex min-w-0 cursor-pointer items-center gap-3 border-0 bg-white px-4 py-3 text-left transition hover:bg-teal-50">
             <span className="grid size-8 shrink-0 place-items-center rounded-md bg-emerald-50 text-emerald-700"><Banknote className="size-4" aria-hidden /></span>
             <span className="min-w-0 flex-1">
               <span className={eyebrow + " block"}>Last transfer</span>
-              <strong className="my-0.5 block text-sm font-bold tabular-nums text-neutral-950">{!ready ? "—" : latest ? cash(latest.payment?.payoutAmount, latest.booking.currency) : rows.some(row => row.stage === "sent") ? "Date unavailable" : "Nothing sent yet"}</strong>
+              <strong className="my-0.5 block text-sm font-bold tabular-nums text-neutral-950">{!ready ? "—" : latest ? cash(latest.booking.tracking?.sent ?? latest.payment?.payoutAmount, latest.booking.tracking?.currency ?? latest.booking.currency) : rows.some(row => row.stage === "sent") ? "Date unavailable" : "Nothing sent yet"}</strong>
               <span className="block text-[11px] text-neutral-500">{ready && latest ? date(latest.payment?.releasedAt) : "Transfer history"}</span>
             </span>
             <ArrowRight className="size-4 shrink-0 text-neutral-400 group-hover:text-emerald-700" aria-hidden />
           </button>
-          <button type="button" disabled={!ready} onClick={() => openSummary(handovers ? "handover" : "pending")} className="group flex min-w-0 cursor-pointer items-center gap-3 rounded-md border-0 bg-white px-3.5 py-3 text-left ring-1 ring-neutral-200 transition hover:ring-emerald-500">
-            <span className={"grid size-8 shrink-0 place-items-center rounded-md " + (handovers ? "bg-amber-50 text-amber-700" : "bg-indigo-50 text-indigo-700")}>
-              {handovers ? <KeyRound className="size-4" aria-hidden /> : <Clock3 className="size-4" aria-hidden />}
+          <button type="button" disabled={!ready} onClick={() => openSummary(actionCount ? "handover" : requestable.length ? "request" : "pending")} className="group flex min-w-0 cursor-pointer items-center gap-3 border-0 bg-white px-4 py-3 text-left transition hover:bg-teal-50">
+            <span className={"grid size-8 shrink-0 place-items-center rounded-md " + (actionCount ? "bg-amber-50 text-amber-700" : "bg-indigo-50 text-indigo-700")}>
+              {actionCount ? <KeyRound className="size-4" aria-hidden /> : <Clock3 className="size-4" aria-hidden />}
             </span>
             <span className="min-w-0 flex-1">
-              <span className={eyebrow + " block"}>{handovers ? "Needs your action" : "In progress"}</span>
-              <strong className="my-0.5 block text-sm font-bold tabular-nums text-neutral-950">{!ready ? "—" : handovers ? handovers + " to confirm" : pending + (pending === 1 ? " booking" : " bookings")}</strong>
-              <span className="block text-[11px] text-neutral-500">{handovers ? "Handovers and receipts" : pending ? "Track pending payments" : "No action required"}</span>
+              <span className={eyebrow + " block"}>{actionCount ? "Needs your action" : requestable.length ? "Ready to request" : "In progress"}</span>
+              <strong className="my-0.5 block text-sm font-bold tabular-nums text-neutral-950">{!ready ? "—" : actionCount ? actionCount + (actionCount === 1 ? " booking" : " bookings") : requestable.length ? cash(requestTotal, "TZS") : pending + (pending === 1 ? " booking" : " bookings")}</strong>
+              <span className="block text-[11px] text-neutral-500">{actionCount ? "Review required actions" : requestable.length ? "Before claim deductions" : pending ? "Track pending payments" : "No action required"}</span>
             </span>
             <ArrowRight className="size-4 shrink-0 text-neutral-400 group-hover:text-emerald-700" aria-hidden />
           </button>
@@ -392,7 +469,7 @@ export default function OwnerPaymentLedger({ bookings, loading, error, refresh }
 
       <div className={panel}>
         <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 @lg:px-5">
-          <h2 className="m-0 flex items-center gap-2 text-sm font-bold text-neutral-950"><ReceiptText className="size-4 text-emerald-700" aria-hidden />Transaction history</h2>
+          <h2 className="m-0 flex items-center gap-2 text-sm font-bold text-neutral-950"><ReceiptText className="size-4 text-emerald-700" aria-hidden />Payout activity</h2>
           {ready && populated && <button type="button" className={control + " disabled:cursor-default disabled:opacity-50"} disabled={!visible.length} onClick={() => exportPayments(visible)}>
             <Download className="size-3.5" aria-hidden />Export CSV
           </button>}
@@ -411,19 +488,20 @@ export default function OwnerPaymentLedger({ bookings, loading, error, refresh }
           <div role="group" aria-label="Transaction filters" className="flex flex-wrap items-center gap-x-4 border-0 border-b border-solid border-neutral-200 px-4 @lg:gap-x-6 @lg:px-5">
             {tabs.map(([key, label]) => {
               const count = matches.filter(row => inTab(row, key)).length;
+              if (!count && rows.length <= 1 && key !== "all" && key !== tab) return null;
               return <button key={key} type="button" aria-pressed={tab === key} onClick={() => selectTab(key)}
                 className="inline-flex min-h-10 cursor-pointer items-center gap-1.5 border-0 border-b-2 border-solid border-transparent bg-transparent px-0 text-xs font-semibold text-neutral-500 transition hover:text-emerald-800 aria-pressed:border-emerald-700 aria-pressed:text-emerald-800">
                 {label}<span className={"rounded px-1.5 py-0.5 text-[10px] font-bold tabular-nums " + (tab === key ? "bg-emerald-50" : "bg-neutral-100")}>{count}</span>
               </button>;
             })}
           </div>
-          {populated && <div className="flex flex-wrap items-center gap-2 px-4 py-3 @lg:px-5">
-            <label className="relative min-w-0 flex-1 basis-56">
+          {(rows.length > 1 || search || selectedCurrency || stage !== "all" || selectedMonth) && <div className="flex flex-wrap items-center gap-2 px-4 py-3 @lg:px-5">
+            <label className="relative min-w-0 flex-1 basis-56 @2xl:max-w-md">
               <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-neutral-400" aria-hidden />
               <input type="search" value={query} onChange={event => setQuery(event.target.value)} aria-label="Search property, tenant, reference or status" placeholder="Property, tenant, reference or status" className="h-9 w-full rounded-md border border-solid border-neutral-200 bg-white pl-9 pr-2 text-[13px] focus-visible:outline-emerald-700" />
             </label>
-            {currencies.length > 1 && <select aria-label="Currency" value={selectedCurrency} onChange={event => setCurrency(event.target.value)} className={control}>
-              <option value="">All currencies</option>{currencies.map(code => <option key={code}>{code}</option>)}
+            {currencies.length > 1 && <select aria-label="Lease currency" value={selectedCurrency} onChange={event => setCurrency(event.target.value)} className={control}>
+              <option value="">All lease currencies</option>{currencies.map(code => <option key={code}>{code}</option>)}
             </select>}
             {tab === "all" && <select aria-label="Payout stage" className={control} value={stage} onChange={event => setStage(event.target.value as Stage | "all")}>
               <option value="all">All stages</option>
@@ -435,10 +513,7 @@ export default function OwnerPaymentLedger({ bookings, loading, error, refresh }
             <span role="status" className="text-xs tabular-nums text-neutral-500">{visible.length} of {rows.length}</span>
           </div>}
           {visible.length > 0 ? <>
-            <div aria-hidden className={"hidden items-center gap-x-3 bg-neutral-50 px-5 py-2.5 text-[10px] font-bold uppercase tracking-[0.1em] text-neutral-500 @4xl:grid " + columns}>
-              <span>Booking</span><span>Tenant payment</span><span>Payout status</span><span className="text-right">Transfer</span>
-            </div>
-            <ul className="m-0 list-none p-0">{visible.map(row => <PaymentRow key={row.booking.ref} row={row} expand={visible.length === 1 && (row.request || row.acknowledge)} refresh={() => {
+            <ul className="m-0 list-none p-0">{visible.map(row => <PaymentRow key={row.booking.ref} row={row} expand={visible.length === 1} refresh={() => {
               setNotice((row.acknowledge ? "Receipt confirmed" : "Request submitted for review") + " · " + (row.booking.homeTitle || row.booking.ref));
               openSummary("all");
               refresh();
@@ -446,7 +521,7 @@ export default function OwnerPaymentLedger({ bookings, loading, error, refresh }
           </> : <div role="status" className="flex flex-wrap items-center gap-3 px-4 py-5 @lg:px-5">
             <div className="min-w-0 flex-1 basis-52">
               <p className="m-0 text-[13px] font-semibold text-neutral-800">{search || selectedCurrency || stage !== "all" || selectedMonth ? "No matching transactions" :
-                ({ request: "No payouts available to request", all: "No payments recorded yet", sent: "No transfers sent yet", pending: "No pending payments", refund: "No refunds recorded", handover: "No confirmations due" })[tab]}</p>
+                ({ request: "No payouts available to request", all: "No payments recorded yet", sent: "No transfers sent yet", pending: "No pending payments", refund: "No refunds recorded", handover: "No actions due" })[tab]}</p>
               <p className="mb-0 mt-1 text-xs leading-5 text-neutral-500">{populated ? "Change the filters to see other bookings." :
                 ({ request: "Eligible TZS payouts appear here after move-in.", all: "Bookings appear here when the first month’s payment is due.", sent: "Released payouts will show the amount, date and booking reference.", pending: "Payments awaiting collection, handover or approval will appear here.", refund: "Pending and completed tenant refunds will appear here.", handover: "When a tenant moves in, you can review the balance and confirm handover here." })[tab]}</p>
             </div>
