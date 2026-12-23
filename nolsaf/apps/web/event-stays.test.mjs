@@ -4,6 +4,7 @@ import { REGIONS } from "./lib/tzRegions.ts";
 import { groupStayPath, regionOfTown } from "./lib/groupStayLink.ts";
 import { kindOf, landOf, sunOf } from "./lib/eventScene.ts";
 import { aroundDay, arrangeStays, chooseDay, closedCities, eventDays, inWords, nightsOf, payLine, placesLine, storyParts, stripDays } from "./lib/eventStays.ts";
+import { bedsLine, bookingHref, gallery, nearbyPlaces, offerRows, ruleItems } from "./lib/stayPeek.ts";
 import { eachDay, gapsOf, openStarters, savable, starterForm, STARTERS } from "./app/(admin)/admin/sales/events/model.ts";
 
 const RACE = { startsOn: "2027-02-28", endsOn: "2027-02-28" };
@@ -116,4 +117,29 @@ test("the greeting names only the ways to pay that are on", () => {
   assert.equal(payLine([...on("Mpesa", "CARD"), { provider: "BANK_NMB", isEnabled: false }]), "Mobile money or card? NoLSAF takes both.");
   assert.equal(payLine(on("Mpesa")), "Mobile money? NoLSAF takes it.");
   assert.equal(payLine({ error: "down" }), null);
+});
+
+test("photos of the chosen room follow the place's own, none twice, and the nearest places come first", () => {
+  const room = (name, photos) => ({ name, photos });
+  const all = gallery([{ url: "a", area: "OUTSIDE" }, { url: "b", area: null }], [room("Single", ["b", "c"]), room("Double", ["d"])]);
+  assert.deepEqual(all.map((p) => [p.url, p.room]), [["a", null], ["b", "Single"], ["c", "Single"], ["d", "Double"]]);
+  assert.deepEqual(nearbyPlaces({ nearbyFacilities: [{ name: "Airport", distanceKm: 9 }, "x", { name: "Clinic", distanceKm: 0.4 }, { name: "Market" }] }).map((p) => p.name), ["Clinic", "Airport", "Market"]);
+  assert.deepEqual(nearbyPlaces({}), []);
+});
+
+test("what the price covers comes first and is not said twice", () => {
+  const groups = [{ key: "leisure", title: "Leisure", items: [{ key: "pool", label: "Pool" }] }, { key: "practical", title: "Practical", items: [{ key: "wifi", label: "Wi-Fi" }, { key: "parking", label: "Parking", note: "free" }] }];
+  assert.deepEqual(offerRows(groups, ["Free Wi-Fi"]).map((row) => [row.title, row.items.map((item) => item.label)]), [["In the price", ["Wi-Fi", "Parking"]], ["Relax", ["Pool"]]]);
+  assert.deepEqual(offerRows([{ key: "practical", title: "Practical", items: [{ key: "parking", label: "Parking", note: "TSh 2,000" }] }], []).map((row) => row.title), ["Useful"]);
+  assert.deepEqual(offerRows([], []), []);
+});
+
+test("rules say only what the owner said, and the room chosen is the room booked", () => {
+  assert.deepEqual(ruleItems({ checkIn: "From 14:00", smoking: true, pets: false }, null).map((r) => r.label), ["Check in", "No smoking", "No pets"]);
+  assert.deepEqual(ruleItems(null, null), []);
+  assert.equal(bedsLine([{ kind: "king", count: 1 }, { kind: "twin", count: 2 }]), "1 king and 2 twin beds");
+  assert.equal(bedsLine([]), "");
+  assert.equal(bookingHref("inn-1", now, { code: "Suite 1 King", index: 2 }), "/public/booking/confirm?property=inn-1&checkIn=2027-02-27&checkOut=2027-03-01&roomCode=Suite+1+King");
+  assert.match(bookingHref("inn-1", now, { code: null, index: 0 }), /&roomIndex=0$/);
+  assert.doesNotMatch(bookingHref("inn-1", now, { code: null, index: -1 }), /room/);
 });

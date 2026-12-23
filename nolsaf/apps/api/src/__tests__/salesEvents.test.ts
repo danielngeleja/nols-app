@@ -138,6 +138,38 @@ describe("the guest page", () => {
     expect((await staysNearPlace(h.db, h.places[0])).map((r) => r.property.id)).toEqual([1]);
   });
 
+  it("shows one stay in short: each free room with its own price, never the owner's side", async () => {
+    const rooms = [
+      { code: "Suite 1 King", roomType: "Suite", beds: { king: 1 }, pricePerNight: 200_000, maxGuestsPerUnit: 3, includedGuests: 2, extraGuestFee: 10_000, bathPrivate: "yes", amenities: ["TV"], bathItems: ["Shower", 4], roomImages: ["blob:x", "https://img.example/suite.jpg"] },
+      { code: "Single 1 Twin", roomType: "Single", beds: { twin: 1 }, pricePerNight: 80_000 },
+      { code: "Full 1 Queen", roomType: "Full", beds: { queen: 1 }, pricePerNight: 50_000 },
+    ];
+    h.near[0] = stay(1, "HOTEL", 0.02, { roomsSpec: rooms, services: { wifi: true, commissionPercent: 20, discountRules: [1] }, photos: ["https://img.example/a.jpg"], photoAreas: { "https://img.example/a.jpg": "OUTSIDE" } });
+    h.db.property.findFirst = vi.fn(async ({ where }: any) => h.near.find((p) => p.nrmsBookingKey === where.nrmsBookingKey) ?? null);
+    h.db.propertyReview.aggregate = vi.fn(async () => ({ _avg: { rating: 4.56 }, _count: { _all: 12 } }));
+    h.db.propertyReview.findFirst = vi.fn(async () => ({ rating: 5, comment: " Clean and close. " }));
+    const byRoomType = { "Suite 1 King": { availableRooms: 2 }, "Single 1 Twin": { availableRooms: 5 }, "Full 1 Queen": { availableRooms: 0 } };
+    h.freeStays.mockResolvedValue(new Map([[1, { byRoomType }]]) as any);
+    const res = await request(app).get(`/api/public/event-stays/kili-run-2027/stays/stay-1-${h.near[0].nrmsBookingKey}`);
+    expect(res.status).toBe(200);
+    expect(res.body.rooms.map((r: any) => [r.code, r.total, r.left])).toEqual([["Single 1 Twin", 192_000, 5], ["Suite 1 King", 480_000, 2]]);
+    expect(res.body.rooms[1]).toMatchObject({ index: 0, guests: 3, priceFor: 2, extraGuest: 12_000, bath: true, has: ["TV", "Shower"], beds: [{ kind: "king", count: 1 }], photos: ["https://img.example/suite.jpg"] });
+    expect(res.body).toMatchObject({ photos: [{ url: "https://img.example/a.jpg", area: "OUTSIDE" }], services: { wifi: true }, rating: { average: 4.6, count: 12 }, said: { rating: 5, comment: "Clean and close." } });
+    expect(JSON.stringify(res.body)).not.toMatch(/commission|discountRules|"id"|latitude/);
+    // A private home never names the places around it: together they would give its address away.
+    const nearbyFacilities = [{ name: "Market", distanceKm: 0.2 }];
+    h.near[0].services.nearbyFacilities = nearbyFacilities;
+    Object.assign(h.near[1], { services: { nearbyFacilities, pool: true }, roomsSpec: [] });
+    const shortOf = (n: number) => request(app).get(`/api/public/event-stays/kili-run-2027/stays/stay-${h.near[n].nrmsBookingKey}`);
+    expect((await shortOf(0)).body.services.nearbyFacilities).toHaveLength(1);
+    expect((await shortOf(1)).body.services).toEqual({ pool: true });
+    // The list and the short view never disagree on the lowest price.
+    expect((await request(app).get("/api/public/event-stays/kili-run-2027/stays")).body.stays.find((s: any) => s.title === "Stay 1").total).toBe(192_000);
+    // A stay outside the event's circle is not served through its page.
+    expect((await request(app).get(`/api/public/event-stays/kili-run-2027/stays/stay-3-${h.near[2].nrmsBookingKey}`)).status).toBe(404);
+    h.freeStays.mockImplementation(async (rows: any[]) => new Map(rows.map((r) => [r.id, { byRoomType: {} }])));
+  });
+
   it("names the partner who shared it, and works without one", async () => {
     const shared = await request(app).get(`/api/public/event-stays/kili-run-2027?by=${CODE}`);
     expect(shared.body.partner).toEqual({ name: "Asha" });

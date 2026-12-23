@@ -1,5 +1,6 @@
 "use client";
 
+import { isParkingAmenity } from "@/lib/ownerServices";
 import { useEffect, useId, useRef, useState } from "react";
 import { Armchair, Bath, Building2, Car, ChevronDown, ChevronLeft, ChevronRight, DoorOpen, Grid2X2, House, Plus, ShieldCheck, Sparkles, Trees, UtensilsCrossed, WashingMachine, Zap, type LucideIcon } from "lucide-react";
 import type { DiagramConnection } from "@/components/PropertyDiagramConnector";
@@ -13,8 +14,6 @@ type Unit = {
 };
 type Group = { title: string; Icon: LucideIcon; items: string[] };
 
-export const isParkingAmenity = (label: string) =>
-  /^(?:(?:open|covered|free|paid|no) )?parking(?: for \d+ cars?)?(?:, (?:in the rent|extra each month|tzs [\d,.]+ a month)| \([^()]* tzs\))?$/i.test(label.trim());
 const longStayFacilities = [
   { title: "Shared facilities", Icon: Building2, labels: [
     ["Swimming pool", "Pool"],

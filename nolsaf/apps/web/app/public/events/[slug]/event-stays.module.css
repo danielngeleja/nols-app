@@ -7,7 +7,7 @@
 .band { padding: 20px 18px; border-radius: 10px; background: radial-gradient(90% 130% at 88% 0%, #0d5c53 0%, #063f3a 60%); color: #fff; container-type: inline-size; }
 .nights { min-width: 0; border-radius: 8px; outline: 0; } .nights:focus-visible { outline: 3px solid #7fe0c8 !important; outline-offset: 3px; }
 .band button:focus-visible { outline-color: #02665e; }
-.hero { display: grid; gap: 22px; }
+.hero { display: grid; grid-template-columns: minmax(0, 1fr); gap: 22px; }
 .about { min-width: 0; }
 .kicker { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; font-size: 12.5px; color: #a9d6cc; }
 .kicker a { color: #fff; font-weight: 650; text-decoration: none; } .kicker a:focus-visible { outline-color: #bfe8de !important; }
@@ -46,22 +46,26 @@
 .facts [data-free] b { color: #7fe0c8; }
 
 /* From the venue to the nearest free stays. */
-.road { display: grid; gap: 4px; margin: 20px 0 0; padding: 0; list-style: none; transition: opacity .25s; }
+/* The way out from the venue, always drawn across: a phone swipes along it. It starts warm at the event and cools with distance. */
+.road { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(136px, 1fr); margin: 14px calc(var(--edge, 18px) * -1) 0; padding: 6px var(--edge, 18px) 2px; overflow-x: auto; scroll-snap-type: x proximity; scroll-padding-left: var(--edge, 18px); scrollbar-width: none; list-style: none; transition: opacity .25s; }
+.road::-webkit-scrollbar { display: none; }
 .road[data-waiting] { opacity: .55; }
-.road li { position: relative; min-width: 0; animation: settle .5s cubic-bezier(.22, 1, .36, 1) backwards; }
-.road li:not(:last-child)::before { content: ""; position: absolute; top: 24px; bottom: -14px; left: 6px; width: 2px; background: #2c6d64; }
-.road i { position: absolute; z-index: 1; top: 10px; left: 0; box-sizing: border-box; width: 14px; height: 14px; border: 2.5px solid #35c9a5; border-radius: 50%; background: #063f3a; transition: background .25s, box-shadow .25s; }
-.road .venue i { border-color: #fff; background: #fff; }
-.road .venue, .page .road button { padding: 6px 12px 6px 26px; }
-.page .road button { position: relative; display: block; width: 100%; border: 0; border-radius: 8px; background: transparent; color: #fff; text-align: left; }
-.road button:hover i { background: #35c9a5; box-shadow: 0 0 0 5px rgba(53, 201, 165, .22); }
+.road li { --at: #35c9a5; --to: #35c9a5; position: relative; min-width: 0; scroll-snap-align: start; animation: settle .5s cubic-bezier(.22, 1, .36, 1) backwards; }
+.road li:nth-child(1) { --at: #ffc766; --to: #8fdc8a; } .road li:nth-child(2) { --at: #8fdc8a; --to: #35c9a5; } .road li:nth-child(3) { --at: #35c9a5; --to: #45bcd0; } .road li:nth-child(4) { --at: #45bcd0; --to: #7fb0f0; } .road li:nth-child(5) { --at: #7fb0f0; }
+.road li:not(:last-child)::before { content: ""; position: absolute; top: 5.5px; left: 0; width: 100%; height: 3px; background: linear-gradient(90deg, var(--at), var(--to)); transform-origin: left; animation: draw .7s cubic-bezier(.22, 1, .36, 1) backwards; }
+.road i { position: absolute; z-index: 1; top: 0; left: 0; box-sizing: border-box; width: 14px; height: 14px; border: 3px solid var(--at); border-radius: 50%; background: #063f3a; transition: background .25s, box-shadow .25s; }
+.road .venue i { background: var(--at); }
+.road .venue, .page .road button { padding: 22px 14px 0 0; }
+.page .road button { position: relative; display: block; width: 100%; border: 0; border-radius: 4px; background: transparent; color: #fff; text-align: left; }
+.road button:hover i { background: var(--at); box-shadow: 0 0 0 5px rgba(255, 255, 255, .16); }
 .band .road button:focus-visible { outline-color: #bfe8de; }
 .road b, .road span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .road b { font-size: 14px; font-weight: 650; line-height: 1.4; } .road span { font-size: 13px; line-height: 1.4; color: #a9d6cc; }
+.road em { display: block; overflow: hidden; font-style: normal; font-weight: 600; text-overflow: ellipsis; color: #e4f6f0; }
 @container (min-width: 600px) {
-  .road { grid-template-columns: repeat(var(--stops), minmax(0, 1fr)); gap: 0; min-height: 68px; margin-top: 26px; }
-  .road li:not(:last-child)::before { top: 6px; bottom: auto; left: 0; width: 100%; height: 2px; transform-origin: left; animation: draw .7s cubic-bezier(.22, 1, .36, 1) backwards; }
-  .road i { top: 0; } .road .venue, .page .road button { padding: 22px 14px 0 0; }
+  .road { grid-template-columns: repeat(var(--stops), minmax(0, 1fr)); min-height: 74px; margin: 20px 0 0; padding: 6px 0 0; overflow: visible; }
+  .road em { display: inline; color: inherit; font-weight: inherit; } .road em::before { content: ", "; }
+
 }
 @keyframes draw { from { transform: scaleX(0); } }
 
@@ -165,6 +169,9 @@
 .stayPick { display: grid; grid-template-columns: 84px minmax(0, 1fr) auto; align-items: center; gap: 12px; width: 100%; padding: 8px 14px 8px 8px; border: 0; border-radius: 8px; background: none; color: inherit; text-align: left; }
 .thumb { position: relative; display: block; height: 74px; overflow: hidden; border-radius: 6px; background: #dcebe7; }
 .noPhoto { position: absolute; inset: 0; margin: auto; width: 24px; height: 24px; color: #5d9188; }
+/* The chosen stay breathes: its photo comes a little closer and goes back, inside its frame. */
+.stayOn .thumb img, .summaryPhoto img { animation: breathe 6s ease-in-out infinite alternate; }
+@keyframes breathe { to { transform: scale(1.12); } }
 .stayText { min-width: 0; }
 .stayText strong { display: block; overflow: hidden; font-size: 15px; line-height: 1.3; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
 .stayText small { display: block; overflow: hidden; margin-top: 1px; font-size: 12.5px; color: #586b67; text-overflow: ellipsis; white-space: nowrap; }
@@ -180,7 +187,12 @@
 .page .button:hover { background: #01534c; }
 .button svg { width: 16px; height: 16px; transition: transform .2s; }
 .button:hover svg { transform: translateX(3px); }
-.page .bookHere { display: flex; margin: 0 8px 8px; }
+/* Two small buttons on one wire: a current leaves the details and lights the booking as it arrives. */
+.pair { display: grid; grid-template-columns: minmax(0, 1fr) 40px minmax(0, 1.1fr); align-items: center; }
+.page .pair :is(a, button) { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 40px; margin: 0; padding: 0 8px; border: 1.5px solid #02665e; border-radius: 6px; background: #fff; font: inherit; font-size: 13.5px; font-weight: 650; white-space: nowrap; text-decoration: none; color: #02665e; cursor: pointer; transition: background .2s; }
+.page .pair button:hover { background: #eef8f5; } .page .pair a { background: #02665e; color: #fff; } .page .pair a:hover { background: #01534c; } .page .pair :is(a, button):focus-visible { outline: 2px solid #02665e !important; outline-offset: 2px; }
+.pair button svg { width: 16px; height: 16px; }
+.pairHere { margin: 0 8px 8px; }
 
 .side { display: grid; align-content: start; gap: 10px; min-width: 0; }
 .summary { display: none; }
@@ -232,7 +244,7 @@
 @keyframes walkAcross { 30%, 100% { background-position: calc(100% + 8px) 50%, center; } }
 
 @media (max-width: 479px) {
-  .band { padding: 16px 14px; }
+  .band { --edge: 14px; padding: 16px 14px; }
   /* Room for the Twiga button under the last card. */
   .page > footer:global(.public-container) { margin-bottom: 80px; }
   .stayPick { grid-template-columns: 68px minmax(0, 1fr); gap: 10px; padding-right: 8px; }
@@ -242,7 +254,8 @@
 @media (min-width: 720px) { .tourGrid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 380px)); } }
 @media (min-width: 960px) {
   .columns { grid-template-columns: minmax(0, 1fr) 330px; gap: 26px; }
-  .page .bookHere { display: none; }
+  .pairHere { display: none; }
+  .stayOn .thumb img { animation: none; }
   .side { position: sticky; top: 14px; align-self: start; }
   .summary { display: block; padding: 12px; border: 1px solid #dfe8e5; border-radius: 8px; background: #fff; }
   .summaryPhoto { position: relative; height: 150px; overflow: hidden; border-radius: 6px; background: #dcebe7; }
@@ -253,7 +266,7 @@
   .total { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-top: 12px !important; padding-top: 11px; border-top: 1px solid #e6edeb; font-size: 13px; color: #546663; }
   .total b { font-size: 18px; color: #02665e; font-variant-numeric: tabular-nums; }
   .charged { margin-top: 3px !important; font-size: 12.5px; text-align: right; color: #586b67; }
-  .summary .button { display: flex; margin-top: 12px; }
+  .summary .pair { margin-top: 12px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .page *, .page { animation: none !important; transition: none !important; }

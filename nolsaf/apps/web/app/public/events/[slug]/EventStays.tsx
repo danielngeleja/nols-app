@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
-import { ArrowRight, ArrowUp, BedDouble, CalendarDays, ExternalLink, Flag, MapPin, Moon, RotateCw, Ticket, WifiOff } from "lucide-react";
+import { ArrowRight, ArrowUp, BedDouble, CalendarDays, ExternalLink, Eye, Flag, MapPin, Moon, RotateCw, Ticket, WifiOff } from "lucide-react";
 import { browsePath, regionName } from "@/lib/browseSeo";
 import { useCurrency } from "@/contexts/CurrencyContext";
 import { arrangeStays, closedCities, distance, eventDays, eventMoney, inWords, NEAR_KM, nightsOf, shortDay, type EventPage, type EventStay, type Nights } from "@/lib/eventStays";
@@ -16,7 +16,9 @@ import TripCard from "./TripCard";
 import Empty from "./Empty";
 import GroupCard from "./GroupCard";
 import Greeting from "./Greeting";
+import StayPeek from "./StayPeek";
 import Story from "./Story";
+import Wire, { lit, wired } from "./Wire";
 import css from "./event-stays.module.css";
 
 type Answer = { key: string; stays: EventStay[] | null };
@@ -46,6 +48,7 @@ export default function EventStays({ page, code, payWays, preview }: { page: Eve
   const [near, setNear] = useState(false);
   const [cheap, setCheap] = useState(false);
   const [picked, setPicked] = useState("");
+  const [peeked, setPeeked] = useState<EventStay | null>(null);
   const count = nightsOf(nights);
   const key = `${nights.checkIn}:${nights.checkOut}`;
 
@@ -105,11 +108,11 @@ export default function EventStays({ page, code, payWays, preview }: { page: Eve
   const left = event.startsOn && !event.ended ? Math.round((Date.parse(event.startsOn) - Date.parse(page.today)) / 86_400_000) : null;
   const togo = left == null ? null : left > 1 ? `${left.toLocaleString("en-US")} days to go` : left === 1 ? "Tomorrow" : left === 0 ? "Today" : "On now";
   /** The visitor's own currency as a guide; guests pay in the stay's currency. */
-  const guide = (stay: EventStay) => {
-    const amount = stay.currency === "TZS" && currency !== "TZS" ? convertFromTzs(stay.total, currency, rates.tzsPerUnit) : null;
+  const guide = (stay: EventStay, total = stay.total) => {
+    const amount = stay.currency === "TZS" && currency !== "TZS" ? convertFromTzs(total, currency, rates.tzsPerUnit) : null;
     return amount == null ? null : formatMoney(amount, currency);
   };
-  const price = (stay: EventStay) => guide(stay) ?? eventMoney(stay.total, stay.currency);
+  const price = (stay: EventStay, total = stay.total) => guide(stay, total) ?? eventMoney(total, stay.currency);
 
   return (
     <main className={css.page}>
@@ -142,7 +145,7 @@ export default function EventStays({ page, code, payWays, preview }: { page: Eve
         {bookable && place && !failed && (near3.length || (waiting && !preview)) ? (
           <ol className={css.road} data-waiting={(waiting && !preview) || undefined} style={{ ["--stops" as string]: Math.max(2, near3.length + 1 + Number(more > 0)) }}>
             <li className={css.venue}><i aria-hidden /><b>{start}</b><span>{start === place.region ? place.countryName : place.region}</span></li>
-            {near3.map((stay, n) => <li key={stay.title + stay.km} style={{ animationDelay: `${(n + 1) * 90}ms` }}><button type="button" onClick={() => show("slug" in stay ? stay.slug : null)}><i aria-hidden /><b>{stay.title}</b><span>{distance(stay)}{"total" in stay ? `, ${price(stay)}` : ""}</span></button></li>)}
+            {near3.map((stay, n) => <li key={stay.title + stay.km} style={{ animationDelay: `${(n + 1) * 90}ms` }}><button type="button" onClick={() => show("slug" in stay ? stay.slug : null)}><i aria-hidden /><b>{stay.title}</b><span>{distance(stay)}{"total" in stay ? <em>{price(stay)}</em> : null}</span></button></li>)}
             {more > 0 ? <li style={{ animationDelay: "360ms" }}><button type="button" onClick={() => show(null)}><i aria-hidden /><b>{more} more {more === 1 ? "stay" : "stays"}</b><span>up to {Math.max(...found.map((s) => s.km))} km</span></button></li> : null}
           </ol>
         ) : null}
@@ -196,7 +199,7 @@ export default function EventStays({ page, code, payWays, preview }: { page: Eve
                                 </span>
                                 <span className={css.price}><b>{price(stay)}</b><small>from, {nightWord(count)}</small></span>
                               </button>
-                              {on ? <Link href={stayHref(stay, nights)} className={`${css.button} ${css.bookHere}`}>Book this stay<ArrowRight aria-hidden /></Link> : null}
+                              {on ? <div className={`${css.pair} ${css.pairHere} ${wired}`}><button type="button" aria-haspopup="dialog" onClick={() => setPeeked(stay)}><Eye aria-hidden />See details</button><Wire /><Link href={stayHref(stay, nights)} className={lit}>Book this stay</Link></div> : null}
                             </li>
                           );
                         })}
@@ -217,7 +220,7 @@ export default function EventStays({ page, code, payWays, preview }: { page: Eve
                   </dl>
                   <p className={css.total}><span>From, {nightWord(count)}</span><b>{price(chosen)}</b></p>
                   {guide(chosen) ? <p className={css.charged}>You pay {eventMoney(chosen.total, chosen.currency)}</p> : null}
-                  <Link href={stayHref(chosen, nights)} className={css.button}>Book this stay<ArrowRight aria-hidden /></Link>
+                  <div className={`${css.pair} ${wired}`}><button type="button" aria-haspopup="dialog" onClick={() => setPeeked(chosen)}><Eye aria-hidden />See details</button><Wire /><Link href={stayHref(chosen, nights)} className={lit}>Book this stay</Link></div>
                 </div>
               ) : null}
               <GroupCard town={place?.region ?? null} checkIn={nights.checkIn} checkOut={nights.checkOut} />
@@ -236,6 +239,10 @@ export default function EventStays({ page, code, payWays, preview }: { page: Eve
           </section>
         ) : null}
       </div>}
+      {peeked ? (
+        <StayPeek key={peeked.slug} stay={peeked} kind={readable(peeked.type)} area={readable(peeked.area)} far={distance(peeked)} venue={start} event={event.slug} city={page.city} nights={nights}
+          fullHref={stayHref(peeked, nights)} price={(total) => price(peeked, total)} charged={(total) => (guide(peeked, total) ? `You pay ${eventMoney(total, peeked.currency)}` : null)} onClose={() => setPeeked(null)} />
+      ) : null}
       {preview ? null : (
         <footer className="public-container">
           <div className={css.close}>

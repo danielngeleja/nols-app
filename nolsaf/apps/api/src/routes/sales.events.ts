@@ -40,7 +40,7 @@ import { lineEarns, referralSettings } from "../lib/salesDistributionReferral.js
 import { propertyRef, resolveAmong } from "../lib/salesReference.js";
 import { MAX_SHARER_RATE, eventTablesMissing } from "../lib/salesEventCredit.js";
 import {
-  EVENT_KEY, type EventDates, EVENT_RADIUS, EVENT_SLUG, MAX_EVENT_DAYS, addDays, defaultStayDates, eventEnded, eventFigures, eventState, eventStayCards, eventStayDates, eventTours,
+  EVENT_KEY, type EventDates, EVENT_RADIUS, EVENT_SLUG, MAX_EVENT_DAYS, addDays, defaultStayDates, eventEnded, eventFigures, eventState, eventStayCards, eventStayPeek, eventStayDates, eventTours,
   freeEventSlug, isoDay, newEventKey, noFigures, roomsOpenOn, staysNearPlace, todayEat, type EventFigures, type EventStayRow,
 } from "../lib/salesEvents.js";
 import {
@@ -137,6 +137,18 @@ publicRouter.get("/:slug/stays", staysLimit, whenReady(false, async (req, res) =
   if (!dates) return res.status(400).json({ error: "Choose nights around the event" });
   res.setHeader("Cache-Control", "no-store");
   return res.json({ checkIn: dates.checkIn, checkOut: dates.checkOut, nights: dates.nights, stays: await eventStayCards(db, place, dates) });
+}));
+
+/** One stay of the page, in short: rooms free on these nights, photos, what it offers. */
+publicRouter.get("/:slug/stays/:stay", staysLimit, whenReady(false, async (req, res) => {
+  const event = await liveEvent(req.params.slug);
+  const place = event && choosePlace((await placesOf(db, [event.id])).get(event.id)!, req.query.city);
+  if (!event || !place || eventEnded(event) || String(req.params.stay).length > 220) return res.status(404).json({ error: "Stay not found" });
+  const dates = eventStayDates(event, place, req.query.checkIn, req.query.checkOut);
+  if (!dates) return res.status(400).json({ error: "Choose nights around the event" });
+  const peek = await eventStayPeek(db, place, dates, String(req.params.stay));
+  res.setHeader("Cache-Control", "no-store");
+  return peek ? res.json(peek) : res.status(404).json({ error: "Stay not found" });
 }));
 
 const openSchema = z.object({ code: z.string().regex(/^[a-f0-9]{20}$/), token: z.string().regex(PORTFOLIO_TOKEN).nullish(), source: z.enum(PORTFOLIO_SOURCES).optional() }).strict();

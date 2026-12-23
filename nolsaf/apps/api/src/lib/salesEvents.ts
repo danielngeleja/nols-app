@@ -7,7 +7,10 @@
  * guests see elsewhere, so an event page never narrows down a home's address.
  */
 import { randomBytes } from "node:crypto";
-import { buildPropertySlug, nightlyPriceOptions, pickImages, slugify } from "./publicPropertyDto.js";
+import { buildPropertySlug, nightlyPriceOptions, pickImages, publicPhotoAreas, slugify, toPublicImageUrl } from "./publicPropertyDto.js";
+import { extractPublicKeyFromSlug } from "./publicPropertyKey.js";
+import { discountedNightlyNet, roomDiscountPercent } from "./roomDiscount.js";
+import { existingRoomCode, roomTypeNameFor, roomsSpecEntries } from "./roomSelectionCode.js";
 import { approximateCoordinates, hasPublicExactLocation } from "./propertyLocationPrivacy.js";
 import { homeUnits } from "./homeSizes.js";
 import { blockedPickIds, lowRatedAmong } from "./salesDistributionReferral.js";
@@ -165,10 +168,84 @@ export function guestNightlyFrom(property: any, answer: StayAvailability, system
     .filter((unit) => unit.price != null && freeRoomsOf(answer, unit.code, property.roomsSpec) !== 0)
     .map((unit) => unit.price as number);
   const options = free.length ? free : nightlyPriceOptions(property);
-  if (!options.length) return null;
-  const own = Number(property.services?.commissionPercent);
+  return options.length ? asGuestPays(property, Math.min(...options), systemCommission) : null;
+}
+
+/** The owner's nightly price with NoLSAF's commission on it. */
+function asGuestPays(property: any, net: number, systemCommission: number): number {
+  const own = Number(readJson(property.services)?.commissionPercent);
   const percent = Number.isFinite(own) && own >= 0 && own <= 100 ? own : systemCommission;
-  return Math.round(Math.min(...options) * (1 + Math.max(0, Math.min(100, percent || 0)) / 100) * 100) / 100;
+  return Math.round(net * (1 + Math.max(0, Math.min(100, percent || 0)) / 100) * 100) / 100;
+}
+
+/** MariaDB can hand JSON columns back as strings. */
+const readJson = (value: unknown): any => { if (typeof value !== "string") return value; try { return JSON.parse(value); } catch { return null; } };
+const positive = (value: unknown) => { const n = Number(value); return Number.isFinite(n) && n > 0 ? n : null; };
+const PEEK_PHOTOS = 24;
+const words = (value: unknown): string[] => (Array.isArray(value) ? value : []).filter((item) => typeof item === "string").map((item) => item.trim()).filter(Boolean);
+const bedList = (beds: any) => ["king", "queen", "full", "twin"].flatMap((kind) => { const count = positive(beds?.[kind]); return count ? [{ kind, count: Math.floor(count) }] : []; });
+
+/**
+ * What a guest sees of one stay without leaving the event: its rooms still free on these nights with
+ * the price of each, its photos, what it offers and what guests think of it. Null when the stay is
+ * not on this event's page.
+ */
+export async function eventStayPeek(db: any, place: any, dates: NonNullable<ReturnType<typeof eventStayDates>>, slug: string) {
+  const key = extractPublicKeyFromSlug(slug);
+  if (!key) return null;
+  const property = await db.property.findFirst({ where: { nrmsBookingKey: key, status: "APPROVED", rentalMode: "NIGHTLY" }, select: { ...stayColumns, photoAreas: true, description: true, totalBedrooms: true, totalBathrooms: true } });
+  const [near] = property ? await staysNearPlace(db, place, { only: property.id }) : [];
+  if (!near) return null;
+  const spec = readJson(property.roomsSpec), services = readJson(property.services);
+  const stay = { ...property, roomsSpec: spec, services };
+  const reviewed = { propertyId: property.id, isPublished: true, isHidden: false };
+  const [free, settings, rating, said] = await Promise.all([
+    freeStays([property], dates.range),
+    db.systemSetting.findUnique({ where: { id: 1 }, select: { commissionPercent: true } }),
+    db.propertyReview.aggregate({ where: reviewed, _avg: { rating: true }, _count: { _all: true } }).catch(() => null),
+    db.propertyReview.findFirst({ where: { ...reviewed, isVerified: true, comment: { not: null } }, orderBy: { createdAt: "desc" }, select: { rating: true, comment: true } }).catch(() => null),
+  ]);
+  const answer = free.get(property.id), system = Number(settings?.commissionPercent ?? 0);
+  const totalOf = (net: number | null) => (net == null ? null : Math.round(asGuestPays(stay, net, system) * dates.nights * 100) / 100);
+  const saved = roomsSpecEntries(spec) as any[];
+  const rooms = !answer ? [] : saved.flatMap((room, index) => {
+    const code = existingRoomCode(room), name = roomTypeNameFor(room);
+    const left = freeRoomsOf(answer, code || name, spec);
+    const own = positive(room?.pricePerNight ?? room?.price);
+    const discount = own ? roomDiscountPercent(room) : null;
+    const total = totalOf(own ? discountedNightlyNet(own, discount) : positive(property.basePrice)), extra = positive(room?.extraGuestFee);
+    if (left === 0 || total == null) return [];
+    return [{
+      code, index, name: name || "Room", whole: room?.bookingMode === "ENTIRE_UNIT", total, left,
+      was: discount ? totalOf(own) : null, discount: discount || null,
+      guests: positive(room?.maxGuestsPerUnit), priceFor: extra ? positive(room?.includedGuests) : null, extraGuest: extra ? asGuestPays(stay, extra, system) : null,
+      beds: bedList(room?.beds),
+      bedrooms: (Array.isArray(room?.bedrooms) ? room.bedrooms : []).slice(0, 12).map((bedroom: any, n: number) => ({ name: String(bedroom?.name || `Bedroom ${n + 1}`), beds: bedList(bedroom?.beds) })),
+      about: String(room?.roomDescription || room?.description || "").trim().slice(0, 600),
+      bath: ["yes", "no"].includes(String(room?.bathPrivate || "").toLowerCase()) ? String(room.bathPrivate).toLowerCase() === "yes" : null,
+      has: [...new Set([...words(room?.otherAmenities), ...words(room?.amenities), ...words(room?.bathItems)])].slice(0, 40),
+      photos: words(room?.roomImages).map((url) => toPublicImageUrl(url, 1280)).filter(Boolean).slice(0, 5),
+    }];
+  });
+  // A listing sold only as a whole, with no rooms written down.
+  if (!saved.length && answer) {
+    const total = totalOf(positive(property.basePrice));
+    if (total != null) rooms.push({ code: null, index: -1, name: "The whole place", whole: true, total, left: null, was: null, discount: null, guests: positive(property.maxGuests), priceFor: null, extraGuest: null, beds: [], bedrooms: [], about: "", bath: null, has: [], photos: [] });
+  }
+  const areas = publicPhotoAreas(property) ?? {};
+  const { commissionPercent: _commission, discountRules: _discounts, verification: _check, physicalVerification: _physical, ...offers } = services && !Array.isArray(services) ? services : {} as any;
+  // Named places with distances would give a private home away.
+  if (near.approximate) delete (offers as any).nearbyFacilities;
+  const count = Number(rating?._count?._all ?? 0);
+  return {
+    rooms: rooms.sort((a, b) => a.total - b.total),
+    photos: pickImages({ images: property.images, photos: property.photos, limit: PEEK_PHOTOS }).map((url) => ({ url, area: areas[url] ?? null })),
+    services: Array.isArray(services) ? services : offers,
+    about: String(property.description || "").trim().slice(0, 2000),
+    facts: { guests: positive(property.maxGuests), bedrooms: positive(property.totalBedrooms), bathrooms: positive(property.totalBathrooms) },
+    said: said?.comment?.trim() ? { rating: said.rating, comment: String(said.comment).trim().slice(0, 400) } : null,
+    rating: count ? { average: Math.round(Number(rating._avg.rating) * 10) / 10, count } : null,
+  };
 }
 
 /** The public list for the chosen nights: only stays with a room free on all of them. */

@@ -3,7 +3,8 @@
 import LongStayRequestCard from "./LongStayRequestCard";
 import LongStayInspectionReport from "./LongStayInspectionReport";
 import LongStayHomeLayout, { bedroomBedsLabel } from "./LongStayHomeLayout";
-import PropertyOfferings, { isParkingAmenity } from "./PropertyOfferings";
+import PropertyOfferings from "./PropertyOfferings";
+import { cleanPublicText, normalizeOwnerDeclaredServices } from "@/lib/ownerServices";
 import StayOverview from "./StayOverview";
 import StayDock from "./StayDock";
 import type { StayPart } from "./RoomBar";
@@ -103,7 +104,8 @@ import {
   Cigarette,
   Zap,
 } from "lucide-react";
-import { electricityEstimate, electricityHeadline, guestPaysElectricity, readElectricityRule } from "@/lib/electricityRule";
+import { electricityEstimate, electricityHeadline, guestPaysElectricity } from "@/lib/electricityRule";
+import { normalizeHouseRules, parseHouseRulesValue } from "@/lib/houseRules";
 
 import LogoSpinner from "@/components/LogoSpinner";
 
@@ -269,89 +271,6 @@ type RoomSpecRow = {
   policies: PolicyItem[];
 
 };
-
-function normalizeOwnerDeclaredServices(servicesObj: any, servicesArray: string[], longStay: boolean) {
-  const normalizeBoolean = (value: any) =>
-    value === true ||
-    value === "true" ||
-    value === 1 ||
-    value === "1" ||
-    String(value || "").toLowerCase() === "yes";
-
-  const addUnique = (items: string[], label: string) => {
-    const cleaned = String(label || "").trim();
-    if (!cleaned) return;
-    if (!items.some((item) => item.toLowerCase() === cleaned.toLowerCase())) {
-      items.push(cleaned);
-    }
-  };
-
-  const tags = Array.isArray(servicesObj?.tags)
-    ? servicesObj.tags.map((tag: any) => String(tag || "").trim()).filter(Boolean)
-    : [];
-  const allRawLabels = [...servicesArray, ...tags];
-  const amenities: string[] = [];
-  const included: string[] = [];
-  const available: string[] = [];
-
-  const addAmenity = (label: string, includedInPrice = false, availableService = true) => {
-    addUnique(amenities, label);
-    if (includedInPrice) addUnique(included, label);
-    if (availableService && !includedInPrice) addUnique(available, label);
-  };
-
-  const parking = String(servicesObj?.parking || "").toLowerCase();
-  const monthlyParking = longStay || servicesObj?.parkingPeriod === "month";
-  const spaces = Number(servicesObj?.parkingSpaces);
-  const covered = servicesObj?.parkingCovered;
-  const parkingType = covered == null ? "Parking" : normalizeBoolean(covered) ? "Covered parking" : "Open parking";
-  const parkingKind = `${parkingType}${Number.isInteger(spaces) && spaces > 0 ? ` for ${spaces} car${spaces === 1 ? "" : "s"}` : ""}`;
-  if (parking === "free") {
-    addAmenity(monthlyParking || parkingKind !== "Parking" ? parkingKind : "Free parking", true);
-  } else if (parking === "paid") {
-    const price = String(servicesObj?.parkingPrice || "").trim();
-    const amount = Number(price);
-    const shown = Number.isFinite(amount) && amount > 0 ? `TZS ${amount.toLocaleString("en-US")}` : "";
-    addAmenity(monthlyParking ? `${parkingKind}${shown ? `, ${shown} a month` : ", extra each month"}` : price ? `Paid parking (${price} TZS)` : "Paid parking");
-  } else if (longStay && parking === "no") {
-    addAmenity("No parking");
-  }
-  if (normalizeBoolean(servicesObj?.playground)) addAmenity("Children's play area");
-  if (normalizeBoolean(servicesObj?.cleaningService)) addAmenity("Cleaning service");
-
-  if (normalizeBoolean(servicesObj?.breakfastIncluded)) addAmenity("Breakfast included", true);
-  if (normalizeBoolean(servicesObj?.breakfastAvailable)) addAmenity("Breakfast available");
-  if (normalizeBoolean(servicesObj?.restaurant)) addAmenity("Restaurant");
-  if (normalizeBoolean(servicesObj?.bar)) addAmenity("Bar");
-  if (normalizeBoolean(servicesObj?.pool)) addAmenity("Pool");
-  if (normalizeBoolean(servicesObj?.sauna)) addAmenity("Sauna");
-  if (normalizeBoolean(servicesObj?.laundry)) addAmenity("Laundry");
-  if (normalizeBoolean(servicesObj?.roomService)) addAmenity("Room service");
-  if (normalizeBoolean(servicesObj?.privateChef)) addAmenity("Private chef");
-  if (normalizeBoolean(servicesObj?.security24)) addAmenity("24h security");
-  if (normalizeBoolean(servicesObj?.cctv)) addAmenity("CCTV");
-  if (normalizeBoolean(servicesObj?.firstAid)) addAmenity("First aid");
-  if (normalizeBoolean(servicesObj?.fireExtinguisher)) addAmenity("Fire extinguisher");
-  if (normalizeBoolean(servicesObj?.onSiteShop)) addAmenity("On-site shop");
-  if (normalizeBoolean(servicesObj?.nearbyMall)) addAmenity("Nearby mall");
-  if (normalizeBoolean(servicesObj?.socialHall)) addAmenity("Social hall");
-  if (normalizeBoolean(servicesObj?.sportsGames)) addAmenity("Sports & games");
-  if (normalizeBoolean(servicesObj?.gym)) addAmenity("Gym");
-  if (normalizeBoolean(servicesObj?.wifi)) addAmenity("Free Wi-Fi", true);
-  if (normalizeBoolean(servicesObj?.ac)) addAmenity("Air conditioning", true);
-
-  allRawLabels
-    .filter((service) => !/^(free|paid|no)$/.test(parking) || !isParkingAmenity(service))
-    .filter((service) => !/^payment:\s*/i.test(service))
-    .filter((service) => !/^(free cancellation|group stay)$/i.test(service))
-    .filter((service) => !/^near\s+/i.test(service))
-    .forEach((service) => {
-      const includedInPrice = /^(free parking|breakfast included|free wi-?fi|air conditioning)$/i.test(service);
-      addAmenity(service, includedInPrice);
-    });
-
-  return { amenities, included, available };
-}
 
 function PaymentLogo({ src, alt }: { src: string; alt: string }) {
   return (
@@ -965,26 +884,6 @@ function formatDateLabel(dateString: string) {
   if (isNaN(d.getTime())) return dateString;
   return d.toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" });
 
-}
-
-function cleanPublicText(value: string) {
-  let text = String(value || "");
-  for (let i = 0; i < 4; i += 1) {
-    text = text
-      .replace(/&amp;/gi, "&")
-      .replace(/&#x27;|&#39;/gi, "'")
-      .replace(/&quot;/gi, '"')
-      .replace(/&lt;/gi, "<")
-      .replace(/&gt;/gi, ">")
-      .replace(/&nbsp;/gi, " ");
-  }
-
-  return text
-    .replace(/<[^>]*>/g, " ")
-    .replace(/\s+/g, " ")
-    .replace(/\s+([.,;:!?])/g, "$1")
-    .replace(/([.!?])(?=[A-Z])/g, "$1 ")
-    .trim();
 }
 
 function formatTimeAgo(ms: number): string {
@@ -2704,64 +2603,10 @@ export default function PublicPropertyDetailPage() {
   }, [servicesObj, servicesArray]);
   // Parse houseRules - can be a JSON string or object
   const houseRules = useMemo(() => {
-    const parseHouseRulesValue = (v: any) => {
-      if (!v) return null;
-      if (typeof v === "string") {
-        try {
-          const parsed = JSON.parse(v);
-          return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed) ? parsed : null;
-        } catch {
-          return null;
-        }
-      }
-      if (typeof v === "object" && v !== null && !Array.isArray(v)) return v;
-      return null;
-    };
-    const normalize = (hr: any) => {
-      if (!hr || typeof hr !== "object") return null;
-      // Already-normalized shape used by the owner submit payload:
-      // { checkIn, checkOut, pets, petsNote, smoking, other, safetyMeasures? }
-      const out: any = {};
-      if (typeof hr.checkIn === "string" && hr.checkIn.trim()) out.checkIn = hr.checkIn.trim();
-      if (typeof hr.checkOut === "string" && hr.checkOut.trim()) out.checkOut = hr.checkOut.trim();
-      // Support legacy/un-normalized shape (from TotalsStep state)
-      const fmtWindow = (from: string, to: string) => {
-        const f = String(from || "").trim();
-        const t = String(to || "").trim();
-        if (f && t) return `${f} - ${t}`;
-        if (f) return `From ${f}`;
-        if (t) return `Until ${t}`;
-        return "";
-      };
-      if (!out.checkIn) {
-        const v = fmtWindow(hr.checkInFrom, hr.checkInTo);
-        if (v) out.checkIn = v;
-      }
-      if (!out.checkOut) {
-        const v = fmtWindow(hr.checkOutFrom, hr.checkOutTo);
-        if (v) out.checkOut = v;
-      }
-      if (typeof hr.pets === "boolean") out.pets = hr.pets;
-      if (typeof hr.petsAllowed === "boolean") out.pets = hr.petsAllowed;
-      if (typeof hr.petsNote === "string" && hr.petsNote.trim()) out.petsNote = hr.petsNote.trim();
-      // In the public UI, `houseRules.smoking === true` means "Smoking Not Allowed"
-      if (typeof hr.smoking === "boolean") out.smoking = hr.smoking;
-      if (typeof hr.smokingNotAllowed === "boolean") out.smoking = hr.smokingNotAllowed;
-      if (Array.isArray(hr.safetyMeasures)) out.safetyMeasures = hr.safetyMeasures;
-      if (typeof hr.other === "string" && hr.other.trim()) out.other = hr.other.trim();
-      // Long-stay living rules (written into the lease as well).
-      if (typeof hr.smokingPolicy === "string" && hr.smokingPolicy) out.smokingPolicy = hr.smokingPolicy;
-      if (typeof hr.overnightGuests === "string" && hr.overnightGuests) out.overnightGuests = hr.overnightGuests;
-      if (Number(hr.overnightNights)) out.overnightNights = Number(hr.overnightNights);
-      if (typeof hr.quietHours === "string" && hr.quietHours.trim()) out.quietHours = hr.quietHours.trim();
-      // Nightly stays: who pays for electricity (lib/electricityRule.ts).
-      if (hr.electricity && typeof hr.electricity === "object") out.electricity = readElectricityRule(hr.electricity);
-      return Object.keys(out).length ? out : null;
-    };
     // Prefer direct `property.houseRules` if it exists (future-proof), otherwise fallback to `services.houseRules`
     const direct = parseHouseRulesValue((property as any)?.houseRules);
     const viaServices = parseHouseRulesValue((servicesObj as any)?.houseRules);
-    return normalize(direct) || normalize(viaServices) || null;
+    return normalizeHouseRules(direct) || normalizeHouseRules(viaServices) || null;
   }, [property, servicesObj]);
   // Default payment methods that should always be displayed
   const servicesByCategory = useMemo(() => {
