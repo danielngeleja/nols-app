@@ -16,12 +16,12 @@
  */
 import { createHash, createHmac } from "node:crypto";
 import { hasPublicExactLocation } from "./propertyLocationPrivacy.js";
-import { publicLinkSigningSecret } from "./publicLinkSecrets.js";
+import { publicLinkStableSecret } from "./publicLinkSecrets.js";
 
 const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
 function keyed(label: string, value: string): Buffer {
-  return createHmac("sha256", publicLinkSigningSecret("property_certificate_secret_missing")).update(`${label}:${value}`).digest();
+  return createHmac("sha256", publicLinkStableSecret("property_certificate_secret_missing")).update(`${label}:${value}`).digest();
 }
 
 function base32(bytes: Buffer, length: number): string {

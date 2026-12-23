@@ -2,6 +2,11 @@ export function isSharedTripPage(pathname: string) {
   return pathname === "/share/trip" || pathname.startsWith("/share/trip/");
 }
 
+/** One event's own page. It stands alone, without the site's menus, so a guest keeps to choosing a stay. */
+export function isEventPage(pathname: string) {
+  return /^\/public\/events\/[^/]+/.test(pathname);
+}
+
 export function hidesPublicMobileNavigation(pathname: string) {
   return (
     pathname.startsWith("/admin") ||
@@ -16,6 +21,7 @@ export function hidesPublicMobileNavigation(pathname: string) {
     pathname.startsWith("/account/agent/") ||
     pathname === "/nrms" ||
     pathname.startsWith("/nrms/") ||
+    isEventPage(pathname) ||
     isSharedTripPage(pathname)
   );
 }

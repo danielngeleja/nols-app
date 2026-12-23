@@ -24,7 +24,7 @@
  */
 import { createHmac } from "node:crypto";
 import { z } from "zod";
-import { publicLinkSigningSecret } from "../publicLinkSecrets.js";
+import { publicLinkStableSecret } from "../publicLinkSecrets.js";
 import { isTravellerDocumentPublicId } from "../travellerDocuments.js";
 
 export const TENANT_ID_FOLDER = "traveller-documents/long-stay-id";
@@ -107,7 +107,7 @@ export function normalizeIdNumber(idType: IdType, country: string, raw: string):
 
 function hashSecret(): string {
   // A dedicated secret keeps the hash stable when public link secrets rotate.
-  return process.env.LONG_STAY_ID_HASH_SECRET || publicLinkSigningSecret("long_stay_id_hash_secret_missing");
+  return process.env.LONG_STAY_ID_HASH_SECRET || publicLinkStableSecret("long_stay_id_hash_secret_missing");
 }
 
 export function hashIdNumber(idType: IdType, country: string, normalized: string): string {

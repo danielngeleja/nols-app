@@ -6,6 +6,7 @@ import crypto from "crypto";
 import jwt from "jsonwebtoken";
 import QRCode from "qrcode";
 import type { SignOptions } from "jsonwebtoken";
+import { matchesAnyPublicLinkSecret, publicLinkSigningSecret } from "../lib/publicLinkSecrets.js";
 import { prisma } from "@nolsaf/prisma";
 import { AuthedRequest, requireAuth } from "../middleware/auth.js";
 import { evaluateTourCancellation, packageIsNonRefundable } from "../lib/tourCancellationPolicy.js";
@@ -76,9 +77,12 @@ function hashTimelineInviteToken(value: string): string {
   return crypto.createHash("sha256").update(value).digest("hex");
 }
 
+function timelineInviteSignature(bookingId: number, inviteId: string, secret: string): string {
+  return crypto.createHmac("sha256", secret).update(`${bookingId}:${inviteId}`).digest("base64url");
+}
+
 function signTimelineInviteToken(bookingId: number, inviteId: string): string {
-  const payload = `${bookingId}:${inviteId}`;
-  const sig = crypto.createHmac("sha256", getTokenSecret()).update(payload).digest("base64url");
+  const sig = timelineInviteSignature(bookingId, inviteId, publicLinkSigningSecret("tour_booking_secret_missing"));
   return `${bookingId}.${inviteId}.${sig}`;
 }
 
@@ -98,8 +102,8 @@ function findTimelineInvite(md: Record<string, any>, parsed: ReturnType<typeof p
   if (!parsed) return null;
   const invites = safeArray(md.timelineInvites);
   if (parsed.kind === "signed") {
-    const expected = signTimelineInviteToken(parsed.bookingId, parsed.inviteId).split(".").pop() || "";
-    if (expected !== parsed.signature) return null;
+    const signed = matchesAnyPublicLinkSecret(parsed.signature, (secret) => timelineInviteSignature(parsed.bookingId, parsed.inviteId, secret));
+    if (!signed) return null;
     return invites.find((entry) => String(entry?.id || "") === parsed.inviteId) || null;
   }
   const tokenHash = hashTimelineInviteToken(parsed.rawToken);
@@ -395,21 +399,12 @@ function buildPickupTimeline(booking: { status: string | null; updatedAt: Date; 
   return { requestedAt, validatedAt, inProgressAt };
 }
 
-function getTokenSecret(): string {
-  const secret =
-    process.env.PUBLIC_LINK_TOKEN_SECRET ||
-    process.env.JWT_SECRET ||
-    (process.env.NODE_ENV !== "production" ? "dev_jwt_secret" : "");
-  if (!secret) throw new Error("tour_booking_secret_missing");
-  return secret;
-}
-
 const PAYMENT_ACCESS_TOKEN_HOURS = 12;
 
 function signTourBookingAccessToken(tourBookingId: number, expiresIn: SignOptions["expiresIn"] = `${PAYMENT_ACCESS_TOKEN_HOURS}h`): string {
   return jwt.sign(
     { typ: "TOUR_BOOKING_ACCESS", tourBookingId },
-    getTokenSecret(),
+    publicLinkSigningSecret("tour_booking_secret_missing"),
     { expiresIn, issuer: "nolsaf-public", subject: String(tourBookingId) }
   );
 }

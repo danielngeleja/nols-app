@@ -7,6 +7,7 @@ import { z } from "zod";
 import { rateLimitWithRedis as rateLimit } from "../lib/redisRateLimitStore.js";
 import crypto from "crypto";
 import jwt from "jsonwebtoken";
+import { publicLinkSigningSecret } from "../lib/publicLinkSecrets.js";
 import { checkPropertyAvailability, checkGuestCapacity } from "../lib/bookingAvailability.js";
 import { applyStayCapacity, roomCount } from "../lib/stayCapacity.js";
 import { monthlyPriorityRefusal } from "../lib/longStay/leaseBlock.js";
@@ -41,14 +42,9 @@ const BOOKING_TX_OPTIONS = { maxWait: 5_000, timeout: 20_000 } as const;
 
 /** Sign a short-lived token proving the caller created this booking. */
 function signBookingAccessToken(bookingId: number): string {
-  const secret =
-    process.env.PUBLIC_LINK_TOKEN_SECRET ||
-    process.env.JWT_SECRET ||
-    (process.env.NODE_ENV !== "production" ? "dev_jwt_secret" : "");
-  if (!secret) throw new Error("booking_access_secret_missing");
   return jwt.sign(
     { typ: "BOOKING_ACCESS", bookingId },
-    secret,
+    publicLinkSigningSecret("booking_access_secret_missing"),
     { expiresIn: "2h", issuer: "nolsaf-public", subject: String(bookingId) }
   );
 }

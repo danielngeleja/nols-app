@@ -28,7 +28,10 @@ const h = vi.hoisted(() => {
 vi.mock("@nolsaf/prisma", () => ({ prisma: h.db, typedPrisma: h.db }));
 vi.mock("../lib/audit.js", () => ({ audit: h.audit }));
 vi.mock("../lib/notifications.js", () => ({ notifyUser: h.notifyUser, notifyAdmins: vi.fn() }));
-vi.mock("../lib/publicLinkSecrets.js", () => ({ publicLinkSecrets: () => ["test-secret"], publicLinkSigningSecret: () => "test-secret" }));
+vi.mock("../lib/publicLinkSecrets.js", async (original) => {
+  process.env.PUBLIC_LINK_TOKEN_SECRET = "test-secret";
+  return original();
+});
 vi.mock("../middleware/rateLimit.js", () => {
   const pass = (_req: any, _res: any, next: any) => next();
   return { limitSalesLeadRead: pass, limitSalesLeadWrite: pass, limitSalesAdminRead: pass, limitSalesAdminWrite: pass };

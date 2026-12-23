@@ -15,8 +15,8 @@
  *   expired, partner ACTIVE, contract current. Revoking or replacing a card
  *   kills its link at once.
  */
-import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { publicLinkSigningSecret } from "./publicLinkSecrets.js";
+import { createHash, createHmac, randomBytes } from "node:crypto";
+import { matchesAnyPublicLinkSecret, publicLinkSigningSecret, rebuildLinkToken } from "./publicLinkSecrets.js";
 import { CONTRACT_EARNING_STATUSES } from "./salesPartner.js";
 
 const ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
@@ -33,17 +33,25 @@ export function newCardSalt(): string {
   return randomBytes(16).toString("hex");
 }
 
-/** The token inside the QR link. Recomputed when needed, never stored. */
-export function cardToken(card: { id: number; salt: string }): string {
-  return createHmac("sha256", secret()).update(`sales-card:${VERSION}:${card.id}:${card.salt}`).digest("base64url");
+/**
+ * The token inside the QR link. Recomputed when needed, never stored. Pass the
+ * stored hash with the card so its link stays the same after a key change.
+ */
+export function cardToken(card: { id: number; salt: string; tokenHash?: string | null }): string {
+  return rebuildLinkToken(
+    card.tokenHash,
+    (key) => createHmac("sha256", key).update(`sales-card:${VERSION}:${card.id}:${card.salt}`).digest("base64url"),
+    hashCardToken,
+    "sales_card_secret_missing",
+  );
 }
 
 export function hashCardToken(token: string): string {
   return createHash("sha256").update(String(token)).digest("hex");
 }
 
-function checkSegment(card: { id: number; salt: string }): string {
-  const digest = createHmac("sha256", secret()).update(`sales-card-code:${VERSION}:${card.id}:${card.salt}`).digest();
+function checkSegment(card: { id: number; salt: string }, key: string): string {
+  const digest = createHmac("sha256", key).update(`sales-card-code:${VERSION}:${card.id}:${card.salt}`).digest();
   let out = "";
   for (let i = 0; i < CHECK_LENGTH; i += 1) out += ALPHABET[digest[i] & 0x1f];
   return out;
@@ -51,7 +59,7 @@ function checkSegment(card: { id: number; salt: string }): string {
 
 /** What an owner can type: e.g. "NSA-DAR-0001-C1-K7P2M9QX". */
 export function cardCode(card: { id: number; salt: string; cardNumber: string }): string {
-  return `${card.cardNumber}-${checkSegment(card)}`;
+  return `${card.cardNumber}-${checkSegment(card, secret())}`;
 }
 
 /** Split a typed code into card number and check segment; tolerant of case and spacing. */
@@ -62,15 +70,7 @@ export function parseCardCode(raw: string): { cardNumber: string; check: string 
 }
 
 export function checkSegmentMatches(card: { id: number; salt: string }, submitted: string): boolean {
-  let expected: string;
-  try {
-    expected = checkSegment(card);
-  } catch {
-    return false;
-  }
-  const a = Buffer.from(expected);
-  const b = Buffer.from(String(submitted || "").toUpperCase());
-  return a.length === b.length && timingSafeEqual(a, b);
+  return matchesAnyPublicLinkSecret(String(submitted || "").toUpperCase(), (key) => checkSegment(card, key));
 }
 
 export function webOrigin(): string {

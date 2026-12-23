@@ -2,6 +2,7 @@ import { Router } from "express";
 import { z } from "zod";
 import crypto from "crypto";
 import jwt from "jsonwebtoken";
+import { publicLinkSigningSecret, verifyWithAnyPublicLinkSecret } from "../lib/publicLinkSecrets.js";
 import { prisma } from "@nolsaf/prisma";
 import { TOUR_CANCELLATION_POLICY_VERSION } from "../lib/tourCancellationPolicy.js";
 import { REFUND_CHANNEL_POLICY } from "../lib/refundChannelCharges.js";
@@ -187,31 +188,18 @@ router.get(
 );
 
 // ── JWT helpers ───────────────────────────────────────────────────────────────
-function getTokenSecret(): string {
-  const secret =
-    process.env.PUBLIC_LINK_TOKEN_SECRET ||
-    process.env.JWT_SECRET ||
-    (process.env.NODE_ENV !== "production" ? "dev_jwt_secret" : "");
-  if (!secret) throw new Error("tour_booking_secret_missing");
-  return secret;
-}
-
 function signTourBookingAccessToken(tourBookingId: number): string {
   return jwt.sign(
     { typ: "TOUR_BOOKING_ACCESS", tourBookingId },
-    getTokenSecret(),
+    publicLinkSigningSecret("tour_booking_secret_missing"),
     { expiresIn: `${PAYMENT_ACCESS_TOKEN_HOURS}h`, issuer: "nolsaf-public", subject: String(tourBookingId) }
   );
 }
 
 function verifyTourBookingAccessToken(token: string | undefined, tourBookingId: number): boolean {
   if (!token) return false;
-  try {
-    const decoded = jwt.verify(token, getTokenSecret(), { issuer: "nolsaf-public" }) as any;
-    return decoded?.typ === "TOUR_BOOKING_ACCESS" && Number(decoded.tourBookingId) === tourBookingId;
-  } catch {
-    return false;
-  }
+  const decoded = verifyWithAnyPublicLinkSecret<any>(token, { issuer: "nolsaf-public", algorithms: ["HS256"] });
+  return decoded?.typ === "TOUR_BOOKING_ACCESS" && Number(decoded.tourBookingId) === tourBookingId;
 }
 
 // ── Phone normalisation ───────

@@ -4,12 +4,14 @@
 // document on a fixed A5 sheet (507px content inside 7mm print margins), using
 // the NRMS report language: cover with reference barcode, meta grid, numbered
 // sections, control checks, a live QR check, a fingerprint and footer.
-// On narrow screens the whole sheet scales down like a PDF viewer instead of
-// reflowing, and it prints on one A5 page.
+// The A5 sheet is unreadable once shrunk to a phone, so phones get the same
+// answer card as every other check, with the sheet one tap away to view or
+// print. It prints on one A5 page.
 
 import { useEffect, useState } from "react";
-import { Loader2, Printer } from "lucide-react";
+import { ArrowLeft, Check, FileText, MapPin, Printer } from "lucide-react";
 import BrandMark from "@/components/BrandMark";
+import { CardBody, CheckCard, CheckStates, Facts, Note, Verdict, VerifyFrame, useVerification } from "@/components/verify/VerifyFrame";
 
 type Certificate = {
   issuer: string;
@@ -36,10 +38,6 @@ type Certificate = {
   };
 };
 
-type State =
-  | { status: "loading" }
-  | { status: "valid"; certificate: Certificate }
-  | { status: "invalid"; reason: string };
 
 /** A5 at 96dpi: 148mm x 210mm. */
 const SHEET_WIDTH = 559;
@@ -129,6 +127,22 @@ function useSheetScale() {
   return scale;
 }
 
+/** Too narrow for the A5 sheet to be read at its real size. */
+function useNarrowScreen() {
+  const [narrow, setNarrow] = useState(false);
+  useEffect(() => {
+    const query = window.matchMedia("screen and (max-width: 767px)");
+    // Printing changes the media too; it must not swap the page being printed.
+    const update = () => {
+      if (!window.matchMedia("print").matches) setNarrow(query.matches);
+    };
+    update();
+    query.addEventListener("change", update);
+    return () => query.removeEventListener("change", update);
+  }, []);
+  return narrow;
+}
+
 /**
  * Keeps the printout to one A5 page: before printing, measure the document at
  * its true size and shrink it only if a long checklist or note would spill over.
@@ -159,9 +173,10 @@ const DOC_CSS = `
   .cert-page { min-height: 100vh; padding: 18px 8px 40px; background: #eef2f0; }
   .cert-page *, .cert-page *::before, .cert-page *::after { box-sizing: border-box; }
   .cert-stage { width: ${SHEET_WIDTH}px; margin: 0 auto; }
-  .cert-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; color: #56615d; font-family: "Trebuchet MS", Arial, sans-serif; font-size: 12px; }
+  .cert-toolbar { display: flex; max-width: ${SHEET_WIDTH}px; margin: 0 auto; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; color: #56615d; font-family: "Trebuchet MS", Arial, sans-serif; font-size: 12px; }
   .cert-print { display: inline-flex; align-items: center; gap: 6px; padding: 7px 13px; border: 1px solid #d6dfdc; border-radius: 6px; background: #fff; color: #073c35; font: inherit; font-size: 12px; font-weight: 800; cursor: pointer; }
   .cert-print:hover { background: #f5faf8; }
+  @media screen and (max-width: 767px) { .cert-print { min-height: 40px; font-size: 13px; } }
   .cert-sheet { display: flex; min-height: ${SHEET_HEIGHT}px; flex-direction: column; padding: 26px; background: #fff; box-shadow: 0 24px 70px rgba(7, 60, 53, .14); }
 
   .nrms-cert { display: flex; flex: 1; flex-direction: column; width: ${CONTENT_WIDTH}px; color: #171717; font-family: "Trebuchet MS", Arial, sans-serif; font-size: 9.5px; line-height: 1.45; text-rendering: optimizeLegibility; -webkit-font-smoothing: antialiased; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
@@ -256,104 +271,117 @@ const DOC_CSS = `
 `;
 
 export default function PropertyVerificationPage() {
-  const [state, setState] = useState<State>({ status: "loading" });
-  const scale = useSheetScale();
-  useOnePagePrint(scale);
+  const narrow = useNarrowScreen();
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const { state, retry } = useVerification<Certificate>({
+    endpoint: verificationEndpoint,
+    interpret: (data) =>
+      data?.ok && data?.valid && data?.certificate
+        ? { kind: "valid", data: data.certificate as Certificate }
+        : { kind: "rejected", title: "Not an approved NoLSAF property", message: "This certificate is not valid, or the property is no longer approved on NoLSAF." },
+  });
 
-  useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const token = (params.get("t") || params.get("token") || "").trim();
-    if (!token) {
-      setState({ status: "invalid", reason: "No property verification token was provided." });
-      return;
-    }
+  const showSheet = (open: boolean) => {
+    setSheetOpen(open);
+    window.scrollTo(0, 0);
+  };
 
-    let alive = true;
-    fetch(verificationEndpoint(token), { credentials: "same-origin" })
-      .then(async (res) => {
-        const data = await res.json().catch(() => null);
-        if (!alive) return;
-        if (data?.ok && data?.valid && data?.certificate) {
-          setState({ status: "valid", certificate: data.certificate as Certificate });
-        } else {
-          setState({
-            status: "invalid",
-            reason: "This property certificate could not be verified. The link may have been altered, or the property is no longer approved on NoLSAF.",
-          });
-        }
-      })
-      .catch(() => {
-        if (!alive) return;
-        setState({ status: "invalid", reason: "We could not reach the verification service. Please try again." });
-      });
-
-    return () => {
-      alive = false;
-    };
-  }, []);
+  // Genuine: the printable A5 certificate itself, or on a phone the answer first.
+  if (state.status === "done" && state.kind === "valid" && (!narrow || sheetOpen)) {
+    return <CertificateSheet certificate={state.data} onBack={narrow ? () => showSheet(false) : undefined} />;
+  }
 
   return (
-    <main className="cert-page">
-      <style>{DOC_CSS}</style>
-      <div className="cert-stage" style={{ zoom: scale }}>
-        <div className="cert-toolbar">
-          <span>Official NoLSAF document</span>
-          {state.status === "valid" ? (
-            <button type="button" className="cert-print" onClick={() => window.print()}>
-              <Printer className="h-3.5 w-3.5" aria-hidden />
-              Print or save PDF
-            </button>
-          ) : null}
-        </div>
-        <div className="cert-sheet">
-          {state.status === "loading" ? (
-            <div className="nrms-cert">
-              <div className="cert-loading">
-                <Loader2 className="h-6 w-6 animate-spin" style={{ color: "#073c35" }} aria-hidden />
-                <span>Verifying property certificate</span>
-              </div>
-            </div>
-          ) : state.status === "invalid" ? (
-            <InvalidView reason={state.reason} />
-          ) : (
-            <ValidView certificate={state.certificate} />
-          )}
-        </div>
-      </div>
-    </main>
+    <VerifyFrame label="Property check" question="Is this property approved by NoLSAF?" intro="NoLSAF visits and reviews every stay before it is listed. This checks the certificate live.">
+      <CheckStates state={state} retry={retry} what="certificate" where="on the property's certificate">
+        {(certificate, checkedAt) => <PhoneAnswer certificate={certificate} checkedAt={checkedAt} onOpen={() => showSheet(true)} />}
+      </CheckStates>
+    </VerifyFrame>
   );
 }
 
-function InvalidView({ reason }: { reason: string }) {
+/** The certificate's facts at a readable size, for whoever scanned the QR code. */
+function PhoneAnswer({ certificate, checkedAt, onOpen }: { certificate: Certificate; checkedAt: Date; onOpen: () => void }) {
+  const { property, verification } = certificate;
+  const checklist = (verification.checklist || []).filter(Boolean);
   return (
-    <article className="nrms-cert" aria-label="Certificate could not be verified">
-      <header className="pdf-cover">
-        <Masthead>
-          <span className="pdf-state pdf-state-failed">Not verified</span>
-        </Masthead>
-        <div className="pdf-title-band">
+    <CheckCard>
+      <Verdict tone="genuine" title="Approved by NoLSAF" detail="This property is approved to host guests on NoLSAF today." checkedAt={checkedAt} />
+      <CardBody>
+        <div>
+          <p className="m-0 break-words text-[22px] font-bold leading-tight text-slate-900">{softenCaps(property.title, true)}</p>
+          <p className="m-0 mt-1 flex items-center gap-1.5 text-[13px] text-slate-500">
+            <MapPin className="h-3.5 w-3.5 shrink-0 text-[#02665e]" aria-hidden />
+            {property.location ? placeCase(property.location) : "Location not listed"}
+          </p>
+        </div>
+
+        {checklist.length ? (
           <div>
-            <p className="pdf-kicker">Property verification</p>
-            <h1>Certificate could not be verified</h1>
+            <p className="m-0 text-[12px] font-semibold text-slate-500">What NoLSAF checked</p>
+            <ul className="m-0 mt-2.5 list-none space-y-2 p-0">
+              {checklist.map((item) => (
+                <li key={item} className="flex items-start gap-2.5 text-[13.5px] text-slate-800">
+                  <span className="mt-0.5 grid h-4 w-4 shrink-0 place-items-center rounded-full bg-[#02665e]">
+                    <Check className="h-2.5 w-2.5 text-white" strokeWidth={3.2} aria-hidden />
+                  </span>
+                  {item}
+                </li>
+              ))}
+            </ul>
           </div>
+        ) : null}
+
+        <Facts
+          items={[
+            { label: "Property type", value: formatType(property.type) },
+            { label: "Verified on", value: formatDate(verification.verifiedAt) },
+            ...(property.operator ? [{ label: "Operated by", value: softenCaps(property.operator, true), wide: true }] : []),
+            { label: "Reference", value: certificate.reference, mono: true, wide: true },
+            { label: "Fingerprint", value: certificate.fingerprint, mono: true, wide: true },
+          ]}
+        />
+        <Note>The reference and fingerprint must match the printed certificate. It is not a business licence, tax clearance or safety inspection.</Note>
+
+        <button
+          type="button"
+          onClick={onOpen}
+          className="inline-flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-md border-0 bg-[#02665e] text-[14px] font-semibold text-white [font-family:inherit] hover:bg-[#014e47]"
+        >
+          <FileText className="h-4 w-4" aria-hidden /> View certificate
+        </button>
+      </CardBody>
+    </CheckCard>
+  );
+}
+
+function CertificateSheet({ certificate, onBack }: { certificate: Certificate; onBack?: () => void }) {
+  const scale = useSheetScale();
+  useOnePagePrint(scale);
+  return (
+    <main className="cert-page">
+      <style>{DOC_CSS}</style>
+      {/* Outside the zoomed stage, so the buttons keep their size on a phone. */}
+      <div className="cert-toolbar">
+        {onBack ? (
+          <button type="button" className="cert-print" onClick={onBack}>
+            <ArrowLeft className="h-3.5 w-3.5" aria-hidden />
+            Back
+          </button>
+        ) : (
+          <span>Official NoLSAF document</span>
+        )}
+        <button type="button" className="cert-print" onClick={() => window.print()}>
+          <Printer className="h-3.5 w-3.5" aria-hidden />
+          Print or save PDF
+        </button>
+      </div>
+      <div className="cert-stage" style={{ zoom: scale }}>
+        <div className="cert-sheet">
+          <ValidView certificate={certificate} />
         </div>
-      </header>
-      <section className="pdf-section">
-        <div className="pdf-panel">
-          <div className="pdf-panel-head">
-            <div>
-              <strong>Not a valid NoLSAF certificate</strong>
-              <p>{reason}</p>
-            </div>
-          </div>
-        </div>
-      </section>
-      <div className="pdf-footer-spacer" />
-      <footer className="pdf-footer">
-        <span>No login is required to view this page.</span>
-        <strong>NoLS Africa Co Ltd</strong>
-      </footer>
-    </article>
+      </div>
+    </main>
   );
 }
 

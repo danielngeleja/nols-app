@@ -14,9 +14,15 @@ export function hasPublicExactLocation(type: unknown): boolean {
   return EXACT_LOCATION_TYPES.has(String(type ?? "").trim().toUpperCase().replace(/[\s-]+/g, "_"));
 }
 
+/**
+ * The shift must never change: two different shifts of the same home, once
+ * both seen, narrow down the true spot. So this key is deliberately NOT the
+ * rotating public link secret. Prod has always used JWT_SECRET here; set
+ * LOCATION_OFFSET_SECRET to that same value before JWT_SECRET is ever rotated.
+ */
 function offsetSecret(): string {
   return (
-    process.env.PUBLIC_LINK_TOKEN_SECRET ||
+    process.env.LOCATION_OFFSET_SECRET ||
     process.env.JWT_SECRET ||
     (process.env.NODE_ENV !== "production" ? process.env.DEV_JWT_SECRET || "dev_jwt_secret" : "nolsaf-location")
   );

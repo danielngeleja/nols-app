@@ -239,6 +239,60 @@ the tour is completed.
 - **A home a partner signed never pays a referral:** that partner earns their
   long-stay share on every tenancy (docs/LONG_STAY_RENTALS.md section 14).
 
+## Event stays
+
+One NoLSAF page per public event (a marathon, a tournament, a festival) at
+`/public/events/<name-year>`, listing the stays near each of its places. All
+events are listed at `/public/events`.
+
+- **Places:** an event has 1 to 16 cities, also across borders, each with its
+  own venue, point, distance and key days ("Opening match"). `?city=<slug>`
+  opens one of them, so a partner can share only their city.
+- **Countries:** any country can be written down. Rooms are offered only where
+  NoLSAF is open: `NOLSAF_STAY_COUNTRIES` (comma separated ISO codes, `TZ` when
+  unset). A page needs at least one city in an open country before it can go
+  live, and says plainly where NoLSAF does not book yet. Add a country only when
+  owners there can be verified, contracted, paid and taxed: mobile money
+  (`TZ_PHONE_RE`), region data and assisted listing are Tanzanian today, and the
+  pages use East Africa Time.
+- **Dates:** up to 45 days. Before the organiser gives dates, the page says when
+  the event is expected and offers no rooms. Rooms open 365 days before the
+  first day, because owners have not set prices for later. An event longer than
+  4 days starts from the next key day of the city, not the whole event.
+- **Prices** show in the visitor's chosen currency as a guide; guests pay in the
+  stay's currency.
+
+- **NoLSAF owns the page.** Admins write the name, dates, cities
+  and story in Sales, Events, and may put a stay first or hide it. A partner can
+  suggest an event (up to 3 waiting); it is public only after an admin publishes
+  it. The page always says NoLSAF is not the organiser or an official partner.
+  Never use an event's logo.
+- **Admin screen:** a timeline of what is coming, then each event with the stays
+  its cities really have. The studio asks for the event, dates and cities; the
+  guest page and a map show the result while it is typed, and stays are counted
+  around the pin before anything is saved. Events we know are coming
+  (`STARTERS` in the page's `model.ts`) fill in a draft only: a person places
+  the pins and checks dates and venues with the organiser.
+- **Which stays:** approved nightly stays within the chosen distance with a room
+  free on every chosen night, nearest first. Blocked picks and stays rated below
+  the pick rating stay out. Private homes are measured from their shifted point
+  (`propertyLocationPrivacy.ts`), so a distance never reveals the address.
+- **Sharing:** a partner with the Stays line shares the page with
+  `?by=<collection code>`. It uses the same anonymous visit, 30-day window and
+  self and bot rules as the collection. A collection that is off or paused gives
+  no event credit, but the page still works for guests.
+- **Counted** when the guest opens the stay from the event and books it
+  (`sales_event_open`, `sales_event_booking`, and the usual
+  `sales_portfolio_booking`).
+- **Earned:** an unsigned stay earns the normal collection referral. The
+  partner's own signed stay earns their normal commission. A stay another
+  partner signed earns the sharer `sharerRatePercent` of NoLSAF's commission,
+  set per event by an admin (0.5% to 15%); empty, the default, earns nothing.
+  The signing partner's commission never changes. The share is copied to the
+  booking when it is made. Everything goes through the same switch, cap and
+  review queue.
+- Tours on the page credit a partner only when the tour is in their collection.
+
 ## One referral system
 
 Stay, tour and long-stay referrals share one switch (`salesReferralsEnabled`),
@@ -265,6 +319,9 @@ normal staging and release gates:
   `sales_portfolio_tour_open`, `sales_portfolio_tour_booking`). Prepared, not
   applied. Apply before deploying the API: the Prisma client selects
   `salesLines`.
+- `20261223180000_sales_event_stays` (`sales_event`, `sales_event_place`, `sales_event_stay`,
+  `sales_event_open`, `sales_event_booking`). New tables only. Prepared, not
+  applied. The API runs without it: event pages answer "not found" until then.
 
 ## Not covered yet
 

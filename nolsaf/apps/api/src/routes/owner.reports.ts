@@ -8,6 +8,7 @@ import { addDays, eachDay, fmtKey, GroupBy, startOfDayTZ } from "../lib/reportin
 import { withCache, makeKey } from "../lib/cache";
 import { getEffectiveCommissionPercent, extractOwnerPayoutFromAccommodationGross } from "../lib/accommodationPayout.js";
 import { customerBookingReference } from "../lib/customerBookingReference.js";
+import { ownerStaysTicket } from "../lib/reportSealTicket.js";
 
 // If you have generated Prisma types, replace these any aliases.
 type Invoice = any;
@@ -945,7 +946,7 @@ const staysHandler: RequestHandler = async (req, res) => {
       return res.status(404).json({ error: 'Property not found', ...data, generatedAt });
     }
 
-    return res.json({ ...data, generatedAt });
+    return res.json({ ...data, generatedAt, sealTicket: ownerStaysTicket(ownerId, data) });
   } catch (err: any) {
     console.error('owner.reports.stays error:', err);
     return res.status(500).json({

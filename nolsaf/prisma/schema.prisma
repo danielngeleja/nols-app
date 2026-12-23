@@ -12140,6 +12140,113 @@ model SalesPortfolioTourBooking {
   @@map("sales_portfolio_tour_booking")
 }
 
+/// A public event (a marathon, a festival) NoLSAF offers stays for
+/// (docs/SALES_DISTRIBUTION.md, Event stays). NoLSAF owns the page; a partner
+/// shares it with their own link or suggests one. Plain columns, no foreign
+/// keys, like the other distribution tables.
+model SalesEvent {
+  id                  Int       @id @default(autoincrement())
+  /// Opaque key for the admin and partner screens; the slug is the public address.
+  publicKey           String    @unique @db.VarChar(20)
+  slug                String    @unique @db.VarChar(90)
+  /// PROPOSED | DRAFT | LIVE | OFF | DECLINED. "Ended" follows from endsOn.
+  status              String    @default("DRAFT") @db.VarChar(16)
+  name                String    @db.VarChar(120)
+  /// Null until the organiser announces them; expected then says it in words ("Early 2030s").
+  startsOn            DateTime? @db.Date
+  endsOn              DateTime? @db.Date
+  expected            String?   @db.VarChar(60)
+  story               String?   @db.VarChar(600)
+  officialUrl         String?   @db.VarChar(300)
+  /// Percent of NoLSAF's commission a sharer earns on a stay another partner
+  /// signed. Null: that sharer earns nothing. Copied to each booking.
+  sharerRatePercent   Decimal?  @db.Decimal(5, 2)
+  proposedByPartnerId Int?
+  proposalNote        String?   @db.VarChar(300)
+  decisionReason      String?   @db.VarChar(300)
+  updatedById         Int?
+  liveAt              DateTime?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @default(now()) @updatedAt
+
+  @@index([status, endsOn])
+  @@index([proposedByPartnerId, createdAt])
+  @@map("sales_event")
+}
+
+/// One city or venue of an event: a marathon has one, a tournament several,
+/// also across borders. Rooms are offered only in countries NoLSAF is open in
+/// (lib/salesEventPlaces.ts). Plain columns, no foreign keys.
+model SalesEventPlace {
+  id        Int      @id @default(autoincrement())
+  eventId   Int
+  /// The place inside the event's address: ?city=<slug>.
+  slug      String   @db.VarChar(60)
+  /// ISO 3166-1 alpha-2.
+  country   String   @db.VarChar(2)
+  region    String   @db.VarChar(80)
+  /// The stadium or start line in words, and the point distances are measured from.
+  venue     String?  @db.VarChar(160)
+  latitude  Decimal? @db.Decimal(10, 6)
+  longitude Decimal? @db.Decimal(10, 6)
+  radiusKm  Int      @default(15)
+  /// Days something happens here: [{ on: "2027-06-19", label: "Opening match" }]. Null: every event day.
+  days      Json?
+  sortOrder Int      @default(0)
+  createdAt DateTime @default(now())
+
+  @@unique([eventId, slug])
+  @@map("sales_event_place")
+}
+
+/// NoLSAF's choice for one stay at an event place: FEATURED leads the list,
+/// HIDDEN leaves it. Every other approved stay in range is listed by distance.
+model SalesEventStay {
+  id         Int      @id @default(autoincrement())
+  placeId    Int
+  propertyId Int
+  choice     String   @db.VarChar(12)
+  updatedAt  DateTime @default(now()) @updatedAt
+
+  @@unique([placeId, propertyId])
+  @@map("sales_event_stay")
+}
+
+/// An event page opened from a partner's link (propertyId null), or a stay
+/// opened from it. Anonymous, tied to the same visit as collection links.
+model SalesEventOpen {
+  id         Int      @id @default(autoincrement())
+  eventId    Int
+  visitId    Int
+  partnerId  Int
+  propertyId Int?
+  placeId    Int?
+  source     String?  @db.VarChar(24)
+  openedAt   DateTime @default(now())
+
+  @@index([visitId, openedAt])
+  @@index([eventId, partnerId])
+  @@map("sales_event_open")
+}
+
+/// A booking made after opening the stay from an event page. The rate for a
+/// stay another partner signed is copied here, so a later change never
+/// rewrites what an old booking earns.
+model SalesEventBooking {
+  id                Int      @id @default(autoincrement())
+  bookingId         Int      @unique
+  eventId           Int
+  visitId           Int
+  partnerId         Int
+  propertyId        Int
+  placeId           Int?
+  sharerRatePercent Decimal? @db.Decimal(5, 2)
+  createdAt         DateTime @default(now())
+
+  @@index([eventId, partnerId])
+  @@map("sales_event_booking")
+}
+
 /// A property NoLSAF does not allow as a NoLSAF pick (owner request, quality).
 /// It leaves every collection at once; stays already booked keep their referral.
 /// Plain columns, no foreign keys, like sales_portfolio_item.

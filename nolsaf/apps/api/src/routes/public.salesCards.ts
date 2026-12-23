@@ -33,6 +33,8 @@ const lookupLimiter = rateLimit({
 });
 
 const NOT_FOUND = { ok: false as const, error: "This card could not be found. It may be fake: do not share information with this person." };
+/** Our own failure: it must never call a genuine representative fake. */
+const UNAVAILABLE = { ok: false as const, error: "The check could not be completed. Please try again." };
 
 const cardSelect = {
   id: true,
@@ -105,8 +107,9 @@ router.get("/code/:code", lookupLimiter, async (req, res) => {
     const card = await db.salesPartnerCard.findUnique({ where: { cardNumber: parsed.cardNumber }, select: cardSelect });
     if (!card || !checkSegmentMatches(card, parsed.check)) return res.status(404).json(NOT_FOUND);
     return await respond(card, res);
-  } catch {
-    return res.status(404).json(NOT_FOUND);
+  } catch (err) {
+    console.error("[public sales cards] check failed", err);
+    return res.status(503).json(UNAVAILABLE);
   }
 });
 
@@ -117,8 +120,9 @@ router.get("/:token", lookupLimiter, async (req, res) => {
     const card = await db.salesPartnerCard.findUnique({ where: { tokenHash: hashCardToken(token) }, select: cardSelect });
     if (!card) return res.status(404).json(NOT_FOUND);
     return await respond(card, res);
-  } catch {
-    return res.status(404).json(NOT_FOUND);
+  } catch (err) {
+    console.error("[public sales cards] check failed", err);
+    return res.status(503).json(UNAVAILABLE);
   }
 });
 

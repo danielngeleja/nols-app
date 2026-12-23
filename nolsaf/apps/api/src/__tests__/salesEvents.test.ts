@@ -1,0 +1,369 @@
+import express from "express";
+import request from "supertest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const h = vi.hoisted(() => ({
+  user: null as any, partner: null as any, lines: ["STAYS"] as string[], event: null as any, places: [] as any[], near: [] as any[], choices: [] as any[], blocked: [] as number[],
+  visit: null as any, opens: [] as any[], db: {} as any, notifyUser: vi.fn(async () => undefined), notifyAdmins: vi.fn(async () => undefined),
+  freeStays: vi.fn(async (rows: any[]) => new Map(rows.map((r) => [r.id, { byRoomType: {} }]))),
+}));
+
+vi.mock("@nolsaf/prisma", () => ({ prisma: h.db }));
+vi.mock("../middleware/auth.js", () => ({
+  maybeAuth: (req: any, _res: any, next: any) => { if (h.user) req.user = h.user; next(); },
+  requireAuth: (req: any, res: any, next: any) => { if (!h.user) return res.sendStatus(401); req.user = h.user; next(); },
+  requireRole: (role: string) => (req: any, res: any, next: any) => (req.user?.role === role ? next() : res.sendStatus(403)),
+  blockImpersonated: (req: any, res: any, next: any) => (req.user?.imp ? res.sendStatus(403) : next()),
+}));
+vi.mock("../middleware/salesWorkspace.js", () => ({
+  requireWorkspaceAccess: () => (_q: any, _s: any, n: any) => n(), requireActivePartnerContract: (_q: any, _s: any, n: any) => n(), partnerIdFor: () => 3,
+}));
+vi.mock("../lib/redisRateLimitStore.js", () => ({ rateLimitWithRedis: () => (_q: any, _s: any, n: any) => n() }));
+vi.mock("../middleware/rateLimit.js", () => ({ limitSalesAdminRead: (_q: any, _s: any, n: any) => n(), limitSalesAdminWrite: (_q: any, _s: any, n: any) => n() }));
+vi.mock("../lib/audit.js", () => ({ audit: vi.fn() }));
+vi.mock("../lib/notifications.js", () => ({ notifyUser: h.notifyUser, notifyAdmins: h.notifyAdmins }));
+vi.mock("../lib/salesLines.js", async (original) => ({ ...(await original<any>()), partnerLines: async () => h.lines }));
+vi.mock("../lib/stayAvailability.js", async (original) => ({ ...(await original<any>()), freeStays: h.freeStays }));
+
+import { adminSalesEventsRouter, publicSalesEventsRouter, salesEventsRouter } from "../routes/sales.events.js";
+import { publicSalesDistributionRouter } from "../routes/sales.distribution.js";
+import { recordPortfolioBooking } from "../lib/salesDistribution.js";
+import { eventSharerRate } from "../lib/salesEventCredit.js";
+import { addDays, defaultStayDates, eventFigures, eventStayDates, kmBetween, roomsOpenOn, staysNearPlace, todayEat } from "../lib/salesEvents.js";
+import { countryNameOf, placeSlug, pointInCountry } from "../lib/salesEventPlaces.js";
+import { approximateCoordinates } from "../lib/propertyLocationPrivacy.js";
+
+const app = express();
+app.use(express.json());
+app.use("/api/public/event-stays", publicSalesEventsRouter);
+app.use("/api/public/sales-portfolios", publicSalesDistributionRouter);
+app.use("/api/sales", salesEventsRouter);
+app.use("/api/admin/sales", adminSalesEventsRouter);
+
+const BROWSER = "Mozilla/5.0 (Linux; Android 14) Chrome/126.0 Mobile Safari/537.36";
+const CODE = "a".repeat(20), TOKEN = "b".repeat(32), KEY = "c".repeat(20);
+const START = { latitude: -3.3349, longitude: 37.3404 };
+const raceDay = addDays(todayEat(), 60);
+const stay = (id: number, type: string, north: number, extra = {}) => ({
+  id, type, title: `Stay ${id}`, nrmsBookingKey: "k".repeat(23) + id, latitude: START.latitude + north, longitude: START.longitude, basePrice: 100_000, currency: "TZS",
+  services: {}, roomsSpec: [], photos: [], images: [], district: "Moshi", regionName: "Kilimanjaro", ...extra,
+});
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  Object.assign(h, { user: null, lines: ["STAYS"], choices: [], blocked: [], visit: null, opens: [] });
+  h.partner = { id: 3, distributionNameStyle: "FIRST", user: { id: 50, fullName: "Asha Mollel" } };
+  h.event = {
+    id: 7, publicKey: KEY, slug: "kili-run-2027", status: "LIVE", name: "Kili run", expected: null, story: "A run around the mountain town.",
+    startsOn: new Date(`${raceDay}T00:00:00Z`), endsOn: new Date(`${raceDay}T00:00:00Z`), officialUrl: null, sharerRatePercent: null, proposedByPartnerId: 3, liveAt: null,
+  };
+  h.places = [{ id: 70, eventId: 7, slug: "kilimanjaro", country: "TZ", region: "Kilimanjaro", venue: "Stadium", ...START, radiusKm: 15, days: null, sortOrder: 0 }];
+  h.near = [stay(1, "HOTEL", 0.02), stay(2, "HOUSE", 0.01), stay(3, "HOTEL", 0.3)];
+  for (const key of Object.keys(h.db)) delete h.db[key];
+  Object.assign(h.db, {
+    salesEvent: {
+      findFirst: vi.fn(async ({ where }: any) => (h.event?.slug === where.slug && h.event.status === "LIVE" ? h.event : null)),
+      findUnique: vi.fn(async ({ where }: any) => (where.publicKey === KEY || where.id === 7 ? h.event : null)),
+      findMany: vi.fn(async () => [h.event]), count: vi.fn(async () => 0),
+      create: vi.fn(async ({ data }: any) => ({ id: 8, ...data })), update: vi.fn(async ({ data }: any) => ({ ...h.event, ...data })), updateMany: vi.fn(async () => ({ count: 1 })),
+    },
+    $transaction: vi.fn(async (work: any) => work(h.db)),
+    salesEventPlace: {
+      findMany: vi.fn(async ({ where }: any) => h.places.filter((p) => where.eventId.in.includes(p.eventId))),
+      create: vi.fn(async ({ data }: any) => data), update: vi.fn(async ({ data }: any) => data), deleteMany: vi.fn(async () => ({})),
+    },
+    salesEventStay: { findMany: vi.fn(async () => h.choices), upsert: vi.fn(async () => ({})), deleteMany: vi.fn(async () => ({})) },
+    salesEventOpen: {
+      findMany: vi.fn(async () => h.opens.filter((o) => o.propertyId === null)),
+      findFirst: vi.fn(async ({ where }: any) => h.opens.find((o) => o.propertyId === where.propertyId && o.visitId === where.visitId) ?? null),
+      create: vi.fn(async ({ data }: any) => { h.opens.push({ propertyId: null, ...data }); return data; }), groupBy: vi.fn(async () => []),
+    },
+    salesEventBooking: { create: vi.fn(async () => ({})), findMany: vi.fn(async () => []), findUnique: vi.fn(async () => null) },
+    property: {
+      findMany: vi.fn(async ({ where }: any) => h.near.filter((p) => !where.id || p.id === where.id)),
+      findFirst: vi.fn(async ({ where }: any) => (where.OR || where.salesAttributions ? null : { id: 1 })),
+    },
+    propertyReview: { groupBy: vi.fn(async () => []) },
+    salesPickBlock: { findMany: vi.fn(async () => h.blocked.map((propertyId) => ({ propertyId }))) },
+    propertySalesAttribution: { findFirst: vi.fn(async () => null), findMany: vi.fn(async () => []) },
+    salesPortfolioItem: { findFirst: vi.fn(async () => null), findMany: vi.fn(async () => []) },
+    salesPortfolioVisit: { findUnique: vi.fn(async () => h.visit), create: vi.fn(async ({ data }: any) => ({ id: 9, ...data })) },
+    salesPortfolioPropertyOpen: { findFirst: vi.fn(async () => null), create: vi.fn(async () => ({})) },
+    salesPortfolioBooking: { create: vi.fn(async () => ({})) },
+    salesPartnerProfile: { findFirst: vi.fn(async ({ where }: any) => (where.distributionCode === CODE ? h.partner : null)), findUnique: vi.fn(async () => ({ id: 3, userId: 50, distributionCode: CODE, distributionEnabled: true, user: {} })), findMany: vi.fn(async () => []) },
+    booking: { findUnique: vi.fn(async () => ({ propertyId: 1, userId: 99 })), findMany: vi.fn(async () => []) },
+    salesCommission: { findMany: vi.fn(async () => []) },
+    systemSetting: { findUnique: vi.fn(async () => ({ commissionPercent: 10 })) },
+    agent: { findMany: vi.fn(async () => []) },
+  });
+});
+
+const open = (body: any, agent = BROWSER) => request(app).post("/api/public/event-stays/kili-run-2027/open").set("User-Agent", agent).send(body);
+
+describe("the guest page", () => {
+  it("arrives the day before and leaves the day after, never in the past", () => {
+    expect(defaultStayDates(h.event)).toEqual({ checkIn: addDays(raceDay, -1), checkOut: addDays(raceDay, 1) });
+    const today = new Date(`${todayEat()}T00:00:00Z`);
+    expect(defaultStayDates({ startsOn: today, endsOn: today })?.checkIn).toBe(todayEat());
+  });
+
+  it("refuses nights far from the event, backwards or not real", () => {
+    expect(eventStayDates(h.event, h.places[0], addDays(raceDay, -1), addDays(raceDay, 1))?.nights).toBe(2);
+    expect(eventStayDates(h.event, h.places[0], addDays(raceDay, -9), raceDay)).toBeNull();
+    expect(eventStayDates(h.event, h.places[0], raceDay, raceDay)).toBeNull();
+    expect(eventStayDates(h.event, h.places[0], "2027-02-30", "2027-03-02")).toBeNull();
+  });
+
+  it("lists stays in range, nearest first, with what the guest pays for all nights", async () => {
+    const res = await request(app).get("/api/public/event-stays/kili-run-2027/stays");
+    expect(res.status).toBe(200);
+    expect(res.body.stays.map((s: any) => s.title)).toEqual(["Stay 2", "Stay 1"]);
+    expect(res.body.stays[1]).toMatchObject({ total: 220_000, currency: "TZS", km: 2.2, approximate: false });
+    expect(JSON.stringify(res.body)).not.toMatch(/"id"|propertyId|latitude/);
+  });
+
+  it("measures a private home from its shifted point, never the true one", async () => {
+    const [home] = (await staysNearPlace(h.db, h.places[0])).filter((r) => r.property.id === 2);
+    const shifted = approximateCoordinates(2, h.near[1].latitude, h.near[1].longitude);
+    expect(home.approximate).toBe(true);
+    expect(home.km).toBe(Math.round(kmBetween(START, shifted) * 10) / 10);
+  });
+
+  it("puts NoLSAF's first choice on top and leaves hidden and blocked stays out", async () => {
+    h.choices = [{ propertyId: 1, choice: "FEATURED" }];
+    expect((await staysNearPlace(h.db, h.places[0])).map((r) => r.property.id)).toEqual([1, 2]);
+    h.choices = [{ propertyId: 1, choice: "HIDDEN" }];
+    expect((await staysNearPlace(h.db, h.places[0])).map((r) => r.property.id)).toEqual([2]);
+    h.choices = []; h.blocked = [2];
+    expect((await staysNearPlace(h.db, h.places[0])).map((r) => r.property.id)).toEqual([1]);
+  });
+
+  it("names the partner who shared it, and works without one", async () => {
+    const shared = await request(app).get(`/api/public/event-stays/kili-run-2027?by=${CODE}`);
+    expect(shared.body.partner).toEqual({ name: "Asha" });
+    expect((await request(app).get("/api/public/event-stays/kili-run-2027?by=nobody")).body.partner).toBeNull();
+  });
+
+  it("stays private until it is live", async () => {
+    h.event.status = "PROPOSED";
+    expect((await request(app).get("/api/public/event-stays/kili-run-2027")).status).toBe(404);
+  });
+});
+
+describe("before the database update", () => {
+  it("answers calmly everywhere", async () => {
+    delete h.db.salesEvent; delete h.db.salesEventOpen; delete h.db.salesEventBooking;
+    h.user = { id: 1, role: "ADMIN" };
+    expect((await request(app).get("/api/public/event-stays/kili-run-2027")).status).toBe(404);
+    expect((await request(app).get("/api/admin/sales/events")).body.migrationNeeded).toBe(true);
+    expect(await eventSharerRate(h.db, 1, 3)).toBe(0);
+    h.db.salesEventBooking = { findUnique: vi.fn(async () => { throw Object.assign(new Error("no table"), { code: "P2021" }); }) };
+    expect(await eventSharerRate(h.db, 1, 3)).toBe(0);
+  });
+
+  it("does not turn a passing database fault into a refusal", async () => {
+    h.db.salesEventBooking.findUnique = vi.fn(async () => { throw new Error("lost connection"); });
+    await expect(eventSharerRate(h.db, 1, 3)).rejects.toThrow("lost connection");
+  });
+});
+
+describe("credit for the sharing partner", () => {
+  it("counts an open once, never a bot or the partner", async () => {
+    const res = await open({ code: CODE, source: "whatsapp" });
+    expect(res.status).toBe(201);
+    expect(h.db.salesPortfolioVisit.create.mock.calls[0][0].data.openCount).toBe(0);
+    expect(h.db.salesEventOpen.create).toHaveBeenCalledTimes(1);
+    h.visit = { id: 9, token: TOKEN, partnerId: 3, firstOpenedAt: new Date() };
+    expect((await open({ code: CODE, token: TOKEN })).body).toEqual({ token: TOKEN, counted: false });
+    expect((await open({ code: CODE }, "WhatsApp/2.0")).body.token).toBeNull();
+    h.user = { id: 50 };
+    expect((await open({ code: CODE })).body).toEqual({ token: null, self: true });
+    expect(h.db.salesEventOpen.create).toHaveBeenCalledTimes(1);
+  });
+
+  it("gives no credit to a partner who does not sell stays", async () => {
+    h.lines = ["TOURS"];
+    expect((await open({ code: CODE })).body.token).toBeNull();
+  });
+
+  it("follows a stay from the page to the booking, with the share fixed at that moment", async () => {
+    h.visit = { id: 9, token: TOKEN, partnerId: 3, firstOpenedAt: new Date(), lastOpenedAt: new Date() };
+    h.event.sharerRatePercent = 4;
+    h.opens = [{ eventId: 7, visitId: 9, partnerId: 3, propertyId: null }];
+    const seen = await request(app).post("/api/public/sales-portfolios/property-open").set("User-Agent", BROWSER).send({ token: TOKEN, slug: `stay-1-${"k".repeat(24)}` });
+    expect(seen.body.counted).toBe(true);
+    expect(h.opens.at(-1)).toMatchObject({ eventId: 7, placeId: 70, propertyId: 1 });
+    h.db.salesPortfolioPropertyOpen.findFirst.mockResolvedValue({ id: 1 });
+    expect(await recordPortfolioBooking(h.db, TOKEN, 500)).toBe(true);
+    expect(h.db.salesPortfolioBooking.create).toHaveBeenCalledTimes(1);
+    expect(h.db.salesEventBooking.create).toHaveBeenCalledWith({ data: { bookingId: 500, eventId: 7, placeId: 70, visitId: 9, partnerId: 3, propertyId: 1, sharerRatePercent: 4 } });
+  });
+
+  it("ignores a stay that is not on the page", async () => {
+    h.visit = { id: 9, token: TOKEN, partnerId: 3, firstOpenedAt: new Date(), lastOpenedAt: new Date() };
+    h.opens = [{ eventId: 7, visitId: 9, partnerId: 3, propertyId: null }];
+    h.db.property.findFirst.mockImplementation(async ({ where }: any) => (where.OR || where.salesAttributions ? null : { id: 3 }));
+    const seen = await request(app).post("/api/public/sales-portfolios/property-open").set("User-Agent", BROWSER).send({ token: TOKEN, slug: `stay-3-${"k".repeat(24)}` });
+    expect(seen.body.counted).toBe(false);
+    expect(await recordPortfolioBooking(h.db, TOKEN, 501)).toBe(false);
+  });
+
+  it("caps the share and gives it only to the partner who shared", async () => {
+    h.db.salesEventBooking.findUnique.mockResolvedValue({ partnerId: 3, sharerRatePercent: 80 });
+    expect(await eventSharerRate(h.db, 1, 3)).toBe(15);
+    expect(await eventSharerRate(h.db, 1, 4)).toBe(0);
+  });
+
+  it("does not show a signing partner's commission as the sharer's money", async () => {
+    h.db.salesEventBooking.findMany.mockResolvedValue([{ bookingId: 500, eventId: 7, partnerId: 3 }]);
+    h.db.booking.findMany.mockResolvedValue([{ id: 500, status: "CONFIRMED" }]);
+    h.db.salesCommission.findMany.mockResolvedValue([
+      { sourceBookingId: 500, salesPartnerId: 3, currency: "TZS", commissionAmount: 900 }, { sourceBookingId: 500, salesPartnerId: 44, currency: "TZS", commissionAmount: 9_000 },
+    ]);
+    expect((await eventFigures(h.db, [7])).get("7:3")).toMatchObject({ booked: 1, earned: [{ currency: "TZS", amount: 900 }] });
+  });
+});
+
+describe("suggesting and approving", () => {
+  const suggestion = { name: "NBC run", region: "Dodoma", startsOn: raceDay, officialUrl: "https://example.org" };
+
+  it("keeps a partner's suggestion off the site until NoLSAF decides", async () => {
+    h.user = { id: 50, role: "CUSTOMER" };
+    expect((await request(app).post("/api/sales/events/suggest").send(suggestion)).status).toBe(201);
+    expect(h.db.salesEvent.create.mock.calls[0][0].data).toMatchObject({ status: "PROPOSED", proposedByPartnerId: 3 });
+    expect(h.notifyAdmins).toHaveBeenCalledWith("sales_event_suggested", expect.objectContaining({ eventName: "NBC run" }));
+  });
+
+  it("refuses past events, unsafe websites and a fourth waiting suggestion", async () => {
+    h.user = { id: 50, role: "CUSTOMER" };
+    const send = (body: any) => request(app).post("/api/sales/events/suggest").send({ ...suggestion, ...body });
+    expect((await send({ startsOn: addDays(todayEat(), -3) })).status).toBe(400);
+    expect((await send({ officialUrl: "javascript:alert(1)" })).status).toBe(400);
+    h.db.salesEvent.count.mockResolvedValue(3);
+    expect((await send({})).status).toBe(409);
+  });
+
+  it("goes live only when complete, and tells the partner", async () => {
+    h.user = { id: 1, role: "ADMIN" };
+    h.event.status = "PROPOSED"; h.event.story = null;
+    const live = () => request(app).post(`/api/admin/sales/events/${KEY}/status`).send({ to: "LIVE" });
+    expect((await live()).body.error).toContain("story");
+    h.event.story = "A run around the mountain town.";
+    expect((await live()).status).toBe(200);
+    expect(h.notifyUser).toHaveBeenCalledWith(50, "sales_event_live", expect.anything());
+  });
+
+  it("needs a reason to take a page off, and an admin to do any of it", async () => {
+    h.user = { id: 1, role: "ADMIN" };
+    expect((await request(app).post(`/api/admin/sales/events/${KEY}/status`).send({ to: "OFF" })).status).toBe(400);
+    expect((await request(app).put(`/api/admin/sales/events/${KEY}/share`).send({ percent: 40, reason: "Too much" })).status).toBe(400);
+    h.user = { id: 50, role: "CUSTOMER" };
+    expect((await request(app).get("/api/admin/sales/events")).status).toBe(403);
+  });
+
+  const page = (extra: any = {}) => ({ name: "Kili run renamed", startsOn: raceDay, endsOn: raceDay, story: h.event.story, places: [{ slug: "kilimanjaro", country: "TZ", region: "Moshi", venue: "Stadium", ...START }], ...extra });
+  const save = (body: any) => request(app).put(`/api/admin/sales/events/${KEY}`).send(body);
+
+  it("keeps the address of a page, and of its cities, once shared", async () => {
+    h.user = { id: 1, role: "ADMIN" };
+    h.event.liveAt = new Date();
+    expect((await save(page())).status).toBe(200);
+    expect(h.db.salesEvent.update.mock.calls[0][0].data.slug).toBe("kili-run-2027");
+    expect(h.db.salesEventPlace.update.mock.calls[0][0]).toMatchObject({ where: { id: 70 }, data: { region: "Moshi" } });
+    expect(h.db.salesEventPlace.create).not.toHaveBeenCalled();
+  });
+
+  it("removes a city with its choices when it is left out", async () => {
+    h.user = { id: 1, role: "ADMIN" };
+    h.event.status = "DRAFT";
+    expect((await save(page({ places: [{ country: "TZ", region: "Arusha" }] }))).status).toBe(200);
+    expect(h.db.salesEventStay.deleteMany).toHaveBeenCalledWith({ where: { placeId: { in: [70] } } });
+    expect(h.db.salesEventPlace.create.mock.calls[0][0].data).toMatchObject({ slug: "arusha", eventId: 7 });
+  });
+
+  it("catches a point in the wrong country and a key day outside the event", async () => {
+    h.user = { id: 1, role: "ADMIN" };
+    expect((await save(page({ places: [{ country: "TZ", region: "Moshi", latitude: 37.3404, longitude: -3.3349 }] }))).body.error).toContain("not in Tanzania");
+    expect((await save(page({ places: [{ country: "TZ", region: "Moshi", days: [{ on: addDays(raceDay, 4), label: "Final" }] }] }))).body.error).toContain("outside the event dates");
+  });
+});
+
+describe("events across the region", () => {
+  const nairobi = { id: 71, eventId: 7, slug: "nairobi", country: "KE", region: "Nairobi", venue: "Kasarani", latitude: -1.2288, longitude: 36.8925, radiusKm: 15, days: null, sortOrder: 0 };
+  const asDay = (day: string) => new Date(`${day}T00:00:00Z`);
+
+  it("opens on a city NoLSAF books in, and sells nothing in the others", async () => {
+    h.places = [nairobi, ...h.places];
+    const res = await request(app).get("/api/public/event-stays/kili-run-2027?city=nairobi");
+    expect(res.body.city).toBe("kilimanjaro");
+    expect(res.body.event.places.map((p: any) => [p.countryName, p.open])).toEqual([["Kenya", false], ["Tanzania", true]]);
+    expect(await staysNearPlace(h.db, nairobi)).toEqual([]);
+  });
+
+  it("starts selling in a country the day NoLSAF opens it", async () => {
+    process.env.NOLSAF_STAY_COUNTRIES = "TZ, ke";
+    try {
+      h.near = [stay(5, "HOTEL", 0, { latitude: -1.23, longitude: 36.89 })];
+      expect((await staysNearPlace(h.db, nairobi)).map((r) => r.property.id)).toEqual([5]);
+    } finally { delete process.env.NOLSAF_STAY_COUNTRIES; }
+  });
+
+  it("does not publish an event with nowhere to book", async () => {
+    h.user = { id: 1, role: "ADMIN" };
+    h.event.status = "DRAFT"; h.places = [nairobi];
+    const res = await request(app).post(`/api/admin/sales/events/${KEY}/status`).send({ to: "LIVE" });
+    expect(res.status).toBe(409);
+    expect(res.body.error).toContain("Tanzania");
+  });
+
+  it("books a month-long tournament around the next match in the city, not the whole month", () => {
+    const month = { startsOn: asDay(raceDay), endsOn: asDay(addDays(raceDay, 28)) };
+    const match = addDays(raceDay, 9);
+    expect(defaultStayDates(month, { days: [{ on: match, label: "Group match" }] })).toEqual({ checkIn: addDays(match, -1), checkOut: addDays(match, 1) });
+    expect(defaultStayDates(month)).toEqual({ checkIn: addDays(raceDay, -1), checkOut: addDays(raceDay, 1) });
+  });
+
+  it("opens rooms a year before, and offers no nights until then or without dates", async () => {
+    const far = { startsOn: asDay(addDays(todayEat(), 900)), endsOn: asDay(addDays(todayEat(), 908)) };
+    expect(roomsOpenOn(far)).toBe(addDays(todayEat(), 535));
+    expect(eventStayDates(far, null, null, null)).toBeNull();
+    Object.assign(h.event, { startsOn: null, endsOn: null, expected: "Early 2030s" });
+    const res = await request(app).get("/api/public/event-stays/kili-run-2027");
+    expect(res.body).toMatchObject({ dates: null, event: { startsOn: null, expected: "Early 2030s", ended: false } });
+    expect((await request(app).get("/api/public/event-stays/kili-run-2027/stays")).status).toBe(400);
+  });
+
+  it("takes a suggestion from any country, dated or only expected, never from an unknown one", async () => {
+    h.user = { id: 50, role: "CUSTOMER" };
+    const send = (body: any) => request(app).post("/api/sales/events/suggest").send({ name: "African Grand Prix", region: "Bugesera", country: "RW", ...body });
+    expect((await send({ expected: "Early 2030s" })).status).toBe(201);
+    expect(h.db.salesEvent.create.mock.calls[0][0].data).toMatchObject({ slug: "african-grand-prix", startsOn: null, expected: "Early 2030s" });
+    expect((await send({})).status).toBe(400);
+    expect((await send({ expected: "2030", country: "ZZ" })).status).toBe(400);
+  });
+
+  it("shows an admin the stays around a pin before anything is saved, homes at their shifted point", async () => {
+    h.user = { id: 1, role: "ADMIN" };
+    const near = (query: any) => request(app).get("/api/admin/sales/events/near").query({ country: "TZ", lat: START.latitude, lng: START.longitude, km: 15, ...query });
+    const { body } = await near({});
+    expect(body.stays.map((s: any) => s.title)).toEqual(["Stay 2", "Stay 1"]);
+    expect(body.stays[0].at).toEqual(approximateCoordinates(2, h.near[1].latitude, h.near[1].longitude));
+    expect(h.db.salesEventStay.findMany).not.toHaveBeenCalled();
+    expect((await near({ lat: 51, lng: 0 })).status).toBe(400);
+    h.user = { id: 50, role: "CUSTOMER" };
+    expect((await near({})).status).toBe(403);
+  });
+
+  it("counts stays per city, and leaves out countries NoLSAF is not open in", async () => {
+    h.user = { id: 1, role: "ADMIN" };
+    h.places = [nairobi, ...h.places];
+    expect((await request(app).get("/api/admin/sales/events/coverage")).body.coverage).toEqual({ [KEY]: { kilimanjaro: 2 } });
+  });
+
+  it("names places and countries safely", () => {
+    expect(placeSlug("Nairobi", "Kasarani", new Set(["nairobi"]))).toBe("nairobi-kasarani");
+    expect(countryNameOf("RW")).toBe("Rwanda");
+    expect(pointInCountry("KE", -1.2288, 36.8925)).toBe(true);
+    expect(pointInCountry("KE", 36.8925, -1.2288)).toBe(false);
+  });
+});

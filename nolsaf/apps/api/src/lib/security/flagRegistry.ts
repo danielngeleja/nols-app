@@ -107,8 +107,14 @@ export const SECURITY_FLAGS: FlagCheck[] = [
   {
     name: "AZAMPAY_DISBURSE_CALLBACK_SECRET",
     purpose: "Authenticates AzamPay disbursement callbacks",
-    read: () => secretState("AZAMPAY_DISBURSE_CALLBACK_SECRET", 24),
-    safe: (s) => s === "set",
+    // The secret and the IP allowlist each protect the callback on their own
+    // (payments.azampay.disbursement.ts), so an allowlist makes this safe too.
+    read: () => {
+      const secret = secretState("AZAMPAY_DISBURSE_CALLBACK_SECRET", 24);
+      if (secret === "set" || !raw("AZAMPAY_DISBURSE_CALLBACK_ALLOWED_IPS")) return secret;
+      return secret === "unset" ? "covered by IP allowlist" : `${secret}, covered by IP allowlist`;
+    },
+    safe: (s) => s === "set" || s.endsWith("covered by IP allowlist"),
     target: "set (or an IP allowlist)",
   },
   {

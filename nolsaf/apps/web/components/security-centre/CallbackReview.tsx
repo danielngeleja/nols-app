@@ -63,7 +63,9 @@ export default function CallbackReview({ incident, openHistory }: { incident: In
     ["Signature", text("signature", "Not recorded")], ["Source IP", text("lastIp", "Not recorded")],
     ["Transaction ref", text("transactionRef", "Unavailable")], ["Payment ref", text("paymentRef", "Unavailable")],
     ["First seen", stamp(incident.firstSeenAt)], ["Last seen", stamp(incident.lastSeenAt)],
-    ["Callbacks", text("observations", text("rejected", "—")) + " in " + text("windowMinutes", "—") + " min"],
+    // R9 counts failures in a rolling window at each update; it is the burst
+    // that raised the alarm, not a total since First seen.
+    ["Latest burst", text("observations", text("rejected", "—")) + " failed within " + text("windowMinutes", "—") + " min"],
     ["Incident updates", String(incident.eventCount)],
   ];
   return <div className="text-[13px] leading-5 text-slate-900">

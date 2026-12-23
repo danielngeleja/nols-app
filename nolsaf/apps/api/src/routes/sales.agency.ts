@@ -136,7 +136,7 @@ export function serializeLink(link: any, property: any | null, now: Date, tour?:
   let url: string | null = null;
   if (live) {
     const token = agencyLinkToken(link);
-    // After a signing-secret rotation the recomputed token no longer matches; the partner makes a new link.
+    // No match only when the key that made this link is no longer kept; the partner makes a new link.
     if (hashAgencyToken(token) === link.tokenHash) {
       url = tour ? tourLinkUrl(webOrigin(), token, tour.operatorPublicKey, tour.packageId, tour.travelers) : agencyLinkUrl(webOrigin(), token, slug);
     }

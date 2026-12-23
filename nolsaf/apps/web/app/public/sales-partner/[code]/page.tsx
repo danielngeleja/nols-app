@@ -10,27 +10,11 @@ import apiClient from "@/lib/apiClient";
 import { rememberCollection } from "@/lib/collectionReturn";
 import TourCard, { TOUR_CARD_CSS, type Tour } from "./TourCard";
 import { readSalesPortfolioToken, saveSalesPortfolioToken } from "@/lib/salesPortfolioToken";
+import { visitSource } from "@/lib/visitSource";
 
 type CardPrice = { kind: "NIGHT"; amount: number; currency: string } | { kind: "MONTHLY"; amount: number; currency: string; deposit: number };
 type Property = { pinned?: boolean; slug: string; title: string; type: string; location: string; city: string | null; regionName: string | null; district: string | null; ward: string | null; primaryImage: string | null; rentalMode: string; cardPrice: CardPrice | null; rating: { average: number; count: number } | null };
 type Portfolio = { partner: { name: string; note: string | null; verifyUrl: string | null }; properties: Property[]; total: number; pageSize: number; lines?: string[]; tours?: Tour[] };
-
-function source(): string | undefined {
-  const value = new URLSearchParams(window.location.search).get("channel")?.toLowerCase();
-  if (value && ["instagram", "facebook", "whatsapp", "tiktok", "website", "search", "copy", "qr", "other"].includes(value)) return value;
-  try {
-    const referrer = new URL(document.referrer);
-    const host = referrer.hostname.toLowerCase();
-    if (!host || host === window.location.hostname) return undefined;
-    if (host === "tiktok.com" || host.endsWith(".tiktok.com")) return "tiktok";
-    if (host === "instagram.com" || host.endsWith(".instagram.com")) return "instagram";
-    if (host === "facebook.com" || host.endsWith(".facebook.com") || host === "fb.com") return "facebook";
-    if (host === "whatsapp.com" || host.endsWith(".whatsapp.com")) return "whatsapp";
-    if (/^(www\.)?(google|bing|yahoo|duckduckgo)\./.test(host)) return "search";
-    if (host === "nolsaf.com" || host.endsWith(".nolsaf.com")) return undefined;
-    return "website";
-  } catch { return undefined; }
-}
 
 function money(value: number, currency: string): string {
   return `${currency === "TZS" ? "TSh" : currency} ${value.toLocaleString("en-US", { maximumFractionDigits: currency === "TZS" ? 0 : 2 })}`;
@@ -96,7 +80,7 @@ export default function SalesPartnerPublicPortfolio() {
         if (!target) setData({ ...first.data, properties: all });
         if (openedCode.current !== encoded) {
           openedCode.current = encoded;
-          const visit = apiClient.post<{ token: string | null }>(`/api/public/sales-portfolios/${encoded}/open`, { token: readSalesPortfolioToken(), source: source() })
+          const visit = apiClient.post<{ token: string | null }>(`/api/public/sales-portfolios/${encoded}/open`, { token: readSalesPortfolioToken(), source: visitSource() })
             .then((response) => { const value = response.data?.token || null; if (value) saveSalesPortfolioToken(value); if (!cancelled && value) setToken(value); return value; })
             .catch(() => null);
           if (target) {

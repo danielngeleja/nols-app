@@ -358,28 +358,17 @@ export default function AgentReportsPage() {
 
     // Seal the report server side, then encode the public verification URL as a
     // QR so anyone can confirm it is genuine without logging in.
-    const totalCommission = rows.reduce((s, it) => s + (Number(it.commissionAmount) || 0), 0);
-    const totalBudget = rows.reduce((s, it) => s + (Number(it.budget) || 0), 0);
-    const sealFigures = [
-      { label: "Operations", value: String(rows.length) },
-      { label: `Total budget (${reportCurrency})`, value: fmtMoney(totalBudget, reportCurrency) },
-      { label: `Total commission (${reportCurrency})`, value: fmtMoney(totalCommission, reportCurrency) },
-      { label: `Total earning (${reportCurrency})`, value: fmtMoney(typeData.total, reportCurrency) },
-      ...typeData.rows.map((r) => ({ label: `Earning: ${r.name}`, value: fmtMoney(r.value, reportCurrency) })),
-    ];
+    // The figures come from NoLSAF's records for these days, never from this page.
     let qrUrl = "";
     try {
+      const current: any = await api.get("/api/agent/revenues", { params: { from, to } });
       const sealRes = await fetch("/api/reports/seal", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
         body: JSON.stringify({
-          kind: "OPERATOR",
-          title: "Operator Earnings Report",
+          ticket: current?.data?.sealTicket,
           ref: reportId,
-          from,
-          to,
-          figures: sealFigures,
         }),
       });
       const sealJson: any = await sealRes.json();

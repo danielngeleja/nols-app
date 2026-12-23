@@ -18,7 +18,7 @@
  *   supply-side partner also earns on the same invoice.
  */
 import { createHash, createHmac, randomBytes } from "node:crypto";
-import { publicLinkSecrets } from "./publicLinkSecrets.js";
+import { rebuildLinkToken } from "./publicLinkSecrets.js";
 import { CONTRACT_EARNING_STATUSES, commissionSourceKey, isContractEarning } from "./salesPartner.js";
 import { loadPartnerIdentity, partnerBookedStayReason, partnerOwnsPropertyReason } from "./salesSelfDealing.js";
 import {
@@ -119,12 +119,6 @@ export function agencyTermsHash(stayRate: number): string {
 // Link tokens
 // ---------------------------------------------------------------------------
 
-function signingSecret(): string {
-  const [first] = publicLinkSecrets();
-  if (!first) throw new Error("agency_link_secret_missing");
-  return first;
-}
-
 export function newAgencyLinkSalt(): string {
   return randomBytes(16).toString("hex");
 }
@@ -134,8 +128,13 @@ export function newAgencyLinkReference(): string {
 }
 
 /** The token inside the link. Recomputed for display, never stored. */
-export function agencyLinkToken(link: { id: number; salt: string }): string {
-  return createHmac("sha256", signingSecret()).update(`sales-agency-link:v1:${link.id}:${link.salt}`).digest("base64url");
+export function agencyLinkToken(link: { id: number; salt: string; tokenHash?: string | null }): string {
+  return rebuildLinkToken(
+    link.tokenHash,
+    (key) => createHmac("sha256", key).update(`sales-agency-link:v1:${link.id}:${link.salt}`).digest("base64url"),
+    hashAgencyToken,
+    "agency_link_secret_missing",
+  );
 }
 
 export function hashAgencyToken(token: string): string {

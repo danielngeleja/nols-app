@@ -1,4 +1,5 @@
 import { attachOperatorSupport, supportChannel, operatorSupportThread, replyOperatorSupport } from "../lib/operatorSupport.js";
+import { operatorEarningsTicket } from "../lib/reportSealTicket.js";
 import { auditOrThrow } from "../lib/audit.js";
 import { loadOperatorCasePreview } from "../lib/operatorCasePreview.js";
 import { caseViews, loadOperatorCaseInbox } from "../lib/operatorCaseInbox.js";
@@ -1934,6 +1935,8 @@ router.get(
         standing,
       },
       items,
+      // Only when a printed report asks for its days (?from=&to=).
+      sealTicket: operatorEarningsTicket(req.user.id, items, req.query.from, req.query.to),
     });
   })
 );

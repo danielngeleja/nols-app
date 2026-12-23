@@ -10,6 +10,9 @@
  * Safety rules, all enforced here at accrual time:
  * - Only one partner is ever paid per booking. A property any partner signed
  *   (or is signing) earns that partner's normal commission, never a referral.
+ *   One exception, set by NoLSAF per event: a partner who shared an event page
+ *   may earn a small share on a stay another partner signed. It comes out of
+ *   NoLSAF's part; the signing partner's commission does not change.
  * - An Agency Desk link or a driver referral on the booking wins; no referral.
  * - Never on the partner's own property or a stay they booked themself.
  * - Partner must be active with an earning contract when the guest paid, with
@@ -25,6 +28,7 @@
  * writeReferral below, so they can never drift apart.
  */
 import { CONTRACT_EARNING_STATUSES, commissionSourceKey } from "./salesPartner.js";
+import { eventSharerRate } from "./salesEventCredit.js";
 import { loadPartnerIdentity, partnerBookedStayReason, partnerOwnsPropertyReason } from "./salesSelfDealing.js";
 import {
   bookingWasCancelled,
@@ -290,12 +294,6 @@ export async function accrueDistributionReferral(tx: any, invoiceId: number, now
   const contract = earning ?? await tx.salesPartnerContract.findFirst({ where: { salesPartnerId: partnerId }, orderBy: { startsAt: "desc" } });
   if (!contract) return { created: false, skippedReason: "NO_CONTRACT" };
 
-  const calculation = calculateSalesCommission({
-    grossAmount: grossCommission,
-    taxAmount: exclusiveTaxAmount(grossCommission, Number(invoice.taxPercent || 0)),
-    processingFeeAmount: 0,
-    commissionRate: Number(contract.distributionReferralRate ?? 0),
-  });
 
   const booking = invoice.booking;
   const propertyId: number = booking.propertyId;
@@ -314,6 +312,13 @@ export async function accrueDistributionReferral(tx: any, invoiceId: number, now
   const supplyStands = supply && !["REVERSED", "CANCELLED"].includes(String(supply.status));
   const signed = supplyStands || signedAt(attribution, bookedAt) || signedAt(attribution, paidAt);
   const signedByThisPartner = signed && (attribution?.salesPartnerId === partnerId || supply?.salesPartnerId === partnerId);
+  const sharerRate = signed && !signedByThisPartner ? await eventSharerRate(tx, invoice.bookingId, partnerId) : 0;
+  const calculation = calculateSalesCommission({
+    grossAmount: grossCommission,
+    taxAmount: exclusiveTaxAmount(grossCommission, Number(invoice.taxPercent || 0)),
+    processingFeeAmount: 0,
+    commissionRate: sharerRate || Number(contract.distributionReferralRate ?? 0),
+  });
 
   const blockedReason =
     (!earning ? "The partner had no active contract when the guest paid." : null) ??
@@ -321,7 +326,7 @@ export async function accrueDistributionReferral(tx: any, invoiceId: number, now
     (partner?.payoutHoldAt ? "Earnings are on hold for this partner." : null) ??
     (partner?.distributionPausedAt ?"NoLSAF paused this partner's collection." : null) ??
     (signedByThisPartner ? "You signed this property, so it earns your normal commission instead." : null) ??
-    (signed ? "A partner signed this property, so it earns their commission, not a referral." : null) ??
+    (signed && !sharerRate ? "A partner signed this property, so it earns their commission, not a referral." : null) ??
     (channel ? "This booking came through an Agency Desk link." : null) ??
     (driverReferral ? "This booking already earns a driver referral." : null) ??
     (identity ? await partnerOwnsPropertyReason(tx, identity, propertyId) : null) ??
@@ -341,7 +346,7 @@ export async function accrueDistributionReferral(tx: any, invoiceId: number, now
     earnedAt: paidAt,
     eligibleAt: marketplaceEligibleAt(paidAt, booking.checkOut),
   };
-  const description = `Collection referral, paid invoice #${invoice.id}`;
+  const description = `${sharerRate ? "Event stay shared" : "Collection referral"}, paid invoice #${invoice.id}`;
 
   if (blockedReason) {
     const result = await writeRefusedReferral(tx, { base, calculation, sourceKey, description, partnerId, reason: blockedReason, now, audit: { propertyId } });

@@ -27,6 +27,7 @@ import salesRegionRouter from "./sales.region.js";
 import adminSalesVisitRequestsRouter from "./admin.sales.visitRequests.js";
 import salesPropertiesRouter from "./sales.properties.js";
 import { salesDistributionRouter } from "./sales.distribution.js";
+import { adminSalesEventsRouter, salesEventsRouter } from "./sales.events.js";
 import { adminSalesMaterialsRouter, salesMaterialsRouter } from "./sales.materials.js";
 import salesEarningsRouter from "./sales.earnings.js";
 import salesPayoutsRouter from "./sales.payouts.js";
@@ -70,6 +71,7 @@ export function registerSalesRoutes(app: Express): void {
   app.use("/api/sales", salesRegionRouter as RequestHandler);
   app.use("/api/sales", salesPropertiesRouter as RequestHandler);
   app.use("/api/sales", salesDistributionRouter as RequestHandler);
+  app.use("/api/sales", salesEventsRouter as RequestHandler);
   app.use("/api/sales", salesMaterialsRouter as RequestHandler);
   app.use("/api/sales", salesEarningsRouter as RequestHandler);
   app.use("/api/sales", salesPayoutsRouter as RequestHandler);
@@ -98,4 +100,5 @@ export function registerSalesRoutes(app: Express): void {
   app.use("/api/admin/sales", adminSalesAgencyRouter as RequestHandler);
   app.use("/api/admin/sales", adminSalesAssistedListingsRouter as RequestHandler);
   app.use("/api/admin/sales", adminSalesDistributionRouter as RequestHandler);
+  app.use("/api/admin/sales", adminSalesEventsRouter as RequestHandler);
 }

@@ -1,7 +1,10 @@
 // Agency Desk tour referrals: who gets credited, when they earn, and on what.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("../lib/publicLinkSecrets.js", () => ({ publicLinkSecrets: () => ["test-secret"] }));
+vi.mock("../lib/publicLinkSecrets.js", async (original) => {
+  process.env.PUBLIC_LINK_TOKEN_SECRET = "test-secret";
+  return original();
+});
 
 import { agencyLinkToken, recordAgencyAttribution } from "../lib/salesAgency.js";
 import { accrueAgencyTourCommission, parseTourKey, recordAgencyTourAttribution, tourKey, tourLinkUrl } from "../lib/salesAgencyTours.js";

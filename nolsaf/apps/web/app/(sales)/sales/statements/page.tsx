@@ -35,6 +35,7 @@ export default function SalesStatementsPage() {
   const [months, setMonths] = useState<string[]>([]);
   const [month, setMonth] = useState("");
   const [statement, setStatement] = useState<Statement | null>(null);
+  const [sealTicket, setSealTicket] = useState<string | null>(null);
   const [whtRate, setWhtRate] = useState(0);
   const [tin, setTin] = useState<string | null>(null);
   const [tinDraft, setTinDraft] = useState("");
@@ -70,9 +71,11 @@ export default function SalesStatementsPage() {
     try {
       const res = await apiClient.get(`/api/sales/statements/${value}`);
       setStatement(res.data?.statement || null);
+      setSealTicket(res.data?.sealTicket || null);
     } catch (cause: any) {
       setError(cause?.response?.data?.error || "Could not load this statement.");
       setStatement(null);
+      setSealTicket(null);
     } finally {
       setLoadingMonth(false);
     }
@@ -121,20 +124,9 @@ export default function SalesStatementsPage() {
         headers: { "Content-Type": "application/json" },
         credentials: "include",
         body: JSON.stringify({
-          kind: "SALES_STATEMENT",
-          title: "Sales Partner Monthly Statement",
+          // NoLSAF's own figures, signed when this statement was built.
+          ticket: sealTicket,
           ref: reportId,
-          from: s.period.from.slice(0, 10),
-          to: s.period.to.slice(0, 10),
-          figures: [
-            { label: "Partner", value: s.partner.agentCode },
-            { label: "Month", value: monthLabel(s.month) },
-            { label: `Earned (${cur})`, value: money(s.summary.earned, cur) },
-            { label: `Reversed (${cur})`, value: money(s.summary.reversed, cur) },
-            { label: `Gross paid out (${cur})`, value: money(s.summary.grossPaid, cur) },
-            { label: `Withholding tax (${cur})`, value: money(s.summary.withholdingTax, cur) },
-            { label: `Net received (${cur})`, value: money(s.summary.netReceived, cur) },
-          ],
         }),
       });
       const sealJson: any = await sealRes.json().catch(() => ({}));

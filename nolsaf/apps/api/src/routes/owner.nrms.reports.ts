@@ -6,6 +6,7 @@ import { loadOwnedActiveNrmsProperty, requireNrms } from "../lib/nrms.js";
 import { allocateStayValue } from "../lib/nrmsReporting.js";
 import { buildNrmsCommercialReport } from "../lib/nrmsCommercialReport.js";
 import { nrmsReservationReference } from "../lib/customerBookingReference.js";
+import { nrmsReportTickets } from "../lib/reportSealTicket.js";
 
 /** Report links open the reservation by its opaque reference, never the row id. */
 function reservationReference(id: number | null | undefined): string | null {
@@ -1022,7 +1023,7 @@ router.get("/property/:propertyId", (async (req: AuthedRequest, res: Response) =
     const failedFinancialChecks = financialChecks.filter((check: any) => !check.passed).length;
     const controlStatus = failedFinancialChecks > 0 ? "FAILED" : warnings.length > 0 ? "REVIEW" : "BALANCED";
 
-    res.json({
+    const report = {
       property: { id: propertyId, title: active.property.title },
       range: { from: fromKey, to: toKey, days: rangeDays },
       generatedAt: new Date().toISOString(),
@@ -1100,7 +1101,8 @@ router.get("/property/:propertyId", (async (req: AuthedRequest, res: Response) =
       // relationships, per person production and who holds access. Everything
       // above answers how the hotel ran; this answers how it sold.
       commercial,
-    });
+    };
+    res.json({ ...report, sealTickets: nrmsReportTickets(req.user!.id, report) });
   } catch (error) {
     console.error("[owner.nrms.reports] report failed", error);
     res.status(500).json({ error: "Failed to generate NRMS reports" });

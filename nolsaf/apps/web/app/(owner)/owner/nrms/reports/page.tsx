@@ -192,6 +192,7 @@ type PdfIdentity = {
 };
 
 type ReportsResponse = {
+  sealTickets?: Record<string, string>;
   property: { id: number; title: string };
   range: { from: string; to: string; days: number };
   generatedAt: string;
@@ -1127,19 +1128,9 @@ export default function NrmsReportsPage() {
         headers: { "Content-Type": "application/json" },
         credentials: "include",
         body: JSON.stringify({
-          kind: "NRMS_PROPERTY",
-          title: "NRMS Property Performance Report",
+          // NoLSAF's own figures, signed when this report was built.
+          ticket: data.sealTickets?.[currencyReport.currency],
           ref: fallback.reportNumber,
-          from: data.range.from,
-          to: data.range.to,
-          figures: [
-            { label: "Property", value: data.property.title },
-            { label: "Currency", value: currencyReport.currency },
-            { label: "Total revenue", value: money(currencyReport.summary.totalRevenue) },
-            { label: "Total collected", value: money(currencyReport.summary.totalCollected) },
-            { label: "Amount due", value: money(currencyReport.summary.amountDue) },
-            { label: "Occupancy", value: `${data.occupancy.occupancyRate.toFixed(1)}%` },
-          ],
         }),
       });
       if (!response.ok) return fallback;
@@ -1207,36 +1198,8 @@ export default function NrmsReportsPage() {
           headers: { "Content-Type": "application/json" },
           credentials: "include",
           body: JSON.stringify({
-            kind: "NRMS_PROPERTY",
-            title: "NRMS Property Performance Report",
+            ticket: data.sealTickets?.[currencyReport.currency],
             ref: reportNumber,
-            from: data.range.from,
-            to: data.range.to,
-            figures: [
-              { label: "Property", value: data.property.title },
-              { label: "Currency", value: currencyReport.currency },
-              { label: "Total revenue", value: money(currencyReport.summary.totalRevenue) },
-              { label: "Total collected", value: money(currencyReport.summary.totalCollected) },
-              { label: "Current-period collections", value: money(currencyReport.collectionTiming.currentPeriodCollections) },
-              { label: "Prior-stay collections", value: money(currencyReport.collectionTiming.priorStayCollections) },
-              { label: "Advance deposits", value: money(currencyReport.collectionTiming.advanceDeposits) },
-              { label: "Amount due", value: money(currencyReport.summary.amountDue) },
-              { label: "Occupancy", value: `${data.occupancy.occupancyRate.toFixed(1)}%` },
-              { label: "Guest folios", value: String(data.guestBalances.filter((row) => row.currency === currencyReport.currency).length) },
-              { label: "Outlet orders", value: String(data.outlets.rows.filter((row) => row.currency === currencyReport.currency).length) },
-              { label: "Active reservation channels", value: String(data.reservationSources.filter((row) => row.currency === currencyReport.currency && row.reservations > 0).length) },
-              { label: "Channel-attributed reservations", value: String(data.reservationSources.filter((row) => row.currency === currencyReport.currency).reduce((sum, row) => sum + row.reservations, 0)) },
-              { label: "Automated control status", value: data.control.status },
-              { label: "Financial checks passed", value: `${data.control.financialChecks.filter((check) => check.currency === currencyReport.currency && check.passed).length}/${data.control.financialChecks.filter((check) => check.currency === currencyReport.currency).length}` },
-              { label: "Data-quality warnings", value: String(data.control.warnings.length) },
-              { label: "Room revenue basis", value: "Stay-night allocation" },
-              { label: "Report pack", value: selection.label },
-              { label: "Included sections", value: String(selection.sections.length) },
-              { label: "Business-date status", value: financeData.businessDay.status },
-              { label: "Ledger balanced", value: financeData.ledger.balanced ? "Yes" : "No" },
-              { label: "Tax entries", value: String(financeData.tax.rows.filter((row) => row.currency === currencyReport.currency).length) },
-              { label: "Cashier shifts", value: String(financeData.shifts.filter((shift) => shift.currency === currencyReport.currency).length) },
-            ],
           }),
         });
         if (!sealResponse.ok) throw new Error("Report sealing was not available.");

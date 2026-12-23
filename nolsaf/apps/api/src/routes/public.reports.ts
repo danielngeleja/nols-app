@@ -49,6 +49,9 @@ router.get("/verify", verifyLimiter, (req: Request, res: Response) => {
       generatedBy: payload.generatedBy,
       role: payload.role || "",
       figures: Array.isArray(payload.figures) ? payload.figures : [],
+      // Older seals held figures typed by the user, so the page must not call
+      // those figures ours. NoLSAF staff reports were never open to that.
+      figuresConfirmed: Boolean(payload.figuresFrom) || payload.role === "ADMIN",
     },
   });
 });

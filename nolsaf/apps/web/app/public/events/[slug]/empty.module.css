@@ -1,0 +1,23 @@
+.empty { container-type: inline-size; display: flex; flex-direction: column; align-items: center; margin-top: 14px; padding: 26px 16px 24px; border: 1px solid #dbe6e2; border-radius: 10px; background: radial-gradient(60% 75% at 50% 26%, #e3f3ee, transparent), #fff; text-align: center; }
+/* The night goes round the bed that is looked for. */
+.sign { position: relative; display: grid; place-items: center; width: 116px; height: 116px; animation: come .6s cubic-bezier(.22, 1, .36, 1) backwards; }
+.sign i { position: absolute; inset: 4px; border: 1.5px dashed #9fcfc3; border-radius: 50%; animation: round 26s linear infinite; }
+.sign i + i { inset: 26px; border: 0; background: #02665e; opacity: 0; animation: ring 3.2s ease-out infinite; }
+.heart { position: relative; display: grid; place-items: center; width: 58px; height: 58px; border-radius: 50%; background: #02665e; color: #fff; }
+.heart svg { width: 27px; height: 27px; stroke-width: 1.8; }
+.orbit { position: absolute; inset: 4px; animation: round 9s linear infinite; }
+.orbit svg { position: absolute; left: 50%; top: -13px; width: 26px; height: 26px; margin-left: -13px; padding: 5px; border-radius: 50%; background: #d2efe6; color: #02665e; animation: round 9s linear infinite reverse; }
+.empty h2, .empty h3 { margin: 12px 0 0; font-size: 19px; font-weight: 700; line-height: 1.3; letter-spacing: -.01em; color: #10221f; text-wrap: balance; }
+.empty p { margin: 4px 0 0; font-size: 14px; line-height: 1.5; color: #4b625c; }
+.ways { display: flex; flex-wrap: wrap; justify-content: center; gap: 1px; max-width: 100%; margin-top: 18px; overflow: hidden; border: 1px solid #c9ddd7; border-radius: 8px; background: #d5e4df; }
+.ways > * { flex: 1 0 auto; display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 46px; padding: 0 18px; border: 0; background: #fff; font: inherit; font-size: 14px; font-weight: 650; color: #02665e; text-decoration: none; cursor: pointer; transition: background .2s; }
+.ways > *:hover { background: #eaf6f2; }
+.ways > *:focus-visible { outline: 2px solid #02665e !important; outline-offset: -4px; }
+.ways svg { width: 17px; height: 17px; color: #2b8f7d; }
+.ways > [data-main] { background: #02665e; color: #fff; } .ways > [data-main]:hover { background: #01534c; } .ways > [data-main] svg { color: #7fe0c8; }
+.ways > [data-main]:focus-visible { outline-color: #fff !important; }
+@container (max-width: 480px) { .ways { width: 100%; } .ways > * { flex: 1 1 40%; padding: 0 10px; } .ways > [data-main], .ways > :first-child:nth-last-child(4) { flex-basis: 100%; } }
+@keyframes come { from { opacity: 0; transform: scale(.86); } }
+@keyframes round { to { transform: rotate(360deg); } }
+@keyframes ring { from { opacity: .26; transform: scale(1); } 70%, to { opacity: 0; transform: scale(1.75); } }
+@media (prefers-reduced-motion: reduce) { .empty * { animation: none !important; } }

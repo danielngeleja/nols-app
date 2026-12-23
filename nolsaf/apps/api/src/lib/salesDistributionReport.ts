@@ -146,7 +146,7 @@ export async function networkReport(db: any, { partnerIds, days, now = new Date(
       UNION ALL SELECT 'propertyOpens', COALESCE(v.source, 'direct'), COUNT(*) FROM sales_portfolio_property_open p JOIN sales_portfolio_visit v ON v.id = p.visitId WHERE p.openedAt >= ${since} ${scope("p.partnerId")} GROUP BY 2
       UNION ALL SELECT 'bookings', COALESCE(v.source, 'direct'), COUNT(*) FROM sales_portfolio_booking b JOIN sales_portfolio_visit v ON v.id = b.visitId WHERE b.createdAt >= ${since} ${scope("b.partnerId")} GROUP BY 2
       UNION ALL SELECT 'reservations', COALESCE(v.source, 'direct'), COUNT(*) FROM sales_portfolio_tenancy t JOIN sales_portfolio_visit v ON v.id = t.visitId WHERE t.createdAt >= ${since} ${scope("t.partnerId")} GROUP BY 2`,
-    db.salesPortfolioVisit.groupBy({ by: ["partnerId"], where: { ...where, firstOpenedAt: { gte: since } }, _count: { id: true } }),
+    db.salesPortfolioVisit.groupBy({ by: ["partnerId"], where: { ...where, openCount: { gt: 0 }, firstOpenedAt: { gte: since } }, _count: { id: true } }),
     db.salesPortfolioOpen.groupBy({ by: ["partnerId"], where: { ...where, openedAt: { gte: since } }, _count: { id: true } }),
     db.salesPortfolioPropertyOpen.groupBy({ by: ["partnerId"], where: { ...where, openedAt: { gte: since } }, _count: { id: true } }),
     db.salesPortfolioBooking.findMany({ where: { ...where, createdAt: { gte: since } }, select: { bookingId: true, partnerId: true } }),

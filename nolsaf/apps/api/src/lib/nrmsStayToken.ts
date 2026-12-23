@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { matchesAnyPublicLinkSecret, publicLinkSigningSecret } from "./publicLinkSecrets.js";
 
 /**
  * Per-stay guest ordering token (NRMS_QR_ORDERING.md milestone 7).
@@ -23,22 +24,9 @@ import crypto from "node:crypto";
 const PREFIX = "s";
 const DIGEST_LENGTH = 24;
 
-function getSecret(): string {
-  const secret =
-    process.env.PUBLIC_LINK_TOKEN_SECRET ||
-    process.env.JWT_SECRET ||
-    (process.env.NODE_ENV !== "production" ? process.env.DEV_JWT_SECRET || "dev_jwt_secret" : "");
-
-  if (!secret) {
-    throw new Error("nrms_stay_token_secret_missing");
-  }
-
-  return secret;
-}
-
-function digestFor(reservationId: number): string {
+function digestFor(reservationId: number, secret = publicLinkSigningSecret("nrms_stay_token_secret_missing")): string {
   return crypto
-    .createHmac("sha256", getSecret())
+    .createHmac("sha256", secret)
     .update(`NRMS_STAY_ORDERING:${reservationId}`)
     .digest("base64url")
     .slice(0, DIGEST_LENGTH);
@@ -64,11 +52,9 @@ export function readStayOrderingToken(token: string): number | null {
   const reservationId = Number(match[1]);
   if (!Number.isSafeInteger(reservationId) || reservationId <= 0) return null;
 
-  const expected = digestFor(reservationId);
-  const provided = match[2];
-  // Length check first: timingSafeEqual throws on a length mismatch.
-  if (provided.length !== expected.length) return null;
-  if (!crypto.timingSafeEqual(Buffer.from(provided), Buffer.from(expected))) return null;
+  // Accept a token signed with any configured secret, so a rotation does not
+  // cut off guests who are checked in right now.
+  if (!matchesAnyPublicLinkSecret(match[2], (secret) => digestFor(reservationId, secret))) return null;
 
   return reservationId;
 }

@@ -264,6 +264,10 @@ export async function notifyAdmins(template: string, data: any) {
           title: "Owner asked for a visit",
           body: `${data.contactName || "An owner"} asked for a NoLSAF visit to ${data.propertyName || "their property"} in ${data.location || "an unnamed place"}${data.regionName ? ` (${data.regionName})` : " (no region chosen)"}. Request ${data.ref || ""}. ${data.regionLead ? "The regional lead was told too; assign it if they have not." : "Assign a Sales Partner in Sales, Visit requests."}`
         },
+        sales_event_suggested: {
+          title: "Partner suggests an event page",
+          body: `${data.partnerName || "A sales partner"}${data.agentCode ? ` (${data.agentCode})` : ""} suggests ${data.eventName || "an event"} in ${data.region || "Tanzania"}. Check the dates and start point in Sales, Events, then publish or decline it.`
+        },
         sales_line_requested: {
           title: `Partner asks to sell ${data.lineLabel || "another line"}`,
           body: `${data.partnerName || "A sales partner"}${data.agentCode ? ` (${data.agentCode})` : ""} asks NoLSAF to switch on ${data.lineLabel || "another line"}. Open the partner and change their lines; they are told at once.`
@@ -1213,6 +1217,14 @@ export async function createUserNotification(db: Pick<Prisma.TransactionClient, 
       sales_distribution_paused: {
         title: "Your collection link is paused",
         body: `NoLSAF paused your public collection${data.reason ? `: ${data.reason}` : ""}. Guests opening the link see that it is unavailable. Your earnings are not affected.`
+      },
+      sales_event_live: {
+        title: "Your event page is live",
+        body: `NoLSAF published the page for ${data.eventName || "the event you suggested"}. Open Events to copy your own link and share it.`
+      },
+      sales_event_declined: {
+        title: "NoLSAF did not publish your event",
+        body: `${data.eventName || "The event you suggested"} was not published${data.reason ? `: ${data.reason}` : "."}`
       },
       sales_distribution_resumed: {
         title: "Your collection link is back",

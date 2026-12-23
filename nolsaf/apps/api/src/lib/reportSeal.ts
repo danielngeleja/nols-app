@@ -13,7 +13,8 @@
 // printed figures match what NoLSAF recorded. Any edit to the printed copy makes
 // the figures disagree with the sealed snapshot, so tampering is detectable.
 //
-// The secret never leaves the server. Sealing is admin only; verifying is public.
+// The secret never leaves the server. Verifying is public. Who may seal, and with
+// whose figures, is decided in routes/reports.seal.ts.
 
 import jwt, { type Algorithm } from "jsonwebtoken";
 import { publicLinkSigningSecret, verifyWithAnyPublicLinkSecret } from "./publicLinkSecrets.js";
@@ -30,6 +31,12 @@ export type ReportSealInput = {
   generatedBy: string; // name of the user who generated it
   role: string; // role of the generator (ADMIN, OWNER, AGENT, ...)
   figures: ReportFigure[]; // pre formatted headline figures (display only)
+  /**
+   * Who supplied the figures: "NOLSAF_RECORDS" when the server worked them out,
+   * "ADMIN" when NoLSAF staff did. Missing on seals made before this was
+   * recorded, when any signed-in user could supply their own.
+   */
+  figuresFrom?: "NOLSAF_RECORDS" | "ADMIN";
 };
 
 export type ReportSealPayload = ReportSealInput & {

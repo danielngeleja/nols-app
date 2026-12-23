@@ -12,6 +12,7 @@
  */
 import jwt, { type Algorithm } from "jsonwebtoken";
 import { hashPassword } from "./crypto.js";
+import { publicLinkSigningSecret, verifyWithAnyPublicLinkSecret } from "./publicLinkSecrets.js";
 import { createAgentAccount, type CreateAgentAccountInput } from "./nrmsAgentIdentity.js";
 
 const ISSUER = "nolsaf-agent-invite";
@@ -21,17 +22,8 @@ const INVITE_TTL = "7d";
 
 export type AgentInvitePayload = { typ: "AGENT_INVITE"; userId: number; accountId: number };
 
-function getSecret(): string {
-  const secret =
-    process.env.PUBLIC_LINK_TOKEN_SECRET ||
-    process.env.JWT_SECRET ||
-    (process.env.NODE_ENV !== "production" ? process.env.DEV_JWT_SECRET || "dev_jwt_secret" : "");
-  if (!secret) throw new Error("agent_invite_secret_missing");
-  return secret;
-}
-
 export function signAgentInviteToken(userId: number, accountId: number): string {
-  return jwt.sign({ typ: "AGENT_INVITE", userId, accountId } satisfies AgentInvitePayload, getSecret(), {
+  return jwt.sign({ typ: "AGENT_INVITE", userId, accountId } satisfies AgentInvitePayload, publicLinkSigningSecret("agent_invite_secret_missing"), {
     issuer: ISSUER,
     algorithm: "HS256",
     expiresIn: INVITE_TTL,
@@ -41,7 +33,7 @@ export function signAgentInviteToken(userId: number, accountId: number): string 
 export function verifyAgentInviteToken(token: string): AgentInvitePayload | null {
   try {
     if (!token || token.length > MAX_TOKEN_LENGTH) return null;
-    const d = jwt.verify(token, getSecret(), { issuer: ISSUER, algorithms: ALGS }) as AgentInvitePayload;
+    const d = verifyWithAnyPublicLinkSecret<AgentInvitePayload>(token, { issuer: ISSUER, algorithms: ALGS });
     if (d?.typ !== "AGENT_INVITE") return null;
     if (!Number.isInteger(Number(d.userId)) || Number(d.userId) <= 0) return null;
     if (!Number.isInteger(Number(d.accountId)) || Number(d.accountId) <= 0) return null;

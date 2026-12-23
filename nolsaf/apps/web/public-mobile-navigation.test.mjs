@@ -10,6 +10,7 @@ test("hides the public mobile navigation throughout the sales portal", () => {
     "/sales/leads",
     "/sales/leads/42",
     "/sales/support",
+    "/public/events/kilimanjaro-marathon-2027",
   ]) {
     assert.equal(hidesPublicMobileNavigation(pathname), true, pathname);
   }
@@ -19,6 +20,7 @@ test("keeps the public mobile navigation on public and customer routes", () => {
   for (const pathname of [
     "/public",
     "/public/properties",
+    "/public/events",
     "/account",
     "/account/rides",
   ]) {

@@ -1,0 +1,27 @@
+.page { min-height: 70vh; padding-bottom: 40px; background: #f6f8f7; color: #10221f; }
+.page, .page * { box-sizing: border-box; }
+.page h1 { margin: 0; padding-top: 24px; font-size: clamp(24px, 3.4vw, 34px); line-height: 1.15; font-weight: 700; letter-spacing: -.02em; }
+.lead { margin: 6px 0 0; font-size: 14.5px; line-height: 1.5; color: #546663; }
+.none { margin: 22px 0 0; font-size: 14px; color: #546663; }
+.none a { color: #02665e; font-weight: 600; }
+/* One line of time: every event hangs from it on its first day. */
+.line { position: relative; display: grid; gap: 8px; margin: 22px 0 0; padding: 0; list-style: none; }
+.line::before { content: ""; position: absolute; top: 34px; bottom: 34px; left: 105px; width: 1px; background: #c3d8d3; }
+.line li { position: relative; }
+.line li::before { content: ""; position: absolute; z-index: 1; top: 50%; left: 100px; width: 11px; height: 11px; margin-top: -5.5px; border: 2px solid #02665e; border-radius: 50%; background: #fff; transition: background .2s; }
+.line li:hover::before { background: #02665e; }
+.page .line a { display: grid; grid-template-columns: 86px minmax(0, 1fr) auto; align-items: center; gap: 40px; padding: 13px 16px 13px 0; border-radius: 8px; color: inherit; text-decoration: none; }
+.page .line a:hover { background: #fff; }
+.page .line a:focus-visible { outline: 2px solid #02665e; outline-offset: 2px; }
+.when { font-size: 12.5px; line-height: 1.3; text-align: right; color: #546663; }
+.when b { display: block; font-size: 24px; line-height: 1.05; font-weight: 700; color: #02665e; font-variant-numeric: tabular-nums; }
+.when em { font-style: normal; }
+.what strong { display: block; font-size: 16.5px; line-height: 1.3; font-weight: 700; }
+.what small { display: block; margin-top: 2px; font-size: 13.5px; line-height: 1.4; color: #546663; }
+.line svg { width: 18px; height: 18px; color: #02665e; transition: transform .2s; }
+.line a:hover svg { transform: translateX(3px); }
+@media (max-width: 479px) {
+  .line::before { left: 79px; } .line li::before { left: 74px; }
+  .page .line a { grid-template-columns: 62px minmax(0, 1fr) auto; gap: 32px; padding-right: 4px; }
+}
+@media (prefers-reduced-motion: reduce) { .page * { transition: none !important; } }

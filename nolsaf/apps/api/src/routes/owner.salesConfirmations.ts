@@ -112,7 +112,7 @@ const confirmationSelect = {
       contracts: { select: { status: true, startsAt: true, expiresAt: true }, orderBy: { expiresAt: "desc" as const }, take: 5 },
       idCards: {
         where: { status: { in: ["ACTIVE", "PENDING_REVIEW", "REVOKED", "PHOTO_REJECTED"] } },
-        select: { id: true, salt: true, cardNumber: true, photoUrl: true, status: true, expiresAt: true },
+        select: { id: true, salt: true, tokenHash: true, cardNumber: true, photoUrl: true, status: true, expiresAt: true },
         orderBy: { issuedAt: "desc" as const },
         take: 1,
       },

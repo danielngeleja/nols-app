@@ -17,6 +17,7 @@
 // A single value behaves exactly as it did before this file existed, so nothing
 // needs to change at deploy time to keep working.
 
+import { timingSafeEqual } from "node:crypto";
 import jwt, { type Algorithm, type VerifyOptions } from "jsonwebtoken";
 
 /**
@@ -48,6 +49,36 @@ export function publicLinkSigningSecret(missingErrorCode: string): string {
 }
 
 /**
+ * For printed references that are compared by eye and never looked up. They must
+ * read the same after a key change, so they follow the oldest key still kept.
+ */
+export function publicLinkStableSecret(missingErrorCode: string): string {
+  const secret = publicLinkSecrets().at(-1);
+  if (!secret) throw new Error(missingErrorCode);
+  return secret;
+}
+
+/**
+ * Rebuild a link token whose hash was stored when the link was made. The key may
+ * have changed since, so use whichever key gives the stored hash. Without a
+ * match (a new link, or a key no longer kept) the current key is used.
+ */
+export function rebuildLinkToken(
+  storedHash: string | null | undefined,
+  compute: (secret: string) => string,
+  hash: (token: string) => string,
+  missingErrorCode: string,
+): string {
+  if (storedHash) {
+    for (const secret of publicLinkSecrets()) {
+      const token = compute(secret);
+      if (hash(token) === storedHash) return token;
+    }
+  }
+  return compute(publicLinkSigningSecret(missingErrorCode));
+}
+
+/**
  * Verify against every configured secret, newest first.
  *
  * Returns null rather than throwing so callers keep their "render a clean
@@ -66,4 +97,20 @@ export function verifyWithAnyPublicLinkSecret<T>(
     }
   }
   return null;
+}
+
+/**
+ * For plain HMAC codes (not JWTs): true when `supplied` equals the code that
+ * `compute` derives from any configured secret, compared in constant time.
+ * Signing stays with publicLinkSigningSecret(), so codes issued before a
+ * rotation keep verifying during the overlap window.
+ */
+export function matchesAnyPublicLinkSecret(supplied: string, compute: (secret: string) => string): boolean {
+  const given = Buffer.from(String(supplied ?? ""));
+  if (!given.length) return false;
+  for (const secret of publicLinkSecrets()) {
+    const expected = Buffer.from(compute(secret));
+    if (expected.length === given.length && timingSafeEqual(expected, given)) return true;
+  }
+  return false;
 }

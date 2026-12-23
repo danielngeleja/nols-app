@@ -95,6 +95,20 @@ describe("flag registry", () => {
     setEnv({ PRIVILEGED_ADMIN_IDS: "16,21" });
     expect(readSecurityFlags().find((f) => f.name === "PRIVILEGED_ADMIN_IDS")?.safe).toBe(true);
   });
+
+  it("judges the disbursement callback secret together with the IP allowlist", () => {
+    const secretFlag = () => readSecurityFlags().find((f) => f.name === "AZAMPAY_DISBURSE_CALLBACK_SECRET");
+    setEnv({});
+    expect(secretFlag()).toMatchObject({ state: "unset", safe: false });
+    setEnv({ AZAMPAY_DISBURSE_CALLBACK_ALLOWED_IPS: "102.221.117.130" });
+    expect(secretFlag()).toMatchObject({ state: "covered by IP allowlist", safe: true });
+    setEnv({ AZAMPAY_DISBURSE_CALLBACK_SECRET: "short", AZAMPAY_DISBURSE_CALLBACK_ALLOWED_IPS: "102.221.117.130" });
+    expect(secretFlag()).toMatchObject({ state: "weak, covered by IP allowlist", safe: true });
+    setEnv({ AZAMPAY_DISBURSE_CALLBACK_SECRET: "short" });
+    expect(secretFlag()).toMatchObject({ state: "weak", safe: false });
+    setEnv({ AZAMPAY_DISBURSE_CALLBACK_SECRET: STRONG });
+    expect(secretFlag()).toMatchObject({ state: "set", safe: true });
+  });
 });
 
 describe("posture", () => {

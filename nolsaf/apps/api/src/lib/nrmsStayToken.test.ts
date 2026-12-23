@@ -41,6 +41,16 @@ describe("NRMS per-stay ordering token", () => {
     expect(readStayOrderingToken(token)).toBeNull();
   });
 
+  it("keeps verifying across a rotation while the old secret is still listed", () => {
+    const token = buildStayOrderingToken(41);
+    vi.stubEnv("PUBLIC_LINK_TOKEN_SECRET", "next_secret,test_stay_token_secret");
+    expect(readStayOrderingToken(token)).toBe(41);
+    expect(buildStayOrderingToken(41)).not.toBe(token);
+    expect(readStayOrderingToken(buildStayOrderingToken(41))).toBe(41);
+    vi.stubEnv("PUBLIC_LINK_TOKEN_SECRET", "next_secret");
+    expect(readStayOrderingToken(token)).toBeNull();
+  });
+
   it("returns null for an order-point token so the caller falls through", () => {
     expect(readStayOrderingToken("aGVsbG8td29ybGQtdG9rZW4")).toBeNull();
     expect(isStayOrderingTokenShape("aGVsbG8td29ybGQtdG9rZW4")).toBe(false);

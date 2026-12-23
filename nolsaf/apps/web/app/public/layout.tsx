@@ -6,6 +6,7 @@ import { captureAgencyRefFromUrl } from "@/lib/agencyRef";
 import { captureSalesPortfolioTokenFromUrl, readSalesPortfolioToken } from "@/lib/salesPortfolioToken";
 import { AnimatePresence, motion } from "framer-motion";
 import PublicHeader from "@/components/PublicHeader";
+import { isEventPage } from "@/lib/publicMobileNavigation";
 import PublicFooter from "@/components/PublicFooter";
 import FloatingChatWidget from "@/components/FloatingChatWidget";
 import { CurrencyProvider } from "@/contexts/CurrencyContext";
@@ -13,6 +14,8 @@ import { CurrencyProvider } from "@/contexts/CurrencyContext";
 export default function PublicLayout({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const isPartnerCollection = pathname.startsWith("/public/sales-partner/");
+  // These pages stand alone: no menu above, no footer below.
+  const standsAlone = isPartnerCollection || isEventPage(pathname);
   const lastPropertyOpen = useRef("");
 
   // Agency Desk booking links land on public pages with ?ag=...
@@ -52,7 +55,7 @@ export default function PublicLayout({ children }: { children: ReactNode }) {
   return (
     <CurrencyProvider>
     <div className="min-h-screen bg-slate-50">
-      {isPartnerCollection ? null : <PublicHeader />}
+      {standsAlone ? null : <PublicHeader />}
       <div className="relative min-h-screen" style={{ ['--footer-height' as any]: '0px' }}>
         <AnimatePresence mode="wait" initial={false}>
           <motion.div
@@ -64,12 +67,12 @@ export default function PublicLayout({ children }: { children: ReactNode }) {
             transition={{ duration: 0.18, ease: "easeOut" }}
           >
             {children}
-            {isPartnerCollection ? null : <PublicFooter withRail={false} />}
+            {standsAlone ? null : <PublicFooter withRail={false} />}
           </motion.div>
         </AnimatePresence>
       </div>
 
-      {isPartnerCollection ? null : <FloatingChatWidget position="bottom-right" mobileBottomOffset={56} />}
+      {isPartnerCollection ? null : <FloatingChatWidget position="bottom-right" mobileBottomOffset={standsAlone ? 0 : 56} />}
     </div>
     </CurrencyProvider>
   );

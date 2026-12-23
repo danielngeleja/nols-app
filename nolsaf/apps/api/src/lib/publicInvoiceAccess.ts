@@ -3,6 +3,7 @@
 // Used by the public invoice flow (public.invoices.ts) and by the authenticated
 // bookings list (customer.bookings.ts) to deep-link unpaid drafts to the payment page.
 import jwt from "jsonwebtoken";
+import { publicLinkSigningSecret, verifyWithAnyPublicLinkSecret } from "./publicLinkSecrets.js";
 
 export type PublicInvoiceAccessPayload = {
   typ: "PUBLIC_INVOICE_ACCESS";
@@ -11,16 +12,13 @@ export type PublicInvoiceAccessPayload = {
 };
 
 export function getPublicInvoiceAccessSecret(): string {
-  const secret =
-    process.env.PUBLIC_LINK_TOKEN_SECRET ||
-    process.env.JWT_SECRET ||
-    (process.env.NODE_ENV !== "production" ? process.env.DEV_JWT_SECRET || "dev_jwt_secret" : "");
+  return publicLinkSigningSecret("public_invoice_access_secret_missing");
+}
 
-  if (!secret) {
-    throw new Error("public_invoice_access_secret_missing");
-  }
-
-  return secret;
+/** Decode an invoice access token signed with any configured public link secret. */
+export function decodePublicInvoiceAccessToken(token: string): PublicInvoiceAccessPayload | null {
+  if (!token) return null;
+  return verifyWithAnyPublicLinkSecret<PublicInvoiceAccessPayload>(token, { issuer: "nolsaf-public", algorithms: ["HS256"] });
 }
 
 export function signPublicInvoiceAccessToken(invoiceId: number, bookingId: number): string {
@@ -38,13 +36,6 @@ export function signPublicInvoiceAccessToken(invoiceId: number, bookingId: numbe
 }
 
 export function verifyPublicInvoiceAccessToken(token: string, invoiceId: number): boolean {
-  try {
-    const decoded = jwt.verify(token, getPublicInvoiceAccessSecret(), {
-      issuer: "nolsaf-public",
-    }) as PublicInvoiceAccessPayload;
-
-    return decoded?.typ === "PUBLIC_INVOICE_ACCESS" && Number(decoded.invoiceId) === invoiceId;
-  } catch {
-    return false;
-  }
+  const decoded = decodePublicInvoiceAccessToken(token);
+  return decoded?.typ === "PUBLIC_INVOICE_ACCESS" && Number(decoded.invoiceId) === invoiceId;
 }

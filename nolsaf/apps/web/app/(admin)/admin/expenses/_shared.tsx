@@ -141,10 +141,11 @@ function PickerOverlay({ onClose, children }: { onClose: () => void; children: R
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
   }, [onClose]);
+  // Above every dialog a date can be asked for in (the sales ones sit at 10001).
   return (
     <>
-      <div className="fixed inset-0 z-[90] bg-neutral-950/20" onClick={onClose} aria-hidden />
-      <div className="fixed left-1/2 top-1/2 z-[91] -translate-x-1/2 -translate-y-1/2 rounded-2xl bg-white shadow-2xl ring-1 ring-black/5">{children}</div>
+      <div className="fixed inset-0 z-[10010] bg-neutral-950/20" onClick={onClose} aria-hidden />
+      <div className="fixed left-1/2 top-1/2 z-[10011] -translate-x-1/2 -translate-y-1/2 rounded-2xl bg-white shadow-2xl ring-1 ring-black/5">{children}</div>
     </>
   );
 }

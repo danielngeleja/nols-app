@@ -451,8 +451,9 @@ export default function GroupStaysCard({ onCloseAction }: { onCloseAction?: () =
 
       setHasSavedDraft(true);
       // "Book again" from the account page seeds this draft from the lapsed request
-      setDraftNotice(parsed.rebook ? 'Filled from your earlier request. Pick new dates to continue.' : 'Your saved draft was restored.');
-      window.setTimeout(() => setDraftNotice(''), parsed.rebook ? 6000 : 3000);
+      const restored = parsed.rebook ? 'Filled from your earlier request. Pick new dates to continue.' : 'Your saved draft was restored.';
+      setDraftNotice(restored);
+      window.setTimeout(() => setDraftNotice((now) => (now === restored ? '' : now)), parsed.rebook ? 6000 : 3000);
     } catch {
       // If draft is corrupted, ignore it
       try { localStorage.removeItem(DRAFT_KEY); } catch {}
@@ -460,7 +461,7 @@ export default function GroupStaysCard({ onCloseAction }: { onCloseAction?: () =
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // A link can carry the region and dates, as Twiga's does. Runs after the
+  // A link can carry the place, dates, people and kind of group, as Twiga's and the event pages' do. Runs after the
   // draft above, because what was just asked for beats what was saved.
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -472,7 +473,7 @@ export default function GroupStaysCard({ onCloseAction }: { onCloseAction?: () =
     const [checkIn, checkOut] = [day('checkIn'), day('checkOut')];
     if (region) {
       setToRegion(region);
-      setToDistrict('');
+      setToDistrict(getDistrictsFor(region).find((d) => d === params.get('district')) ?? '');
       setToWard('');
       setToLocation('');
       setCurrentStep(1);
@@ -482,6 +483,18 @@ export default function GroupStaysCard({ onCloseAction }: { onCloseAction?: () =
       setCheckInIso(checkIn);
       setCheckOutIso(checkOut);
     }
+    const kind = GROUP_TYPES.find((t) => t.value === params.get('type'))?.value;
+    if (kind) setGroupType(kind);
+    const people = /^\d{1,3}$/.test(params.get('people') ?? '') ? Number(params.get('people')) : 0;
+    if (people > 0) {
+      // The link says how many, not who: an even start, as the form's own, for the guest to correct.
+      setMaleCount(Math.ceil(people / 2));
+      setFemaleCount(Math.floor(people / 2));
+      setOtherCount(0);
+      setDraftNotice(`${people} people filled in. Set who they are in the next step.`);
+      window.setTimeout(() => setDraftNotice(''), 8000);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Autosave Step 1 + Step 2 fields only (never saves roster)
