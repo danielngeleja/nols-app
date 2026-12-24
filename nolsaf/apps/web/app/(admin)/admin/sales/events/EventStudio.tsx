@@ -16,6 +16,7 @@ import apiClient from "@/lib/apiClient";
 import { addDays, aroundDay, eventDays, eventMoney, inWords, isLong, placesLine, shortDay, type EventPage } from "@/lib/eventStays";
 import { isoCountries } from "@/lib/isoCountries";
 import { readable } from "@/lib/shareText";
+import ApplicationCard from "./ApplicationCard";
 import CityStep, { findPlaces } from "./CityStep";
 import Story from "@/app/public/events/[slug]/Story";
 import { daysBetween, formOf, gapsOf, MAX_EVENT_DAYS, savable, starterForm, type Detail, type Form, type PlaceForm, type Point, type Starter, type Stay, type Step, type Road, ROAD_WITHIN_M, spotOf } from "./model";
@@ -234,7 +235,8 @@ export default function EventStudio({ partnersToTell, eventKey, starter, today, 
 
             {!waiting && step === "EVENT" ? (
               <div className="grid gap-3.5">
-                {event?.proposalNote ? <p className="m-0 rounded-md bg-amber-50 px-3 py-2 text-[13px] leading-5 text-amber-900">Note: {event.proposalNote}</p> : null}
+                {event && detail?.application ? <ApplicationCard eventKey={event.key} application={detail.application} /> : null}
+                {event?.proposalNote ? <p className="m-0 rounded-md border border-solid border-[#cfe2dc] bg-[#f3faf7] px-3 py-2 text-[13px] leading-5 text-[#40564f]">{detail?.application ? "They explained: " : "Note: "}{event.proposalNote}</p> : null}
                 {event?.decisionReason ? <p className="m-0 rounded-md bg-neutral-100 px-3 py-2 text-[13px] leading-5 text-neutral-700">Reason: {event.decisionReason}</p> : null}
                 {starter && !key ? <p className="m-0 rounded-md bg-amber-50 px-3 py-2 text-[13px] leading-5 text-amber-900">{starter.key ? "Filled in from your list." : "Filled in from news reports."} Check the dates and venues with the organiser.</p> : null}
                 <label className={dialogLabel}>Event name<input value={form.name} maxLength={120} onChange={(e) => set({ name: e.target.value })} className={input} /></label>

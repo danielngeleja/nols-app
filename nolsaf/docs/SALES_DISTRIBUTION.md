@@ -264,8 +264,9 @@ events are listed at `/public/events`.
 
 - **NoLSAF owns the page.** Admins write the name, dates, cities
   and story in Sales, Events, and may put a stay first or hide it. A partner can
-  suggest an event (up to 3 waiting); it is public only after an admin publishes
-  it. The page always says NoLSAF is not the organiser or an official partner.
+  suggest an event (up to 3 waiting) with its organiser, a proof and the guests
+  it brings; an answer that looks like a hotel's must be explained. It is public
+  only after an admin publishes it. The page always says NoLSAF is not the organiser or an official partner.
   Never use an event's logo.
 - **Admin screen:** a timeline of what is coming, then each event with the stays
   its cities really have. The studio asks for the event, dates and cities; the

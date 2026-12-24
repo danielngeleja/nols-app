@@ -12247,6 +12247,31 @@ model SalesEventBooking {
   @@map("sales_event_booking")
 }
 
+/// What a sales partner told NoLSAF about an event they suggested: who runs it,
+/// the proof and the guests (lib/salesEventApplication.ts). Read by admins only.
+model SalesEventApplication {
+  id               Int      @id @default(autoincrement())
+  eventId          Int      @unique
+  kind             String   @db.VarChar(16)
+  organiser        String   @db.VarChar(120)
+  organiserContact String   @db.VarChar(160)
+  proofKind        String   @db.VarChar(12)
+  proofUrl         String?  @db.VarChar(300)
+  /// A private photo, opened by an admin through a link that lasts five minutes.
+  proofFileId      String?  @db.VarChar(255)
+  tie              String   @db.VarChar(12)
+  crowd            String   @db.VarChar(12)
+  guestsFrom       String   @db.VarChar(12)
+  nights           Int
+  ownStays         String   @db.VarChar(8)
+  /// The partner's own stays in range when they applied.
+  ownStaysNear     Int      @default(0)
+  sharePlan        String   @db.VarChar(300)
+  createdAt        DateTime @default(now())
+
+  @@map("sales_event_application")
+}
+
 /// The event a group stay request is for: owners near its venue may offer,
 /// instead of the ones in a region (lib/groupStayEvent.ts). Plain columns.
 model GroupBookingEvent {

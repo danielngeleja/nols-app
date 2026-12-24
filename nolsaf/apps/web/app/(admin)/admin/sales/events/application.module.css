@@ -1,0 +1,6 @@
+.card { border: 1px solid #cfe2dc; border-radius: 8px; background: #fff; overflow: hidden; color: #40564f; }
+.card h3 { margin: 0; padding: 10px 13px; border-bottom: 1px solid #e3ece9; background: #f3faf7; font-size: 13.5px; font-weight: 650; color: #063f3a; } .card h3 small { display: block; margin-top: 1px; font-size: 12px; font-weight: 400; color: #40564f; }
+.card ul { margin: 0; padding: 4px 13px; list-style: none; } .card li { position: relative; display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 0 10px; padding: 7px 0; }
+.card li > svg { position: relative; z-index: 1; grid-row: span 2; width: 18px; height: 18px; margin-top: 1px; background: #fff; color: #02665e; } .card li + li::before { content: ""; position: absolute; top: -13px; left: 8.5px; height: 20px; border-left: 1px solid #b4d3c9; }
+.card b { font-size: 13px; font-weight: 600; line-height: 1.35; color: #10221f; overflow-wrap: anywhere; } .card li span { font-size: 12px; line-height: 1.35; } .card a { color: #02665e; } .card a svg { width: 13px; height: 13px; vertical-align: -2px; }
+.doubts { padding: 9px 13px; border-top: 1px solid #f3d9ca; background: #fffaf7; } .doubts p { display: flex; gap: 8px; margin: 0; padding: 2px 0; font-size: 12.5px; line-height: 1.4; color: #a8400f; } .doubts svg { flex: none; width: 16px; height: 16px; margin-top: 1px; }

@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const h = vi.hoisted(() => ({
   user: null as any, partner: null as any, lines: ["STAYS"] as string[], event: null as any, places: [] as any[], near: [] as any[], choices: [] as any[], blocked: [] as number[],
   visit: null as any, opens: [] as any[], db: {} as any, notifyUser: vi.fn(async () => undefined), notifyAdmins: vi.fn(async () => undefined),
+  dropped: vi.fn(async () => undefined), application: null as any,
   freeStays: vi.fn(async (rows: any[]) => new Map(rows.map((r) => [r.id, { byRoomType: {} }]))),
 }));
 
@@ -25,6 +26,11 @@ vi.mock("../lib/audit.js", () => ({ audit: vi.fn() }));
 vi.mock("../lib/notifications.js", () => ({ notifyUser: h.notifyUser, notifyAdmins: h.notifyAdmins }));
 vi.mock("../lib/salesLines.js", async (original) => ({ ...(await original<any>()), partnerLines: async () => h.lines }));
 vi.mock("../lib/stayAvailability.js", async (original) => ({ ...(await original<any>()), freeStays: h.freeStays }));
+
+vi.mock("cloudinary", () => ({ v2: {
+  config: vi.fn(), utils: { private_download_url: (id: string) => `https://files.test/${id}` },
+  uploader: { upload_stream: (_options: any, done: any) => ({ end: () => done(null, { public_id: "sales-event-proofs/3/poster" }) }), destroy: h.dropped },
+} }));
 
 import { adminSalesEventsRouter, publicSalesEventsRouter, salesEventsRouter } from "../routes/sales.events.js";
 import { publicSalesDistributionRouter } from "../routes/sales.distribution.js";
@@ -53,7 +59,7 @@ const stay = (id: number, type: string, north: number, extra = {}) => ({
 
 beforeEach(() => {
   vi.clearAllMocks();
-  Object.assign(h, { user: null, lines: ["STAYS"], choices: [], blocked: [], visit: null, opens: [] });
+  Object.assign(h, { user: null, lines: ["STAYS"], choices: [], blocked: [], visit: null, opens: [], application: null });
   h.partner = { id: 3, distributionNameStyle: "FIRST", user: { id: 50, fullName: "Asha Mollel" } };
   h.event = {
     id: 7, publicKey: KEY, slug: "kili-run-2027", status: "LIVE", name: "Kili run", expected: null, story: "A run around the mountain town.",
@@ -74,6 +80,7 @@ beforeEach(() => {
       findMany: vi.fn(async ({ where }: any) => h.places.filter((p) => where.eventId.in.includes(p.eventId))),
       create: vi.fn(async ({ data }: any) => data), update: vi.fn(async ({ data }: any) => data), deleteMany: vi.fn(async () => ({})),
     },
+    salesEventApplication: { count: vi.fn(async () => 0), create: vi.fn(async ({ data }: any) => data), findUnique: vi.fn(async () => h.application) },
     salesEventStay: { findMany: vi.fn(async () => h.choices), upsert: vi.fn(async () => ({})), deleteMany: vi.fn(async () => ({})) },
     salesEventOpen: {
       findMany: vi.fn(async () => h.opens.filter((o) => o.propertyId === null)),
@@ -478,23 +485,66 @@ describe("credit for the sharing partner", () => {
   });
 });
 
+for (const name of ["CLOUD_NAME", "API_KEY", "API_SECRET"]) process.env[`CLOUDINARY_${name}`] ??= "test";
+const suggestion = {
+  name: "NBC run", kind: "RACE", region: "Dodoma", venue: "Jamhuri Stadium", latitude: -6.17, longitude: 35.74, startsOn: raceDay, officialUrl: "https://example.org", organiser: "Run Dodoma", organiserContact: "0712 345 678",
+  proofKind: "NEWS", proofUrl: "https://news.example.org/run", tie: "ANNOUNCED", crowd: "TO_2000", guestsFrom: "REGIONS", nights: 2, ownStays: "BRING", sharePlan: "Running clubs", declared: true,
+};
+const suggest = (body: any = {}) => request(app).post("/api/sales/events/suggest").field("application", JSON.stringify({ ...suggestion, ...body }));
+
 describe("suggesting and approving", () => {
-  const suggestion = { name: "NBC run", region: "Dodoma", startsOn: raceDay, officialUrl: "https://example.org" };
 
   it("keeps a partner's suggestion off the site until NoLSAF decides", async () => {
     h.user = { id: 50, role: "CUSTOMER" };
-    expect((await request(app).post("/api/sales/events/suggest").send(suggestion)).status).toBe(201);
+    expect((await suggest()).status).toBe(201);
     expect(h.db.salesEvent.create.mock.calls[0][0].data).toMatchObject({ status: "PROPOSED", proposedByPartnerId: 3 });
     expect(h.notifyAdmins).toHaveBeenCalledWith("sales_event_suggested", expect.objectContaining({ eventName: "NBC run" }));
   });
 
   it("refuses past events, unsafe websites and a fourth waiting suggestion", async () => {
     h.user = { id: 50, role: "CUSTOMER" };
-    const send = (body: any) => request(app).post("/api/sales/events/suggest").send({ ...suggestion, ...body });
+    const send = suggest;
     expect((await send({ startsOn: addDays(todayEat(), -3) })).status).toBe(400);
     expect((await send({ officialUrl: "javascript:alert(1)" })).status).toBe(400);
     h.db.salesEvent.count.mockResolvedValue(3);
     expect((await send({})).status).toBe(409);
+  });
+
+  it("keeps the organiser, the pin and the proof, and shows them to an admin only", async () => {
+    h.user = { id: 50, role: "CUSTOMER" };
+    const photo = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), Buffer.alloc(40)]);
+    expect((await suggest({ proofKind: "POSTER", proofUrl: "" }).attach("proof", photo, "poster.jpg")).status).toBe(201);
+    expect(h.db.salesEventPlace.create.mock.calls[0][0].data).toMatchObject({ venue: "Jamhuri Stadium", latitude: -6.17 });
+    const kept = h.db.salesEventApplication.create.mock.calls[0][0].data;
+    expect(kept).toMatchObject({ eventId: 8, organiser: "Run Dodoma", proofFileId: "sales-event-proofs/3/poster", proofUrl: null });
+    expect(JSON.stringify((await request(app).get("/api/sales/events")).body)).not.toContain("0712");
+    h.user = { id: 1, role: "ADMIN" }; h.application = { ...kept, guestsFrom: "SAME_CITY" };
+    const { body } = await request(app).get(`/api/admin/sales/events/${KEY}`);
+    expect(body.application).toMatchObject({ organiserContact: "0712 345 678", hasPhoto: true, doubts: [expect.stringContaining("same city")] });
+    expect(body.application).not.toHaveProperty("proofFileId");
+    expect((await request(app).get(`/api/admin/sales/events/${KEY}/proof`)).headers.location).toBe("https://files.test/sales-event-proofs/3/poster");
+  });
+
+  it("asks again when an answer is missing, copied from the partner, or looks like a hotel's", async () => {
+    h.user = { id: 50, role: "CUSTOMER" };
+    const why = async (body: any) => (await suggest(body)).body.error;
+    expect(await why({ organiser: "" })).toBe("Name the organiser.");
+    expect(await why({ latitude: null })).toContain("on the map");
+    expect(await why({ latitude: 51 })).toContain("not in Tanzania");
+    expect(await why({ declared: false })).toContain("true");
+    expect(await why({ proofKind: "LETTER" })).toContain("photo");
+    expect(await why({ venue: "Makamo Hotel" })).toContain("Explain");
+    expect((await suggest({ venue: "Makamo Hotel", note: "The race starts at its gate" })).status).toBe(201);
+    expect((await suggest({ proofKind: "LETTER" }).attach("proof", Buffer.from("%PDF-1.7 not a photo at all"), "letter.jpg")).body.error).toContain("JPG");
+    h.db.salesPartnerProfile.findUnique.mockResolvedValue({ user: { phone: "+255712345678" } });
+    expect(await why({})).toContain("not yours");
+  });
+
+  it("removes the photo when the application cannot be saved", async () => {
+    h.user = { id: 50, role: "CUSTOMER" };
+    h.db.salesEventApplication.create.mockRejectedValue(Object.assign(new Error("no table"), { code: "P2021" }));
+    expect((await suggest({ proofKind: "POSTER" }).attach("proof", Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), Buffer.alloc(40)]), "a.jpg")).status).toBe(503);
+    expect(h.dropped).toHaveBeenCalled();
   });
 
   it("goes live only when complete, and tells the partner", async () => {
@@ -589,7 +639,7 @@ describe("events across the region", () => {
 
   it("takes a suggestion from any country, dated or only expected, never from an unknown one", async () => {
     h.user = { id: 50, role: "CUSTOMER" };
-    const send = (body: any) => request(app).post("/api/sales/events/suggest").send({ name: "African Grand Prix", region: "Bugesera", country: "RW", ...body });
+    const send = (body: any) => suggest({ name: "African Grand Prix", region: "Bugesera", country: "RW", startsOn: "", venue: "", latitude: null, longitude: null, ...body });
     expect((await send({ expected: "Early 2030s" })).status).toBe(201);
     expect(h.db.salesEvent.create.mock.calls[0][0].data).toMatchObject({ slug: "african-grand-prix", startsOn: null, expected: "Early 2030s" });
     expect((await send({})).status).toBe(400);

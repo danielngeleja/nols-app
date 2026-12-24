@@ -21,7 +21,11 @@ type ByCity<T> = Record<string, Record<string, T>>;
 export type Coverage = { coverage: ByCity<number>; rooms: ByCity<CityRooms>; asked: ByCity<CityAsk>; needs: Need[]; groups: Record<string, GroupAsk[]>; wanted: ByCity<PlacesWanted> };
 export type Stay = { ref: string; title: string; type: string; area: string | null; km: number; approximate: boolean; choice: "FEATURED" | "HIDDEN" | null; at: Point; signedBy?: string | null };
 export type Partner = Figures & { name: string; agentCode: string | null };
-export type Detail = { event: AdminEvent; places: Array<{ slug: string; viewed: number; booked: number; stays: Stay[] }>; partners: Partner[] };
+/** What the partner who suggested it told us. The organiser's contact is for administrators only. */
+export type PartnerApplication = {
+  kind: string; organiser: string; organiserContact: string; proofKind: string; proofUrl: string | null; hasPhoto: boolean; tie: string; crowd: string; guestsFrom: string; nights: number; ownStays: string; ownStaysNear: number; sharePlan: string; sentAt: string; doubts: string[];
+};
+export type Detail = { application?: PartnerApplication | null; event: AdminEvent; places: Array<{ slug: string; viewed: number; booked: number; stays: Stay[] }>; partners: Partner[] };
 
 export type PlaceForm = { id: string; slug: string | null; country: string; region: string; venue: string; point: Point | null; radiusKm: number; days: KeyDay[] };
 export type Form = { name: string; known: boolean; startsOn: string; endsOn: string; expected: string; story: string; officialUrl: string; places: PlaceForm[] };

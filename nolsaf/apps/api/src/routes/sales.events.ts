@@ -12,7 +12,8 @@
  * Partner (Sales workspace):
  *   GET  /api/sales/events                              live events with their own link and figures, and their suggestions
  *   GET  /api/sales/events/:slug                        one event to work on: links, cities, own places, next steps; /insights for the graphs
- *   POST /api/sales/events/suggest                      suggest one; NoLSAF decides
+ *   GET  /api/sales/events/suggest/around?country&lat&lng   the road to a pin, and the partner's own stays near it
+ *   POST /api/sales/events/suggest                      apply for a page (form: application as JSON, proof as a photo); NoLSAF decides
  *
  * Admin:
  *   GET  /api/admin/sales/events                        every event with totals
@@ -21,14 +22,16 @@
  *   GET  /api/admin/sales/events/coverage               how many stays each city of the coming events has
  *   GET  /api/admin/sales/events/insights?days&event    the graphs: guests step by step, visits over time, owners
  *   GET  /api/admin/sales/events/:key/report            the result of a finished event, with the ticket its printed copy is sealed with
- *   GET  /api/admin/sales/events/:key                   one event: stays in range of each place, partners
+ *   GET  /api/admin/sales/events/:key                   one event: stays in range of each place, partners, the partner's application
+ *   GET  /api/admin/sales/events/:key/proof             opens the photo sent as proof, for five minutes
  *   POST /api/admin/sales/events                        create a draft
  *   PUT  /api/admin/sales/events/:key                   edit
  *   POST /api/admin/sales/events/:key/status            { to: LIVE | OFF | DECLINED, reason? }
  *   PUT  /api/admin/sales/events/:key/share             { percent | null, reason } what a sharer earns on another partner's stay
  *   PUT  /api/admin/sales/events/:key/places/:place/stays/:ref  { choice: FEATURED | HIDDEN | null }
  */
-import { Router, type RequestHandler, type Response } from "express";
+import { Router, type NextFunction, type Request, type RequestHandler, type Response } from "express";
+import multer from "multer";
 import { z } from "zod";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@nolsaf/prisma";
@@ -46,6 +49,7 @@ import { ASK_ACTION, asksOf, eventDaysInWords, ownersNear, readEventNeeds } from
 import { partnerEvent, partnerNextSteps } from "../lib/salesEventPartner.js";
 import { readEventReport, reportFigures } from "../lib/salesEventReport.js";
 import { signReportSealTicket } from "../lib/reportSealTicket.js";
+import { MAX_PROOF_BYTES, applicationFields, dropProof, isPhoto, looksLikeHotel, ownContact, proofLink, readApplication, refusedWhy, saveProof } from "../lib/salesEventApplication.js";
 import { PLACES_WANTED, TARGET_ACTION, circleOf, goalsOf } from "../lib/salesEventPlacesWanted.js";
 import { matchRegionId } from "../lib/salesRegions.js";
 import { hasLine, partnerLines } from "../lib/salesLines.js";
@@ -379,10 +383,26 @@ const website = z.string().trim().max(300).url().refine((v) => /^https:\/\//i.te
 
 const country = z.string().trim().toUpperCase().refine((code) => countryNameOf(code) !== null);
 
+/** The application travels as one JSON field beside the photo that proves it. */
 const suggestSchema = z.object({
-  name: text(3, 120), country: country.default("TZ"), region: text(2, 80), venue: optional(text(2, 160)), startsOn: optional(day), endsOn: optional(day), expected: optional(text(2, 60)),
-  officialUrl: optional(website), note: optional(text(2, 300)),
+  name: text(5, 120), country: country.default("TZ"), region: text(2, 80), venue: optional(text(2, 160)), latitude: z.number().min(-90).max(90).nullish(), longitude: z.number().min(-180).max(180).nullish(),
+  startsOn: optional(day), endsOn: optional(day), expected: optional(text(2, 60)),
+  officialUrl: website, proofUrl: optional(website), note: optional(text(10, 300)), ...applicationFields,
 }).strict();
+const proofUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_PROOF_BYTES, files: 1, fields: 1, fieldSize: 8 * 1024 } }).single("proof");
+const readProof = (req: Request, res: Response, next: NextFunction) => proofUpload(req, res, (error: any) => {
+  if (!error) return next();
+  return error.code === "LIMIT_FILE_SIZE" ? res.status(413).json({ error: "The photo is too large. The limit is 5 MB." }) : res.status(400).json({ error: "The photo could not be read. Try another one." });
+});
+const readJson = (value: unknown) => { try { return JSON.parse(String(value ?? "")); } catch { return {}; } };
+
+/** How many stays this partner signed that guests of the pin could sleep in. */
+async function ownStaysNear(partnerId: number, place: { country: string; latitude: number; longitude: number }): Promise<number> {
+  const ids = (await staysNearPlace(db, { ...place, radiusKm: EVENT_RADIUS.default }, { count: true })).map((row) => row.property.id);
+  if (!ids.length) return 0;
+  const signed = await db.propertySalesAttribution.findMany({ where: { propertyId: { in: ids }, salesPartnerId: partnerId, status: { in: ["VERIFIED", "ACTIVE"] } }, select: { propertyId: true } });
+  return new Set(signed.map((row: any) => row.propertyId)).size;
+}
 
 /** Why these days cannot be an event, or null. Either both days, or when it is expected in words. */
 function dayProblem(startsOn: string | null, endsOn: string | null, expected: string | null | undefined): string | null {
@@ -395,25 +415,67 @@ function dayProblem(startsOn: string | null, endsOn: string | null, expected: st
 }
 const asDate = (value: string | null) => (value ? new Date(`${value}T00:00:00Z`) : null);
 
-partnerRouter.post("/events/suggest", blockImpersonated as RequestHandler, suggestLimit, whenReady(true, async (req: SalesAuthedRequest, res) => {
-  const partnerId = partnerIdFor(req);
+partnerRouter.get("/events/suggest/around", staysLimit, whenReady(true, async (req: SalesAuthedRequest, res) => {
+  const partnerId = partnerIdFor(req), at = nearSchema.omit({ km: true }).safeParse(req.query);
   if (!partnerId) return res.status(403).json({ error: "Sales partner context required" });
-  const parsed = suggestSchema.safeParse(req.body ?? {});
-  if (!parsed.success) return res.status(400).json({ error: parsed.error.issues.some((i) => i.path[0] === "officialUrl") ? "The website must start with https://" : "Give the event name, country, city and date." });
+  if (!at.success) return res.status(400).json({ error: "Place the pin first." });
+  const { country: code, lat, lng } = at.data, point = { latitude: lat, longitude: lng };
+  if (!pointInCountry(code, lat, lng)) return res.status(400).json({ error: `This pin is not in ${countryNameOf(code)}.` });
+  const [road, mine] = await Promise.all([roadNear(point), ownStaysNear(partnerId, { country: code, ...point })]);
+  res.setHeader("Cache-Control", "no-store");
+  return res.json({ road, within: ROAD_WITHIN_M, mine });
+}));
+
+partnerRouter.post("/events/suggest", blockImpersonated as RequestHandler, suggestLimit, readProof as RequestHandler, whenReady(true, async (req: SalesAuthedRequest, res) => {
+  const partnerId = partnerIdFor(req), refuse = (error: string, status = 400) => res.status(status).json({ error });
+  if (!partnerId) return refuse("Sales partner context required", 403);
+  if (!db.salesEventApplication) return res.status(503).json({ error: "Event pages need a database update first.", migrationNeeded: true });
+  const parsed = suggestSchema.safeParse(readJson(req.body?.application));
+  if (!parsed.success) return refuse(refusedWhy(parsed.error));
   const input = parsed.data, startsOn = input.startsOn ?? null, endsOn = input.endsOn || startsOn;
   const problem = dayProblem(startsOn, endsOn, input.expected);
-  if (problem) return res.status(400).json({ error: problem });
-  if ((await db.salesEvent.count({ where: { proposedByPartnerId: partnerId, status: "PROPOSED" } })) >= MAX_WAITING) {
-    return res.status(409).json({ error: `You already have ${MAX_WAITING} events waiting for NoLSAF.` });
+  if (problem) return refuse(problem);
+  const point = input.latitude != null && input.longitude != null ? { latitude: input.latitude, longitude: input.longitude } : null;
+  // Before the organiser gives a date, the venue is often not chosen either.
+  if (startsOn && !input.venue) return refuse("Name the stadium or start line.");
+  if (startsOn && !point) return refuse("Point to the start line on the map.");
+  if (point && !pointInCountry(input.country, point.latitude, point.longitude)) return refuse(`This pin is not in ${countryNameOf(input.country)}.`);
+  if (looksLikeHotel(input.kind, input.venue, input.officialUrl).length && !input.note) return refuse("An answer looks like a hotel's. Explain it in a few words.");
+  const photo = input.proofKind === "NEWS" ? null : (req as any).file?.buffer as Buffer | undefined;
+  if (input.proofKind === "NEWS" && !input.proofUrl) return refuse("Add the link to the news or post.");
+  if (input.proofKind !== "NEWS" && !photo) return refuse("Add a photo of the poster or letter.");
+  if (photo && !isPhoto(photo)) return refuse("Use a JPG, PNG or WebP photo.");
+  const partner = await db.salesPartnerProfile.findUnique({ where: { id: partnerId }, select: { agentCode: true, user: { select: { name: true, fullName: true, email: true, phone: true } } } });
+  if (ownContact(input.organiserContact, partner?.user)) return refuse("Give the organiser's own contact, not yours.");
+  if ((await db.salesEvent.count({ where: { proposedByPartnerId: partnerId, status: "PROPOSED" } })) >= MAX_WAITING) return refuse(`You already have ${MAX_WAITING} events waiting for NoLSAF.`, 409);
+  // Asked first, so a photo is never stored for a table that is not there yet.
+  await db.salesEventApplication.count({ where: { eventId: 0 } });
+  const [slug, near] = await Promise.all([freeEventSlug(db, input.name, startsOn), point ? ownStaysNear(partnerId, { country: input.country, ...point }) : 0]);
+  let proofFileId: string | null = null;
+  if (photo) {
+    try { proofFileId = await saveProof(photo, partnerId); }
+    catch { return refuse("The photo could not be saved. Try again.", 502); }
   }
-  const event = await db.salesEvent.create({ data: {
-    publicKey: newEventKey(), slug: await freeEventSlug(db, input.name, startsOn), status: "PROPOSED", name: input.name,
-    startsOn: asDate(startsOn), endsOn: asDate(endsOn), expected: startsOn ? null : input.expected, officialUrl: input.officialUrl ?? null, proposalNote: input.note ?? null, proposedByPartnerId: partnerId,
-  } });
-  await db.salesEventPlace.create({ data: { eventId: event.id, slug: placeSlug(input.region, input.venue, new Set()), country: input.country, region: input.region, venue: input.venue ?? null } });
+  let event: any;
+  try {
+    event = await db.$transaction(async (tx: any) => {
+      const made = await tx.salesEvent.create({ data: {
+        publicKey: newEventKey(), slug, status: "PROPOSED", name: input.name,
+        startsOn: asDate(startsOn), endsOn: asDate(endsOn), expected: startsOn ? null : input.expected, officialUrl: input.officialUrl, proposalNote: input.note ?? null, proposedByPartnerId: partnerId,
+      } });
+      await tx.salesEventPlace.create({ data: { eventId: made.id, slug: placeSlug(input.region, input.venue, new Set()), country: input.country, region: input.region, venue: input.venue ?? null, ...(point ?? {}) } });
+      await tx.salesEventApplication.create({ data: {
+        eventId: made.id, kind: input.kind, organiser: input.organiser, organiserContact: input.organiserContact, proofKind: input.proofKind, proofUrl: input.proofKind === "NEWS" ? input.proofUrl : null, proofFileId,
+        tie: input.tie, crowd: input.crowd, guestsFrom: input.guestsFrom, nights: input.nights, ownStays: input.ownStays, ownStaysNear: near, sharePlan: input.sharePlan,
+      } });
+      return made;
+    });
+  } catch (error) {
+    if (proofFileId) await dropProof(proofFileId);
+    throw error;
+  }
   const where = `${input.region}, ${countryNameOf(input.country)}`;
-  await audit(req as any, "SALES_EVENT_SUGGEST", "SALES_EVENT", null, { name: event.name, where, startsOn }, event.id);
-  const partner = await db.salesPartnerProfile.findUnique({ where: { id: partnerId }, select: { agentCode: true, user: { select: { name: true, fullName: true } } } });
+  await audit(req as any, "SALES_EVENT_SUGGEST", "SALES_EVENT", null, { name: event.name, where, startsOn, organiser: input.organiser, proof: input.proofKind }, event.id);
   await notifyAdmins("sales_event_suggested", { eventName: event.name, region: where, partnerName: publicPartnerName(partner?.user, "FULL"), agentCode: partner?.agentCode || "" }).catch(() => undefined);
   return res.status(201).json({ ok: true });
 }));
@@ -566,6 +628,15 @@ adminRouter.get("/events/:key/report", limitSalesAdminRead as any, whenReady(tru
   });
 }));
 
+adminRouter.get("/events/:key/proof", limitSalesAdminRead as any, whenReady(true, async (req, res) => {
+  const event = await byKey(req.params.key), row = event && await db.salesEventApplication?.findUnique({ where: { eventId: event.id }, select: { proofFileId: true } });
+  const link = row?.proofFileId ? proofLink(row.proofFileId) : null;
+  if (!link) return res.status(404).json({ error: "No photo was sent with this event" });
+  await audit(req as any, "SALES_EVENT_PROOF_OPEN", "SALES_EVENT", null, null, event.id);
+  res.setHeader("Cache-Control", "no-store");
+  return res.redirect(302, link);
+}));
+
 adminRouter.get("/events/:key", limitSalesAdminRead as any, whenReady(true, async (req, res) => {
   const event = await byKey(req.params.key);
   if (!event) return res.status(404).json({ error: "Event not found" });
@@ -573,7 +644,7 @@ adminRouter.get("/events/:key", limitSalesAdminRead as any, whenReady(true, asyn
   const [nearby, figures, placeFigures] = await Promise.all([
     Promise.all(places.map((place) => staysNearPlace(db, place, { withHidden: true }))), eventFigures(db, [event.id]), eventFigures(db, [event.id], undefined, "place"),
   ]);
-  const own = figures.get(ownKey(event.id)) ?? noFigures();
+  const own = figures.get(ownKey(event.id)) ?? noFigures(), application = await readApplication(db, event, places[0]?.venue);
   figures.delete(ownKey(event.id));
   const near = nearby.flat();
   const signed = near.length ? await db.propertySalesAttribution.findMany({
@@ -584,7 +655,7 @@ adminRouter.get("/events/:key", limitSalesAdminRead as any, whenReady(true, asyn
   const signer = new Map<number, number>(signed.map((s: any) => [s.propertyId, s.salesPartnerId]));
   res.setHeader("Cache-Control", "no-store");
   return res.json({
-    event: adminView(event, places, { figures: addUp([...figures.values()]), own, partners: figures.size }),
+    event: adminView(event, places, { figures: addUp([...figures.values()]), own, partners: figures.size }), application,
     places: places.map((place, i) => ({
       slug: place.slug, viewed: placeFigures.get(String(place.id))?.viewed ?? 0, booked: placeFigures.get(String(place.id))?.booked ?? 0,
       stays: nearby[i].map((row) => ({ ...stayView(row), signedBy: names.get(signer.get(row.property.id) ?? 0)?.name ?? null })),

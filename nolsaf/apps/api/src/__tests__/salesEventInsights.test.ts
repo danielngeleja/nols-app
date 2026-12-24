@@ -42,7 +42,7 @@ describe("the whole report", () => {
     salesCommission: { findMany: vi.fn(async () => [{ sourceBookingId: 1, salesPartnerId: 9, currency: "TZS", commissionAmount: 500 }]) },
     auditLog: { findMany: vi.fn(async ({ where }: any) => (where.action === "SALES_EVENT_OWNER" ? [{ afterJson: { visitRequestId: 4 } }, { afterJson: { visitRequestId: 5 } }] : [{ afterJson: { ownerIds: [1, 2] } }, { afterJson: { ownerIds: [2] } }])) },
     salesVisitRequest: { findMany: vi.fn(async () => [{ leadId: 8, assignedAt: NOW }, { leadId: null, assignedAt: null }]) },
-    salesLead: { findMany: vi.fn(async () => [{ id: 8, status: "CONVERTED", lostReason: null }]) }, salesLeadVisit: { findMany: vi.fn(async () => []) },
+    salesLead: { findMany: vi.fn(async () => [{ id: 8, status: "CONVERTED", lostReason: null }]) }, salesLeadVisit: { findMany: vi.fn(async () => []) }, salesLeadActivity: { findMany: vi.fn(async () => []) },
     property: { findMany: vi.fn(async ({ where }: any) => (where.id ? [{ id: 1, title: "Meru View" }] : [{ id: 1, ownerId: 6, latitude: -3.33, longitude: 37.35 }, { id: 2, ownerId: 6, latitude: -3.34, longitude: 37.34 }, { id: 3, ownerId: 7, latitude: -4.33, longitude: 37.34 }])) },
     ...over,
   });
