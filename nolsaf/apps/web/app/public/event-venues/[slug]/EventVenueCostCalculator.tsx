@@ -181,7 +181,7 @@ export default function EventVenueCostCalculator({ venueSlug, offer, multiDayEst
             <ul>
               {bands.map(({ first, last, discount }) => (
                 <li key={first}>
-                  <span>{first === last ? first : `${first}–${last}`} days</span>
+                  <span>{first === last ? first : `${first} to ${last}`} days</span>
                   <strong>{discount > 0 ? `${discount}% off` : "Standard rate"}</strong>
                 </li>
               ))}

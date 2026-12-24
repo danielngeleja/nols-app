@@ -101,7 +101,7 @@ const loveTiers: Tier[] = [
 const config = {
   sleep: {
     label: 'Sleep Sanctuary',
-    sub: 'Reclaim natural sleep — verified calm environments across Tanzania',
+    sub: 'Reclaim natural sleep, verified calm environments across Tanzania',
     zone: 'Eastern · Northern · Lake · Central · Southern',
     Icon: Moon,
     iconColor: 'text-sky-300',
@@ -120,7 +120,7 @@ const config = {
   },
   love: {
     label: 'Love Restoration',
-    sub: 'Return to natural love — environments built for presence and peace',
+    sub: 'Return to natural love, environments built for presence and peace',
     zone: 'Eastern · Northern · Lake · Central · Southern',
     Icon: Heart,
     iconColor: 'text-amber-300',

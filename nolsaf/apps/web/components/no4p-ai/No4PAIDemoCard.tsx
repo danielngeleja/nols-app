@@ -171,9 +171,9 @@ export default function No4PAIDemoCard() {
         lower.includes("checkout") || lower.includes("check-out")
           ? "I can handle that. I’ll confirm the check-out window, request any late check-out approval, and send you a reminder before departure."
           : lower.includes("invoice") || lower.includes("claim")
-            ? "Got it. I’ll collect the documents, verify totals, and flag anything that needs approval—then mark it ready for payout."
+            ? "Got it. I’ll collect the documents, verify totals, and flag anything that needs approval, then mark it ready for payout."
             : lower.includes("auction") || lower.includes("route") || lower.includes("bid")
-              ? "I can submit your offer, validate constraints, and publish it to the route pool—then track ranking and award status."
+              ? "I can submit your offer, validate constraints, and publish it to the route pool, then track ranking and award status."
               : "Understood. I’ll take the next step and keep you updated in the timeline. If anything needs approval, I’ll ask first.";
 
       setChatMessages((m) => [...m, { id: `a-${Date.now()}`, role: "ai", text: reply }]);
@@ -346,7 +346,7 @@ export default function No4PAIDemoCard() {
                   <div className="mt-4 rounded-2xl border border-white/10 bg-slate-950/60 p-3">
                     <div className="text-xs font-semibold text-white/70">Outcome</div>
                     <div className="mt-1 text-sm text-white/85">
-                      A request is created, the property is notified, and the traveler gets a reminder—without leaving chat.
+                      A request is created, the property is notified, and the traveler gets a reminder, without leaving chat.
                     </div>
                     <div className="mt-2 text-xs text-white/55">If approvals are required, No4P AI asks before committing changes.</div>
                   </div>
@@ -435,7 +435,7 @@ export default function No4PAIDemoCard() {
                     </div>
                   </div>
 
-                  <p className="mt-4 text-xs text-white/50">Reminders can be SMS, email, in-app, or WhatsApp—based on your setup.</p>
+                  <p className="mt-4 text-xs text-white/50">Reminders can be SMS, email, in-app, or WhatsApp, based on your setup.</p>
                 </div>
               </div>
             </Panel>
@@ -541,7 +541,7 @@ export default function No4PAIDemoCard() {
                       <div className="mt-2 grid grid-cols-2 gap-3 text-xs text-white/70">
                         <div className="rounded-xl border border-white/10 bg-slate-950/60 p-2">
                           <div className="text-white/55">Pickup window</div>
-                          <div className="mt-0.5 font-semibold text-white/85">09:00–10:30</div>
+                          <div className="mt-0.5 font-semibold text-white/85">09:00 to 10:30</div>
                         </div>
                         <div className="rounded-xl border border-white/10 bg-slate-950/60 p-2">
                           <div className="text-white/55">Expected payout</div>
@@ -598,7 +598,7 @@ export default function No4PAIDemoCard() {
             </Panel>
           </div>
 
-          <p className="text-xs text-white/50">Sample UI — final integration screens can be customized to your workflow.</p>
+          <p className="text-xs text-white/50">Sample UI, final integration screens can be customized to your workflow.</p>
         </div>
       </div>
     </div>

@@ -384,7 +384,7 @@ export default function CountryTourismSiteList({
                         </div>
                       ) : loadError ? (
                         <div className="flex flex-col items-start gap-2 rounded-lg bg-rose-50 px-4 py-3">
-                          <p className="text-sm text-rose-700">{loadError} — unable to load properties.</p>
+                          <p className="text-sm text-rose-700">{loadError}, unable to load properties.</p>
                           <button
                             type="button"
                             onClick={() => retryLoad(siteSlug)}

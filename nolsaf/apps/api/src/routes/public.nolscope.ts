@@ -23,6 +23,8 @@ import { rateLimitWithRedis as rateLimit } from "../lib/redisRateLimitStore.js";
 import { nolscopeEstimateReference, resolveNolscopeEstimateReference } from '../lib/nolscopeEstimateReference.js';
 import { daysAhead, fareMultiplier, inForce, seasonRule, tripRules, type PriceRule } from '../lib/nolscopeRules.js';
 import { estimateVisitor, isPhoneApp, requestCountry } from '../lib/nolscopeVisitor.js';
+import { CHARGE_CATEGORY, isZanzibar, tripCharges } from '../lib/nolscopeCharges.js';
+import { answerWithoutDashes } from '../lib/plainDashes.js';
 
 const router = Router();
 
@@ -150,9 +152,6 @@ const PARK_CODE_ALIASES: Record<string, string> = {
 
 /** Kinds of place where a guide and a driver are tipped each day. */
 const SAFARI_TYPES = ['park', 'national-park', 'conservation-area', 'game-reserve'];
-
-/** Service charge percentage applied by NoLScope on top of the trip subtotal */
-const SERVICE_CHARGE_PCT = 5;
 
 // ─── helpers ──────────────────────────────────────────────────────────────────
 
@@ -307,16 +306,18 @@ const calculateEstimate = async (req: any, res: any, preview: boolean) => {
   const destCodes = destInputs.map((d) => d.code.toUpperCase());
 
   // ── fetch all reference data in parallel ────────────────────────────────────
-  const [destinations, visaRows, parkFees, allTransport, activityRows, pricingRules] = await Promise.all([
+  const [destinations, visaRows, gateRows, allTransport, activityRows, pricingRules] = await Promise.all([
     (prisma as any).tripDestination.findMany({ where: { destinationCode: { in: destCodes }, isActive: true } }),
     (prisma as any).visaFee.findMany({ where: { nationality: { in: [nationality, 'XX'] }, visaType: 'tourist', isActive: true } }),
-    (prisma as any).parkFee.findMany({ where: { isActive: true } }),
+    (prisma as any).parkFee.findMany({ where: { OR: [{ isActive: true }, { category: CHARGE_CATEGORY }] } }),
     (prisma as any).transportCostAverage.findMany({ where: { isActive: true } }),
     requestedActivityCodes.length > 0
       ? (prisma as any).activityCost.findMany({ where: { activityCode: { in: requestedActivityCodes }, isActive: true } })
       : Promise.resolve([]),
     (prisma as any).pricingRule.findMany({ where: { isActive: true }, orderBy: { priority: 'desc' } }),
   ]);
+
+  const parkFees = gateRows.filter((row: any) => row.category !== CHARGE_CATEGORY);
 
   // ── build lookup maps ────────────────────────────────────────────────────────
   const destMap    = new Map<string, any>(destinations.map((d: any) => [d.destinationCode, d]));
@@ -518,7 +519,7 @@ const calculateEstimate = async (req: any, res: any, preview: boolean) => {
         legCostAvg: r2(legAvg),
         requiresBooking: chosen.requiresBooking,
         bookingLeadDays: chosen.bookingLeadDays ?? undefined,
-        note: `Round-trip gateway transport: ${gateway} ↔ ${dest.destinationName}`,
+        note: `Transport both ways between ${gateway} and ${dest.destinationName}`,
       });
     }
   }
@@ -618,23 +619,25 @@ const calculateEstimate = async (req: any, res: any, preview: boolean) => {
   const tipsAvg = r2(guideTipsAvg + accommodationTipsAvg + activityTips);
   const tipsMax = r2(guideTipsMax + accommodationTipsMax + activityTips);
 
+  // ── government charges ── required on arrival, or paid where you stay
+  const charges = tripCharges(
+    gateRows.filter((row: any) => row.category === CHARGE_CATEGORY),
+    destInputs.map((d) => ({ zanzibar: isZanzibar(destMap.get(d.code.toUpperCase())), nights: d.days })),
+    nationality, adults, children,
+  );
+
   // ── travel insurance (recommended) ────────────────────────────────────────────
   // Typically 5-7% of trip cost, covers medical, cancellation, luggage, safari incidents
-  const baseSubtotal = visaTotal + pfAvg + trAvg + acAvg + accAvg;
+  // A visitor who must buy the government policy is not charged for a second one.
+  const baseSubtotal = charges.insured ? 0 : visaTotal + pfAvg + trAvg + acAvg + accAvg;
   const insuranceMin = r2(baseSubtotal * 0.05);  // 5%
   const insuranceAvg = r2(baseSubtotal * 0.06);  // 6%
   const insuranceMax = r2(baseSubtotal * 0.07);  // 7%
 
-  // ── service charge ────────────────────────────────────────────────────────────
-  const subtotalAvgRaw = visaTotal + pfAvg + trAvg + acAvg + accAvg + tipsAvg + insuranceAvg;
-  const scAvg = subtotalAvgRaw * (SERVICE_CHARGE_PCT / 100);
-  const scMin = (visaTotal + pfMin + trMin + acMin + accMin + tipsMin + insuranceMin) * (SERVICE_CHARGE_PCT / 100);
-  const scMax = (visaTotal + pfMax + trMax + acMax + accMax + tipsMax + insuranceMax) * (SERVICE_CHARGE_PCT / 100);
-
   // ── totals ────────────────────────────────────────────────────────────────────
-  const totalMin = r2(visaTotal + pfMin + trMin + acMin + accMin + tipsMin + insuranceMin + scMin);
-  const totalAvg = r2(visaTotal + pfAvg + trAvg + acAvg + accAvg + tipsAvg + insuranceAvg + scAvg);
-  const totalMax = r2(visaTotal + pfMax + trMax + acMax + accMax + tipsMax + insuranceMax + scMax);
+  const totalMin = r2(visaTotal + pfMin + trMin + acMin + accMin + tipsMin + insuranceMin + charges.total);
+  const totalAvg = r2(visaTotal + pfAvg + trAvg + acAvg + accAvg + tipsAvg + insuranceAvg + charges.total);
+  const totalMax = r2(visaTotal + pfMax + trMax + acMax + accMax + tipsMax + insuranceMax + charges.total);
   const perAdultAvg = r2(totalAvg / adults);
 
   // Confidence: lower if some transport legs have no data
@@ -737,12 +740,10 @@ const calculateEstimate = async (req: any, res: any, preview: boolean) => {
         note:   'Highly recommended. Covers medical emergencies, trip cancellation, lost luggage, and safari-related incidents.',
       },
 
-      serviceCharge: {
-        percent: SERVICE_CHARGE_PCT,
-        total:   r2(scAvg),
-        range:   { min: r2(scMin), max: r2(scMax) },
-        note:    'NoLScope planning fee applied to total trip cost',
-      },
+      governmentCharges: { total: charges.total, range: { min: charges.total, max: charges.total }, detail: charges.detail, note: charges.note },
+
+      // NoLSAF adds no fee. Kept at zero for phone apps that still read it.
+      serviceCharge: { percent: 0, total: 0, range: { min: 0, max: 0 } },
     },
 
     totalMin,
@@ -910,6 +911,7 @@ const getEstimate = async (req: any, res: any) => {
 
 // ─── register routes ──────────────────────────────────────────────────────────
 
+router.use(answerWithoutDashes);
 router.get('/destinations',          limitNolScopeList, asyncHandler(listDestinations));
 router.get('/visa-fee/:nationality', limitNolScopeList, asyncHandler(getVisaFee));
 router.get('/activities',            limitNolScopeList, asyncHandler(listActivities));

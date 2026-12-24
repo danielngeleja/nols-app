@@ -16,7 +16,7 @@ export default function VerifiedIcon({ href, size = 8, className = '', ariaLabel
   const h = `h-${size}`;
 
   // fallback aria label
-  const label = ariaLabel || 'Verified — view details';
+  const label = ariaLabel || 'Verified, view details';
 
   const inner = (
     <span

@@ -210,7 +210,7 @@ export function buildEstimatePrintHtml(d: EstimatePrintInput) {
       <div class="sectionHead"><span class="sectionNumber">✓</span><div><h2>About this estimate</h2><p>How to use it, and how to check it.</p></div></div>
       <div class="certificationGrid" style="grid-template-columns:112px minmax(0,1fr)">
         <div class="verificationCard">${d.qrDataUrl ? `<img src="${escapeAttr(d.qrDataUrl)}" alt="Scan to open NoLScope" />` : ""}<strong>Plan again</strong><code>${e(d.reference)}</code></div>
-        <div class="certificationCopy"><strong>An estimate, not a quote</strong>Prices come from official tariffs and verified operator rates, maintained by the NoLSAF Research Team. Final prices can change with availability, exchange rates and operator pricing at the time of booking. Book verified stays and tours on NoLSAF to lock in prices. Scan the code or visit ${e(d.verifyUrl)} to build a new estimate.</div>
+        <div class="certificationCopy"><strong>An estimate, not a quote</strong>Prices come from official tariffs and verified operator rates, maintained by the NoLSAF Research Team. Final prices can change with availability, exchange rates and operator pricing at the time of booking. Stays, transport and activities are average prices, and the final bill shows the tax. NoLSAF adds no fee to an estimate. Book verified stays and tours on NoLSAF to lock in prices. Scan the code or visit ${e(d.verifyUrl)} to build a new estimate.</div>
       </div>
       <div class="documentFooter"><span>NoLSAF · NoLScope trip cost estimator</span><span>${e(d.reference)}</span></div>
     </section>`;

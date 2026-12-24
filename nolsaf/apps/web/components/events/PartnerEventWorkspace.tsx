@@ -326,7 +326,7 @@ function Assignment({ request, reload }: { request: Detail; reload: () => void }
 }
 
 function VenueRules({ terms }: { terms: EventTerms }) {
-  const hours = terms.earliestStart && terms.latestEnd ? `${terms.earliestStart}–${endLabel(terms.earliestStart, terms.latestEnd)}` : null;
+  const hours = terms.earliestStart && terms.latestEnd ? `${terms.earliestStart} to ${endLabel(terms.earliestStart, terms.latestEnd)}` : null;
   const quietFrom = terms.noiseCutoff ? endLabel(terms.earliestStart, terms.noiseCutoff) : null;
   const groups = [
     { label: "Restricted", items: ALLOWED.filter(({ key }) => terms.allowed?.[key] === false), icon: CircleAlert, color: "text-amber-800" },

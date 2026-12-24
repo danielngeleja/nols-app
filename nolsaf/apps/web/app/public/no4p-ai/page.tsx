@@ -19,7 +19,7 @@ export const metadata: Metadata = {
   title: "No4P AI",
   alternates: { canonical: `${SITE_URL}/public/no4p-ai` },
   description:
-    "No4P AI is the intelligence layer inside NoLS Africa—designed to help customers, owners, and drivers use sophisticated technology while pursuing their goals.",
+    "No4P AI is the intelligence layer inside NoLS Africa, designed to help customers, owners, and drivers use sophisticated technology while pursuing their goals.",
 };
 
 function GlowCard({
@@ -206,7 +206,7 @@ export default function No4PAIPage() {
                     Built for every role in the journey
                   </h2>
                   <p className="mt-2 max-w-2xl text-sm leading-6 text-white/70">
-                    No4P AI strengthens the experience for guests, operators, and the mobility layer—without adding complexity.
+                    No4P AI strengthens the experience for guests, operators, and the mobility layer, without adding complexity.
                   </p>
                 </div>
               </div>
@@ -262,7 +262,7 @@ export default function No4PAIPage() {
                 <div className="rounded-3xl border border-white/10 bg-slate-950 p-6">
                   <h3 className="text-lg font-semibold text-white">Integrations that feel native</h3>
                   <p className="mt-2 text-sm leading-6 text-white/70">
-                    No4P AI connects conversations, reminders, accounting, and route auctions into one operating layer—so actions don’t get lost across tools.
+                    No4P AI connects conversations, reminders, accounting, and route auctions into one operating layer, so actions don’t get lost across tools.
                   </p>
                   <ul className="mt-4 space-y-2 text-sm text-white/80">
                     <li className="flex gap-2"><span className="mt-1.5 h-1.5 w-1.5 rounded-full bg-emerald-400" /><span>Chat that resolves issues and escalates cleanly when needed.</span></li>
@@ -281,7 +281,7 @@ export default function No4PAIPage() {
                   Capabilities that show technological advancement
                 </h2>
                 <p className="mt-2 max-w-2xl text-sm leading-6 text-white/70">
-                  Designed to look premium and feel practical—these are the kinds of integrations that make NoLSAF more intelligent at scale.
+                  Designed to look premium and feel practical. These are the kinds of integrations that make NoLSAF more intelligent at scale.
                 </p>
 
                 <div className="mt-8 grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-6">
@@ -379,7 +379,7 @@ export default function No4PAIPage() {
                   subtitle="Assist, don’t replace"
                   icon={<Users className="h-5 w-5" />}
                 >
-                  AI supports decisions—your team stays in control of outcomes.
+                  AI supports decisions. Your team stays in control of outcomes.
                 </GlowCard>
               </div>
 

@@ -921,7 +921,7 @@ export default function TourPaymentPage() {
             {paymentCooldownSeconds > 0 && paymentStatus !== "pending" && (
               <div className="rounded-xl bg-amber-50 border border-amber-200 px-4 py-3 flex items-center gap-2 text-sm text-amber-700">
                 <Clock3 className="w-4 h-4 flex-shrink-0" />
-                Too many attempts — retry in {paymentCooldownSeconds}s
+                Too many attempts, retry in {paymentCooldownSeconds}s
               </div>
             )}
 

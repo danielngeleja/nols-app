@@ -12,6 +12,7 @@
  */
 
 import NolScopeGateway from "./NolScopeGateway";
+import NolScopeActivities, { type ActivityPlace } from "@/components/NolScopeActivities";
 import DatePickerField from "@/components/DatePickerField";
 import { openAdminReportPrintWindow, renderAndPrintAdminReport, updateAdminReportPrintWindowStatus } from "@/lib/adminReportPrint";
 import { useIsoCountries } from "@/lib/isoCountries";
@@ -52,13 +53,13 @@ import {
   Check,
   CheckCircle2,
   ChevronDown,
-  Clock,
   Copy,
   Download,
   FileCheck,
   Globe,
   HandCoins,
   Info,
+  Landmark,
   Loader2,
   MapPin,
   Minus,
@@ -80,7 +81,6 @@ import {
   TriangleAlert,
   Users,
   Waves,
-  X,
 } from "lucide-react";
 
 // ─── Types ─────────────────────────────────────────────────────────────────────
@@ -153,7 +153,8 @@ interface EstimateResult {
     accommodation: BreakdownItem;
     tips: BreakdownItem & { percent?: number };
     travelInsurance: BreakdownItem & { percent?: number };
-    serviceCharge: BreakdownItem & { percent?: number };
+    governmentCharges?: BreakdownItem;
+    serviceCharge: BreakdownItem;
   };
   totalMin: number;
   totalAvg: number;
@@ -212,6 +213,7 @@ const CATEGORY_ICONS: Record<CategoryKey, typeof Globe> = {
   accommodation: BedDouble,
   tips: HandCoins,
   travelInsurance: Shield,
+  governmentCharges: Landmark,
   serviceCharge: Receipt,
 };
 
@@ -243,16 +245,6 @@ function destLook(dest: Destination): { Icon: typeof Globe; hex: string } {
 }
 
 /** Each kind of activity keeps one colour everywhere it appears. */
-function categoryLook(category: string): { hex: string } {
-  const c = category.toLowerCase();
-  if (c.includes("safari") || c.includes("wildlife") || c.includes("game")) return { hex: "#d97706" };
-  if (c.includes("water") || c.includes("marine") || c.includes("beach") || c.includes("div")) return { hex: "#0284c7" };
-  if (c.includes("cultur") || c.includes("heritage") || c.includes("history")) return { hex: "#e11d48" };
-  if (c.includes("adventure") || c.includes("hik") || c.includes("trek") || c.includes("climb")) return { hex: "#7c3aed" };
-  if (c.includes("food") || c.includes("culinary")) return { hex: "#ea580c" };
-  return { hex: "#475569" };
-}
-
 function confidenceLabel(c: number) {
   const text = confidenceText(c);
   if (c >= 0.8) return { text, tone: "text-emerald-300" };
@@ -284,14 +276,13 @@ export default function NolScopeEstimator() {
   // Step 1: destinations
   const [destinations, setDestinations] = useState<DestinationEntry[]>([]);
   const [availableDests, setAvailableDests] = useState<Destination[]>([]);
-  const [showSeasons, setShowSeasons] = useState(false);
+  const [showSeasons, setShowSeasons] = useState(true);
   const [loadingDests, setLoadingDests] = useState(true);
 
   // Step 2: activities
   const [availableActivities, setAvailableActivities] = useState<Activity[]>([]);
   const [loadingActs, setLoadingActs] = useState(false);
   const [selectedActivities, setSelectedActivities] = useState<string[]>([]);
-  const [activityFilter, setActivityFilter] = useState<string>("all");
 
   // Step 3: style
   const [tier, setTier] = useState("standard");
@@ -457,38 +448,17 @@ export default function NolScopeEstimator() {
   const totalNights = destinations.reduce((s, d) => s + d.days, 0);
   const travellers = adults + children;
 
-  const activitiesByDestination = useMemo(
-    () =>
-      destinations
-        .map((dest) => {
-          const code = dest.code.toUpperCase();
-          const activities = availableActivities.filter((a) =>
-            (a.destinationCodes ?? []).some((c) => String(c).toUpperCase() === code)
-          );
-          return {
-            code,
-            days: dest.days,
-            name: destByCode.get(code)?.name ?? cleanLabel(code),
-            activities,
-            selectedCount: activities.filter((a) => selectedActivities.includes(a.code)).length,
-          };
-        })
-        .filter((g) => g.activities.length > 0),
-    [availableActivities, destByCode, destinations, selectedActivities]
+  // Every stop is kept, with or without activities, so the days read as one trip.
+  const activityPlaces = useMemo<ActivityPlace[]>(
+    () => destinations.map((dest) => {
+      const code = dest.code.toUpperCase(), known = destByCode.get(code);
+      return {
+        code, days: dest.days, name: known?.name ?? cleanLabel(code), kind: known?.destinationType ?? "",
+        activities: availableActivities.filter((a) => (a.destinationCodes ?? []).some((c) => String(c).toUpperCase() === code)).map((a) => ({ ...a, total: activityTotal(a, adults) })),
+      };
+    }),
+    [availableActivities, destByCode, destinations, adults]
   );
-
-  // Kinds of activity on offer for this route, with counts, for the filter chips
-  const activityCategories = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const a of availableActivities) counts.set(a.category || "Other", (counts.get(a.category || "Other") || 0) + 1);
-    return [...counts.entries()].sort((a, b) => b[1] - a[1]).map(([key, count]) => ({ key, label: cleanLabel(key), count }));
-  }, [availableActivities]);
-
-  // A filter left over from another route falls back to All
-  useEffect(() => {
-    if (activityFilter === "__chosen" && selectedActivities.length) return;
-    if (activityFilter !== "all" && !activityCategories.some((c) => c.key === activityFilter)) setActivityFilter("all");
-  }, [activityCategories, activityFilter, selectedActivities.length]);
 
   const selectedActivityCost = useMemo(
     () =>
@@ -755,7 +725,7 @@ export default function NolScopeEstimator() {
                 </span>
                 <button type="button" aria-expanded={showSeasons} onClick={() => setShowSeasons(v => !v)}
                   className="inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-md border border-solid border-slate-200 bg-white px-3 text-xs font-semibold text-[#02665e] transition-colors hover:bg-emerald-50">
-                  <Calendar size={15} aria-hidden />{showSeasons ? "Hide calendar" : "Compare months"}
+                  <Calendar size={15} aria-hidden />{showSeasons ? "Hide calendar" : "Show calendar"}
                   <ChevronDown size={14} className={`motion-safe:transition-transform ${showSeasons ? "rotate-180" : ""}`} />
                 </button>
               </div>
@@ -832,107 +802,14 @@ export default function NolScopeEstimator() {
                     <div key={i} className="h-20 animate-pulse rounded-md bg-slate-100" />
                   ))}
                 </div>
-              ) : activitiesByDestination.length === 0 ? (
+              ) : !activityPlaces.some((one) => one.activities.length) ? (
                 <div className="rounded-lg border border-dashed border-slate-300 px-5 py-10 text-center">
                   <Sparkles className="mx-auto h-6 w-6 text-slate-300" />
                   <p className="m-0 mt-2 text-[14px] font-semibold text-slate-800">No activities listed for these places yet</p>
                   <p className="m-0 mt-1 text-[13px] text-slate-500">Continue for the base trip cost.</p>
                 </div>
               ) : (
-                <>
-                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-[#edf8f4] px-3 py-2 text-[#07584f]">
-                    <div aria-live="polite" aria-atomic="true">
-                      <p className="m-0 text-sm font-semibold">
-                        {selectedActivities.length
-                          ? `${selectedActivities.length} selected · ${fmtUSD(selectedActivityCost)} estimated`
-                          : "No activities added"}
-                      </p>
-                      <p className="m-0 text-xs leading-5">
-                        Base prices for {adults} adult{adults === 1 ? "" : "s"} before seasonal adjustments.
-                      </p>
-                    </div>
-                    {selectedActivities.length ? (
-                      <button type="button" onClick={() => { setSelectedActivities([]); setActivityFilter("all"); }}
-                        className="inline-flex min-h-9 cursor-pointer items-center gap-1 rounded border-0 bg-transparent px-2 text-xs font-semibold text-[#07584f] hover:bg-white">
-                        <X size={14} aria-hidden /> Clear all
-                      </button>
-                    ) : (
-                      <button type="button" onClick={goNext} className="inline-flex min-h-9 cursor-pointer items-center gap-1 rounded border-0 bg-transparent px-2 text-xs font-semibold text-[#07584f] hover:bg-white">
-                        Skip activities <ArrowRight size={14} aria-hidden />
-                      </button>
-                    )}
-                  </div>
-                  {(activityCategories.length > 1 || selectedActivities.length > 0) && (
-                    <div className="flex flex-wrap gap-1.5" role="group" aria-label="Filter activities">
-                      {[{ key: "all", label: "All", count: availableActivities.length },
-                        ...activityCategories,
-                        ...(selectedActivities.length ? [{ key: "__chosen", label: "Selected", count: selectedActivities.length }] : [])
-                      ].map(c => (
-                        <button key={c.key} type="button" aria-pressed={activityFilter === c.key} onClick={() => setActivityFilter(c.key)}
-                          className="inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-md border-0 bg-slate-100 px-2.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-200 aria-pressed:bg-[#02665e] aria-pressed:text-white">
-                          {c.key === "__chosen" && <Check size={13} aria-hidden />}
-                          {c.label} <span className="font-normal tabular-nums">{c.count}</span>
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                  <div className="space-y-5">
-                    {activitiesByDestination.map(group => {
-                      const shown = group.activities.filter(a => activityFilter === "__chosen"
-                        ? selectedActivities.includes(a.code)
-                        : activityFilter === "all" || (a.category || "Other") === activityFilter);
-                      if (!shown.length) return null;
-                      return (
-                        <section key={group.code} aria-label={group.name}>
-                          <div className="mb-2 flex flex-wrap items-center justify-between gap-1">
-                            <h3 className="m-0 flex items-center gap-1.5 text-sm font-semibold text-slate-900">
-                              <MapPin size={15} className="shrink-0 text-[#02665e]" aria-hidden />{group.name}
-                            </h3>
-                            <span className="text-xs text-slate-600">
-                              {group.days} {group.days === 1 ? "night" : "nights"}
-                              {group.selectedCount > 0 && <strong className="text-[#02665e]"> · {group.selectedCount} selected</strong>}
-                            </span>
-                          </div>
-                          <ul className="m-0 list-none overflow-hidden rounded-md border border-solid border-slate-200 p-0">
-                            {shown.map(act => {
-                              const selected = selectedActivities.includes(act.code);
-                              const unit = act.priceUnit === "per-vehicle" ? "vehicle" : act.priceUnit === "per-group" ? "group" : "adult";
-                              return (
-                                <li key={act.code} className={`border-0 border-t border-solid border-slate-200 first:border-t-0 motion-safe:transition-colors ${selected ? "bg-[#f0faf6]" : "bg-white hover:bg-slate-50"}`}>
-                                  <label className="flex cursor-pointer items-start gap-2.5 px-3 py-3">
-                                    <input type="checkbox" className="peer sr-only" checked={selected}
-                                      onChange={() => setSelectedActivities(prev => prev.includes(act.code) ? prev.filter(c => c !== act.code) : [...prev, act.code])} />
-                                    <span aria-hidden className={`mt-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded border border-solid peer-focus-visible:ring-2 peer-focus-visible:ring-[#02665e] peer-focus-visible:ring-offset-2 ${selected ? "border-[#02665e] bg-[#02665e] text-white" : "border-slate-300 bg-white text-[#02665e]"}`}>
-                                      {selected ? <Check size={14} strokeWidth={3} /> : <Plus size={14} />}
-                                    </span>
-                                    <span className="min-w-0 flex-1">
-                                      <span className="block text-[13.5px] font-semibold leading-snug text-slate-900">{act.name}</span>
-                                      <span className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-600">
-                                        <span className="inline-flex items-center gap-1.5"><span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: categoryLook(act.category).hex }} />{cleanLabel(act.category || "Activity")}</span>
-                                        {act.duration && <span className="inline-flex items-center gap-1"><Clock size={12} aria-hidden />{act.duration}</span>}
-                                      </span>
-                                    </span>
-                                    <span className="shrink-0 text-right">
-                                      <strong className="block text-sm tabular-nums text-[#07584f]">{fmtUSD(activityTotal(act, adults))}</strong>
-                                      <span className="block text-[11px] text-slate-600">{unit === "adult" && adults > 1 ? `${adults} × ${fmtUSD(act.basePrice)}` : `per ${unit}`}</span>
-                                    </span>
-                                  </label>
-                                  {act.description && <details className="group -mt-2 pb-2 pl-[42px] pr-3">
-                                    <summary className="inline-flex min-h-7 cursor-pointer list-none items-center gap-1 text-xs font-medium text-[#02665e] [&::-webkit-details-marker]:hidden">
-                                      Details <span className="sr-only">for {act.name}</span>
-                                      <ChevronDown size={13} aria-hidden className="motion-safe:transition-transform group-open:rotate-180" />
-                                    </summary>
-                                    <p className="m-0 pb-1 text-xs leading-5 text-slate-600">{act.description}</p>
-                                  </details>}
-                                </li>
-                              );
-                            })}
-                          </ul>
-                        </section>
-                      );
-                    })}
-                  </div>
-                </>
+                <NolScopeActivities places={activityPlaces} chosen={selectedActivities} adults={adults} onChange={setSelectedActivities} />
               )}
             </StepPanel>
           )}
@@ -1884,7 +1761,7 @@ function ResultView({
           ))}
         </div>
         <p className="m-0 mt-3 text-[12px] leading-relaxed text-slate-600">
-          Sources: TANAPA official rates, Tanzania Immigration and operator market surveys, maintained by the NoLSAF Research Team. Final prices can change with availability, exchange rates and operator pricing.
+          Sources: TANAPA official rates, Tanzania Immigration and operator market surveys, maintained by the NoLSAF Research Team. Final prices can change with availability, exchange rates and operator pricing. Stays, transport and activities are average prices, and your final bill shows the tax.
         </p>
       </div>
 
@@ -2144,11 +2021,12 @@ function CategoryDetail({ cat, result, nameOf }: { cat: CategoryKey; result: Est
     );
   }
 
+  const rows = (b.governmentCharges?.detail ?? []) as Array<{ name: string; nights: number | null; adult: number; child: number; total: number }>;
   return (
     <div>
-      <DetailGrid rows={[["Planning fee", `${b.serviceCharge.percent ?? 5}% of the trip cost`]]} />
-      {Range}
-      <Note text={b.serviceCharge.note} />
+      <DetailGrid rows={rows.map((one) => [one.name, `${fmtUSD(one.adult)} per adult${one.nights ? `, ${one.nights} ${one.nights === 1 ? "night" : "nights"}` : ""}${one.child ? `, ${fmtUSD(one.child)} per child` : ""}`])} />
+      <Note text="Set by the government. NoLSAF adds no fee." />
+      <Note text={b.governmentCharges?.note} />
     </div>
   );
 }

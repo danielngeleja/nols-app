@@ -10,7 +10,7 @@ export default function DriverSwitchOffline({ className = "" }: { className?: st
           <Power className="h-4 w-4" />
         </div>
         <div className="flex-1 text-left">
-          <div className="font-medium text-gray-900">You&apos;re now offline — you will not receive new ride assignments</div>
+          <div className="font-medium text-gray-900">You&apos;re now offline. You will not receive new ride assignments</div>
           <div className="mt-1 text-xs text-gray-700">Take a break, check your vehicle, and contact support if you need assistance.</div>
         </div>
       </div>

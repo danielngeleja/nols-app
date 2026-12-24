@@ -34,7 +34,7 @@ export default function RatesDesk({ opening, onOpen, usage }: { opening: Opening
   }, []);
   useEffect(() => { for (const one of TABLES) void load(one.key); }, [load]);
 
-  const isOld = (row: Row, key: TableKey = here.key) => key !== "sites" && key !== "rules" && row.isActive !== false && (daysSince(row[table(key)!.checked]) ?? 0) >= OLD_AFTER_DAYS;
+  const isOld = (row: Row, key: TableKey = here.key) => (key === "charges" && row.adultForeignerFee == null) || key !== "sites" && key !== "rules" && row.isActive !== false && (daysSince(row[table(key)!.checked]) ?? (key === "charges" ? Infinity : 0)) >= OLD_AFTER_DAYS;
   const asked = useMemo(() => {
     const list = here.key === "places" ? usage?.places : here.key === "visas" ? usage?.countries : null;
     return list ? new Map(list.map((one) => [one.code, one.count])) : null;
@@ -79,7 +79,7 @@ export default function RatesDesk({ opening, onOpen, usage }: { opening: Opening
                     <span className={css.who}><b>{here.name(row)}</b><small>{here.under(row)}</small></span>
                     {here.facts.map(([label, text]) => <span key={label} className={css.fact}><b>{text(row)}</b><small>{label}</small></span>)}
                     <span className={css.fact}>{asked ? <><b>{askedFor(row) || "Not yet"}</b><small>Asked for</small></> : null}</span>
-                    <span className={css.fact} data-old={isOld(row) || undefined}><b>{day(row[here.checked])}</b><small>Checked</small></span>
+                    <span className={css.fact} data-old={isOld(row) || undefined}><b>{row[here.checked] ? day(row[here.checked]) : "Never"}</b><small>Checked</small></span>
                     <ChevronRight aria-hidden />
                   </button>
                   {"isActive" in row && <button type="button" role="switch" aria-checked={row.isActive} disabled={turning === row.id} className={css.switch} onClick={() => void flip(row)} aria-label={`Use ${here.name(row)} in estimates`} title={row.isActive ? "Used in estimates" : "Left out of estimates"}><i aria-hidden /></button>}

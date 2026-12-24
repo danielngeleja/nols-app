@@ -55,4 +55,12 @@ describe("public NoLScope estimate", () => {
     expect((await request(app).post("/preview").send(ask("ZANZIBAR", "01"))).status).toBe(200);
     expect(db.create).not.toHaveBeenCalled();
   });
+  it("adds no fee of its own, and one insurance only", async () => {
+    const { breakdown: b, totalAvg } = (await request(app).post("/estimate").send(ask("ZANZIBAR", "03", 2))).body, kenyan = (await request(app).post("/estimate").send({ ...ask("SERENGETI", "03"), nationality: "KE" })).body.breakdown;
+    expect([b.serviceCharge.total, b.governmentCharges.total, b.travelInsurance.total]).toEqual([0, 88, 0]);
+    expect(b.governmentCharges.note).toContain("not in this total");
+    expect(totalAvg).toBeCloseTo(Object.values(b).reduce((sum: number, one: any) => sum + (one.total ?? 0), 0), 1);
+    expect(kenyan.governmentCharges.total).toBe(0);
+    expect(kenyan.travelInsurance.total).toBeGreaterThan(0);
+  });
 });

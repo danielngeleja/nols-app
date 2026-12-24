@@ -109,7 +109,7 @@ export default function IncomingRequestsButton({ className = '' }: { className?:
     <div className={className}>
       <button
         onClick={onClick}
-        title={count > 0 ? `${count} incoming` : 'No incoming requests — view recent'}
+        title={count > 0 ? `${count} incoming` : 'No incoming requests, view recent'}
         className={`inline-flex items-center gap-2 px-3 py-2 rounded-full border shadow-sm bg-white text-sm focus:outline-none focus:ring-2 focus:ring-offset-2 ${pulse && count > 0 ? 'nols-zoom' : ''}`}
       >
         <Bell className="h-5 w-5 text-gray-700" />

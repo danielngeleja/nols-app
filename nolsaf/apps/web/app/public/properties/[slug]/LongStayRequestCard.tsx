@@ -97,7 +97,7 @@ export default function LongStayRequestCard({ propertySlug, propertyTitle, longS
   const allowedDays = longStay.startsByTerm?.[term];
   const validMoveIn = moveIn >= earliest && moveIn <= latest && (!allowedDays || allowedDays.includes(moveIn));
   const stayLength = longStay.maxTermMonths && longStay.maxTermMonths !== longStay.minTermMonths
-    ? `${longStay.minTermMonths}–${longStay.maxTermMonths} months`
+    ? `${longStay.minTermMonths} to ${longStay.maxTermMonths} months`
     : `${longStay.minTermMonths} months${longStay.maxTermMonths ? "" : " minimum"}`;
   const matchingPricing = pricing?.propertySlug === propertySlug && pricing.term === term ? pricing : null;
   const quote = matchingPricing?.quote ?? null;

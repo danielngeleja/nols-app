@@ -66,6 +66,8 @@ export const ESTIMATE_CATEGORIES = [
   { key: "accommodation", label: "Accommodation", hex: "#ec4899" },
   { key: "tips", label: "Tips and gratuities", hex: "#f97316" },
   { key: "travelInsurance", label: "Travel insurance", hex: "#06b6d4" },
+  { key: "governmentCharges", label: "Government charges", hex: "#475569" },
+  // Only in estimates saved before 2026-12-25, so their total still adds up.
   { key: "serviceCharge", label: "Planning fee", hex: "#64748b" },
 ] as const;
 
@@ -196,6 +198,7 @@ export function estimateInsights(result: Pick<ReportEstimate, "breakdown">, name
   transportLegs
     .filter((l) => l.status === "no-data")
     .forEach((l) => insights.push(l.note || `No fare on record between ${nameOf(l.from)} and ${nameOf(l.to)}. Confirm with an operator.`));
+  if (result.breakdown?.governmentCharges?.note) insights.push(result.breakdown.governmentCharges.note);
   if (result.breakdown?.parkFees?.note) insights.push(result.breakdown.parkFees.note);
   return insights;
 }

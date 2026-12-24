@@ -123,7 +123,7 @@ function ApprovedPropertyPager({
   return (
     <nav className={`mt-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-solid border-slate-200 bg-slate-50/70 px-3 py-3 sm:px-4 ${className}`} aria-label="Approved property pages">
       <p className="m-0 text-xs text-slate-600">
-        Showing <strong className="tabular-nums text-slate-900">{first}–{last}</strong> of <strong className="tabular-nums text-slate-900">{total}</strong> approved {total === 1 ? "stay" : "stays"}
+        Showing <strong className="tabular-nums text-slate-900">{first} to {last}</strong> of <strong className="tabular-nums text-slate-900">{total}</strong> approved {total === 1 ? "stay" : "stays"}
       </p>
       <div className="flex flex-wrap items-center gap-1.5">
         <button type="button" onClick={() => onPage(currentPage - 1)} disabled={currentPage <= 1} aria-label="Previous page" className={navButton}>
@@ -193,11 +193,11 @@ const AMENITY_GROUPS: Array<{ title: string; items: Amenity[] }> = [
 
 const PRICE_BUCKETS: Array<{ label: string; min: number | null; max: number | null }> = [
   { label: "Any", min: null, max: null },
-  { label: "5k–20k", min: 5_000, max: 20_000 },
-  { label: "20k–40k", min: 20_000, max: 40_000 },
-  { label: "40k–80k", min: 40_000, max: 80_000 },
-  { label: "80k–100k", min: 80_000, max: 100_000 },
-  { label: "100k–400k", min: 100_000, max: 400_000 },
+  { label: "5k to 20k", min: 5_000, max: 20_000 },
+  { label: "20k to 40k", min: 20_000, max: 40_000 },
+  { label: "40k to 80k", min: 40_000, max: 80_000 },
+  { label: "80k to 100k", min: 80_000, max: 100_000 },
+  { label: "100k to 400k", min: 100_000, max: 400_000 },
   { label: "400k+", min: 400_000, max: null }, // "any million"
 ] as const;
 
@@ -675,7 +675,7 @@ export default function PropertiesPage() {
     if (city) chips.push({ key: "city", label: `City: ${city}`, onRemove: () => remove(["city"]) });
     const minPrice = getParam(qp, "minPrice");
     const maxPrice = getParam(qp, "maxPrice");
-    if (minPrice || maxPrice) chips.push({ key: "price", label: `Price: ${minPrice || "0"}–${maxPrice || "∞"}`, onRemove: () => remove(["minPrice", "maxPrice"]) });
+    if (minPrice || maxPrice) chips.push({ key: "price", label: `Price: ${minPrice || "0"} to ${maxPrice || "∞"}`, onRemove: () => remove(["minPrice", "maxPrice"]) });
     const types = parseTypesParam(qp);
     if (types.length) chips.push({ key: "types", label: types.map((type) => PROPERTY_TYPES.find((row) => row.key === type)?.label ?? type).join(", "), onRemove: () => remove(["types", "type", "bedrooms"]) });
     const bedrooms = homeSizeName(getParam(qp, "bedrooms"));
@@ -1359,7 +1359,7 @@ export default function PropertiesPage() {
                 <div>
                   <p className="text-sm font-semibold text-slate-800">Properties are on the way</p>
                   <p className="text-xs text-slate-500 leading-relaxed mt-0.5">
-                    We&apos;re verifying and onboarding quality stays across Tanzania, Kenya, Zanzibar, and more. Be among the first — register as an owner or driver today.
+                    We&apos;re verifying and onboarding quality stays across Tanzania, Kenya, Zanzibar, and more. Be among the first. Register as an owner or driver today.
                   </p>
                 </div>
               </motion.div>

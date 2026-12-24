@@ -122,23 +122,23 @@ function VehicleIcon({ type }: { type?: string }) {
 const AWARD_MESSAGES: { headline: string; body: string }[] = [
   {
     headline: "You've been chosen. Now shine.",
-    body: "Not every driver makes the cut — but you did. Your consistency, professionalism, and dedication earned you this trip. Go deliver something unforgettable.",
+    body: "Not every driver makes the cut, but you did. Your consistency, professionalism, and dedication earned you this trip. Go deliver something unforgettable.",
   },
   {
     headline: "This trip belongs to you.",
-    body: "Out of every available driver, the system picked you. That's not luck — that's your track record doing the talking. Make every kilometre count.",
+    body: "Out of every available driver, the system picked you. That's not luck. That's your track record doing the talking. Make every kilometre count.",
   },
   {
     headline: "The best drivers earn the best trips.",
     body: "You've worked hard to build your reputation, and it shows. This awarded trip is proof that excellence gets noticed. Go make it count.",
   },
   {
-    headline: "Congratulations — you earned this.",
+    headline: "Congratulations, you earned this.",
     body: "Only drivers with the right scores, ratings, and reliability unlock awarded trips. You're one of them. Step up, show up, and deliver greatness.",
   },
   {
     headline: "Awarded. That says it all.",
-    body: "An awarded trip means the platform trusts you with something important. A passenger is counting on you — and you've already proven you're up for it.",
+    body: "An awarded trip means the platform trusts you with something important. A passenger is counting on you, and you've already proven you're up for it.",
   },
 ];
 
@@ -508,7 +508,7 @@ export default function AwardedTripCard({
                       </span>
                     </div>
                     <div className="mt-1 text-[11px] text-white/45 leading-relaxed">
-                      Awarded trips are reserved for drivers with outstanding performance. Your dedication, reliability, and professionalism got you here — now go make this trip exceptional.
+                      Awarded trips are reserved for drivers with outstanding performance. Your dedication, reliability, and professionalism got you here. Now go make this trip exceptional.
                     </div>
                   </div>
                 </div>

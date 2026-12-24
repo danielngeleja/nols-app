@@ -1781,7 +1781,7 @@ function RoomQuickViewModal({
       className="fixed inset-0 z-[90] flex items-center justify-center p-4"
       role="dialog"
       aria-modal="true"
-      aria-label={`Quick booking — ${roomType}`}
+      aria-label={`Quick booking, ${roomType}`}
     >
       {/* Backdrop — clicking while picker is open closes picker, otherwise closes modal */}
       <div

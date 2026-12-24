@@ -91,7 +91,7 @@ export default function RatePopup({ table, row, start, onClose, onSaved }: { tab
   const history = (changes ?? []).map((one) => ({ ...one, lines: one.action.endsWith("_CREATE") ? [] : table.fields.concat({ key: "isActive", label: "Used in estimates" }).filter((field) => show(one.before?.[field.key]) !== show(one.after?.[field.key])) }));
   return (
     <dialog ref={box} className={`${css.popup} ${css.edit}`} aria-labelledby="rate-title" onClose={onClose}>
-      <header><i><table.Icon aria-hidden /></i><div><h2 id="rate-title">{row ? table.name(row) : `Add a ${table.one}`}</h2><p>{row ? `${table.under(row)}. Checked ${day(row[table.checked])}` : "Used from the next estimate on"}</p></div><button type="button" onClick={() => box.current?.close()} aria-label="Close"><X aria-hidden /></button></header>
+      <header><i><table.Icon aria-hidden /></i><div><h2 id="rate-title">{row ? table.name(row) : `Add a ${table.one}`}</h2><p>{row ? `${table.under(row)}. ${row[table.checked] ? `Checked ${day(row[table.checked])}` : "Never checked"}` : "Used from the next estimate on"}</p></div><button type="button" onClick={() => box.current?.close()} aria-label="Close"><X aria-hidden /></button></header>
       <form onSubmit={(event) => { event.preventDefault(); save(); }}>
         <div className={css.fields}>{fields.map(input)}</div>
         {wrong && <p className={css.old} role="alert"><TriangleAlert aria-hidden />{wrong}</p>}

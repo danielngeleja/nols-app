@@ -1,6 +1,7 @@
 import { prisma } from "@nolsaf/prisma";
 import { nolscopeEstimateReference } from "../lib/nolscopeEstimateReference.js";
 import { checkBookings } from "./bookingHealth.js";
+import { CHARGE_CATEGORY } from "../lib/nolscopeCharges.js";
 
 /** The newest estimates one reading holds. */
 const LIMIT = 5000;
@@ -56,7 +57,7 @@ async function read(): Promise<Reading> {
     prisma.tripDestination.findMany({ select: { destinationCode: true, destinationName: true } }),
     prisma.activityCost.findMany({ select: { activityCode: true, activityName: true } }),
     prisma.visaFee.findMany({ where: { ...on, visaType: "tourist" }, select: { nationality: true } }),
-    prisma.parkFee.count({ where: { ...on, lastVerified: old } }),
+    prisma.parkFee.count({ where: { ...on, category: { not: CHARGE_CATEGORY }, lastVerified: old } }),
     prisma.transportCostAverage.count({ where: { ...on, lastUpdated: old } }),
     prisma.visaFee.count({ where: { ...on, lastVerified: old } }),
     prisma.activityCost.count({ where: { ...on, updatedAt: old } }),

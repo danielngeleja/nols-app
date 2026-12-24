@@ -31,6 +31,7 @@ import { asyncHandler } from '../middleware/errorHandler.js';
 import { sanitizeText } from '../lib/sanitize.js';
 import { resolveNolscopeEstimateReference } from '../lib/nolscopeEstimateReference.js';
 import { readUsage, usagePage } from '../services/nolscopeUsage.js';
+import { CHARGES, CHARGE_CATEGORY, chargeRows } from '../lib/nolscopeCharges.js';
 
 /** Two records may not share a code, a route or a name: say so instead of failing. */
 const sayTaken: ErrorRequestHandler = (err, _req, res, next) =>
@@ -351,6 +352,7 @@ router.post('/visa-fees', limitNolscopeWrite, validate(visaFeePostSchema), async
 
 router.get('/park-fees', limitNolscopeRead, asyncHandler(async (_req, res) => {
   const rows = await (prisma as any).parkFee.findMany({
+    where: { category: { not: CHARGE_CATEGORY } },
     orderBy: [{ region: 'asc' }, { parkName: 'asc' }],
   });
   return res.json({ parkFees: rows });
@@ -376,7 +378,7 @@ router.put('/park-fees/:id', limitNolscopeWrite, validate(parkFeePutSchema), asy
   data.lastVerified = new Date();
 
   const before  = await (prisma as any).parkFee.findUnique({ where: { id } });
-  if (!before) return res.status(404).json({ error: 'This record is no longer here' });
+  if (!before || before.category === CHARGE_CATEGORY) return res.status(404).json({ error: 'This record is no longer here' });
   const updated = await (prisma as any).parkFee.update({ where: { id }, data });
   void writeAudit(req, 'NOLSCOPE_PARK_FEE_UPDATE', 'NOLSCOPE_PARK_FEE', id, before ?? {}, updated);
   return res.json({ updated });
@@ -408,6 +410,46 @@ router.post('/park-fees', limitNolscopeWrite, validate(parkFeePostSchema), async
   });
   void writeAudit(req, 'NOLSCOPE_PARK_FEE_CREATE', 'NOLSCOPE_PARK_FEE', created.id, {}, created);
   return res.status(201).json({ created });
+}));
+
+// ─── GOVERNMENT CHARGES ─── a fixed list; its prices live in the park fee table
+const chargePutSchema = z.object({
+  adultForeignerFee: z.number().min(0).max(1000).optional(),
+  childForeignerFee: z.number().min(0).max(1000).nullable().optional(),
+  adultResidentFee:  z.number().min(0).max(1000).nullable().optional(),
+  description:       z.string().max(500).nullable().optional(),
+  officialWebsite:   z.string().max(200).nullable().optional(),
+  isActive:          z.boolean().optional(),
+}).strict();
+const savedCharges = () => (prisma as any).parkFee.findMany({ where: { category: CHARGE_CATEGORY } });
+
+router.get('/government-charges', limitNolscopeRead, asyncHandler(async (_req, res) => {
+  return res.json({ governmentCharges: chargeRows(await savedCharges()) });
+}));
+
+router.put('/government-charges/:id', limitNolscopeWrite, validate(chargePutSchema), asyncHandler(async (req, res) => {
+  const charge = CHARGES.find((one) => one.id === parseId(req.params.id));
+  if (!charge) return res.status(404).json({ error: 'This record is no longer here' });
+  const body = (req as any).validatedBody, before = chargeRows(await savedCharges()).find((one) => one.id === charge.id)!;
+  const adultForeignerFee = body.adultForeignerFee ?? before.adultForeignerFee;
+  if (adultForeignerFee == null) return res.status(400).json({ error: 'Set the price for an adult first.' });
+  const prices = {
+    adultForeignerFee,
+    childForeignerFee: body.childForeignerFee === undefined ? before.childForeignerFee : body.childForeignerFee,
+    adultResidentFee:  body.adultResidentFee === undefined ? before.adultResidentFee : body.adultResidentFee,
+    description:       body.description === undefined ? before.description : body.description ? sanitizeText(body.description) : null,
+    officialWebsite:   body.officialWebsite === undefined ? before.officialWebsite : body.officialWebsite,
+    // A price set for the first time is used from then on.
+    isActive:          body.isActive ?? (before.adultForeignerFee == null ? true : before.isActive),
+    lastVerified:      new Date(),
+  };
+  await (prisma as any).parkFee.upsert({
+    where: { parkCode: charge.code }, update: prices,
+    create: { parkCode: charge.code, parkName: charge.name, category: CHARGE_CATEGORY, region: charge.region, ...prices },
+  });
+  const updated = chargeRows(await savedCharges()).find((one) => one.id === charge.id)!;
+  void writeAudit(req, 'NOLSCOPE_GOVERNMENT_CHARGE_UPDATE', 'NOLSCOPE_GOVERNMENT_CHARGE', charge.id, before, updated);
+  return res.json({ updated });
 }));
 
 // ─── TRANSPORT ROUTES ─────────────────────────────────────────────────────────
@@ -789,7 +831,7 @@ router.get('/estimates/:reference', limitNolscopeRead, asyncHandler(async (req, 
   const parts = (row.breakdown ?? {}) as Record<string, any>;
   return res.json({
     total: n(row.totalCost), min: n(row.minCost), max: n(row.maxCost),
-    parts: Object.fromEntries(['accommodation', 'parkFees', 'transport', 'activities', 'visa', 'tips', 'travelInsurance', 'serviceCharge'].map((key) => [key, n(parts[key]?.total)])),
+    parts: Object.fromEntries(['accommodation', 'parkFees', 'transport', 'activities', 'visa', 'tips', 'travelInsurance', 'governmentCharges', 'serviceCharge'].map((key) => [key, n(parts[key]?.total)])),
     activities: (Array.isArray(parts.activities?.detail) ? parts.activities.detail : []).map((one: any) => String(one.activityName ?? '')).filter(Boolean),
     legs: (Array.isArray(parts.transport?.detail) ? parts.transport.detail : []).map((leg: any) => ({ from: leg.from, to: leg.to, type: leg.type ?? null })),
   });

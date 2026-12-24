@@ -1,4 +1,4 @@
-import { Activity, BadgeCheck, MapPin, Mountain, Route, SunSnow, TreePine, type LucideIcon } from "lucide-react";
+import { Activity, BadgeCheck, Landmark, MapPin, Mountain, Route, SunSnow, TreePine, type LucideIcon } from "lucide-react";
 import { countryName } from "@/lib/isoCountries";
 
 export type Counted = { key: string; count: number };
@@ -26,7 +26,7 @@ export const WORDS: Record<string, string> = {
   TZ: "Tanzania", EA: "East Africa", ABROAD: "Rest of the world", XX: "Not on the list",
   alone: "Alone", two: "Two people", few: "3 to 5 people", family: "With children", group: "6 or more", budget: "Budget", standard: "Standard", luxury: "Luxury",
   month: "Within a month", quarter: "1 to 3 months", half: "3 to 6 months", later: "Later",
-  accommodation: "Stays", parkFees: "Park fees", transport: "Transport", activities: "Activities", visa: "Visa", tips: "Tips", travelInsurance: "Insurance", serviceCharge: "Planning fee",
+  accommodation: "Stays", parkFees: "Park fees", transport: "Transport", activities: "Activities", visa: "Visa", tips: "Tips", travelInsurance: "Insurance", governmentCharges: "Government charges", serviceCharge: "Planning fee (old)",
 };
 
 export const usd = (value: number | null | undefined) => (value == null ? "None" : `$${Math.round(value).toLocaleString("en-US")}`);
@@ -50,7 +50,7 @@ export function whyNot(error: unknown): string {
 export type Row = Record<string, any> & { id: number };
 type Kind = "text" | "long" | "number" | "money" | "pick" | "month" | "months" | "yes" | "country";
 export type Field = { key: string; label: string; kind?: Kind; options?: string[]; /** Must be filled. */ must?: boolean; /** Only when adding: a record is known by it afterwards. */ fresh?: boolean };
-export type TableKey = "places" | "visas" | "parks" | "fares" | "activities" | "rules" | "sites";
+export type TableKey = "places" | "visas" | "parks" | "charges" | "fares" | "activities" | "rules" | "sites";
 export type Table = {
   key: TableKey; label: string; one: string; Icon: LucideIcon; path: string; list: string; entity: string; add?: boolean; remove?: boolean;
   /** When this rate was last checked. */ checked: string;
@@ -91,6 +91,11 @@ export const TABLES: Table[] = [
       { key: "adultForeignerFee", label: "Visitor", kind: "money", must: true }, { key: "adultResidentFee", label: "Resident", kind: "money", must: true }, { key: "childForeignerFee", label: "Visitor child", kind: "money" }, { key: "childResidentFee", label: "Resident child", kind: "money" }, { key: "vehicleFee", label: "Vehicle", kind: "money" }, { key: "campingFee", label: "Camping, a night", kind: "money" }, { key: "guideFee", label: "Guide", kind: "money" },
       { key: "minimumDays", label: "Fewest days", kind: "number" }, { key: "requiresGuide", label: "Guide required", kind: "yes" }, { key: "officialWebsite", label: "Website" }, about,
     ],
+  },
+  {
+    key: "charges", label: "Government", one: "government charge", Icon: Landmark, path: "government-charges", list: "governmentCharges", entity: "NOLSCOPE_GOVERNMENT_CHARGE", checked: "lastVerified",
+    name: (row) => row.name, under: (row) => row.who, facts: [["Visitor", (row) => (row.adultForeignerFee == null ? "Not set" : `${money(row.adultForeignerFee)} a ${row.per}`)], ["Child", (row) => (row.childForeignerFee ? money(row.childForeignerFee) : row.adultForeignerFee == null ? "Not set" : "Free")]],
+    fields: [{ key: "adultForeignerFee", label: "Visitor", kind: "money", must: true }, { key: "childForeignerFee", label: "Child", kind: "money" }, { key: "adultResidentFee", label: "Passports left out pay", kind: "money" }, { key: "officialWebsite", label: "Official page" }, about],
   },
   {
     key: "fares", label: "Fares", one: "fare", Icon: Route, path: "transport-routes", list: "routes", entity: "NOLSCOPE_TRANSPORT", add: true, checked: "lastUpdated",
