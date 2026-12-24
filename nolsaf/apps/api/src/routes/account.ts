@@ -61,6 +61,7 @@ import { lastStaffSignInReset } from "../services/payouts/securityWait.js";
 import { buildDriverVerificationCode } from "../lib/driverVerificationCode.js";
 import { lockOperatorDocument, withReadableUrl } from "../lib/operatorDocumentFiles.js";
 import { isTravellerDocumentPublicId, signedTravellerDocumentUrl } from "../lib/travellerDocuments.js";
+import { CONTACT_PROOF_SELECT, ContactClaimError, canClaimContact, releaseUnprovenContact } from "../lib/contactProof.js";
 
 export const router = Router();
 router.use(requireAuth as unknown as RequestHandler);
@@ -1395,12 +1396,13 @@ const requestContactChange: RequestHandler = async (req, res) => {
       return sendError(res, 400, `This is already your current ${FIELD_LABEL[field]} and it's verified.`);
     }
 
-    // Reject if another account already owns this destination.
+    // Reject if another account already owns this destination. One that only
+    // typed it in does not own it: the code below decides who does.
     const existing = await prisma.user.findFirst({
       where: { [field]: value, NOT: { id: userId } } as any,
-      select: { id: true },
+      select: { id: true, role: true, ...CONTACT_PROOF_SELECT },
     });
-    if (existing) {
+    if (existing && !canClaimContact(existing, field)) {
       return sendError(res, 409, `This ${FIELD_LABEL[field]} is already associated with another account.`);
     }
 
@@ -1555,9 +1557,9 @@ const confirmContactChange: RequestHandler = async (req, res) => {
     // Re-check uniqueness in case another account claimed this destination meanwhile.
     const existing = await prisma.user.findFirst({
       where: { [field]: entry.value, NOT: { id: userId } } as any,
-      select: { id: true },
+      select: { id: true, role: true, ...CONTACT_PROOF_SELECT },
     });
-    if (existing) {
+    if (existing && !canClaimContact(existing, field)) {
       return sendError(res, 409, `This ${FIELD_LABEL[field]} is already associated with another account.`);
     }
 
@@ -1588,7 +1590,7 @@ const confirmContactChange: RequestHandler = async (req, res) => {
       phone: field === 'phone' ? entry.value : before.phone,
     };
     const registrationStatus = getRegistrationStatus(resultingIdentity);
-    const updated = await prisma.user.update({
+    const applyChange = (db: Pick<typeof prisma, "user">) => db.user.update({
       where: { id: userId },
       data: {
         [field]: entry.value,
@@ -1612,6 +1614,15 @@ const confirmContactChange: RequestHandler = async (req, res) => {
         profileCompletedAt: true,
       },
     });
+    const updated = existing
+      ? await prisma.$transaction(async (tx) => {
+          await releaseUnprovenContact(tx, existing, field);
+          return applyChange(tx as any);
+        })
+      : await applyChange(prisma);
+    if (existing) {
+      await audit(req as AuthedRequest, "CONTACT_CLAIMED", `user:${existing.id}`, null, { field, claimedByUserId: userId }).catch(() => undefined);
+    }
 
     await deleteContactChangeChallenge(userId, field === "email" ? "phone" : "email");
 
@@ -1645,6 +1656,7 @@ const confirmContactChange: RequestHandler = async (req, res) => {
       securityCooldownUntil: startsCooldown ? new Date(Date.now() + CONTACT_SECURITY_COOLDOWN_MS).toISOString() : null,
     }, `Your ${FIELD_LABEL[field]} has been updated securely.`);
   } catch (error) {
+    if (error instanceof ContactClaimError) return sendError(res, 409, "This contact is already associated with another account.");
     console.error("account.contact.confirmChange failed", error);
     sendError(res, 500, "Failed to confirm change");
   }

@@ -28,7 +28,11 @@ vi.mock("@nolsaf/prisma", () => {
       return record[key] === value;
     });
   }
-  return { prisma: {
+  const prisma: any = {
+    $transaction: vi.fn(async (run: any) => {
+      const before = state.users.map((u) => ({ ...u }));
+      try { return await run(prisma); } catch (error) { state.users.splice(0, state.users.length, ...before); throw error; }
+    }),
     user: {
       updateMany: vi.fn(async ({ where, data }) => {
         const users = state.users.filter((u) => matches(u, where));
@@ -75,7 +79,8 @@ vi.mock("@nolsaf/prisma", () => {
       update: vi.fn(async () => ({})),
     },
     notification: { create: vi.fn(async () => ({})) },
-  } };
+  };
+  return { prisma };
 });
 vi.mock("../lib/mailer.js", () => ({ SECURITY_EMAIL_FROM: "security@example.test", sendMail: state.mail }));
 vi.mock("../lib/sms.js", () => ({ sendSms: state.sms }));
@@ -133,12 +138,16 @@ beforeEach(() => {
 });
 const post = (path: string, body: any) => request(app).post(`/api/auth/${path}`).set("X-Forwarded-For", testIp).send(body);
 const get = (path: string, token: string) => request(app).get(`/probe/${path}`).set("Authorization", `Bearer ${token}`);
+/** Puts an existing password account in place. Sign-up itself needs a code and is tested through send-otp and verify-otp. */
 async function register(role = "OWNER") {
   const identity = { email: `owner-${sequence}-${state.users.length}@example.test`,
     name: `Owner ${sequence} ${state.users.length}`, phone: `+25571${String(sequence * 10 + state.users.length).padStart(7, "0")}` };
-  const response = await post("register", { ...identity, role, password: PASSWORD });
-  expect(response.status).toBe(201);
-  return { ...identity, id: response.body.id };
+  const { hashPassword } = await import("../lib/crypto.js");
+  const id = state.nextUserId++;
+  state.users.push({ id, suspendedAt: null, isDisabled: false, tokensValidAfter: null, nrmsFinanceRole: "NONE",
+    emailVerifiedAt: null, phoneVerifiedAt: null, registrationStatus: "COMPLETE", ...identity, role,
+    passwordHash: await hashPassword(PASSWORD) });
+  return { ...identity, id };
 }
 async function ownerLogin() {
   const owner = await register();
@@ -156,7 +165,7 @@ function deliveredOtp(channel: "email" | "phone"): string {
 }
 
 describe("authentication attack simulations", () => {
-  it("preserves OWNER through registration, password login, signed JWT, cookies and protected API access", async () => {
+  it("preserves OWNER through password login, signed JWT, cookies and protected API access", async () => {
     const { owner, token, response } = await ownerLogin();
     expect(response.body.user).toMatchObject({ id: owner.id, role: "OWNER" });
     expect(jwt.verify(token, SECRET)).toMatchObject({ sub: String(owner.id), role: "OWNER" });
@@ -327,11 +336,11 @@ describe("authentication attack simulations", () => {
     await get("OWNER", owner.body.token).expect(200);
   });
 
-  it.each(["ADMIN", "AGENT", "NRMS_AGENT", "OWENR", "PARTNERS", { role: "OWNER" }])(
-    "rejects unsupported registration role %j instead of silently creating a traveller", async (role) => {
+  it.each(["CUSTOMER", "OWNER", "DRIVER", "ADMIN", "AGENT", "NRMS_AGENT", "OWENR", { role: "OWNER" }, undefined])(
+    "never signs anyone up without a code, whatever role they send (%j)", async (role) => {
       const response = await post("register", { email: `invalid-${sequence}@example.test`, name: "Invalid role",
         phone: "+255719000001", password: PASSWORD, role });
-      expect(response.status).toBe(400);
+      expect(response.status).toBe(410);
       expect(state.users).toHaveLength(0);
       expect(state.sessions).toHaveLength(0);
     },
@@ -593,6 +602,89 @@ describe("enrolled account MFA enforcement", () => {
       expect(response.body.token).toBeUndefined();
     } finally { process.env.NODE_ENV = "test"; }
     expect(state.sessions).toHaveLength(0);
+  });
+});
+
+describe("a contact that was only typed in", () => {
+  /** An account whose creator proved one contact and typed the other. */
+  async function halfProven(proven: "email" | "phone", role = "CUSTOMER") {
+    const account = await register(role);
+    const row = state.users.find((u) => u.id === account.id)!;
+    row[proven === "email" ? "emailVerifiedAt" : "phoneVerifiedAt"] = new Date();
+    return { account, row };
+  }
+
+  it("does not let the real phone holder land in the account that typed their number", async () => {
+    const { account, row } = await halfProven("email");
+    await post("send-otp", { phone: account.phone }).expect(200);
+    const refused = await post("verify-otp", { phone: account.phone, otp: deliveredOtp("phone") }).expect(409);
+    expect(refused.body.code).toBe("CONTACT_NOT_CONFIRMED");
+    expect(refused.body).not.toHaveProperty("token");
+    expect(JSON.stringify(refused.body)).not.toContain(account.email);
+    expect(row.phoneVerifiedAt).toBeNull();
+    expect(state.sessions).toHaveLength(0);
+  });
+
+  it.each(["CUSTOMER", "OWNER", "DRIVER"])("lets the real holder claim the number into a new %s account, leaving the other account working", async (role) => {
+    const { account, row } = await halfProven("email", "CUSTOMER");
+    const offer = await post("send-otp", { phone: account.phone, role }).expect(409);
+    expect(offer.body.code).toBe("CONTACT_CLAIMABLE");
+    expect(state.sms).not.toHaveBeenCalled();
+    await post("send-otp", { phone: account.phone, role, claimContact: true }).expect(200);
+    const signup = await post("verify-otp", { phone: account.phone, role, claimContact: true, otp: deliveredOtp("phone") }).expect(200);
+    expect(signup.body.user.id).not.toBe(account.id);
+    expect(signup.body.user).toMatchObject({ phone: account.phone, role });
+    expect(row).toMatchObject({ phone: null, email: account.email, registrationStatus: "INCOMPLETE" });
+    await post("login-password", { email: account.email, password: PASSWORD }).expect(200);
+  });
+
+  it("cannot claim without the code, or a contact that was proven", async () => {
+    const { account, row } = await halfProven("email");
+    await post("send-otp", { phone: account.phone, role: "CUSTOMER", claimContact: true }).expect(200);
+    const wrong = deliveredOtp("phone") === "111111" ? "222222" : "111111";
+    await post("verify-otp", { phone: account.phone, role: "CUSTOMER", claimContact: true, otp: wrong }).expect(400);
+    expect(row.phone).toBe(account.phone);
+    await post("send-otp", { email: account.email, role: "CUSTOMER", claimContact: true }).expect(409);
+    // Confirmed by its own account between the code being sent and entered.
+    row.phoneVerifiedAt = new Date();
+    await post("verify-otp", { phone: account.phone, role: "CUSTOMER", claimContact: true, otp: deliveredOtp("phone") }).expect(409);
+    expect(row.phone).toBe(account.phone);
+    expect(state.users).toHaveLength(1);
+  });
+
+  it("never resumes a passwordless sign-up through the contact it only typed in", async () => {
+    const { account, row } = await halfProven("email");
+    row.passwordHash = null;
+    await post("send-otp", { phone: account.phone, role: "CUSTOMER", claimContact: true }).expect(200);
+    const signup = await post("verify-otp", { phone: account.phone, role: "CUSTOMER", claimContact: true, otp: deliveredOtp("phone") }).expect(200);
+    expect(signup.body.resumeRegistration).toBeUndefined();
+    expect(signup.body.user.id).not.toBe(account.id);
+  });
+
+  it.each(["ADMIN", "AGENT", "NRMS_AGENT"])("never takes a contact off a %s account", async (role) => {
+    const { account, row } = await halfProven("email", role);
+    await post("send-otp", { phone: account.phone, role: "CUSTOMER", claimContact: true }).expect(409);
+    expect(row.phone).toBe(account.phone);
+  });
+
+  it("cannot reset the password by code, and sends the reset link to the confirmed contact", async () => {
+    const { account } = await halfProven("phone");
+    const refused = await post("send-otp", { email: account.email, role: "RESET" }).expect(409);
+    expect(refused.body.code).toBe("CONTACT_NOT_CONFIRMED");
+    const sent = await post("forgot-password", { email: account.email }).expect(200);
+    expect(sent.body.channel).toBe("PHONE");
+    expect(state.mail).not.toHaveBeenCalled();
+    expect(state.sms).toHaveBeenCalledWith(account.phone, expect.stringContaining("reset-password?token="));
+  });
+
+  it.each(["email", "phone"] as const)("still signs in and resets with the confirmed %s", async (proven) => {
+    const { account } = await halfProven(proven);
+    const destination = { [proven]: account[proven] };
+    await post("send-otp", destination).expect(200);
+    const login = await post("verify-otp", { ...destination, otp: deliveredOtp(proven) }).expect(200);
+    expect(login.body.user.id).toBe(account.id);
+    await post("send-otp", { ...destination, role: "RESET" }).expect(200);
+    await post("verify-otp", { ...destination, role: "RESET", otp: deliveredOtp(proven) }).expect(200);
   });
 });
 

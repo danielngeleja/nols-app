@@ -46,6 +46,7 @@ import {
   releasePayouts,
 } from "../lib/security/accountControls.js";
 
+import { incidentIps, incidentTimeline } from "../lib/security/incidentTimeline.js";
 import { incidentRecord, transactionHistory } from "../lib/security/transactionHistory.js";
 
 const router = Router();
@@ -218,6 +219,11 @@ router.get("/incidents/:ref", asyncHandler(async (req, res) => {
     select: { action: true, actorId: true, actor: { select: { name: true } }, createdAt: true, afterJson: true },
     orderBy: [{ createdAt: "asc" }, { id: "asc" }],
   }) : [];
+  // Extra context: a problem building it never hides the incident itself.
+  const timeline = await incidentTimeline(incident).catch((err) => {
+    console.error("[admin.security] timeline failed", err?.message || err);
+    return null;
+  });
   const people = [incident.acknowledgedById, incident.resolvedById].filter(Boolean) as number[];
   const names = people.length ? await prisma.user.findMany({ where: { id: { in: people } }, select: { id: true, name: true } }) : [];
   const nameOf = (id: number | null) => (id ? names.find((n) => n.id === id)?.name ?? `admin ${id}` : null);
@@ -241,6 +247,7 @@ router.get("/incidents/:ref", asyncHandler(async (req, res) => {
       subjectKey: ["ip", "user", "admin", "prefix", "provider"].includes(incident.subjectType) ? incident.subjectKey : null,
     },
     rule: def ? { key: def.key, title: def.title, watches: def.watches, enforce: def.enforce, mode: (await ruleConfig(def.key)).mode } : null,
+    timeline,
     audits: audits.map((a) => ({ ...a, id: String(a.id), ua: a.ua ? a.ua.slice(0, 120) : null })),
   });
 }));
@@ -374,6 +381,69 @@ router.post("/users/lookup", asyncHandler(async (req, res) => {
       at: s.createdAt,
     })),
     incidents: incidents.map(incidentView),
+  });
+}));
+
+/** Alerts where one of these addresses was the source: IP alerts, and any alert whose evidence names it. */
+async function incidentsFromAddresses(addresses: string[], exclude: Set<string>) {
+  if (!addresses.length) return [];
+  const known = new Set(addresses);
+  // Newest alerts only: evidence is JSON, so it is compared here rather than in SQL.
+  const recent: any[] = await db.securityIncident.findMany({ orderBy: { lastSeenAt: "desc" }, take: 500 });
+  return recent.flatMap((i) => {
+    if (exclude.has(i.ref)) return [];
+    const ip = incidentIps(i).find((v) => known.has(v));
+    return ip ? [{ ...incidentView(i), sharedIp: ip }] : [];
+  }).slice(0, 20);
+}
+
+// Security tab on the customer record. Same access rule and the same
+// evidence-view record as the lookup above.
+router.get("/customers/:id", asyncHandler(async (req, res) => {
+  const userId = Number(req.params.id);
+  if (!Number.isInteger(userId) || userId <= 0) return res.status(400).json({ error: "invalid id" });
+  const user = await prisma.user.findUnique({ where: { id: userId }, select: { id: true } });
+  if (!user) return res.status(404).json({ error: "User not found" });
+  await evidenceView(req, `user:${userId}`, "customer security tab");
+
+  const [sessions, signIns, activity, about] = await Promise.all([
+    prisma.session.findMany({ where: { userId, revokedAt: null }, orderBy: { lastSeenAt: "desc" }, take: 30, select: { id: true, createdAt: true, lastSeenAt: true, revokedAt: true } }),
+    prisma.auditLog.findMany({
+      where: { actorId: userId, action: { in: ["USER_LOGIN", "USER_LOGOUT"] } },
+      orderBy: { id: "desc" },
+      take: 25,
+      select: { id: true, action: true, ip: true, ua: true, afterJson: true, createdAt: true },
+    }),
+    prisma.auditLog.findMany({ where: { actorId: userId, ip: { not: null } }, orderBy: { id: "desc" }, take: 500, select: { ip: true, createdAt: true } }),
+    db.securityIncident.findMany({ where: { subjectKey: `user:${userId}` }, orderBy: { lastSeenAt: "desc" }, take: 20 }),
+  ]);
+
+  const addresses = new Map<string, { ip: string; count: number; lastSeenAt: Date }>();
+  for (const row of activity) {
+    const ip = row.ip?.trim();
+    if (!ip) continue;
+    const seen = addresses.get(ip);
+    if (!seen) addresses.set(ip, { ip, count: 1, lastSeenAt: row.createdAt });
+    else {
+      seen.count += 1;
+      if (row.createdAt > seen.lastSeenAt) seen.lastSeenAt = row.createdAt;
+    }
+  }
+  const sameIp = await incidentsFromAddresses([...addresses.keys()], new Set(about.map((i: any) => i.ref)));
+
+  res.json({
+    isSelf: actorOf(req).id === userId,
+    sessions,
+    signIns: signIns.map((s) => ({
+      id: String(s.id),
+      action: s.action,
+      ip: s.ip,
+      device: s.ua ? s.ua.slice(0, 120) : null,
+      success: (s.afterJson as any)?.success !== false,
+      at: s.createdAt,
+    })),
+    addresses: [...addresses.values()].slice(0, 20),
+    incidents: { about: about.map(incidentView), sameIp },
   });
 }));
 

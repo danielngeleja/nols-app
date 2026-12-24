@@ -28,6 +28,7 @@ import {
   Trash2,
   TreePine,
 } from "lucide-react";
+import PageProblem from "@/components/ui/PageProblem";
 
 // ─── helpers ──────────────────────────────────────────────────────────────────
 
@@ -423,7 +424,7 @@ function ActivitiesTab() {
   }
 
   if (loading) return <Loader2 className="w-5 h-5 animate-spin text-[#02665e] mx-auto mt-8" />;
-  if (error)   return <p className="text-sm text-red-600 p-4">{error}</p>;
+  if (error)   return <PageProblem compact what="list" kind="offline" note={error} onRetry={load} />;
 
   return (
     <div className="space-y-3">
@@ -744,7 +745,7 @@ function ParkFeesTab() {
   }
 
   if (loading) return <Loader2 className="w-5 h-5 animate-spin text-[#02665e] mx-auto mt-8" />;
-  if (error)   return <p className="text-sm text-red-600 p-4">{error}</p>;
+  if (error)   return <PageProblem compact what="list" kind="offline" note={error} onRetry={load} />;
 
   return (
     <div className="space-y-3">
@@ -1031,7 +1032,7 @@ function VisaFeesTab() {
   };
 
   if (loading) return <Loader2 className="w-5 h-5 animate-spin text-[#02665e] mx-auto mt-8" />;
-  if (error)   return <p className="text-sm text-red-600 p-4">{error}</p>;
+  if (error)   return <PageProblem compact what="list" kind="offline" note={error} onRetry={load} />;
 
   return (
     <div className="space-y-3">
@@ -1323,7 +1324,7 @@ function TransportTab() {
   };
 
   if (loading) return <Loader2 className="w-5 h-5 animate-spin text-[#02665e] mx-auto mt-8" />;
-  if (error)   return <p className="text-sm text-red-600 p-4">{error}</p>;
+  if (error)   return <PageProblem compact what="list" kind="offline" note={error} onRetry={load} />;
 
   return (
     <div className="space-y-3">
@@ -1597,7 +1598,7 @@ function SeasonalTab() {
   }
 
   if (loading) return <Loader2 className="w-5 h-5 animate-spin text-[#02665e] mx-auto mt-8" />;
-  if (error)   return <p className="text-sm text-red-600 p-4">{error}</p>;
+  if (error)   return <PageProblem compact what="list" kind="offline" note={error} onRetry={load} />;
 
   return (
     <div className="space-y-3">
@@ -1881,7 +1882,7 @@ function DestinationsTab() {
   const DEST_TYPES = ["national-park","conservation-area","marine-park","game-reserve","island","city","region","mountain","beach"];
 
   if (loading) return <Loader2 className="w-5 h-5 animate-spin text-[#02665e] mx-auto mt-8" />;
-  if (error)   return <p className="text-sm text-red-600 p-4">{error}</p>;
+  if (error)   return <PageProblem compact what="list" kind="offline" note={error} onRetry={load} />;
 
   return (
     <div className="space-y-3">

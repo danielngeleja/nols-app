@@ -45,6 +45,7 @@ import {
 import apiClient, { clearAuthToken } from "@/lib/apiClient";
 import { useAdminHref } from "@/lib/adminRecordRefs";
 import OperatorBehaviourPanel from "@/components/admin/OperatorBehaviourPanel";
+import PageProblem from "@/components/ui/PageProblem";
 
 const api = apiClient;
 
@@ -745,6 +746,7 @@ function AdminAgentDetail({ agentId }: { agentId: number }) {
   const [bookingSortDir, setBookingSortDir] = useState<"asc" | "desc">("desc");
   const pageSize = 25;
 
+  const [loadCause, setLoadCause] = useState<unknown>(null);
   const load = useCallback(async () => {
     if (!Number.isFinite(agentId) || agentId <= 0) {
       setError("Invalid tour operator id");
@@ -771,6 +773,7 @@ function AdminAgentDetail({ agentId }: { agentId: number }) {
         setAdminCommissionPercent(null);
       }
     } catch (err: any) {
+      setLoadCause(err);
       setError(err?.response?.data?.error || err?.message || "Failed to load tour operator details");
     } finally {
       setLoading(false);
@@ -1515,17 +1518,7 @@ function AdminAgentDetail({ agentId }: { agentId: number }) {
       {loading ? (
         <AgentDetailSkeleton />
       ) : error || !agent ? (
-        <div className="bg-red-50 rounded-xl border border-red-200 p-6 text-red-700">
-          <div className="font-semibold">Failed to load tour operator details</div>
-          <div className="mt-1 text-sm">{error || "Tour operator not found"}</div>
-          <button
-            type="button"
-            onClick={() => void load()}
-            className="mt-3 inline-flex items-center gap-2 rounded-lg border border-red-200 bg-white px-3 py-1.5 text-sm font-semibold"
-          >
-            <RefreshCw className="h-4 w-4" /> Retry
-          </button>
-        </div>
+        <PageProblem what="tour operator" cause={loadCause} note={error} back={{ href: "/admin/agents", label: "Operators" }} onRetry={load} />
       ) : (
         <>
           {/* Identity band: who they are, and their climb toward the next tier */}

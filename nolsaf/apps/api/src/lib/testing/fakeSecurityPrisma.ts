@@ -15,6 +15,8 @@ export function createFakeSecurityPrisma() {
   const adminOtps: any[] = [];
   const adminAudits: any[] = [];
   const payoutAccounts: any[] = [];
+  const bookings: any[] = [];
+  const paymentEvents: any[] = [];
   let seq = 1;
   let auditSeq = 1n;
 
@@ -112,6 +114,8 @@ export function createFakeSecurityPrisma() {
     adminOtp: table(adminOtps),
     adminAudit: table(adminAudits),
     payoutAccount: table(payoutAccounts),
+    booking: table(bookings),
+    paymentEvent: table(paymentEvents),
     auditLog: {
       ...table(audits),
       async create({ data }: any) {
@@ -142,5 +146,5 @@ export function createFakeSecurityPrisma() {
     };
   }
 
-  return { prisma, incidents, ruleConfigs, tripwires, audits, users, sessions, accountControls, passkeys, ownerPayoutControls, salesPartners, adminOtps, adminAudits, payoutAccounts };
+  return { prisma, incidents, ruleConfigs, tripwires, audits, users, sessions, accountControls, passkeys, ownerPayoutControls, salesPartners, adminOtps, adminAudits, payoutAccounts, bookings, paymentEvents };
 }

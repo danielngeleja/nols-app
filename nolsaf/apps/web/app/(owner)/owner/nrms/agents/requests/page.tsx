@@ -7,6 +7,7 @@ import apiClient from "@/lib/apiClient";
 import { ArrowRight, BedDouble, CheckCircle2, Clock, Inbox, Loader2, Users, X, XCircle } from "lucide-react";
 import { useNrms } from "../../_components/NrmsProvider";
 import { useNrmsAccessRole } from "../../_components/NrmsAccessRole";
+import { NrmsNoProperty } from "@/app/(owner)/owner/nrms/_components/NrmsPropertyGate";
 
 type IncidentalCover = { billing: string | null; scope: string | null; categories: string[]; capAmount: number | null; capBasis: string | null; headline: string; detail: string };
 type Request = {
@@ -84,7 +85,7 @@ export default function AgentRequestsPage() {
   }, [load]);
 
   if (!selectedPropertyId) {
-    return <div className="rounded-md border border-solid border-neutral-200 bg-white p-6 text-sm text-neutral-600">Select a property to see its agent booking requests.</div>;
+    return <NrmsNoProperty />;
   }
 
   const rows = requests ?? [];

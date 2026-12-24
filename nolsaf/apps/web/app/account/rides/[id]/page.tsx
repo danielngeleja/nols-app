@@ -9,7 +9,6 @@ import {
   Phone,
   Navigation,
   MessageCircle,
-  AlertCircle,
   Car,
   Calendar,
   Clock,
@@ -29,6 +28,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import TransportChat from "@/components/TransportChat";
+import PageProblem from "@/components/ui/PageProblem";
 
 const api = apiClient;
 
@@ -111,6 +111,7 @@ export default function RideDetailPage() {
   const [ride, setRide] = useState<Ride | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [loadCause, setLoadCause] = useState<unknown>(null);
   const [currentUserId, setCurrentUserId] = useState<number | null>(null);
   const [showChat, setShowChat] = useState(false);
 
@@ -130,7 +131,7 @@ export default function RideDetailPage() {
           router.replace(`/account/rides/${encodeURIComponent(next.rideReference)}`);
         }
       })
-      .catch((err) => setError(err?.response?.data?.error || "Failed to load ride details"))
+      .catch((err) => { setLoadCause(err); setError(err?.response?.data?.error || "Failed to load ride details"); })
       .finally(() => setLoading(false));
   }, [rideId, router]);
 
@@ -163,23 +164,7 @@ export default function RideDetailPage() {
 
   /* --- Error --- */
   if (error || !ride) {
-    return (
-      <div className="w-full">
-        <div className="flex flex-col items-center rounded-2xl border border-solid border-rose-200 bg-white px-6 py-12 text-center">
-          <span className="inline-flex h-12 w-12 items-center justify-center rounded-full bg-rose-50 text-rose-500">
-            <AlertCircle className="h-6 w-6" aria-hidden />
-          </span>
-          <h2 className="m-0 mt-3 text-[17px] font-bold text-slate-900">Ride not found</h2>
-          <p className="m-0 mt-1 text-sm text-slate-500">{error || "We could not load this ride."}</p>
-          <Link
-            href="/account/rides"
-            className="mt-5 inline-flex h-10 items-center gap-1.5 rounded-lg bg-[#02665e] px-4 text-sm font-semibold text-white no-underline hover:bg-[#014e47]"
-          >
-            <ArrowLeft className="h-4 w-4" aria-hidden /> Back to my rides
-          </Link>
-        </div>
-      </div>
-    );
+    return <PageProblem what="ride" cause={loadCause} note={error} back={{ href: "/account/rides", label: "My rides" }} />;
   }
 
   const meta = getStatusMeta(ride.status);

@@ -48,6 +48,17 @@ async function tourActivity(db: any, where: Record<string, unknown>, since: Date
   }
 }
 
+/** Tour opens and bookings per channel. Empty when the tour tables are not there yet. */
+async function tourSources(db: any, since: Date, scope: (column: string) => Prisma.Sql): Promise<any[]> {
+  try {
+    return await db.$queryRaw`
+      SELECT 'tourOpens' AS kind, COALESCE(v.source, 'direct') AS source, COUNT(*) AS total FROM sales_portfolio_tour_open t JOIN sales_portfolio_visit v ON v.id = t.visitId WHERE t.openedAt >= ${since} ${scope("t.partnerId")} GROUP BY 2
+      UNION ALL SELECT 'tourBookings', COALESCE(v.source, 'direct'), COUNT(*) FROM sales_portfolio_tour_booking b JOIN sales_portfolio_visit v ON v.id = b.visitId WHERE b.createdAt >= ${since} ${scope("b.partnerId")} GROUP BY 2`;
+  } catch {
+    return [];
+  }
+}
+
 /** Collection opens of stays and of monthly homes, apart. */
 async function propertyOpensByMode(db: any, since: Date, scope: Prisma.Sql): Promise<{ nightly: number; longStay: number }> {
   try {
@@ -103,7 +114,7 @@ async function earnedByLine(db: any, ids: number[] | null, since: Date): Promise
 
 const LINE_OF_REFERRAL: Record<string, SalesLine> = { DISTRIBUTION_REFERRAL: "STAYS", DISTRIBUTION_LONG_STAY: "LONG_STAY", DISTRIBUTION_TOUR: "TOURS" };
 
-function tourOutcome(status: string): keyof Outcomes {
+export function tourOutcome(status: string): keyof Outcomes {
   const value = String(status || "").toUpperCase();
   if (value === "COMPLETED") return "completed";
   if (["CANCELED", "CANCELLED", "REFUNDED"].includes(value)) return "cancelled";
@@ -164,11 +175,12 @@ export async function networkReport(db: any, { partnerIds, days, now = new Date(
   const bookingStatus = new Map<number, string>(bookingRows.map((b: any) => [b.id, b.status]));
   const tenancyStatus = new Map<number, string>(tenancyRows.map((t: any) => [t.id, t.status]));
 
-  const [tours, modeOpens, lines, earned] = await Promise.all([
+  const [tours, modeOpens, lines, earned, bySourceTours] = await Promise.all([
     tourActivity(db, where, since),
     propertyOpensByMode(db, since, scope("o.partnerId")),
     linesByPartner(db, ids),
     withEarnings ? earnedByLine(db, partnerIds ? ids : null, since) : Promise.resolve(null),
+    tourSources(db, since, scope),
   ]);
   const tourStatus = new Map<number, string>(tours.statuses.map((t: any) => [t.id, t.status]));
   const toursInCollection = new Map<number, number>(tours.inCollection.map((row: any) => [row.partnerId, Number(row._count.id || 0)]));
@@ -221,11 +233,11 @@ export async function networkReport(db: any, { partnerIds, days, now = new Date(
     entry[field[String(row.kind)]] += Number(row.total);
     dayMap.set(day, entry);
   }
-  const bySource = new Map<string, { source: string; opens: number; propertyOpens: number; bookings: number; reservations: number }>();
-  for (const row of sources as any[]) {
+  const bySource = new Map<string, { source: string; opens: number; propertyOpens: number; bookings: number; reservations: number; tourOpens: number; tourBookings: number }>();
+  for (const row of [...(sources as any[]), ...(bySourceTours ?? [])]) {
     const source = String(row.source || "direct");
-    const entry = bySource.get(source) || { source, opens: 0, propertyOpens: 0, bookings: 0, reservations: 0 };
-    entry[String(row.kind) as "opens" | "propertyOpens" | "bookings" | "reservations"] += Number(row.total);
+    const entry = bySource.get(source) || { source, opens: 0, propertyOpens: 0, bookings: 0, reservations: 0, tourOpens: 0, tourBookings: 0 };
+    entry[String(row.kind) as "opens" | "propertyOpens" | "bookings" | "reservations" | "tourOpens" | "tourBookings"] += Number(row.total);
     bySource.set(source, entry);
   }
 
@@ -254,14 +266,15 @@ export async function networkReport(db: any, { partnerIds, days, now = new Date(
     };
   }).sort((a: any, b: any) => b.starts - a.starts || b.collectionOpens - a.collectionOpens || a.name.localeCompare(b.name));
 
-  const regions = new Map<string, { region: string; partners: number; sharing: number; collectionOpens: number; propertyOpens: number; starts: number }>();
+  const regions = new Map<string, { region: string; partners: number; sharing: number; collectionOpens: number; propertyOpens: number; tourOpens: number; starts: number }>();
   for (const row of partners) {
     const key = row.region || "No region";
-    const entry = regions.get(key) || { region: key, partners: 0, sharing: 0, collectionOpens: 0, propertyOpens: 0, starts: 0 };
+    const entry = regions.get(key) || { region: key, partners: 0, sharing: 0, collectionOpens: 0, propertyOpens: 0, tourOpens: 0, starts: 0 };
     entry.partners++;
     if (row.collectionOpens > 0) entry.sharing++;
     entry.collectionOpens += row.collectionOpens;
     entry.propertyOpens += row.propertyOpens;
+    entry.tourOpens += row.tours.opens;
     entry.starts += row.starts;
     regions.set(key, entry);
   }

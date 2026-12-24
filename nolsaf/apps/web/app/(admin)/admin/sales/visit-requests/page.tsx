@@ -9,7 +9,7 @@
 import { useCallback, useEffect, useState, type CSSProperties } from "react";
 import { ArrowRight, Check, DoorOpen, Inbox, MapPin, Phone, UserCheck, XCircle } from "lucide-react";
 import apiClient from "@/lib/apiClient";
-import SalesAdminHeader from "@/components/admin/sales/SalesAdminHeader";
+import StageRoad from "@/components/admin/sales/StageRoad";
 import VisitDialog from "./VisitDialog";
 import { INTEREST, STAGES, dial, failure, initials, origin, place, waited, when, type Payload, type Status, type VisitRequest } from "./model";
 import css from "./visits.module.css";
@@ -41,16 +41,11 @@ export default function SalesVisitRequestsPage() {
 
   return (
     <div className={css.page}>
-      <SalesAdminHeader<Status>
-        title="Visit requests" description="Owners who asked NoLSAF to come. Give each one a Sales Partner."
-        metrics={[
-          { label: "Waiting", value: data?.counts.NEW ?? "-" },
-          { label: "Over 2 days", value: data?.late ?? "-", tone: data?.late ? "warn" : "default" },
-          { label: "Given", value: data?.counts.ASSIGNED ?? "-" },
-        ]}
-        onRefresh={() => void load()} loading={loading}
-        tabs={[{ key: "NEW", label: "Waiting", Icon: Inbox, count: data?.counts.NEW || undefined }, { key: "ASSIGNED", label: "Given", Icon: UserCheck }, { key: "CLOSED", label: "Closed", Icon: XCircle }]}
-        activeTab={tab} onTab={(key) => { setTab(key); setNotice(""); }}
+      <StageRoad<Status>
+        title="Visit requests"
+        stops={[{ key: "NEW", label: "Waiting", Icon: Inbox, count: data?.counts.NEW, warn: data?.late ? `${data.late} over 2 days` : false }, { key: "ASSIGNED", label: "Given to a partner", Icon: UserCheck, count: data?.counts.ASSIGNED }]}
+        aside={[{ key: "CLOSED", label: "Closed", Icon: XCircle, count: data?.counts.CLOSED }]}
+        active={tab} onPick={(key) => { setTab(key); setNotice(""); }} onRefresh={() => void load()} loading={loading}
       />
 
       <section className={css.list} aria-busy={loading}>

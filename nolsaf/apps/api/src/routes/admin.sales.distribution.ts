@@ -18,6 +18,7 @@ import { sanitizeText } from "../lib/sanitize.js";
 import { audit } from "../lib/audit.js";
 import { notifyUser } from "../lib/notifications.js";
 import { networkReport } from "../lib/salesDistributionReport.js";
+import { networkPeople } from "../lib/salesDistributionPeople.js";
 import { autoReverseSalesCommission } from "../lib/salesCommission.js";
 import { HELD_REFERRAL_KEY, REFERRAL_LINE_COLUMNS, REFERRAL_TYPES, eatMonthRange, livePickIds, referralSettings, type ReferralLine } from "../lib/salesDistributionReferral.js";
 import { WHOLE_OPERATOR, isTourBlocked, liveCollectionTours, tourBlocks, tourPagePath } from "../lib/salesDistributionTours.js";
@@ -40,8 +41,12 @@ router.get("/distribution", limitSalesAdminRead as any, asyncHandler(async (req:
   if (![7, 30, 90].includes(days)) return res.status(400).json({ error: "Choose 7, 30 or 90 days" });
   try {
     res.setHeader("Cache-Control", "no-store");
-    const [report, settings] = await Promise.all([networkReport(db, { partnerIds: null, days, withEarnings: true }), referralSettings(db)]);
-    return res.json({ ...report, earning: { enabled: settings.enabled, lines: settings.lines } });
+    const [report, settings, people] = await Promise.all([
+      networkReport(db, { partnerIds: null, days, withEarnings: true }), referralSettings(db),
+      // The other pages do not need it, so a failure here is told on the overview only.
+      networkPeople(db, days).catch((error) => { console.error("[sales distribution] people could not be counted", error); return null; }),
+    ]);
+    return res.json({ ...report, people, earning: { enabled: settings.enabled, lines: settings.lines } });
   } catch (error) {
     return missingTables(res, error);
   }

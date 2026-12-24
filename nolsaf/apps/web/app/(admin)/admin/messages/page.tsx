@@ -117,7 +117,7 @@ function eatDay(d: Date) {
 }
 
 const heroButton =
-  "inline-flex h-9 items-center gap-1.5 rounded-lg border border-solid border-white/15 bg-white/[0.06] px-3 text-xs font-semibold text-white/85 transition-colors hover:bg-white/[0.12] hover:text-white disabled:opacity-50";
+  "inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border border-solid border-white/15 bg-white/[0.06] px-2.5 text-xs font-semibold text-white/85 transition-colors hover:bg-white/[0.12] hover:text-white disabled:opacity-50";
 
 function stamp(m: Message) {
   return m.createdAt ?? m.date ?? "";
@@ -237,6 +237,12 @@ export default function Page() {
     if (!unread.length) return;
     setMarkingAll(true);
     try {
+      // With one type chosen, only that type is marked.
+      if (category) {
+        for (const m of unread.filter((x) => categoryOf(x) === category)) await markRead(m);
+        setCategory(null);
+        return;
+      }
       const r = await fetch("/api/admin/notifications/mark-all-read", { method: "POST", credentials: "include" });
       if (!r.ok) throw new Error(`Mark all read failed ${r.status}`);
       const data = await r.json().catch(() => ({}));
@@ -247,7 +253,7 @@ export default function Page() {
       setMarkingAll(false);
       refresh();
     }
-  }, [unread.length, refresh]);
+  }, [unread, category, markRead, refresh]);
 
   // Admin alerts are never deleted. Resolving records who handled it; the
   // alert then clears itself 7 days later.
@@ -282,7 +288,8 @@ export default function Page() {
   const newest = all.reduce<string>((max, m) => (stamp(m) > max ? stamp(m) : max), "");
   const shownCategories = CATEGORIES.filter((c) => counts[c.key] > 0 || category === c.key);
 
-  const needsAttention = unread.filter(isUrgent);
+  // Opening an urgent alert does not finish it, so read ones still count.
+  const needsAttention = all.filter((m) => isUrgent(m) && m.state !== "resolved");
   const unreadMix = CATEGORIES.map((c) => ({ ...c, n: unread.filter((m) => categoryOf(m) === c.key).length })).filter((c) => c.n > 0);
   const week = Array.from({ length: 7 }, (_, i) => {
     const d = new Date(Date.now() - (6 - i) * 86_400_000);
@@ -296,11 +303,13 @@ export default function Page() {
   const weekMax = Math.max(1, ...week.map((d) => d.n));
   const weekTotal = week.reduce((sum, d) => sum + d.n, 0);
 
+  // A full page may hide older alerts of the same week, so the total is only "at least".
+  const weekPartial = [unread, viewed].some((list) => list.length >= PAGE_SIZE && eatDay(new Date(stamp(list[list.length - 1]))) >= week[0].key);
+
   const openAttention = () => {
-    setTab("unread");
-    setCategory(null);
     const first = needsAttention[0];
     if (first) {
+      setTab(first.unread ? "unread" : "viewed");
       setCategory(categoryOf(first));
       setOpenId(first.id);
     }
@@ -313,106 +322,97 @@ export default function Page() {
   };
 
   return (
-    <div className="w-full min-w-0 space-y-5">
-      {/* Header: dark band with the inbox at a glance and the two views as tabs */}
-      <section className="relative overflow-hidden rounded-2xl bg-[#0b2420] text-white">
+    <div className="w-full min-w-0 space-y-3">
+      {/* Header: slim dark band with the inbox at a glance and the two views as tabs */}
+      <section className="relative overflow-hidden rounded-lg bg-[#0b2420] text-white">
         <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(120%_140%_at_100%_0%,rgba(16,185,129,0.22)_0%,rgba(11,36,32,0)_55%)]" aria-hidden />
-        <div className="relative px-5 pt-5 sm:px-6 sm:pt-6">
-          <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-            <div className="min-w-0">
-              <p className="m-0 text-[11px] font-semibold uppercase tracking-[0.18em] text-emerald-300/80">Inbox</p>
-              <h1 className="m-0 mt-1 text-xl font-bold tracking-tight text-white sm:text-2xl">Notifications</h1>
-              <p className="m-0 mt-1 max-w-2xl text-sm text-white/60">System events, approvals, payments and security alerts for the admin team.</p>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
+        <div className="relative px-4 pt-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <h1 className="m-0 min-w-0 truncate text-base font-semibold text-white">Notifications</h1>
+            <div className="flex shrink-0 items-center gap-1.5">
               {tab === "unread" && unread.length > 0 && (
                 <button type="button" onClick={() => void markAllRead()} disabled={markingAll} className={heroButton}>
                   {markingAll ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CheckCheck className="h-3.5 w-3.5" />}
-                  {category ? `Mark ${counts[category]} read` : `Mark all ${unread.length} read`}
+                  <span>Mark {!category && <span className="hidden sm:inline">all </span>}{category ? counts[category] : `${unread.length}${unread.length >= PAGE_SIZE ? "+" : ""}`}<span className="hidden sm:inline"> read</span></span>
                 </button>
               )}
-              <Link href="/admin/management/settings#notifications" className={`${heroButton} no-underline hover:no-underline`}>
-                <Settings2 className="h-3.5 w-3.5" /> Channels
+              <Link href="/admin/management/settings#notifications" className={`${heroButton} no-underline hover:no-underline`} aria-label="Channels" title="Channels">
+                <Settings2 className="h-3.5 w-3.5" /> <span className="hidden sm:inline">Channels</span>
               </Link>
-              <button type="button" onClick={refresh} disabled={loading} className={`${heroButton} w-9 justify-center px-0`} aria-label="Refresh" title="Refresh">
+              <button type="button" onClick={refresh} disabled={loading} className={`${heroButton} w-8 justify-center !px-0`} aria-label="Refresh" title="Refresh">
                 <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
               </button>
             </div>
           </div>
 
-          <div className="mt-5 grid grid-cols-1 gap-y-5 border-0 border-t border-solid border-white/10 pt-4 md:grid-cols-2 xl:grid-cols-[1.1fr_1.2fr_1.2fr_1fr]">
+          <div className="mt-2 grid grid-cols-2 gap-x-4 gap-y-3 border-0 border-t border-solid border-white/10 pt-2.5 lg:grid-cols-[0.8fr_1.3fr_1fr_1.25fr] lg:gap-x-0">
             {/* Needs attention */}
-            <div className="min-w-0 pr-5">
-              <p className="m-0 text-[10px] font-semibold uppercase tracking-[0.16em] text-white/45">Needs attention</p>
-              <div className="mt-1.5 flex items-end gap-2">
-                <span className={`text-3xl font-bold leading-none tabular-nums ${needsAttention.length ? "text-rose-300" : "text-emerald-300"}`}>{loading && !all.length ? "..." : needsAttention.length}</span>
-                <span className="pb-0.5 text-xs text-white/50">{needsAttention.length ? "urgent unread" : "nothing urgent"}</span>
+            <div className="min-w-0 lg:pr-4">
+              <p className="m-0 text-xs text-white/55">Needs attention</p>
+              <div className="mt-1 flex items-baseline gap-1.5">
+                <span className={`text-xl font-semibold leading-none tabular-nums ${needsAttention.length ? "text-orange-300" : "text-emerald-300"}`}>{loading && !all.length ? "..." : needsAttention.length}</span>
+                {needsAttention.length > 0 ? (
+                  <button type="button" onClick={openAttention} title={`${needsAttention[0].title || "Notification"}, ${ago(stamp(needsAttention[0]))}`} className="min-w-0 cursor-pointer truncate border-0 bg-transparent p-0 text-left text-xs font-semibold text-orange-200 hover:text-white">
+                    {needsAttention[0].title || "Notification"}
+                  </button>
+                ) : (
+                  <span className="truncate text-xs text-white/55">nothing urgent</span>
+                )}
               </div>
-              {needsAttention.length > 0 ? (
-                <button type="button" onClick={openAttention} className="mt-2 block max-w-full truncate border-0 bg-transparent p-0 text-left text-xs font-semibold text-rose-200 hover:text-white">
-                  {needsAttention[0].title || "Notification"} <span className="text-white/40">· {ago(stamp(needsAttention[0]))}</span>
-                </button>
-              ) : (
-                <p className="m-0 mt-2 text-xs text-white/50">Security, payment and approval alerts land here first.</p>
-              )}
             </div>
 
             {/* Unread mix */}
-            <div className="min-w-0 md:border-0 md:border-l md:border-solid md:border-white/10 md:pl-5 xl:pr-5">
-              <p className="m-0 text-[10px] font-semibold uppercase tracking-[0.16em] text-white/45">Unread by type</p>
-              <div className="mt-1.5 flex items-end gap-2">
-                <span className="text-3xl font-bold leading-none tabular-nums text-white">{unread.length}{unread.length >= PAGE_SIZE ? "+" : ""}</span>
-                <span className="pb-0.5 text-xs text-white/50">{unread.length ? "waiting" : "all caught up"}</span>
-              </div>
-              <div className="mt-2.5 flex h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+            <div className="min-w-0 lg:border-0 lg:border-l lg:border-solid lg:border-white/10 lg:px-4">
+              <p className="m-0 flex items-baseline justify-between gap-2 text-xs text-white/55">
+                <span className="truncate">Unread by type</span>
+                <span className="shrink-0 text-white"><b className="font-semibold tabular-nums">{unread.length}{unread.length >= PAGE_SIZE ? "+" : ""}</b> {unread.length ? "waiting" : "all read"}</span>
+              </p>
+              <div className="mt-1.5 flex h-1 w-full overflow-hidden rounded-full bg-white/10">
                 {unreadMix.map((c) => (
                   <span key={c.key} className={c.bar} style={{ width: `${(c.n / Math.max(1, unread.length)) * 100}%` }} title={`${c.label}: ${c.n}`} />
                 ))}
               </div>
-              <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1">
-                {unreadMix.slice(0, 4).map((c) => (
-                  <button key={c.key} type="button" onClick={() => { setTab("unread"); setCategory(c.key); }} className="inline-flex items-center gap-1.5 border-0 bg-transparent p-0 text-[11px] text-white/60 hover:text-white">
-                    <span className={`h-1.5 w-1.5 rounded-full ${c.bar}`} /> {c.label} <span className="tabular-nums text-white/40">{c.n}</span>
+              <div className="mt-1 hidden h-[18px] flex-wrap gap-x-3 overflow-hidden sm:flex">
+                {unreadMix.map((c) => (
+                  <button key={c.key} type="button" onClick={() => { setTab("unread"); setCategory(c.key); }} className="inline-flex h-[18px] cursor-pointer items-center gap-1.5 border-0 bg-transparent p-0 text-xs text-white/65 hover:text-white">
+                    <span className={`h-1.5 w-1.5 rounded-full ${c.bar}`} /> {c.label} <span className="tabular-nums text-white/45">{c.n}</span>
                   </button>
                 ))}
               </div>
             </div>
 
             {/* Last 7 days */}
-            <div className="min-w-0 xl:border-0 xl:border-l xl:border-solid xl:border-white/10 xl:pl-5 xl:pr-5">
-              <p className="m-0 text-[10px] font-semibold uppercase tracking-[0.16em] text-white/45">Last 7 days</p>
-              <div className="mt-1.5 flex items-end gap-2">
-                <span className="text-3xl font-bold leading-none tabular-nums text-white">{weekTotal}</span>
-                <span className="pb-0.5 text-xs text-white/50">received · last {newest ? ago(newest).toLowerCase() : "never"}</span>
+            <div className="flex min-w-0 items-end gap-3 lg:border-0 lg:border-l lg:border-solid lg:border-white/10 lg:px-4">
+              <div className="shrink-0 self-start">
+                <p className="m-0 text-xs text-white/55">Last 7 days</p>
+                <p className="m-0 mt-1 text-xl font-semibold leading-none tabular-nums text-white" title={newest ? `Last one ${ago(newest).toLowerCase()}` : undefined}>{weekTotal}{weekPartial ? "+" : ""}</p>
               </div>
-              <div className="mt-2 flex h-9 items-end gap-1.5" aria-label="Notifications per day">
+              <div className="flex min-w-0 flex-1 items-end gap-1" aria-label="Notifications per day">
                 {week.map((d, i) => (
-                  <span key={d.key} className="flex flex-1 flex-col items-center gap-1" title={`${d.label}: ${d.n}`}>
-                    <span className={`block w-full rounded-sm ${i === 6 ? "bg-emerald-400" : "bg-white/25"}`} style={{ height: `${Math.max(3, (d.n / weekMax) * 28)}px` }} />
-                    <span className={`text-[9px] ${i === 6 ? "font-semibold text-emerald-300" : "text-white/40"}`}>{i === 6 ? "Today" : d.label.slice(0, 2)}</span>
+                  <span key={d.key} className="flex min-w-0 flex-1 flex-col items-center gap-0.5" title={`${i === 6 ? "Today" : d.label}: ${d.n}`}>
+                    <span className={`block w-full max-w-7 rounded-sm ${i === 6 ? "bg-emerald-400" : "bg-white/25"}`} style={{ height: `${Math.max(3, (d.n / weekMax) * 24)}px` }} />
+                    <span className={`text-xs leading-[14px] ${i === 6 ? "font-semibold text-emerald-300" : "text-white/45"}`}>{d.label.slice(0, 1)}</span>
                   </span>
                 ))}
               </div>
             </div>
 
             {/* Delivery channels */}
-            <div className="min-w-0 md:border-0 md:border-l md:border-solid md:border-white/10 md:pl-5">
-              <p className="m-0 text-[10px] font-semibold uppercase tracking-[0.16em] text-white/45">Delivery channels</p>
-              <ul className="m-0 mt-2 list-none space-y-1.5 p-0">
+            <div className="min-w-0 lg:border-0 lg:border-l lg:border-solid lg:border-white/10 lg:pl-4">
+              <p className="m-0 text-xs text-white/55">Delivery channels</p>
+              <ul className="m-0 mt-1.5 flex list-none flex-wrap gap-x-3 gap-y-1 p-0">
                 {[
-                  { label: "In-app inbox", hint: "this page and the bell", on: true as boolean | null, icon: MonitorSmartphone },
+                  { label: "App", hint: "this page and the bell", on: true as boolean | null, icon: MonitorSmartphone },
                   { label: "Email", hint: "invoices and key actions", on: channels ? channels.email : null, icon: Mail },
                   { label: "SMS", hint: "urgent operational alerts", on: channels ? channels.sms : null, icon: MessageSquare },
                 ].map((ch) => {
                   const Icon = ch.icon;
+                  const state = ch.on === null ? "..." : ch.on ? "On" : "Off";
                   return (
-                    <li key={ch.label} className="flex items-center gap-2 text-xs">
-                      <Icon className="h-3.5 w-3.5 shrink-0 text-white/50" />
-                      <span className="min-w-0 flex-1 truncate text-white/80">{ch.label} <span className="text-white/35">· {ch.hint}</span></span>
-                      <span className={`inline-flex items-center gap-1 text-[11px] font-semibold ${ch.on === null ? "text-white/40" : ch.on ? "text-emerald-300" : "text-amber-300"}`}>
-                        <span className={`h-1.5 w-1.5 rounded-full ${ch.on === null ? "bg-white/30" : ch.on ? "bg-emerald-400" : "bg-amber-400"}`} />
-                        {ch.on === null ? "..." : ch.on ? "On" : "Off"}
-                      </span>
+                    <li key={ch.label} className="inline-flex items-center gap-1.5 text-xs text-white/80" title={`${ch.label}, ${ch.hint}: ${state}`}>
+                      <Icon className="h-3.5 w-3.5 shrink-0 text-white/50" aria-hidden />
+                      <span className="hidden sm:inline">{ch.label}</span>
+                      <span className={`font-semibold ${ch.on === null ? "text-white/40" : ch.on ? "text-emerald-300" : "text-orange-300"}`}>{state}</span>
                     </li>
                   );
                 })}
@@ -420,7 +420,7 @@ export default function Page() {
             </div>
           </div>
 
-          <div className="mt-5 flex gap-1" role="tablist" aria-label="Notification views">
+          <div className="-mx-2 mt-1.5 flex gap-1" role="tablist" aria-label="Notification views">
             {([["unread", "Unread", unread.length], ["viewed", "Viewed", viewed.length]] as const).map(([key, label, n]) => (
               <button
                 key={key}
@@ -428,10 +428,10 @@ export default function Page() {
                 role="tab"
                 aria-selected={tab === key}
                 onClick={() => selectTab(key)}
-                className={`relative inline-flex h-11 items-center gap-2 border-0 bg-transparent px-3 text-sm font-semibold transition-colors ${tab === key ? "text-white" : "text-white/50 hover:text-white/80"}`}
+                className={`relative inline-flex h-9 cursor-pointer items-center gap-1.5 border-0 bg-transparent px-2 text-[13px] font-semibold transition-colors ${tab === key ? "text-white" : "text-white/50 hover:text-white/80"}`}
               >
                 {label}
-                <span className={`rounded-full px-1.5 text-[11px] tabular-nums ${tab === key ? "bg-emerald-400/20 text-emerald-200" : "bg-white/10 text-white/60"}`}>{n}{n >= PAGE_SIZE ? "+" : ""}</span>
+                <span className={`rounded px-1.5 text-xs tabular-nums ${tab === key ? "bg-emerald-400/20 text-emerald-200" : "bg-white/10 text-white/60"}`}>{n}{n >= PAGE_SIZE ? "+" : ""}</span>
                 {tab === key && <span className="absolute inset-x-2 bottom-0 h-0.5 rounded-full bg-emerald-400" aria-hidden />}
               </button>
             ))}
@@ -441,8 +441,8 @@ export default function Page() {
 
       {/* Categories: what the current view is about, doubling as a filter */}
       {shownCategories.length > 1 && (
-        <section className="rounded-2xl border border-solid border-neutral-300 bg-white p-2 shadow-sm">
-          <div className="flex flex-wrap gap-2">
+        <section className="rounded-lg border border-solid border-neutral-300 bg-white p-1.5">
+          <div className="flex flex-wrap gap-1.5">
             {shownCategories.map((c) => {
               const Icon = c.icon;
               const selected = category === c.key;
@@ -452,9 +452,9 @@ export default function Page() {
                   type="button"
                   onClick={() => setCategory(selected ? null : c.key)}
                   aria-pressed={selected}
-                  className={`inline-flex h-10 items-center gap-2 rounded-xl border border-solid px-3 text-xs font-semibold transition-all ${selected ? "border-neutral-900 bg-white text-neutral-900" : "border-transparent bg-neutral-50 text-neutral-600 ring-1 ring-inset ring-neutral-200 hover:bg-white"}`}
+                  className={`inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border border-solid px-2 text-xs font-semibold transition-all ${selected ? "border-neutral-900 bg-white text-neutral-900" : "border-transparent bg-neutral-50 text-neutral-600 ring-1 ring-inset ring-neutral-200 hover:bg-white"}`}
                 >
-                  <span className={`grid h-6 w-6 place-items-center rounded-md ${c.tile}`}><Icon className="h-3.5 w-3.5" /></span>
+                  <span className={`grid h-5 w-5 place-items-center rounded ${c.tile}`}><Icon className="h-3.5 w-3.5" /></span>
                   {c.label}
                   <span className="tabular-nums text-neutral-400">{counts[c.key]}</span>
                 </button>
@@ -465,7 +465,7 @@ export default function Page() {
       )}
 
       {/* Inbox */}
-      <section className="overflow-hidden rounded-2xl border border-solid border-neutral-300 bg-white shadow-sm">
+      <section className="overflow-hidden rounded-lg border border-solid border-neutral-300 bg-white">
         <div className="flex flex-wrap items-center gap-3 border-0 border-b border-solid border-neutral-200 px-4 py-3 sm:px-5">
           <div className="min-w-0">
             <h2 className="m-0 text-sm font-bold text-neutral-900">{category ? CATEGORIES.find((c) => c.key === category)?.label : tab === "unread" ? "Unread" : "Viewed"}</h2>
@@ -476,7 +476,7 @@ export default function Page() {
               <X className="h-3 w-3" /> Show all
             </button>
           )}
-          {tab === "viewed" && viewed.length > 0 && <span className="ml-auto text-[11px] text-neutral-400">Viewed notifications can be deleted.</span>}
+          {tab === "viewed" && viewed.length > 0 && <span className="ml-auto text-xs text-neutral-500">Finished ones leave after 7 days.</span>}
         </div>
 
         {loading && currentItems.length === 0 ? (

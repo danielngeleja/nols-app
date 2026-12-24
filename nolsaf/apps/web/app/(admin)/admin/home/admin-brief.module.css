@@ -1,0 +1,61 @@
+/* The admin home brief: one spoken line, two quiet facts, no boxes. */
+.brief, .brief * { box-sizing: border-box; }
+.brief { display: flex; align-items: center; gap: 18px; min-height: 54px; padding: 0 4px 6px; border-bottom: 1px solid #d3e4de; color: #10221f; }
+.brief a { color: inherit; text-decoration: none; }
+.brief small { display: block; overflow: hidden; color: #566b65; font-size: 12px; line-height: 1.4; text-overflow: ellipsis; white-space: nowrap; }
+.brief b { display: block; overflow: hidden; font-size: 14px; font-weight: 600; line-height: 1.35; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.brief a:focus-visible, .brief button:focus-visible { outline: 2px solid #02665e; outline-offset: 2px; border-radius: 6px; }
+
+.speak { display: flex; flex: 1; align-items: center; gap: 12px; min-width: 0; }
+.ring { position: relative; display: grid; flex: none; place-items: center; width: 42px; height: 42px; padding: 0; border: 0; background: none; color: #02665e; }
+button.ring { cursor: pointer; }
+.ring[data-hot] { color: #c2410c; }
+.ring > svg:first-child { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; transform: rotate(-90deg); }
+.ring > svg:last-child { width: 18px; height: 18px; pointer-events: none; }
+.ring circle { fill: none; stroke: #a9d3c7; stroke-width: 3; stroke-linecap: round; transition: stroke 0.3s, stroke-width 0.3s; }
+.ring circle[data-state="unread"] { stroke: #dfe7e4; }
+.ring circle[data-state="waiting"] { stroke: #f0a985; }
+.ring circle[data-now] { stroke: #c2410c; stroke-width: 4; }
+
+.words { min-width: 0; }
+.say { display: flex; align-items: center; gap: 7px; margin: 0; font-size: 15px; font-weight: 600; line-height: 1.4; animation: arrive 0.4s cubic-bezier(0.2, 0.8, 0.2, 1); }
+.say span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.say svg { flex: none; width: 15px; height: 15px; color: #02665e; transition: transform 0.2s; }
+a.say:hover { color: #02665e; }
+a.say:hover svg { transform: translateX(3px); }
+
+.fact { position: relative; display: flex; align-items: center; gap: 10px; min-width: 0; padding-left: 18px; }
+.fact::before { content: ""; position: absolute; top: 3px; bottom: 3px; left: 0; width: 1px; background: #d3e4de; }
+.fact > span:last-child { min-width: 0; }
+.fact b { transition: color 0.15s; }
+.fact:hover b { color: #02665e; }
+.bars { display: flex; flex: none; align-items: flex-end; gap: 2px; height: 22px; }
+.bars i { width: 4px; border-radius: 1px; background: #02665e; transform-origin: bottom; animation: rise 0.6s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+.bars[data-empty] i { height: 3px; background: #cfe2dc; }
+
+/* Two classes on purpose: globals.css paints every button named "Refresh" for the dark header. */
+.brief .again { display: grid; flex: none; place-items: center; width: 28px; height: 28px; margin-left: -6px; padding: 0; border: 0; border-radius: 6px; background: none; color: #566b65; cursor: pointer; transition: background-color 0.15s, color 0.15s; }
+.brief .again:hover { background: #f3faf7; color: #02665e; }
+.again svg { width: 14px; height: 14px; }
+
+.arrive { animation: arrive 0.4s cubic-bezier(0.2, 0.8, 0.2, 1); }
+.turning { animation: turn 0.9s linear infinite; }
+.once { animation: turn 0.7s ease-out; }
+@keyframes arrive { from { opacity: 0; transform: translateY(8px); } }
+@keyframes rise { from { transform: scaleY(0); } }
+@keyframes turn { to { transform: rotate(360deg); } }
+
+@media (max-width: 767px) {
+  .brief { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px 14px; padding-bottom: 8px; }
+  .speak { grid-column: 1 / -1; padding-right: 30px; }
+  .brief .again { position: absolute; right: 0; top: 0; width: 32px; height: 32px; margin: 0; }
+  .speak { gap: 10px; }
+  .say { font-size: 14px; }
+  .say span { white-space: normal; }
+  .say svg { display: none; }
+  .brief { position: relative; }
+  .fact { padding-left: 14px; }
+  .fact:first-of-type { padding-left: 0; }
+  .fact:first-of-type::before { display: none; }
+}
+@media (prefers-reduced-motion: reduce) { .say, .arrive, .turning, .once, .bars i { animation: none; } }

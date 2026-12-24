@@ -36,6 +36,7 @@ import NrmsCheckoutPolicyNotice from "./_components/NrmsCheckoutPolicyNotice";
 import { roomReadiness, roomAssignmentRequirement } from "@/lib/nrmsRoomReadiness";
 import NrmsRoomAssignmentPicker from "./_components/NrmsRoomAssignmentPicker";
 import { tallyRoomLabels } from "@/lib/roomLabels";
+import { NrmsNoProperty } from "@/app/(owner)/owner/nrms/_components/NrmsPropertyGate";
 
 type Reservation = {
   id: number;
@@ -410,7 +411,7 @@ function NrmsFrontDeskPage() {
   };
 
   if (!selectedPropertyId) {
-    return <p className="py-10 text-center text-sm text-neutral-500">Add a property first to use the front desk.</p>;
+    return <NrmsNoProperty />;
   }
 
   return (

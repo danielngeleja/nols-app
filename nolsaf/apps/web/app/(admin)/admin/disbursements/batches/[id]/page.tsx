@@ -11,6 +11,7 @@ import {
 import apiClient from "@/lib/apiClient";
 import { passkeyErrorMessage, signWithPasskey } from "@/lib/passkeyConfirm";
 import DisbursementModal from "../../_components/DisbursementModal";
+import PageProblem from "@/components/ui/PageProblem";
 
 type BatchItem = {
   id: number;
@@ -288,6 +289,7 @@ function BatchDetail({ batchId }: { batchId: number }) {
   // The API refuses a resend inside 30 seconds; count it down instead of letting the click fail.
   const resendIn = codeSentAt ? Math.max(0, 30 - Math.floor((now - codeSentAt) / 1000)) : 0;
 
+  const [loadCause, setLoadCause] = useState<unknown>(null);
   const load = useCallback(async (silent = false) => {
     if (silent) setRefreshing(true);
     else setLoading(true);
@@ -297,6 +299,7 @@ function BatchDetail({ batchId }: { batchId: number }) {
       setBatch(response.data?.batch || null);
       setRelease(response.data?.release || null);
     } catch (cause: any) {
+      setLoadCause(cause);
       if (!silent) setError(errorMessage(cause, "Could not load this batch."));
     } finally {
       setLoading(false);
@@ -385,7 +388,7 @@ function BatchDetail({ batchId }: { batchId: number }) {
     return <div className="grid min-h-56 place-items-center text-neutral-400"><Loader2 className="h-6 w-6 animate-spin" /></div>;
   }
   if (!batch) {
-    return <div className="rounded-lg border border-solid border-red-200 bg-red-50 p-3.5 text-sm font-medium text-red-700">{error || "Batch not found."}</div>;
+    return <PageProblem what="batch" cause={loadCause} note={error || null} back={{ href: "/admin/disbursements/batches", label: "Batches" }} onRetry={() => load()} />;
   }
 
   const status = BATCH_STATUS[batch.status] || { label: readable(batch.status), tone: "grey" as Tone };

@@ -10,6 +10,7 @@ import { BedDouble, CalendarDays, ChevronLeft, ChevronRight, Loader2, LogIn, Log
 import { useNrms } from "../_components/NrmsProvider";
 import { useNrmsAccessRole } from "../_components/NrmsAccessRole";
 import { useSocket } from "@/hooks/useSocket";
+import { NrmsNoProperty } from "@/app/(owner)/owner/nrms/_components/NrmsPropertyGate";
 
 type FeedUnit = { id: number; code: string; floor: number | null; status: string };
 type FeedType = {
@@ -290,7 +291,7 @@ export default function NrmsCalendarPage() {
   };
 
   if (!selectedPropertyId) {
-    return <p className="py-10 text-center text-sm text-neutral-500">Add a property first to see the calendar.</p>;
+    return <NrmsNoProperty />;
   }
 
   return (

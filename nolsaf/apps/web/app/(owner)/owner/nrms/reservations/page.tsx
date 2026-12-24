@@ -19,6 +19,7 @@ import { NrmsDirectoryShell, NrmsLifecycleRail } from "../_components/NrmsDirect
 import { roomReadiness, roomAssignmentRequirement } from "@/lib/nrmsRoomReadiness";
 import NrmsRoomAssignmentPicker from "../_components/NrmsRoomAssignmentPicker";
 import NationalityPicker from "../_components/NationalityPicker";
+import { NrmsNoProperty } from "@/app/(owner)/owner/nrms/_components/NrmsPropertyGate";
 
 type Allocation = {
   id: number;
@@ -862,7 +863,7 @@ export default function NrmsReservationsPage() {
   }, [isSalesExecutive]);
 
   if (!selectedPropertyId) {
-    return <p className="text-sm text-neutral-500 py-10 text-center">Add a property first to manage reservations.</p>;
+    return <NrmsNoProperty />;
   }
 
   const reservationStages = [

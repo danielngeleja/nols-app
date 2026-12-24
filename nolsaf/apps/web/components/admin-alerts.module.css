@@ -1,0 +1,70 @@
+/* The bell in the admin bar and the list that hangs from it. The panel is placed against the bar itself. */
+.bell { position: relative; display: grid; width: 32px; height: 32px; padding: 0; place-items: center; border: 0; border-radius: 6px; background: transparent; color: #fff; cursor: pointer; }
+.bell:hover, .bell[aria-expanded="true"] { background: #0f5049; }
+.bell > svg { width: 18px; height: 18px; }
+.bell[aria-expanded="true"]::after { content: ""; position: absolute; top: 100%; left: 50%; width: 1.5px; height: 19px; background: #ffb072; transform-origin: top; animation: drop 0.22s ease-out; }
+.bell[data-calm]::after { background: #7fe0c8; }
+.dot { position: absolute; top: 5px; right: 5px; width: 8px; height: 8px; border-radius: 50%; background: #ffb072; box-shadow: 0 0 0 2px #063f3a; }
+@keyframes drop { from { transform: scaleY(0); } }
+
+.panel { position: absolute; top: calc(100% + 11px); right: 0; z-index: 95; display: flex; width: 440px; max-width: 100%; max-height: calc(100dvh - 92px); flex-direction: column; border: 1px solid #cfe2dc; border-radius: 8px; background: #fff; color: #10221f; font-size: 13px; line-height: 1.4; box-shadow: 0 16px 40px rgba(4, 34, 30, 0.2); outline: 0; animation: fall 0.26s 0.08s cubic-bezier(0.2, 0.8, 0.2, 1) backwards; }
+@keyframes fall { from { opacity: 0; transform: translateY(-8px); } }
+.panel button { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.panel a { color: #02665e; text-decoration: none; }
+.panel a:focus-visible, .panel button:focus-visible { outline: 2px solid #02665e; outline-offset: -2px; border-radius: 6px; }
+
+.panel header { display: flex; flex: none; align-items: center; gap: 2px; padding: 10px 10px 9px 16px; border: 0 solid #d3e4de; border-bottom-width: 1px; }
+.panel header > div { flex: 1; min-width: 0; }
+.panel header b { display: block; font-size: 15px; font-weight: 600; }
+.panel header small { display: block; min-height: 17px; color: #566b65; font-size: 12px; }
+.panel header button { display: grid; width: 32px; height: 32px; place-items: center; border-radius: 6px; color: #40564f; }
+.panel header button:hover { background: #f3faf7; }
+.panel header button[aria-pressed="true"] { background: #e3f3ed; color: #02665e; }
+.panel header svg { width: 17px; height: 17px; }
+
+.panel ul { flex: 1 1 auto; min-height: 0; margin: 0; padding: 7px 12px 9px 14px; overflow-y: auto; overscroll-behavior: contain; list-style: none; }
+.row { display: grid; grid-template-rows: 1fr; transition: grid-template-rows 0.36s, opacity 0.3s; }
+.row > div { position: relative; min-height: 0; padding-left: 38px; overflow: hidden; }
+/* One line behind all the circles; it starts at the first and stops at the last. */
+.row > div::before, .fold::before, .label::before { content: ""; position: absolute; top: 0; bottom: 0; left: 12.25px; width: 1.5px; background: #cfe2dc; }
+.row:first-child > div::before { top: 20px; }
+.row:last-child > div::before, .fold:last-child::before { bottom: auto; height: 20px; }
+.row:first-child:last-child > div::before { display: none; }
+.node { position: absolute; top: 7px; left: 0; z-index: 1; display: grid; width: 26px; height: 26px; place-items: center; border-radius: 50%; background: #fbe9df; color: #c2410c; transition: background-color 0.25s, color 0.25s; }
+.node svg { width: 14px; height: 14px; }
+.row[data-critical] .node { background: #c2410c; color: #fff; }
+.row[data-kind="news"] .node, .row[data-kind="finished"] .node { background: #e3f3ed; color: #02665e; }
+.row[data-step="done"] .node, .row[data-step="gone"] .node { background: #02665e; color: #fff; }
+.row[data-step="saving"] .node svg { animation: turn 0.9s linear infinite; }
+.row[data-step="gone"] { grid-template-rows: 0fr; opacity: 0; }
+@keyframes turn { to { transform: rotate(360deg); } }
+.panel .head { display: flex; width: 100%; height: 40px; align-items: center; gap: 8px; }
+.title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row[data-unread] .title { font-weight: 600; }
+.head:hover .title { color: #02665e; }
+.head em, .head time { flex: none; color: #566b65; font-size: 12px; font-style: normal; font-variant-numeric: tabular-nums; }
+.row[data-kind="work"] time { color: #a8400f; }
+.more { display: grid; grid-template-rows: 0fr; transition: grid-template-rows 0.3s; }
+.more > div { min-height: 0; overflow: hidden; }
+.row[data-on] .more { grid-template-rows: 1fr; }
+.more p { margin: -3px 0 5px; color: #40564f; font-size: 12.5px; line-height: 1.5; overflow-wrap: anywhere; }
+.acts { display: flex; align-items: center; gap: 18px; padding-bottom: 6px; }
+.acts > * { display: inline-flex !important; height: 30px; align-items: center; gap: 5px; color: #02665e !important; font-size: 12.5px !important; font-weight: 600 !important; }
+.acts svg, .panel footer svg { width: 14px; height: 14px; }
+.acts > :disabled { opacity: 0.55; cursor: default; }
+.label, .fold { position: relative; padding-left: 38px; color: #566b65; font-size: 12px; }
+.label { padding-top: 7px; padding-bottom: 3px; }
+.panel .fold button { width: 100%; height: 40px; }
+.fold .node { background: #edf2f0; color: #566b65; }
+.fold svg { transition: transform 0.25s; }
+.fold [aria-expanded="true"] svg { transform: rotate(180deg); }
+.hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+
+.clear { display: flex; align-items: center; gap: 12px; margin: 0; padding: 18px 16px; color: #40564f; }
+.clear i { display: grid; width: 26px; height: 26px; place-items: center; border-radius: 50%; background: #02665e; color: #fff; }
+.clear svg { width: 14px; height: 14px; }
+.panel footer { display: flex; flex: none; align-items: center; justify-content: space-between; padding: 4px 16px; border: 0 solid #d3e4de; border-top-width: 1px; }
+.panel footer > * { display: inline-flex; height: 32px; align-items: center; gap: 5px; color: #02665e; font-size: 12.5px; font-weight: 600; }
+.panel header + footer { border-top-width: 0; }
+
+@media (prefers-reduced-motion: reduce) { .panel, .bell::after { animation: none !important; } .row, .more, .node, .fold svg { transition: none; } }

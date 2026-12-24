@@ -13,6 +13,7 @@ import { ArrowLeft, BadgeCheck, Ban, Building2, Calendar, CheckCircle2, ChevronD
 import { useNrms } from "../_components/NrmsProvider";
 import NrmsBillingBlockModal, { type NrmsBillingBlock } from "../_components/NrmsBillingBlockModal";
 import { NrmsDirectoryShell, NrmsLifecycleRail } from "../_components/NrmsDirectory";
+import { NrmsNoProperty } from "@/app/(owner)/owner/nrms/_components/NrmsPropertyGate";
 
 type Agency = { id: number; reference?: string; legalName: string; tradingName: string | null; verificationStatus: string; status: string; contactEmail?: string | null; activationPending?: boolean };
 type AgencyDetail = Agency & {
@@ -178,7 +179,7 @@ export default function NrmsAgentsPage() {
   }, [load]);
 
   if (!selectedPropertyId) {
-    return <div className="rounded-md border border-solid border-neutral-200 bg-white p-6 text-sm text-neutral-600">Select a property to manage its travel agents.</div>;
+    return <NrmsNoProperty />;
   }
 
   return (

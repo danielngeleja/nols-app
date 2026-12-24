@@ -7,6 +7,7 @@ import Link from "next/link";
 import apiClient from "@/lib/apiClient";
 import DatePickerField from "@/components/DatePickerField";
 import { ArrowLeft, ArrowRight, BadgeCheck, BedDouble, CalendarDays, CreditCard, Download, FilePlus2, FileSearch, FileText, Loader2, ReceiptText, RotateCcw, Send, ShieldCheck, Users, WalletCards } from "lucide-react";
+import PageProblem from "@/components/ui/PageProblem";
 
 type Guest = { id: number; reservationId: number | null; roomNumber: number; guestType: string; isLead: boolean; fullName: string | null; phone: string | null; email: string | null; nationality: string | null; dateOfBirth: string | null; documentType: string | null; documentNumber: string | null; documentExpiry: string | null; documentUploaded: boolean; status: string; reviewNote: string | null };
 type Data = {
@@ -70,9 +71,10 @@ export default function HotelAgentManifestReviewPage() {
   const discountValue = Number(((grossTotal * discountPct) / 100).toFixed(2));
   const finalTotal = Number((grossTotal - discountValue).toFixed(2));
 
+  const [loadCause, setLoadCause] = useState<unknown>(null);
   const load = useCallback(async () => {
     try { const response = await apiClient.get<Data>(`/api/owner/nrms/agents/requests/${requestId}/manifest`); setData(response.data); setPaymentAmount(String(response.data.booking.financials.balance || "")); }
-    catch (cause: any) { setError(cause?.response?.data?.error || "The manifest could not be loaded"); }
+    catch (cause: any) { setLoadCause(cause); setError(cause?.response?.data?.error || "The manifest could not be loaded"); }
   }, [requestId]);
   useEffect(() => { if (requestId) void load(); }, [load, requestId]);
 
@@ -128,7 +130,7 @@ export default function HotelAgentManifestReviewPage() {
   };
 
   if (!data && !error) return <div className="flex items-center gap-2 rounded-lg border border-neutral-200 bg-white p-8 text-sm text-neutral-500"><Loader2 className="h-4 w-4 animate-spin" /> Loading secure guest manifest…</div>;
-  if (!data) return <div className="rounded-md border border-red-200 bg-red-50 p-4 text-sm text-red-700">{error}</div>;
+  if (!data) return <PageProblem what="guest list" cause={loadCause} note={error} back={{ href: "/owner/nrms/agents/requests", label: "Requests" }} onRetry={load} />;
   const reviewable = data.manifest.status === "SUBMITTED";
   // Cards exist to be reviewed one at a time. Once the identities are verified
   // the desk is reading a list, not judging it, so it reads as a list.

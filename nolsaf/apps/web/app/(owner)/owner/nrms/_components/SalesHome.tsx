@@ -35,6 +35,7 @@ import {
 } from "lucide-react";
 import apiClient from "@/lib/apiClient";
 import { useNrms } from "./NrmsProvider";
+import { NrmsNoProperty } from "@/app/(owner)/owner/nrms/_components/NrmsPropertyGate";
 
 type Inquiry = {
   id: number;
@@ -318,7 +319,7 @@ export default function SalesHome() {
   }, [funnel]);
 
   if (!selectedPropertyId) {
-    return <p className="py-10 text-center text-sm text-neutral-500">Select a property to open the sales workspace.</p>;
+    return <NrmsNoProperty />;
   }
 
   return (

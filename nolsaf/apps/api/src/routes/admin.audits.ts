@@ -10,6 +10,7 @@ import { rateLimitWithRedis as rateLimit } from "../lib/redisRateLimitStore.js";
 import { Prisma } from "@prisma/client";
 import { asyncHandler } from "../middleware/errorHandler.js";
 import { plainCell } from "../lib/csv.js";
+import { recentAdminActivity } from "../lib/adminActivityFeed.js";
 
 // ============================================================
 // Constants
@@ -149,6 +150,16 @@ const router = Router();
 // router.use(requireAuth as unknown as RequestHandler);
 // router.use(requireRole("ADMIN") as unknown as RequestHandler);
 router.use(limitAuditAccess);
+
+// ============================================================
+// GET /api/admin/audits/recent: the last actions as names, for the admin home.
+// The home page polls it, so it does not write an "audit log opened" row each time.
+// ============================================================
+router.get("/recent", asyncHandler(async (req: any, res) => {
+  const items = await recentAdminActivity(prisma, getAdminId(req as AuthedRequest), 8);
+  res.setHeader("Cache-Control", "no-store");
+  sendSuccess(res, { items });
+}) as RequestHandler);
 
 // ============================================================
 // GET /api/admin/audits

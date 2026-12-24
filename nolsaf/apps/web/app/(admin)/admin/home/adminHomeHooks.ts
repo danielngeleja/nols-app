@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { AdminActivity } from "@/lib/adminActivity";
 
 export type AdminSearchSuggestion = {
   label?: string;
@@ -42,13 +43,6 @@ export type AdminMonitoring = {
   bookings: number;
 };
 
-export type AdminAuditEntry = {
-  id?: string | number;
-  action?: string;
-  details?: unknown;
-  createdAt?: string | null;
-};
-
 export type AdminPerformanceHighlights = {
   windowDays: number;
   /** Bookings per region in the window; first row equals mostBookedRegion. */
@@ -65,13 +59,15 @@ export type AdminPerformanceHighlights = {
     driverId: number;
     name: string;
     bookings: number;
-    nolsRevenue: number;
+    /** All bookings on approved invoices in the window, for the share. */
+    allBookings?: number;
   };
   bestOwner: null | {
     ownerId: number;
     name: string;
     bookings: number;
-    nolsRevenue: number;
+    /** All bookings on approved invoices in the window, for the share. */
+    allBookings?: number;
   };
   mostBookedRegion: null | {
     regionName: string;
@@ -157,7 +153,8 @@ export function useAdminSearch(navigate: (href: string) => void) {
   return { query, setQuery, suggestions, selected, setSelected, onKeyDown };
 }
 
-export function useAdminMonitoring() {
+/** `turn` changes when the admin asks for fresh numbers. */
+export function useAdminMonitoring(turn = 0) {
   const [monitoring, setMonitoring] = useState<AdminMonitoring | null>(null);
 
   useEffect(() => {
@@ -188,12 +185,12 @@ export function useAdminMonitoring() {
       controller.abort();
       clearInterval(t);
     };
-  }, []);
+  }, [turn]);
 
   return { monitoring };
 }
 
-export function useAdminHomeKpis() {
+export function useAdminHomeKpis(turn = 0) {
   const [driversPending, setDriversPending] = useState<number | null>(null);
   const [usersNew, setUsersNew] = useState<number | null>(null);
   const [revenueDelta, setRevenueDelta] = useState<string | null>(null);
@@ -215,11 +212,12 @@ export function useAdminHomeKpis() {
 
       if (!mounted) return;
 
-      setDriversPending(toNumber(drivers?.tripsPendingReconciliation, 0));
-      setUsersNew(toNumber(users?.newCustomersLast7Days, 0));
+      // A count that failed to load is unknown, never zero: zero would read as "all clear".
+      setDriversPending(drivers ? toNumber(drivers.tripsPendingReconciliation, 0) : null);
+      setUsersNew(users ? toNumber(users.newCustomersLast7Days, 0) : null);
       setRevenueDelta(typeof revenue?.delta === "string" ? revenue.delta : null);
-      setPaymentsWaiting(toNumber(payments?.waiting, 0));
-      setPaymentExceptions(toNumber(payments?.exceptions?.total, 0));
+      setPaymentsWaiting(payments ? toNumber(payments.waiting, 0) : null);
+      setPaymentExceptions(payments ? toNumber(payments.exceptions?.total, 0) : null);
       setPayoutsInProgress(toNumber(payments?.payouts?.open, 0));
     }
 
@@ -230,105 +228,36 @@ export function useAdminHomeKpis() {
       controller.abort();
       clearInterval(t);
     };
-  }, []);
+  }, [turn]);
 
   return { driversPending, usersNew, revenueDelta, paymentsWaiting, paymentExceptions, payoutsInProgress };
 }
 
+/** The last admin actions. A failed refresh keeps what is on screen. */
 export function useAdminRecentActivities() {
-  const [recentActivities, setRecentActivities] = useState<AdminAuditEntry[] | null>(null);
+  const [activity, setActivity] = useState<AdminActivity[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [turn, setTurn] = useState(0);
 
   useEffect(() => {
-    let mounted = true;
     const controller = new AbortController();
-
     async function load() {
-      try {
-        const res = await fetch("/api/admin/audits", { signal: controller.signal });
-        if (!mounted) return;
-
-        if (!res.ok) {
-          setRecentActivities([]);
-          return;
-        }
-
-        // Handle backends that may send empty body or non-JSON.
-        const txt = await res.text();
-        if (!mounted) return;
-
-        if (!txt || !txt.trim()) {
-          setRecentActivities([]);
-          return;
-        }
-
-        let parsed: unknown = [];
-        try {
-          parsed = JSON.parse(txt);
-        } catch {
-          parsed = [];
-        }
-
-        const fromWrappedResponse = (() => {
-          if (!parsed || typeof parsed !== "object") return null;
-          const data = (parsed as any).data;
-          const items = data?.items;
-          return Array.isArray(items) ? (items as AdminAuditEntry[]) : null;
-        })();
-
-        const items = (Array.isArray(parsed) ? (parsed as AdminAuditEntry[]) : fromWrappedResponse ?? []).slice(0, 5);
-        setRecentActivities(items);
-      } catch {
-        if (!mounted) return;
-        setRecentActivities([]);
-      }
+      const body = await fetchJsonSafe<{ data?: { items?: AdminActivity[] } }>("/api/admin/audits/recent", controller.signal);
+      if (controller.signal.aborted) return;
+      const items = body?.data?.items;
+      setFailed(!Array.isArray(items));
+      if (Array.isArray(items)) setActivity(items);
     }
-
-
-    load();
-    const t = setInterval(load, 30_000);
+    void load();
+    const timer = setInterval(load, 30_000);
     return () => {
-      mounted = false;
       controller.abort();
-      clearInterval(t);
+      clearInterval(timer);
     };
-  }, []);
+  }, [turn]);
 
-  return {
-    recentActivities,
-    refresh: () => {
-      // Avoid forcing an abort; just run a one-off refresh.
-      setRecentActivities((prev) => prev);
-      // fire-and-forget fetch; the effect interval will also refresh
-      // eslint-disable-next-line @typescript-eslint/no-floating-promises
-      (async () => {
-        try {
-          const res = await fetch("/api/admin/audits");
-          if (!res.ok) return;
-          const txt = await res.text();
-          if (!txt || !txt.trim()) {
-            setRecentActivities([]);
-            return;
-          }
-          let parsed: unknown = [];
-          try {
-            parsed = JSON.parse(txt);
-          } catch {
-            parsed = [];
-          }
-          const fromWrappedResponse = (() => {
-            if (!parsed || typeof parsed !== "object") return null;
-            const data = (parsed as any).data;
-            const items = data?.items;
-            return Array.isArray(items) ? (items as AdminAuditEntry[]) : null;
-          })();
-          const items = (Array.isArray(parsed) ? (parsed as AdminAuditEntry[]) : fromWrappedResponse ?? []).slice(0, 5);
-          setRecentActivities(items);
-        } catch {
-          // ignore
-        }
-      })();
-    },
-  };
+  const refresh = useCallback(() => setTurn((n) => n + 1), []);
+  return { activity, failed, refresh };
 }
 
 export function useAdminPerformanceHighlights(days = 30) {

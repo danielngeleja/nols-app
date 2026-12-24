@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { useNrms } from "../_components/NrmsProvider";
 import { NrmsDirectoryShell, NrmsLifecycleRail } from "../_components/NrmsDirectory";
+import { NrmsNoProperty } from "@/app/(owner)/owner/nrms/_components/NrmsPropertyGate";
 
 type RoomUnit = {
   id: number;
@@ -162,7 +163,7 @@ export default function NrmsRoomsPage() {
   ];
 
   if (!selectedPropertyId) {
-    return <p className="text-sm text-neutral-500 py-10 text-center">Add a property first to manage rooms.</p>;
+    return <NrmsNoProperty />;
   }
 
   return (

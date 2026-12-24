@@ -8,6 +8,7 @@ import {
   Building2, CalendarHeart, ChevronDown, ChevronsLeft, ChevronsRight, DoorOpen, FileText, Globe2, HeartPulse, KeyRound, LogOut, MapPinned, Menu, ShieldCheck, Trophy, Users, Wallet, X,
 } from "lucide-react";
 import FinanceGrantPanel from "@/components/FinanceGrantPanel";
+import { DISTRIBUTION_SECTIONS } from "./distribution/sections";
 import { EVENT_SECTIONS } from "./events/sections";
 
 /**
@@ -35,7 +36,7 @@ const NAV: Array<{ title: string; items: NavItem[] }> = [
       { href: "/admin/sales/regions", label: "Regions", icon: MapPinned },
       { href: "/admin/sales/teams", label: "Team health", icon: HeartPulse, badge: "risk" },
       { href: "/admin/sales/leaderboard", label: "Leaderboard", icon: Trophy },
-      { href: "/admin/sales/distribution", label: "Distribution", icon: Globe2 },
+      { href: "/admin/sales/distribution", label: "Distribution", icon: Globe2, pages: DISTRIBUTION_SECTIONS },
       { href: "/admin/sales/events", label: "Event Management", icon: CalendarHeart, pages: EVENT_SECTIONS },
     ],
   },

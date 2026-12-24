@@ -5,10 +5,11 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import AdminRecordGate from "@/components/admin/AdminRecordGate";
 import {
-  AlertTriangle, ArrowLeft, CalendarDays, CheckCircle2, CircleDollarSign,
+  ArrowLeft, CalendarDays, CheckCircle2, CircleDollarSign,
   Clock3, FileText, MapPin, RotateCcw, ShieldCheck, User, XCircle,
 } from "lucide-react";
 import apiClient from "@/lib/apiClient";
+import PageProblem from "@/components/ui/PageProblem";
 
 const money = (value: unknown, currency = "TZS") => `${currency} ${Number(value || 0).toLocaleString()}`;
 const dateTime = (value: unknown) => value ? new Date(String(value)).toLocaleString() : "Not recorded";
@@ -70,6 +71,7 @@ function AdminTourCancellationDetail({ id }: { id: number }) {
   const [overrideOperatorResponse, setOverrideOperatorResponse] = useState(false);
   const [confirmAction, setConfirmAction] = useState<DecisionAction | null>(null);
 
+  const [loadCause, setLoadCause] = useState<unknown>(null);
   const load = async () => {
     setLoading(true);
     setError(null);
@@ -77,6 +79,7 @@ function AdminTourCancellationDetail({ id }: { id: number }) {
       const response = await apiClient.get(`/api/admin/cancellations/tours/${id}`);
       setItem(response.data?.case || null);
     } catch (requestError: any) {
+      setLoadCause(requestError);
       setError(String(requestError?.response?.data?.error || "Failed to load this cancellation case."));
     } finally {
       setLoading(false);
@@ -139,7 +142,7 @@ function AdminTourCancellationDetail({ id }: { id: number }) {
   };
 
   if (loading) return <div className="mx-auto max-w-6xl px-4 py-10 text-center text-sm text-slate-500">Loading cancellation case...</div>;
-  if (!item) return <div className="mx-auto max-w-6xl px-4 py-10 text-sm text-rose-700">{error || "Cancellation case not found."}</div>;
+  if (!item) return <PageProblem what="cancellation case" cause={loadCause} note={error} back={{ href: "/admin/cancellations", label: "Cancellations" }} onRetry={load} />;
 
   const booking = item.booking || {};
   const traveler = booking.customer || {};

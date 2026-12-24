@@ -10,6 +10,7 @@ import Image from "next/image";
 import Link from "next/link";
 import TablePagination from "@/components/TablePagination";
 import { useSearchParams } from "next/navigation";
+import PageProblem from "@/components/ui/PageProblem";
 
 // Use same-origin for HTTP calls so Next.js rewrites proxy to the API
 const api = apiClient;
@@ -162,6 +163,7 @@ export default function AdminGroupStaysBookingsPage() {
   const [bookingDetails, setBookingDetails] = useState<GroupBookingRow | null>(null);
   const [detailsLoading, setDetailsLoading] = useState(false);
   const [showDetailsModal, setShowDetailsModal] = useState(false);
+  const [failedBooking, setFailedBooking] = useState<{ id: number; cause: unknown } | null>(null);
 
   // Admin action state
   const [quickMessage, setQuickMessage] = useState("");
@@ -298,7 +300,8 @@ export default function AdminGroupStaysBookingsPage() {
       }
     } catch (err) {
       console.error("Failed to load booking details", err);
-      alert("Failed to load booking details");
+      if (bookingDetails) alert("Failed to load booking details");
+      else { setFailedBooking({ id: bookingId, cause: err }); setShowDetailsModal(true); }
     } finally {
       setDetailsLoading(false);
     }
@@ -585,6 +588,7 @@ export default function AdminGroupStaysBookingsPage() {
   const closeDetailsModal = () => {
     setShowDetailsModal(false);
     setBookingDetails(null);
+    setFailedBooking(null);
     setQuickMessage("");
     setShowPassengers(false);
     setShowArrangementNotes(false);
@@ -2710,10 +2714,7 @@ export default function AdminGroupStaysBookingsPage() {
                     )}
                   </div>
                 ) : (
-                  <div className="text-center py-12">
-                    <AlertCircle className="h-12 w-12 text-gray-300 mx-auto mb-3" />
-                    <p className="text-sm text-gray-500">Failed to load booking details</p>
-                  </div>
+                  <PageProblem compact what="booking" cause={failedBooking?.cause} onRetry={failedBooking ? () => loadBookingDetails(failedBooking.id) : undefined} />
                 )}
               </div>
 

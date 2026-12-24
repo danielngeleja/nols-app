@@ -116,6 +116,13 @@ export const RULES: Record<string, RuleDef> = {
     null,
     {},
     true),
+  R24: rule("R24", "Suspicious account", "P2",
+    "An account with a throwaway email or a phone number that cannot exist starts a booking or payment",
+    null),
+  R25: rule("R25", "Checkout abuse", "P2",
+    "One account keeps starting payments without completing any, or one IP starts far more than normal",
+    null,
+    { perAccount: 8, perIp: 30, windowMinutes: 60 }),
 };
 
 export type RuleConfig = { mode: RuleMode; thresholds: Record<string, number> };

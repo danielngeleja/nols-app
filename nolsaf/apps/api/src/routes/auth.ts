@@ -28,7 +28,7 @@ import { otpAuditDestinationFields, otpAuditEntity } from '../lib/otpAudit.js';
 import { OTP_MAX_ATTEMPTS, registerOtpAttempt, resetOtpAttempts } from '../lib/otpAttempts.js';
 import { maybeAuth, requireAuth, blockImpersonated } from '../middleware/auth.js';
 import { invalidateAuthSessionCacheForUser } from '../lib/authSessionCache.js';
-import { limitAccountCheck, limitOtpSend, limitOtpVerify, limitLoginAttempts, limitRegisterAttempts, limitPasswordResetRequest, limitPasswordResetRequestPerIp, limitPasswordResetSubmit } from '../middleware/rateLimit.js';
+import { limitAccountCheck, limitOtpSend, limitOtpVerify, limitLoginAttempts, limitPasswordResetRequest, limitPasswordResetRequestPerIp, limitPasswordResetSubmit } from '../middleware/rateLimit.js';
 import { bookingReturn, findUserByResetToken, maskLogin, passwordSetupLink, sameTokenHash } from '../lib/passwordSetupLink.js';
 import { maskEmail, pendingOwnerEmailFor, preparePendingEmailCode, rejectPendingEmail, verifyPendingEmailCode } from '../lib/ownerPendingEmail.js';
 import { isEmailLocked, recordFailedAttempt, clearFailedAttempts } from '../lib/loginAttemptTracker.js';
@@ -42,10 +42,10 @@ import { privileged } from "../lib/privilegedPolicy.js";
 import { beginAdminMfaChallenge } from './auth.adminMfa.js';
 import { accountMfaRouter, beginAccountMfaChallenge } from './auth.accountMfa.js';
 import { requiresAccountMfa } from '../lib/accountMfaPolicy.js';
+import { CONTACT_PROOF_SELECT, ContactClaimError, canClaimContact, isUnprovenSecondContact, releaseUnprovenContact } from "../lib/contactProof.js";
 import { resolveRegistrationSource } from '../lib/registrationLifecycle.js';
 import { attributePropertyShare } from '../lib/propertyShareAttribution.js';
 import { referralCandidates, type ReferralKind } from '../lib/referralCode.js';
-import { wantsNotification } from '../lib/notificationPrefs.js';
 import { notifyAdmins } from '../lib/notifications.js';
 import { notifyOwnerAccountChange } from '../lib/ownerAccountNotifications.js';
 
@@ -520,6 +520,30 @@ function resolveOtpDestination(body: any):
   return { error: 'phone or email required' };
 }
 
+const contactFieldFor = (channel: OtpChannel) => (channel === 'PHONE' ? 'phone' : 'email') as 'phone' | 'email';
+
+/** The contact was only typed in on this account, so it cannot open or reset it. */
+function unconfirmedContactAnswer(channel: OtpChannel) {
+  const label = channel === 'PHONE' ? 'phone number' : 'email address';
+  const other = channel === 'PHONE' ? 'email' : 'phone number';
+  return {
+    error: 'contact_not_confirmed',
+    code: 'CONTACT_NOT_CONFIRMED',
+    message: `This ${label} is not confirmed on the account yet. Use your password or your confirmed ${other}, then confirm this one in Account security.`,
+  };
+}
+
+/** Sign-up with a contact that another account typed in but never confirmed. */
+function claimableContactAnswer(channel: OtpChannel) {
+  const label = channel === 'PHONE' ? 'phone number' : 'email address';
+  return {
+    error: 'contact_claimable',
+    code: 'CONTACT_CLAIMABLE',
+    message: `This ${label} is on an account that never confirmed it. If that account is yours, sign in instead. If not, you can confirm the ${label} and create your own account.`,
+    action: 'claim_contact',
+  };
+}
+
 // POST /api/auth/reset-account-check
 // Pre-flight for the forgot-password flow: reports whether the phone or email
 // holds an account, so clients never show a "code sent" screen for a
@@ -661,9 +685,12 @@ router.post('/send-otp', limitOtpSend, async (req, res) => {
     try {
       const existing = await prisma.user.findFirst({
         where: destinationWhere,
-        select: { id: true, role: true, passwordHash: true },
+        select: { id: true, role: true, passwordHash: true, ...CONTACT_PROOF_SELECT },
       });
-      if (existing) {
+      if (existing && canClaimContact(existing, contactFieldFor(channel))) {
+        // Only the code proves who holds it; the claim itself happens in verify-otp.
+        if (req.body?.claimContact !== true) return res.status(409).json(claimableContactAnswer(channel));
+      } else if (existing) {
         const existingRole = normalizeSignupRole(existing.role);
         const canResumeRegistration = !existing.passwordHash && existingRole === normalizedRole;
         if (canResumeRegistration) {
@@ -696,7 +723,7 @@ router.post('/send-otp', limitOtpSend, async (req, res) => {
     try {
       const existing = await prisma.user.findFirst({
         where: destinationWhere,
-        select: { id: true, role: true },
+        select: { id: true, role: true, ...CONTACT_PROOF_SELECT },
       });
       if (!existing) {
         return res.status(404).json({
@@ -712,6 +739,9 @@ router.post('/send-otp', limitOtpSend, async (req, res) => {
       const appRoleError = getResetAppRoleError(existing.role, resetApp);
       if (appRoleError) {
         return res.status(409).json(appRoleError);
+      }
+      if (isUnprovenSecondContact(existing, contactFieldFor(channel))) {
+        return res.status(409).json(unconfirmedContactAnswer(channel));
       }
     } catch {
       return res.status(503).json({
@@ -923,7 +953,7 @@ router.post('/verify-otp', limitOtpVerify, async (req, res) => {
     try {
       const existing = await prisma.user.findFirst({
         where: destinationWhere,
-        select: { id: true, role: true, email: true, phone: true, name: true, suspendedAt: true, isDisabled: true, kycStatus: true, kycNote: true, twoFactorEnabled: true, twoFactorMethod: true },
+        select: { id: true, role: true, email: true, phone: true, phoneVerifiedAt: true, emailVerifiedAt: true, name: true, suspendedAt: true, isDisabled: true, kycStatus: true, kycNote: true, twoFactorEnabled: true, twoFactorMethod: true },
       });
       if (!existing) {
         return res.status(404).json({
@@ -931,6 +961,13 @@ router.post('/verify-otp', limitOtpVerify, async (req, res) => {
           message: `No account found for this ${destinationLabel}. Please register first.`,
           action: 'register',
         });
+      }
+
+      // Before anything about the account is shown: the code proves who holds
+      // the contact, not that this account belongs to them. Administrators get
+      // their own refusal below: no code ever signs them in.
+      if (String(existing.role || '').toUpperCase() !== 'ADMIN' && isUnprovenSecondContact(existing, contactFieldFor(channel))) {
+        return res.status(409).json(unconfirmedContactAnswer(channel));
       }
 
       if ((existing as any).suspendedAt || (existing as any).isDisabled) {
@@ -1004,6 +1041,9 @@ router.post('/verify-otp', limitOtpVerify, async (req, res) => {
       if (!user) {
         return res.status(400).json({ message: 'Unable to reset password with this verification code.' });
       }
+      if (isUnprovenSecondContact(user, contactFieldFor(channel))) {
+        return res.status(409).json(unconfirmedContactAnswer(channel));
+      }
       const rolePolicyError = getResetRolePolicyError((user as any).role);
       if (rolePolicyError) {
         return res.status(403).json(rolePolicyError);
@@ -1028,12 +1068,17 @@ router.post('/verify-otp', limitOtpVerify, async (req, res) => {
 
   // Normal auth flow (signup): a phone/email already tied to any account (verified or not)
   // cannot be used to create a new account — reject instead of silently attaching to it.
+  let claimFrom: { id: number } | null = null;
   try {
     const existing = await prisma.user.findFirst({
       where: destinationWhere,
-      select: { id: true, role: true, email: true, phone: true, passwordHash: true, registrationSource: true },
+      select: { id: true, role: true, email: true, phone: true, phoneVerifiedAt: true, emailVerifiedAt: true, passwordHash: true, registrationSource: true },
     });
-    if (existing) {
+    if (existing && canClaimContact(existing, contactFieldFor(channel))) {
+      // Never resume or sign in to an account that only typed this contact in.
+      if (req.body?.claimContact !== true) return res.status(409).json(claimableContactAnswer(channel));
+      claimFrom = { id: existing.id };
+    } else if (existing) {
       const existingRole = normalizeSignupRole(existing.role);
       const canResumeRegistration = !existing.passwordHash && existingRole === effectiveRole;
       if (canResumeRegistration) {
@@ -1091,18 +1136,32 @@ router.post('/verify-otp', limitOtpVerify, async (req, res) => {
   // Verify OTP and issue JWT + httpOnly cookie.
   try {
     const safeRole = (effectiveRole || 'CUSTOMER') as 'CUSTOMER' | 'OWNER' | 'DRIVER';
-    const user = await prisma.user.upsert({
-      where: destinationWhere as any,
-      update: { [verifiedAtField]: new Date() },
-      create: {
-        ...destinationWhere,
-        role: safeRole,
-        [verifiedAtField]: new Date(),
-        registrationStatus: 'INCOMPLETE',
-        registrationSource,
-      } as any,
-      select: { id: true, role: true, email: true, phone: true, registrationStatus: true, registrationSource: true },
-    });
+    const newAccount = {
+      ...destinationWhere,
+      role: safeRole,
+      [verifiedAtField]: new Date(),
+      registrationStatus: 'INCOMPLETE',
+      registrationSource,
+    } as any;
+    const select = { id: true, role: true, email: true, phone: true, registrationStatus: true, registrationSource: true } as const;
+    const holder = claimFrom;
+    const user = holder
+      ? await prisma.$transaction(async (tx) => {
+          await releaseUnprovenContact(tx, holder, contactFieldFor(channel));
+          return tx.user.create({ data: newAccount, select });
+        })
+      : await prisma.user.upsert({
+          where: destinationWhere as any,
+          update: { [verifiedAtField]: new Date() },
+          create: newAccount,
+          select,
+        });
+    if (holder) {
+      await audit(req, 'CONTACT_CLAIMED', `user:${holder.id}`, null, { field: contactFieldFor(channel), claimedByUserId: user.id }, holder.id).catch(() => undefined);
+    }
+    // Where the account came from: sign-ins record this, sign-up did not.
+    (req as any).user = user;
+    await audit(req, "ACCOUNT_SIGNED_UP", `user:${user.id}`, null, { role: user.role, method: channel === 'PHONE' ? 'sms_otp' : 'email_otp' }).catch(() => undefined);
     const token = await signUserJwt({ id: user.id, role: user.role, email: user.email });
     await setAuthCookie(res, token, user.role);
     return res.json({
@@ -1119,6 +1178,13 @@ router.post('/verify-otp', limitOtpVerify, async (req, res) => {
       },
     });
   } catch (e: any) {
+    if (e instanceof ContactClaimError) {
+      return res.status(409).json({
+        error: channel === 'PHONE' ? 'phone_already_registered' : 'email_already_registered',
+        message: `This ${destinationLabel} already has an account. Please login or use forgot password to access it.`,
+        action: 'login_or_forgot_password',
+      });
+    }
     if (e?.code === 'P2002') {
       const target = Array.isArray(e?.meta?.target) ? e.meta.target.map(String) : [String(e?.meta?.target || '')];
       const phoneConflict = target.some((field: string) => field.toLowerCase().includes('phone'));
@@ -1700,232 +1766,19 @@ router.post("/logout", maybeAuth, async (req, res) => {
 });
 
 /**
- * POST /api/auth/register
- * Body: { email, name, phone, password, role?: 'CUSTOMER'|'OWNER'|'DRIVER'|'USER'|'TRAVELLER' }
- * NOTE: ADMIN creation is explicitly forbidden here. Registration must be DB-backed (no stub fallback).
+ * POST /api/auth/register: CLOSED.
+ * It created finished accounts without proving the email or the phone, and was
+ * used by a script on 2026-12-22. Every sign-up now goes through send-otp and
+ * verify-otp. The route stays only to give outdated apps a clear answer: it
+ * reads nothing from the request and never touches the database.
  */
-router.post('/register', limitRegisterAttempts, async (req, res) => {
-  const { email, name, phone, password, role, referralCode, tin, address, vehicleMake, vehiclePlate, licenseNumber } = req.body as any;
-
-  const cleanEmail = String(email || '').trim().toLowerCase();
-  const cleanName = String(name || '').trim();
-  if (!cleanEmail || !cleanEmail.includes('@')) return res.status(400).json({ error: 'invalid email' });
-  if (!cleanName) return res.status(400).json({ error: 'name_required', message: 'Full name is required.' });
-  if (!password || String(password).length < 1) return res.status(400).json({ error: 'password required' });
-
-  const parsedRole = normalizeSignupRole(role);
-  if (role != null && role !== '' && !parsedRole) {
-    return res.status(400).json({ error: 'invalid_role', message: 'Choose a valid account role.' });
-  }
-  const desiredRole = parsedRole || 'CUSTOMER';
-  if (desiredRole === 'RESET') return res.status(400).json({ error: 'invalid role' });
-
-  const normalizedPhone = phone ? normalizePhoneForAuth(String(phone)) : null;
-  if (!normalizedPhone || !isPhoneValidForAuth(normalizedPhone)) {
-    return res.status(400).json({
-      error: phone ? 'invalid_phone' : 'phone_required',
-      message: phone && normalizedPhone ? getPhoneValidationMessage(normalizedPhone) : 'A valid phone number is required.',
-    });
-  }
-  const registrationSource = resolveRegistrationSource({
-    bodySource: req.body?.registrationSource,
-    headerSource: req.headers['x-nolsaf-client'],
+router.post('/register', (_req, res) => {
+  return res.status(410).json({
+    ok: false,
+    error: 'signup_code_required',
+    code: 'SIGNUP_CODE_REQUIRED',
+    message: 'To create an account, confirm your phone or email with a code. Update the NoLSAF app, or sign up on www.nolsaf.com.',
   });
-
-  // Get Socket.IO instance from app
-  const io: any = (req as any).app?.get?.('io');
-
-  try {
-    // Policy: once an email is verified (or already in use), do not allow a new registration.
-    // Users must login or use forgot-password.
-    const existingByEmail = await prisma.user.findFirst({
-      where: { email: cleanEmail },
-      select: { id: true, emailVerifiedAt: true },
-    });
-    if (existingByEmail?.emailVerifiedAt) {
-      return res.status(409).json({
-        error: 'email_already_registered',
-        message: 'This email already has an account. Please login or use forgot password to access it.',
-        action: 'login_or_forgot_password',
-      });
-    }
-    if (existingByEmail) {
-      return res.status(409).json({
-        error: 'email_already_in_use',
-        message: 'This email is already linked to an account. Please login or use forgot password.',
-        action: 'login_or_forgot_password',
-      });
-    }
-
-    // Check for referral code and find referring driver or customer
-    let referredBy: string | number | null = null;
-    let referrerKind: 'DRIVER' | 'CUSTOMER' | null = null;
-    if (referralCode) {
-      try {
-        // Opaque codes (C7K2M-9QX) and legacy CUSTOMER-<id> / DRIVER-<id> links both resolve here.
-        const resolved = await resolveReferrer(String(referralCode));
-        if (resolved) {
-          referredBy = resolved.id;
-          referrerKind = resolved.kind;
-        }
-      } catch (e) {
-        console.warn('Failed to process referral code', referralCode, e);
-      }
-    }
-
-    const strength = await validatePasswordWithSettings(String(password), desiredRole);
-    if (!strength.valid) return res.status(400).json({ error: 'weak_password', reasons: strength.reasons });
-
-    // Policy: disallow registering a second account with an already-verified phone.
-    if (normalizedPhone) {
-      const existingByPhone = await prisma.user.findFirst({
-        where: { phone: normalizedPhone },
-        select: { id: true, phoneVerifiedAt: true },
-      });
-      if (existingByPhone?.phoneVerifiedAt) {
-        return res.status(409).json({
-          error: 'phone_already_registered',
-          message: 'This phone number already has an account. Please login or use forgot password to access it.',
-          action: 'login_or_forgot_password',
-        });
-      }
-      // Even if not verified, the unique constraint will block duplicates; return a clearer message.
-      if (existingByPhone) {
-        return res.status(409).json({
-          error: 'phone_already_in_use',
-          message: 'This phone number is already linked to an account. Please login or use forgot password.',
-          action: 'login_or_forgot_password',
-        });
-      }
-    }
-
-    const pwHash = await hashPassword(String(password));
-    const created = await prisma.user.create({
-      data: {
-        email: cleanEmail,
-        name: cleanName,
-        phone: normalizedPhone,
-        role: desiredRole,
-        passwordHash: pwHash,
-        registrationStatus: 'COMPLETE',
-        registrationSource,
-        profileCompletedAt: new Date(),
-        ...(desiredRole === 'OWNER'
-          ? {
-              tin: typeof tin === 'string' ? tin : null,
-              address: typeof address === 'string' ? address : null,
-            }
-          : {}),
-        ...(desiredRole === 'DRIVER'
-          ? {
-              vehicleMake: typeof vehicleMake === 'string' ? vehicleMake : null,
-              vehiclePlate: typeof vehiclePlate === 'string' ? vehiclePlate : null,
-              plateNumber: typeof vehiclePlate === 'string' ? vehiclePlate : null,
-              licenseNumber: typeof licenseNumber === 'string' ? licenseNumber : null,
-            }
-          : {}),
-        referredBy: referredBy as any,
-        referralCode: referralCode || null,
-      } as any,
-      select: {
-        id: true,
-        email: true,
-        name: true,
-        phone: true,
-        role: true,
-        registrationStatus: true,
-        registrationSource: true,
-        profileCompletedAt: true,
-      }
-    });
-
-    // A forwarded property listing is a different thing from a referral invite,
-    // so it records against the share rather than overwriting `referredBy`.
-    await attributePropertyShare((req.body as any)?.shareToken, created.id);
-
-    try {
-      await addPasswordToHistory(created.id, pwHash);
-    } catch {
-      // ignore
-    }
-
-    // Emit Socket.IO notification to referring driver if applicable
-    if (referredBy && referrerKind === 'DRIVER' && io) {
-      try {
-        // Emit notification to driver immediately
-        io.to(`driver:${referredBy}`).emit('referral-notification', {
-          type: 'new_referral',
-          message: `${created.name || created.email || 'Someone'} just registered using your referral link!`,
-          referralData: {
-            userId: created.id,
-            name: created.name,
-            email: created.email,
-            role: desiredRole,
-            registeredAt: new Date().toISOString(),
-          }
-        });
-
-        // Emit full referral update (will trigger frontend to refresh data)
-        io.to(`driver:${referredBy}`).emit('referral-update', {
-          driverId: referredBy,
-          timestamp: Date.now(),
-          action: 'new_referral',
-        });
-      } catch (e) {
-        console.warn('Failed to emit referral notification', e);
-      }
-    }
-
-    // Notify the referring traveller that their invite link was used, if they want referral updates
-    if (referredBy && referrerKind === 'CUSTOMER' && await wantsNotification(referredBy, 'referrals')) {
-      try {
-        await prisma.notification.create({
-          data: {
-            userId: referredBy,
-            title: 'Your friend joined NoLSAF!',
-            body: `${created.name || created.email || 'A friend'} signed up using your invite link.`,
-            type: 'referral',
-          },
-        });
-      } catch (e) {
-        console.warn('Failed to create referral notification', e);
-      }
-    }
-
-    alertPartnerSignup({ id: created.id, role: created.role, name: created.name, email: created.email }, registrationSource);
-
-    return res.status(201).json({
-      ok: true,
-      id: created.id,
-      email: created.email,
-      role: created.role,
-      registrationStatus: created.registrationStatus,
-      registrationSource: created.registrationSource,
-      profileCompletedAt: created.profileCompletedAt,
-    });
-  } catch (err: any) {
-    if (err?.code === 'P2002') {
-      const target = (err?.meta?.target || []) as any;
-      const targetArr = Array.isArray(target) ? target.map(String) : [String(target)];
-      if (targetArr.some((t) => t.toLowerCase().includes('phone'))) {
-        return res.status(409).json({
-          error: 'phone_already_registered',
-          message: 'This phone number already has an account. Please login or use forgot password to access it.',
-          action: 'login_or_forgot_password',
-        });
-      }
-      if (targetArr.some((t) => t.toLowerCase().includes('email'))) {
-        return res.status(409).json({
-          error: 'email_already_registered',
-          message: 'This email already has an account. Please login or use forgot password to access it.',
-          action: 'login_or_forgot_password',
-        });
-      }
-      return res.status(409).json({ error: 'email_or_phone_already_in_use' });
-    }
-    console.error('Prisma create failed in /api/auth/register:', err);
-    return res.status(503).json({ error: 'database_unavailable', message: 'Unable to register right now.' });
-  }
 });
 
 /**
@@ -2829,8 +2682,10 @@ router.post('/forgot-password', limitPasswordResetRequestPerIp, limitPasswordRes
     const origin = process.env.WEB_ORIGIN || process.env.APP_ORIGIN || 'http://localhost:3000';
     const resetLink = passwordSetupLink(origin, raw);
 
-    // Send via email if available, otherwise via SMS
-    if (user.email) {
+    // The link opens the account, so it goes to a confirmed contact when there is
+    // one: an email that was only typed in may belong to somebody else.
+    const byText = Boolean(user.phone) && (!user.email || isUnprovenSecondContact(user, 'email'));
+    if (user.email && !byText) {
       try {
         const { subject: resetSubject, html: resetHtml } = getPasswordResetEmail(user.name || user.email || 'there', passwordSetupLink(origin, raw, { next: bookingReturn(next) }));
         await sendMail(user.email, resetSubject, resetHtml, undefined, { from: SECURITY_EMAIL_FROM, replyTo: "support@nolsaf.com" });
@@ -2839,13 +2694,19 @@ router.post('/forgot-password', limitPasswordResetRequestPerIp, limitPasswordRes
       }
     } else if (user.phone) {
       try {
-        await sendSms(String(user.phone), `Reset your password: ${resetLink}`);
+        await sendSms(String(user.phone), `Reset your password: ${passwordSetupLink(origin, raw, { next: bookingReturn(next) })}`);
       } catch (e) {
         console.warn('Failed to send reset SMS:', e);
       }
     }
 
-    return res.json({ ok: true, message: 'Password reset instructions sent. Please check your email or phone.' });
+    return res.json({
+      ok: true,
+      channel: byText ? 'PHONE' : 'EMAIL',
+      message: byText
+        ? 'We sent the reset link by text to the confirmed phone number on your account.'
+        : 'Password reset instructions sent. Please check your email or phone.',
+    });
   } catch (err) {
     console.error('forgot-password error', err);
     return res.status(500).json({ message: 'failed' });

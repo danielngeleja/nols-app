@@ -21,6 +21,7 @@ import { resolveUserRoles } from '../lib/userRoles.js';
 import { NRMS_STAFF_ROLES, nrmsStaffRoleLabel } from '../lib/nrmsStaffRoles.js';
 import { buildCustomerStatement } from '../lib/customerStatement.js';
 import { adminBookingReference } from '../lib/adminBookingReference.js';
+import { customerWarnings, isImpossiblePhone } from '../lib/customerWarnings.js';
 import { classifyBookingAttempt } from '../lib/bookingAttemptState.js';
 import { shapeKaribuPreferences } from '../lib/karibuPreferences.js';
 import { mergeNotificationPrefs } from '../lib/notificationPrefs.js';
@@ -1088,8 +1089,12 @@ router.get('/:id', asyncHandler(async (req, res) => {
     >();
     const unconverted = new Set<string>();
     let valueTzs = 0;
+    // Confirmed bookings only: valueTzs also holds canceled and unpaid ones.
+    let settledTzs = 0;
 
     for (const row of activityRecords) {
+      const rate = row.currency === 'TZS' ? 1 : row.fxTzsPerUnit;
+      if (rate && Number.isFinite(rate) && SETTLED_STATUS.test(row.status)) settledTzs += row.amount * rate;
       const bucket = nativeTotals.get(row.currency) || {
         amount: 0,
         records: 0,
@@ -1119,6 +1124,7 @@ router.get('/:id', asyncHandler(async (req, res) => {
       settled: activityRecords.filter((row) => SETTLED_STATUS.test(row.status)).length,
       canceled: activityRecords.filter((row) => CANCELED_STATUS.test(row.status)).length,
       valueTzs: Math.round(valueTzs),
+      settledTzs: Math.round(settledTzs),
       byCurrency: [...nativeTotals.entries()]
         .map(([currency, bucket]) => ({
           currency,
@@ -1172,6 +1178,14 @@ router.get('/:id', asyncHandler(async (req, res) => {
     // Build response payload
     const responsePayload = {
       user,
+      warnings: customerWarnings({
+        ...user,
+        // Bookings can also be matched by contact, so count only this account's own.
+        attemptsAt: bookings.filter((b: any) => b.userId === id).map((b: any) => b.createdAt),
+      }),
+      // When this admin's passkey sign-in stops being fresh enough for security actions.
+      passkeyUntil: freshPasskey(req.user as any) ? new Date((req.user as any).authenticatedAt * 1000 + 300_000).toISOString() : null,
+      phoneCallable: Boolean(user.phone) && !isImpossiblePhone(user.phone),
       roles,
       bookings: bookings.map((b: any) => {
         const attempt = classifyBookingAttempt(b);
@@ -1357,68 +1371,38 @@ router.get('/:id/statement', asyncHandler(async (req: any, res: any) => {
 }));
 
 /**
- * POST /admin/users/:id/suspend
- * Body: { reason?: string }
+ * Suspending and restoring an account follow the Security Centre rule: a
+ * passkey sign-in from the last 5 minutes and a reason, both checked here. The
+ * change and its record are saved together, so neither exists without the other.
  */
-router.post('/:id/suspend', async (req, res) => {
-  try {
-    const id = Number(req.params.id);
-    if (!id) return res.status(400).json({ error: 'invalid id' });
-    const reason = String(req.body?.reason ?? "");
-    const me = (req.user as any)?.id;
-
-    const user = await prisma.user.update({
-      where: { id },
-      data: { suspendedAt: new Date() },
-      select: { id: true, name: true, email: true, suspendedAt: true }
-    });
-
-    // Create audit log
-    if (me) {
-      await prisma.adminAudit.create({
-        data: { adminId: me, targetUserId: id, action: "SUSPEND_USER", details: reason },
-      });
-    }
-
-    await revokeUserAuthorization(id);
-
-    res.json({ ok: true, user });
-  } catch (err) {
-    console.error('POST /admin/users/:id/suspend error:', err);
-    res.status(500).json({ error: 'failed' });
+const suspension = (suspend: boolean): RequestHandler => asyncHandler(async (req: any, res: any) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: 'invalid id' });
+  const me = req.user;
+  if (!freshPasskey(me)) {
+    return res.status(403).json({ error: 'fresh_passkey_required', message: 'Sign in again with your passkey (within the last 5 minutes) to take security actions.' });
   }
-});
+  const reason = String(req.body?.reason ?? '').trim();
+  if (reason.length < 5 || reason.length > 500) return res.status(400).json({ error: 'invalid_request', message: 'Give a reason of 5 to 500 characters.' });
+  if (id === me.id) return res.status(400).json({ error: 'You cannot suspend or restore your own account.' });
+  const exists = await prisma.user.findUnique({ where: { id }, select: { id: true } });
+  if (!exists) return res.status(404).json({ error: 'user not found' });
 
-/**
- * POST /admin/users/:id/unsuspend
- * Body: { notification?: string }
- */
-router.post('/:id/unsuspend', async (req, res) => {
-  try {
-    const id = Number(req.params.id);
-    if (!id) return res.status(400).json({ error: 'invalid id' });
-    const notification = String(req.body?.notification ?? "");
-    const me = (req.user as any)?.id;
-
-    const user = await prisma.user.update({
+  const [, user] = await prisma.$transaction([
+    prisma.adminAudit.create({ data: { adminId: me.id, targetUserId: id, details: reason, ...(suspend ? { action: 'SUSPEND_USER' } : { action: 'UNSUSPEND_USER' }) } }),
+    prisma.user.update({
       where: { id },
-      data: { suspendedAt: null },
-      select: { id: true, name: true, email: true, suspendedAt: true }
-    });
+      data: { suspendedAt: suspend ? new Date() : null },
+      select: { id: true, name: true, email: true, suspendedAt: true },
+    }),
+  ]);
+  if (suspend) await revokeUserAuthorization(id);
+  res.json({ ok: true, user });
+}) as RequestHandler;
 
-    // Create audit log with notification
-    if (me) {
-      await prisma.adminAudit.create({
-        data: { adminId: me, targetUserId: id, action: "UNSUSPEND_USER", details: notification },
-      });
-    }
-
-    res.json({ ok: true, user });
-  } catch (err) {
-    console.error('POST /admin/users/:id/unsuspend error:', err);
-    res.status(500).json({ error: 'failed' });
-  }
-});
+/** POST /admin/users/:id/suspend and /unsuspend. Body: { reason } */
+router.post('/:id/suspend', suspension(true));
+router.post('/:id/unsuspend', suspension(false));
 
 /**
  * PATCH /admin/users/:id

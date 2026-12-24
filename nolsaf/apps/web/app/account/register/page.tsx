@@ -144,6 +144,10 @@ export default function RegisterPage() {
   const [passkeyLoading, setPasskeyLoading] = useState<boolean>(false);
   const [adminMfa, setAdminMfa] = useState<AdminMfaStart | null>(null);
   const [accountMfa, setAccountMfa] = useState<AccountMfaStart | null>(null);
+  /** Another account typed this phone or email in but never confirmed it. */
+  const [claimOffer, setClaimOffer] = useState(false);
+  const [claimContact, setClaimContact] = useState(false);
+  const [resetByText, setResetByText] = useState(false);
   /** Account has the authenticator on but nothing to verify against: needs a support reset. */
   const [mfaResetNeeded, setMfaResetNeeded] = useState(false);
   const [securityPrompt, setSecurityPrompt] = useState<SecurityPromptKind | null>(null);
@@ -412,9 +416,16 @@ export default function RegisterPage() {
     else if (roleParam === 'traveller' || roleParam === 'customer' || roleParam === 'user') setRole('traveller');
   }, [roleParam]);
 
-  const sendOtp = async () => {
+  // Consent to claim covers one contact and one role only.
+  useEffect(() => {
+    setClaimOffer(false);
+    setClaimContact(false);
+  }, [phone, countryCode, registerEmail, registerMethod, role]);
+
+  const sendOtp = async (claim = claimContact) => {
     setError(null);
     setSuccess(null);
+    setClaimOffer(false);
     if (registerMethod === 'phone' && !isPhoneLengthValid(phone, countryCode)) {
       setError(getPhoneLengthHint(countryCode));
       return;
@@ -432,14 +443,16 @@ export default function RegisterPage() {
       const resp = await fetch('/api/auth/send-otp', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-NoLSAF-Client': 'WEB' },
-        body: JSON.stringify({ ...destination, role, registrationSource: 'WEB' }),
+        body: JSON.stringify({ ...destination, role, registrationSource: 'WEB', ...(claim ? { claimContact: true } : {}) }),
       });
       const data = await resp.json().catch(() => ({}));
       if (!resp.ok) {
         const retryAfterSeconds = getOtpRetryAfterSeconds(data, resp.headers.get('Retry-After'));
         if (resp.status === 429 && retryAfterSeconds > 0) setCountdown(retryAfterSeconds);
+        setClaimOffer(data?.code === 'CONTACT_CLAIMABLE');
         throw new Error(getOtpSendErrorMessage(data, resp.status, retryAfterSeconds));
       }
+      setClaimContact(claim);
       setSuccess(
         registerMethod === 'phone'
           ? 'Verification code sent to your phone.'
@@ -474,7 +487,7 @@ export default function RegisterPage() {
       const resp = await fetch('/api/auth/verify-otp', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-NoLSAF-Client': 'WEB' },
-        body: JSON.stringify({ ...destination, otp, role, registrationSource: 'WEB' }),
+        body: JSON.stringify({ ...destination, otp, role, registrationSource: 'WEB', ...(claimContact ? { claimContact: true } : {}) }),
       });
       if (!resp.ok) {
         const data = await resp.json().catch(() => ({}));
@@ -734,7 +747,19 @@ export default function RegisterPage() {
           {error && (
             <div role="alert" className="mb-3 flex items-start gap-2 rounded-md border border-solid border-rose-200 bg-rose-50 px-3 py-2 text-[12.5px] leading-snug text-rose-800">
               <AlertCircle className="mt-px h-3.5 w-3.5 flex-shrink-0 text-rose-500" />
-              <span className="min-w-0 flex-1 break-words">{error}</span>
+              <span className="min-w-0 flex-1 break-words">
+                {error}
+                {claimOffer && (
+                  <button
+                    type="button"
+                    onClick={() => void sendOtp(true)}
+                    disabled={loading}
+                    className="mt-1.5 block cursor-pointer border-0 bg-transparent p-0 text-left text-[12.5px] font-semibold text-[#02665e] underline [font-family:inherit] disabled:opacity-50"
+                  >
+                    {registerMethod === 'phone' ? 'This is my number, send me a code' : 'This is my email, send me a code'}
+                  </button>
+                )}
+              </span>
             </div>
           )}
 
@@ -866,7 +891,7 @@ export default function RegisterPage() {
                 </div>
 
                 <button
-                  onClick={sendOtp}
+                  onClick={() => void sendOtp()}
                   disabled={
                     loading ||
                     countdown > 0 ||
@@ -1813,6 +1838,7 @@ export default function RegisterPage() {
       }
       const data = await resp.json().catch(() => ({}));
       const msg = data?.message || 'If an account exists, an email has been sent.';
+      setResetByText(data?.channel === 'PHONE');
       setForgotSent(true);
       setForgotStep('sent');
       setSuccess(msg);
@@ -1846,13 +1872,15 @@ export default function RegisterPage() {
 
     const title =
       forgotStep === 'sent' && forgotMethod === 'email'
-        ? 'Check your email'
+        ? (resetByText ? 'Check your phone' : 'Check your email')
         : forgotStep === 'otp'
           ? 'Check your phone'
           : 'Reset password';
     const subtitle =
       forgotStep === 'sent' && forgotMethod === 'email'
-        ? 'If an account uses this email, a reset link is on its way.'
+        ? (resetByText
+            ? 'We texted the reset link to the confirmed phone number on your account.'
+            : 'If an account uses this email, a reset link is on its way.')
         : forgotStep === 'otp'
           ? `Enter the 6-digit code we sent to ${forgotCountryCode} ${stripTrunkZero(forgotPhone, forgotCountryCode)}.`
           : forgotMethod === 'email'
@@ -1921,11 +1949,15 @@ export default function RegisterPage() {
           {forgotStep === 'sent' && forgotMethod === 'email' ? (
             <div className="flex flex-col items-center py-1 text-center">
               <span className="inline-flex max-w-full items-center gap-2 rounded-full border border-solid border-slate-200 bg-slate-50 px-3.5 py-1.5 text-[13px] font-semibold text-slate-800">
-                <Mail className="h-3.5 w-3.5 flex-none text-[#02665e]" aria-hidden />
-                <span className="truncate">{forgotEmail}</span>
+                {resetByText
+                  ? <MessageSquareText className="h-3.5 w-3.5 flex-none text-[#02665e]" aria-hidden />
+                  : <Mail className="h-3.5 w-3.5 flex-none text-[#02665e]" aria-hidden />}
+                <span className="truncate">{resetByText ? 'Text message' : forgotEmail}</span>
               </span>
               <p className="m-0 mt-3 max-w-[20rem] text-[12.5px] leading-relaxed text-slate-500">
-                Open the link in the email to choose a new password. Check spam if it does not arrive in a few minutes.
+                {resetByText
+                  ? 'Open the link in the text to choose a new password. Your email is not confirmed yet, so we used your phone.'
+                  : 'Open the link in the email to choose a new password. Check spam if it does not arrive in a few minutes.'}
               </p>
               <button
                 type="button"

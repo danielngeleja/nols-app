@@ -41,7 +41,8 @@ import { openIncident, __resetIncidentThrottle } from "./incidents.js";
 import { invalidateRuleConfigCache } from "./rules.js";
 import { __resetSignals } from "./signals.js";
 import { __resetNetwork, ipBlock, smsPauseFor } from "./network.js";
-import { beforeSmsCode, onFailedSignIn, securityGate, looksLikeToken } from "./inline.js";
+import { beforeSmsCode, checkoutKind, onFailedSignIn, securityGate, looksLikeToken } from "./inline.js";
+import { incidentTimeline } from "./incidentTimeline.js";
 import { reloadTripwires, tripwireHash } from "./tripwires.js";
 import { __resetSecurityStoreState } from "../securityStore.js";
 import {
@@ -71,7 +72,7 @@ const setMode = (ruleKey: string, mode: string, thresholds: Record<string, numbe
 };
 
 beforeEach(async () => {
-  for (const k of ["incidents", "ruleConfigs", "tripwires", "audits", "users", "sessions", "accountControls", "passkeys", "ownerPayoutControls", "salesPartners", "adminOtps"]) h.db[k].length = 0;
+  for (const k of ["incidents", "ruleConfigs", "tripwires", "audits", "users", "sessions", "accountControls", "passkeys", "ownerPayoutControls", "salesPartners", "adminOtps", "bookings", "paymentEvents"]) h.db[k].length = 0;
   h.fake.store.clear();
   h.fake.state.down = false;
   h.notify.mockReset();
@@ -203,13 +204,14 @@ function gateApp() {
   app.use(securityGate);
   app.use((req, _res, next) => {
     const uid = req.get("x-test-user");
-    if (uid) (req as any).user = { id: Number(uid), role: "OWNER" };
+    if (uid) (req as any).user = { id: Number(uid), role: "OWNER", ...(req.get("x-test-imp") ? { imp: true } : {}) };
     next();
   });
   app.get("/api/admin/secret", (_req, res) => res.sendStatus(403));
   app.post("/webhooks/azampay/owner", (_req, res) => res.sendStatus(401));
   app.get("/api/public/invoices/:token", (req, res) => res.sendStatus(req.params.token.startsWith("Good") ? 200 : 404));
   app.get("/api/anything", (_req, res) => res.sendStatus(200));
+  app.post(["/api/public/bookings", "/api/payments/azampay/initiate"], (req, res) => res.sendStatus(req.get("x-test-refuse") ? 400 : 200));
   return app;
 }
 
@@ -233,6 +235,103 @@ describe("request gate", () => {
     for (let i = 0; i < 3; i++) await request(app).post("/webhooks/azampay/owner").set("X-Forwarded-For", `192.0.2.${i}`);
     await vi.waitFor(() => expect(byRule("R9")).toHaveLength(1));
     expect(byRule("R9")[0]).toMatchObject({ subjectKey: "/webhooks/azampay", severity: "P1" });
+  });
+
+  it("R9 keeps every sender, including new ones inside the quiet minute", async () => {
+    const app = gateApp();
+    for (let i = 1; i <= 6; i++) await request(app).post("/webhooks/azampay/owner").set("X-Forwarded-For", `192.0.2.${i}`);
+    await vi.waitFor(() => expect([...byRule("R9")[0].evidence.ips].sort()).toEqual([1, 2, 3, 4, 5, 6].map((i) => `192.0.2.${i}`)));
+    expect(byRule("R9")).toHaveLength(1);
+  });
+
+  describe("checkouts", () => {
+    const pay = (app: express.Express, user: number | null, ip = "203.0.113.7") => {
+      const r = request(app).post("/api/payments/azampay/initiate").set("X-Forwarded-For", ip);
+      return user ? r.set("x-test-user", String(user)) : r;
+    };
+    const started = () => (h.db.audits as any[]).filter((a) => a.action === "CHECKOUT_STARTED");
+    beforeEach(() => {
+      h.db.users.push(
+        { id: 116, email: "coralprobe.1@mailinator.com", phone: "+12021556312", role: "CUSTOMER", createdAt: new Date(Date.now() - 120_000) },
+        { id: 7, email: "asha@example.test", phone: "+255712345678", role: "CUSTOMER", createdAt: new Date() },
+      );
+    });
+
+    it("R24 opens an incident about an account that cannot be real, with its IP and no full contact", async () => {
+      await request(gateApp()).post("/api/public/bookings").set("x-test-user", "116").set("X-Forwarded-For", "203.0.113.7").expect(200);
+      await vi.waitFor(() => expect(byRule("R24")).toHaveLength(1));
+      expect(byRule("R24")[0]).toMatchObject({ subjectType: "user", subjectKey: "user:116", severity: "P2", autoResponse: undefined });
+      expect(byRule("R24")[0].evidence.ips).toEqual(["203.0.113.7"]);
+      expect(JSON.stringify(byRule("R24")[0])).not.toMatch(/coralprobe|2021556312/);
+      expect(started()[0]).toMatchObject({ actorId: 116, ip: "203.0.113.7", afterJson: { kind: "booking" } });
+    });
+
+    it("leaves an honest new guest alone, but still records the IP", async () => {
+      await request(gateApp()).post("/api/public/bookings").set("x-test-user", "7").expect(200);
+      await vi.waitFor(() => expect(started()).toHaveLength(1));
+      await new Promise((r) => setTimeout(r, 30));
+      expect(incidents()).toHaveLength(0);
+    });
+
+    it("ignores refused requests and support acting for a customer", async () => {
+      const app = gateApp();
+      await pay(app, 116).set("x-test-refuse", "1").expect(400);
+      await pay(app, 116).set("x-test-imp", "1").expect(200);
+      await new Promise((r) => setTimeout(r, 30));
+      expect(started()).toHaveLength(0);
+      expect(incidents()).toHaveLength(0);
+    });
+
+    it("R25 fires on repeated payments that never complete, not on a customer who paid", async () => {
+      const app = gateApp();
+      for (let i = 0; i < 7; i++) await pay(app, 7).expect(200);
+      await vi.waitFor(() => expect(started()).toHaveLength(7));
+      expect(byRule("R25")).toHaveLength(0);
+      await pay(app, 7).expect(200);
+      await vi.waitFor(() => expect(byRule("R25")).toHaveLength(1));
+      expect(byRule("R25")[0].subjectKey).toBe("user:7");
+
+      incidents().length = 0;
+      __resetIncidentThrottle();
+      const count = vi.spyOn(h.db.prisma.paymentEvent, "count").mockResolvedValue(1);
+      await pay(app, 7).expect(200);
+      await vi.waitFor(() => expect(count).toHaveBeenCalled());
+      await new Promise((r) => setTimeout(r, 30));
+      expect(incidents()).toHaveLength(0);
+      count.mockRestore();
+    });
+
+    it("R25 fires on one IP starting far too many payments", async () => {
+      setMode("R25", "OBSERVE", { perIp: 3 });
+      const app = gateApp();
+      for (let i = 0; i < 3; i++) await pay(app, null).expect(200);
+      await vi.waitFor(() => expect(byRule("R25")).toHaveLength(1));
+      expect(byRule("R25")[0]).toMatchObject({ subjectType: "ip", subjectKey: "203.0.113.7" });
+    });
+
+    it("knows the checkout doors", () => {
+      for (const p of ["azampay", "azampay/bank", "azampay/card", "coralcommerce/card", "coralcommerce/card/tenancy"]) expect(checkoutKind("POST", `/api/payments/${p}/initiate`)).toBe("payment");
+      expect(checkoutKind("POST", "/api/customer/group-stays/gs_x/deposit/initiate-card")).toBe("payment");
+      expect(checkoutKind("GET", "/api/public/bookings")).toBeNull();
+      expect(checkoutKind("POST", "/api/payments/coralcommerce/card/callback")).toBeNull();
+    });
+
+    it("the timeline ties a callback incident to the account on the same IP, and to no other", async () => {
+      const at = (m: number) => new Date(Date.UTC(2026, 11, 22, 14, m));
+      h.db.users[0].createdAt = at(4);
+      h.db.audits.push(
+        { id: 1n, action: "USER_LOGIN", actorId: 116, ip: "203.0.113.7", afterJson: { success: true }, createdAt: at(5) },
+        { id: 2n, action: "USER_LOGIN", actorId: 7, ip: "198.51.100.9", afterJson: { success: true }, createdAt: at(5) },
+      );
+      h.db.bookings.push({ id: 1, userId: 116, createdAt: at(6) });
+      const callback = { subjectType: "provider", subjectKey: "coral", evidence: { summary: { lastIp: "192.0.2.1" }, ips: ["203.0.113.7"] }, firstSeenAt: at(0), lastSeenAt: at(23) };
+      const timeline = await incidentTimeline(callback);
+      expect(timeline?.matchedBy).toBe("ip");
+      expect(timeline?.accounts.map((a) => a.id)).toEqual([116]);
+      expect(timeline?.entries.map((e) => [e.title, e.sameIp])).toEqual([["Account created", false], ["Signed in", true], ["Started a booking", false]]);
+      expect(JSON.stringify(timeline)).not.toContain("coralprobe");
+      expect(await incidentTimeline({ ...callback, evidence: null })).toBeNull();
+    });
   });
 
   it("R16 link guessing: 20 invalid tokens from one IP; ENFORCE blocks it", async () => {

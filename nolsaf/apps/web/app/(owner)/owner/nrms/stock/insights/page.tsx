@@ -14,6 +14,7 @@ import { apiError } from "../../_components/stockFormat";
 import { SectionCard, cardClass, primaryButton, radioClass } from "../items/_components/ui";
 import StockPageHeader from "../_components/StockPageHeader";
 import { DeadStockTab, MenuProfitTab, PriceWatchTab, SuppliersTab, ValuationTab, WastageTab } from "./_components/InsightTabs";
+import PageProblem from "@/components/ui/PageProblem";
 
 type Tab = "digest" | "menu" | "prices" | "suppliers" | "wastage" | "dead" | "valuation";
 type DigestLine = { kind: string; text: string; tone: "bad" | "warn" | "info" };
@@ -131,7 +132,7 @@ function DigestTab({ propertyId }: { propertyId: number }) {
     }
   };
 
-  if (error && !digest) return <div className="rounded-md border border-solid border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>;
+  if (error && !digest) return <PageProblem what="stock digest" kind="offline" note={error} onRetry={load} />;
   if (!digest || !settings) return <div className={`${cardClass} flex min-h-[24vh] items-center justify-center text-neutral-300`}><Loader2 className="h-6 w-6 animate-spin" /></div>;
 
   return (

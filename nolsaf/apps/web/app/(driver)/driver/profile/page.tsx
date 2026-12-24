@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import DatePickerField from "@/components/DatePickerField";
 import SecurePayoutPreferenceCard, { canVerifyPayoutDestination } from "@/components/SecurePayoutPreferenceCard";
+import PageProblem from "@/components/ui/PageProblem";
 
 // --- Driver document types --------------------------------------------------
 const DRIVER_DOC_TYPES = [
@@ -129,6 +130,7 @@ export default function DriverProfile() {
   const [loadingPaymentMethods, setLoadingPaymentMethods] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saveSuccess, setSaveSuccess] = useState<string | null>(null);
+  const [loadCause, setLoadCause] = useState<unknown>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [editingField, setEditingField] = useState<string | null>(null);
   const avatarFileInputRef = useRef<HTMLInputElement>(null);
@@ -230,6 +232,7 @@ export default function DriverProfile() {
       } catch (err: any) {
         if (!mounted) return;
         setLoadError(String(err?.message ?? err));
+        setLoadCause(err);
         const st = err?.response?.status; const code = err?.response?.data?.code;
         if (st === 403 && code === "ACCOUNT_SUSPENDED") return;
         if (typeof window !== "undefined") window.location.href = "/driver/login";
@@ -369,12 +372,7 @@ export default function DriverProfile() {
   }
 
   if (loadError) {
-    return (
-      <div className="rounded-2xl border border-rose-200 bg-rose-50 p-6">
-        <div className="text-sm font-bold text-rose-900">Error loading profile</div>
-        <div className="text-sm text-rose-700 mt-1">{loadError}</div>
-      </div>
-    );
+    return <PageProblem what="profile" title="Your profile did not open" cause={loadCause} kind="offline" />;
   }
 
   const avatarUrl = form.avatarUrl || null;

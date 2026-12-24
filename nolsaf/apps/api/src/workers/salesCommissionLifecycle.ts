@@ -373,7 +373,7 @@ async function alertHeldReferral(result: ReferralAccrualResult): Promise<void> {
     amount: result.heldAmount,
     currency: result.currency || "TZS",
     propertyTitle: result.propertyTitle || null,
-    href: "/admin/sales/distribution",
+    href: "/admin/sales/distribution/earnings",
   }).catch(() => undefined);
 }
 

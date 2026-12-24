@@ -46,6 +46,8 @@ export const SECURITY_EVENTS: Record<string, SecurityEventDef> = {
   // AUTH
   USER_LOGIN: ev("AUTH", "info"),
   USER_LOGOUT: ev("AUTH", "info"),
+  ACCOUNT_SIGNED_UP: ev("AUTH", "info"),
+  CHECKOUT_STARTED: ev("AUTH", "info"),
   LOGIN_ACCOUNT_LOCKED: ev("AUTH", "warning"),
   LOGIN_RATE_LIMITED: ev("AUTH", "notice"),
 

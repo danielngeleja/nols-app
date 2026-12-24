@@ -73,7 +73,9 @@ router.get("/highlights", async (req, res) => {
               SELECT b.driverId AS driverId,
                      COALESCE(d.fullName, d.name) AS name,
                      COUNT(DISTINCT b.id) AS bookings,
-                     COALESCE(SUM(i.commissionAmount), 0) AS nolsRevenue
+                     COALESCE(SUM(i.commissionAmount), 0) AS nolsRevenue,
+                     (SELECT COUNT(DISTINCT b2.id) FROM invoice i2 JOIN booking b2 ON b2.id = i2.bookingId
+                       WHERE i2.status IN ('APPROVED', 'PAID') AND i2.issuedAt >= ${sinceIso} AND b2.driverId IS NOT NULL) AS allBookings
               FROM invoice i
               JOIN booking b ON b.id = i.bookingId
               LEFT JOIN \`user\` d ON d.id = b.driverId
@@ -89,7 +91,10 @@ router.get("/highlights", async (req, res) => {
               SELECT p.ownerId AS ownerId,
                      COALESCE(o.fullName, o.name) AS name,
                      COUNT(DISTINCT b.id) AS bookings,
-                     COALESCE(SUM(i.commissionAmount), 0) AS nolsRevenue
+                     COALESCE(SUM(i.commissionAmount), 0) AS nolsRevenue,
+                     (SELECT COUNT(DISTINCT b2.id) FROM invoice i2 JOIN booking b2 ON b2.id = i2.bookingId
+                       JOIN property p2 ON p2.id = b2.propertyId
+                       WHERE i2.status IN ('APPROVED', 'PAID') AND i2.issuedAt >= ${sinceIso}) AS allBookings
               FROM invoice i
               JOIN booking b ON b.id = i.bookingId
               JOIN property p ON p.id = b.propertyId
@@ -162,12 +167,13 @@ router.get("/highlights", async (req, res) => {
                   },
                 }
               : null,
+            // Commission only ranks these two. It is not sent: money needs the finance code.
             bestDriver: bestDriver
               ? {
                   driverId: Number(bestDriver.driverId),
                   name: displayName(bestDriver, "Top driver"),
                   bookings: Number(bestDriver.bookings || 0),
-                  nolsRevenue: Number(bestDriver.nolsRevenue || 0),
+                  allBookings: Number(bestDriver.allBookings || 0),
                 }
               : null,
             bestOwner: bestOwner
@@ -175,7 +181,7 @@ router.get("/highlights", async (req, res) => {
                   ownerId: Number(bestOwner.ownerId),
                   name: displayName(bestOwner, "Top owner"),
                   bookings: Number(bestOwner.bookings || 0),
-                  nolsRevenue: Number(bestOwner.nolsRevenue || 0),
+                  allBookings: Number(bestOwner.allBookings || 0),
                 }
               : null,
             // Every region with bookings in the window, same definition as mostBookedRegion

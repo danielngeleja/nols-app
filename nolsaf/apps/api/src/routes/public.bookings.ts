@@ -29,6 +29,7 @@ import { attachQuoteBooking, checkQuoteForBooking, quotePriceMatches, type Quote
 import { recordAcquisitionSource } from "../lib/acquisitionSource.js";
 import { recordPortfolioBooking } from "../lib/salesDistribution.js";
 import { recordOwnEventBooking } from "../lib/salesEventCredit.js";
+import { CONTACT_PROOF_SELECT, isUnprovenSecondContact } from "../lib/contactProof.js";
 
 /**
  * Both booking transactions take a `SELECT ... FOR UPDATE` lock on the property
@@ -849,15 +850,20 @@ router.post("/", bookingLimiter, maybeAuth as any, async (req: Request, res: Res
     // - If authenticated, always link to the authenticated user.
     // - If not authenticated, try best-effort linking by guest contact (email/phone).
     // Security: never let guest-provided identifiers override an authenticated session.
+    // - A phone or email that an account only typed in, while another contact is
+    //   confirmed, does not link: the booking could land in a stranger's account.
     let userId: number | null = (req as any)?.user?.id ?? null;
+    let emailHeldUnproven = false;
+    let phoneHeldUnproven = false;
     if (!userId) {
       const lookupEmail = sanitizedGuestEmail || data.guestEmail;
       if (lookupEmail) {
         const user = await prisma.user.findUnique({
           where: { email: lookupEmail },
-          select: { id: true },
+          select: { id: true, ...CONTACT_PROOF_SELECT },
         });
-        if (user) userId = user.id;
+        if (user && isUnprovenSecondContact(user, "email")) emailHeldUnproven = true;
+        else if (user) userId = user.id;
       }
 
       // Fallback: link by phone when email is missing or doesn't match
@@ -868,10 +874,11 @@ router.post("/", bookingLimiter, maybeAuth as any, async (req: Request, res: Res
             where: {
               phone: { in: phoneVariants },
             },
-            select: { id: true },
+            select: { id: true, ...CONTACT_PROOF_SELECT },
           });
 
-          if (user) userId = user.id;
+          if (user && isUnprovenSecondContact(user, "phone")) phoneHeldUnproven = true;
+          else if (user) userId = user.id;
         }
       }
     }
@@ -1080,8 +1087,9 @@ router.post("/", bookingLimiter, maybeAuth as any, async (req: Request, res: Res
             role: "CUSTOMER",
             name: sanitizedGuestName,
             fullName: sanitizedGuestName,
-            email: sanitizedGuestEmail,
-            phone: sanitizedGuestPhone,
+            // Contacts are unique: one held by another account stays on the booking only.
+            email: emailHeldUnproven ? null : sanitizedGuestEmail,
+            phone: phoneHeldUnproven ? null : sanitizedGuestPhone,
             kycStatus: "PENDING_KYC",
           } as any,
           select: { id: true },
