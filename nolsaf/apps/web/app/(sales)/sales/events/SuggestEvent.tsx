@@ -32,8 +32,8 @@ function Field({ label, whole, hint, children }: { label: string; whole?: boolea
 }
 
 /** A sales partner applies for an event page: the event, the proof, the guests, then one look at all of it. */
-export default function SuggestEvent({ today, onClose, onSent }: { today: string; onClose: () => void; onSent: () => void }) {
-  const [form, setForm] = useState<Application>(() => readDraft() ?? EMPTY);
+export default function SuggestEvent({ from = EMPTY, today, onClose, onSent }: { /** Answers to correct; without them the kept draft is opened. */ from?: Application; today: string; onClose: () => void; onSent: () => void }) {
+  const [form, setForm] = useState<Application>(() => (from === EMPTY ? readDraft() ?? EMPTY : from));
   const [part, setPart] = useState(0);
   const [photo, setPhoto] = useState<File | null>(null);
   const [around, setAround] = useState<Around | null>(null);

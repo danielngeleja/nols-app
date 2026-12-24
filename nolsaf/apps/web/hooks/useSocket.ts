@@ -48,7 +48,8 @@ export function useSocket(userId?: string | number, options?: UseSocketOptions) 
       transports: ["websocket", "polling"],
       reconnection: true,
       reconnectionDelay: 1000,
-      reconnectionAttempts: 5,
+      // Keeps trying, ever more slowly: a restart of the API must not end live alerts.
+      reconnectionDelayMax: 30_000,
       autoConnect: true,
       withCredentials: true,
     });

@@ -19,6 +19,19 @@ export const EMPTY: Application = {
   crowd: "", guestsFrom: "", nights: 0, ownStays: "", sharePlan: "",
 };
 
+/** What the API gives back of an application: never the organiser's contact or the photo. */
+export type SentAnswers = Pick<Application, "kind" | "organiser" | "proofKind" | "tie" | "crowd" | "guestsFrom" | "nights" | "ownStays" | "sharePlan"> & {
+  ownStaysNear: number; proofUrl: string | null; country: string; region: string; venue: string | null; latitude: number | null; longitude: number | null; officialUrl: string | null; note: string | null;
+};
+/** The form filled in again, to correct and send once more. */
+export function applicationFrom(event: { name: string; startsOn: string | null; endsOn: string | null; expected: string | null }, a: SentAnswers): Application {
+  return {
+    name: event.name, kind: a.kind, country: a.country, region: a.region, venue: a.venue ?? "", point: a.latitude != null && a.longitude != null ? { latitude: a.latitude, longitude: a.longitude } : null,
+    known: Boolean(event.startsOn), startsOn: event.startsOn ?? "", endsOn: event.endsOn && event.endsOn !== event.startsOn ? event.endsOn : "", expected: event.expected ?? "",
+    organiser: a.organiser, organiserContact: "", officialUrl: a.officialUrl ?? "", proofKind: a.proofKind, proofUrl: a.proofUrl ?? "", tie: a.tie, note: a.note ?? "", crowd: a.crowd, guestsFrom: a.guestsFrom, nights: a.nights, ownStays: a.ownStays, sharePlan: a.sharePlan,
+  };
+}
+
 const HOTEL = /hotel|lodge|resort|motel|guest ?house/i;
 const site = (value: string) => /^(https:\/\/)?[^\s/]+\.[^\s/]{2,}(\/\S*)?$/i.test(value.trim());
 export const withHttps = (value: string) => { const v = value.trim(); return v && !/^[a-z]+:/i.test(v) ? `https://${v}` : v; };

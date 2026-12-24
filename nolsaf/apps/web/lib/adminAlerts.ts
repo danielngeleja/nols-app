@@ -85,6 +85,7 @@ const STEPS: Record<string, string> = {
   observability_repeated_5xx: "See the errors",
   money_job_stopped: "See the job",
   sales_visit_request_new: "See the request",
+  sales_event_suggested: "Check the event",
   property_submitted: "Review the property",
   property_approved: "Open the property",
 };

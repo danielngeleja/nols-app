@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { EMPTY, checksOf, finished, toSend, type Application } from "./eventApplication";
+import { EMPTY, applicationFrom, checksOf, finished, toSend, type Application } from "./eventApplication";
 
 const full: Application = {
   ...EMPTY, name: "City Marathon 2027", kind: "RACE", region: "Dar es Salaam", venue: "The Green, Oysterbay", point: { latitude: -6.75, longitude: 39.28 }, startsOn: "2027-01-02", organiser: "Run Dar", organiserContact: "0712 345 678", officialUrl: "citymarathon.co.tz",
@@ -23,6 +23,11 @@ describe("an event application", () => {
   it("does not ask for a pin before the date is known, and points out a far road", () => {
     expect(says({ ...full, known: false, expected: "2030", venue: "", point: null }, "todo")).toEqual([]);
     expect(checksOf(full, true, { road: { metres: 240 }, within: 100, mine: 0 })[0].at(-1)).toEqual({ says: "The pin is 240 m from a road", state: "doubt" });
+  });
+  it("fills the form again, asking only for what is never sent back", () => {
+    const { point, ...rest } = full, again = applicationFrom({ name: full.name, startsOn: full.startsOn, endsOn: full.startsOn, expected: null }, { ...rest, ...point!, ownStaysNear: 0, note: null });
+    expect(again).toEqual({ ...full, organiserContact: "" });
+    expect(says(again, "todo", false)).toEqual(["Someone NoLSAF can call", "Proof added"]);
   });
   it("sends only what belongs to the choices made", () => {
     const sent = toSend({ ...full, proofUrl: "https://old.example" });

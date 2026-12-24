@@ -49,7 +49,7 @@ import { ASK_ACTION, asksOf, eventDaysInWords, ownersNear, readEventNeeds } from
 import { partnerEvent, partnerNextSteps } from "../lib/salesEventPartner.js";
 import { readEventReport, reportFigures } from "../lib/salesEventReport.js";
 import { signReportSealTicket } from "../lib/reportSealTicket.js";
-import { MAX_PROOF_BYTES, applicationFields, dropProof, isPhoto, looksLikeHotel, ownContact, proofLink, readApplication, refusedWhy, saveProof } from "../lib/salesEventApplication.js";
+import { MAX_PROOF_BYTES, applicationFields, dropProof, isPhoto, looksLikeHotel, ownAnswers, ownContact, proofLink, readApplication, refusedWhy, saveProof } from "../lib/salesEventApplication.js";
 import { PLACES_WANTED, TARGET_ACTION, circleOf, goalsOf } from "../lib/salesEventPlacesWanted.js";
 import { matchRegionId } from "../lib/salesRegions.js";
 import { hasLine, partnerLines } from "../lib/salesLines.js";
@@ -313,6 +313,11 @@ const whyBlocked = (partner: any, lines: Awaited<ReturnType<typeof partnerLines>
     : partner?.distributionEnabled === false ? "Your collection is switched off. Switch it on under Distribution to share events." : null;
 const insightsSchema = z.object({ days: z.coerce.number().refine((n) => (INSIGHT_DAYS as readonly number[]).includes(n)).default(30), event: z.string().max(20).optional() });
 
+/** How long a page that just went live stays among the events a partner sent. */
+const NEW_PAGE_DAYS = 14;
+/** An event corrected and sent again replaces the one that was declined. */
+const newest = (sent: any[]) => sent.filter((event, i) => event.status !== "DECLINED" || !sent.slice(0, i).some((later) => sameEvent(later.name) === sameEvent(event.name)));
+
 partnerRouter.get("/events", whenReady(true, async (req: SalesAuthedRequest, res) => {
   const partnerId = partnerIdFor(req);
   if (!partnerId) return res.status(403).json({ error: "Sales partner context required" });
@@ -322,10 +327,10 @@ partnerRouter.get("/events", whenReady(true, async (req: SalesAuthedRequest, res
     ensureCode(partnerId),
     partnerLines(db, partnerId),
     db.salesEvent.findMany({ where: { status: "LIVE", OR: [{ endsOn: null }, { endsOn: { gte: since } }] }, orderBy: { startsOn: "asc" }, take: 100 }),
-    db.salesEvent.findMany({ where: { proposedByPartnerId: partnerId, status: { in: ["PROPOSED", "DRAFT", "DECLINED"] } }, orderBy: { createdAt: "desc" }, take: 10 }),
+    db.salesEvent.findMany({ where: { proposedByPartnerId: partnerId, OR: [{ status: { in: ["PROPOSED", "DRAFT", "DECLINED"] } }, { status: "LIVE", liveAt: { gte: new Date(Date.now() - NEW_PAGE_DAYS * 86_400_000) } }] }, orderBy: { createdAt: "desc" }, take: 10 }),
     referralSettings(db),
   ]);
-  const [figures, places] = await Promise.all([eventFigures(db, events.map((e: any) => e.id), partnerId), placesOf(db, [...events, ...suggested].map((e: any) => e.id))]);
+  const [figures, places, answers] = await Promise.all([eventFigures(db, events.map((e: any) => e.id), partnerId), placesOf(db, [...events, ...suggested].map((e: any) => e.id)), ownAnswers(db, suggested.map((e: any) => e.id))]);
   const code = partner?.distributionCode || "";
   const blocked = whyBlocked(partner, lines);
   const ended = (e: any) => Number(eventEnded(e));
@@ -339,7 +344,14 @@ partnerRouter.get("/events", whenReady(true, async (req: SalesAuthedRequest, res
       url: `${publicOrigin()}/public/events/${event.slug}?by=${code}`,
       figures: figures.get(`${event.id}:${partnerId}`) ?? noFigures(),
     })),
-    suggested: suggested.map((event: any) => ({ key: event.publicKey, name: event.name, where: placesInWords(places.get(event.id)!), startsOn: dayOrNull(event.startsOn), expected: event.expected ?? null, status: event.status === "DECLINED" ? "DECLINED" : "WAITING", reason: event.status === "DECLINED" ? event.decisionReason : null })),
+    suggested: newest(suggested).map((event: any) => {
+      const [place] = places.get(event.id)!, given = answers.get(event.id);
+      return {
+        key: event.publicKey, slug: event.slug, name: event.name, where: placesInWords(places.get(event.id)!), region: place?.region ?? null, startsOn: dayOrNull(event.startsOn), endsOn: dayOrNull(event.endsOn), expected: event.expected ?? null, over: eventEnded(event),
+        status: event.status === "DECLINED" ? "DECLINED" : event.status === "LIVE" ? "PUBLISHED" : "WAITING", reason: event.status === "DECLINED" ? event.decisionReason : null, sentAt: event.createdAt,
+        answers: given && place ? { ...given, country: place.country, region: place.region, venue: place.venue ?? null, latitude: place.latitude == null ? null : Number(place.latitude), longitude: place.longitude == null ? null : Number(place.longitude), officialUrl: event.officialUrl, note: event.proposalNote } : null,
+      };
+    }),
   });
 }));
 
@@ -476,7 +488,8 @@ partnerRouter.post("/events/suggest", blockImpersonated as RequestHandler, sugge
   }
   const where = `${input.region}, ${countryNameOf(input.country)}`;
   await audit(req as any, "SALES_EVENT_SUGGEST", "SALES_EVENT", null, { name: event.name, where, startsOn, organiser: input.organiser, proof: input.proofKind }, event.id);
-  await notifyAdmins("sales_event_suggested", { eventName: event.name, region: where, partnerName: publicPartnerName(partner?.user, "FULL"), agentCode: partner?.agentCode || "" }).catch(() => undefined);
+  await notifyAdmins("sales_event_suggested", { eventName: event.name, region: where, partnerName: publicPartnerName(partner?.user, "FULL"), agentCode: partner?.agentCode || "", eventId: event.id, href: `/admin/sales/events/pages?event=${event.publicKey}` }).catch(() => undefined);
+  await notifyUser(req.user!.id, "sales_event_received", { eventName: event.name, actionPath: "/sales/events" }).catch(() => undefined);
   return res.status(201).json({ ok: true });
 }));
 
@@ -869,7 +882,7 @@ adminRouter.post("/events/:key/status", limitSalesAdminWrite as any, whenReady(t
   // The partner who suggested it hears the first decision.
   if (event.proposedByPartnerId && !event.liveAt && to !== "OFF") {
     const partner = await db.salesPartnerProfile.findUnique({ where: { id: event.proposedByPartnerId }, select: { userId: true } });
-    if (partner) await notifyUser(partner.userId, to === "LIVE" ? "sales_event_live" : "sales_event_declined", { eventName: event.name, reason: reason ?? null }).catch(() => undefined);
+    if (partner) await notifyUser(partner.userId, to === "LIVE" ? "sales_event_live" : "sales_event_declined", { eventName: event.name, reason: reason ?? null, actionPath: "/sales/events" }).catch(() => undefined);
   }
   // Only the first time a page goes live, so taking it off and back on never repeats the message.
   if (to === "LIVE" && !event.liveAt && tellPartners) void tellEveryPartner(event).catch((error) => console.error("[sales-events] partners were not told:", error?.message));

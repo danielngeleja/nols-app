@@ -5,8 +5,8 @@
  * stays): the events, how many stays they have, and the popups that act on
  * them. Read once here, so moving between the pages does not load again.
  */
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
-import { usePathname } from "next/navigation";
+import { Suspense, createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Loader2, Plus, RefreshCw } from "lucide-react";
 import apiClient from "@/lib/apiClient";
 import ComingDialog from "./ComingDialog";
@@ -34,6 +34,13 @@ export function useEvents() {
   return shared;
 }
 
+/** An alert leads here with ?event=. The address is cleaned, so the same alert opens it again. */
+function OpenFromLink({ onOpen }: { onOpen: (key: string) => void }) {
+  const asked = useSearchParams().get("event"), pathname = usePathname(), router = useRouter();
+  useEffect(() => { if (asked && /^[a-z0-9]{6,20}$/i.test(asked)) { onOpen(asked); router.replace(pathname, { scroll: false }); } }, [asked, onOpen, pathname, router]);
+  return null;
+}
+
 export default function EventsWorkspace({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const section = EVENT_SECTIONS.find((s) => s.href === pathname) ?? EVENT_SECTIONS.slice(1).find((s) => pathname.startsWith(`${s.href}/`)) ?? EVENT_SECTIONS[0], overview = section === EVENT_SECTIONS[0];
@@ -58,6 +65,13 @@ export default function EventsWorkspace({ children }: { children: ReactNode }) {
     finally { setLoading(false); }
   }, []);
   useEffect(() => { void load(); }, [load]);
+  // A partner's new event appears without a refresh.
+  useEffect(() => {
+    const news = (event: Event) => { const { template, kind } = (event as CustomEvent<{ template?: string; kind?: string }>).detail ?? {}; if ((template ?? kind) === "sales_event_suggested") void load(); };
+    window.addEventListener("nols:admin-notification", news);
+    return () => window.removeEventListener("nols:admin-notification", news);
+  }, [load]);
+  const openLinked = useCallback((key: string) => setOpen({ key }), []);
 
   const repeat = useCallback(async (key: string) => {
     setRepeating(key); setError("");
@@ -77,6 +91,7 @@ export default function EventsWorkspace({ children }: { children: ReactNode }) {
 
   return (
     <div className="w-full min-w-0 space-y-4">
+      <Suspense fallback={null}><OpenFromLink onOpen={openLinked} /></Suspense>
       <header className="overflow-hidden rounded-lg bg-[#0b2420] text-white">
         <div className="flex items-center justify-between gap-3 px-5 py-4">
           <div className="min-w-0">

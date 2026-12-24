@@ -1254,6 +1254,10 @@ export async function createUserNotification(db: Pick<Prisma.TransactionClient, 
         title: `${data.eventName || "A new event"} is open to share`,
         body: `${data.eventName || "An event"}, ${data.dates || "dates to be confirmed"}${data.cities ? `, in ${data.cities}` : ""}. Open Events to copy your own link and send it to people who are going.`
       },
+      sales_event_received: {
+        title: "NoLSAF received your event",
+        body: `${data.eventName || "Your event"} is waiting for a check. We may call the organiser, then tell you what we decide.`
+      },
       sales_event_live: {
         title: "Your event page is live",
         body: `NoLSAF published the page for ${data.eventName || "the event you suggested"}. Open Events to copy your own link and share it.`

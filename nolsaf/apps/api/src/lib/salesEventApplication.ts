@@ -37,6 +37,12 @@ export function ownContact(contact: string, user: { email?: string | null; phone
   return Boolean((mail && contact.toLowerCase().includes(mail)) || (user?.phone && digits(user.phone).length === 9 && digits(contact) === digits(user.phone)));
 }
 
+/** Their own answers, for the partner who sent them: without the organiser's contact, and never the photo itself. */
+export async function ownAnswers(db: any, eventIds: number[]): Promise<Map<number, any>> {
+  const rows = eventIds.length && db.salesEventApplication ? await db.salesEventApplication.findMany({ where: { eventId: { in: eventIds } } }).catch((error: unknown) => { if (eventTablesMissing(error)) return []; throw error; }) : [];
+  return new Map(rows.map(({ eventId, kind, organiser, proofKind, proofUrl, tie, crowd, guestsFrom, nights, ownStays, ownStaysNear, sharePlan }: any) => [eventId, { kind, organiser, proofKind, proofUrl, tie, crowd, guestsFrom, nights, ownStays, ownStaysNear, sharePlan }]));
+}
+
 /** What the admin sees. Null for events nobody applied for, and before the table exists. */
 export async function readApplication(db: any, event: { id: number; officialUrl?: string | null }, venue: string | null | undefined) {
   const row = await db.salesEventApplication?.findUnique({ where: { eventId: event.id } }).catch((error: unknown) => { if (eventTablesMissing(error)) return null; throw error; });

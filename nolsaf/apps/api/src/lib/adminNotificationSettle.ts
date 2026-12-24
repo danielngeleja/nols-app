@@ -111,6 +111,14 @@ export const SETTLE_RULES: Record<string, Rule> = {
       (s) => (s === "PENDING" ? null : `The event hire is ${lower(s)}.`), "The event hire no longer exists.",
     ),
   },
+  // Closes "Partner suggests an event page" once an admin published or declined it.
+  sales_event_suggested: {
+    field: "eventId",
+    check: async (client, ids) => byStatus(
+      await client.salesEvent.findMany({ where: { id: { in: ids } }, select: { id: true, status: true } }), ids,
+      (s) => (s === "PROPOSED" ? null : s === "DECLINED" ? "The event was declined." : "The event was published."), "The event no longer exists.",
+    ),
+  },
   careers_application_submitted: {
     field: "applicationId",
     check: async (client, ids) => byStatus(

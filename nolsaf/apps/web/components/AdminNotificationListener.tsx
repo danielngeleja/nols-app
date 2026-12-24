@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useRef } from "react";
 import { useSocket } from "@/hooks/useSocket";
+import apiClient from "@/lib/apiClient";
+import { missedAlerts } from "@/lib/missedAlerts";
 
 type AdminNotification = {
   id?: string | number;
@@ -10,9 +12,12 @@ type AdminNotification = {
   type?: string;
   template?: string;
   priority?: "normal" | "urgent";
+  severity?: string;
   createdAt?: string;
 };
 
+/** Alerts the live connection did not bring are found this often, also from a hidden tab. */
+const CHECK_EVERY_MS = 60_000;
 const SOUND_COOLDOWN_MS = 1_200;
 const SOUND_KEY = "nolsaf:admin-notification-sound";
 
@@ -91,12 +96,12 @@ export default function AdminNotificationListener() {
     };
   }, [unlockAudio]);
 
-  useEffect(() => {
-    if (!socket) return;
-
-    const joinAdminRoom = () => socket.emit("join-admin-room");
-    const onNotification = (notification: AdminNotification) => {
-      const urgent = notification?.priority === "urgent";
+  const told = useRef(new Set<number>());
+  const tell = useCallback((notification: AdminNotification) => {
+      const id = Number(notification?.id);
+      if (id && told.current.has(id)) return;
+      if (id) told.current.add(id);
+      const urgent = notification?.priority === "urgent" || notification?.severity === "critical";
 
       window.dispatchEvent(new CustomEvent("nols:toast", {
         detail: {
@@ -108,7 +113,31 @@ export default function AdminNotificationListener() {
       }));
       window.dispatchEvent(new CustomEvent("nols:admin-notification", { detail: notification }));
       if (soundEnabledRef.current) playChime(urgent);
+  }, [playChime]);
+
+  // The saved list is the truth: whatever was not announced live is announced here.
+  useEffect(() => {
+    let newest: number | null = null, gone = false;
+    const check = async () => {
+      try {
+        const { data } = await apiClient.get<{ items?: AdminNotification[]; retentionDays?: number; totalUnread?: number }>("/api/admin/notifications", { params: { tab: "unread", pageSize: 10 } });
+        if (gone || !data?.retentionDays) return;
+        const found = missedAlerts(data.items ?? [], newest);
+        newest = found.newest;
+        found.missed.forEach(tell);
+        // The bell shows what is really unread, also after another admin read something.
+        if (typeof data.totalUnread === "number") window.dispatchEvent(new CustomEvent("nols:admin-unread-change", { detail: { count: data.totalUnread } }));
+      } catch { /* The next check tries again. */ }
     };
+    void check();
+    const timer = window.setInterval(() => void check(), CHECK_EVERY_MS);
+    return () => { gone = true; window.clearInterval(timer); };
+  }, [tell]);
+
+  useEffect(() => {
+    if (!socket) return;
+
+    const joinAdminRoom = () => socket.emit("join-admin-room");
 
     // A visitor handed to support, or writing again in a support chat. The toast
     // and chime come from admin:notification:new; this only tells the Twiga
@@ -119,16 +148,16 @@ export default function AdminNotificationListener() {
 
     if (socket.connected) joinAdminRoom();
     socket.on("connect", joinAdminRoom);
-    socket.on("admin:notification:new", onNotification);
+    socket.on("admin:notification:new", tell);
     socket.on("chatbot:activity", onTwigaActivity);
 
     return () => {
       socket.off("connect", joinAdminRoom);
-      socket.off("admin:notification:new", onNotification);
+      socket.off("admin:notification:new", tell);
       socket.off("chatbot:activity", onTwigaActivity);
       if (socket.connected) socket.emit("leave-admin-room");
     };
-  }, [playChime, socket]);
+  }, [tell, socket]);
 
   return null;
 }

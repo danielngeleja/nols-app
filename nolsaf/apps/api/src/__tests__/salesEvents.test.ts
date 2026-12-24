@@ -80,7 +80,7 @@ beforeEach(() => {
       findMany: vi.fn(async ({ where }: any) => h.places.filter((p) => where.eventId.in.includes(p.eventId))),
       create: vi.fn(async ({ data }: any) => data), update: vi.fn(async ({ data }: any) => data), deleteMany: vi.fn(async () => ({})),
     },
-    salesEventApplication: { count: vi.fn(async () => 0), create: vi.fn(async ({ data }: any) => data), findUnique: vi.fn(async () => h.application) },
+    salesEventApplication: { count: vi.fn(async () => 0), create: vi.fn(async ({ data }: any) => data), findUnique: vi.fn(async () => h.application), findMany: vi.fn(async () => (h.application ? [h.application] : [])) },
     salesEventStay: { findMany: vi.fn(async () => h.choices), upsert: vi.fn(async () => ({})), deleteMany: vi.fn(async () => ({})) },
     salesEventOpen: {
       findMany: vi.fn(async () => h.opens.filter((o) => o.propertyId === null)),
@@ -498,7 +498,8 @@ describe("suggesting and approving", () => {
     h.user = { id: 50, role: "CUSTOMER" };
     expect((await suggest()).status).toBe(201);
     expect(h.db.salesEvent.create.mock.calls[0][0].data).toMatchObject({ status: "PROPOSED", proposedByPartnerId: 3 });
-    expect(h.notifyAdmins).toHaveBeenCalledWith("sales_event_suggested", expect.objectContaining({ eventName: "NBC run" }));
+    expect(h.notifyAdmins).toHaveBeenCalledWith("sales_event_suggested", expect.objectContaining({ eventName: "NBC run", eventId: 8, href: expect.stringMatching(/^\/admin\/sales\/events\/pages\?event=\w+$/) }));
+    expect(h.notifyUser).toHaveBeenCalledWith(50, "sales_event_received", expect.objectContaining({ actionPath: "/sales/events" }));
   });
 
   it("refuses past events, unsafe websites and a fourth waiting suggestion", async () => {
@@ -538,6 +539,17 @@ describe("suggesting and approving", () => {
     expect((await suggest({ proofKind: "LETTER" }).attach("proof", Buffer.from("%PDF-1.7 not a photo at all"), "letter.jpg")).body.error).toContain("JPG");
     h.db.salesPartnerProfile.findUnique.mockResolvedValue({ user: { phone: "+255712345678" } });
     expect(await why({})).toContain("not yours");
+  });
+
+  it("gives a partner their own answers to correct, without the contact, and drops a declined event sent again", async () => {
+    h.user = { id: 50, role: "CUSTOMER" };
+    h.application = { eventId: 7, kind: "RACE", organiser: "Run Dodoma", organiserContact: "0712 345 678", proofKind: "POSTER", proofFileId: "sales-event-proofs/3/x", nights: 2 };
+    h.event.status = "DECLINED"; h.event.decisionReason = "The date is wrong";
+    const [row] = (await request(app).get("/api/sales/events")).body.suggested;
+    expect(row).toMatchObject({ status: "DECLINED", reason: "The date is wrong", answers: { organiser: "Run Dodoma", venue: "Stadium", latitude: START.latitude } });
+    expect(JSON.stringify(row)).not.toMatch(/0712|proofs/);
+    h.db.salesEvent.findMany.mockImplementation(async () => [{ ...h.event, status: "PROPOSED" }, h.event]);
+    expect((await request(app).get("/api/sales/events")).body.suggested.map((one: any) => one.status)).toEqual(["WAITING"]);
   });
 
   it("removes the photo when the application cannot be saved", async () => {
