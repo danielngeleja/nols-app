@@ -83,6 +83,7 @@ export const alertTitle = (item: AdminAlert) => TITLES[kindOf(item)] ?? item.tit
 
 const STEPS: Record<string, string> = {
   observability_repeated_5xx: "See the errors",
+  money_job_stopped: "See the job",
   sales_visit_request_new: "See the request",
   property_submitted: "Review the property",
   property_approved: "Open the property",

@@ -23,6 +23,10 @@ function auditCreateArgs(req: Request, action: string, resource?: string, before
   // could frame a victim's address or dodge the IP-based rules that read this
   // field (R1, R2, R5, R16). See red-team attack 5 (2026-12-19).
   const ip = requestIp(req);
+  // A support session saves the opened account as the actor, so keep who was really working.
+  const supporter = Number((req as any).user?.imp ? (req as any).user?.impersonatorId : 0);
+  const plainAfter = afterJson == null || (typeof afterJson === "object" && !Array.isArray(afterJson));
+  const after = supporter > 0 && plainAfter ? { ...(afterJson ?? {}), supportAdminId: supporter } : afterJson;
   // The column is VARCHAR(255); a longer header would make the insert fail.
   const ua = String(req.headers["user-agent"] || "").slice(0, 255);
   const createdAt = new Date();
@@ -36,7 +40,7 @@ function auditCreateArgs(req: Request, action: string, resource?: string, before
       ip: ip || null,
       ua: ua || null,
       beforeJson: beforeJson ?? null,
-      afterJson: afterJson ?? null,
+      afterJson: after ?? null,
       createdAt,
       ...auditRetentionFields(action, resource || "SYSTEM", createdAt),
     },

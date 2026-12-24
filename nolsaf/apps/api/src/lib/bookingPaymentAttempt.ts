@@ -13,6 +13,7 @@
  * A late success still settles: markInvoicePaid claims any non-PAID invoice,
  * and the paymentRef the provider echoes is kept.
  */
+import { moneyJobDone, moneyJobFailed } from "./moneyJobs.js";
 import { prisma } from "@nolsaf/prisma";
 import { retentionFields } from "./auditRetention.js";
 
@@ -186,8 +187,10 @@ export function startBookingPaymentNoResultWorker({ intervalMs = 60_000 }: { int
     try {
       const r = await releaseSilentBookingPayments();
       if (r.released > 0) console.log(`[booking-payment-attempt] released ${r.released} of ${r.checked} silent payment attempt(s)`);
+      await moneyJobDone("payment-attempts");
     } catch (error: any) {
       console.error("[booking-payment-attempt] worker failed", error?.message ?? error);
+      await moneyJobFailed("payment-attempts", error);
     } finally {
       running = false;
     }

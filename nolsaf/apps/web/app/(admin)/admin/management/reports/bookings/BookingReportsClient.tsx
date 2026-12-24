@@ -1,10 +1,13 @@
 ﻿"use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { AlertTriangle, ClipboardList, FileText, Printer, RefreshCw, Star, Users } from "lucide-react";
+import { AlertTriangle, BedDouble, Car, Compass, KeyRound, PartyPopper, Printer, RefreshCw, Star, Users, X } from "lucide-react";
 
 import Chart from "@/components/Chart";
-import NoLSAFReportsFrame, { NoLSAFMuted, NoLSAFRegister, NoLSAFReportTitle, NoLSAFStack, NoLSAFStatusBadge } from "@/components/admin/reports/NoLSAFReportsFrame";
+import NoLSAFReportsFrame, { NoLSAFMuted, NoLSAFRegister, NoLSAFStack, NoLSAFStatusBadge } from "@/components/admin/reports/NoLSAFReportsFrame";
+import BookingRoads, { type BookingKind, type Picked } from "@/components/admin/reports/BookingRoads";
+import { bookingSteps } from "@/lib/reportMoney";
+import css from "@/components/admin/reports/reports.module.css";
 import ReportPeriodPicker from "@/components/admin/reports/ReportPeriodPicker";
 import {
   adminReportPrintStyles,
@@ -86,53 +89,6 @@ function pctOf(total: number, count: number) {
   if (!total) return 0;
   const v = Math.round((count / total) * 100);
   return Math.max(0, Math.min(100, v));
-}
-
-function PercentBarRow({
-  label,
-  pct,
-  colorClassName,
-}: {
-  label: string;
-  pct: number;
-  colorClassName: string;
-}) {
-  const clip = "polygon(0 0, calc(100% - 14px) 0, 100% 50%, calc(100% - 14px) 100%, 0 100%)";
-
-  return (
-    <div className="flex items-center gap-3">
-      <div className="w-[130px] text-[12.5px] font-semibold text-gray-700 truncate" title={label}>
-        {label}
-      </div>
-
-      <div className="flex-1">
-        <div className="h-10 bg-gray-100 rounded-sm overflow-hidden">
-          {pct > 0 ? (
-            <div
-              className={"h-full flex items-center justify-end " + colorClassName}
-              style={{ width: `${pct}%`, minWidth: "76px" }}
-            >
-              <div
-                className="h-full flex items-center px-3 text-white font-extrabold tracking-tight border-l-2 border-white/80"
-                style={{ clipPath: clip }}
-              >
-                {pct}%
-              </div>
-            </div>
-          ) : (
-            <div className="h-full flex items-center px-2">
-              <div
-                className="h-8 px-3 bg-white border border-gray-200 text-gray-700 text-sm font-extrabold flex items-center"
-                style={{ clipPath: clip }}
-              >
-                0%
-              </div>
-            </div>
-          )}
-        </div>
-      </div>
-    </div>
-  );
 }
 
 function numOrNull(v: unknown): number | null {
@@ -244,6 +200,15 @@ type TourBookingItem = {
   createdAt?: string | null;
 };
 
+/** Transport, long stays and event hire, as GET /api/admin/stats/bookings sends them. */
+type KindBooking = { ref: string | null; who: string | null; what: string; when: string | null; amount: number | null; currency: string; status: string; createdAt: string };
+type MoreKinds = { transport: KindBooking[]; longStays: KindBooking[]; eventHire: KindBooking[] };
+const MORE_KINDS = [
+  { key: "transport", name: "Transport", Icon: Car, what: "Trip", when: "Pick-up", amount: "Fare", order: [{ key: "PAYMENT_PENDING", label: "To be paid" }, { key: "PENDING_ASSIGNMENT", label: "Finding driver" }, { key: "CONFIRMED", label: "Driver set" }, { key: "IN_PROGRESS", label: "On the way" }, { key: "COMPLETED", label: "Completed" }, { key: "CANCELED", label: "Cancelled" }] },
+  { key: "longStays", name: "Long stays", Icon: KeyRound, what: "Home", when: "Move-in", amount: "Rent a month", order: [{ key: "OFFERED", label: "Reserved" }, { key: "ACCEPTED", label: "Accepted" }, { key: "AWAITING_PAYMENT", label: "To be paid" }, { key: "RESERVED", label: "Paid" }, { key: "MOVE_IN", label: "Moving in" }, { key: "ACTIVE", label: "Living there" }, { key: "CANCELLED", label: "Cancelled" }] },
+  { key: "eventHire", name: "Event hire", Icon: PartyPopper, what: "Venue", when: "Event day", amount: "Total", order: [{ key: "WAITING_OWNER", label: "Asked owner" }, { key: "OWNER_CONFIRMED", label: "Owner agreed" }, { key: "PAYMENT_PENDING", label: "To be paid" }, { key: "CONFIRMED", label: "Paid" }, { key: "COMPLETED", label: "Completed" }, { key: "CANCELLED", label: "Cancelled" }] },
+] as const;
+
 export default function BookingReportsClient() {
   const today = new Date();
   const [from, setFrom] = useState(() => formatDate(new Date(today.getFullYear(), today.getMonth(), 1)));
@@ -260,6 +225,10 @@ export default function BookingReportsClient() {
   const [ownerItems, setOwnerItems] = useState<OwnerBookingItem[]>([]);
   const [groupItems, setGroupItems] = useState<GroupStayItem[]>([]);
   const [tourItems, setTourItems] = useState<TourBookingItem[]>([]);
+  /** Null when they could not be read. */
+  const [more, setMore] = useState<MoreKinds | null>(null);
+  /** The kind whose list is open, and the step it is narrowed to. */
+  const [picked, setPicked] = useState<Picked>({ kind: "stays", step: null });
 
   const [ownerChartCanvas, setOwnerChartCanvas] = useState<HTMLCanvasElement | null>(null);
   const [tourChartCanvas, setTourChartCanvas] = useState<HTMLCanvasElement | null>(null);
@@ -284,10 +253,11 @@ export default function BookingReportsClient() {
       // createdAt within the selected range [start, end + 1 day).
       const tourUrl = new URL("/api/admin/tour-revenue/overview", window.location.origin);
 
-      const [ownerRes, groupRes, tourRaw] = await Promise.all([
+      const [ownerRes, groupRes, tourRaw, moreKinds] = await Promise.all([
         fetchAllPages<OwnerBookingItem>(ownerBase),
         fetchAllPages<GroupStayItem>(groupBase),
         fetch(tourUrl.toString(), { credentials: "include" }).then(safeJson) as Promise<any>,
+        fetch(`/api/admin/stats/bookings?from=${encodeURIComponent(start)}&to=${encodeURIComponent(end)}`, { credentials: "include" }).then(safeJson) as Promise<MoreKinds>,
       ]);
 
       const rangeStart = new Date(`${start}T00:00:00.000Z`).getTime();
@@ -305,6 +275,7 @@ export default function BookingReportsClient() {
       setOwnerItems(ownerRes.items);
       setGroupItems(groupRes.items);
       setTourItems(tourItemsInRange);
+      setMore(moreKinds);
 
       const ownerCounts = countByStatus(ownerRes.items);
       const groupCounts = countByStatus(groupRes.items);
@@ -334,6 +305,7 @@ export default function BookingReportsClient() {
       setOwnerItems([]);
       setGroupItems([]);
       setTourItems([]);
+      setMore(null);
     } finally {
       setLoading(false);
     }
@@ -347,8 +319,6 @@ export default function BookingReportsClient() {
   const kpiGroup = totals.groupStays.total;
   const kpiTour = totals.tourBookings.total;
 
-  const singleCheckedIn = (totals.single.byStatus["CHECKED_IN"] ?? 0) + (totals.single.byStatus["PENDING_CHECKIN"] ?? 0);
-
   const ownerStatusOrder = useMemo(
     () => [
       { key: "NEW", label: "New" },
@@ -356,7 +326,7 @@ export default function BookingReportsClient() {
       { key: "PENDING_CHECKIN", label: "Pending check-in" },
       { key: "CHECKED_IN", label: "Checked in" },
       { key: "CHECKED_OUT", label: "Checked out" },
-      { key: "CANCELED", label: "Canceled" },
+      { key: "CANCELED", label: "Cancelled" },
     ],
     []
   );
@@ -369,6 +339,7 @@ export default function BookingReportsClient() {
       { key: "APPROVED", label: "Approved" },
       { key: "DISBURSED", label: "Disbursed" },
       { key: "REJECTED", label: "Rejected" },
+      { key: "CANCELLED", label: "Cancelled" },
     ],
     []
   );
@@ -407,11 +378,13 @@ export default function BookingReportsClient() {
     const by = totals.groupStays.byStatus;
 
     const spec = [
-      { key: "PENDING", label: "Pending", color: "bg-violet-500" },
-      { key: "PROCESSING", label: "Processing", color: "bg-pink-500" },
-      { key: "CONFIRMED", label: "Confirmed", color: "bg-sky-500" },
-      { key: "COMPLETED", label: "Completed", color: "bg-blue-600" },
-      { key: "CANCELED", label: "Canceled", color: "bg-teal-500" },
+      { key: "PENDING", label: "Pending" },
+      { key: "REVIEWING", label: "Reviewing" },
+      { key: "PROCESSING", label: "Processing" },
+      { key: "AWAITING_DEPOSIT", label: "Awaiting deposit" },
+      { key: "CONFIRMED", label: "Confirmed" },
+      { key: "COMPLETED", label: "Completed" },
+      { key: "CANCELED", label: "Cancelled" },
     ] as const;
 
     return spec.map((s) => {
@@ -419,7 +392,6 @@ export default function BookingReportsClient() {
       return {
         key: s.key,
         label: s.label,
-        color: s.color,
         count,
         pct: pctOf(total, count),
       };
@@ -433,7 +405,7 @@ export default function BookingReportsClient() {
         {
           label: "Tour bookings",
           data: tourStatusOrder.map((s) => normalizeCount(totals.tourBookings.byStatus[s.key])),
-          backgroundColor: rgbaRamp("245, 158, 11", tourStatusOrder.length, 0.22, 0.9),
+          backgroundColor: rgbaRamp("2, 102, 94", tourStatusOrder.length, 0.22, 0.9),
           borderColor: "rgba(255, 255, 255, 0.95)",
           borderWidth: 2,
         },
@@ -441,6 +413,21 @@ export default function BookingReportsClient() {
     }),
     [tourStatusOrder, rgbaRamp, totals.tourBookings.byStatus]
   );
+
+  // All six kinds, in one shape for the roads, the printed table and the seal.
+  const kinds: BookingKind[] = [
+    { key: "stays", name: "Property stays", Icon: BedDouble, total: kpiSingle, order: ownerStatusOrder, byStatus: totals.single.byStatus },
+    { key: "groupStays", name: "Group stays", Icon: Users, total: kpiGroup, order: groupStayBars, byStatus: totals.groupStays.byStatus },
+    { key: "tours", name: "Tours", Icon: Compass, total: kpiTour, order: tourStatusOrder, byStatus: totals.tourBookings.byStatus },
+    ...MORE_KINDS.map(({ key, name, Icon, order }) => ({ key, name, Icon, order, total: more ? more[key].length : null, byStatus: more ? countByStatus(more[key]) : {} })),
+  ];
+  const stepsOf = (kind: BookingKind) => bookingSteps(kind.order, kind.byStatus).filter((step) => step.count > 0);
+  /** The open list, narrowed to the touched step. */
+  const only = <T extends { status?: string | null }>(kind: string, rows: T[]) => (picked.kind === kind && picked.step ? rows.filter((row) => row.status === picked.step) : rows);
+  const openKind = kinds.find((kind) => kind.key === picked.kind);
+  const stepName = picked.step && openKind ? bookingSteps(openKind.order, openKind.byStatus).find((step) => step.key === picked.step)?.label : null;
+  const narrowed = stepName ? <button type="button" onClick={() => setPicked({ ...picked, step: null })} aria-label={`Show every step, not only ${stepName}`}>{stepName}<X aria-hidden /></button> : null;
+  const listKey = `${picked.kind}-${picked.step}-${from}-${to}`;
 
   async function printReport() {
     const printWindow = openAdminReportPrintWindow();
@@ -476,12 +463,9 @@ export default function BookingReportsClient() {
           from,
           to,
           figures: [
-            { label: "Owner bookings (total)", value: fmtInt(kpiSingle) },
-            ...ownerStatusOrder.map((s) => ({ label: `Owner: ${s.label}`, value: fmtInt(normalizeCount(totals.single.byStatus[s.key])) })),
-            { label: "Group stays (total)", value: fmtInt(kpiGroup) },
-            ...groupStayBars.map((b) => ({ label: `Group: ${b.label}`, value: fmtInt(b.count) })),
-            { label: "Tour bookings (total)", value: fmtInt(kpiTour) },
-            ...tourStatusOrder.map((s) => ({ label: `Tour: ${s.label}`, value: fmtInt(normalizeCount(totals.tourBookings.byStatus[s.key])) })),
+            // The totals come first: a seal holds a limited number of figures.
+            ...kinds.map((kind) => ({ label: `${kind.name} (total)`, value: fmtInt(kind.total) })),
+            ...kinds.flatMap((kind) => stepsOf(kind).map((step) => ({ label: `${kind.name}: ${step.label}`, value: fmtInt(step.count) }))),
           ],
         }),
       });
@@ -702,10 +686,12 @@ export default function BookingReportsClient() {
       const total = normalizeCount(kpiGroup);
       const rows = [
         { key: "PENDING", label: "Pending" },
+        { key: "REVIEWING", label: "Reviewing" },
         { key: "PROCESSING", label: "Processing" },
+        { key: "AWAITING_DEPOSIT", label: "Awaiting deposit" },
         { key: "CONFIRMED", label: "Confirmed" },
         { key: "COMPLETED", label: "Completed" },
-        { key: "CANCELED", label: "Canceled" },
+        { key: "CANCELED", label: "Cancelled" },
       ] as const;
       const clip = "polygon(0 0, calc(100% - 14px) 0, 100% 50%, calc(100% - 14px) 100%, 0 100%)";
 
@@ -833,7 +819,7 @@ export default function BookingReportsClient() {
         ownerStatusImg || tourStatusImg || true
           ? `
       <section class="reportSection">
-        <div class="sectionHead"><span class="sectionNumber">01</span><div><h2>Booking flow summary</h2><p>Operational position across owner bookings, group stays, and tours.</p></div></div>
+        <div class="sectionHead"><span class="sectionNumber">01</span><div><h2>Booking flow summary</h2><p>Operational position across all six booking kinds.</p></div></div>
         <div class="panelGrid">
           <div class="reportPanel">
             <div class="panelTitle">Owner bookings by status</div><div class="panelBody">
@@ -848,6 +834,7 @@ export default function BookingReportsClient() {
             ${tourStatusImg ? `<img class="chartImage" src="${escapeAttr(tourStatusImg)}" alt="Tour bookings chart" />` : `<div class="emptyState">Tour booking chart is not available.</div>`}</div>
           </div>
         </div>
+        <div class="tableWrap" style="margin-top:8px"><table><thead><tr><th>Booking kind</th><th style="text-align:right;">Total</th><th>By step</th></tr></thead><tbody>${kinds.map((kind) => `<tr><td>${escapeHtml(kind.name)}</td><td style="text-align:right;">${escapeHtml(kind.total === null ? "Not read" : fmt(kind.total))}</td><td>${escapeHtml(stepsOf(kind).map((step) => `${step.label} ${step.count}`).join(", ") || "None")}</td></tr>`).join("")}</tbody></table></div>
       </section>`
           : ""
       }
@@ -868,6 +855,11 @@ export default function BookingReportsClient() {
         <div class="tableWrap"><table>${tourDetailHead}<tbody>${tourDetailRows || `<tr><td colspan="10" class="emptyState">No tour bookings were recorded in this period.</td></tr>`}</tbody></table></div>
       </section>
 
+      <section class="reportSection">
+        <div class="sectionHead"><span class="sectionNumber">05</span><div><h2>Transport, long stay and event hire register</h2><p>Customer, booking, date, value and status detail.</p></div></div>
+        <div class="tableWrap"><table><thead><tr><th>Kind</th><th>Customer</th><th>Booking</th><th>Date</th><th style="text-align:right;">Amount</th><th>Status</th></tr></thead><tbody>${MORE_KINDS.flatMap((kind) => (more?.[kind.key] ?? []).map((row) => `<tr><td>${escapeHtml(kind.name)}</td><td>${escapeHtml(row.who || "Not named")}</td><td>${escapeHtml(row.ref ? `${row.what}, ${row.ref}` : row.what)}</td><td>${escapeHtml(row.when ? fmtDateOnly(row.when) : "Not set")}</td><td style="text-align:right;">${escapeHtml(row.amount === null ? "Not set" : `${row.currency} ${fmtAmount(row.amount)}`)}</td><td>${escapeHtml(row.status.replaceAll("_", " "))}</td></tr>`)).join("") || `<tr><td colspan="6" class="emptyState">${more ? "None were recorded in this period." : "These records could not be read."}</td></tr>`}</tbody></table></div>
+      </section>
+
       ${buildAdminReportFooter({
         reportRef,
         qrDataUrl: verifyQrDataUrl,
@@ -883,88 +875,19 @@ export default function BookingReportsClient() {
   }
 
   return (
-    <NoLSAFReportsFrame
-      actions={
-        <button type="button" onClick={printReport} className="inline-flex h-9 items-center gap-2 rounded-lg border-0 bg-[#073c35] px-3 text-[12.5px] font-bold text-white shadow-sm transition hover:bg-emerald-800">
-          <Printer className="h-3.5 w-3.5" aria-hidden />
-          Print / PDF
-        </button>
-      }
-    >
-      <NoLSAFReportTitle
-        icon="bookings"
-        eyebrow="Operational performance"
-        title="Booking operations report"
-        text="Owner property bookings, group stays, and tour activity with status and detailed registers."
+    <NoLSAFReportsFrame actions={<><button type="button" className={css.again} data-on={loading || undefined} onClick={() => void load()} aria-label="Read the bookings again"><RefreshCw aria-hidden /></button><button type="button" onClick={printReport} className={css.act} data-main><Printer aria-hidden />Print or PDF</button></>}>
+      {error ? <p className={css.note} role="alert"><AlertTriangle aria-hidden />The bookings could not be read.<button type="button" className={css.act} onClick={() => void load()}>Try again</button></p> : null}
+      <ReportPeriodPicker
+        from={from}
+        to={to}
+        onChangeAction={(nextFrom, nextTo) => {
+          setFrom(nextFrom);
+          setTo(nextTo);
+        }}
       />
-
-              {error ? (
-                <div className="mt-4 flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-                  <AlertTriangle className="mt-0.5 h-4 w-4" aria-hidden />
-                  <div className="min-w-0">
-                    <div className="font-semibold">Couldn’t load stats</div>
-                    <div className="break-words text-amber-800/90">{error}</div>
-                  </div>
-                </div>
-              ) : null}
-
-              {/* Controls toolbar */}
-              <ReportPeriodPicker
-                from={from}
-                to={to}
-                onChangeAction={(nextFrom, nextTo) => {
-                  setFrom(nextFrom);
-                  setTo(nextTo);
-                }}
-                actions={
-                  <button
-                    type="button"
-                    onClick={() => void load()}
-                    className="box-border inline-flex h-8 items-center gap-2 rounded-lg border border-solid border-neutral-200 bg-white px-2.5 text-[13px] font-semibold text-neutral-700 transition hover:border-[#073c35]/30 hover:bg-neutral-50"
-                    title="Refresh"
-                  >
-                    <RefreshCw className="h-3.5 w-3.5" aria-hidden />
-                    Refresh
-                  </button>
-                }
-              />
-
-          <div className="grid gap-3 sm:grid-cols-3">
-            <div className="flex min-w-0 items-center gap-3 rounded-xl border border-solid border-neutral-200 bg-white p-3 shadow-sm">
-              <div className="flex items-center gap-2">
-                <span className="h-7 w-7 rounded-xl bg-[#02665e]/10 flex items-center justify-center"><FileText className="h-3.5 w-3.5 text-[#02665e]" aria-hidden /></span>
-                <div className="text-[12.5px] font-bold uppercase tracking-[0.16em] text-slate-500">Owner bookings</div>
-              </div>
-              <div className="ml-auto text-lg font-bold tabular-nums text-neutral-950">{fmtInt(kpiSingle)}</div>
-            </div>
-            <div className="flex min-w-0 items-center gap-3 rounded-xl border border-solid border-neutral-200 bg-white p-3 shadow-sm">
-              <div className="flex items-center gap-2">
-                <span className="h-7 w-7 rounded-xl bg-sky-50 flex items-center justify-center"><Users className="h-3.5 w-3.5 text-sky-500" aria-hidden /></span>
-                <div className="text-[12.5px] font-bold uppercase tracking-[0.16em] text-slate-500">Group stays</div>
-              </div>
-              <div className="ml-auto text-lg font-bold tabular-nums text-neutral-950">{fmtInt(kpiGroup)}</div>
-            </div>
-            <div className="flex min-w-0 items-center gap-3 rounded-xl border border-solid border-neutral-200 bg-white p-3 shadow-sm">
-              <div className="flex items-center gap-2">
-                <span className="h-7 w-7 rounded-xl bg-amber-50 flex items-center justify-center"><ClipboardList className="h-3.5 w-3.5 text-amber-500" aria-hidden /></span>
-                <div className="text-[12.5px] font-bold uppercase tracking-[0.16em] text-slate-500">Tour bookings</div>
-              </div>
-              <div className="ml-auto text-lg font-bold tabular-nums text-neutral-950">{fmtInt(kpiTour)}</div>
-            </div>
-          </div>
-
-          <section className="rounded-2xl border border-solid border-neutral-200 bg-white p-4 shadow-sm">
-            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-              <div>
-                <div className="text-sm font-bold text-neutral-950">Visual summary</div>
-                <div className="mt-0.5 text-[12.5px] text-neutral-500">Status breakdown across the three booking streams.</div>
-              </div>
-              {loading ? <div className="text-[13px] text-slate-400 font-medium">Loading…</div> : null}
-            </div>
-
-            <div className="mt-3 grid gap-3 lg:grid-cols-3">
-              <div className="rounded-xl border border-solid border-neutral-200 bg-neutral-50/70 p-3">
-                <div className="mb-2 text-[12.5px] font-bold uppercase tracking-wide text-neutral-500">Owner bookings by status</div>
+      <BookingRoads loading={loading} kinds={kinds} picked={picked} onPick={setPicked} />
+      {/* Only the printed report shows these two pictures. */}
+      <div className={css.print} aria-hidden>
                 <Chart
                   type="pie"
                   data={ownerStatusChartData as any}
@@ -983,19 +906,8 @@ export default function BookingReportsClient() {
                   height={190}
                   onCanvas={setOwnerChartCanvas}
                 />
-              </div>
-
-              <div className="rounded-xl border border-solid border-neutral-200 bg-neutral-50/70 p-3">
-                <div className="mb-2 text-[12.5px] font-bold uppercase tracking-wide text-neutral-500">Group stays status</div>
-                <div className="grid grid-cols-1 gap-2">
-                  {groupStayBars.map((row) => (
-                    <PercentBarRow key={row.key} label={row.label} pct={row.pct} colorClassName={row.color} />
-                  ))}
-                </div>
-              </div>
-
-              <div className="rounded-xl border border-solid border-neutral-200 bg-neutral-50/70 p-3">
-                <div className="mb-2 text-[12.5px] font-bold uppercase tracking-wide text-neutral-500">Tour bookings by status</div>
+      </div>
+      <div className={css.print} aria-hidden>
                 <Chart
                   type="doughnut"
                   data={tourStatusChartData as any}
@@ -1015,84 +927,16 @@ export default function BookingReportsClient() {
                   height={190}
                   onCanvas={setTourChartCanvas}
                 />
-              </div>
-            </div>
-          </section>
+      </div>
 
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-            <div className="rounded-xl border border-solid border-neutral-200 bg-white p-3.5 shadow-sm">
-              <div className="flex items-center gap-2 pb-3 border-b border-slate-100">
-                <span className="h-7 w-7 rounded-xl bg-[#02665e]/10 flex items-center justify-center"><FileText className="h-3.5 w-3.5 text-[#02665e]" aria-hidden /></span>
-                <div className="text-sm font-black text-slate-900">Owner bookings</div>
-              </div>
-              <div className="mt-3 space-y-1.5">
-                {[
-                  { label: "Total", value: fmtInt(kpiSingle), bold: true },
-                  { label: "New", value: totals.single.byStatus["NEW"] ?? "—" },
-                  { label: "Validated", value: totals.single.byStatus["CONFIRMED"] ?? "—" },
-                  { label: "Check-in", value: String(Math.round(singleCheckedIn || 0)) },
-                  { label: "Check-out", value: totals.single.byStatus["CHECKED_OUT"] ?? "—" },
-                  { label: "Canceled", value: totals.single.byStatus["CANCELED"] ?? "—" },
-                ].map((row) => (
-                  <div key={row.label} className="flex items-center justify-between py-1">
-                    <span className="text-[13px] text-slate-500">{row.label}</span>
-                    <span className={"text-sm " + (row.bold ? "font-black text-[#02665e]" : "font-semibold text-slate-800")}>{String(row.value)}</span>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            <div className="rounded-xl border border-solid border-neutral-200 bg-white p-3.5 shadow-sm">
-              <div className="flex items-center gap-2 pb-3 border-b border-slate-100">
-                <span className="h-7 w-7 rounded-xl bg-sky-50 flex items-center justify-center"><Users className="h-3.5 w-3.5 text-sky-500" aria-hidden /></span>
-                <div className="text-sm font-black text-slate-900">Group stays</div>
-              </div>
-              <div className="mt-3 space-y-1.5">
-                {[
-                  { label: "Total", value: fmtInt(kpiGroup), bold: true },
-                  { label: "Pending", value: totals.groupStays.byStatus["PENDING"] ?? "—" },
-                  { label: "Processing", value: totals.groupStays.byStatus["PROCESSING"] ?? "—" },
-                  { label: "Confirmed", value: totals.groupStays.byStatus["CONFIRMED"] ?? "—" },
-                  { label: "Completed", value: totals.groupStays.byStatus["COMPLETED"] ?? "—" },
-                  { label: "Canceled", value: totals.groupStays.byStatus["CANCELED"] ?? "—" },
-                ].map((row) => (
-                  <div key={row.label} className="flex items-center justify-between py-1">
-                    <span className="text-[13px] text-slate-500">{row.label}</span>
-                    <span className={"text-sm " + (row.bold ? "font-black text-sky-600" : "font-semibold text-slate-800")}>{String(row.value)}</span>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            <div className="rounded-xl border border-solid border-neutral-200 bg-white p-3.5 shadow-sm">
-              <div className="flex items-center gap-2 pb-3 border-b border-slate-100">
-                <span className="h-7 w-7 rounded-xl bg-amber-50 flex items-center justify-center"><ClipboardList className="h-3.5 w-3.5 text-amber-500" aria-hidden /></span>
-                <div className="text-sm font-black text-slate-900">Tour bookings</div>
-              </div>
-              <div className="mt-3 space-y-1.5">
-                {[
-                  { label: "Total", value: fmtInt(kpiTour), bold: true },
-                  { label: "New", value: totals.tourBookings.byStatus["NEW"] ?? "—" },
-                  { label: "Claimed", value: totals.tourBookings.byStatus["CLAIMED"] ?? "—" },
-                  { label: "Verified", value: totals.tourBookings.byStatus["VERIFIED"] ?? "—" },
-                  { label: "Approved", value: totals.tourBookings.byStatus["APPROVED"] ?? "—" },
-                  { label: "Disbursed", value: totals.tourBookings.byStatus["DISBURSED"] ?? "—" },
-                  { label: "Rejected", value: totals.tourBookings.byStatus["REJECTED"] ?? "—" },
-                ].map((row) => (
-                  <div key={row.label} className="flex items-center justify-between py-1">
-                    <span className="text-[13px] text-slate-500">{row.label}</span>
-                    <span className={"text-sm " + (row.bold ? "font-black text-amber-600" : "font-semibold text-slate-800")}>{String(row.value)}</span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
-
+          {picked.kind === "stays" ? (
           <NoLSAFRegister<OwnerBookingItem>
-            icon={FileText}
-            title="Owner booking register"
+            key={listKey}
+            right={narrowed}
+            icon={BedDouble}
+            title="Property stays"
             subtitle="Guest, property, stay, payment and rating for standard property bookings."
-            rows={ownerItems}
+            rows={only("stays", ownerItems)}
             rowKey={(b) => `ob-${b.id}`}
             noun={["booking", "bookings"]}
             loading={loading}
@@ -1149,12 +993,16 @@ export default function BookingReportsClient() {
               },
             ]}
           />
+          ) : null}
 
+          {picked.kind === "groupStays" ? (
           <NoLSAFRegister<GroupStayItem>
+            key={listKey}
+            right={narrowed}
             icon={Users}
-            title="Group stay register"
+            title="Group stays"
             subtitle="Lead guest, placement from accepted to confirmed, value and workflow timeline."
-            rows={groupItems}
+            rows={only("groupStays", groupItems)}
             rowKey={(b) => `gb-${b.id}`}
             noun={["group stay", "group stays"]}
             loading={loading}
@@ -1215,12 +1063,16 @@ export default function BookingReportsClient() {
               },
             ]}
           />
+          ) : null}
 
+          {picked.kind === "tours" ? (
           <NoLSAFRegister<TourBookingItem>
-            icon={ClipboardList}
-            title="Tour booking register"
+            key={listKey}
+            right={narrowed}
+            icon={Compass}
+            title="Tours"
             subtitle="Operator, tour, travellers, value, commission and claim status."
-            rows={tourItems}
+            rows={only("tours", tourItems)}
             rowKey={(b) => `tb-${b.id}`}
             noun={["tour booking", "tour bookings"]}
             loading={loading}
@@ -1264,6 +1116,31 @@ export default function BookingReportsClient() {
               { key: "status", label: "Status", width: "8rem", render: (b) => <NoLSAFStatusBadge status={b.status} /> },
             ]}
           />
+          ) : null}
+
+          {MORE_KINDS.map((kind) => picked.kind === kind.key ? (
+            <NoLSAFRegister<KindBooking>
+              key={listKey}
+              right={narrowed}
+              icon={kind.Icon}
+              title={kind.name}
+              subtitle="Newest first."
+              rows={only(kind.key, more?.[kind.key] ?? [])}
+              rowKey={(b, index) => b.ref ?? index}
+              noun={["booking", "bookings"]}
+              loading={loading}
+              emptyTitle={more ? "None in this period" : "Not read"}
+              emptyText={more ? "They show here as soon as one is booked." : "Try again in a moment."}
+              columns={[
+                { key: "who", label: "Customer", width: "13rem", render: (b) => <NoLSAFStack top={b.who || "Not named"} bottom={b.ref ?? undefined} /> },
+                { key: "what", label: kind.what, width: "17rem", render: (b) => <NoLSAFStack top={b.what} strong={false} /> },
+                { key: "when", label: kind.when, width: "9rem", render: (b) => (b.when ? fmtDateOnly(b.when) : <NoLSAFMuted text="Not set" />) },
+                { key: "status", label: "Status", width: "10rem", render: (b) => <NoLSAFStatusBadge status={b.status} /> },
+                { key: "amount", label: kind.amount, width: "9rem", align: "right", render: (b) => (b.amount === null ? <NoLSAFMuted text="Not set" /> : `${b.currency} ${fmtAmount(b.amount)}`) },
+                { key: "booked", label: "Booked", width: "10rem", render: (b) => fmtDateTime(b.createdAt) },
+              ]}
+            />
+          ) : null)}
 
     </NoLSAFReportsFrame>
   );

@@ -1,6 +1,6 @@
 import { prisma } from "@nolsaf/prisma";
-import { slaTargetFor, type ActionCenterItem, type ActionWorkflow } from "./adminActionCenter.js";
-import { retentionClassForActionCenter } from "./auditRetention.js";
+import { CLOSED_BY_NOTE, slaTargetFor, type ActionCenterItem, type ActionWorkflow } from "./adminActionCenter.js";
+import { retentionClassForActionCenter, retentionFields } from "./auditRetention.js";
 
 const teamByCategory: Record<string, string> = {
   PAYMENTS: "Finance Operations",
@@ -62,28 +62,13 @@ function plusMinutes(value: Date, minutes: number): Date {
   return new Date(value.getTime() + minutes * 60 * 1000);
 }
 
-function workflowFromRow(row: any, now: Date): ActionWorkflow {
-  const status = String(row.status || "OPEN").toUpperCase() as ActionWorkflow["status"];
-  const responseSatisfied = Boolean(row.acknowledgedAt || row.resolvedAt);
-  const resolutionSatisfied = Boolean(row.resolvedAt);
+function workflowFromRow(row: any): ActionWorkflow {
   return {
     id: row.id,
-    status,
-    assignedTeam: row.assignedTeam ?? null,
-    assignedTo: row.assignedTo
-      ? { id: row.assignedTo.id, name: row.assignedTo.name ?? row.assignedTo.fullName ?? null, email: row.assignedTo.email ?? null }
-      : null,
-    openedAt: row.openedAt.toISOString(),
-    responseDueAt: row.responseDueAt.toISOString(),
-    resolutionDueAt: row.resolutionDueAt.toISOString(),
-    acknowledgedAt: row.acknowledgedAt?.toISOString() ?? null,
+    status: String(row.status || "OPEN").toUpperCase() as ActionWorkflow["status"],
+    assignedTo: row.assignedTo ? { id: row.assignedTo.id, name: row.assignedTo.fullName || row.assignedTo.name || null } : null,
     resolvedAt: row.resolvedAt?.toISOString() ?? null,
     resolutionNote: row.resolutionNote ?? null,
-    responseBreached: !responseSatisfied && row.responseDueAt.getTime() < now.getTime(),
-    resolutionBreached: !resolutionSatisfied && row.resolutionDueAt.getTime() < now.getTime(),
-    responseTargetMinutes: row.responseTargetMinutes,
-    resolutionTargetMinutes: row.resolutionTargetMinutes,
-    policyVersion: row.slaPolicyVersion,
   };
 }
 
@@ -92,7 +77,7 @@ function severityFrom(value: unknown): ActionCenterItem["severity"] {
   return severity === "CRITICAL" || severity === "HIGH" || severity === "LOW" ? severity : "MEDIUM";
 }
 
-function historicalItemFromRow(row: any, now: Date): ActionCenterItem {
+function historicalItemFromRow(row: any): ActionCenterItem {
   const metadata = row.metadata && typeof row.metadata === "object" ? row.metadata : {};
   const exposure = metadata.exposure && typeof metadata.exposure === "object"
     ? {
@@ -115,12 +100,44 @@ function historicalItemFromRow(row: any, now: Date): ActionCenterItem {
     actionLabel: row.actionLabel,
     exposure: exposure && exposure.amount > 0 ? exposure : null,
     metadata: metadata.source && typeof metadata.source === "object" ? metadata.source : undefined,
-    workflow: workflowFromRow(row, now),
+    workflow: workflowFromRow(row),
   };
 }
 
-export async function synchronizeAdminWorkItems(items: ActionCenterItem[], now = new Date()): Promise<ActionCenterItem[]> {
-  const keys = items.map((item) => ({ sourceType: item.sourceType, sourceId: item.sourceId }));
+/** One condition for each kind of record, however many records it has. */
+function bySource(items: ActionCenterItem[]) {
+  const ids = new Map<string, string[]>();
+  for (const { sourceType, sourceId } of items) { const all = ids.get(sourceType); if (all) all.push(sourceId); else ids.set(sourceType, [sourceId]); }
+  return [...ids].map(([sourceType, all]) => ({ sourceType, sourceId: { in: all } }));
+}
+
+const DONE_NOTE = "The record is finished.";
+const NEW_FOR_MS = 60_000;
+
+/**
+ * Keeps the stored work in step with the records. Work whose record is finished
+ * closes by itself, and work that was closed while its record still needs
+ * somebody comes back. Only a person's note on a booking check stays closed.
+ */
+async function followRecords(items: ActionCenterItem[], read: string[], now: Date): Promise<void> {
+  if (!read.length && !items.length) return;
+  const active = new Set(items.map((item) => `${item.sourceType}:${item.sourceId}`));
+  const rows = await prisma.adminWorkItem.findMany({ where: { OR: [{ sourceType: { in: read }, status: { not: "RESOLVED" } }, ...bySource(items).map((one) => ({ ...one, status: "RESOLVED" }))] }, select: { id: true, sourceType: true, sourceId: true, category: true, status: true, resolvedById: true, lastObservedAt: true } });
+  const back: number[] = [], done = new Map<string, number[]>();
+  for (const row of rows) {
+    const needed = active.has(`${row.sourceType}:${row.sourceId}`), closed = row.status === "RESOLVED";
+    if (needed && closed && !(CLOSED_BY_NOTE.has(row.sourceType) && row.resolvedById)) back.push(row.id);
+    // Another reader may have added it a moment ago from newer records.
+    if (!needed && !closed && now.getTime() - row.lastObservedAt.getTime() > NEW_FOR_MS) done.set(row.category, [...(done.get(row.category) ?? []), row.id]);
+  }
+  if (back.length) await prisma.adminWorkItem.updateMany({ where: { id: { in: back }, status: "RESOLVED" }, data: { status: "OPEN", assignedToId: null, resolvedAt: null, resolvedById: null, resolutionNote: null, expiresAt: null } });
+  for (const [category, ids] of done) {
+    await prisma.adminWorkItem.updateMany({ where: { id: { in: ids }, status: { not: "RESOLVED" } }, data: { status: "RESOLVED", resolvedAt: now, resolvedById: null, resolutionNote: DONE_NOTE, ...retentionFields(retentionClassForActionCenter(category), now) } });
+  }
+}
+
+export async function synchronizeAdminWorkItems(items: ActionCenterItem[], read: string[], now = new Date()): Promise<ActionCenterItem[]> {
+  const keys = bySource(items);
   if (keys.length > 0) {
     try {
       await withSynchronizationWriteLock(() => retryAdminWorkItemWrite(async () => {
@@ -187,7 +204,10 @@ export async function synchronizeAdminWorkItems(items: ActionCenterItem[], now =
     }
   }
 
-  const includeAssignee = { assignedTo: { select: { id: true, name: true, fullName: true, email: true } } } as const;
+  // The list is still right if this fails; the next reader tries again.
+  await withSynchronizationWriteLock(() => retryAdminWorkItemWrite(() => followRecords(items, read, now))).catch((error) => console.warn("[action-center] could not follow the records", (error as Error)?.message));
+
+  const includeAssignee = { assignedTo: { select: { id: true, name: true, fullName: true } } } as const;
   const [rows, resolvedHistory] = await Promise.all([
     keys.length > 0
       ? prisma.adminWorkItem.findMany({ where: { OR: keys }, include: includeAssignee })
@@ -206,11 +226,7 @@ export async function synchronizeAdminWorkItems(items: ActionCenterItem[], now =
 
   const activeItems = items.map((item) => {
     const row = rowByKey.get(`${item.sourceType}:${item.sourceId}`);
-    return row ? { ...item, workflow: workflowFromRow(row, now) } : item;
+    return row ? { ...item, workflow: workflowFromRow(row) } : item;
   });
-  return [...activeItems, ...resolvedHistory.map((row) => historicalItemFromRow(row, now))];
-}
-
-export function serializeAdminWorkItem(row: any, now = new Date()): ActionWorkflow {
-  return workflowFromRow(row, now);
+  return [...activeItems, ...resolvedHistory.map((row) => historicalItemFromRow(row))];
 }

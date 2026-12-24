@@ -15,18 +15,26 @@
  *   POST   /api/admin/nolscope/transport-routes           add a new route
  *   GET    /api/admin/nolscope/pricing-rules              list all pricing rules
  *   PUT    /api/admin/nolscope/pricing-rules/:id          update one rule
- *   GET    /api/admin/nolscope/estimates                  list saved estimates (analytics)
- *   GET    /api/admin/nolscope/estimates/stats            summary stats
+ *   (activities, destinations and tourism-sites work the same way)
+ *   GET    /api/admin/nolscope/audit/:entity/:id          who changed a rate, and when
+ *   GET    /api/admin/nolscope/usage                      who uses NoLScope, from where, to where
+ *   GET    /api/admin/nolscope/estimates/:reference       the parts of one estimate
  * ─────────────────────────────────────────────────────────────────────────────
  */
 
-import { Router } from 'express';
+import { Router, type ErrorRequestHandler } from 'express';
 import { z } from 'zod';
 import { rateLimitWithRedis as rateLimit } from "../lib/redisRateLimitStore.js";
 import { prisma } from '@nolsaf/prisma';
 import { requireAuth, requireRole } from '../middleware/auth.js';
 import { asyncHandler } from '../middleware/errorHandler.js';
 import { sanitizeText } from '../lib/sanitize.js';
+import { resolveNolscopeEstimateReference } from '../lib/nolscopeEstimateReference.js';
+import { readUsage, usagePage } from '../services/nolscopeUsage.js';
+
+/** Two records may not share a code, a route or a name: say so instead of failing. */
+const sayTaken: ErrorRequestHandler = (err, _req, res, next) =>
+  err?.code === 'P2002' ? void res.status(409).json({ error: 'This one is already in the list. Open it and change it there.' }) : next(err);
 
 export const router = Router();
 router.use(requireAuth as any, requireRole('ADMIN') as any);
@@ -70,9 +78,9 @@ function validate<T extends z.ZodTypeAny>(schema: T) {
 
 // ─── ZOD SCHEMAS ─────────────────────────────────────────────────────────────
 const visaFeePutSchema = z.object({
-  amount:         z.coerce.number().positive().max(10_000).optional(),
+  amount:         z.coerce.number().nonnegative().max(10_000).optional(),
   entries:        z.enum(['single', 'double', 'multiple']).optional(),
-  durationDays:   z.coerce.number().int().min(1).max(3650).optional(),
+  durationDays:   z.coerce.number().int().min(0).max(3650).optional(),
   processingTime: z.string().min(1).max(100).optional(),
   description:    z.string().max(1000).nullish(),
   isActive:       z.coerce.boolean().optional(),
@@ -157,8 +165,8 @@ const transportPostSchema = z.object({
   fromLocation:      z.string().min(2).max(200),
   toLocation:        z.string().min(2).max(200),
   transportType:     z.enum(['flight', 'bus', 'ferry', 'private-car', 'shared-taxi', 'train']),
-  minCost:           z.coerce.number().nonnegative().max(1_000_000).default(0),
-  maxCost:           z.coerce.number().nonnegative().max(1_000_000).default(0),
+  minCost:           z.coerce.number().nonnegative().max(1_000_000).optional(),
+  maxCost:           z.coerce.number().nonnegative().max(1_000_000).optional(),
   averageCost:       z.coerce.number().nonnegative().max(1_000_000),
   durationHours:     z.coerce.number().nonnegative().max(500).nullish(),
   distanceKm:        z.coerce.number().int().nonnegative().max(100_000).nullish(),
@@ -227,8 +235,8 @@ const activityPostSchema = z.object({
   activityName:      z.string().min(2).max(200),
   category:          z.string().min(1).max(100),
   destination:       z.string().min(1).max(200),
-  minCost:           z.coerce.number().nonnegative().max(1_000_000).default(0),
-  maxCost:           z.coerce.number().nonnegative().max(1_000_000).default(0),
+  minCost:           z.coerce.number().nonnegative().max(1_000_000).optional(),
+  maxCost:           z.coerce.number().nonnegative().max(1_000_000).optional(),
   averageCost:       z.coerce.number().nonnegative().max(1_000_000),
   priceUnit:         z.string().max(50).default('per-person'),
   duration:          z.string().max(100).nullish(),
@@ -249,6 +257,10 @@ const n = (v: unknown) =>
   v !== null && typeof v === 'object' && 'toNumber' in (v as object)
     ? (v as any).toNumber()
     : Number(v ?? 0);
+
+/** Lowest, usual and highest have to stand in that order, or the estimate's range turns over. */
+const priceOrder = (row: any): string | null =>
+  n(row.minCost) > n(row.averageCost) || n(row.averageCost) > n(row.maxCost) ? 'The lowest price must not be above the usual one, nor the usual one above the highest.' : null;
 
 const parseId = (raw: string): number | null => {
   const id = parseInt(raw, 10);
@@ -271,8 +283,8 @@ async function writeAudit(
         action,
         entity,
         entityId,
-        beforeJson: before,
-        afterJson:  after,
+        beforeJson: JSON.parse(JSON.stringify(before)),
+        afterJson:  JSON.parse(JSON.stringify(after)),
         ip: (req.headers['x-forwarded-for'] as string | undefined)?.split(',')[0]?.trim()
             ?? req.socket?.remoteAddress ?? null,
         ua: (req.headers['user-agent'] as string | undefined)?.slice(0, 255) ?? null,
@@ -310,6 +322,7 @@ router.put('/visa-fees/:id', limitNolscopeWrite, validate(visaFeePutSchema), asy
   data.lastVerified = new Date();
 
   const before  = await (prisma as any).visaFee.findUnique({ where: { id } });
+  if (!before) return res.status(404).json({ error: 'This record is no longer here' });
   const updated = await (prisma as any).visaFee.update({ where: { id }, data });
   void writeAudit(req, 'NOLSCOPE_VISA_FEE_UPDATE', 'NOLSCOPE_VISA_FEE', id, before ?? {}, updated);
   return res.json({ updated: { ...updated, amount: n(updated.amount) } });
@@ -327,7 +340,7 @@ router.post('/visa-fees', limitNolscopeWrite, validate(visaFeePostSchema), async
       durationDays:   durationDays ?? 90,
       processingTime: sanitizeText(processingTime ?? 'on-arrival'),
       description:    description ? sanitizeText(description) : null,
-      requirements:   requirements ?? null,
+      requirements:   requirements ?? undefined,
     },
   });
   void writeAudit(req, 'NOLSCOPE_VISA_FEE_CREATE', 'NOLSCOPE_VISA_FEE', created.id, {}, created);
@@ -359,11 +372,11 @@ router.put('/park-fees/:id', limitNolscopeWrite, validate(parkFeePutSchema), asy
     if (val === undefined) continue;
     data[key] = val;
   }
-  if (Object.keys(data).length === 0) return res.status(400).json({ error: 'no updatable fields provided' });
   if (data.description)    data.description    = sanitizeText(data.description);
   data.lastVerified = new Date();
 
   const before  = await (prisma as any).parkFee.findUnique({ where: { id } });
+  if (!before) return res.status(404).json({ error: 'This record is no longer here' });
   const updated = await (prisma as any).parkFee.update({ where: { id }, data });
   void writeAudit(req, 'NOLSCOPE_PARK_FEE_UPDATE', 'NOLSCOPE_PARK_FEE', id, before ?? {}, updated);
   return res.json({ updated });
@@ -399,12 +412,8 @@ router.post('/park-fees', limitNolscopeWrite, validate(parkFeePostSchema), async
 
 // ─── TRANSPORT ROUTES ─────────────────────────────────────────────────────────
 
-router.get('/transport-routes', limitNolscopeRead, asyncHandler(async (req, res) => {
-  const type = String((req.query as any)?.type ?? '').trim().slice(0, 50);
-  const where: any = {};
-  if (type) where.transportType = type;
+router.get('/transport-routes', limitNolscopeRead, asyncHandler(async (_req, res) => {
   const rows = await (prisma as any).transportCostAverage.findMany({
-    where,
     orderBy: [{ fromLocation: 'asc' }, { transportType: 'asc' }],
   });
   return res.json({ routes: rows });
@@ -427,13 +436,15 @@ router.put('/transport-routes/:id', limitNolscopeWrite, validate(transportPutSch
     if (val === undefined) continue;
     data[key] = val;
   }
-  if (Object.keys(data).length === 0) return res.status(400).json({ error: 'no updatable fields provided' });
   if (data.description) data.description = sanitizeText(data.description);
   if (data.provider)    data.provider    = sanitizeText(data.provider);
   if (data.frequency)   data.frequency   = sanitizeText(data.frequency);
   data.lastUpdated = new Date();
 
   const before  = await (prisma as any).transportCostAverage.findUnique({ where: { id } });
+  if (!before) return res.status(404).json({ error: 'This record is no longer here' });
+  const wrong = ['minCost', 'averageCost', 'maxCost'].some((key) => key in data) && priceOrder({ ...before, ...data });
+  if (wrong) return res.status(400).json({ error: wrong });
   const updated = await (prisma as any).transportCostAverage.update({ where: { id }, data });
   void writeAudit(req, 'NOLSCOPE_TRANSPORT_UPDATE', 'NOLSCOPE_TRANSPORT', id, before ?? {}, updated);
   return res.json({ updated });
@@ -444,6 +455,8 @@ router.post('/transport-routes', limitNolscopeWrite, validate(transportPostSchem
     durationHours, distanceKm, frequency, peakMultiplier, offPeakMultiplier,
     description, provider, requiresBooking, bookingLeadDays, confidence, dataSource } = (req as any).validatedBody;
 
+  const wrong = priceOrder({ averageCost, minCost: minCost ?? averageCost, maxCost: maxCost ?? averageCost });
+  if (wrong) return res.status(400).json({ error: wrong });
   const created = await (prisma as any).transportCostAverage.create({
     data: {
       fromLocation:      sanitizeText(fromLocation),
@@ -495,25 +508,19 @@ router.put('/pricing-rules/:id', limitNolscopeWrite, validate(pricingRulePutSche
     if (val === undefined) continue;
     data[key] = val;
   }
-  if (Object.keys(data).length === 0) return res.status(400).json({ error: 'no updatable fields provided' });
   if (data.description) data.description = sanitizeText(data.description);
 
   const before  = await (prisma as any).pricingRule.findUnique({ where: { id } });
-  const updated = await (prisma as any).pricingRule.update({ where: { id }, data });
+  if (!before) return res.status(404).json({ error: 'This record is no longer here' });
+  const updated = await (prisma as any).pricingRule.update({ where: { id }, data: { ...data, updatedAt: new Date() } });
   void writeAudit(req, 'NOLSCOPE_PRICING_RULE_UPDATE', 'NOLSCOPE_PRICING_RULE', id, before ?? {}, updated);
   return res.json({ updated });
 }));
 
 // ─── ACTIVITIES ───────────────────────────────────────────────────────────────
 
-router.get('/activities', limitNolscopeRead, asyncHandler(async (req, res) => {
-  const dest     = String((req.query as any)?.dest     ?? '').trim().slice(0, 200);
-  const category = String((req.query as any)?.category ?? '').trim().slice(0, 100);
-  const where: any = {};
-  if (dest)     where.destination = dest;
-  if (category) where.category    = category;
+router.get('/activities', limitNolscopeRead, asyncHandler(async (_req, res) => {
   const rows = await (prisma as any).activityCost.findMany({
-    where,
     orderBy: [{ destination: 'asc' }, { category: 'asc' }, { activityName: 'asc' }],
   });
   return res.json({
@@ -547,13 +554,15 @@ router.put('/activities/:id', limitNolscopeWrite, validate(activityPutSchema), a
     if (val === undefined) continue;
     data[key] = val;
   }
-  if (Object.keys(data).length === 0) return res.status(400).json({ error: 'no updatable fields provided' });
   if (data.activityName) data.activityName = sanitizeText(data.activityName);
   if (data.description)  data.description  = sanitizeText(data.description);
   if (data.provider)     data.provider     = sanitizeText(data.provider);
 
   const before  = await (prisma as any).activityCost.findUnique({ where: { id } });
-  const updated = await (prisma as any).activityCost.update({ where: { id }, data });
+  if (!before) return res.status(404).json({ error: 'This record is no longer here' });
+  const wrong = ['minCost', 'averageCost', 'maxCost'].some((key) => key in data) && priceOrder({ ...before, ...data });
+  if (wrong) return res.status(400).json({ error: wrong });
+  const updated = await (prisma as any).activityCost.update({ where: { id }, data: { ...data, updatedAt: new Date() } });
   void writeAudit(req, 'NOLSCOPE_ACTIVITY_UPDATE', 'NOLSCOPE_ACTIVITY', id, before ?? {}, updated);
   return res.json({
     updated: {
@@ -572,6 +581,8 @@ router.post('/activities', limitNolscopeWrite, validate(activityPostSchema), asy
     priceUnit, duration, durationHours, groupSize, difficulty, description, provider,
     peakMultiplier, offPeakMultiplier, requiresBooking, popularity, isActive } = (req as any).validatedBody;
 
+  const wrong = priceOrder({ averageCost, minCost: minCost ?? averageCost, maxCost: maxCost ?? averageCost });
+  if (wrong) return res.status(400).json({ error: wrong });
   const created = await (prisma as any).activityCost.create({
     data: {
       activityCode:      activityCode.toUpperCase().trim(),
@@ -610,6 +621,8 @@ router.post('/activities', limitNolscopeWrite, validate(activityPostSchema), asy
 
 // ─── DESTINATIONS ─────────────────────────────────────────────────────────────
 
+const monthList = z.array(z.number().int().min(1).max(12)).max(12);
+
 const destinationPutSchema = z.object({
   destinationName:         z.string().min(2).max(120).optional(),
   displayName:             z.string().max(200).nullish(),
@@ -627,10 +640,10 @@ const destinationPutSchema = z.object({
   accommodationMultiplier: z.coerce.number().min(0.01).max(20).optional(),
   transportBaseUsd:        z.coerce.number().nonnegative().max(1_000_000).nullish(),
   isActive:                z.coerce.boolean().optional(),
-  bestMonths:              z.unknown().optional(),
-  peakMonths:              z.unknown().optional(),
-  offPeakMonths:           z.unknown().optional(),
-  rainyMonths:             z.unknown().optional(),
+  bestMonths:              monthList.optional(),
+  peakMonths:              monthList.optional(),
+  offPeakMonths:           monthList.optional(),
+  rainyMonths:             monthList.optional(),
   // passthrough: returned by GET, not updatable via this endpoint
   coordinates:             z.unknown().optional(),
   timezone:                z.string().max(60).optional(),
@@ -654,10 +667,10 @@ const destinationPostSchema = z.object({
   accommodationMultiplier: z.coerce.number().min(0.01).max(20).default(1.0),
   transportBaseUsd:        z.coerce.number().nonnegative().max(1_000_000).nullish(),
   isActive:                z.coerce.boolean().default(true),
-  bestMonths:              z.unknown().optional(),
-  peakMonths:              z.unknown().optional(),
-  offPeakMonths:           z.unknown().optional(),
-  rainyMonths:             z.unknown().optional(),
+  bestMonths:              monthList.optional(),
+  peakMonths:              monthList.optional(),
+  offPeakMonths:           monthList.optional(),
+  rainyMonths:             monthList.optional(),
 }).strict();
 
 router.get('/destinations', limitNolscopeRead, asyncHandler(async (_req, res) => {
@@ -679,7 +692,7 @@ router.put('/destinations/:id', limitNolscopeWrite, validate(destinationPutSchem
   if (!before) return res.status(404).json({ error: 'destination not found' });
   const updated = await (prisma as any).tripDestination.update({
     where: { id },
-    data: {
+    data: { updatedAt: new Date(),
       ...( body.destinationName         !== undefined && { destinationName:         sanitizeText(body.destinationName) }),
       ...( body.displayName             !== undefined && { displayName:             body.displayName ? sanitizeText(body.displayName) : null }),
       ...( body.destinationType         !== undefined && { destinationType:         body.destinationType }),
@@ -729,153 +742,58 @@ router.post('/destinations', limitNolscopeWrite, validate(destinationPostSchema)
       accommodationMultiplier: body.accommodationMultiplier,
       transportBaseUsd:        body.transportBaseUsd ?? null,
       isActive:                body.isActive,
-      bestMonths:              body.bestMonths ?? null,
-      peakMonths:              body.peakMonths ?? null,
-      offPeakMonths:           body.offPeakMonths ?? null,
-      rainyMonths:             body.rainyMonths ?? null,
+      bestMonths:              body.bestMonths ?? undefined,
+      peakMonths:              body.peakMonths ?? undefined,
+      offPeakMonths:           body.offPeakMonths ?? undefined,
+      rainyMonths:             body.rainyMonths ?? undefined,
     },
   });
   void writeAudit(req, 'NOLSCOPE_DESTINATION_CREATE', 'NOLSCOPE_DESTINATION', created.id, {}, created);
   return res.status(201).json({ created });
 }));
 
-// ─── AUDIT HISTORY ────────────────────────────────────────────────────────────
-//   GET /api/admin/nolscope/audit/:entity/:id
-//   Returns the 30 most-recent AuditLog entries for a specific record,
-//   with the actor's name + email joined in.
+// ─── CHANGE HISTORY ───────────────────────────────────────────────────────────
+//   The 30 newest changes to one rate, and who made them. Rates only: the same
+//   log also holds records that do not belong on this page.
+
+const RATE_ENTITIES = new Set(['NOLSCOPE_VISA_FEE', 'NOLSCOPE_PARK_FEE', 'NOLSCOPE_TRANSPORT', 'NOLSCOPE_PRICING_RULE', 'NOLSCOPE_ACTIVITY', 'NOLSCOPE_DESTINATION', 'TOURISM_SITE']);
 
 router.get('/audit/:entity/:entityId', limitNolscopeRead, asyncHandler(async (req, res) => {
   const entityId = parseId(req.params.entityId);
-  if (!entityId) return res.status(400).json({ error: 'invalid id' });
-
   const entity = String(req.params.entity).toUpperCase().trim();
+  if (!entityId || !RATE_ENTITIES.has(entity)) return res.status(400).json({ error: 'invalid record' });
 
   const logs = await (prisma as any).auditLog.findMany({
     where:   { entity, entityId },
     orderBy: { createdAt: 'desc' },
     take:    30,
-    include: {
-      actor: {
-        select: { id: true, name: true, fullName: true, email: true },
-      },
-    },
+    select:  { action: true, beforeJson: true, afterJson: true, createdAt: true, actor: { select: { name: true, fullName: true } } },
   });
-
-  const serialized = logs.map((l: any) => ({
-    ...l,
-    id:       String(l.id),
-    entityId: Number(l.entityId),
-    actorId:  l.actorId != null ? Number(l.actorId) : null,
-  }));
-
-  return res.json({ logs: serialized });
+  return res.json({ logs: logs.map((l: any) => ({ action: l.action, before: l.beforeJson, after: l.afterJson, at: l.createdAt, by: l.actor?.fullName || l.actor?.name || null })) });
 }));
 
-// ─── ESTIMATES (analytics) ────────────────────────────────────────────────────
+// ─── USAGE ────────────────────────────────────────────────────────────────────
+//   Who priced a trip, from which country, to where, and what came of it.
 
-router.get('/estimates', limitNolscopeRead, asyncHandler(async (req, res) => {
-  const page     = Math.max(1, parseInt(String((req.query as any)?.page ?? '1'), 10));
-  const limit    = Math.min(100, Math.max(1, parseInt(String((req.query as any)?.limit ?? '25'), 10)));
-  const nat      = String((req.query as any)?.nationality ?? '').toUpperCase().trim();
-  const dest     = String((req.query as any)?.destination  ?? '').trim();
-  const season   = String((req.query as any)?.season       ?? '').trim();
-  const converted = (req.query as any)?.converted;
+router.get('/usage', limitNolscopeRead, asyncHandler(async (req, res) => {
+  const { days, country, place, page, fresh } = req.query as Record<string, string | undefined>;
+  const read = await readUsage(fresh === '1');
+  return res.json(usagePage(read, { days: Number(days) || 0, country, place, page: Number(page) || 1 }));
+}));
 
-  const where: any = {};
-  if (nat)    where.nationality = nat;
-  if (dest)   where.destination = { contains: dest };
-  if (season) where.currentSeason = season;
-  if (converted !== undefined) where.convertedToBooking = converted === 'true';
-
-  const [total, rows] = await Promise.all([
-    (prisma as any).tripEstimate.count({ where }),
-    (prisma as any).tripEstimate.findMany({
-      where,
-      orderBy: { createdAt: 'desc' },
-      skip:  (page - 1) * limit,
-      take:  limit,
-      select: {
-        id: true,
-        destination: true,
-        startDate: true,
-        travelers: true,
-        nationality: true,
-        accommodationLevel: true,
-        totalCost: true,
-        minCost: true,
-        maxCost: true,
-        confidence: true,
-        currentSeason: true,
-        convertedToBooking: true,
-        viewCount: true,
-        createdAt: true,
-      },
-    }),
-  ]);
-
+/** The parts of one estimate, opened from the list by its es_ reference. */
+router.get('/estimates/:reference', limitNolscopeRead, asyncHandler(async (req, res) => {
+  const id = resolveNolscopeEstimateReference(req.params.reference);
+  const row = id && await prisma.tripEstimate.findUnique({ where: { id }, select: { breakdown: true, minCost: true, maxCost: true, totalCost: true } });
+  if (!row) return res.status(404).json({ error: 'Estimate not found' });
+  const parts = (row.breakdown ?? {}) as Record<string, any>;
   return res.json({
-    total,
-    page,
-    limit,
-    pages: Math.ceil(total / limit),
-    estimates: rows.map((r: any) => ({
-      ...r,
-      totalCost: n(r.totalCost),
-      minCost:   r.minCost ? n(r.minCost) : null,
-      maxCost:   r.maxCost ? n(r.maxCost) : null,
-      confidence: n(r.confidence),
-    })),
+    total: n(row.totalCost), min: n(row.minCost), max: n(row.maxCost),
+    parts: Object.fromEntries(['accommodation', 'parkFees', 'transport', 'activities', 'visa', 'tips', 'travelInsurance', 'serviceCharge'].map((key) => [key, n(parts[key]?.total)])),
+    activities: (Array.isArray(parts.activities?.detail) ? parts.activities.detail : []).map((one: any) => String(one.activityName ?? '')).filter(Boolean),
+    legs: (Array.isArray(parts.transport?.detail) ? parts.transport.detail : []).map((leg: any) => ({ from: leg.from, to: leg.to, type: leg.type ?? null })),
   });
 }));
-
-router.get('/estimates/stats', limitNolscopeRead, asyncHandler(async (_req, res) => {
-  const [
-    totalCount,
-    convertedCount,
-    byNationality,
-    byDestination,
-    bySeason,
-    avgCost,
-  ] = await Promise.all([
-    (prisma as any).tripEstimate.count(),
-    (prisma as any).tripEstimate.count({ where: { convertedToBooking: true } }),
-    (prisma as any).tripEstimate.groupBy({
-      by: ['nationality'],
-      _count: { id: true },
-      orderBy: { _count: { id: 'desc' } },
-      take: 10,
-    }),
-    (prisma as any).tripEstimate.groupBy({
-      by: ['destination'],
-      _count: { id: true },
-      orderBy: { _count: { id: 'desc' } },
-      take: 10,
-    }),
-    (prisma as any).tripEstimate.groupBy({
-      by: ['currentSeason'],
-      _count: { id: true },
-    }),
-    (prisma as any).tripEstimate.aggregate({
-      _avg: { totalCost: true },
-      _min: { totalCost: true },
-      _max: { totalCost: true },
-    }),
-  ]);
-
-  return res.json({
-    totalEstimates:     totalCount,
-    convertedToBooking: convertedCount,
-    conversionRate:     totalCount > 0 ? r2((convertedCount / totalCount) * 100) : 0,
-    avgTotalCost:       avgCost._avg.totalCost ? n(avgCost._avg.totalCost) : null,
-    minTotalCost:       avgCost._min.totalCost ? n(avgCost._min.totalCost) : null,
-    maxTotalCost:       avgCost._max.totalCost ? n(avgCost._max.totalCost) : null,
-    topNationalities:   byNationality.map((r: any) => ({ nationality: r.nationality, count: r._count.id })),
-    topDestinations:    byDestination.map((r: any) => ({ destination: r.destination,   count: r._count.id })),
-    bySeason:           bySeason.map((r: any) => ({ season: r.currentSeason, count: r._count.id })),
-  });
-}));
-
-function r2(v: number) { return Math.round(v * 100) / 100; }
 
 // ─── TOURISM SITES ────────────────────────────────────────────────────────────
 
@@ -905,33 +823,14 @@ function generateSlug(name: string): string {
     .slice(0, 160);
 }
 
-router.get('/tourism-sites', limitNolscopeRead, asyncHandler(async (req, res) => {
-  const country = String((req.query as any)?.country ?? '').trim().slice(0, 120);
-  const search  = String((req.query as any)?.search  ?? '').trim().slice(0, 100);
-  const where: any = {};
-  if (country) where.country = country;
-  if (search)  where.name = { contains: search };
-
+router.get('/tourism-sites', limitNolscopeRead, asyncHandler(async (_req, res) => {
   const rows = await (prisma as any).tourismSite.findMany({
-    where,
     orderBy: [{ country: 'asc' }, { name: 'asc' }],
     include: { _count: { select: { properties: true } } },
   });
   return res.json({
     tourismSites: rows.map((r: any) => ({ ...r, propertyCount: r._count.properties, _count: undefined })),
   });
-}));
-
-router.get('/tourism-sites/:id', limitNolscopeRead, asyncHandler(async (req, res) => {
-  const id = parseId(req.params.id);
-  if (!id) return res.status(400).json({ error: 'invalid id' });
-
-  const site = await (prisma as any).tourismSite.findUnique({
-    where: { id },
-    include: { _count: { select: { properties: true } } },
-  });
-  if (!site) return res.status(404).json({ error: 'not found' });
-  return res.json({ tourismSite: { ...site, propertyCount: site._count.properties, _count: undefined } });
 }));
 
 router.post('/tourism-sites', limitNolscopeWrite, validate(tourismSitePostSchema), asyncHandler(async (req, res) => {
@@ -968,7 +867,6 @@ router.put('/tourism-sites/:id', limitNolscopeWrite, validate(tourismSitePutSche
   if (latitude    !== undefined) data.latitude    = latitude;
   if (longitude   !== undefined) data.longitude   = longitude;
 
-  if (Object.keys(data).length === 0) return res.status(400).json({ error: 'no updatable fields provided' });
 
   if (data.slug) {
     const conflict = await (prisma as any).tourismSite.findFirst({ where: { slug: data.slug, NOT: { id } } });
@@ -978,7 +876,7 @@ router.put('/tourism-sites/:id', limitNolscopeWrite, validate(tourismSitePutSche
   const before = await (prisma as any).tourismSite.findUnique({ where: { id } });
   if (!before) return res.status(404).json({ error: 'not found' });
 
-  const updated = await (prisma as any).tourismSite.update({ where: { id }, data });
+  const updated = await (prisma as any).tourismSite.update({ where: { id }, data: { ...data, updatedAt: new Date() } });
   void writeAudit(req, 'TOURISM_SITE_UPDATE', 'TOURISM_SITE', id, before, updated);
   return res.json({ updated });
 }));
@@ -1004,3 +902,5 @@ router.delete('/tourism-sites/:id', limitNolscopeWrite, asyncHandler(async (req,
   void writeAudit(req, 'TOURISM_SITE_DELETE', 'TOURISM_SITE', id, site, {});
   return res.json({ deleted: true });
 }));
+
+router.use(sayTaken);

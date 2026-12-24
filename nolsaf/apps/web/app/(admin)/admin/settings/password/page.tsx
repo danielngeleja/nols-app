@@ -1,17 +1,6 @@
-"use client";
+import { redirect } from "next/navigation";
 
-import PasswordChangeForm from "@/components/security/PasswordChangeForm";
-
+/** The password is changed on My profile, beside the other ways in. */
 export default function AdminPasswordPage() {
-  return (
-    <PasswordChangeForm
-      apiUrl="/api/account/password/change"
-      redirectHref="/admin/profile"
-      backHref="/admin/profile"
-      roleLabel="ADMIN"
-      variant="page"
-      requireCurrentPassword
-      submitLabel="Update Password"
-    />
-  );
+  redirect("/admin/profile?open=password");
 }

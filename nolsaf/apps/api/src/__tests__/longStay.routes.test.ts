@@ -13,6 +13,7 @@ const h = vi.hoisted(() => {
     systemSetting: { findUnique: fn() },
     salesPartnerProfile: { findFirst: fn(), findUnique: fn() },
     salesLead: { findFirst: fn(), findMany: fn() },
+    salesLeadVisit: { findMany: vi.fn(async () => []) },
     userWorkspaceAccess: { findUnique: fn() },
     propertySalesAttribution: { findFirst: fn() },
     longStayInspection: { findUnique: fn(), findFirst: fn(), findMany: fn(), create: fn(), updateMany: fn(), count: fn() },

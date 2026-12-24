@@ -13,7 +13,10 @@ describe("admin activity", () => {
     expect(say(row("DRIVER_DOCUMENT_REJECT", { kind: "driver", ref: "dr_x", name: "Juma" }))).toBe("You rejected driver document, Juma");
     expect(say(row("UNSUSPEND_USER", { kind: "user", ref: "us_x", name: "Neema" }))).toBe("You restored Neema");
     expect(say(row("REPORT_PRINT"))).toBe("You printed a report");
-    expect(say(row("KARIBU_SETTINGS_CHANGED", null, null))).toBe("NoLSAF did: karibu settings changed");
+    expect(say(row("KARIBU_SETTINGS_CHANGED", null, null))).toBe("NoLSAF changed karibu settings");
+    expect(say(row("NRMS_FISCAL_SUSPEND"))).toBe("You suspended NRMS fiscal");
+    expect(say(row("OWNER_IMPERSONATE_ISSUE", { kind: "owner", ref: null, name: null }))).toBe("You opened a support session for an account");
+    expect(say(row("USER_LOGIN"))).toBe("You signed in");
   });
   it("links only when there is a reference", () => {
     expect(activityHref(row("X", { kind: "property", ref: "pr_x", name: null }))).toBe("/admin/properties/previews?previewId=pr_x");

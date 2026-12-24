@@ -312,6 +312,10 @@ export async function notifyAdmins(template: string, data: any) {
           title: "Payment settled with a shortfall",
           body: `${data.target || "A payment"} settled for ${Number(data.received || 0).toLocaleString("en-US")} TZS against ${Number(data.expected || 0).toLocaleString("en-US")} TZS expected, a shortfall of ${Number(data.shortfall || 0).toLocaleString("en-US")} TZS inside the accepted tolerance.`
         },
+        money_job_stopped: {
+          title: data.state === "failing" ? "A money job keeps failing" : "A money job has stopped",
+          body: `"${data.label || data.job}" has not finished properly${data.lastGoodAt ? ` since ${new Date(data.lastGoodAt).toLocaleString("en-GB", { timeZone: "Africa/Dar_es_Salaam", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })} EAT` : " yet"}.${data.problem ? ` Last problem: ${data.problem}.` : ""} Payments or payouts may be waiting.`
+        },
         payment_stuck_unsettled: {
           title: "Paid but not settled, needs a human",
           body: `${data.target || "A payment"} received ${Number(data.amount || 0).toLocaleString("en-US")} TZS but has stayed unsettled for ${data.stuckMinutes || 0} minutes. The customer has paid. Settle or refund it manually.`

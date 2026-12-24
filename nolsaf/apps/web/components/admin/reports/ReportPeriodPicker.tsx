@@ -2,10 +2,10 @@
 
 import { useMemo } from "react";
 import type { ReactNode } from "react";
-import { CalendarRange, ChevronDown } from "lucide-react";
+import { ChevronDown } from "lucide-react";
 
 import DatePickerField from "@/components/DatePickerField";
-import { NoLSAFCardHeader } from "@/components/admin/reports/NoLSAFReportsFrame";
+import css from "./reports.module.css";
 
 const DAY_MS = 864e5;
 
@@ -51,80 +51,22 @@ function daysInclusive(fromIso: string, toIso: string): number | null {
   return Math.round((to.getTime() - from.getTime()) / DAY_MS) + 1;
 }
 
-function longLabel(date: Date) {
-  return date.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
-}
-
 function monthName(monthIndex: number) {
   return new Date(Date.UTC(2020, monthIndex, 1)).toLocaleDateString(undefined, { month: "short", timeZone: "UTC" });
-}
-
-/**
- * Ranges are grouped by how much history they pull, and each band carries its
- * own colour so the length of the period is readable at a glance: short
- * operational windows in brand green, mid range in blue, long range in indigo.
- */
-type Band = "short" | "mid" | "long";
-
-const BAND: Record<Band, { label: string; on: string; off: string; dot: string; soft: string }> = {
-  short: {
-    label: "Short range",
-    on: "bg-[#073c35] text-white shadow-sm",
-    off: "bg-transparent text-[#073c35] hover:bg-[#073c35]/10",
-    dot: "bg-[#073c35]",
-    soft: "bg-[#073c35]/10 text-[#073c35]",
-  },
-  mid: {
-    label: "Mid range",
-    on: "bg-sky-700 text-white shadow-sm",
-    off: "bg-transparent text-sky-700 hover:bg-sky-100",
-    dot: "bg-sky-600",
-    soft: "bg-sky-50 text-sky-700",
-  },
-  long: {
-    label: "Long range",
-    on: "bg-indigo-700 text-white shadow-sm",
-    off: "bg-transparent text-indigo-700 hover:bg-indigo-100",
-    dot: "bg-indigo-600",
-    soft: "bg-indigo-50 text-indigo-700",
-  },
-};
-
-function bandForDays(days: number | null): Band {
-  if (days === null) return "short";
-  if (days <= 31) return "short";
-  if (days <= 186) return "mid";
-  return "long";
 }
 
 /** Ready ranges. Calendar months, so "3 months" means three months back, not 90 days. */
 function readyRanges() {
   const end = startOfTodayUtc();
-  const make = (from: Date) => ({ from: iso(from), to: iso(end) });
-
+  const make = (key: string, label: string, from: Date) => ({ key, label, from: iso(from), to: iso(end) });
   return [
-    {
-      band: "short" as Band,
-      items: [
-        { key: "today", label: "Today", ...make(end) },
-        { key: "7d", label: "7 days", ...make(addDaysUtc(end, -6)) },
-        { key: "30d", label: "30 days", ...make(addDaysUtc(end, -29)) },
-      ],
-    },
-    {
-      band: "mid" as Band,
-      items: [
-        { key: "3m", label: "3 months", ...make(addMonthsUtc(end, -3)) },
-        { key: "6m", label: "6 months", ...make(addMonthsUtc(end, -6)) },
-      ],
-    },
-    {
-      band: "long" as Band,
-      items: [
-        { key: "ytd", label: "Year to date", ...make(new Date(Date.UTC(end.getUTCFullYear(), 0, 1))) },
-        { key: "12m", label: "12 months", ...make(addMonthsUtc(end, -12)) },
-      ],
-    },
+    make("today", "Today", end),
+    make("7d", "7 days", addDaysUtc(end, -6)),
+    make("30d", "30 days", addDaysUtc(end, -29)),
+    make("3m", "3 months", addMonthsUtc(end, -3)),
+    make("6m", "6 months", addMonthsUtc(end, -6)),
+    make("ytd", "This year", new Date(Date.UTC(end.getUTCFullYear(), 0, 1))),
+    make("12m", "12 months", addMonthsUtc(end, -12)),
   ];
 }
 
@@ -210,174 +152,32 @@ export default function ReportPeriodPicker({
   /** Extra controls for the header band, for example a refresh button. */
   actions?: ReactNode;
 }) {
-  const groups = useMemo(() => readyRanges(), []);
-  const months = useMemo(() => monthOptions(), []);
-  const quarters = useMemo(() => quarterOptions(), []);
-  const years = useMemo(() => yearOptions(), []);
-
-  const fromDate = parseIso(from);
-  const toDate = parseIso(to);
+  const ranges = useMemo(() => readyRanges(), []);
+  const whole = useMemo(() => [["Month", monthOptions()], ["Quarter", quarterOptions()], ["Year", yearOptions()]] as const, []);
+  const periods = whole.flatMap(([, options]) => options);
   const days = daysInclusive(from, to);
-  const band = BAND[bandForDays(days)];
-  const nearLimit = typeof maxDays === "number" && days !== null && days >= maxDays;
-
-  const matched = (list: Array<{ key: string; from: string; to: string }>) =>
-    list.find((option) => option.from === from && option.to === to)?.key ?? "";
-
-  const jump = (list: Array<{ key: string; from: string; to: string }>, key: string) => {
-    const option = list.find((item) => item.key === key);
-    if (option) onChangeAction(option.from, option.to);
-  };
+  const current = periods.find((option) => option.from === from && option.to === to)?.key ?? "";
 
   return (
-    <section
-      className="box-border w-full min-w-0 max-w-full overflow-hidden rounded-2xl border border-solid border-neutral-200 bg-white shadow-[0_12px_35px_-32px_rgba(15,23,42,0.4)]"
-      aria-label="Reporting period"
-    >
-      <NoLSAFCardHeader
-        icon={CalendarRange}
-        title="Reporting period"
-        subtitle="Pick dates, a ready range, or a whole month, quarter or year."
-        right={
-          <>
-            {fromDate && toDate ? (
-              <span className="inline-flex items-center gap-2 rounded-full border border-solid border-neutral-200 bg-white px-2.5 py-1 text-[11px] font-bold text-neutral-600 shadow-sm">
-                <span className={`h-1.5 w-1.5 rounded-full ${band.dot}`} aria-hidden />
-                {longLabel(fromDate)} to {longLabel(toDate)}
-              </span>
-            ) : null}
-            {days !== null ? (
-              <span className={`inline-flex items-center rounded-full px-2.5 py-1 text-[11px] font-bold tabular-nums ${band.soft}`}>
-                {days} {days === 1 ? "day" : "days"}
-              </span>
-            ) : null}
-            {actions}
-          </>
-        }
-      />
-
-      <div className="min-w-0 space-y-3 p-3 sm:p-4">
-        <div className="grid min-w-0 gap-3 lg:grid-cols-[minmax(0,300px)_minmax(0,1fr)] lg:items-start">
-          <div className="grid min-w-0 gap-2 sm:grid-cols-2">
-            <div className="min-w-0">
-              <div className="mb-1 text-[10px] font-bold uppercase tracking-[0.12em] text-neutral-400">From</div>
-              <DatePickerField
-                label="From date"
-                value={from}
-                max={to}
-                onChangeAction={(nextIso) => onChangeAction(nextIso, to)}
-                widthClassName="w-full"
-                size="sm"
-                twoMonths={false}
-                allowPast
-              />
-            </div>
-            <div className="min-w-0">
-              <div className="mb-1 text-[10px] font-bold uppercase tracking-[0.12em] text-neutral-400">To</div>
-              <DatePickerField
-                label="To date"
-                value={to}
-                min={from}
-                max={maxTo ?? undefined}
-                onChangeAction={(nextIso) => onChangeAction(from, nextIso)}
-                widthClassName="w-full"
-                size="sm"
-                twoMonths={false}
-                allowPast
-              />
-            </div>
-          </div>
-
-          <div className="min-w-0 lg:pl-4">
-            <div className="mb-1 text-[10px] font-bold uppercase tracking-[0.12em] text-neutral-400">Ready ranges</div>
-            <div className="flex min-w-0 flex-wrap gap-2">
-              {groups.map((group) => {
-                const tone = BAND[group.band];
-                return (
-                  <div
-                    key={group.band}
-                    className="box-border flex min-w-0 items-center gap-1 rounded-xl bg-neutral-50 p-1 ring-1 ring-inset ring-neutral-200/80"
-                  >
-                    <span className="flex items-center gap-1.5 pl-1.5 pr-1 text-[10px] font-bold uppercase tracking-[0.08em] text-neutral-400" title={tone.label}>
-                      <span className={`h-1.5 w-1.5 rounded-full ${tone.dot}`} aria-hidden />
-                      {group.band}
-                    </span>
-                    <div className="flex flex-wrap gap-1" role="group" aria-label={tone.label}>
-                      {group.items.map((item) => {
-                        const active = from === item.from && to === item.to;
-                        return (
-                          <button
-                            key={item.key}
-                            type="button"
-                            aria-pressed={active}
-                            onClick={() => onChangeAction(item.from, item.to)}
-                            className={`box-border h-8 flex-none cursor-pointer rounded-lg border-0 px-3 text-xs font-bold transition focus:outline-none focus-visible:ring-2 focus-visible:ring-[#073c35]/25 ${
-                              active ? tone.on : tone.off
-                            }`}
-                          >
-                            {item.label}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        </div>
-
-        <div className="border-0 border-t border-solid border-neutral-100 pt-3">
-          <div className="mb-1.5 text-[10px] font-bold uppercase tracking-[0.12em] text-neutral-400">Jump to a whole period</div>
-          <div className="grid min-w-0 gap-2 sm:grid-cols-3">
-            <PeriodSelect label="Month" value={matched(months)} options={months} onPick={(key) => jump(months, key)} />
-            <PeriodSelect label="Quarter" value={matched(quarters)} options={quarters} onPick={(key) => jump(quarters, key)} />
-            <PeriodSelect label="Year" value={matched(years)} options={years} onPick={(key) => jump(years, key)} />
-          </div>
-          {nearLimit ? (
-            <p className="m-0 mt-2 text-[13px] text-amber-700">
-              This is the longest period the report will run ({maxDays} days). Pick a shorter one to compare in detail.
-            </p>
-          ) : null}
-        </div>
+    <section className={css.period} aria-label="Reporting period">
+      <div className={css.dates}>
+        <div><DatePickerField label="From date" value={from} max={to} onChangeAction={(next) => onChangeAction(next, to)} widthClassName="w-full" size="sm" twoMonths={false} allowPast squared strongBorder /></div>
+        to
+        <div><DatePickerField label="To date" value={to} min={from} max={maxTo ?? undefined} onChangeAction={(next) => onChangeAction(from, next)} widthClassName="w-full" size="sm" twoMonths={false} allowPast squared strongBorder /></div>
       </div>
+      <div className={css.ranges} role="group" aria-label="Ready ranges">
+        {ranges.map((item) => <button key={item.key} type="button" aria-pressed={from === item.from && to === item.to} onClick={() => onChangeAction(item.from, item.to)}>{item.label}</button>)}
+      </div>
+      <label className={css.whole} data-on={current ? "" : undefined}>
+        <span className="sr-only">A whole month, quarter or year</span>
+        <select value={current} onChange={(event) => { const pick = periods.find((option) => option.key === event.target.value); if (pick) onChangeAction(pick.from, pick.to); }}>
+          <option value="">Whole period</option>
+          {whole.map(([label, options]) => <optgroup key={label} label={label}>{options.map((option) => <option key={option.key} value={option.key}>{option.label}</option>)}</optgroup>)}
+        </select>
+        <ChevronDown aria-hidden />
+      </label>
+      {days !== null && <p className={css.length}>{days} {days === 1 ? "day" : "days"}{typeof maxDays === "number" && days >= maxDays ? ", the longest report" : ""}</p>}
+      {actions}
     </section>
-  );
-}
-
-function PeriodSelect({
-  label,
-  value,
-  options,
-  onPick,
-}: {
-  label: string;
-  value: string;
-  options: Array<{ key: string; label: string }>;
-  onPick: (key: string) => void;
-}) {
-  const on = Boolean(value);
-  return (
-    <label className="relative block min-w-0">
-      <span className="sr-only">{label}</span>
-      <select
-        value={value}
-        onChange={(event) => onPick(event.target.value)}
-        className={`box-border h-9 w-full cursor-pointer appearance-none rounded-lg border border-solid pl-3 pr-9 text-xs font-bold outline-none transition focus:border-emerald-400 focus:ring-2 focus:ring-emerald-100 ${
-          on ? "border-emerald-300 bg-emerald-50 text-emerald-800" : "border-neutral-200 bg-white text-neutral-600 hover:border-neutral-300"
-        }`}
-      >
-        <option value="">{label}</option>
-        {options.map((option) => (
-          <option key={option.key} value={option.key}>
-            {option.label}
-          </option>
-        ))}
-      </select>
-      <ChevronDown
-        className={`pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 ${on ? "text-[#073c35]" : "text-neutral-400"}`}
-        aria-hidden
-      />
-    </label>
   );
 }

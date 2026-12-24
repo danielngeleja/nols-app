@@ -5,6 +5,7 @@
  *  - a reserved tenancy whose move-in day has come opens its move-in step.
  * Runs only on the leader instance, like the other workers.
  */
+import { moneyJobDone, moneyJobFailed } from "../lib/moneyJobs.js";
 import { prisma } from "@nolsaf/prisma";
 import { notifyOwner, notifyUser } from "../lib/notifications.js";
 import { lapseUnansweredReservations } from "../lib/longStay/offerService.js";
@@ -86,9 +87,18 @@ export async function runLongStayPayments(now = new Date()) {
 }
 
 export function startLongStayPaymentsWorker({ intervalMs = DEFAULT_INTERVAL_MS }: { intervalMs?: number } = {}): void {
-  void runLongStayPayments().catch((err) => console.error("[longStayPayments] startup run failed:", err?.message));
+  const run = async () => {
+    try {
+      await runLongStayPayments();
+      await moneyJobDone("long-stay-payments");
+    } catch (err: any) {
+      console.error("[longStayPayments] run failed:", err?.message);
+      await moneyJobFailed("long-stay-payments", err);
+    }
+  };
+  void run();
   setInterval(() => {
-    void runLongStayPayments().catch((err) => console.error("[longStayPayments] run failed:", err?.message));
+    void run();
   }, intervalMs);
   console.log(`[longStayPayments] Started, every ${intervalMs / 60000} min`);
 }

@@ -2108,7 +2108,7 @@ const changePassword: RequestHandler = async (req, res) => {
     const isValid = await verifyPassword(user.passwordHash, currentPassword);
     if (!isValid) {
       const failure = await recordFailure(PASSWORD_CHANGE_LOCKOUT, lockSubject);
-      if (user.role === "OWNER") await audit(req, "USER_PASSWORD_CHANGE_FAILED", `user:${userId}`, null, null, userId);
+      if (user.role === "OWNER" || user.role === "ADMIN") await audit(req, "USER_PASSWORD_CHANGE_FAILED", `user:${userId}`, null, null, userId);
 
       // Lock after 3 consecutive failures for 5 minutes
       if (failure.lockedNow || failure.lockedUntil) {
@@ -2613,6 +2613,7 @@ const postAccountPasskeysVerify: RequestHandler = async (req, res) => {
   const actor = (req as AuthedRequest).user!;
   if (privileged(actor.id) && !freshPasskey(actor)) return res.status(403).json({ error: "Sign in again with a passkey to add a credential." });
   const userId = getUserId(req as AuthedRequest);
+  const isAdmin = String(actor.role ?? "").toUpperCase() === "ADMIN";
   try {
     const body = (req.body ?? {}) as any;
     const name = body?.name;
@@ -2690,6 +2691,7 @@ const postAccountPasskeysVerify: RequestHandler = async (req, res) => {
         await auditOrThrow(tx, req, "ADMIN_PASSKEY_ADDED", "user:" + userId, null, null, userId);
         return added;
       }) : await prisma.passkey.create({ data });
+      if (isAdmin && !privileged(userId)) await audit(req as AuthedRequest, "ADMIN_PASSKEY_ADDED", `user:${userId}`);
       return res.json({ ok: true, ...(privileged(userId) ? { signInRequired: true } : {}), item: { id: credentialId, name: name ?? "passkey", createdAt: rec.createdAt } });
     } catch (e: any) {
       if (e?.code === "P2002") {
@@ -2725,6 +2727,16 @@ const deleteAccountPasskey: RequestHandler = async (req, res) => {
       return res.json({ ok: true, signInRequired: true });
     }
     if ((prisma as any).passkey) {
+      if (String((req as AuthedRequest).user?.role ?? "").toUpperCase() === "ADMIN") {
+        // The last key cannot go while nothing else proves an administrator:
+        // the next sign-in would fall back to a text message.
+        const left = await prisma.passkey.count({ where: { userId, NOT: { credentialId: String(id) } } });
+        const me = left ? null : await prisma.user.findUnique({ where: { id: userId }, select: { twoFactorEnabled: true, twoFactorMethod: true } });
+        if (!left && !(me?.twoFactorEnabled && me.twoFactorMethod === "TOTP")) return res.status(409).json({ error: "This is your only passkey. Add another one before you remove it." });
+        const gone = await prisma.passkey.deleteMany({ where: { userId, credentialId: String(id) } });
+        if (gone.count) await audit(req as AuthedRequest, "ADMIN_PASSKEY_REMOVED", `user:${userId}`);
+        return res.json({ ok: true });
+      }
       await prisma.passkey.deleteMany({ where: { userId, credentialId: String(id) } });
       return res.json({ ok: true });
     }
@@ -2927,12 +2939,8 @@ const getAccountLoginHistory: RequestHandler = async (req, res) => {
       }
     }
 
-    // Fallback/demo data
-    const demo = [
-      { id: "l1", at: new Date().toISOString(), ip: "127.0.0.1", username: "agent", platform: "Windows", details: "Browser: Chrome", timeUsed: 3600, success: true },
-      { id: "l2", at: new Date(Date.now() - 3600 * 1000).toISOString(), ip: "127.0.0.2", username: "agent", platform: "iOS", details: "Browser: Safari", timeUsed: 45, success: false },
-    ];
-    return res.json({ records: demo });
+    // Nothing could be read: say so. Never show made-up sign-ins on a security page.
+    return res.status(503).json({ error: "Your sign-in history could not be read. Try again." });
   } catch (e: any) {
     console.error("account.security.logins failed", e);
     return res.status(500).json({ error: "failed" });
@@ -3722,6 +3730,8 @@ const getAuditHistory: RequestHandler = async (req, res) => {
           if (log.afterJson) {
             after = typeof log.afterJson === 'string' ? JSON.parse(log.afterJson) : log.afterJson;
           }
+          // Which administrator helped is for staff, not for the account holder.
+          if (after && typeof after === 'object' && 'supportAdminId' in after) { const { supportAdminId: _staff, ...rest } = after; after = rest; }
         } catch (e) {
           // If parsing fails, use empty objects
           console.warn('Failed to parse audit log JSON fields', e);

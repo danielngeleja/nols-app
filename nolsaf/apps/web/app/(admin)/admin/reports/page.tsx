@@ -1,25 +1,13 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import type { ReactNode } from "react";
-import {
-  AlertTriangle,
-  Building2,
-  Car,
-  Compass,
-  Info,
-  Landmark,
-  Lock,
-  Printer,
-  ReceiptText,
-  Server,
-  ShieldCheck,
-  Wallet,
-} from "lucide-react";
-import type { LucideIcon } from "lucide-react";
+import { AlertTriangle, Building2, Compass, Lock, Printer, ReceiptText, ShieldCheck, Wallet } from "lucide-react";
 
 import Chart from "@/components/Chart";
-import NoLSAFReportsFrame, { NoLSAFReportTitle } from "@/components/admin/reports/NoLSAFReportsFrame";
+import MoneyFlow from "@/components/admin/reports/MoneyFlow";
+import css from "@/components/admin/reports/reports.module.css";
+import { abroadSays, fullMoney, incomeOf, NO_MONEY, paidBy, SOURCES, type Abroad, type Money, type MoneyDay } from "@/lib/reportMoney";
+import NoLSAFReportsFrame, { NoLSAFStatusBadge, ReportEmpty, ReportPanel, usePages } from "@/components/admin/reports/NoLSAFReportsFrame";
 import ReportPeriodPicker from "@/components/admin/reports/ReportPeriodPicker";
 import { fetchAccountSession } from "@/lib/accountSession";
 import {
@@ -51,11 +39,6 @@ type InvoiceRow = {
       title?: string | null;
     } | null;
   } | null;
-};
-
-type DriverRevenueRow = {
-  id?: number | null;
-  commissionAmount?: number | null;
 };
 
 type TourRow = {
@@ -261,14 +244,11 @@ export default function AdminReportsPage() {
   /** Bumped when the finance grant is issued, to reload the gated sections. */
   const [grantKey, setGrantKey] = useState(0);
 
-  const [ownerCommissionTotal, setOwnerCommissionTotal] = useState<number | null>(null);
-  const [driverCommissionTotal, setDriverCommissionTotal] = useState<number | null>(null);
-  const [tourCommissionTotal, setTourCommissionTotal] = useState<number | null>(null);
+  /** What customers paid and what NoLSAF earned, from all seven sources; null when it could not be read. */
+  const [money, setMoney] = useState<Money | null>(null);
+  const [abroad, setAbroad] = useState<Abroad[]>([]);
   const [tourCommissionCurrency, setTourCommissionCurrency] = useState<string>("USD");
   const [tourRows, setTourRows] = useState<TourRow[]>([]);
-  const [subscriptionRevenueTotal, setSubscriptionRevenueTotal] = useState<number | null>(null);
-  const [totalsLoading, setTotalsLoading] = useState(false);
-
   const [loading, setLoading] = useState(false);
 
   const [revCanvas, setRevCanvas] = useState<HTMLCanvasElement | null>(null);
@@ -295,9 +275,10 @@ export default function AdminReportsPage() {
       try {
         const qs = `?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}&region=${encodeURIComponent("ALL")}`;
 
-        const r1 = await fetch(`/admin/stats/revenue-series${qs}`, { credentials: "include", signal });
-        const rev = (await safeJson(r1)) as Series;
-        setRevenueSeries(rev || { labels: [], data: [] });
+        const paid = (await safeJson(await fetch(`/api/admin/stats/money?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`, { credentials: "include", signal }))) as { days: MoneyDay[]; totals: Money; toursAbroad: Abroad[] };
+        setMoney(paid.totals);
+        setAbroad(paid.toursAbroad);
+        setRevenueSeries({ labels: paid.days.map((day) => day.day), data: paid.days.map(paidBy) });
 
         const r2 = await fetch(`/admin/stats/active-properties-series${qs}`, { credentials: "include", signal });
         const ap = (await safeJson(r2)) as Series;
@@ -316,91 +297,35 @@ export default function AdminReportsPage() {
 
         // The invoice level register is read through the finance router, so it
         // needs the finance OTP grant and not merely an admin session.
-        const r5 = await fetch(
-          `/api/admin/finance/invoice-register?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}&page=1&pageSize=200`,
+        const invoicePage = (page: number) => fetch(
+          `/api/admin/finance/invoice-register?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}&page=${page}&pageSize=200`,
           { credentials: "include", signal }
         );
+        const r5 = await invoicePage(1);
         if (r5.status === 403) {
           setRegisterLocked(true);
           setInvoiceItems([]);
         } else {
-          const invList = (await safeJson(r5)) as any;
-          const items = Array.isArray(invList?.items) ? (invList.items as InvoiceRow[]) : [];
+          const first = (await safeJson(r5)) as any;
+          const items: InvoiceRow[] = Array.isArray(first?.items) ? first.items : [];
+          // More than one answer only in a very busy period; the rest is read page by page.
+          for (let page = 2; items.length < Number(first?.total || 0) && page <= 25; page += 1) {
+            const next = (await safeJson(await invoicePage(page))) as any;
+            if (!next?.items?.length) break;
+            items.push(...next.items);
+          }
           setRegisterLocked(false);
           setInvoiceItems(items);
         }
 
-        setTotalsLoading(true);
-
-        const fetchOwnerCommission = async () => {
-          let page = 1;
-          // Matches the register endpoint's own page cap, so the paging maths
-          // below cannot skip rows.
-          const pageSize = 200;
-          let totalComm = 0;
-          let safety = 0;
-          while (true) {
-            const rr = await fetch(
-              `/api/admin/finance/invoice-register?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}&page=${page}&pageSize=${pageSize}`,
-              { credentials: "include", signal }
-            );
-            const data = (await safeJson(rr)) as any;
-            const rows = Array.isArray(data?.items) ? (data.items as InvoiceRow[]) : [];
-            for (const inv of rows) {
-              const comm = calcCommissionAmount(inv?.total, inv?.netPayable);
-              if (comm !== null) totalComm += comm;
-            }
-
-            const reportedTotal = Number(data?.total ?? 0);
-            const hasMoreByCount = Number.isFinite(reportedTotal) && reportedTotal > 0 ? page * pageSize < reportedTotal : rows.length === pageSize;
-            if (!hasMoreByCount) break;
-
-            page += 1;
-            safety += 1;
-            if (safety > 40) break;
-          }
-          return totalComm;
-        };
-
-        const fetchDriverCommission = async () => {
-          let page = 1;
-          const pageSize = 200;
-          let totalComm = 0;
-          let safety = 0;
-          while (true) {
-            const rr = await fetch(
-              `/api/admin/drivers/revenues?start=${encodeURIComponent(from)}&end=${encodeURIComponent(to)}&page=${page}&pageSize=${pageSize}`,
-              { credentials: "include", signal }
-            );
-            const data = (await safeJson(rr)) as any;
-            const rows = Array.isArray(data?.items) ? (data.items as DriverRevenueRow[]) : [];
-            for (const row of rows) {
-              totalComm += Number(row?.commissionAmount) || 0;
-            }
-
-            const reportedTotal = Number(data?.total ?? 0);
-            const hasMoreByCount = Number.isFinite(reportedTotal) && reportedTotal > 0 ? page * pageSize < reportedTotal : rows.length === pageSize;
-            if (!hasMoreByCount) break;
-
-            page += 1;
-            safety += 1;
-            if (safety > 40) break;
-          }
-          return totalComm;
-        };
-
-        // Tour commission: the overview endpoint returns ALL tour revenue
-        // records (no server-side date filter / pagination), so we fetch once
-        // and filter client-side by createdAt within [from, to]. We recognise
-        // commission for customer-paid tours only (the API derives DRAFT when
-        // the customer has not paid yet), consistent with the backend overview.
-        const fetchTourCommission = async (): Promise<{ total: number; rows: TourRow[]; currency: string }> => {
+        // The tour register. The overview endpoint returns every tour, so it is
+        // filtered here by the day it was booked; totals come from the money source.
+        const fetchTourRows = async (): Promise<{ rows: TourRow[]; currency: string }> => {
           const rr = await fetch(`/api/admin/tour-revenue/overview`, { credentials: "include", signal });
           const data = (await safeJson(rr)) as any;
           const rows: any[] = Array.isArray(data?.revenues) ? data.revenues : [];
           const rangeStart = new Date(`${from}T00:00:00.000Z`).getTime();
           const rangeEndExclusive = new Date(`${to}T00:00:00.000Z`).getTime() + 864e5;
-          let totalComm = 0;
           let currency = String(data?.agentCommissionCurrency || "").trim() || "USD";
           const inRange: TourRow[] = [];
           for (const row of rows) {
@@ -408,7 +333,6 @@ export default function AdminReportsPage() {
             if (["DRAFT", "CANCELLED"].includes(String(row?.status || "").toUpperCase())) continue;
             const ts = row?.createdAt ? new Date(row.createdAt).getTime() : NaN;
             if (!Number.isFinite(ts) || ts < rangeStart || ts >= rangeEndExclusive) continue;
-            totalComm += Number(row?.commissionAmount) || 0;
             if (row?.currency) currency = String(row.currency);
             inRange.push({
               id: Number(row?.id),
@@ -424,37 +348,12 @@ export default function AdminReportsPage() {
               createdAt: row?.createdAt ?? null,
             });
           }
-          return { total: totalComm, rows: inRange, currency };
+          return { rows: inRange, currency };
         };
 
-        const fetchSubscriptionRevenue = async (): Promise<number | null> => {
-          const rangeFrom = `${from}T00:00:00.000Z`;
-          const rangeTo = `${to}T23:59:59.999Z`;
-          const rr = await fetch(
-            `/api/admin/finance/overview?from=${encodeURIComponent(rangeFrom)}&to=${encodeURIComponent(rangeTo)}`,
-            { credentials: "include", signal }
-          );
-          const data = (await safeJson(rr)) as any;
-          const streams = Array.isArray(data?.streams) ? data.streams : [];
-          const subscription = streams.find((stream: any) => String(stream?.key) === "subscriptions");
-          if (!subscription) return null;
-          const amount = Number(subscription?.nolsafRevenue);
-          return Number.isFinite(amount) ? amount : null;
-        };
-
-        const [ownerComm, driverComm, tourResult, subscriptionRevenue] = await Promise.all([
-          fetchOwnerCommission().catch(() => null),
-          fetchDriverCommission().catch(() => null),
-          fetchTourCommission().catch(() => null),
-          fetchSubscriptionRevenue().catch(() => null),
-        ]);
-
-        setOwnerCommissionTotal(ownerComm);
-        setDriverCommissionTotal(driverComm);
-        setTourCommissionTotal(tourResult ? tourResult.total : null);
+        const tourResult = await fetchTourRows().catch(() => null);
         setTourRows(tourResult ? tourResult.rows : []);
         if (tourResult?.currency) setTourCommissionCurrency(tourResult.currency);
-        setSubscriptionRevenueTotal(subscriptionRevenue);
       } catch (err: any) {
         if (String(err?.name) === "AbortError") return;
         console.error("Failed to load admin reports", err);
@@ -463,14 +362,11 @@ export default function AdminReportsPage() {
         setRevenueByType({ labels: [], data: [] });
         setInvoiceStatusCounts({});
         setInvoiceItems([]);
-        setOwnerCommissionTotal(null);
-        setDriverCommissionTotal(null);
-        setTourCommissionTotal(null);
+        setMoney(null);
+        setAbroad([]);
         setTourRows([]);
-        setSubscriptionRevenueTotal(null);
       } finally {
         setLoading(false);
-        setTotalsLoading(false);
       }
     })();
 
@@ -496,18 +392,10 @@ export default function AdminReportsPage() {
 
   const invoicesTotal = useMemo(() => sum(Object.values(invoiceStatusCounts || {})), [invoiceStatusCounts]);
 
-  // TZS subtotal: owner plus driver commission (plus subscriptions when enforced).
-  // Tour commission is USD and is reported separately, never summed in here.
-  const totalNoLSAFRevenue = useMemo(() => {
-    const owner = ownerCommissionTotal ?? 0;
-    const driver = driverCommissionTotal ?? 0;
-    const subs = subscriptionRevenueTotal ?? 0;
-    if (ownerCommissionTotal === null && driverCommissionTotal === null && subscriptionRevenueTotal === null)
-      return null;
-    return owner + driver + subs;
-  }, [driverCommissionTotal, ownerCommissionTotal, subscriptionRevenueTotal]);
+  // One source for every figure on this page, the overview and the print.
+  const totalNoLSAFRevenue = money ? incomeOf(money) : null;
 
-  const chartPalette = useMemo(() => ["#02665e", "#f59e0b", "#4f46e5"] as const, []);
+  const chartPalette = useMemo(() => ["#02665e", "#7fcfb9", "#40564f", "#b4d3c9", "#0b3a35", "#a9b8b3"] as const, []);
 
   const revenueChartData = useMemo(() => {
     const labels = (revenueSeries.labels || []).map((x) => String(x ?? ""));
@@ -521,27 +409,13 @@ export default function AdminReportsPage() {
       return slice.length ? total / slice.length : 0;
     });
 
-    let fill: any = "rgba(2,102,94,0.18)";
-    try {
-      const ctx = revCanvas?.getContext?.("2d") ?? null;
-      if (ctx && revCanvas) {
-        const h = Math.max(1, Number(revCanvas.height) || 220);
-        const g = ctx.createLinearGradient(0, 0, 0, h);
-        g.addColorStop(0, "rgba(2,102,94,0.28)");
-        g.addColorStop(1, "rgba(2,102,94,0.00)");
-        fill = g;
-      }
-    } catch {
-      // ignore
-    }
-
     return {
       labels,
       datasets: [
         {
-          label: "Revenue",
+          label: "Customers paid",
           data: revenue,
-          backgroundColor: fill,
+          backgroundColor: "#e9f6f1",
           borderColor: "#02665e",
           borderWidth: 2,
           tension: 0.35,
@@ -550,10 +424,10 @@ export default function AdminReportsPage() {
           pointHoverRadius: 0,
         },
         {
-          label: "Trend",
+          label: "7-day average",
           data: avg,
           backgroundColor: "transparent",
-          borderColor: "#f59e0b",
+          borderColor: "#7fcfb9",
           borderWidth: 2,
           tension: 0.35,
           fill: false,
@@ -562,7 +436,7 @@ export default function AdminReportsPage() {
         },
       ],
     };
-  }, [revCanvas, revenueSeries]);
+  }, [revenueSeries]);
 
   const invoiceStatusChartData = useMemo(() => {
     const entries = Object.entries(invoiceStatusCounts || {})
@@ -600,46 +474,16 @@ export default function AdminReportsPage() {
 
     items.sort((a, b) => b.value - a.value);
 
-    const palette = [
-      { key: /hotel/i, color: "#02665e", soft: "rgba(2,102,94,0.20)" },
-      { key: /lodge/i, color: "#0f172a", soft: "rgba(15,23,42,0.18)" },
-      { key: /apartment/i, color: "#4f46e5", soft: "rgba(79,70,229,0.20)" },
-      { key: /villa/i, color: "#f59e0b", soft: "rgba(245,158,11,0.24)" },
-    ];
-
-    const fallback = ["#02665e", "#0f172a", "#4f46e5", "#f59e0b"];
-
-    function colorFor(label: string, idx: number) {
-      const hit = palette.find((p) => p.key.test(label));
-      if (hit) return { color: hit.color, soft: hit.soft };
-      const c = fallback[idx % fallback.length];
-      if (c === "#0f172a") return { color: c, soft: "rgba(15,23,42,0.18)" };
-      if (c === "#4f46e5") return { color: c, soft: "rgba(79,70,229,0.20)" };
-      if (c === "#f59e0b") return { color: c, soft: "rgba(245,158,11,0.24)" };
-      return { color: c, soft: "rgba(2,102,94,0.20)" };
-    }
-
+    const greens = ["#02665e", "#7fcfb9", "#40564f", "#b4d3c9", "#0b3a35", "#a9b8b3"];
     const total = items.reduce((acc, it) => acc + (Number(it.value) || 0), 0);
     const withColors = items.map((it, idx) => ({
       ...it,
-      ...colorFor(it.label, idx),
+      color: greens[idx % greens.length],
       pct: total > 0 ? (it.value / total) * 100 : 0,
     }));
 
     return { items: withColors, total };
   }, [revenueByType]);
-
-  // Classify the gross TZS payment by source. The property invoice portion is
-  // exactly the "gross booking value by property type" total (same paid-invoice
-  // filter), so transport is the remainder of the TZS revenue series. Tour is
-  // USD and is reported on its own, never folded into the TZS figure.
-  const grossPaymentBreakdown = useMemo(() => {
-    const propertyTzs = Math.round(Number(revenueByTypeBreakdown.total) || 0);
-    const tzsTotal = Math.round(Number(totalRevenue) || 0);
-    const transportTzs = Math.max(0, tzsTotal - propertyTzs);
-    const tourUsd = (tourRows || []).reduce((acc, t) => acc + (Number(t.grossAmount) || 0), 0);
-    return { propertyTzs, transportTzs, tzsTotal, tourUsd };
-  }, [revenueByTypeBreakdown.total, totalRevenue, tourRows]);
 
   async function printReport(mode: "full" | "revenueOnly" = "full") {
     const printWindow = openAdminReportPrintWindow();
@@ -673,11 +517,7 @@ export default function AdminReportsPage() {
           to,
           figures: [
             { label: "Gross payment (TZS)", value: `TZS ${fmtMoneyTZS(Math.round(totalRevenue))}` },
-            { label: "Property invoices (TZS)", value: `TZS ${fmtMoneyTZS(grossPaymentBreakdown.propertyTzs)}` },
-            { label: "Transport (TZS)", value: `TZS ${fmtMoneyTZS(grossPaymentBreakdown.transportTzs)}` },
-            { label: "Owner commission (TZS)", value: ownerCommissionTotal === null ? "n/a" : `TZS ${fmtMoneyTZS(Math.round(ownerCommissionTotal))}` },
-            { label: "Driver commission (TZS)", value: driverCommissionTotal === null ? "n/a" : `TZS ${fmtMoneyTZS(Math.round(driverCommissionTotal))}` },
-            { label: `Tour commission (${tourCommissionCurrency})`, value: tourCommissionTotal === null ? "n/a" : `${tourCommissionCurrency} ${fmtMoneyUSD(tourCommissionTotal)}` },
+            ...SOURCES.map(({ key, label }) => ({ label: `NoLSAF from ${label} (TZS)`, value: money ? `TZS ${fmtMoneyTZS(Math.round(money.income[key]))}` : "n/a" })),
             { label: "Total NoLSAF (TZS)", value: totalNoLSAFRevenue === null ? "n/a" : `TZS ${fmtMoneyTZS(Math.round(totalNoLSAFRevenue))}` },
             { label: "Active properties", value: String(totalActive) },
             { label: "Invoices (all statuses)", value: String(invoicesTotal) },
@@ -759,26 +599,22 @@ export default function AdminReportsPage() {
       })
       .join("\n");
 
-    const ownerCommText = ownerCommissionTotal === null ? "—" : `TZS ${fmtMoneyTZS(Math.round(ownerCommissionTotal))}`;
-    const driverCommText = driverCommissionTotal === null ? "—" : `TZS ${fmtMoneyTZS(Math.round(driverCommissionTotal))}`;
-    const tourCommText = tourCommissionTotal === null ? "—" : `${tourCommissionCurrency} ${fmtMoneyUSD(tourCommissionTotal)}`;
-    const subsText = subscriptionRevenueTotal === null ? "-" : `TZS ${fmtMoneyTZS(Math.round(subscriptionRevenueTotal))}`;
     const totalText = totalNoLSAFRevenue === null ? "—" : `TZS ${fmtMoneyTZS(Math.round(totalNoLSAFRevenue))}`;
+
+    const paidText = money ? `TZS ${fmtMoneyTZS(Math.round(paidBy(money)))}` : "Not read";
+    const sourceRows = SOURCES.map(({ key, label }) => `<tr><td>${escapeHtml(label)}</td><td class="num">${money ? `TZS ${escapeHtml(fmtMoneyTZS(Math.round(money.paid[key])))}` : "Not read"}</td><td class="num">${money ? `TZS ${escapeHtml(fmtMoneyTZS(Math.round(money.income[key])))}` : "Not read"}</td></tr>`).join("");
 
     const revenueSourcesSection = `
     <section class="reportSection">
       <div class="sectionHead"><span class="sectionNumber">01</span><div><h2>NoLSAF revenue sources</h2><p>Platform earnings separated from customer payment volume.</p></div></div>
       <div class="tableWrap"><table>
-        <thead><tr><th>Source</th><th style="text-align:right;text-transform:none;">NoLSAF revenue</th></tr></thead>
+        <thead><tr><th>Source</th><th style="text-align:right;">Customers paid</th><th style="text-align:right;text-transform:none;">NoLSAF revenue</th></tr></thead>
         <tbody>
-          <tr><td style="border-left:3px solid #10b981;background:#effbf6">Owner commission from property bookings</td><td class="num" style="color:#047857">${escapeHtml(ownerCommText)}</td></tr>
-          <tr><td style="border-left:3px solid #0ea5e9;background:#eff8ff">Driver commission from transport trips</td><td class="num" style="color:#0369a1">${escapeHtml(driverCommText)}</td></tr>
-          <tr><td style="border-left:3px solid #8b5cf6;background:#f5f3ff">NRMS subscription revenue</td><td class="num" style="color:#6d28d9">${escapeHtml(subsText)}</td></tr>
-          <tr><td style="border-left:3px solid #073c35;background:#eef5f3"><strong>Total NoLSAF revenue in TZS</strong></td><td class="num" style="color:#073c35"><strong>${escapeHtml(totalText)}</strong></td></tr>
-          <tr><td style="border-left:3px solid #f59e0b;background:#fffbeb">Tour commission reported separately</td><td class="num" style="color:#a16207">${escapeHtml(tourCommText)}</td></tr>
+          ${sourceRows}
+          <tr><td style="border-left:3px solid #073c35;background:#eef5f3"><strong>Total NoLSAF revenue in TZS</strong></td><td class="num"><strong>${escapeHtml(paidText)}</strong></td><td class="num" style="color:#073c35"><strong>${escapeHtml(totalText)}</strong></td></tr>
         </tbody>
       </table></div>
-      <div class="reportNote">The TZS total combines owner commission, driver commission, and verified or reconciled NRMS subscription revenue. Tour commission settles in ${escapeHtml(tourCommissionCurrency)} and remains separate, so unlike currencies are never summed.</div>
+      <div class="reportNote">Stays, tours, transport and NRMS plans count when paid, group stays at the deposit, long stays at move-in and event hire once settled. ${escapeHtml(abroadSays(abroad))}</div>
     </section>`;
 
     const detailRows = (invoiceItems || [])
@@ -944,7 +780,7 @@ export default function AdminReportsPage() {
     })}
 
     <div class="metricGrid">
-      <div class="metricCard metricCardGood"><span class="metricLabel">Gross payment volume</span><strong>TZS ${escapeHtml(fmtMoneyTZS(totalRevenue))}</strong><small>Property invoices TZS ${escapeHtml(fmtMoneyTZS(grossPaymentBreakdown.propertyTzs))}. Transport TZS ${escapeHtml(fmtMoneyTZS(grossPaymentBreakdown.transportTzs))}. This is turnover, not NoLSAF revenue.</small></div>
+      <div class="metricCard metricCardGood"><span class="metricLabel">Gross payment volume</span><strong>TZS ${escapeHtml(fmtMoneyTZS(totalRevenue))}</strong><small>All seven sources together. This is turnover, not NoLSAF revenue.</small></div>
       <div class="metricCard"><span class="metricLabel">Active properties</span><strong>${escapeHtml(String(totalActive))}</strong><small>Latest active property count available for this report.</small></div>
       <div class="metricCard"><span class="metricLabel">Invoices recorded</span><strong>${escapeHtml(String(invoicesTotal))}</strong><small>All invoice statuses inside the selected reporting period.</small></div>
     </div>
@@ -1029,178 +865,35 @@ export default function AdminReportsPage() {
     await renderAndPrintAdminReport(printWindow, html);
   }
 
+  const invoicePages = usePages(invoiceItems, "Invoices"), tourPages = usePages(tourRows, "Paid tours");
+  const statuses = Object.values(invoiceStatusCounts || {}).some((count) => Number(count) > 0);
+  const tzs = (value: number | null) => (value === null ? "Not read" : `TSh ${fullMoney(value)}`);
+
   return (
     <NoLSAFReportsFrame
       actions={
         <>
-            <button
-              type="button"
-              onClick={() => printReport("full")}
-              className="box-border inline-flex h-9 items-center justify-center gap-2 rounded-lg border border-solid border-neutral-200 bg-white px-3 text-[13px] font-semibold text-neutral-700 transition hover:border-[#073c35]/30 hover:bg-neutral-50 hover:text-[#073c35]"
-            >
-              <Printer className="h-3.5 w-3.5" aria-hidden />
-              Full report
-            </button>
-
-            <button
-              type="button"
-              onClick={() => printReport("revenueOnly")}
-              className="box-border inline-flex h-9 items-center justify-center gap-2 rounded-lg border-0 bg-[#073c35] px-3 text-[13px] font-semibold text-white shadow-sm transition hover:bg-[#02524a]"
-              title="Print only NoLSAF revenue sources"
-            >
-              <Printer className="h-3.5 w-3.5" aria-hidden />
-              Revenue summary
-            </button>
+          <button type="button" onClick={() => printReport("full")} className={css.act}><Printer aria-hidden />Full report</button>
+          <button type="button" onClick={() => printReport("revenueOnly")} className={css.act} data-main title="Print only NoLSAF revenue sources"><Printer aria-hidden />Revenue summary</button>
         </>
       }
     >
-      <NoLSAFReportTitle
-        icon="revenue"
-        eyebrow="Financial performance"
-        title="Revenue and commission report"
-        text="NoLSAF revenue, customer payment volume, property invoices, transport, tours, and commission controls."
-      />
+      {clampInfo.clamped ? <p className={css.note}><AlertTriangle aria-hidden />The longest report is {MAX_REPORT_DAYS_INCLUSIVE} days, so the end date was moved.</p> : null}
+      <ReportPeriodPicker from={from} to={to} onChangeAction={applyRange} maxTo={clampInfo.maxTo} maxDays={MAX_REPORT_DAYS_INCLUSIVE} />
 
-        {clampInfo.clamped ? (
-          <div className="flex items-start gap-2 rounded-xl border border-solid border-amber-200 bg-amber-50 px-4 py-3 text-[14px] text-amber-900">
-            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
-            <div className="min-w-0">
-              <div className="font-bold">Range limited</div>
-              <div className="break-words text-amber-800/80">The longest report you can run is {MAX_REPORT_DAYS_INCLUSIVE} days.</div>
-            </div>
-          </div>
-        ) : null}
+      <section className={css.card} aria-busy={loading}>
+        <header>
+          <h2>{money ? `NoLSAF earned ${tzs(totalNoLSAFRevenue)}` : loading ? "Reading the figures" : "The figures could not be read"}</h2>
+          <p>{loading ? "Reading" : `${totalActive} approved ${totalActive === 1 ? "property" : "properties"} on the platform`}</p>
+        </header>
+        <MoneyFlow money={money ?? NO_MONEY} abroad={abroad} />
+      </section>
 
-        <ReportPeriodPicker
-          from={from}
-          to={to}
-          onChangeAction={(nextFrom, nextTo) => applyRange(nextFrom, nextTo)}
-          maxTo={clampInfo.maxTo}
-          maxDays={MAX_REPORT_DAYS_INCLUSIVE}
-        />
-
-        <div className="grid min-w-0 gap-3 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_minmax(0,1fr)]">
-          <KpiCard icon={Wallet} tone="emerald" label="Gross payment volume" value={`TZS ${fmtMoneyTZS(totalRevenue)}`} footer="Customer payment turnover, not NoLSAF revenue.">
-            {(() => {
-              const tzsTotal = grossPaymentBreakdown.propertyTzs + grossPaymentBreakdown.transportTzs;
-              const propertyShare = tzsTotal > 0 ? (grossPaymentBreakdown.propertyTzs / tzsTotal) * 100 : 0;
-              return (
-                <div className="mt-3 border-0 border-t border-solid border-neutral-100 pt-3">
-                  <div className="flex h-1.5 overflow-hidden rounded-full bg-neutral-100" aria-hidden>
-                    {tzsTotal > 0 ? (
-                      <>
-                        <span className="block h-full bg-emerald-500" style={{ width: `${propertyShare}%` }} />
-                        <span className="block h-full bg-sky-500" style={{ width: `${100 - propertyShare}%` }} />
-                      </>
-                    ) : null}
-                  </div>
-                  <div className="mt-2.5 space-y-1.5 text-xs">
-                    <BreakdownRow dot="bg-emerald-500" label="Property invoices" value={`TZS ${fmtMoneyTZS(grossPaymentBreakdown.propertyTzs)}`} share={tzsTotal > 0 ? propertyShare : null} />
-                    <BreakdownRow dot="bg-sky-500" label="Transport" value={`TZS ${fmtMoneyTZS(grossPaymentBreakdown.transportTzs)}`} share={tzsTotal > 0 ? 100 - propertyShare : null} />
-                    <BreakdownRow
-                      dot="bg-amber-500"
-                      label="Tours"
-                      tag="Settled separately"
-                      value={`${tourCommissionCurrency} ${fmtMoneyUSD(grossPaymentBreakdown.tourUsd)}`}
-                      valueClass="text-amber-700"
-                    />
-                  </div>
-                </div>
-              );
-            })()}
-          </KpiCard>
-
-          <KpiCard
-            icon={Building2}
-            tone="blue"
-            label="Active properties"
-            value={String(totalActive)}
-            badge={<span className="inline-flex items-center gap-1.5 rounded-full border border-solid border-emerald-100 bg-white px-2 py-0.5 text-[10px] font-bold text-emerald-700 shadow-sm"><span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />Live</span>}
-            footer="Approved supply on the platform right now, not limited to this period."
-          />
-
-          <KpiCard icon={ReceiptText} tone="violet" label="Invoices recorded" value={String(invoicesTotal)} footer="Every invoice state inside this period.">
-            {(() => {
-              const entries = Object.entries(invoiceStatusCounts || {})
-                .map(([status, count]) => [status, Number(count) || 0] as const)
-                .filter(([, count]) => count > 0)
-                .sort((a, b) => b[1] - a[1]);
-              if (!entries.length) {
-                return <p className="m-0 mt-3 rounded-lg border border-dashed border-neutral-200 bg-neutral-50/70 px-3 py-2.5 text-center text-[11.5px] text-neutral-400">No invoices were issued in this period.</p>;
-              }
-              return (
-                <div className="mt-3 flex flex-wrap gap-1.5 border-0 border-t border-solid border-neutral-100 pt-3">
-                  {entries.slice(0, 6).map(([status, count]) => (
-                    <span key={status} className="inline-flex items-center gap-1.5 rounded-full border border-solid border-neutral-200 bg-neutral-50 px-2 py-0.5 text-[10px] font-bold text-neutral-600">
-                      {status.replaceAll("_", " ")}
-                      <span className="tabular-nums text-neutral-900">{count}</span>
-                    </span>
-                  ))}
-                </div>
-              );
-            })()}
-          </KpiCard>
-        </div>
-
-        <ReportPanel
-          title="NoLSAF revenue sources"
-          note="What the company earns in this period, before any payout or cost."
-          right={totalsLoading ? <span className="text-[13px] font-medium text-neutral-500">Calculating</span> : null}
-        >
-          <div className="grid min-w-0 gap-3 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
-            <div className="grid min-w-0 gap-2 sm:grid-cols-2">
-              <SourceTile
-                icon={Landmark}
-                label="Owner commission"
-                value={ownerCommissionTotal === null ? "No data" : `TZS ${fmtMoneyTZS(Math.round(ownerCommissionTotal))}`}
-                muted={ownerCommissionTotal === null}
-              />
-              <SourceTile
-                icon={Car}
-                label="Driver commission"
-                value={driverCommissionTotal === null ? "No data" : `TZS ${fmtMoneyTZS(Math.round(driverCommissionTotal))}`}
-                muted={driverCommissionTotal === null}
-              />
-              <SourceTile
-                icon={Server}
-                label="NRMS subscriptions"
-                value={subscriptionRevenueTotal === null ? "No verified revenue" : `TZS ${fmtMoneyTZS(Math.round(subscriptionRevenueTotal))}`}
-                muted={subscriptionRevenueTotal === null}
-              />
-              <SourceTile
-                icon={Compass}
-                label={`Tour commission (${tourCommissionCurrency})`}
-                value={tourCommissionTotal === null ? "No data" : `${tourCommissionCurrency} ${fmtMoneyUSD(tourCommissionTotal)}`}
-                muted={tourCommissionTotal === null}
-                accent="amber"
-              />
-            </div>
-
-            <div className="box-border flex min-w-0 flex-col justify-center rounded-xl bg-[#073c35] p-4 text-white">
-              <div className="text-[12.5px] font-semibold text-white/60">Total NoLSAF revenue</div>
-              <div className="mt-1.5 text-[26px] font-bold leading-tight tabular-nums">
-                {totalNoLSAFRevenue === null ? "No data" : `TZS ${fmtMoneyTZS(Math.round(totalNoLSAFRevenue))}`}
-              </div>
-              {tourCommissionTotal ? (
-                <div className="mt-1 text-[13px] font-semibold text-amber-200">
-                  plus {tourCommissionCurrency} {fmtMoneyUSD(tourCommissionTotal)} from tours
-                </div>
-              ) : null}
-              <p className="m-0 mt-3 text-[12.5px] leading-4 text-white/65">
-                Owner commission, driver commission and verified NRMS subscriptions make up the TZS total. Tour commission settles in {tourCommissionCurrency} and stays separate.
-              </p>
-            </div>
-          </div>
-        </ReportPanel>
-
-        <ReportPanel
-          title="Visual summary"
-          note="Revenue trend, invoice status and where the booking value comes from."
-          right={loading ? <span className="text-[13px] font-medium text-neutral-500">Loading</span> : null}
-        >
-          <div className="grid min-w-0 gap-3 lg:grid-cols-3">
-            <div className="box-border min-w-0 rounded-xl border border-solid border-neutral-200 bg-neutral-50/70 p-3">
-              <div className="mb-2 text-[13.5px] font-bold text-neutral-900">Revenue trend</div>
+      <ReportPanel title="How the money came in" note="What customers paid. NoLSAF keeps only its part of this.">
+        <div className={css.charts}>
+          <div>
+            <h3>By day</h3>
+            <div className={totalRevenue ? undefined : css.print} aria-hidden={!totalRevenue}>
               <Chart
                 type="line"
                 data={revenueChartData as any}
@@ -1222,9 +915,22 @@ export default function AdminReportsPage() {
                 onCanvas={setRevCanvas}
               />
             </div>
-
-            <div className="box-border min-w-0 rounded-xl border border-solid border-neutral-200 bg-neutral-50/70 p-3">
-              <div className="mb-2 text-[13.5px] font-bold text-neutral-900">Invoices by status</div>
+            {totalRevenue ? null : <ReportEmpty icon={<Wallet aria-hidden />} title="No money came in" />}
+          </div>
+          <div>
+            <h3>Stays by property type</h3>
+            {revenueByTypeBreakdown.items.length ? (
+              <ul className={css.types}>
+                {revenueByTypeBreakdown.items.slice(0, 8).map((it) => (
+                  <li key={it.label}><span>{it.label}</span><b>TSh {fullMoney(it.value)}</b><i aria-hidden><em style={{ width: `${it.pct}%` }} /></i></li>
+                ))}
+              </ul>
+            ) : <ReportEmpty icon={<Building2 aria-hidden />} title="No stay was paid" />}
+          </div>
+          <div>
+            <h3>Invoices by status</h3>
+            {/* Always drawn, because the printed report carries this picture. */}
+            <div className={statuses ? undefined : css.print} aria-hidden={!statuses}>
               <Chart
                 type="doughnut"
                 data={invoiceStatusChartData as any}
@@ -1243,360 +949,124 @@ export default function AdminReportsPage() {
                 onCanvas={setStatusCanvas}
               />
             </div>
-
-            <div className="box-border min-w-0 rounded-xl border border-solid border-neutral-200 bg-neutral-50/70 p-3">
-              <div className="text-[13.5px] font-bold text-neutral-900">Gross booking value by property type</div>
-              <div className="mt-0.5 text-[12.5px] text-neutral-500">Total paid invoice value (turnover), not NoLSAF commission.</div>
-
-              {revenueByTypeBreakdown.items.length ? (
-                <>
-                  <div
-                    className="mt-3 flex h-2 overflow-hidden rounded-full bg-neutral-200"
-                    aria-label="Gross booking value by property type breakdown"
-                  >
-                    {revenueByTypeBreakdown.items.map((it) => (
-                      <div
-                        key={it.label}
-                        style={{ width: `${Math.max(0, Math.min(100, it.pct))}%`, backgroundColor: it.color }}
-                        title={`${it.label}: ${Math.round(it.pct)}%`}
-                      />
-                    ))}
-                  </div>
-
-                  <div className="mt-3 space-y-1.5">
-                    {revenueByTypeBreakdown.items.slice(0, 10).map((it) => (
-                      <div key={it.label} className="flex items-center gap-2 text-[12.5px]">
-                        <span className="h-2.5 w-2.5 shrink-0 rounded-sm" style={{ backgroundColor: it.color }} aria-hidden />
-                        <div className="min-w-0 flex-1 truncate font-semibold text-neutral-700">{it.label}</div>
-                        <div className="whitespace-nowrap font-semibold tabular-nums text-neutral-500">{Math.round(it.pct)}%</div>
-                        <div className="whitespace-nowrap font-bold tabular-nums text-neutral-950">TZS {fmtMoneyTZS(Number(it.value) || 0)}</div>
-                      </div>
-                    ))}
-                  </div>
-                </>
-              ) : (
-                <div className="mt-3 text-[13.5px] text-neutral-500">No booking value data for this range.</div>
-              )}
-            </div>
+            {statuses ? null : <ReportEmpty icon={<ReceiptText aria-hidden />} title="No invoice was issued" />}
           </div>
-        </ReportPanel>
+        </div>
+      </ReportPanel>
 
-        <ReportPanel title="Invoice status summary" note="How the invoices in this period are spread across the workflow.">
-          {Object.keys(invoiceStatusCounts || {}).length ? (
-            <div className="grid min-w-0 gap-2 sm:grid-cols-3 xl:grid-cols-5">
-              {Object.entries(invoiceStatusCounts)
-                .sort((a, b) => a[0].localeCompare(b[0]))
-                .map(([k, v]) => (
-                  <div key={k} className="box-border min-w-0 rounded-xl border border-solid border-neutral-200 bg-neutral-50/70 px-3 py-2.5">
-                    <div className="truncate text-[12.5px] font-semibold capitalize text-neutral-500">{k.toLowerCase().replace(/_/g, " ")}</div>
-                    <div className="mt-0.5 text-[20px] font-bold leading-tight tabular-nums text-neutral-950">{String(v ?? 0)}</div>
-                  </div>
-                ))}
-            </div>
-          ) : (
-            <EmptyNote text="No invoice data for this range." />
-          )}
-        </ReportPanel>
-
-        <ReportPanel
-          title="Invoice register"
-          note="Every property invoice raised in this period."
-          right={
-            registerLocked ? (
-              <span className="inline-flex items-center gap-1.5 rounded-lg bg-amber-50 px-2 py-0.5 text-[13px] font-bold text-amber-800">
-                <Lock className="h-3.5 w-3.5" aria-hidden />
-                Verification required
-              </span>
-            ) : (
-              <span className="text-[13px] font-medium text-neutral-500">Up to 200 loaded · prints up to 60</span>
-            )
-          }
-          bleed
-        >
-            {registerLocked ? (
-              <div className="p-4 sm:p-6">
-                <div className="box-border mx-auto max-w-[520px] rounded-xl border border-solid border-amber-200 bg-amber-50/60 px-5 py-6 text-center">
-                  <span className="mx-auto flex h-10 w-10 items-center justify-center rounded-xl bg-amber-100 text-amber-800">
-                    <Lock className="h-5 w-5" aria-hidden />
-                  </span>
-                  <p className="m-0 mt-3 text-[15px] font-bold text-neutral-950">Invoice level detail is protected</p>
-                  <p className="m-0 mt-1 text-[13.5px] leading-5 text-neutral-600">
-                    Invoice numbers, properties, totals and commission per invoice need a finance verification code, not just an admin
-                    session. The totals above and the charts stay available without it.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => window.dispatchEvent(new CustomEvent("finance-grant-required"))}
-                    className="box-border mt-4 inline-flex h-10 items-center gap-2 rounded-lg border-0 bg-[#073c35] px-4 text-[13.5px] font-semibold text-white transition hover:bg-[#02524a]"
-                  >
-                    <ShieldCheck className="h-4 w-4" aria-hidden />
-                    Verify to view
-                  </button>
-                </div>
-              </div>
-            ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[820px] border-collapse text-[13.5px]">
+      <ReportPanel title="Invoices" bleed note={invoiceItems.length > 60 ? "The printed report carries the first 60." : undefined} right={registerLocked ? null : <span className={css.count}>{invoiceItems.length} {invoiceItems.length === 1 ? "invoice" : "invoices"}</span>}>
+        {registerLocked ? (
+          <div className={css.empty}>
+            <Lock aria-hidden /><b>Each invoice needs the finance code</b><p>The totals above stay open without it.</p>
+            <button type="button" className={css.act} data-main onClick={() => window.dispatchEvent(new CustomEvent("finance-grant-required"))}><ShieldCheck aria-hidden />Enter the code</button>
+          </div>
+        ) : invoiceItems.length ? (
+          <div className={css.wrap} role="region" aria-label="Invoices" tabIndex={0}>
+              <table style={{ minWidth: 820 }}>
                 <thead>
-                  <tr className="border-0 border-b border-solid border-neutral-200 bg-neutral-50 text-[12px] font-bold uppercase tracking-[0.08em] text-neutral-500">
-                    <th className="px-4 py-2.5 text-left">Invoice</th>
-                    <th className="px-2 py-2.5 text-left">Status</th>
-                    <th className="px-2 py-2.5 text-left">Issued</th>
-                    <th className="px-2 py-2.5 text-left">Property</th>
-                    <th className="px-2 py-2.5 text-right">Total</th>
-                    <th className="px-2 py-2.5 text-right">Net</th>
-                    <th className="px-2 py-2.5 text-right text-[#073c35]">NoLSAF (TZS)</th>
-                    <th className="px-4 py-2.5 text-right">NoLSAF %</th>
+                  <tr>
+                    <th>Invoice</th>
+                    <th>Status</th>
+                    <th>Issued</th>
+                    <th>Property</th>
+                    <th style={{ textAlign: "right" }}>Total</th>
+                    <th style={{ textAlign: "right" }}>Net</th>
+                    <th style={{ textAlign: "right" }}>NoLSAF (TZS)</th>
+                    <th style={{ textAlign: "right" }}>NoLSAF %</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {invoiceItems.length ? (
-                    invoiceItems.slice(0, 60).map((inv) => (
-                      <tr key={inv.id} className="border-0 border-b border-solid border-neutral-100 transition-colors last:border-b-0 hover:bg-neutral-50/70">
-                        <td className="whitespace-nowrap px-4 py-2.5 font-bold text-neutral-950">
-                          {inv.invoiceNumber || `#${inv.id}`}
+                  {(
+                    invoicePages.shown.map((inv) => (
+                      <tr key={inv.id}>
+                        <td style={{ whiteSpace: "nowrap" }}>
+                          <b>{inv.invoiceNumber || "No number"}</b>
                         </td>
-                        <td className="whitespace-nowrap px-2 py-2.5">
-                          <span className="inline-flex items-center rounded-md bg-neutral-100 px-1.5 py-0.5 text-[12.5px] font-semibold capitalize text-neutral-600">
-                            {(inv.status || "unknown").toLowerCase().replace(/_/g, " ")}
-                          </span>
+                        <td style={{ whiteSpace: "nowrap" }}>
+                          <NoLSAFStatusBadge status={inv.status} />
                         </td>
-                        <td className="whitespace-nowrap px-2 py-2.5 text-neutral-500">
+                        <td style={{ whiteSpace: "nowrap" }}>
                           {inv.issuedAt ? fmtDateTime(inv.issuedAt) : "No date"}
                         </td>
-                        <td className="max-w-[320px] truncate px-2 py-2.5 text-neutral-700">
+                        <td style={{ maxWidth: 320, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                           {inv.booking?.property?.title || "No property"}
                         </td>
-                        <td className="whitespace-nowrap px-2 py-2.5 text-right tabular-nums text-neutral-600">
+                        <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
                           TZS {fmtMoneyTZS(Number(inv.total || 0))}
                         </td>
-                        <td className="whitespace-nowrap px-2 py-2.5 text-right font-semibold tabular-nums text-neutral-950">
+                        <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
                           TZS {fmtMoneyTZS(Number(inv.netPayable || 0))}
                         </td>
-                        <td className="whitespace-nowrap px-2 py-2.5 text-right font-bold tabular-nums text-[#073c35]">
+                        <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
                           {(() => {
                             const amt = calcCommissionAmount(inv.total, inv.netPayable);
                             return amt === null ? "No data" : `TZS ${fmtMoneyTZS(amt)}`;
                           })()}
                         </td>
-                        <td className="whitespace-nowrap px-4 py-2.5 text-right tabular-nums text-neutral-600">
+                        <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
                           {fmtPct(calcCommissionPct(inv.total, inv.netPayable), 1)}
                         </td>
                       </tr>
                     ))
-                  ) : (
-                    <tr>
-                      <td colSpan={8} className="px-4">
-                        <EmptyNote text="No invoice rows for this range." />
-                      </td>
-                    </tr>
                   )}
                 </tbody>
               </table>
-            </div>
-            )}
-          </ReportPanel>
+          </div>
+        ) : <ReportEmpty icon={<ReceiptText aria-hidden />} title={loading ? "Reading the records" : "No invoice in this period"} />}
+        {registerLocked ? null : invoicePages.pager}
+      </ReportPanel>
 
-        <ReportPanel
-          title="Tour activity register"
-          note="Customer paid tours inside this period."
-          right={<span className="text-[13px] font-medium text-neutral-500">Prints up to 60</span>}
-          bleed
-        >
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[900px] border-collapse text-[13.5px]">
+      <ReportPanel title="Paid tours" bleed note={tourRows.length > 60 ? "The printed report carries the first 60." : undefined} right={<span className={css.count}>{tourRows.length} {tourRows.length === 1 ? "tour" : "tours"}</span>}>
+        {tourRows.length ? (
+          <div className={css.wrap} role="region" aria-label="Paid tours" tabIndex={0}>
+              <table style={{ minWidth: 900 }}>
                 <thead>
-                  <tr className="border-0 border-b border-solid border-neutral-200 bg-neutral-50 text-[12px] font-bold uppercase tracking-[0.08em] text-neutral-500">
-                    <th className="px-4 py-2.5 text-left">Booking</th>
-                    <th className="px-2 py-2.5 text-left">Operator</th>
-                    <th className="px-2 py-2.5 text-left">Activity</th>
-                    <th className="px-2 py-2.5 text-right">Travelers</th>
-                    <th className="px-2 py-2.5 text-right">Gross</th>
-                    <th className="px-2 py-2.5 text-right text-amber-700">Commission</th>
-                    <th className="px-2 py-2.5 text-left">Status</th>
-                    <th className="px-4 py-2.5 text-left">Created</th>
+                  <tr>
+                    <th>Booking</th>
+                    <th>Operator</th>
+                    <th>Activity</th>
+                    <th style={{ textAlign: "right" }}>Travelers</th>
+                    <th style={{ textAlign: "right" }}>Gross</th>
+                    <th style={{ textAlign: "right" }}>Commission</th>
+                    <th>Status</th>
+                    <th>Created</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {tourRows.length ? (
-                    tourRows.slice(0, 60).map((t) => {
+                  {(
+                    tourPages.shown.map((t) => {
                       const cur = t.currency || tourCommissionCurrency;
                       return (
-                        <tr key={`tour-${t.id}`} className="border-0 border-b border-solid border-neutral-100 transition-colors last:border-b-0 hover:bg-neutral-50/70">
-                          <td className="whitespace-nowrap px-4 py-2.5 font-bold text-neutral-950">{t.bookingCode || `#${t.id}`}</td>
-                          <td className="whitespace-nowrap px-2 py-2.5 text-neutral-700">{t.operatorName || "No operator"}</td>
-                          <td className="max-w-[360px] truncate px-2 py-2.5 text-neutral-700">
+                        <tr key={`tour-${t.id}`}>
+                          <td style={{ whiteSpace: "nowrap" }}><b>{t.bookingCode || "No code"}</b></td>
+                          <td style={{ whiteSpace: "nowrap" }}>{t.operatorName || "No operator"}</td>
+                          <td style={{ maxWidth: 320, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                             {t.tourTitle || "No title"}
-                            {t.destination ? <span className="text-neutral-500"> · {t.destination}</span> : null}
+                            {t.destination ? <span> · {t.destination}</span> : null}
                           </td>
-                          <td className="whitespace-nowrap px-2 py-2.5 text-right tabular-nums text-neutral-600">
+                          <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
                             {t.numberOfPeople ?? "No data"}
                           </td>
-                          <td className="whitespace-nowrap px-2 py-2.5 text-right tabular-nums text-neutral-800">
+                          <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
                             {t.grossAmount === null || t.grossAmount === undefined ? "No data" : `${cur} ${fmtMoneyUSD(Number(t.grossAmount) || 0)}`}
                           </td>
-                          <td className="whitespace-nowrap px-2 py-2.5 text-right font-bold tabular-nums text-amber-700">
+                          <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
                             {t.commissionAmount === null || t.commissionAmount === undefined ? "No data" : `${cur} ${fmtMoneyUSD(Number(t.commissionAmount) || 0)}`}
                           </td>
-                          <td className="whitespace-nowrap px-2 py-2.5">
-                            <span className="inline-flex items-center rounded-md bg-neutral-100 px-1.5 py-0.5 text-[12.5px] font-semibold capitalize text-neutral-600">
-                              {(t.status || "unknown").toLowerCase().replace(/_/g, " ")}
-                            </span>
+                          <td style={{ whiteSpace: "nowrap" }}>
+                            <NoLSAFStatusBadge status={t.status} />
                           </td>
-                          <td className="whitespace-nowrap px-4 py-2.5 text-neutral-500">{t.createdAt ? fmtDateTime(t.createdAt) : "No date"}</td>
+                          <td style={{ whiteSpace: "nowrap" }}>{t.createdAt ? fmtDateTime(t.createdAt) : "No date"}</td>
                         </tr>
                       );
                     })
-                  ) : (
-                    <tr>
-                      <td colSpan={8} className="px-4">
-                        <EmptyNote text="No tour activities for this range." />
-                      </td>
-                    </tr>
                   )}
                 </tbody>
               </table>
-            </div>
-          </ReportPanel>
+          </div>
+        ) : <ReportEmpty icon={<Compass aria-hidden />} title={loading ? "Reading the records" : "No tour was paid in this period"} />}
+        {tourPages.pager}
+      </ReportPanel>
     </NoLSAFReportsFrame>
   );
-}
-
-/** A plain white section card: header rule, then content. No stripes, no washes. */
-function ReportPanel({
-  title,
-  note,
-  right,
-  bleed = false,
-  children,
-}: {
-  title: string;
-  note?: string;
-  right?: ReactNode;
-  bleed?: boolean;
-  children: ReactNode;
-}) {
-  return (
-    <section className="box-border w-full min-w-0 max-w-full overflow-hidden rounded-2xl border border-solid border-neutral-200 bg-white shadow-sm">
-      <header className="flex flex-wrap items-center justify-between gap-2 border-0 border-b border-solid border-neutral-100 px-4 py-3">
-        <div className="min-w-0">
-          <h3 className="m-0 text-[15px] font-bold leading-5 text-neutral-950">{title}</h3>
-          {note ? <p className="m-0 mt-0.5 text-[12.5px] leading-4 text-neutral-500">{note}</p> : null}
-        </div>
-        {right ? <div className="flex shrink-0 items-center gap-2">{right}</div> : null}
-      </header>
-      <div className={bleed ? "min-w-0" : "min-w-0 p-3 sm:p-4"}>{children}</div>
-    </section>
-  );
-}
-
-const KPI_TONES = {
-  emerald: "from-emerald-500 to-emerald-700",
-  blue: "from-blue-500 to-blue-700",
-  violet: "from-violet-500 to-violet-700",
-  amber: "from-amber-400 to-amber-600",
-} as const;
-
-/** NRMS summary card: gradient icon, uppercase label, large value, optional detail and footer note. */
-function KpiCard({
-  icon: Icon,
-  tone = "emerald",
-  label,
-  value,
-  badge,
-  footer,
-  children,
-}: {
-  icon: LucideIcon;
-  tone?: keyof typeof KPI_TONES;
-  label: string;
-  value: string;
-  badge?: ReactNode;
-  footer?: string;
-  children?: ReactNode;
-}) {
-  return (
-    <div className="box-border flex min-w-0 flex-col rounded-2xl bg-white p-4 shadow-sm ring-1 ring-inset ring-neutral-200/70 transition hover:ring-neutral-300 sm:p-5">
-      <div className="flex min-w-0 items-start gap-3.5">
-        <span className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br text-white shadow-sm ${KPI_TONES[tone]}`}>
-          <Icon className="h-5 w-5" aria-hidden />
-        </span>
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center justify-between gap-2">
-            <p className="m-0 truncate text-[10px] font-bold uppercase tracking-[0.12em] text-neutral-400">{label}</p>
-            {badge}
-          </div>
-          <p className="m-0 mt-1 break-words text-[24px] font-black leading-tight tabular-nums tracking-tight text-neutral-950">{value}</p>
-        </div>
-      </div>
-      {children}
-      {footer ? (
-        <p className="m-0 mt-auto flex items-start gap-1.5 pt-3 text-[11px] leading-4 text-neutral-400">
-          <Info className="mt-px h-3 w-3 shrink-0" aria-hidden />
-          {footer}
-        </p>
-      ) : null}
-    </div>
-  );
-}
-
-function BreakdownRow({
-  dot,
-  label,
-  value,
-  share,
-  tag,
-  valueClass = "text-neutral-900",
-}: {
-  dot: string;
-  label: string;
-  value: string;
-  share?: number | null;
-  tag?: string;
-  valueClass?: string;
-}) {
-  return (
-    <div className="flex min-w-0 items-center justify-between gap-2">
-      <span className="flex min-w-0 items-center gap-2 text-neutral-500">
-        <span className={`h-2 w-2 shrink-0 rounded-full ${dot}`} aria-hidden />
-        <span className="truncate">{label}</span>
-        {tag ? <span className="shrink-0 rounded-full bg-amber-50 px-1.5 py-px text-[9.5px] font-bold text-amber-700">{tag}</span> : null}
-      </span>
-      <span className="flex shrink-0 items-center gap-2">
-        {typeof share === "number" ? <span className="text-[10.5px] tabular-nums text-neutral-400">{Math.round(share)}%</span> : null}
-        <span className={`font-bold tabular-nums ${valueClass}`}>{value}</span>
-      </span>
-    </div>
-  );
-}
-
-function SourceTile({
-  icon: Icon,
-  label,
-  value,
-  muted = false,
-  accent = "brand",
-}: {
-  icon: LucideIcon;
-  label: string;
-  value: string;
-  muted?: boolean;
-  accent?: "brand" | "amber";
-}) {
-  const tone = accent === "amber" ? "bg-amber-50 text-amber-700" : "bg-[#073c35]/10 text-[#073c35]";
-  return (
-    <div className="box-border flex min-w-0 items-center gap-3 rounded-xl border border-solid border-neutral-200 bg-white px-3 py-2.5">
-      <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${tone}`}>
-        <Icon className="h-4 w-4" aria-hidden />
-      </span>
-      <div className="min-w-0">
-        <div className="truncate text-[12.5px] font-semibold text-neutral-500">{label}</div>
-        <div className={`truncate text-[16px] font-bold leading-tight tabular-nums ${muted ? "text-neutral-400" : "text-neutral-950"}`}>{value}</div>
-      </div>
-    </div>
-  );
-}
-
-function EmptyNote({ text }: { text: string }) {
-  return <div className="box-border rounded-xl border border-dashed border-neutral-200 bg-neutral-50/70 px-4 py-6 text-center text-[13.5px] text-neutral-500">{text}</div>;
 }

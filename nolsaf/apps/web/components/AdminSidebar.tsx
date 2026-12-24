@@ -162,7 +162,6 @@ const managementDetails: Item[] = [
   { href: "/admin/management", label: "Dashboard", Icon: LayoutDashboard },
   { href: "/admin/lifecycle-health", label: "Lifecycle Health", Icon: Activity },
   { href: "/admin/observability", label: "Observability", Icon: Activity },
-  { href: "/admin/impact-center", label: "Technical Impact", Icon: AlertTriangle },
   { href: "/admin/management/reports", label: "Reports", Icon: FileText },
   { href: "/admin/management/audit-log", label: "Audit Log", Icon: ShieldCheck },
   { href: "/admin/management/no4p-otp", label: "No4P OTP", Icon: KeyRound },
@@ -175,7 +174,7 @@ const managementDetails: Item[] = [
   { href: "/admin/management/podcasts", label: "Podcasts", Icon: Play },
   { href: "/admin/management/trust-partners", label: "Trust Partners", Icon: Award },
   { href: "/admin/management/trust-verification", label: "Trust & Verification", Icon: BadgeCheck },
-  { href: "/admin/management/nolscope", label: "NoLScope Rates", Icon: Calculator },
+  { href: "/admin/management/nolscope", label: "NoLScope", Icon: Calculator },
   { href: "/admin/management/currency", label: "Currency Rates", Icon: Coins },
   { href: "/admin/management/service-availability", label: "Service Availability", Icon: MapPin },
   { href: "/admin/management/settings", label: "Settings", Icon: Settings },
@@ -278,7 +277,7 @@ export default function AdminNav({ slim = false, floating = false }: { slim?: bo
       title: "Admin",
       rows: [
         { href: "/admin/cancellations", label: "Cancellations", Icon: Ban, waiting: nav?.cancellations },
-        { href: "/admin/management", label: "Management", Icon: Settings, also: ["/admin/observability", "/admin/lifecycle-health", "/admin/impact-center"], pages: managementDetails },
+        { href: "/admin/management", label: "Management", Icon: Settings, also: ["/admin/observability", "/admin/lifecycle-health"], pages: managementDetails },
       ],
     },
   ];

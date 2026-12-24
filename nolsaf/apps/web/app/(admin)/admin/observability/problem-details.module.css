@@ -1,0 +1,26 @@
+.details { font-size: 13px; line-height: 1.45; color: #40564f; } .details, .details * { box-sizing: border-box; } .details :is(p, ol, dl, dd, pre) { margin: 0; padding: 0; list-style: none; } .details b { font-weight: 650; color: #10221f; }
+.details em { flex: none; margin-right: 8px; padding: 1px 7px; border: 1px solid #b4d3c9; border-radius: 5px; font-size: 12px; font-style: normal; font-weight: 600; color: #02665e; }
+.details .why { font-size: 13.5px; overflow-wrap: anywhere; }
+
+.path { display: flex; margin: 20px 0 16px !important; } .path li { position: relative; flex: 1 1 0; min-width: 0; padding: 0 6px !important; text-align: center; }
+.path li + li::before { content: ""; position: absolute; top: 19px; right: 50%; width: 100%; height: 2px; background: #b4d3c9; } .path li[data-broken]::before { background: repeating-linear-gradient(90deg, #c2410c 0 5px, transparent 5px 10px); animation: spark 1.6s steps(2) infinite; }
+.path i { position: relative; z-index: 1; display: grid; place-items: center; width: 40px; height: 40px; margin: 0 auto 6px; border: 3px solid #fff; border-radius: 50%; background: #e3f3ed; color: #02665e; } .path li[data-broken] i { background: #c2410c; color: #fff; } .path svg { width: 17px; height: 17px; }
+.path b, .path span { display: block; overflow-wrap: anywhere; } .path span { font-size: 12.5px; color: #566b65; }
+
+.hint { display: flex; align-items: center; gap: 10px; padding: 10px 13px !important; border: 1px solid #cfe2dc; border-radius: 8px; background: #f3faf7; color: #10221f; } .hint svg { flex: none; width: 17px; height: 17px; color: #02665e; }
+.code { margin-top: 12px; overflow-x: auto; border: 1px solid #dfe5e3; border-radius: 8px; padding: 4px 0; } .code p { display: flex; width: max-content; min-width: 100%; gap: 12px; padding: 2px 12px !important; } .code span { flex: none; width: 34px; text-align: right; } .code :is(span, code) { font-family: ui-monospace, Consolas, monospace; font-size: 12.5px; color: #566b65; white-space: pre; } .code p[data-here] { background: #fbe9df; } .code p[data-here] :is(span, code) { color: #10221f; }
+
+.foot { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 18px; margin-top: 16px; } .foot > span { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto; }
+.foot button { height: 36px; padding: 0 14px; border: 1px solid #b4d3c9; border-radius: 7px; background: #fff; font: inherit; font-weight: 650; color: #10221f; cursor: pointer; } .foot button:hover { background: #f3faf7; } .foot button[data-main] { border-color: #02665e; background: #02665e; color: #fff; } .foot button[data-main]:hover { background: #063f3a; }
+.foot .link, .foot a { height: auto; padding: 0; border: 0; background: none; font-weight: 650; color: #02665e; text-decoration: none; } .foot .link:hover, .foot a:hover { background: none; text-decoration: underline; text-underline-offset: 3px; } .foot a { display: inline-flex; align-items: center; gap: 5px; } .foot a svg { width: 13px; height: 13px; }
+.details :is(button, a):focus-visible { outline: 2px solid #02665e; outline-offset: 2px; }
+
+.facts { display: grid; gap: 6px; margin-top: 14px !important; padding-top: 14px !important; border-top: 1px dotted #b4d3c9; animation: rise .3s ease both; } .facts div { display: grid; grid-template-columns: 88px minmax(0, 1fr); gap: 10px; } .facts dt { color: #566b65; } .facts dd { overflow-wrap: anywhere; color: #10221f; } .facts pre { max-height: 200px; overflow: auto; white-space: pre-wrap; font-family: ui-monospace, Consolas, monospace; font-size: 12px; color: #40564f; }
+
+@media (max-width: 560px) {
+  .path { flex-direction: column; gap: 14px; } .path li { display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 0 12px; padding: 0 !important; text-align: left; } .path i { grid-row: span 2; margin: 0; } .path b { align-self: end; } .path b:last-child { grid-row: span 2; align-self: center; }
+  .path li + li::before { top: -17px; right: auto; left: 19px; width: 2px; height: 20px; } .path li[data-broken]::before { background: repeating-linear-gradient(#c2410c 0 4px, transparent 4px 8px); }
+  .foot > span { width: 100%; margin: 0; } .foot > span button { flex: 1 1 auto; } .facts div { grid-template-columns: 76px minmax(0, 1fr); }
+}
+@keyframes rise { from { opacity: 0; transform: translateY(5px); } } @keyframes spark { 50% { opacity: .25; } }
+@media (prefers-reduced-motion: reduce) { .details *, .details *::before { animation: none !important; } }

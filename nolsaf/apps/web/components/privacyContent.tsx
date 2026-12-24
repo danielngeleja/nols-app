@@ -2,7 +2,7 @@
 
 import { TermsSection } from "./Terms";
 
-export const PRIVACY_LAST_UPDATED = "10 October 2026";
+export const PRIVACY_LAST_UPDATED = "24 December 2026";
 
 export const PRIVACY_SECTIONS: TermsSection[] = [
   {
@@ -134,7 +134,7 @@ export const PRIVACY_SECTIONS: TermsSection[] = [
 
         <p>
           <strong>2.1.8 Trip Planning and Cost Estimate Information</strong><br />
-          When you use trip planning or cost estimate tools, we may collect nationality or country code, destinations, travel dates, number of adults and children, transport preference, requested activities, accommodation tier, estimated cost breakdown, session identifier, anonymized IP address, and linked user ID where you are logged in.<br />
+          When you use trip planning or cost estimate tools, we may collect nationality or country code, destinations, travel dates, number of adults and children, transport preference, requested activities, accommodation tier, estimated cost breakdown, a coded browser identifier, whether you used the website or the app, the country your connection comes from, and your account where you are logged in. On the website, estimates made in the 90 days before you sign in on the same browser may be linked to your account.<br />
           <em>Example: We use your selected destinations, traveler count, nationality, activities, and transport preference to calculate park fees, visa-related estimates, transport estimates, and accommodation ranges.</em>
         </p>
 

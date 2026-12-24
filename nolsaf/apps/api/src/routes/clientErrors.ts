@@ -1,7 +1,10 @@
 import { Router } from "express";
 import { rateLimitWithRedis as rateLimit } from "../lib/redisRateLimitStore.js";
 import { prisma } from "@nolsaf/prisma";
-import { maskIpAddress, normalizeRoute } from "../lib/observability.js";
+import { maskIpAddress } from "../lib/observability.js";
+import { normalizeRoute, storablePath, visitorMark } from "../lib/routeShape.js";
+import { redactSensitiveUrl } from "../lib/safeAccessLog.js";
+import { appSender } from "../lib/phoneApps.js";
 import { buildErrorDiagnostic } from "../lib/errorDiagnostics.js";
 
 const router = Router();
@@ -17,12 +20,13 @@ const limitClientErrors = rateLimit({
 router.post("/", limitClientErrors, async (req, res) => {
   try {
     const body = req.body && typeof req.body === "object" ? req.body : {};
-    const message = redactSecrets(trimText(body.message, 500));
+    const message = redactSecrets(trimText(body.message, 500))?.replace(/(?:https?:\/)?\/[^\s"'()]+/g, redactSensitiveUrl) ?? null;
     const source = trimText(body.source, 300);
     const stack = redactSecrets(trimText(body.stack, 12_000));
     const componentStack = redactSecrets(trimText(body.componentStack, 6_000));
-    const path = trimText(body.path, 300);
-    const release = trimText(body.release, 160);
+    const phone = appSender(body);
+    const path = phone ? phone.route : trimText(body.path, 300);
+    const release = phone ? phone.version : trimText(body.release, 160);
     const line = positiveInteger(body.line);
     const column = positiveInteger(body.column);
     const userAgent = trimText(req.headers["user-agent"], 255);
@@ -56,7 +60,9 @@ router.post("/", limitClientErrors, async (req, res) => {
           source,
           stack,
           componentStack,
-          path,
+          path: path ? storablePath(path) : null,
+          visitor: phone?.visitor ?? visitorOf(req),
+          ...(phone ? { app: phone.app, os: phone.os, fatal: body.fatal === true } : {}),
           route: path ? normalizeRoute(path) : null,
           line,
           column,
@@ -96,8 +102,9 @@ router.post("/health", limitClientErrors, async (req, res) => {
         ua: userAgent,
         beforeJson: null,
         afterJson: {
-          path,
+          path: storablePath(path),
           route: normalizeRoute(path),
+          visitor: visitorOf(req),
           release: trimText(body.release, 160),
           timestamp: new Date().toISOString(),
         },
@@ -110,6 +117,31 @@ router.post("/health", limitClientErrors, async (req, res) => {
     res.status(202).json({ ok: true });
   }
 });
+
+// A phone app opened: one row per phone and app a day, so the Observability page
+// knows which versions are in use, and that "no crash" is not just silence.
+router.post("/opened", limitClientErrors, async (req, res) => {
+  const phone = appSender(req.body && typeof req.body === "object" ? req.body : {});
+  if (!phone?.visitor) return res.status(400).json({ ok: false, error: "Unknown app" });
+  try {
+    await prisma.auditLog.create({
+      data: {
+        actorId: null, actorRole: null, action: "APP_OPENED_HEALTH", entity: "CLIENT", entityId: null, beforeJson: null,
+        ip: maskIpAddress(req.headers["x-forwarded-for"]?.toString()?.split(",")[0]?.trim() || req.socket.remoteAddress || null),
+        ua: trimText(req.headers["user-agent"], 255),
+        afterJson: { app: phone.app, release: phone.version, os: phone.os, visitor: phone.visitor },
+      },
+    });
+  } catch (err: any) {
+    console.warn("[client-errors] failed to record an app opening", err?.message || err);
+  }
+  res.status(202).json({ ok: true });
+});
+
+function visitorOf(req: { headers: Record<string, unknown>; socket: { remoteAddress?: string } }) {
+  const ip = req.headers["x-forwarded-for"]?.toString()?.split(",")[0]?.trim() || req.socket.remoteAddress;
+  return visitorMark(ip, req.headers["user-agent"]?.toString());
+}
 
 function trimText(value: unknown, maxLength: number) {
   if (typeof value !== "string") return null;

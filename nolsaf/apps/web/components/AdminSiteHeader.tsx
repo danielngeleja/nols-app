@@ -188,6 +188,17 @@ export default function AdminSiteHeader({ unreadMessages = 0 }: { unreadMessages
     })();
   }, []);
 
+  // A new photo or name from My profile shows here at once.
+  useEffect(() => {
+    const onChange = (event: Event) => {
+      const next = (event as CustomEvent<{ avatarUrl?: string; name?: string }>).detail ?? {};
+      if (next.avatarUrl) setAvatarUrl(next.avatarUrl);
+      if (next.name) setUserName(next.name);
+    };
+    window.addEventListener("account:avatarUrl", onChange);
+    return () => window.removeEventListener("account:avatarUrl", onChange);
+  }, []);
+
   useEffect(() => {
     const onClickOutside = (e: MouseEvent) => {
       if (profileRef.current && !profileRef.current.contains(e.target as Node)) setProfileOpen(false);

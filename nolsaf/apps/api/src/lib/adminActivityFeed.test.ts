@@ -6,7 +6,8 @@ process.env.JWT_SECRET ||= "test-secret-for-activity-feed-0123456789";
 
 const at = new Date("2026-12-24T15:10:00Z");
 const fake = (rows: any[]) => ({
-  adminAudit: { findMany: vi.fn(async () => rows) },
+  adminAudit: { findMany: vi.fn(async () => rows.map((row, i) => ({ id: i + 1, ...row }))) },
+  auditLog: { findMany: vi.fn(async (): Promise<any[]> => []) },
   property: { findMany: vi.fn(async () => [{ id: 5, title: "Hotel A" }]) },
   user: { findMany: vi.fn(async () => [{ id: 1, name: "Admin One", role: "ADMIN" }, { id: 2, fullName: "Admin Two", role: "ADMIN" }, { id: 9, name: "Driver", role: "DRIVER" }, { id: 8, name: "Guide", role: "AGENT" }]) },
   agent: { findMany: vi.fn(async () => [{ id: 80, userId: 8 }]) },

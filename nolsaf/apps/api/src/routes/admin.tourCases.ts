@@ -7,15 +7,11 @@ import { calculateFinalTourRefund, calculatePayoutRecovery } from "../lib/tourCa
 import { notifyUser } from "../lib/notifications.js";
 import { notifyTourOperatorCase } from "../lib/tourCaseNotifications.js";
 import { validateTourCancellationDecision } from "../lib/tourCancellationConsistency.js";
-import { calculateRefundChannelCharges, inferRefundChannel, REFUND_CHANNEL_POLICY_VERSION } from "../lib/refundChannelCharges.js";
+import { calculateRefundChannelCharges, inferRefundChannel } from "../lib/refundChannelCharges.js";
+import { chargesAcceptedAtBooking, tourCaseView } from "../services/tourCaseView.js";
+import { asyncHandler } from "../middleware/errorHandler.js";
 import { reverseTourRefund } from "../lib/revenueRecognition.js";
 import { offsetAppliedOf, outstandingOf, reservedRecoveryDeductions } from "../lib/tourRecoveryOffset.js";
-
-/** Policy 10.2: the terms accepted at booking time govern; bookings made before the charges policy pay no channel charges. */
-function chargesAcceptedAtBooking(bookingMetadata: unknown): boolean {
-  const version = String((bookingMetadata as any)?.tourCancellationPolicy?.version || "");
-  return version >= REFUND_CHANNEL_POLICY_VERSION;
-}
 
 const router = Router();
 router.use(requireAuth as unknown as RequestHandler);
@@ -51,35 +47,13 @@ const actionSchema = z.object({
   actualBankCharges: z.number().min(0).optional(),
 });
 
-router.get("/", async (req, res) => {
-  const status = String(req.query.status || "").trim().toUpperCase();
-  const type = String(req.query.type || "").trim().toUpperCase();
-  const cases = await prisma.tourCase.findMany({
-    where: { ...(status ? { status } : {}), ...(type ? { type } : {}) },
-    include: {
-      booking: {
-        select: {
-          id: true, bookingCode: true, title: true, status: true, paymentStatus: true, grossAmount: true, currency: true, customerId: true, operatorAgentId: true, startDate: true,
-          guestName: true, guestEmail: true,
-          customer: { select: { name: true, email: true } },
-        },
-      },
-      events: { orderBy: { createdAt: "asc" } },
-    },
-    orderBy: [{ severity: "desc" }, { createdAt: "asc" }],
-    take: 250,
-  });
-  return res.json({ ok: true, cases });
-});
-
-router.get("/:id", async (req, res) => {
+router.get("/:id", asyncHandler(async (req, res) => {
   const item = await prisma.tourCase.findUnique({
     where: { id: Number(req.params.id) },
     include: {
       booking: {
         include: {
           customer: { select: { id: true, name: true, email: true, phone: true } },
-          paymentEvents: { select: { id: true, eventId: true, provider: true, amount: true, currency: true, status: true, createdAt: true }, orderBy: { createdAt: "desc" } },
           financialTransactions: { orderBy: { createdAt: "desc" } },
         },
       },
@@ -87,10 +61,10 @@ router.get("/:id", async (req, res) => {
     },
   });
   if (!item) return res.status(404).json({ error: "Tour case not found" });
-  return res.json({ ok: true, case: item });
-});
+  return res.json({ ok: true, case: tourCaseView(item) });
+}));
 
-router.post("/:id/action", async (req: any, res) => {
+router.post("/:id/action", asyncHandler(async (req: any, res) => {
   const parsed = actionSchema.safeParse(req.body || {});
   if (!parsed.success) return res.status(400).json({ error: "Invalid action", details: parsed.error.flatten() });
   const caseId = Number(req.params.id);
@@ -113,6 +87,8 @@ router.post("/:id/action", async (req: any, res) => {
   }
 
   if (action === "REQUEST_EVIDENCE") {
+    // Going back to review after approval would strand the refund: the booking is already cancelled.
+    if (item.status === "APPROVED") return res.status(409).json({ error: "This cancellation is already approved. Finish the refund instead.", code: "CASE_DECISION_LOCKED" });
     const updated = await prisma.$transaction(async (tx) => {
       const value = await tx.tourCase.update({ where: { id: caseId }, data: { status: "UNDER_REVIEW", assignedToUserId: adminId } });
       await tx.tourCaseEvent.create({ data: { tourCaseId: caseId, actorUserId: adminId, type: action, message: reason } });
@@ -185,6 +161,8 @@ router.post("/:id/action", async (req: any, res) => {
     const calculatedPercent = Number((eligibilityEvent?.data as any)?.refundPercent ?? 0);
     const refundPercent = operatorCaused ? 100 : (parsed.data.refundPercent ?? calculatedPercent);
     const breakdown = calculateFinalTourRefund(Number(item.booking.grossAmount), refundPercent, deductions, operatorCaused);
+    // With nothing to send back there is no refund to record, so the case is finished now.
+    const nothingBack = breakdown.finalRefundAmount <= 0;
     // Scenario B: a front payment already left NoLSAF, so approval creates an
     // operator recovery debt instead of a payout hold.
     const payoutReleased = Boolean(consistency && consistency.valid && consistency.requiresRecovery);
@@ -217,7 +195,7 @@ router.post("/:id/action", async (req: any, res) => {
       chargesAcceptedAtBooking: chargesAcceptedAtBooking(item.booking.metadata),
     });
     const updated = await prisma.$transaction(async (tx) => {
-      const value = await tx.tourCase.update({ where: { id: caseId }, data: { status: "APPROVED", resolution: reason, resolutionAmount: breakdown.finalRefundAmount, assignedToUserId: adminId } });
+      const value = await tx.tourCase.update({ where: { id: caseId }, data: { status: nothingBack ? "CLOSED" : "APPROVED", ...(nothingBack ? { closedAt: new Date() } : {}), resolution: reason, resolutionAmount: breakdown.finalRefundAmount, assignedToUserId: adminId } });
       await tx.tourCaseEvent.create({ data: { tourCaseId: caseId, actorUserId: adminId, type: action, message: reason, data: { ...breakdown, policyPercent: calculatedPercent, percentOverridden: !operatorCaused && refundPercent !== calculatedPercent, operatorDeliveryConfirmed: Boolean(operatorDelivery), operatorResponded, operatorResponseDueAt: responseDueAt?.toISOString() || null, operatorResponseOverrideUsed, payoutReleasedAtApproval: payoutReleased, recovery, supplierCommittedTotal, channelChargeEstimate } as any } });
       await tx.tourBooking.update({ where: { id: item.booking.id }, data: {
         status: "CANCELED", canceledAt: new Date(),
@@ -324,6 +302,6 @@ router.post("/:id/action", async (req: any, res) => {
   }
 
   return res.status(400).json({ error: "Unsupported action" });
-});
+}));
 
 export default router;

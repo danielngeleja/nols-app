@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { ArrowRight, Compass, Pin, Trees, Waves, Mountain, Minus, Plus } from "lucide-react";
-import { fmtUSD, NATIONALITIES, seasonFit, type ReportDestination } from "@/lib/nolscopeEstimateReport";
+import { fmtUSD, seasonFit, type ReportDestination } from "@/lib/nolscopeEstimateReport";
 
 import styles from "./NolScopeGateway.module.css";
 
@@ -87,8 +87,8 @@ function Budget({ price, adults }: { price: Preview; adults: number }) {
   </>;
 }
 
-export default function NolScopeGateway({ places, loading, onStart }: {
-  places: ReportDestination[]; loading: boolean; onStart: (trip: Trip) => void;
+export default function NolScopeGateway({ passports, places, loading, onStart }: {
+  passports: Array<{ code: string; label: string }>; places: ReportDestination[]; loading: boolean; onStart: (trip: Trip) => void;
 }) {
   const [choice, setChoice] = useState("");
   const [adults, setAdults] = useState(2);
@@ -160,7 +160,7 @@ export default function NolScopeGateway({ places, loading, onStart }: {
               </select></label>
               <label>Passport country *<select required className={field} value={nationality} onChange={e => setNationality(e.target.value)}>
                 <option value="" disabled>Select country</option>
-                {NATIONALITIES.map(n => <option key={n.code} value={n.code}>{n.label}</option>)}
+                {passports.map(n => <option key={n.code} value={n.code}>{n.label}</option>)}
               </select></label>
               <label>Travellers<select className={field} value={adults} onChange={e => setAdults(Number(e.target.value))}>
                 {Array.from({length: 10}, (_, i) => <option key={i} value={i+1}>{i+1} {i ? "adults" : "adult"}</option>)}

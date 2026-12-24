@@ -13,6 +13,7 @@
  * Each booking is flipped with a conditional update (still OPERATOR_COMPLETED),
  * so a traveller confirming at the same moment can never be overwritten.
  */
+import { moneyJobDone, moneyJobFailed } from "../lib/moneyJobs.js";
 import { prisma } from "@nolsaf/prisma";
 import { canFinalizeTour } from "../lib/tourLifecycle.js";
 import { notifyUser } from "../lib/notifications.js";
@@ -80,8 +81,10 @@ export function startFinalizeTourCompletionWorker({ intervalMs = DEFAULT_INTERVA
       if (result.finalized > 0) {
         console.log(`[tour-finalize] completed ${result.finalized} of ${result.checked} trips whose dispute window closed`);
       }
+      await moneyJobDone("tour-completion");
     } catch (error) {
       console.error("[tour-finalize] worker failed", error);
+      await moneyJobFailed("tour-completion", error);
     } finally {
       running = false;
     }

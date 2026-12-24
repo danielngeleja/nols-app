@@ -35,6 +35,8 @@ export const ADMIN_NOTIFICATION_KINDS: Record<string, AdminKind> = {
   payment_unmatched: act("critical", "money"),
   payment_amount_mismatch: act("critical", "money"),
   payment_stuck_unsettled: act("critical", "money"),
+  // A payment or payout job has not finished a good pass; closes itself once it does.
+  money_job_stopped: act("critical", "money"),
   payment_shortfall_absorbed: act("attention", "money"),
   coral_postback_unverified: act("critical", "money"),
   coral_postback_settlement: act("critical", "money"),

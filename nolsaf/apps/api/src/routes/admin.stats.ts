@@ -1,6 +1,9 @@
 import { Router, RequestHandler } from "express";
 import { requireAuth, requireRole } from "../middleware/auth.js";
 import { getRevenueSeries, getActivePropertiesSeries, getRevenueByType, getActivePropertiesBreakdown, getInvoiceStatus, getInvoiceStages } from "../services/adminStats.js";
+import { getBookingKinds } from "../services/adminBookingKinds.js";
+import { getMoney } from "../services/adminMoney.js";
+import { computeFinanceOverview } from "../lib/financeOverview.js";
 import { getRoomInventory } from "../services/adminRoomInventory.js";
 import type { SeriesResponse, BreakdownResponse } from "../types/stats.js";
 
@@ -38,6 +41,42 @@ router.get('/revenue-series', async (req, res) => {
   } catch (err: any) {
     console.error('Error in revenue-series:', err);
     res.status(500).json({ error: 'failed', message: err?.message || String(err) });
+  }
+});
+
+/** A period of whole days, at most 400. */
+function periodOf(query: any) {
+  const from = String(query.from ?? ""), to = String(query.to ?? ""), day = /^\d{4}-\d{2}-\d{2}$/;
+  const days = (Date.parse(to) - Date.parse(from)) / 86_400_000;
+  return { from, to, ok: day.test(from) && day.test(to) && days >= 0 && days <= 400 };
+}
+
+/** GET /admin/stats/bookings?from=&to= : transport, long stays and event hire booked in the period. */
+router.get("/bookings", async (req, res) => {
+  try {
+    const { from, to, ok } = periodOf(req.query);
+    if (!ok) return res.status(400).json({ error: "Choose a range of up to 400 days." });
+    res.json(await getBookingKinds(from, to));
+  } catch (err) {
+    console.error("Error in stats bookings:", err);
+    res.status(500).json({ error: "failed" });
+  }
+});
+
+/**
+ * GET /admin/stats/money?from=YYYY-MM-DD&to=YYYY-MM-DD
+ * What guests paid and what NoLSAF earned, per EAT day, both days included.
+ * All seven sources. `all=1` adds what NoLSAF earned since the start, as Finance counts it.
+ */
+router.get("/money", async (req, res) => {
+  try {
+    const { from, to, ok } = periodOf(req.query);
+    if (!ok) return res.status(400).json({ error: "Choose a range of up to 400 days." });
+    const [money, ever] = await Promise.all([getMoney(from, to), req.query.all === "1" ? computeFinanceOverview(undefined, undefined, { margin: false }) : null]);
+    res.json({ ...money, sinceStart: ever?.totals.nolsafRevenue ?? null });
+  } catch (err) {
+    console.error("Error in stats money:", err);
+    res.status(500).json({ error: "failed" });
   }
 });
 

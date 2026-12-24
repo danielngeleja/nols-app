@@ -47,6 +47,7 @@ import { startMobilePushWorker } from "./mobilePush.js";
 import { startBookingPaymentNoResultWorker } from "../lib/bookingPaymentAttempt.js";
 import { startSecurityRulesWorker } from "./securityRules.js";
 import { startAuditChainWorker } from "./auditChain.js";
+import { backgroundWorkersAllowed, startMoneyJobWatch } from "../lib/moneyJobs.js";
 
 /**
  * Decide whether this process is *allowed* to run background workers.
@@ -62,16 +63,7 @@ import { startAuditChainWorker } from "./auditChain.js";
  *                   accident. Duplicate safety across instances is handled by
  *                   the distributed lease in startLeaderElection().
  */
-function shouldRunBackgroundWorkers(): boolean {
-  if (process.env.NODE_ENV === "test") return false;
-
-  const explicit = String(process.env.RUN_BACKGROUND_WORKERS || "").trim().toLowerCase();
-  if (explicit !== "") {
-    return ["1", "true", "yes", "on"].includes(explicit);
-  }
-
-  return process.env.NODE_ENV === "production";
-}
+const shouldRunBackgroundWorkers = backgroundWorkersAllowed;
 
 export function startBackgroundWorkers(io: SocketServer): void {
   if (!shouldRunBackgroundWorkers()) {
@@ -82,6 +74,9 @@ export function startBackgroundWorkers(io: SocketServer): void {
     }
     return;
   }
+
+  // Every process watches the money jobs, also when no process holds the lease.
+  startMoneyJobWatch();
 
   // Timers and in-flight work cannot safely continue after the lease expires.
   // Process exit is the fencing boundary; the supervisor restarts a clean web

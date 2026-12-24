@@ -1,8 +1,7 @@
-import NolScopeAdminClient from "./NolScopeAdminClient";
+import NolScopeDesk from "./NolScopeDesk";
 
 export const dynamic = "force-dynamic";
-export const revalidate = 0;
 
-export default function NolScopeAdminPage() {
-  return <NolScopeAdminClient />;
+export default async function NolScopeAdminPage({ searchParams }: { searchParams: Promise<{ rates?: string }> }) {
+  return <NolScopeDesk opens={(await searchParams).rates ?? null} />;
 }

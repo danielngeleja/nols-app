@@ -53,7 +53,8 @@ export const TRANSPORT_LABELS: Record<string, string> = {
   "shared-taxi": "Shared / public",
   "private-car": "Private vehicle",
   flight: "Charter / flight",
-  bus: "Bus / ferry",
+  bus: "Bus",
+  ferry: "Ferry",
 };
 
 /** Cost categories, in the order they appear, each with its own colour. */
@@ -80,7 +81,6 @@ export type ReportDestination = {
 
 /** The parts of an estimate the report reads; both the POST and the by-reference responses carry them. */
 export type ReportEstimate = {
-  estimateId?: number | null;
   reference?: string | null;
   travelers: { adults: number; children: number; total: number };
   totalDays: number;
@@ -164,7 +164,20 @@ export function confidenceText(c: number) {
 }
 
 export function nationalityLabel(code: string) {
-  return (NATIONALITIES.find((n) => n.code === code) ?? NATIONALITIES[0]).label;
+  const listed = NATIONALITIES.find((n) => n.code === code)?.label;
+  if (listed) return listed;
+  try {
+    return (/^[A-Z]{2}$/.test(code) && new Intl.DisplayNames(["en"], { type: "region" }).of(code)) || "Other";
+  } catch {
+    return "Other";
+  }
+}
+
+/** Every passport country: the most asked first, then the rest by name, then "Other". */
+export function passportCountries(all: Array<{ code: string; name: string }>) {
+  const [other, ...common] = NATIONALITIES, listed = new Set(NATIONALITIES.map((n) => n.code));
+  const rest = all.filter((c) => !listed.has(c.code)).map((c) => ({ code: c.code, label: c.name })).sort((a, b) => a.label.localeCompare(b.label));
+  return [...common, ...rest, other];
 }
 
 /** Category totals in display order. */
@@ -188,9 +201,9 @@ export function estimateInsights(result: Pick<ReportEstimate, "breakdown">, name
 }
 
 /** The printable reference shown on the document: the shareable es_ reference when there is one. */
-export function estimateDisplayReference(result: Pick<ReportEstimate, "estimateId" | "reference">) {
+export function estimateDisplayReference(result: Pick<ReportEstimate, "reference">) {
   if (result.reference) return result.reference;
-  return result.estimateId ? `EST-${result.estimateId}` : "EST-DRAFT";
+  return "EST-DRAFT";
 }
 
 export function estimatePrintInput(args: {

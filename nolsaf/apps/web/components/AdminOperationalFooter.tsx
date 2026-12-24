@@ -8,9 +8,9 @@ import styles from "./admin-footer.module.css";
 type HealthState = "checking" | "healthy" | "unavailable";
 type ImpactSummary = {
   activeClients: number;
-  impactedClients: number;
-  healthyClients: number;
-  attentionRequired: boolean;
+  failing: number;
+  toCheck: number;
+  people: number;
 };
 
 const VERSION = process.env.NEXT_PUBLIC_APP_VERSION || "0.1.0";
@@ -81,9 +81,9 @@ export default function AdminOperationalFooter() {
       const payload = await response.json();
       setImpact({
         activeClients: Number(payload?.activeClients ?? 0),
-        impactedClients: Number(payload?.impactedClients ?? 0),
-        healthyClients: Number(payload?.healthyClients ?? 0),
-        attentionRequired: Boolean(payload?.attentionRequired),
+        failing: Number(payload?.failing ?? 0),
+        toCheck: Number(payload?.toCheck ?? 0),
+        people: Number(payload?.impactedPeople ?? 0),
       });
       setImpactUnavailable(false);
     } catch (error) {
@@ -130,25 +130,13 @@ export default function AdminOperationalFooter() {
       ? "Checking API and database readiness"
       : `API or database is unavailable${checkedTime ? ` · checked ${checkedTime} EAT` : ""}`;
 
-  const impactLabel = impactUnavailable
-    ? "Impact unavailable"
-    : !impact
-      ? "Checking impact"
-      : impact.attentionRequired
-        ? `${impact.impactedClients} impacted`
-        : "No impact";
-  const impactDetail = impact && !impactUnavailable
-    ? `${impact.activeClients} active now`
-    : null;
+  const impactLabel = impactUnavailable ? "Problems not read" : !impact ? "Checking" : impact.failing ? `${impact.failing} failing now` : impact.toCheck ? `${impact.toCheck} to check` : "No problems";
+  const impactDetail = impact && !impactUnavailable ? `${impact.activeClients} active now` : null;
   const impactTitle = impactUnavailable
-    ? "Could not load client impact data"
+    ? "Could not read the open problems"
     : !impact
-      ? "Checking authenticated client impact"
-      : impact.attentionRequired
-        ? `${impact.impactedClients} authenticated client${impact.impactedClients === 1 ? " has" : "s have"} an open impact. ${impact.activeClients} client${impact.activeClients === 1 ? " is" : "s are"} active right now. Review required.`
-        : impact.activeClients > 0
-          ? `${impact.healthyClients} of ${impact.activeClients} active authenticated clients have no open impact.`
-          : "No authenticated clients are currently active and no open impact requires attention.";
+      ? "Checking for open problems"
+      : `${impact.failing} failing now, ${impact.toCheck} quiet and to check${impact.people ? `, met by ${impact.people} ${impact.people === 1 ? "person" : "people"}` : ""}. ${impact.activeClients} signed in right now.`;
 
   const latencyText = latencyMs == null ? null : latencyMs < 1000 ? `${latencyMs} ms` : `${(latencyMs / 1000).toFixed(1)} s`;
   const recheck = () => {
@@ -158,7 +146,7 @@ export default function AdminOperationalFooter() {
     void checkImpact();
   };
 
-  const alert = Boolean(impact?.attentionRequired) && !impactUnavailable;
+  const alert = Boolean(impact?.failing) && !impactUnavailable;
 
   return (
     <footer aria-label="Admin workspace status and resources" className={styles.foot}>
@@ -180,7 +168,7 @@ export default function AdminOperationalFooter() {
         ))}
         <Link href="/admin/observability" title={impactTitle} aria-label={`${impactLabel}. ${impactTitle}`} className={styles.impact} data-alert={alert || undefined}>
           <Activity aria-hidden />
-          {alert ? <><b>{impact?.impactedClients}</b><span className={styles.word}>impacted</span></> : <span className={styles.word}>{impactLabel}</span>}
+          {alert ? <><b>{impact?.failing}</b><span className={styles.word}>failing now</span></> : <span className={styles.word}>{impactLabel}</span>}
           {impactDetail && <span className={styles.word}>{impactDetail}</span>}
         </Link>
       </nav>

@@ -110,6 +110,7 @@ export const OPEN_ROUTES: Record<string, OpenRoute> = {
   // Public features that sit outside /api/public for historical reasons
   "POST /api/careers/apply": { kind: "public", reason: "Job applications from the public site, rate limited" },
   "POST /api/client-errors": { kind: "public", reason: "Browser crash reports, rate limited, no reads" },
+  "POST /api/client-errors/opened": { kind: "public", reason: "Phone app opened beacon, rate limited, no reads" },
   "POST /api/client-errors/health": { kind: "public", reason: "Browser route health beacons, rate limited, no reads" },
   "POST /api/geocoding/public/forward": { kind: "public", reason: "Address search for public forms, rate limited" },
   "POST /api/geocoding/public/reverse": { kind: "public", reason: "Map pin lookup for public forms, rate limited" },

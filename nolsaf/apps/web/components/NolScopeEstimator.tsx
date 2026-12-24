@@ -14,11 +14,11 @@
 import NolScopeGateway from "./NolScopeGateway";
 import DatePickerField from "@/components/DatePickerField";
 import { openAdminReportPrintWindow, renderAndPrintAdminReport, updateAdminReportPrintWindowStatus } from "@/lib/adminReportPrint";
+import { useIsoCountries } from "@/lib/isoCountries";
 import { buildEstimatePrintHtml } from "@/lib/nolscopeEstimatePrint";
 import {
   ESTIMATE_CATEGORIES,
   MONTHS,
-  NATIONALITIES,
   cleanLabel,
   confidenceText,
   estimateInsights,
@@ -27,7 +27,9 @@ import {
   fmtDate,
   fmtUSD,
   monthRanges,
+  nationalityLabel,
   parseMonths,
+  passportCountries,
   seasonFit,
   type EstimateCategoryKey,
 } from "@/lib/nolscopeEstimateReport";
@@ -135,7 +137,6 @@ interface BreakdownItem {
 }
 
 interface EstimateResult {
-  estimateId: number | null;
   /** Opaque es_ reference for the shareable printable report; null when the estimate was not saved. */
   reference?: string | null;
   currency: string;
@@ -264,6 +265,8 @@ function confidenceLabel(c: number) {
 export default function NolScopeEstimator() {
   const estimatorRef = useRef<HTMLDivElement | null>(null);
   const [planning, setPlanning] = useState(false);
+  const countries = useIsoCountries();
+  const passports = useMemo(() => passportCountries(countries), [countries]);
   const [step, setStep] = useState(0);
 
   // Step 0: basics
@@ -587,8 +590,8 @@ export default function NolScopeEstimator() {
       return next;
     });
 
-  const selectedNat = NATIONALITIES.find((n) => n.code === nationality);
-  const filteredNats = NATIONALITIES.filter(
+  const selectedNat = nationality ? { label: nationalityLabel(nationality) } : undefined;
+  const filteredNats = passports.filter(
     (n) => n.label.toLowerCase().includes(natSearch.toLowerCase()) || n.code.toLowerCase().includes(natSearch.toLowerCase())
   );
 
@@ -599,7 +602,7 @@ export default function NolScopeEstimator() {
 
       <div hidden={planning}>
         {destinations.length > 0 && <button type="button" onClick={() => setPlanning(true)} className="mb-3 cursor-pointer border-0 bg-transparent text-sm font-semibold text-[#00665c]">Resume my estimate</button>}
-        <NolScopeGateway places={availableDests} loading={loadingDests} onStart={(trip) => {
+        <NolScopeGateway passports={passports} places={availableDests} loading={loadingDests} onStart={(trip) => {
           setDestinations(trip.destinations);
           setStartDate(trip.startDate);
           setAdults(trip.adults);
@@ -1576,7 +1579,7 @@ function ResultView({
   const [stayIndex, setStayIndex] = useState(0);
   const [printing, setPrinting] = useState(false);
   const conf = confidenceLabel(result.confidence);
-  const nat = NATIONALITIES.find((n) => n.code === nationality) ?? NATIONALITIES[0];
+  const nat = { label: nationalityLabel(nationality) };
   const nameOf = (code: string) => destByCode.get(String(code).toUpperCase())?.name ?? cleanLabel(code);
   const pax = Math.max(1, result.travelers.total);
   const perPersonPerDay = result.totalAvg / pax / Math.max(1, result.totalDays);
@@ -1882,7 +1885,6 @@ function ResultView({
         </div>
         <p className="m-0 mt-3 text-[12px] leading-relaxed text-slate-600">
           Sources: TANAPA official rates, Tanzania Immigration and operator market surveys, maintained by the NoLSAF Research Team. Final prices can change with availability, exchange rates and operator pricing.
-          {result.estimateId ? <span className="font-semibold text-slate-700"> Ref EST-{result.estimateId}.</span> : null}
         </p>
       </div>
 

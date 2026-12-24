@@ -6,13 +6,14 @@ import { notifyUser, notifyOwner } from "../lib/notifications.js";
 import { limitCancellationMessages } from "../middleware/rateLimit.js";
 import adminTourCasesRouter from "./admin.tourCases.js";
 import {
+  ACCOMMODATION_CANCELLATION_TRANSITIONS,
   accommodationCancellationMessage,
   normalizeAccommodationCancellationStatus,
   validateAccommodationCancellationTransition,
   validateAccommodationCancellationRequirements,
   type AccommodationCancellationStatus,
 } from "../lib/accommodationCancellationWorkflow.js";
-import { calculateRefundChannelCharges, inferRefundChannel, REFUND_CHANNEL_POLICY_VERSION } from "../lib/refundChannelCharges.js";
+import { cancellationDesk, guestPayment, refundCharges, refundFor } from "../services/cancellationDesk.js";
 import { updateNoLsafBookingStatus } from "../lib/nolsafMarketplaceNrms.js";
 import { recordRefundRecovery } from "../services/payouts/recovery.js";
 import { reverseAccommodationRefund } from "../lib/revenueRecognition.js";
@@ -28,57 +29,15 @@ router.use("/tours", adminTourCasesRouter as RequestHandler);
 
 const normalizeStatus = normalizeAccommodationCancellationStatus;
 
-/**
- * GET /api/admin/cancellations?status=&q=
- * q can match bookingCode or request id
- */
+/** Every cancellation, stays and tours on one list: ?service=&step=&q=&page= */
 router.get("/", (async (req: AuthedRequest, res) => {
   try {
-    const { status, q } = req.query as any;
-    const st = status ? normalizeStatus(status) : null;
-    const query = String(q || "").trim();
-
-    const where: any = {};
-    if (st) where.status = st;
-    if (query) {
-      const asId = Number(query);
-      where.OR = [
-        { bookingCode: { contains: query.toUpperCase() } },
-        ...(Number.isFinite(asId) ? [{ id: asId }] : []),
-      ];
-    }
-
-    const items = await prisma.cancellationRequest.findMany({
-      where,
-      orderBy: { createdAt: "desc" },
-      select: {
-        id: true,
-        status: true,
-        bookingId: true,
-        bookingCode: true,
-        reason: true,
-        policyEligible: true,
-        policyRefundPercent: true,
-        policyRule: true,
-        createdAt: true,
-        updatedAt: true,
-        user: { select: { id: true, name: true, email: true, phone: true } },
-        booking: {
-          select: {
-            checkIn: true,
-            checkOut: true,
-            totalAmount: true,
-            status: true,
-            property: { select: { title: true, regionName: true, city: true, district: true } },
-          },
-        },
-      },
-    });
-
-    return res.json({ items });
+    const { service, step, q, page } = req.query as Record<string, string | undefined>;
+    res.setHeader("Cache-Control", "private, no-store");
+    return res.json(await cancellationDesk(prisma, { service, step, q, page: Number(page) || 1, size: 10 }));
   } catch (error: any) {
     console.error("GET /admin/cancellations error:", error);
-    return res.status(500).json({ error: "Failed to fetch cancellation requests" });
+    return res.status(500).json({ error: "The cancellations could not be read. Try again." });
   }
 }) as RequestHandler);
 
@@ -116,6 +75,7 @@ router.get("/:id", (async (req: AuthedRequest, res) => {
         booking: {
           select: {
             id: true,
+            userId: true,
             checkIn: true,
             checkOut: true,
             totalAmount: true,
@@ -153,51 +113,23 @@ router.get("/:id", (async (req: AuthedRequest, res) => {
     });
     if (!item) return res.status(404).json({ error: "Cancellation request not found" });
 
-    // Fetch payment information (invoice and payment events)
-    let paymentInfo: { invoice: any; paymentEvents: any[]; hasTransactionId: boolean; paymentConfirmed: boolean } | null = null;
-    try {
-      const invoice = await prisma.invoice.findFirst({
-        where: { bookingId: item.bookingId },
-        select: {
-          id: true,
-          invoiceNumber: true,
-          receiptNumber: true,
-          total: true,
-          status: true,
-          paymentMethod: true,
-          paymentRef: true,
-          createdAt: true,
-        },
-      });
-
-      if (invoice) {
-        const paymentEvents = await prisma.paymentEvent.findMany({
-          where: { invoiceId: invoice.id },
-          select: {
-            id: true,
-            eventId: true,
-            provider: true,
-            amount: true,
-            currency: true,
-            status: true,
-            createdAt: true,
-          },
-          orderBy: { createdAt: "desc" },
-        });
-
-        paymentInfo = {
-          invoice,
-          paymentEvents,
-          hasTransactionId: !!invoice.paymentRef || paymentEvents.some((e) => !!e.eventId),
-          paymentConfirmed: ["PAID", "CUSTOMER_PAID"].includes(String(invoice.status).toUpperCase()) || paymentEvents.some((e) => ["SUCCESS", "COMPLETED", "PAID"].includes(String(e.status).toUpperCase())),
-        };
-      }
-    } catch (err) {
-      console.warn("Failed to fetch payment info for cancellation request:", err);
-      // Continue without payment info
-    }
-
-    return res.json({ item, paymentInfo });
+    const { userId: bookedBy, ...booking } = item.booking, same = (one?: string | null) => String(one ?? "").trim().toUpperCase();
+    const payment = await guestPayment(prisma, item.bookingId);
+    const refund = item.refundAmount == null ? refundFor(payment.paid, item.policyRefundPercent) : Number(item.refundAmount);
+    return res.json({
+      item: { ...item, booking },
+      payment,
+      refund,
+      // A preview until the refund joins the queue, then what was recorded.
+      charges: item.refundChargesJson ?? refundCharges({ refund, provider: item.refundProvider || payment.method, rule: item.policyRule, bookedAt: booking.createdAt }),
+      checks: {
+        payment: payment.proved,
+        code: [booking.code?.code, booking.code?.codeVisible].some((one) => one && same(one) === same(item.bookingCode)),
+        guest: item.user.id === bookedBy,
+        policy: item.policyEligible,
+      },
+      next: ACCOMMODATION_CANCELLATION_TRANSITIONS[item.status as AccommodationCancellationStatus] ?? [],
+    });
   } catch (error: any) {
     console.error("GET /admin/cancellations/:id error:", error);
     return res.status(500).json({ error: "Failed to fetch cancellation request" });
@@ -292,23 +224,11 @@ router.patch("/:id", (async (req: AuthedRequest, res) => {
     const transition = validateAccommodationCancellationTransition(current.status, nextStatus);
     if (!transition.valid) return res.status(409).json({ error: transition.error });
 
-    const invoice = await prisma.invoice.findFirst({
-      where: { bookingId: current.bookingId },
-      select: { total: true, status: true, paymentMethod: true, paymentRef: true },
-      orderBy: { createdAt: "desc" },
-    });
-    const paymentEvent = await prisma.paymentEvent.findFirst({
-      where: { invoice: { bookingId: current.bookingId }, eventId: { not: "" }, status: { in: ["SUCCESS", "COMPLETED", "PAID"] } },
-      select: { eventId: true, provider: true, status: true },
-      orderBy: { createdAt: "desc" },
-    });
-    const invoiceConfirmed = ["PAID", "CUSTOMER_PAID"].includes(String(invoice?.status || "").toUpperCase());
-    const hasPaymentProof = Boolean((invoiceConfirmed && invoice?.paymentRef) || paymentEvent?.eventId);
-    const refundProvider = String(req.body?.refundProvider || invoice?.paymentMethod || paymentEvent?.provider || "").trim().slice(0, 80);
+    const payment = await guestPayment(prisma, current.bookingId);
+    const hasPaymentProof = payment.proved;
+    const refundProvider = String(req.body?.refundProvider || payment.method || "").trim().slice(0, 80);
     const refundReference = String(req.body?.refundReference || "").trim().slice(0, 160);
-    const policyPercent = Math.max(0, Math.min(100, Number(current.policyRefundPercent || 0)));
-    const paidAmount = Number(invoice?.total ?? current.booking?.totalAmount ?? 0);
-    const approvedRefundAmount = Math.round((paidAmount * policyPercent / 100) * 100) / 100;
+    const approvedRefundAmount = refundFor(payment.paid, current.policyRefundPercent);
     const requirements = validateAccommodationCancellationRequirements({
       to: nextStatus,
       decisionNote,
@@ -324,19 +244,13 @@ router.patch("/:id", (async (req: AuthedRequest, res) => {
     // the refund joins the payment queue. Policy 10.2 keeps bookings made
     // before the charges policy exempt; the free-cancellation window stays a
     // true 100 percent refund.
-    const refundCharges = nextStatus === "REFUND_PENDING" ? calculateRefundChannelCharges({
-      grossRefundAmount: Number(current.refundAmount || 0),
-      channel: inferRefundChannel(refundProvider),
-      eligibilityCode: current.policyRule,
-      actualBankCharges: Number(req.body?.actualBankCharges) > 0 ? Number(req.body.actualBankCharges) : 0,
-      chargesAcceptedAtBooking: current.booking
-        ? current.booking.createdAt.toISOString().slice(0, 10) >= REFUND_CHANNEL_POLICY_VERSION
-        : false,
-    }) : null;
-    const chargesNote = refundCharges
-      ? (refundCharges.exempt
+    const charges = nextStatus === "REFUND_PENDING"
+      ? refundCharges({ refund: Number(current.refundAmount || 0), provider: refundProvider, rule: current.policyRule, bookedAt: current.booking?.createdAt ?? null, bankCharges: Math.max(0, Number(req.body?.actualBankCharges) || 0) })
+      : null;
+    const chargesNote = charges
+      ? (charges.exempt
         ? " No payment-channel or administrative charges apply to this refund."
-        : ` Charges applied per the refund policy: card surcharge TZS ${refundCharges.cardSurcharge.toLocaleString()}, bank charges TZS ${refundCharges.bankCharges.toLocaleString()}, administrative charge TZS ${refundCharges.adminCharge.toLocaleString()}. Net refund payable: TZS ${refundCharges.netRefundAmount.toLocaleString()}.`)
+        : ` Charges applied per the refund policy: card surcharge TZS ${charges.cardSurcharge.toLocaleString()}, bank charges TZS ${charges.bankCharges.toLocaleString()}, administrative charge TZS ${charges.adminCharge.toLocaleString()}. Net refund payable: TZS ${charges.netRefundAmount.toLocaleString()}.`)
       : "";
 
     const { ownerTemplate, shouldVoidAndCancel } = getOwnerSideEffects(
@@ -352,7 +266,7 @@ router.patch("/:id", (async (req: AuthedRequest, res) => {
           ...(nextStatus ? { status: nextStatus, reviewedBy: adminId, reviewedAt: new Date() } : {}),
           ...(["NEED_INFO", "APPROVED", "REJECTED"].includes(nextStatus) ? { decisionNote } : {}),
           ...(nextStatus === "APPROVED" ? { approvedAt: new Date(), approvedByAdminId: adminId, refundAmount: approvedRefundAmount } : {}),
-          ...(nextStatus === "REFUND_PENDING" ? { refundProvider, refundInitiatedAt: new Date(), refundChargesJson: refundCharges as any } : {}),
+          ...(nextStatus === "REFUND_PENDING" ? { refundProvider, refundInitiatedAt: new Date(), refundChargesJson: charges as any } : {}),
           ...(nextStatus === "REFUNDED" ? { refundReference, refundedAt: new Date() } : {}),
         },
       });
@@ -388,7 +302,10 @@ router.patch("/:id", (async (req: AuthedRequest, res) => {
         },
       });
 
-      if (shouldVoidAndCancel && current.booking) {
+      // Money must never go back while the stay is still live: an older request
+      // that was approved without closing its booking is closed here.
+      const stillLive = ["REFUND_PENDING", "REFUNDED"].includes(nextStatus) && ["NEW", "CONFIRMED", "PENDING_CHECKIN"].includes(String(current.booking?.status));
+      if ((shouldVoidAndCancel || stillLive) && current.booking) {
         // Cancel the booking so it no longer appears as active.
         if (current.booking.status !== "CANCELED") {
           await updateNoLsafBookingStatus(tx, current.booking.id, "CANCELED");
