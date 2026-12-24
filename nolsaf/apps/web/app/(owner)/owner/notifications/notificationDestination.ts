@@ -24,6 +24,7 @@ export function notificationDestination(meta: Record<string, unknown>): Destinat
       ? { href: `/owner/properties/events?tab=bookings&eventBooking=${ref}`, label: "View event booking" }
       : { href: "/owner/properties/events?tab=bookings", label: "View event bookings" };
   }
+  if (kind === "event_guests_coming") return { href: "/owner/properties/availability", label: "Open my rooms" };
   if (kind.startsWith("long_stay_")) {
     const ref = typeof meta.tenancyRef === "string" ? meta.tenancyRef : "";
     // About the home, not one booking.

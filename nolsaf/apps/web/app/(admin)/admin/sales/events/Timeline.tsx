@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef } from "react";
-import { Plus } from "lucide-react";
+import { CalendarDays, Hourglass, Plus } from "lucide-react";
 import { eventDays, placesLine } from "@/lib/eventStays";
 import { stageLabel, type AdminEvent, type Starter } from "./model";
 import css from "./events-admin.module.css";
@@ -40,7 +40,9 @@ export default function Timeline({ events, starters, today, onOpen, onStart }: {
       ...events.filter((e) => !e.startsOn && e.state !== "DECLINED").map((e) => ({ id: e.key, name: e.name, startsOn: "", endsOn: "", tone: e.state === "LIVE" ? css.live : e.state === "PROPOSED" ? css.asked : css.draft, note: e.expected ?? "No date yet", open: () => onOpen(e.key), starter: false })),
       ...starters.filter((s) => !s.startsOn).map((s) => ({ id: s.id, name: s.name, startsOn: "", endsOn: "", tone: css.ghost, note: s.expected ?? "No date yet", open: () => onStart(s), starter: true })),
     ];
-    return { lanes: rows, later: [...after.map((m) => ({ ...m, note: eventDays(m) })), ...undated] };
+    // The year is known even where the date is not, so all of them keep one order.
+    const year = (m: Mark) => Number(/20\d\d/.exec(m.startsOn || m.note)?.[0] ?? 9999);
+    return { lanes: rows, later: [...after.map((m) => ({ ...m, note: eventDays(m) })), ...undated].sort((a, b) => year(a) - year(b)) };
   }, [events, starters, today, onOpen, onStart]);
 
   // Start at the first thing that is coming.
@@ -67,10 +69,20 @@ export default function Timeline({ events, starters, today, onOpen, onStart }: {
         </div>
       </div>
       {later.length ? (
-        <div className={css.later}>
-          <span>Later, or no date yet</span>
-          <ul>{later.map((mark) => <li key={mark.id}><button type="button" onClick={mark.open} className={`${css.laterMark} ${mark.tone}`}><i aria-hidden /><b>{mark.name}</b><small>{mark.note}</small></button></li>)}</ul>
-        </div>
+        <section className={css.later} aria-label="Further ahead">
+          <p>Further ahead</p>
+          <ol>
+            {later.map((mark) => (
+              <li key={mark.id} className={mark.tone}>
+                <button type="button" onClick={mark.open}>
+                  <i aria-hidden>{mark.startsOn ? <CalendarDays /> : <Hourglass />}</i>
+                  <span><b>{mark.name}</b><small>{mark.note}{mark.startsOn || mark.note === "No date yet" ? null : <em>date to confirm</em>}</small></span>
+                  {mark.starter ? <u><Plus aria-hidden />Add</u> : null}
+                </button>
+              </li>
+            ))}
+          </ol>
+        </section>
       ) : null}
     </div>
   );

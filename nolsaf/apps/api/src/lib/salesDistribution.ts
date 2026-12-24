@@ -130,7 +130,7 @@ export async function recordPortfolioBooking(db: any, token: unknown, bookingId:
   if (typeof token !== "string" || !PORTFOLIO_TOKEN.test(token) || !Number.isSafeInteger(bookingId)) return false;
   try {
     const visit = await db.salesPortfolioVisit.findUnique({ where: { token } });
-    if (!visit || Date.now() - new Date(visit.firstOpenedAt).getTime() > PORTFOLIO_WINDOW_DAYS * 86_400_000) return false;
+    if (!(visit?.partnerId > 0) || Date.now() - new Date(visit.firstOpenedAt).getTime() > PORTFOLIO_WINDOW_DAYS * 86_400_000) return false;
     const booking = await db.booking.findUnique({ where: { id: bookingId }, select: { propertyId: true, userId: true } });
     if (!booking) return false;
     if (booking.userId) {
@@ -171,7 +171,7 @@ export async function recordPortfolioTenancy(db: any, token: unknown, tenancyId:
   if (typeof token !== "string" || !PORTFOLIO_TOKEN.test(token) || !Number.isSafeInteger(tenancyId)) return false;
   try {
     const visit = await db.salesPortfolioVisit.findUnique({ where: { token } });
-    if (!visit || Date.now() - new Date(visit.firstOpenedAt).getTime() > PORTFOLIO_WINDOW_DAYS * 86_400_000) return false;
+    if (!(visit?.partnerId > 0) || Date.now() - new Date(visit.firstOpenedAt).getTime() > PORTFOLIO_WINDOW_DAYS * 86_400_000) return false;
     const tenancy = await db.tenancy.findUnique({ where: { id: tenancyId }, select: { propertyId: true, tenantId: true } });
     if (!tenancy) return false;
     const partner = await db.salesPartnerProfile.findUnique({ where: { id: visit.partnerId }, select: { userId: true } });

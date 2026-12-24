@@ -11,7 +11,7 @@ import { nightsOf, shortDay, type EventStay, type Nights } from "@/lib/eventStay
 import { normalizeHouseRules, parseHouseRulesValue } from "@/lib/houseRules";
 import { cleanPublicText, normalizeOwnerDeclaredServices } from "@/lib/ownerServices";
 import { isPhotoArea, photoAreaLabel } from "@/lib/photoAreas";
-import { readSalesPortfolioToken } from "@/lib/salesPortfolioToken";
+import { noteStayOpened } from "@/lib/salesPortfolioToken";
 import { stayServices } from "@/lib/stayOffer";
 import { bedsLine, bookingHref, gallery, nearbyPlaces, offerRows, ruleItems, type OfferRow, type PeekRoom, type RuleItem, type StayPeek as Peek } from "@/lib/stayPeek";
 import Wire, { lit, wired } from "./Wire";
@@ -177,8 +177,7 @@ export default function StayPeek({ stay, kind, area, far, venue, event, city, ni
 
   // Looking here counts for the partner as opening the stay's own page does.
   useEffect(() => {
-    const token = readSalesPortfolioToken();
-    if (token) void fetch("/api/public/sales-portfolios/property-open", { method: "POST", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token, slug: stay.slug }) }).catch(() => undefined);
+    void noteStayOpened(stay.slug);
   }, [stay.slug]);
 
   useEffect(() => {

@@ -58,6 +58,24 @@ export function productForInterest(interest: string): VisitProduct {
 
 // ---------- creating ----------
 
+const JUNK = /^(test|testing|none|nothing|unknown|na|nil|abc|abcd|asd|asdf|qwerty|xyz)$/;
+
+/**
+ * Two letters or more, and neither one key held down nor a word typed to get
+ * past the field. The page holds the same rules (apps/web/lib/visitRequest.ts).
+ */
+export function saysSomething(value: string) {
+  const plain = value.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+  return (plain.match(/\p{L}/gu) ?? []).length >= 2 && !/^(.)\1+$/u.test(plain) && !JUNK.test(plain);
+}
+
+/** A Tanzanian mobile number in full: it must receive the code, and codes sent abroad are what SMS fraud lives on. */
+export function canRing(value: string) {
+  const digits = normalizeSalesLeadPhone(value);
+  if (!digits || /(\d)\1{6}/.test(digits)) return false;
+  return /^255[67]\d{8}$/.test(digits);
+}
+
 export type VisitRequestInput = {
   contactName: string;
   contactPhone: string;
@@ -84,7 +102,7 @@ export async function publicRegions(db: any): Promise<Array<{ code: string; name
 export async function createVisitRequest(db: any, input: VisitRequestInput, meta: { ipHash: string | null; now?: Date }) {
   const now = meta.now ?? new Date();
   const phone = normalizeSalesLeadPhone(input.contactPhone);
-  if (!phone || phone.length < 9 || phone.length > 15) throw new VisitRequestError("Enter a phone number we can call you on.");
+  if (!phone || !canRing(input.contactPhone)) throw new VisitRequestError("Enter a phone number we can call you on.");
 
   const existing = await db.salesVisitRequest.findFirst({
     where: { contactPhoneNormalized: phone, status: { in: ["NEW", "ASSIGNED"] }, createdAt: { gte: new Date(now.getTime() - VISIT_DEDUPE_DAYS * DAY_MS) } },

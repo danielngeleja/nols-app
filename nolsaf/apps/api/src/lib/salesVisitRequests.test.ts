@@ -12,11 +12,13 @@ vi.mock("./salesLeadDuplicates.js", () => ({
 import { loadLeadAvailability, availabilityRefusal } from "./salesLeadAvailability.js";
 import {
   assignVisitRequest,
+  canRing,
   closeVisitRequest,
   createVisitRequest,
   isVisitRef,
   newVisitRef,
   productForInterest,
+  saysSomething,
   VisitRequestError,
 } from "./salesVisitRequests.js";
 
@@ -84,6 +86,13 @@ describe("visit request references", () => {
   it("maps 'not sure' to both products", () => {
     expect(productForInterest("NOT_SURE")).toBe("NRMS_AND_MARKETPLACE");
     expect(productForInterest("NRMS")).toBe("NRMS");
+  });
+});
+
+describe("what an owner must tell us", () => {
+  it("refuses words typed to get past a field, and numbers that cannot ring", () => {
+    expect(["aaaa", "test", "123", "Meru View", "7 Eleven"].map(saysSomething)).toEqual([false, false, false, true, true]);
+    expect(["0000000000", "0912345678", "0222 114 512", "+254 722 000 111", "0754 210", "0754 210 936"].map(canRing)).toEqual([false, false, false, false, false, true]);
   });
 });
 

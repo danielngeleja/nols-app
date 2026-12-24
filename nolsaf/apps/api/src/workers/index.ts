@@ -30,6 +30,7 @@ import { startExpediaOutboundDeliveryWorker } from "../lib/channels/expediaDeliv
 import { startSalesCommissionLifecycleWorker } from "./salesCommissionLifecycle.js";
 import { startNrmsInquiryFollowUpWorker } from "./nrmsInquiryFollowUps.js";
 import { startSalesLeadReminderWorker } from "./salesLeadReminders.js";
+import { startSalesEventNeedsWorker } from "./salesEventNeeds.js";
 import { startAuditRetentionWorker } from "./auditRetention.js";
 import { startAdminNotificationRetentionWorker } from "../lib/adminNotificationRetention.js";
 import { startTravellerTripReminders } from "./travellerTripReminders.js";
@@ -154,6 +155,7 @@ export function startBackgroundWorkers(io: SocketServer): void {
       startSalesCommissionLifecycleWorker();
       // Sales partners: follow-up dates that have arrived, and lead claims about to lapse.
       startSalesLeadReminderWorker();
+      startSalesEventNeedsWorker();
       startEventHireRequestsWorker();
       startNrmsInquiryFollowUpWorker();
       startAuditRetentionWorker();

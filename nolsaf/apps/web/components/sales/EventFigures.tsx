@@ -1,26 +1,37 @@
+import { BedDouble, CalendarCheck, Coins, Eye, Link2 } from "lucide-react";
 import { eventMoney } from "@/lib/eventStays";
+import css from "./event-figures.module.css";
 
 export type Figures = { opened: number; viewed: number; booked: number; started: number; earned: Array<{ currency: string; amount: number }> };
 
-/** Opened, viewed, booked, earned: one line, because each figure comes out of the one before it. */
-export default function EventFigures({ figures, earning }: { figures: Figures; earning: boolean }) {
-  const earned = figures.earned.length ? figures.earned.map((e) => eventMoney(e.amount, e.currency)).join(" + ") : null;
-  const steps: Array<{ label: string; value: string; on: boolean; hint?: string }> = [
-    { label: "Opened", value: figures.opened.toLocaleString("en-US"), on: figures.opened > 0 },
-    { label: "Viewed a stay", value: figures.viewed.toLocaleString("en-US"), on: figures.viewed > 0 },
-    { label: "Booked", value: figures.booked.toLocaleString("en-US"), on: figures.booked > 0, hint: figures.started ? `${figures.started} started but not paid` : undefined },
-    { label: "Earned", value: earned ?? (earning ? "TSh 0" : "Off"), on: Boolean(earned), hint: earning || earned ? undefined : "NoLSAF has not switched referral earnings on" },
+/**
+ * The road a guest takes from an event page to a paid stay and a partner's
+ * money. With "own", each number is split by who brought the guests: NoLSAF
+ * itself or its partners. The line
+ * is filled as far as guests have really come; a light travels that part.
+ */
+export default function EventFigures({ figures, own, earning, mine }: { figures: Figures; own?: Figures; earning: boolean; mine?: boolean }) {
+  const earned = figures.earned.map((e) => eventMoney(e.amount, e.currency)).join(" + ");
+  const count = (n: number) => n.toLocaleString("en-US");
+  const all = (key: "opened" | "viewed" | "booked" | "started") => figures[key] + (own?.[key] ?? 0);
+  const steps = [
+    { key: "opened" as const, label: own ? "Page opened" : "Link opened", Icon: own ? Eye : Link2, value: count(all("opened")), on: all("opened") > 0, note: "" },
+    { key: "viewed" as const, label: "Stays viewed", Icon: BedDouble, value: count(all("viewed")), on: all("viewed") > 0, note: "" },
+    { key: "booked" as const, label: "Booked and paid", Icon: CalendarCheck, value: count(all("booked")), on: all("booked") > 0, note: all("started") ? `${count(all("started"))} not paid yet` : "" },
+    { key: null, label: mine ? "You earned" : "Partners earned", Icon: Coins, value: earned || (earning ? "TSh 0" : "Off"), on: Boolean(earned), note: earning || earned ? "" : "Earnings not switched on" },
   ];
+  const reached = steps.reduce((last, step, i) => (step.on ? i : last), -1);
   return (
-    <ol className="m-0 flex min-w-0 list-none p-0">
-      {steps.map((step, i) => (
-        <li key={step.label} title={step.hint} className="relative min-w-0 flex-1 pr-2 pt-3.5">
-          {i < steps.length - 1 ? <span aria-hidden className={`absolute left-2 right-0 top-[3px] h-px transition-colors ${steps[i + 1].on ? "bg-[#02665e]" : "bg-slate-200"}`} /> : null}
-          <span aria-hidden className={`absolute left-0 top-0 h-[7px] w-[7px] rounded-full ${step.on ? "bg-[#02665e]" : "bg-slate-300"}`} />
-          <span className={`block truncate text-[15px] font-bold leading-5 tabular-nums ${step.on ? "text-slate-950" : "text-slate-400"}`}>{step.value}</span>
-          <span className="block truncate text-[11px] leading-4 text-slate-500">{step.label}</span>
-        </li>
-      ))}
-    </ol>
+    <div className={css.box}>
+      <ol className={css.road}>
+        {steps.map(({ key, label, Icon, value, on, note }, i) => (
+          <li key={label} data-on={on || undefined} data-passed={i < reached || undefined} data-next={i === reached + 1 || undefined}>
+            <i aria-hidden><Icon /></i>
+            <p><b>{value}{own && key && on ? <small aria-label={`${count(own[key])} from NoLSAF, ${count(figures[key])} from partners`}><u data-own>{count(own[key])}</u><u>{count(figures[key])}</u></small> : null}</b><span>{label}</span>{note ? <em>{note}</em> : null}</p>
+          </li>
+        ))}
+      </ol>
+      {own && reached >= 0 ? <p className={css.who} aria-hidden><u data-own>From NoLSAF</u><u>From partners</u></p> : null}
+    </div>
   );
 }

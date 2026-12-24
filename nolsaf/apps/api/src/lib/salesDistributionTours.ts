@@ -233,7 +233,7 @@ export async function recordPortfolioTourBooking(db: any, token: unknown, tourBo
   if (typeof token !== "string" || !PORTFOLIO_TOKEN.test(token) || !Number.isSafeInteger(tourBookingId)) return false;
   try {
     const visit = await db.salesPortfolioVisit.findUnique({ where: { token } });
-    if (!visit || Date.now() - new Date(visit.firstOpenedAt).getTime() > PORTFOLIO_WINDOW_DAYS * DAY_MS) return false;
+    if (!(visit?.partnerId > 0) || Date.now() - new Date(visit.firstOpenedAt).getTime() > PORTFOLIO_WINDOW_DAYS * DAY_MS) return false;
     const tour = await db.tourBooking.findUnique({
       where: { id: tourBookingId },
       select: { id: true, operatorAgentId: true, packageId: true, customerId: true, guestPhone: true, guestEmail: true, payerPhone: true },

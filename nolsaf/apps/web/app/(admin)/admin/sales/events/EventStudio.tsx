@@ -19,6 +19,7 @@ import { readable } from "@/lib/shareText";
 import CityStep, { findPlaces } from "./CityStep";
 import Story from "@/app/public/events/[slug]/Story";
 import { daysBetween, formOf, gapsOf, MAX_EVENT_DAYS, savable, starterForm, type Detail, type Form, type PlaceForm, type Point, type Starter, type Stay, type Step, type Road, ROAD_WITHIN_M, spotOf } from "./model";
+import Sight from "./Sight";
 import css from "./events-admin.module.css";
 
 const StudioMap = dynamic(() => import("./StudioMap"), { ssr: false });
@@ -27,7 +28,7 @@ const message = (cause: any) => cause?.response?.data?.error || "Nothing was cha
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 const NONE: Stay[] = [];
 
-export default function EventStudio({ eventKey, starter, today, maxSharerRate, openCountries, earning, onClose, onChanged }: { eventKey: string | null; starter?: Starter; today: string; maxSharerRate: number; openCountries: string[]; earning: boolean; onClose: () => void; onChanged: () => void }) {
+export default function EventStudio({ partnersToTell, eventKey, starter, today, maxSharerRate, openCountries, earning, onClose, onChanged }: { partnersToTell: number; eventKey: string | null; starter?: Starter; today: string; maxSharerRate: number; openCountries: string[]; earning: boolean; onClose: () => void; onChanged: () => void }) {
   const [key, setKey] = useState(eventKey);
   const [detail, setDetail] = useState<Detail | null>(null);
   const [form, setForm] = useState<Form>(() => starterForm(starter));
@@ -38,6 +39,7 @@ export default function EventStudio({ eventKey, starter, today, maxSharerRate, o
   const [error, setError] = useState("");
   const [asking, setAsking] = useState<"OFF" | "DECLINED" | "LIVE" | "LEAVE" | null>(null);
   const [reason, setReason] = useState("");
+  const [tell, setTell] = useState(true);
   const [share, setShare] = useState({ percent: "", reason: "" });
   const frame = useRef<HTMLDivElement>(null);
 
@@ -60,6 +62,8 @@ export default function EventStudio({ eventKey, starter, today, maxSharerRate, o
   const edit = useCallback((id: string, change: Partial<PlaceForm>) => setForm((now) => ({ ...now, places: now.places.map((p) => (p.id === id ? { ...p, ...change } : p)) })), []);
 
   const event = detail?.event;
+  /** Partners are told once, when the page first goes live. */
+  const firstTime = !event || event.state === "DRAFT" || event.state === "PROPOSED";
   const dirty = !same(form, saved);
   const closeNow = useCallback(() => { if (dirty) setAsking("LEAVE"); else onClose(); }, [dirty, onClose]);
   useEffect(() => {
@@ -97,7 +101,7 @@ export default function EventStudio({ eventKey, starter, today, maxSharerRate, o
   const save = () => run("save", async () => reload(await store()));
   const move = (to: "LIVE" | "OFF" | "DECLINED") => run(to, async () => {
     const target = to === "LIVE" && (dirty || !key) ? await store() : key!;
-    await apiClient.post(`/api/admin/sales/events/${target}/status`, { to, reason: to === "LIVE" ? "" : reason });
+    await apiClient.post(`/api/admin/sales/events/${target}/status`, { to, reason: to === "LIVE" ? "" : reason, ...(to === "LIVE" ? { tellPartners: tell && firstTime } : {}) });
     setAsking(null); setReason("");
     if (to === "DECLINED") onClose(); else await reload(target);
   });
@@ -270,7 +274,7 @@ export default function EventStudio({ eventKey, starter, today, maxSharerRate, o
                 {form.places.length > 1 ? <ol className={css.cityTabs}>{form.places.map((p) => { const n = detail?.places.find((x) => x.slug === p.slug)?.stays.filter((s) => s.choice !== "HIDDEN").length; return <li key={p.id} className={openCountries.includes(p.country) ? (n ? css.good : css.bare) : ""}><button type="button" aria-pressed={p.id === place.id} onClick={() => setActive(p.id)}>{p.region || "New city"}</button></li>; })}</ol> : null}
                 {stays.length ? (
                   <>
-                    <p className="m-0 mb-1 text-xs leading-5 text-neutral-600">{settled ? `${listed?.viewed ?? 0} viewed from partners' links, ${listed?.booked ?? 0} booked` : "Save the draft to choose which stays come first."}</p>
+                    <p className="m-0 mb-1 text-xs leading-5 text-neutral-600">{settled ? `${listed?.viewed ?? 0} viewed, ${listed?.booked ?? 0} booked` : "Save the draft to choose which stays come first."}</p>
                     <ul className="m-0 list-none p-0">
                       {stays.map((stay) => (
                         <li key={stay.ref} className={`flex items-center gap-2.5 border-0 border-t border-solid border-neutral-100 py-2 first:border-t-0 ${stay.choice === "HIDDEN" ? "opacity-60" : ""}`}>
@@ -311,7 +315,7 @@ export default function EventStudio({ eventKey, starter, today, maxSharerRate, o
               {onMap ? (
                 <>
                   <StudioMap places={mapPlaces} active={place.id} radiusKm={place.radiusKm} stays={stays} look={look} closeUp={closeUp} road={road ?? null} onActive={setActive} onPick={step === "CITIES" && editable ? pick : undefined} />
-                  {step === "CITIES" && spot ? <div className={css.sight} role="group" aria-label="Map view"><button type="button" aria-pressed={close} onClick={() => setClose(true)}>Exact spot</button><button type="button" aria-pressed={!close} onClick={() => setClose(false)}>Stays around</button></div> : null}
+                  {step === "CITIES" && spot ? <Sight close={close} onClose={setClose} road={road} stays={sells ? { count: shown, counting, radiusKm: place.radiusKm } : null} /> : null}
                   {sells && point && !closeUp ? (
                     <div className={css.reach}>
                       <strong aria-live="polite" data-none={!counting && !shown ? true : undefined}>{near.error && !settled && !counting ? near.error : <><b>{counting ? "…" : shown}</b> {shown === 1 ? "stay" : "stays"} within {place.radiusKm} km</>}</strong>
@@ -330,10 +334,10 @@ export default function EventStudio({ eventKey, starter, today, maxSharerRate, o
                       </div>
                     </section>
                     <ol className={css.journey}>{([["Opens the page", detail?.partners.reduce((n, p) => n + p.opened, 0)], ["Views a stay", detail?.partners.reduce((n, p) => n + p.viewed, 0)], ["Books it", detail?.partners.reduce((n, p) => n + p.booked, 0)], ["Partner is credited", null]] as const).map(([what, n], i) => <li key={what} style={{ animationDelay: `${i * 90}ms` }}><i aria-hidden>{n ? n.toLocaleString("en-US") : i + 1}</i><b>{what}</b></li>)}</ol>
-                    {detail?.partners.length ? (
+                    {detail?.partners.length || detail?.event.own?.opened ? (
                       <div className={css.table}><table>
                         <thead><tr><th>Partner</th><th>Opened</th><th>Viewed</th><th>Booked</th><th>Earned</th></tr></thead>
-                        <tbody>{detail.partners.map((p) => <tr key={`${p.agentCode}${p.name}`}><td><b>{p.name}</b> {p.agentCode}</td><td>{p.opened}</td><td>{p.viewed}</td><td>{p.booked}</td><td>{p.earned.map((e) => eventMoney(e.amount, e.currency)).join(" + ") || "0"}</td></tr>)}</tbody>
+                        <tbody>{detail.event.own?.opened ? <tr><td><b>NoLSAF itself</b> no partner</td><td>{detail.event.own.opened}</td><td>{detail.event.own.viewed}</td><td>{detail.event.own.booked}</td><td /></tr> : null}{detail.partners.map((p) => <tr key={`${p.agentCode}${p.name}`}><td><b>{p.name}</b> {p.agentCode}</td><td>{p.opened}</td><td>{p.viewed}</td><td>{p.booked}</td><td>{p.earned.map((e) => eventMoney(e.amount, e.currency)).join(" + ") || "0"}</td></tr>)}</tbody>
                       </table></div>
                     ) : event?.state === "LIVE" ? <p className="m-0 text-[13px] text-neutral-700">No partner has shared this page yet.</p> : null}
                   </div>
@@ -364,7 +368,7 @@ export default function EventStudio({ eventKey, starter, today, maxSharerRate, o
           {asking === "LEAVE" ? (
             <><span className="mr-auto text-[13px] font-semibold text-neutral-900">Leave without saving?</span><button type="button" onClick={() => setAsking(null)} className={dialogSecondary}>Keep editing</button><button type="button" onClick={onClose} className={`${dialogPrimary} !bg-rose-700`}>Leave</button></>
           ) : asking === "LIVE" ? (
-            <><span className="mr-auto text-[13px] font-semibold text-neutral-900">Dates and venues checked with the organiser?</span><button type="button" onClick={() => setAsking(null)} className={dialogSecondary}>Not yet</button><button type="button" disabled={Boolean(busy)} onClick={() => void move("LIVE")} className={dialogPrimary}>{busy === "LIVE" ? spin : null}Yes, publish</button></>
+            <><span className="mr-auto text-[13px] font-semibold text-neutral-900">Dates and venues checked with the organiser?{firstTime && partnersToTell ? <label className="mt-1 flex cursor-pointer items-center gap-2 text-[13px] font-normal text-neutral-700"><input type="checkbox" checked={tell} onChange={(e) => setTell(e.target.checked)} className="m-0 h-4 w-4 text-[#02665e] accent-[#02665e]" />Tell {partnersToTell === 1 ? "1 sales partner" : `${partnersToTell.toLocaleString("en-US")} sales partners`} they can share it</label> : null}</span><button type="button" onClick={() => setAsking(null)} className={dialogSecondary}>Not yet</button><button type="button" disabled={Boolean(busy)} onClick={() => void move("LIVE")} className={dialogPrimary}>{busy === "LIVE" ? spin : null}Yes, publish</button></>
           ) : asking ? (
             <><input autoFocus value={reason} maxLength={300} onChange={(e) => setReason(e.target.value)} aria-label="Reason" placeholder={asking === "OFF" ? "Why take this page off?" : "Why not publish it? The partner sees this."} className={`${input} !mt-0 !h-9 min-w-0 flex-1 basis-56`} /><button type="button" onClick={() => setAsking(null)} className={dialogSecondary}>Back</button><button type="button" disabled={reason.trim().length < 5 || Boolean(busy)} onClick={() => void move(asking)} className={`${dialogPrimary} !bg-rose-700`}>{asking === "OFF" ? "Take it off" : "Decline"}</button></>
           ) : waiting ? null : (

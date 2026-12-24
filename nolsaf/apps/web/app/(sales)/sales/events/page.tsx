@@ -46,7 +46,7 @@ function EventRow({ row, today, earning, blocked }: { row: Row; today: string; e
           <label className="mt-1.5 inline-flex items-center gap-1.5 text-xs text-slate-600">My link opens<select value={city} onChange={(e) => setCity(e.target.value)} className="box-border !h-8 !w-auto rounded-md border border-solid border-slate-300 bg-white !py-0 !pl-2 !pr-8 !text-xs !leading-7 font-semibold text-slate-800 [font-family:inherit]"><option value="">the whole event</option>{cities.map((p) => <option key={p.slug} value={p.slug}>{p.region}</option>)}</select></label>
         ) : null}
       </div>
-      <EventFigures figures={row.figures} earning={earning} />
+      <EventFigures figures={row.figures} earning={earning} mine />
       {over ? null : (
         <div className="flex gap-2">
           <button type="button" disabled={blocked} onClick={() => void copy()} className={`${action} flex-1 border-[#02665e] bg-[#02665e] text-white hover:bg-[#01534c]`}>{copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}{copied ? "Copied" : "Copy my link"}</button>

@@ -19,7 +19,7 @@ import { REPEAT_OPEN_WINDOW_MS, bookingOutcome } from "./salesDistribution.js";
 import { STAY_AVAILABILITY_SELECT, freeRoomsOf, freeStays, parseAvailabilityDate, type StayAvailability } from "./stayAvailability.js";
 import { liveCollectionTours, isTourBlocked, tourBlocks, tourCards, tourCommissionPercent, type TourCard } from "./salesDistributionTours.js";
 import { approvedOperatorProfile, bookablePackages, tourKey } from "./salesAgencyTours.js";
-import { eventTablesMissing } from "./salesEventCredit.js";
+import { NOLSAF_ITSELF, eventTablesMissing } from "./salesEventCredit.js";
 import { countryOpen, keyDays } from "./salesEventPlaces.js";
 
 export const EVENT_KEY = /^[a-f0-9]{20}$/;
@@ -435,6 +435,15 @@ export async function recordEventStayOpen(db: any, visit: { id: number; partnerI
   }
 }
 
+/** What partners earned on these bookings, without reversed money and money held for review. */
+export const commissionsOf = (db: any, bookingIds: number[], partnerId?: number): Promise<any[]> => db.salesCommission.findMany({
+  where: {
+    sourceBookingId: { in: bookingIds }, type: { in: ["DISTRIBUTION_REFERRAL", "MARKETPLACE_BOOKING"] }, reversalOfId: null, heldForReviewAt: null,
+    status: { notIn: ["REVERSED", "CANCELLED"] }, ...(partnerId ? { salesPartnerId: partnerId } : {}),
+  },
+  select: { sourceBookingId: true, salesPartnerId: true, currency: true, commissionAmount: true },
+});
+
 export type EventFigures = { opened: number; viewed: number; booked: number; started: number; earned: Array<{ currency: string; amount: number }> };
 export const noFigures = (): EventFigures => ({ opened: 0, viewed: 0, booked: 0, started: 0, earned: [] });
 
@@ -452,7 +461,7 @@ export async function eventFigures(db: any, eventIds: number[], partnerId?: numb
     if (!out.has(key)) out.set(key, noFigures());
     return out.get(key)!;
   };
-  const where = { eventId: { in: eventIds }, ...(partnerId ? { partnerId } : {}) };
+  const where = { eventId: { in: eventIds }, partnerId: partnerId ?? { gte: NOLSAF_ITSELF } };
   const [pages, stays, booked] = await Promise.all([
     by === "place" ? [] : db.salesEventOpen.groupBy({ by: ["eventId", "partnerId"], where: { ...where, propertyId: null }, _count: { id: true } }),
     db.salesEventOpen.groupBy({ by: by === "place" ? ["eventId", "placeId"] : ["eventId", "partnerId"], where: { ...where, propertyId: { not: null } }, _count: { id: true } }),
@@ -464,13 +473,7 @@ export async function eventFigures(db: any, eventIds: number[], partnerId?: numb
   const bookingIds = booked.map((b: any) => b.bookingId);
   const [bookings, earnings] = await Promise.all([
     db.booking.findMany({ where: { id: { in: bookingIds } }, select: { id: true, status: true } }),
-    db.salesCommission.findMany({
-      where: {
-        sourceBookingId: { in: bookingIds }, type: { in: ["DISTRIBUTION_REFERRAL", "MARKETPLACE_BOOKING"] }, reversalOfId: null, heldForReviewAt: null,
-        status: { notIn: ["REVERSED", "CANCELLED"] }, ...(partnerId ? { salesPartnerId: partnerId } : {}),
-      },
-      select: { sourceBookingId: true, salesPartnerId: true, currency: true, commissionAmount: true },
-    }),
+    commissionsOf(db, bookingIds, partnerId),
   ]);
   const status = new Map<number, string>(bookings.map((b: any) => [b.id, String(b.status)]));
   const eventOf = new Map<number, any>(booked.map((b: any) => [b.bookingId, b]));

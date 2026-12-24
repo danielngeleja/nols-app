@@ -7,8 +7,18 @@ export type AdminPlace = EventPlace & { radiusKm: number; latitude: number | nul
 export type EventState = "PROPOSED" | "DRAFT" | "LIVE" | "ENDED" | "OFF" | "DECLINED";
 export type AdminEvent = Omit<EventBasics, "places"> & {
   key: string; places: AdminPlace[]; state: EventState; sharerRatePercent: number | null;
-  proposalNote: string | null; decisionReason: string | null; url: string; missing: string[]; figures?: Figures; partners?: number; suggestedBy?: string | null;
+  proposalNote: string | null; decisionReason: string | null; url: string; missing: string[]; figures?: Figures; /** Guests who came without a partner's link. */ own?: Figures; partners?: number; suggestedBy?: string | null;
 };
+/** Rooms still free in one city on the nights its page offers. */
+export type CityRooms = { stays: number; free: number; rooms: number; checkIn: string; checkOut: string; more: boolean };
+export type CityAsk = { owners: number; lead: boolean; on: string };
+export type Need = { kind: "NO_STAYS" | "FULL" | "FILLING" | "NO_DATE" | "SUGGESTED" | "DRAFT" | "GROUPS"; event: string; name: string; place: string | null; region: string | null; days: number | null; waited: number | null; free: number | null; rooms: number | null; groups?: number; people?: number };
+/** A group request made for an event. Who sent it stays on the request itself. */
+export type GroupAsk = { ref: string | null; type: string; people: number; rooms: number; region: string; checkIn: string | null; checkOut: string | null; status: string; offers: number; waited: number };
+/** Places to sleep near a venue: the goal, the approved ones, and the ones being listed. */
+export type PlacesWanted = { wanted: number; ready: number; coming: number };
+type ByCity<T> = Record<string, Record<string, T>>;
+export type Coverage = { coverage: ByCity<number>; rooms: ByCity<CityRooms>; asked: ByCity<CityAsk>; needs: Need[]; groups: Record<string, GroupAsk[]>; wanted: ByCity<PlacesWanted> };
 export type Stay = { ref: string; title: string; type: string; area: string | null; km: number; approximate: boolean; choice: "FEATURED" | "HIDDEN" | null; at: Point; signedBy?: string | null };
 export type Partner = Figures & { name: string; agentCode: string | null };
 export type Detail = { event: AdminEvent; places: Array<{ slug: string; viewed: number; booked: number; stays: Stay[] }>; partners: Partner[] };

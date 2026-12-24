@@ -9,7 +9,7 @@ import { useCurrency } from "@/contexts/CurrencyContext";
 import { daysLeft, runsOut } from "@/lib/eventScene";
 import { arrangeStays, closedCities, distance, eventDays, eventMoney, inWords, NEAR_KM, nightsOf, shortDay, stripDays, type EventPage, type EventStay, type Nights } from "@/lib/eventStays";
 import { convertFromTzs, formatMoney } from "@/lib/money";
-import { readSalesPortfolioToken, saveSalesPortfolioToken } from "@/lib/salesPortfolioToken";
+import { readOwnEventVisit, readSalesPortfolioToken, saveOwnEventVisit, saveSalesPortfolioToken, visitArriving } from "@/lib/salesPortfolioToken";
 import { readable } from "@/lib/shareText";
 import { visitSource } from "@/lib/visitSource";
 import TourCard, { TOUR_CARD_CSS } from "@/app/public/sales-partner/[code]/TourCard";
@@ -66,14 +66,14 @@ export default function EventStays({ page, code, payWays, preview }: { page: Eve
   const count = nightsOf(nights);
   const key = `${nights.checkIn}:${nights.checkOut}`;
 
-  // The visit is counted for the partner who shared the link. The page never waits for it.
+  // The visit is counted for the partner who shared the link, or for NoLSAF when nobody did. The page never waits for it.
   useEffect(() => {
-    if (!code || event.ended) return;
-    void fetch(`/api/public/event-stays/${encodeURIComponent(event.slug)}/open`, {
+    if (event.ended || preview) return;
+    visitArriving(fetch(`/api/public/event-stays/${encodeURIComponent(event.slug)}/open`, {
       method: "POST", credentials: "include", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ code, token: readSalesPortfolioToken(), source: visitSource() }),
-    }).then((response) => (response.ok ? response.json() : null)).then((body) => { if (body?.token) saveSalesPortfolioToken(body.token); }).catch(() => undefined);
-  }, [code, event.slug, event.ended]);
+      body: JSON.stringify({ code: code || null, token: readSalesPortfolioToken(), own: readOwnEventVisit(), source: visitSource() }),
+    }).then((response) => (response.ok ? response.json() : null)).then((body) => { if (body?.token) saveSalesPortfolioToken(body.token); if (body) saveOwnEventVisit(body.own ?? null); }));
+  }, [code, event.slug, event.ended, preview]);
 
   useEffect(() => {
     if (!bookable || !page.city || preview) return;
@@ -307,6 +307,7 @@ export default function EventStays({ page, code, payWays, preview }: { page: Eve
             <div className={css.fine}>
               <p>NoLSAF is not the organiser or an official partner of this event. We book the stays only.</p>
               <nav aria-label="More from NoLSAF">
+                {event.ended || !page.city ? null : <Link href={`/public/events/${event.slug}/owners?city=${page.city}`}>Have a place here?</Link>}
                 {event.ended ? null : <Link href="/public/events">All events</Link>}
                 <Link href="/help">Help</Link>
                 <Link href="/terms">Terms</Link>

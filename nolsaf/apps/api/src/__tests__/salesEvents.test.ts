@@ -29,7 +29,7 @@ vi.mock("../lib/stayAvailability.js", async (original) => ({ ...(await original<
 import { adminSalesEventsRouter, publicSalesEventsRouter, salesEventsRouter } from "../routes/sales.events.js";
 import { publicSalesDistributionRouter } from "../routes/sales.distribution.js";
 import { recordPortfolioBooking } from "../lib/salesDistribution.js";
-import { eventSharerRate } from "../lib/salesEventCredit.js";
+import { eventSharerRate, recordOwnEventBooking } from "../lib/salesEventCredit.js";
 import { addDays, defaultStayDates, eventFigures, eventStayDates, kmBetween, roomsOpenOn, staysNearPlace, todayEat } from "../lib/salesEvents.js";
 import { countryNameOf, placeSlug, pointInCountry } from "../lib/salesEventPlaces.js";
 import { approximateCoordinates } from "../lib/propertyLocationPrivacy.js";
@@ -91,7 +91,7 @@ beforeEach(() => {
     salesPortfolioVisit: { findUnique: vi.fn(async () => h.visit), create: vi.fn(async ({ data }: any) => ({ id: 9, ...data })) },
     salesPortfolioPropertyOpen: { findFirst: vi.fn(async () => null), create: vi.fn(async () => ({})) },
     salesPortfolioBooking: { create: vi.fn(async () => ({})) },
-    salesPartnerProfile: { findFirst: vi.fn(async ({ where }: any) => (where.distributionCode === CODE ? h.partner : null)), findUnique: vi.fn(async () => ({ id: 3, userId: 50, distributionCode: CODE, distributionEnabled: true, user: {} })), findMany: vi.fn(async () => []) },
+    salesPartnerProfile: { count: vi.fn(async () => 4), findFirst: vi.fn(async ({ where }: any) => (where.distributionCode === CODE ? h.partner : null)), findUnique: vi.fn(async () => ({ id: 3, userId: 50, distributionCode: CODE, distributionEnabled: true, user: {} })), findMany: vi.fn(async () => []) },
     booking: { findUnique: vi.fn(async () => ({ propertyId: 1, userId: 99 })), findMany: vi.fn(async () => []) },
     salesCommission: { findMany: vi.fn(async () => []) },
     systemSetting: { findUnique: vi.fn(async () => ({ commissionPercent: 10 })) },
@@ -101,6 +101,25 @@ beforeEach(() => {
 
 const drives = vi.fn(async (_request: any): Promise<any> => null);
 const open = (body: any, agent = BROWSER) => request(app).post("/api/public/event-stays/kili-run-2027/open").set("User-Agent", agent).send(body);
+
+describe("the page for owners", () => {
+  const look = (body: any, agent = BROWSER) => request(app).post("/api/public/event-stays/kili-run-2027/owner-open").set("User-Agent", agent).send(body);
+  it("counts an owner once and apart from guests", async () => {
+    const first = await look({});
+    expect(first.status).toBe(201); expect(h.opens).toEqual([{ propertyId: null, eventId: 7, visitId: 9, partnerId: -1 }]);
+    h.visit = { id: 9, partnerId: -1, firstOpenedAt: new Date() };
+    expect((await look({ owner: TOKEN })).status).toBe(200); expect(h.opens).toHaveLength(1);
+  });
+  it("counts no crawler and none of our own people", async () => {
+    await look({}, "Googlebot/2.1"); h.user = { id: 1, role: "ADMIN" }; await look({});
+    expect(h.opens).toHaveLength(0);
+  });
+  it("gives the graphs to staff, for the periods offered only", async () => {
+    h.user = { id: 1, role: "ADMIN" }; h.db.auditLog = { findMany: vi.fn(async () => []) };
+    expect((await request(app).get("/api/admin/sales/events/insights?days=30")).body.steps).toMatchObject({ visited: 0 });
+    expect((await request(app).get("/api/admin/sales/events/insights?days=12")).status).toBe(400);
+  });
+});
 
 describe("the guest page", () => {
   it("arrives the day before and leaves the day after, never in the past", () => {
@@ -255,9 +274,60 @@ describe("credit for the sharing partner", () => {
     expect(h.db.salesEventOpen.create).toHaveBeenCalledTimes(1);
   });
 
+  it("counts a guest nobody sent for NoLSAF itself, from the page to the booking", async () => {
+    const first = await open({ source: "search" });
+    expect(first.status).toBe(201);
+    expect(first.body.token).toBeUndefined();
+    expect(first.body.own).toMatch(/^[a-f0-9]{32}$/);
+    expect(h.opens.at(-1)).toMatchObject({ eventId: 7, partnerId: 0 });
+    h.visit = { id: 9, token: TOKEN, partnerId: 0, firstOpenedAt: new Date() };
+    h.opens = [{ eventId: 7, visitId: 9, partnerId: 0, propertyId: null }];
+    expect((await open({ own: TOKEN })).body).toEqual({ own: TOKEN, counted: false });
+    const seen = await request(app).post("/api/public/event-stays/stay-open").set("User-Agent", BROWSER).send({ own: TOKEN, stay: `stay-1-${"k".repeat(24)}` });
+    expect(seen.body.counted).toBe(true);
+    expect(h.opens.at(-1)).toMatchObject({ eventId: 7, placeId: 70, partnerId: 0, propertyId: 1 });
+    // Its token is worth nothing as a partner's.
+    h.db.salesPortfolioPropertyOpen.findFirst.mockResolvedValue({ id: 1 });
+    expect(await recordPortfolioBooking(h.db, TOKEN, 500)).toBe(false);
+    expect(h.db.salesEventBooking.create).not.toHaveBeenCalled();
+    expect(await recordOwnEventBooking(h.db, TOKEN, 500)).toBe(true);
+    expect(h.db.salesEventBooking.create.mock.calls[0][0].data).toMatchObject({ bookingId: 500, eventId: 7, placeId: 70, partnerId: 0 });
+    // Neither NoLSAF nor any partner earns from it.
+    h.db.salesEventBooking.findUnique.mockResolvedValue({ partnerId: 0, sharerRatePercent: 4 });
+    expect(await eventSharerRate(h.db, 500, 3)).toBe(0);
+  });
+
+  it("keeps NoLSAF's own guests out of the partners' figures and list", async () => {
+    h.user = { id: 1, role: "ADMIN" };
+    h.db.salesEvent.findMany.mockResolvedValue([{ ...h.event }]);
+    h.db.salesEventOpen.groupBy.mockImplementation(async ({ where, by }: any) => (where.propertyId === null && by.includes("partnerId") ? [{ eventId: 7, partnerId: 0, _count: { id: 40 } }, { eventId: 7, partnerId: 3, _count: { id: 24 } }] : []));
+    const { body } = await request(app).get("/api/admin/sales/events");
+    expect(body.events[0]).toMatchObject({ figures: { opened: 24 }, own: { opened: 40 }, partners: 1 });
+  });
+
+  it("never takes a guest or a booking away from a partner", async () => {
+    h.visit = { id: 9, token: TOKEN, partnerId: 3, firstOpenedAt: new Date() };
+    h.opens = [{ eventId: 7, visitId: 9, partnerId: 3, propertyId: null }];
+    h.db.salesEventOpen.findFirst.mockResolvedValue({ id: 1 });
+    expect((await open({ token: TOKEN })).body).toEqual({ token: null });
+    expect(h.db.salesEventOpen.create).not.toHaveBeenCalled();
+    expect(await recordOwnEventBooking(h.db, TOKEN, 500)).toBe(false);
+    h.visit.partnerId = 0;
+    h.db.salesEventBooking.findUnique.mockResolvedValue({ partnerId: 3 });
+    expect(await recordOwnEventBooking(h.db, TOKEN, 500)).toBe(false);
+  });
+
+  it("does not count NoLSAF's own people or crawlers as guests", async () => {
+    expect((await open({}, "WhatsApp/2.0")).body).toEqual({ token: null });
+    h.user = { id: 1, role: "ADMIN" };
+    expect((await open({})).body).toEqual({ token: null, self: true });
+    expect(h.db.salesEventOpen.create).not.toHaveBeenCalled();
+  });
+
   it("gives no credit to a partner who does not sell stays", async () => {
     h.lines = ["TOURS"];
-    expect((await open({ code: CODE })).body.token).toBeNull();
+    expect((await open({ code: CODE })).body.token).toBeUndefined();
+    expect(h.opens.at(-1)).toMatchObject({ partnerId: 0 });
   });
 
   it("follows a stay from the page to the booking, with the share fixed at that moment", async () => {
@@ -459,6 +529,7 @@ describe("events across the region", () => {
   it("counts stays per city, and leaves out countries NoLSAF is not open in", async () => {
     h.user = { id: 1, role: "ADMIN" };
     h.places = [nairobi, ...h.places];
+    h.db.auditLog = { findMany: vi.fn(async () => []) };
     expect((await request(app).get("/api/admin/sales/events/coverage")).body.coverage).toEqual({ [KEY]: { kilimanjaro: 2 } });
   });
 

@@ -7,6 +7,19 @@
 /** Most of NoLSAF's commission a sharer may ever get on a stay another partner signed. */
 export const MAX_SHARER_RATE = 15;
 
+/**
+ * "Nobody's link": a guest who reached the event through NoLSAF itself. Kept in
+ * the partner column of the event tables, where no partner has this number, so
+ * such a visit can be counted but can never earn anybody anything.
+ */
+export const NOLSAF_ITSELF = 0;
+
+/** An owner looking at an event's page for owners. Kept the same way, and never counted among guests. */
+export const OWNERS_PAGE = -1;
+
+/** Audit note for an owner who asked for a visit from an event's owner page: { visitRequestId, place }. */
+export const OWNER_ACTION = "SALES_EVENT_OWNER";
+
 /** The event tables or their client are not deployed yet. */
 export function eventTablesMissing(error: any): boolean {
   return error?.code === "P2021" || error?.code === "P2022";
@@ -31,6 +44,26 @@ export async function recordEventBooking(db: any, input: { bookingId: number; ev
     await db.salesEventBooking.create({ data: { ...input, sharerRatePercent: event?.sharerRatePercent ?? null } });
   } catch (error: any) {
     if (error?.code !== "P2002") console.warn("[sales-events] booking report unavailable:", error?.message || String(error));
+  }
+}
+
+/** Reporting only: a booking by a guest who came to the event without a partner's link. Call it after the partner's credit, which wins. */
+export async function recordOwnEventBooking(db: any, token: unknown, bookingId: number, now = Date.now()): Promise<boolean> {
+  if (typeof token !== "string" || !/^[a-f0-9]{32}$/.test(token) || !db.salesEventBooking) return false;
+  try {
+    const visit = await db.salesPortfolioVisit.findUnique({ where: { token } });
+    if (!visit || visit.partnerId !== NOLSAF_ITSELF || now - new Date(visit.firstOpenedAt).getTime() > 30 * 86_400_000) return false;
+    const [booking, credited] = await Promise.all([
+      db.booking.findUnique({ where: { id: bookingId }, select: { propertyId: true } }),
+      db.salesEventBooking.findUnique({ where: { bookingId }, select: { partnerId: true } }),
+    ]);
+    const event = booking && !credited ? await eventOfStay(db, visit.id, booking.propertyId) : null;
+    if (!event) return false;
+    await recordEventBooking(db, { bookingId, ...event, visitId: visit.id, partnerId: NOLSAF_ITSELF, propertyId: booking.propertyId });
+    return true;
+  } catch (error) {
+    if (!eventTablesMissing(error)) console.warn("[sales-events] own booking report unavailable:", (error as any)?.message);
+    return false;
   }
 }
 

@@ -28,6 +28,7 @@ import { recordAgencyAttribution } from "../lib/salesAgency.js";
 import { attachQuoteBooking, checkQuoteForBooking, quotePriceMatches, type QuoteBookingCheck } from "../lib/salesAgencyQuotes.js";
 import { recordAcquisitionSource } from "../lib/acquisitionSource.js";
 import { recordPortfolioBooking } from "../lib/salesDistribution.js";
+import { recordOwnEventBooking } from "../lib/salesEventCredit.js";
 
 /**
  * Both booking transactions take a `SELECT ... FOR UPDATE` lock on the property
@@ -260,6 +261,7 @@ const createBookingSchema = z.object({
   // is created; it never changes price, availability or who pays.
   agencyRef: z.string().max(64).optional().nullable(),
   salesPortfolioToken: z.string().max(32).optional().nullable(),
+  eventVisitToken: z.string().max(32).optional().nullable(),
   // Agency Desk quote being paid by its client: the booking must be exactly the
   // chosen option (lib/salesAgencyQuotes.ts). Beats an agency link.
   agencyQuote: z.object({ token: z.string().max(64), position: z.number().int().min(1).max(3) }).optional().nullable(),
@@ -1248,6 +1250,7 @@ router.post("/", bookingLimiter, maybeAuth as any, async (req: Request, res: Res
     await recordAcquisitionSource(prisma, { type: "BOOKING", id: result.bookingId }, req.headers.cookie);
     // Anonymous portfolio reporting never changes booking or commission outcomes.
     if (data.salesPortfolioToken) await recordPortfolioBooking(prisma, data.salesPortfolioToken, result.bookingId);
+    if (data.eventVisitToken) await recordOwnEventBooking(prisma, data.eventVisitToken, result.bookingId);
 
     // NOTE: do not broadcast transport offers here.
     // The transport auto-dispatch worker issues targeted offers (top drivers) based on live locations.

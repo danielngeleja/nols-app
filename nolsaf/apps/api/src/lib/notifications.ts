@@ -268,6 +268,10 @@ export async function notifyAdmins(template: string, data: any) {
           title: "Partner suggests an event page",
           body: `${data.partnerName || "A sales partner"}${data.agentCode ? ` (${data.agentCode})` : ""} suggests ${data.eventName || "an event"} in ${data.region || "Tanzania"}. Check the dates and start point in Sales, Events, then publish or decline it.`
         },
+        sales_event_needs: {
+          title: Number(data.count) === 1 ? "An event needs you" : `${data.count || "Some"} things to do for events`,
+          body: `${(Array.isArray(data.lines) ? data.lines : []).join(" ")}${Number(data.more) > 0 ? ` And ${data.more} more.` : ""} Open Event Management.`
+        },
         sales_line_requested: {
           title: `Partner asks to sell ${data.lineLabel || "another line"}`,
           body: `${data.partnerName || "A sales partner"}${data.agentCode ? ` (${data.agentCode})` : ""} asks NoLSAF to switch on ${data.lineLabel || "another line"}. Open the partner and change their lines; they are told at once.`
@@ -567,6 +571,10 @@ export async function notifyOwner(ownerId: number, template: string, data: any) 
       : typeof data?.bookingReference === "string" ? data.bookingReference : null;
     // Create notification in database if Notification model exists
     const notificationTemplates: Record<string, { title: string; body: string }> = {
+      event_guests_coming: {
+        title: `Guests are coming for ${data.eventName || "an event"}`,
+        body: `${data.eventName || "An event"} is in ${data.region || "your area"} on ${data.dates || "dates near you"}. ${data.stays || "Your place"} is near it. Open your rooms and check your prices for those nights, so NoLSAF can bring you guests.`
+      },
       long_stay_addon_decided: {
         title: data.status === "APPROVED" ? "Monthly renting is on" : data.status === "PAUSED" ? "Monthly renting paused" : "Monthly renting not approved",
         body: data.status === "APPROVED"
@@ -1217,6 +1225,14 @@ export async function createUserNotification(db: Pick<Prisma.TransactionClient, 
       sales_distribution_paused: {
         title: "Your collection link is paused",
         body: `NoLSAF paused your public collection${data.reason ? `: ${data.reason}` : ""}. Guests opening the link see that it is unavailable. Your earnings are not affected.`
+      },
+      sales_event_region_need: {
+        title: `${data.region || "Your region"} needs stays for ${data.eventName || "an event"}`,
+        body: `${data.eventName || "An event"} is in ${data.region || "your region"} on ${data.dates || "dates to be confirmed"} and NoLSAF needs more places to sleep near ${data.venue || "the venue"}. Please bring owners close to it.${data.link ? ` A page you can send them: ${data.link}` : ""}`
+      },
+      sales_event_open: {
+        title: `${data.eventName || "A new event"} is open to share`,
+        body: `${data.eventName || "An event"}, ${data.dates || "dates to be confirmed"}${data.cities ? `, in ${data.cities}` : ""}. Open Events to copy your own link and send it to people who are going.`
       },
       sales_event_live: {
         title: "Your event page is live",

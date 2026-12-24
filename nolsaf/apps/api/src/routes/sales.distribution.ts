@@ -241,7 +241,7 @@ publicRouter.post("/property-open", maybeAuth as RequestHandler, writeLimit, asy
   const key = extractPublicKeyFromSlug(parsed.data.slug);
   if (!key) return res.json({ counted: false });
   const visit = await db.salesPortfolioVisit.findUnique({ where: { token: parsed.data.token } });
-  if (!visit || Date.now() - new Date(visit.firstOpenedAt).getTime() > WINDOW_MS) return res.json({ counted: false });
+  if (!(visit?.partnerId > 0) || Date.now() - new Date(visit.firstOpenedAt).getTime() > WINDOW_MS) return res.json({ counted: false });
   if (viewerId(req)) {
     const partner = await db.salesPartnerProfile.findUnique({ where: { id: visit.partnerId }, select: { userId: true } });
     if (partner?.userId === viewerId(req)) return res.json({ counted: false });
@@ -268,7 +268,7 @@ publicRouter.post("/tour-open", maybeAuth as RequestHandler, writeLimit, asyncHa
   const tourRef = parseTourKey(parsed.data.key);
   if (!tourRef) return res.json({ counted: false });
   const visit = await db.salesPortfolioVisit.findUnique({ where: { token: parsed.data.token } });
-  if (!visit || Date.now() - new Date(visit.firstOpenedAt).getTime() > WINDOW_MS) return res.json({ counted: false });
+  if (!(visit?.partnerId > 0) || Date.now() - new Date(visit.firstOpenedAt).getTime() > WINDOW_MS) return res.json({ counted: false });
   if (viewerId(req)) {
     const partner = await db.salesPartnerProfile.findUnique({ where: { id: visit.partnerId }, select: { userId: true } });
     if (partner?.userId === viewerId(req)) return res.json({ counted: false });
