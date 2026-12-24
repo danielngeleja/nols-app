@@ -1,30 +1,43 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
-import { ArrowRight, ArrowUp, BedDouble, CalendarDays, ExternalLink, Eye, Flag, MapPin, Moon, RotateCw, Ticket, WifiOff } from "lucide-react";
+import { ArrowRight, ArrowUp, BedDouble, CalendarDays, ExternalLink, Eye, Flag, Map as MapIcon, MapPin, Moon, RotateCw, Ticket, WifiOff } from "lucide-react";
 import { browsePath, regionName } from "@/lib/browseSeo";
 import { useCurrency } from "@/contexts/CurrencyContext";
-import { arrangeStays, closedCities, distance, eventDays, eventMoney, inWords, NEAR_KM, nightsOf, shortDay, type EventPage, type EventStay, type Nights } from "@/lib/eventStays";
+import { daysLeft, runsOut } from "@/lib/eventScene";
+import { arrangeStays, closedCities, distance, eventDays, eventMoney, inWords, NEAR_KM, nightsOf, shortDay, stripDays, type EventPage, type EventStay, type Nights } from "@/lib/eventStays";
 import { convertFromTzs, formatMoney } from "@/lib/money";
 import { readSalesPortfolioToken, saveSalesPortfolioToken } from "@/lib/salesPortfolioToken";
 import { readable } from "@/lib/shareText";
 import { visitSource } from "@/lib/visitSource";
 import TourCard, { TOUR_CARD_CSS } from "@/app/public/sales-partner/[code]/TourCard";
 import TripCard from "./TripCard";
+import Checking from "./Checking";
+import checking from "./checking.module.css";
 import Empty from "./Empty";
 import GroupCard from "./GroupCard";
 import Greeting from "./Greeting";
+import { useRestOffScreen } from "@/lib/restOffScreen";
+import { eventStayHref } from "@/lib/propertyNavigation";
+import { keepEventTrip, onEventTripShown, readEventTrip } from "@/lib/eventTrip";
+import StayMap from "./StayMap";
 import StayPeek from "./StayPeek";
 import Story from "./Story";
 import Wire, { lit, wired } from "./Wire";
 import css from "./event-stays.module.css";
 
-type Answer = { key: string; stays: EventStay[] | null };
+type Answer = { key: string; stays: EventStay[] | null; venue?: [number, number] | null };
+
+/**
+ * What was found last, for as long as this tab stays on NoLSAF: coming back to the event shows it at once,
+ * while the rooms are checked again behind it.
+ */
+const lastFound = new Map<string, { at: number; stays: EventStay[]; venue?: [number, number] | null }>();
+const KEEP_FOUND_MS = 5 * 60_000;
 
 const nightWord = (count: number) => `${count} ${count === 1 ? "night" : "nights"}`;
-const stayHref = (stay: EventStay, nights: Nights) => `/public/properties/${encodeURIComponent(stay.slug)}?${new URLSearchParams(nights)}`;
 
 function Photo({ stay, sizes }: { stay: EventStay; sizes: string }) {
   const [broken, setBroken] = useState(false);
@@ -49,6 +62,7 @@ export default function EventStays({ page, code, payWays, preview }: { page: Eve
   const [cheap, setCheap] = useState(false);
   const [picked, setPicked] = useState("");
   const [peeked, setPeeked] = useState<EventStay | null>(null);
+  const [mapped, setMapped] = useState(false);
   const count = nightsOf(nights);
   const key = `${nights.checkIn}:${nights.checkOut}`;
 
@@ -65,9 +79,12 @@ export default function EventStays({ page, code, payWays, preview }: { page: Eve
     if (!bookable || !page.city || preview) return;
     const stop = new AbortController();
     setFailed(false);
-    fetch(`/api/public/event-stays/${encodeURIComponent(event.slug)}/stays?${new URLSearchParams({ ...nights, city: page.city })}`, { signal: stop.signal })
+    const ask = `/api/public/event-stays/${encodeURIComponent(event.slug)}/stays?${new URLSearchParams({ ...nights, city: page.city })}`;
+    const known = lastFound.get(ask);
+    if (known && Date.now() - known.at < KEEP_FOUND_MS) setAnswer({ key, stays: known.stays, venue: known.venue });
+    fetch(ask, { signal: stop.signal })
       .then((response) => { if (!response.ok) throw new Error(); return response.json(); })
-      .then((body: { stays: EventStay[] }) => setAnswer({ key, stays: body.stays }))
+      .then(({ stays, venue }: { stays: EventStay[]; venue?: [number, number] | null }) => { lastFound.set(ask, { at: Date.now(), stays, venue }); setAnswer({ key, stays, venue }); })
       .catch(() => { if (!stop.signal.aborted) setFailed(true); });
     return () => stop.abort();
   }, [attempt, bookable, event.slug, key, nights, page.city, preview]);
@@ -80,14 +97,32 @@ export default function EventStays({ page, code, payWays, preview }: { page: Eve
   const farthest = Math.max(1, ...all.map((stay) => stay.km));
   // Totals on screen belong to the nights they were asked for; until the new ones arrive the list is dimmed.
   const waiting = !failed && answer.key !== key;
+  // Nothing to show yet, so the search itself takes the place of the list.
+  const searching = waiting && !all.length;
+  const whole = useRef<HTMLElement>(null);
+  useRestOffScreen(whole, mapped || Boolean(peeked), `${event.slug}:${bookable}:${searching}`);
   const where = place?.region ?? "Tanzania";
   const browse = browsePath({ region: regionName(place?.region) });
   const start = place?.venue || where;
+  const changeTo = (on: Nights) => { setNights(on); if (!preview) keepEventTrip(eventHref, on); };
   const changeNights = () => {
     const card = document.getElementById("your-nights");
     card?.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "center" });
     card?.focus({ preventScroll: true });
   };
+  // Opening a stay takes the way back to this very page along: this city, and the partner who shared it.
+  const here = new URLSearchParams({ ...(code ? { by: code } : {}), ...(page.city ? { city: page.city } : {}) }).toString();
+  const eventHref = `/public/events/${event.slug}${here ? `?${here}` : ""}`;
+  const stayHref = (stay: EventStay, on: Nights) => eventStayHref(stay.slug, on, eventHref);
+  // Coming back from a stay or a group request finds the same nights, when they are still days this page offers.
+  useEffect(() => {
+    if (!bookable || preview || !event.startsOn || !event.endsOn) return;
+    const days = stripDays({ startsOn: event.startsOn, endsOn: event.endsOn }, page.today);
+    return onEventTripShown(() => {
+      const { checkIn, checkOut } = readEventTrip(eventHref);
+      if (checkIn && checkOut && checkIn >= page.today && days.includes(checkIn) && days.includes(checkOut)) setNights({ checkIn, checkOut });
+    });
+  }, [bookable, event.endsOn, event.startsOn, eventHref, page.today, preview]);
   const cityHref = (slug: string) => `/public/events/${event.slug}?${new URLSearchParams({ ...(code ? { by: code } : {}), city: slug })}`;
   const closed = closedCities(event.places);
   // The way from the venue: the three nearest by name, the rest as one stop.
@@ -106,7 +141,7 @@ export default function EventStays({ page, code, payWays, preview }: { page: Eve
   const keyWord = event.startsOn && event.endsOn && event.endsOn > event.startsOn ? "Enjoy every day" : "Enjoy the day";
   const show = (slug: string | null) => { if (slug) { setNear(false); setPicked(slug); } document.getElementById("near-start")?.scrollIntoView({ behavior: "smooth", block: "start" }); };
   const left = event.startsOn && !event.ended ? Math.round((Date.parse(event.startsOn) - Date.parse(page.today)) / 86_400_000) : null;
-  const togo = left == null ? null : left > 1 ? `${left.toLocaleString("en-US")} days to go` : left === 1 ? "Tomorrow" : left === 0 ? "Today" : "On now";
+  const togo = left == null ? null : left > 1 ? `${left.toLocaleString("en-US")} days to go` : left === 1 ? "Tomorrow" : daysLeft(page.today, event.startsOn, event.endsOn) ?? "On now";
   /** The visitor's own currency as a guide; guests pay in the stay's currency. */
   const guide = (stay: EventStay, total = stay.total) => {
     const amount = stay.currency === "TZS" && currency !== "TZS" ? convertFromTzs(total, currency, rates.tzsPerUnit) : null;
@@ -115,7 +150,7 @@ export default function EventStays({ page, code, payWays, preview }: { page: Eve
   const price = (stay: EventStay, total = stay.total) => guide(stay, total) ?? eventMoney(total, stay.currency);
 
   return (
-    <main className={css.page}>
+    <main ref={whole} className={css.page}>
       <style>{TOUR_CARD_CSS}</style>
       <section className="public-container">
         <div className={css.band}><div className={css.hero} data-card={bookable || undefined}>
@@ -123,7 +158,7 @@ export default function EventStays({ page, code, payWays, preview }: { page: Eve
             <p className={css.kicker}><Link href="/public" aria-label="NoLSAF home">NoLSAF</Link><b>Quality Stay for Every Wallet</b>{partner ? <span className={css.by}>Shared by {partner.name}</span> : null}</p>
             {event.ended ? <h1 className={css.title}>{event.name}</h1> : <Greeting name={event.name} answers={answers} />}
             <ul className={css.facts}>
-              <li><CalendarDays aria-hidden /><b>{eventDays(event)}</b><span>{event.ended ? "This event is over" : togo ?? "Dates to come"}</span></li>
+              <li><CalendarDays aria-hidden /><b>{eventDays(event)}</b><span data-heat={runsOut(page.today, event.startsOn, event.endsOn)?.heat}>{event.ended ? "This event is over" : togo ?? "Dates to come"}</span></li>
               {place ? <li><MapPin aria-hidden /><b>{place.region}</b><span>{place.venue && place.venue !== place.region ? place.venue : place.countryName}</span></li> : null}
               {bookable ? <li><Moon aria-hidden /><b key={count}>{nightWord(count)}</b><span>{shortDay(nights.checkIn)} to {shortDay(nights.checkOut)}</span></li> : null}
               {bookable ? <li data-free><BedDouble aria-hidden /><b key={free[0]}>{free[0]}</b><span>{free[1]}</span></li> : null}
@@ -139,7 +174,7 @@ export default function EventStays({ page, code, payWays, preview }: { page: Eve
             {!event.ended && closed && cities.length < 2 ? <p className={css.closed}>{closed.cities}. {closed.note}.</p> : null}
           </div>
           {bookable && place && event.startsOn && event.endsOn ? (
-            <div id="your-nights" tabIndex={-1} className={css.nights}><TripCard event={{ startsOn: event.startsOn, endsOn: event.endsOn }} keyDays={place.days} today={page.today} nights={nights} onChange={setNights} /></div>
+            <div id="your-nights" tabIndex={-1} className={css.nights}><TripCard event={{ startsOn: event.startsOn, endsOn: event.endsOn }} keyDays={place.days} today={page.today} nights={nights} onChange={changeTo} /></div>
           ) : null}
         </div>
         {bookable && place && !failed && (near3.length || (waiting && !preview)) ? (
@@ -160,23 +195,24 @@ export default function EventStays({ page, code, payWays, preview }: { page: Eve
             <Link href={browse} data-main>Stays in {where}<ArrowRight aria-hidden /></Link>
           </Empty>
         ) : (
-          <div className={css.columns} data-none={failed || (answer.stays !== null && !stays.length) || undefined}>
+          <div className={css.columns} data-none={searching || failed || (answer.stays !== null && !stays.length) || undefined}>
             <section aria-labelledby="near-start" className={css.list}>
-              <header className={css.listHead}>
+              <header className={searching ? "sr-only" : css.listHead}>
                 <div>
                   <h2 id="near-start">Sleep near {start}</h2>
-                  <p aria-live="polite">{waiting ? "Checking rooms" : failed ? "Rooms could not be checked" : `${all.length ? `${all.length} free for ` : ""}${nightWord(count)}, ${shortDay(nights.checkIn)} to ${shortDay(nights.checkOut)}`}</p>
+                  <p aria-live="polite">{searching ? null : waiting ? "Checking rooms" : failed ? "Rooms could not be checked" : `${all.length ? `${all.length} free for ` : ""}${nightWord(count)}, ${shortDay(nights.checkIn)} to ${shortDay(nights.checkOut)}`}</p>
                 </div>
-                {all.length > 1 ? (
+                {all.length ? (
                   <div className={css.toggles}>
+                    {answer.venue ? <button type="button" data-map aria-haspopup="dialog" onClick={() => setMapped(true)}><MapIcon aria-hidden />Map</button> : null}
                     {canNarrow ? <button type="button" aria-pressed={near} onClick={() => setNear(!near)}>Under {NEAR_KM} km</button> : null}
-                    <button type="button" aria-pressed={cheap} onClick={() => setCheap(!cheap)}>Lowest price</button>
+                    {all.length > 1 ? <button type="button" aria-pressed={cheap} onClick={() => setCheap(!cheap)}>Lowest price</button> : null}
                   </div>
                 ) : null}
               </header>
 
               {failed ? <Empty icon={WifiOff} around={RotateCw} title="Rooms not checked" note="Your nights are kept"><button type="button" data-main onClick={() => setAttempt(attempt + 1)}><RotateCw aria-hidden />Try again</button></Empty>
-                : answer.stays === null ? <ul className={css.stays} aria-hidden>{[0, 1, 2, 3].map((n) => <li key={n} className={`nls-skeleton ${css.waitingRow}`} />)}</ul>
+                : searching ? <Checking start={start} nights={`${nightWord(count)}, ${shortDay(nights.checkIn)} to ${shortDay(nights.checkOut)}`} />
                   : !stays.length ? (
                     <Empty icon={BedDouble} around={Moon} title="No free rooms close by">
                       <button type="button" onClick={changeNights}><Moon aria-hidden />Other nights</button>
@@ -185,6 +221,8 @@ export default function EventStays({ page, code, payWays, preview }: { page: Eve
                     </Empty>
                   )
                     : (
+                      <div className="relative">
+                      {waiting ? <span className={checking.again} aria-hidden><i />Checking your nights</span> : null}
                       <ul className={`${css.stays} ${waiting ? css.waiting : ""}`} aria-busy={waiting}>
                         {stays.map((stay, i) => {
                           const on = stay === chosen;
@@ -204,13 +242,14 @@ export default function EventStays({ page, code, payWays, preview }: { page: Eve
                           );
                         })}
                       </ul>
+                      </div>
                     )}
               {stays.length ? <p className={css.note}>Distances are straight lines from {start}. {all.some(guide) ? `Prices in ${currency} are a guide; you pay in Tanzanian shillings.` : "The final price shows before you pay."}</p> : null}
             </section>
 
             <aside className={css.side}>
               {chosen ? (
-                <div className={css.summary}>
+                <div className={`${css.summary} ${waiting ? css.waiting : ""}`} aria-busy={waiting}>
                   <div className={css.summaryPhoto}><Photo key={chosen.slug} stay={chosen} sizes="360px" /></div>
                   <h2>{chosen.title}</h2>
                   <dl>
@@ -223,7 +262,7 @@ export default function EventStays({ page, code, payWays, preview }: { page: Eve
                   <div className={`${css.pair} ${wired}`}><button type="button" aria-haspopup="dialog" onClick={() => setPeeked(chosen)}><Eye aria-hidden />See details</button><Wire /><Link href={stayHref(chosen, nights)} className={lit}>Book this stay</Link></div>
                 </div>
               ) : null}
-              <GroupCard town={place?.region ?? null} checkIn={nights.checkIn} checkOut={nights.checkOut} />
+              <GroupCard town={place?.region ?? null} checkIn={nights.checkIn} checkOut={nights.checkOut} back={eventHref} />
             </aside>
           </div>
         )}
@@ -239,6 +278,11 @@ export default function EventStays({ page, code, payWays, preview }: { page: Eve
           </section>
         ) : null}
       </div>}
+      {mapped && answer.venue && stays.length ? (
+        <StayMap stays={stays} venue={{ name: start, at: answer.venue }} nights={`${nightWord(count)}, ${shortDay(nights.checkIn)} to ${shortDay(nights.checkOut)}`} covered={Boolean(peeked)}
+          driveUrl={(stay) => `/api/public/event-stays/${encodeURIComponent(event.slug)}/stays/${encodeURIComponent(stay.slug)}/drive${page.city ? `?${new URLSearchParams({ city: page.city })}` : ""}`}
+          price={price} bookHref={(stay) => stayHref(stay, nights)} onPick={(stay) => setPicked(stay.slug)} onDetails={setPeeked} onClose={() => setMapped(false)} />
+      ) : null}
       {peeked ? (
         <StayPeek key={peeked.slug} stay={peeked} kind={readable(peeked.type)} area={readable(peeked.area)} far={distance(peeked)} venue={start} event={event.slug} city={page.city} nights={nights}
           fullHref={stayHref(peeked, nights)} price={(total) => price(peeked, total)} charged={(total) => (guide(peeked, total) ? `You pay ${eventMoney(total, peeked.currency)}` : null)} onClose={() => setPeeked(null)} />

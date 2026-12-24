@@ -40,6 +40,8 @@ type Props = {
   /** Time used when a date is picked before a time. */
   defaultTime?: string;
   allowPast?: boolean;
+  /** Last day that can be chosen, YYYY-MM-DD. */
+  maxDate?: string;
   /** Classes for the trigger box so it matches the surrounding form. */
   buttonClassName?: string;
 };
@@ -51,6 +53,7 @@ export default function DateTimeField({
   placeholder = "Choose date and time",
   defaultTime = "09:00",
   allowPast = false,
+  maxDate,
   buttonClassName = "h-10 rounded-lg border border-solid border-slate-300 bg-white text-sm text-slate-900 hover:border-slate-400 focus:border-[#02665e] focus:ring-2 focus:ring-[#02665e]/15",
 }: Props) {
   const buttonRef = useRef<HTMLButtonElement | null>(null);
@@ -108,17 +111,18 @@ export default function DateTimeField({
               >
                 {/* One card: the calendar's own frame is flattened so the time row sits inside it. */}
                 <div className="box-border overflow-hidden rounded-lg border border-solid border-slate-200 bg-white shadow-lg [&>div:first-child]:max-w-none [&>div:first-child]:rounded-none [&>div:first-child]:border-0 [&>div:first-child]:shadow-none">
+                  {/* No onCloseAction: it fires on a day and on any click outside the grid, so the time below could never be chosen. */}
                   <DatePicker
                     selected={date || undefined}
                     allowRange={false}
                     allowPast={allowPast}
+                    maxDate={maxDate}
                     twoMonths={false}
                     initialViewDate={date || undefined}
                     onSelectAction={(s) => {
                       const picked = String(Array.isArray(s) ? s[0] : s || "").slice(0, 10);
                       if (picked) onChangeAction(`${picked}T${time || defaultTime}`);
                     }}
-                    onCloseAction={() => close()}
                   />
                   <div className="flex items-center gap-2 border-0 border-t border-solid border-slate-100 px-3 py-2.5">
                     <label className="flex min-w-0 flex-1 items-center gap-2 text-xs font-semibold text-slate-600">

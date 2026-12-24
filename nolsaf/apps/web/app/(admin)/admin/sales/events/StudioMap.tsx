@@ -2,11 +2,11 @@
 
 import { useEffect, useRef, useState } from "react";
 import "mapbox-gl/dist/mapbox-gl.css";
-import type { Point, Stay } from "./model";
+import { ROAD_WITHIN_M, type Point, type Road, type Stay } from "./model";
 import css from "./events-admin.module.css";
 
 export type MapPlace = { id: string; name: string; point: Point | null; open: boolean };
-type Props = { places: MapPlace[]; active: string; radiusKm: number; stays: Stay[]; look: (Point & { id: string }) | null; onPick?: (point: Point) => void; onActive: (id: string) => void };
+type Props = { places: MapPlace[]; active: string; radiusKm: number; stays: Stay[]; closeUp: boolean; road: Road; look: (Point & { id: string }) | null; onPick?: (point: Point) => void; onActive: (id: string) => void };
 
 const EAST_AFRICA: [[number, number], [number, number]] = [[28.5, -11.8], [42, 4.8]];
 
@@ -21,7 +21,7 @@ const shape = (geometry: object | null) => ({ type: "FeatureCollection", feature
  * Every city of the event on one map. The chosen one shows its pin, how far
  * guests may sleep from it, and the stays that are really there.
  */
-export default function StudioMap({ places, active, radiusKm, stays, look, onPick, onActive }: Props) {
+export default function StudioMap({ places, active, radiusKm, stays, closeUp, road, look, onPick, onActive }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const map = useRef<any>(null);
   const gl = useRef<any>(null);
@@ -51,9 +51,14 @@ export default function StudioMap({ places, active, radiusKm, stays, look, onPic
         made.touchZoomRotate.disableRotation();
         made.on("load", () => {
           if (gone) return;
+          // Seen from above when close, so the gate or the start line can be pointed at.
+          made.addSource("above", { type: "raster", url: "mapbox://mapbox.satellite", tileSize: 256 });
+          made.addLayer({ id: "above", type: "raster", source: "above", layout: { visibility: "none" } }, made.getStyle().layers.find((l: any) => l.type === "symbol")?.id);
+          made.addSource("gap", { type: "geojson", data: shape(null) });
           made.addSource("reach", { type: "geojson", data: shape(null) });
           made.addLayer({ id: "reach-fill", type: "fill", source: "reach", paint: { "fill-color": "#02665e", "fill-opacity": 0.07 } });
           made.addLayer({ id: "reach-line", type: "line", source: "reach", paint: { "line-color": "#02665e", "line-width": 1.5, "line-dasharray": [3, 2] } });
+          made.addLayer({ id: "gap", type: "line", source: "gap", layout: { "line-cap": "round" }, paint: { "line-color": "#fff", "line-width": 3, "line-dasharray": [0.4, 2] } });
           made.addSource("stays", { type: "geojson", data: shape(null) });
           made.addLayer({ id: "stays", type: "circle", source: "stays", paint: { "circle-radius": ["case", ["==", ["get", "choice"], "FEATURED"], 8, 6], "circle-color": ["case", ["==", ["get", "choice"], "HIDDEN"], "#a3a3a3", "#02665e"], "circle-stroke-color": "#fff", "circle-stroke-width": 2 } });
           const tip = new gl.current.Popup({ closeButton: false, closeOnClick: false, offset: 10 });
@@ -90,8 +95,16 @@ export default function StudioMap({ places, active, radiusKm, stays, look, onPic
 
   useEffect(() => {
     if (!ready) return;
-    map.current.getSource("reach").setData(shape(point && here?.open ? { type: "Polygon", coordinates: [ring(point, radiusKm)] } : null));
-  }, [ready, point, radiusKm, here?.open]);
+    map.current.getSource("reach").setData(shape(point && here?.open ? { type: "Polygon", coordinates: [ring(point, closeUp ? ROAD_WITHIN_M / 1000 : radiusKm)] } : null));
+    map.current.setLayoutProperty("above", "visibility", closeUp ? "visible" : "none");
+    map.current.setPaintProperty("reach-line", "line-color", closeUp ? "#fff" : "#02665e");
+  }, [ready, point, radiusKm, here?.open, closeUp]);
+
+  // From the pin to where a car can stop.
+  useEffect(() => {
+    if (!ready) return;
+    map.current.getSource("gap").setData(shape(closeUp && point && road ? { type: "LineString", coordinates: [[point.longitude, point.latitude], road.at] } : null));
+  }, [ready, closeUp, point, road]);
 
   useEffect(() => {
     if (!ready) return;
@@ -104,11 +117,11 @@ export default function StudioMap({ places, active, radiusKm, stays, look, onPic
   useEffect(() => {
     if (!ready) return;
     if (lat != null && lng != null) {
-      const edge = ring({ latitude: lat, longitude: lng }, radiusKm);
-      map.current.fitBounds([[edge[36][0], edge[54][1]], [edge[0][0], edge[18][1]]], { padding: 46, duration: 900, maxZoom: 14 });
+      const edge = ring({ latitude: lat, longitude: lng }, closeUp ? 0.16 : radiusKm);
+      map.current.fitBounds([[edge[36][0], edge[54][1]], [edge[0][0], edge[18][1]]], { padding: 46, duration: 900, maxZoom: closeUp ? 17.5 : 14 });
     } else if (seek) map.current.flyTo({ center: [seek.longitude, seek.latitude], zoom: 11.5, duration: 1100 });
     else map.current.fitBounds(EAST_AFRICA, { padding: 30, duration: 700 });
-  }, [ready, lat, lng, radiusKm, seek]);
+  }, [ready, lat, lng, radiusKm, closeUp, seek]);
 
   return (
     <div className={css.mapBox}>

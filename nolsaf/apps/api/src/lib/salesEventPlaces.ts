@@ -62,7 +62,7 @@ export async function placesOf(db: any, eventIds: number[]): Promise<Map<number,
 
 export const placeView = (place: EventPlace) => ({
   slug: place.slug, country: place.country, countryName: countryNameOf(place.country) ?? place.country, region: place.region, venue: place.venue,
-  open: countryOpen(place.country), days: keyDays(place.days),
+  open: countryOpen(place.country), days: keyDays(place.days), radiusKm: Number(place.radiusKm) || 15,
 });
 
 /** "Nairobi", "Arusha and Zanzibar", "Nairobi, Arusha and 4 more". */

@@ -264,6 +264,20 @@ export const limitPlanRequestMessages = rateLimit({
   message: { error: "Too many messages. Please wait a moment before sending another message." },
 });
 
+// Group stay requests: each one saves a list of people and asks owners to bid, so one account sends a few an hour.
+export const limitGroupStayRequests = rateLimit({
+  windowMs: 60 * 60_000,
+  limit: 6,
+  standardHeaders: true,
+  legacyHeaders: false,
+  skipFailedRequests: true,
+  message: { success: false, error: "You have sent several requests in the last hour. Please wait a while before sending another one." },
+  keyGenerator: (req) => {
+    const userId = (req as any).user?.id;
+    return userId ? `group-stay-request:${userId}` : req.ip || req.socket.remoteAddress || "unknown";
+  },
+});
+
 // Rate limiter for owner group stay messages (prevents spam/abuse)
 export const limitOwnerGroupStayMessages = rateLimit({
   windowMs: 60_000, // 1 minute

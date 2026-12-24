@@ -171,6 +171,8 @@ export default function ResetPasswordPage() {
   const title = firstPassword ? (operatorSetup ? "Set up your operator account" : "Create your password") : "Choose a new password";
   const loginHref = `/account/login${next ? `?next=${encodeURIComponent(next)}` : ""}`;
 
+  const forgotHref = `/account/forgot-password${next ? `?next=${encodeURIComponent(next)}` : ""}`;
+
   const onSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
@@ -242,7 +244,7 @@ export default function ResetPasswordPage() {
             <p className="m-0 text-[13px] text-slate-500">Checking your link</p>
           </div>
         ) : link.state === "invalid" ? (
-          <InvalidLink reason={link.reason} isOnboarding={isOnboarding} loginHref={loginHref} />
+          <InvalidLink reason={link.reason} isOnboarding={isOnboarding} loginHref={loginHref} forgotHref={forgotHref} />
         ) : link.state === "valid" && done ? (
           <AuthStatusCard
             icon={done === "already_set" ? KeyRound : CheckCircle2}
@@ -255,7 +257,7 @@ export default function ResetPasswordPage() {
                   : "Other devices were signed out."
             }
             primary={{ label: "Go to sign in", onClick: () => router.push(loginHref) }}
-            secondary={done === "already_set" ? { label: "Forgot it? Reset", href: "/account/forgot-password" } : undefined}
+            secondary={done === "already_set" ? { label: "Forgot it? Reset", href: forgotHref } : undefined}
           >
             {link.login && (
               <div className="flex items-center justify-between gap-3 rounded-md bg-slate-50 px-3 py-2 text-[12.5px]">
@@ -525,10 +527,12 @@ function InvalidLink({
   reason,
   isOnboarding,
   loginHref,
+  forgotHref,
 }: {
   reason: "missing" | "invalid" | "expired" | "unavailable";
   isOnboarding: boolean;
   loginHref: string;
+  forgotHref: string;
 }) {
   const copy = {
     expired: { icon: Clock, title: "Link expired", line: isOnboarding ? "Setup links work for a limited time." : "Reset links work for a limited time." },
@@ -541,7 +545,7 @@ function InvalidLink({
     ? { label: "Reload", onClick: () => window.location.reload() }
     : isOnboarding
       ? { label: "Ask for a new link", href: "mailto:partners@nolsaf.com?subject=New%20password%20setup%20link", external: true }
-      : { label: "Send a new link", href: "/account/forgot-password" };
+      : { label: "Send a new link", href: forgotHref };
 
   return (
     <AuthStatusCard

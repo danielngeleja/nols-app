@@ -18,7 +18,8 @@ import DriverGetAppScreen from "@/components/driver/DriverGetAppScreen";
 import ResetSteps from "@/components/auth/ResetSteps";
 import SignInSecurityPrompt, { type SecurityPromptKind } from "@/components/auth/SignInSecurityPrompt";
 import { formatOtpCountdown, getOtpRetryAfterSeconds, getOtpSendErrorMessage } from "@/lib/otpRateLimit";
-import { CountryCodePicker, joinPhoneByCountry, stripTrunkZero, getPhoneLengthHint, getPhoneMaxLength, getPhonePlaceholder, isPhoneLengthValid, sanitizePhoneInput } from "@/components/auth/phoneCountry";
+import { CountryCodePicker, joinPhoneByCountry, stripTrunkZero, getPhoneLengthHint, getPhoneMaxLength, getPhonePlaceholder, isPhoneLengthValid, sanitizePhoneInput, splitPhoneByCountry } from "@/components/auth/phoneCountry";
+import { isBookingReturn, linkBookingTabs, readBookingDetails, secureAccountHref } from "@/lib/bookingDetails";
 
 function useSecondCountdown() {
   const [seconds, setSeconds] = useState(0);
@@ -97,6 +98,12 @@ export default function RegisterPage() {
     if (!v) return undefined;
     if (!v.startsWith('/') || v.startsWith('//')) return undefined;
     return v;
+  };
+
+  /** A new password keeps the way back too. */
+  const withNext = (link: string) => {
+    const back = safeNextPath(nextParamRaw);
+    return back ? `${link}${link.includes('?') ? '&' : '?'}next=${encodeURIComponent(back)}` : link;
   };
 
   // Register state
@@ -353,6 +360,26 @@ export default function RegisterPage() {
     setRegisterEmail(emailParam);
     setRegisterMethod('email');
   }, [emailParam]);
+
+  // A password link from an email opens in another tab: the tab left behind hands over what was typed.
+  useEffect(() => (isBookingReturn(nextParamRaw) ? linkBookingTabs(nextParamRaw) : undefined), [nextParamRaw]);
+
+  // Sent here from a booking: the number and email typed there are offered, so they are not typed twice.
+  useEffect(() => {
+    if (!isBookingReturn(nextParamRaw)) return;
+    const guest = readBookingDetails()?.guest;
+    if (guest?.email) {
+      setRegisterEmail((v) => v || guest.email);
+      setForgotEmail((v) => v || guest.email);
+      setLoginIdentifier((v) => v || guest.email);
+    }
+    if (!guest?.phone) return;
+    const { code, national } = splitPhoneByCountry(guest.phone);
+    setCountryCode(code);
+    setPhone((v) => v || national);
+    setLoginCountryCode(code);
+    setLoginPhone((v) => v || national);
+  }, [nextParamRaw]);
 
   useEffect(() => {
     setBlockedAccount(null);
@@ -1449,7 +1476,7 @@ export default function RegisterPage() {
                           }
                           saveAuthToken(data.token);
                           if ((data as any)?.mfaSetupRequired) {
-                            window.location.replace('/account/secure-your-account');
+                            window.location.replace(secureAccountHref(nextParamRaw));
                             return;
                           }
                           await redirectAfterAuth((data as any)?.user?.role);
@@ -1541,7 +1568,7 @@ export default function RegisterPage() {
                           if (response.status === 200) {
                             saveAuthToken(response.data?.token);
                             if (response.data?.mfaSetupRequired) {
-                              window.location.replace('/account/secure-your-account');
+                              window.location.replace(secureAccountHref(nextParamRaw));
                               return;
                             }
                             // Auth cookie is set httpOnly by the API; redirect to authenticated area.
@@ -1753,10 +1780,10 @@ export default function RegisterPage() {
         setForgotResetToken(data.resetToken || '');
         setForgotStep('sent');
         // Use the link from API which includes both token and id
-        router.push(data.link);
+        router.push(withNext(data.link));
       } else if (data.resetToken && data.user && data.user.id) {
         // Fallback: construct the link ourselves if API doesn't provide it
-        router.push(`/account/reset-password?token=${data.resetToken}&id=${data.user.id}&method=otp`);
+        router.push(withNext(`/account/reset-password?token=${data.resetToken}&id=${data.user.id}&method=otp`));
       } else {
         throw new Error('Failed to get reset token');
       }
@@ -1778,7 +1805,7 @@ export default function RegisterPage() {
       const resp = await fetch('/api/auth/forgot-password', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: forgotEmail }),
+        body: JSON.stringify({ email: forgotEmail, ...(isBookingReturn(nextParamRaw) ? { next: nextParamRaw } : {}) }),
       });
       if (!resp.ok) {
         const data = await resp.json().catch(() => ({}));

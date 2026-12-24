@@ -5,6 +5,7 @@
  * Provides endpoints for admins to search and recommend properties for group bookings.
  */
 
+import { firstNameOf } from "../lib/groupStayContacts.js";
 import { Router } from "express";
 import type { RequestHandler } from "express";
 import { requireAuth, requireRole } from "../middleware/auth.js";
@@ -432,7 +433,7 @@ router.patch("/bookings/:id/confirm-property", async (req, res) => {
           headcount: updated.headcount || 0,
           checkIn: updated.checkIn,
           checkOut: updated.checkOut,
-          customerName: updated.user?.name || "Customer",
+          customerName: firstNameOf(updated.user?.name) || "Customer",
         });
 
         // Create notification for owner
@@ -441,7 +442,7 @@ router.patch("/bookings/:id/confirm-property", async (req, res) => {
             userId: property.ownerId,
             ownerId: property.ownerId,
             title: "New Group Stay Assignment",
-            body: `You have been assigned to handle a group stay booking for ${updated.user?.name || "a customer"}. The customer has confirmed interest in your property.`,
+            body: `You have been assigned to handle a group stay booking for ${firstNameOf(updated.user?.name) || "a customer"}. The customer has confirmed interest in your property.`,
             unread: true,
             type: "group_stay",
             meta: {

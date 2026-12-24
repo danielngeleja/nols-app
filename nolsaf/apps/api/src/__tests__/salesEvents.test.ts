@@ -20,6 +20,7 @@ vi.mock("../middleware/salesWorkspace.js", () => ({
 }));
 vi.mock("../lib/redisRateLimitStore.js", () => ({ rateLimitWithRedis: () => (_q: any, _s: any, n: any) => n() }));
 vi.mock("../middleware/rateLimit.js", () => ({ limitSalesAdminRead: (_q: any, _s: any, n: any) => n(), limitSalesAdminWrite: (_q: any, _s: any, n: any) => n() }));
+vi.mock("../lib/mapbox.js", () => ({ getRouteWithTraffic: (request: any) => drives(request) }));
 vi.mock("../lib/audit.js", () => ({ audit: vi.fn() }));
 vi.mock("../lib/notifications.js", () => ({ notifyUser: h.notifyUser, notifyAdmins: h.notifyAdmins }));
 vi.mock("../lib/salesLines.js", async (original) => ({ ...(await original<any>()), partnerLines: async () => h.lines }));
@@ -98,6 +99,7 @@ beforeEach(() => {
   });
 });
 
+const drives = vi.fn(async (_request: any): Promise<any> => null);
 const open = (body: any, agent = BROWSER) => request(app).post("/api/public/event-stays/kili-run-2027/open").set("User-Agent", agent).send(body);
 
 describe("the guest page", () => {
@@ -105,6 +107,28 @@ describe("the guest page", () => {
     expect(defaultStayDates(h.event)).toEqual({ checkIn: addDays(raceDay, -1), checkOut: addDays(raceDay, 1) });
     const today = new Date(`${todayEat()}T00:00:00Z`);
     expect(defaultStayDates({ startsOn: today, endsOn: today })?.checkIn).toBe(todayEat());
+  });
+
+  it("gives the site header the next few events in short", async () => {
+    h.db.salesEvent.findMany.mockResolvedValueOnce([{ ...h.event, id: 9, slug: "no-date", startsOn: null, endsOn: null }, ...Array.from({ length: 6 }, (_, n) => ({ ...h.event, slug: `run-${n}` }))]);
+    const { body, headers } = await request(app).get("/api/public/event-stays?menu=1");
+    expect(body.total).toBe(7);
+    expect(body.items.map((e: any) => e.slug)).toEqual(["run-0", "run-1", "run-2", "run-3", "run-4"]);
+    expect(body.items[0]).toEqual({ slug: "run-0", name: "Kili run", startsOn: raceDay, endsOn: raceDay, expected: null, places: [{ region: "Kilimanjaro", countryName: "Tanzania" }] });
+    expect(headers["cache-control"]).toMatch(/max-age=300/);
+  });
+
+  it("lists the events at once and says how many stays are near when it knows", async () => {
+    h.places[0].id = 7001;
+    const list = async () => (await request(app).get("/api/public/event-stays")).body.items[0].stays;
+    expect(await list()).toBeNull();
+    await vi.waitFor(async () => expect(await list()).toBe(2));
+    const reads = h.db.property.findMany.mock.calls.length;
+    await list();
+    expect(h.db.property.findMany.mock.calls).toHaveLength(reads);
+    // A pin that moves is counted again.
+    h.places[0].radiusKm = 1;
+    expect(await list()).toBeNull();
   });
 
   it("refuses nights far from the event, backwards or not real", () => {
@@ -127,6 +151,24 @@ describe("the guest page", () => {
     const shifted = approximateCoordinates(2, h.near[1].latitude, h.near[1].longitude);
     expect(home.approximate).toBe(true);
     expect(home.km).toBe(Math.round(kmBetween(START, shifted) * 10) / 10);
+  });
+
+  it("works out the drive to the venue between our own two points, a home from its shifted one", async () => {
+    h.db.property.findFirst = vi.fn(async ({ where }: any) => h.near.find((p) => p.nrmsBookingKey === where.nrmsBookingKey) ?? null);
+    const drive = (n: number, extra = "") => request(app).get(`/api/public/event-stays/kili-run-2027/stays/stay-${h.near[n].nrmsBookingKey}/drive${extra}`);
+    expect((await drive(0)).status).toBe(503);
+    drives.mockResolvedValue({ routes: [{ distance: 3140, duration: 415, geometry: { coordinates: [[37.3404, -3.3149], [37.34, -3.3249001], [37.3404, -3.3349]] } }] });
+    expect((await drive(0, "?from=1,1&to=2,2")).body).toEqual({ km: 3.1, minutes: 7, line: [[37.3404, -3.3149], [37.34, -3.3249], [37.3404, -3.3349]] });
+    expect(drives.mock.lastCall![0]).toMatchObject({ from: { lng: h.near[0].longitude, lat: h.near[0].latitude }, to: { lng: START.longitude, lat: START.latitude } });
+    const asked = drives.mock.calls.length;
+    await drive(0);
+    expect(drives.mock.calls).toHaveLength(asked);
+    await drive(1);
+    const shifted = approximateCoordinates(2, h.near[1].latitude, h.near[1].longitude);
+    expect(drives.mock.lastCall![0].from).toEqual({ lng: shifted.longitude, lat: shifted.latitude });
+    expect((await request(app).get("/api/public/event-stays/kili-run-2027/stays")).body.stays[0].at).toEqual([shifted.longitude, shifted.latitude]);
+    // Too far to be on the page.
+    expect((await drive(2)).status).toBe(404);
   });
 
   it("puts NoLSAF's first choice on top and leaves hidden and blocked stays out", async () => {
@@ -384,6 +426,34 @@ describe("events across the region", () => {
     expect((await near({ lat: 51, lng: 0 })).status).toBe(400);
     h.user = { id: 50, role: "CUSTOMER" };
     expect((await near({})).status).toBe(403);
+  });
+
+  it("lets an event go live only when a car can come within 100 metres of its point", async () => {
+    h.user = { id: 1, role: "ADMIN" };
+    Object.assign(h.event, { status: "DRAFT" });
+    const endsAt = (north: number) => drives.mockResolvedValue({ routes: [{ distance: 900, duration: 90, geometry: { coordinates: [[37.34, -3.32], [START.longitude, START.latitude + north]] } }] });
+    const live = () => request(app).post(`/api/admin/sales/events/${KEY}/status`).send({ to: "LIVE" });
+    const road = () => request(app).get("/api/admin/sales/events/road").query({ country: "TZ", lat: START.latitude, lng: START.longitude });
+    endsAt(0.003);
+    expect((await road()).body).toMatchObject({ road: { metres: 334, at: [START.longitude, -3.3319] }, within: 100 });
+    const refused = await live();
+    expect(refused.status).toBe(409);
+    expect(refused.body.error).toMatch(/334 m from the nearest road/);
+    endsAt(0.0005);
+    expect((await live()).status).toBe(200);
+    // A road service that is down never stops the work.
+    drives.mockResolvedValue(null);
+    expect((await road()).body.road).toBeNull();
+    expect((await live()).status).toBe(200);
+    // A page already live keeps its point within the same rule, but only a moved pin is checked again.
+    h.event.status = "LIVE";
+    endsAt(0.003);
+    const edit = (latitude: number) => request(app).put(`/api/admin/sales/events/${KEY}`).send({ name: "Kili run", startsOn: raceDay, endsOn: raceDay, story: "A run around the mountain town.", places: [{ slug: "kilimanjaro", country: "TZ", region: "Kilimanjaro", venue: "Stadium", latitude, longitude: START.longitude, radiusKm: 15, days: [] }] });
+    expect((await edit(START.latitude)).status).toBe(200);
+    expect((await edit(START.latitude - 0.001)).status).toBe(409);
+    h.user = { id: 50, role: "CUSTOMER" };
+    expect((await road()).status).toBe(403);
+    drives.mockResolvedValue(null);
   });
 
   it("counts stays per city, and leaves out countries NoLSAF is not open in", async () => {

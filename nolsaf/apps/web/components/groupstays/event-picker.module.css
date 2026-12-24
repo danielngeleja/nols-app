@@ -1,0 +1,50 @@
+.road { position: relative; display: grid; gap: 8px; }
+/* The line the dates stand on. */
+.road::before { content: ""; position: absolute; left: 30px; top: 24px; bottom: 24px; border-left: 2px dotted #a9d6c9; }
+
+.stop {
+  position: relative; display: flex; align-items: center; gap: 14px; width: 100%; min-height: 60px; padding: 7px 14px 7px 9px;
+  border: 1px solid transparent; border-radius: 8px; background: transparent; color: #0f172a; font-family: inherit; text-align: left; cursor: pointer;
+  transition: background-color 180ms ease, border-color 180ms ease; animation: arrive 360ms ease-out both; animation-delay: calc(var(--n) * 60ms);
+}
+.stop:hover { background: #f3faf7; }
+.stop:focus-visible { outline: 2px solid #02665e; outline-offset: 2px; }
+.stop[aria-checked="true"] { border-color: #02665e; background: #eaf6f2; }
+
+.day {
+  display: grid; flex: none; place-content: center; width: 42px; height: 44px; border: 1px solid #b9ddd1; border-radius: 7px; background: #fff;
+  font-size: 11px; line-height: 1.15; font-weight: 600; color: #02665e; text-align: center; transition: background-color 180ms ease, color 180ms ease;
+}
+.day b { font-size: 16px; font-weight: 700; }
+.stop[aria-checked="true"] .day { border-color: #02665e; background: #02665e; color: #fff; }
+
+.words { display: grid; flex: 1; gap: 2px; min-width: 0; }
+.words b { font-size: 14px; font-weight: 700; line-height: 1.3; }
+.words small { font-size: 12.5px; line-height: 1.35; color: #64748b; }
+
+.tick { display: grid; flex: none; place-items: center; width: 20px; height: 20px; border: 1.5px solid #cbd5e1; border-radius: 50%; background: #fff; color: transparent; }
+.tick svg { width: 12px; height: 12px; stroke-width: 3; }
+.stop[aria-checked="true"] .tick { border-color: #02665e; background: #02665e; color: #fff; }
+
+.reach { display: flex; align-items: center; gap: 14px; margin: 12px 0 0; padding: 0 10px; font-size: 13px; line-height: 1.4; color: #334155; animation: arrive 260ms ease-out both; }
+.reach b { color: #02665e; }
+.reach > span:first-child { position: relative; display: grid; flex: none; place-items: center; width: 42px; height: 34px; color: #02665e; }
+.reach svg { width: 18px; height: 18px; }
+/* The circle around the venue. */
+.reach > span:first-child::after { content: ""; position: absolute; inset: 0 4px; border: 1.5px solid #7fe0c8; border-radius: 50%; animation: reach 2.6s ease-out infinite; }
+
+.foot { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 16px; margin-top: 10px; padding-top: 10px; border-top: 1px solid #eef2f1; }
+.foot button { display: inline-flex; align-items: center; gap: 4px; min-height: 32px; padding: 0; border: 0; background: none; font: 600 13px/1.3 inherit; font-family: inherit; color: #02665e; cursor: pointer; }
+.foot button:hover { text-decoration: underline; }
+.foot svg { width: 15px; height: 15px; }
+.foot button:last-child { margin-left: auto; }
+
+.wait { position: relative; height: 60px; border-radius: 8px; background: #f1f7f5; animation: wait 1.2s ease-in-out infinite alternate; }
+
+@keyframes arrive { from { opacity: 0; transform: translateY(6px); } }
+@keyframes reach { from { transform: scale(0.45); opacity: 1; } to { transform: scale(1); opacity: 0; } }
+@keyframes wait { to { opacity: 0.5; } }
+@media (prefers-reduced-motion: reduce) {
+  .stop, .reach, .wait { animation: none; }
+  .reach > span:first-child::after { animation: none; }
+}

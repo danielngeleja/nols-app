@@ -15,12 +15,15 @@ export function regionOfTown(town: string | null | undefined, regions: Region[])
   return null;
 }
 
-export function groupStayPath({ place, checkIn, checkOut, people, type }: { place?: { region: string; district?: string } | null; checkIn?: string; checkOut?: string; people?: number; type?: string }): string {
+/** `share`: people in a room, so both pages count the same rooms. `back`: the event page to return to. */
+export function groupStayPath({ place, checkIn, checkOut, people, share, type, back }: { place?: { region: string; district?: string } | null; checkIn?: string; checkOut?: string; people?: number; share?: number; type?: string; back?: string }): string {
   const params = new URLSearchParams();
   if (place) params.set("region", place.region);
   if (place?.district) params.set("district", place.district);
   if (checkIn && checkOut) { params.set("checkIn", checkIn); params.set("checkOut", checkOut); }
   if (people) params.set("people", String(people));
+  if (share) params.set("share", String(share));
   if (type) params.set("type", type);
+  if (back) params.set("returnTo", back);
   return `/public/group-stays?${params}#group-stay-builder`;
 }

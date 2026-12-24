@@ -188,7 +188,7 @@ router.get(
 );
 
 // ── JWT helpers ───────────────────────────────────────────────────────────────
-function signTourBookingAccessToken(tourBookingId: number): string {
+export function signTourBookingAccessToken(tourBookingId: number): string {
   return jwt.sign(
     { typ: "TOUR_BOOKING_ACCESS", tourBookingId },
     publicLinkSigningSecret("tour_booking_secret_missing"),
@@ -559,6 +559,7 @@ router.get(
         paidAt: true,
         operatorSnapshot: true,
         createdAt: true,
+        customerId: true,
       },
     });
 
@@ -589,10 +590,18 @@ router.get(
         payerPhone: booking.payerPhone,
         paidAt: booking.paidAt,
         operatorSnapshot: booking.operatorSnapshot,
+        // Booked signed out: the page asks for the account, because the voucher opens only from one.
+        needsAccount: booking.customerId === null,
       },
     });
   }),
 );
+
+/** A tour booked signed out goes to the account that pays for it, like a stay. One that already has an owner is never moved. */
+async function giveTourToPayer(id: number, userId: unknown) {
+  if (typeof userId !== "number") return;
+  await prisma.tourBooking.updateMany({ where: { id, customerId: null, paidAt: null, paymentStatus: { not: "PAID" } }, data: { customerId: userId } });
+}
 
 // ── POST /:id/initiate-payment ────────────────────────────────────────────────
 
@@ -662,6 +671,7 @@ router.post(
     });
 
     if (!booking) return res.status(404).json({ ok: false, error: "not_found" });
+    await giveTourToPayer(id, req.user?.id);
 
     if (booking.paymentStatus === "PAID" || booking.paidAt) {
       return res.status(400).json({ ok: false, error: "already_paid", message: "This booking is already paid." });
@@ -853,6 +863,7 @@ router.post(
     });
 
     if (!booking) return res.status(404).json({ ok: false, error: "not_found" });
+    await giveTourToPayer(id, req.user?.id);
     if (booking.paymentStatus === "PAID" || booking.paidAt)
       return res.status(400).json({ ok: false, error: "already_paid", message: "This booking is already paid." });
     if (!isDraftPaymentAccessActive(booking.createdAt))
@@ -974,6 +985,7 @@ router.post(
     });
 
     if (!booking) return res.status(404).json({ ok: false, error: "not_found" });
+    await giveTourToPayer(id, req.user?.id);
     if (booking.paymentStatus === "PAID" || booking.paidAt)
       return res.status(400).json({ ok: false, error: "already_paid", message: "This booking is already paid." });
     if (!isDraftPaymentAccessActive(booking.createdAt))

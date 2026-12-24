@@ -12,6 +12,7 @@ import { extractPublicKeyFromSlug } from "./publicPropertyKey.js";
 import { discountedNightlyNet, roomDiscountPercent } from "./roomDiscount.js";
 import { existingRoomCode, roomTypeNameFor, roomsSpecEntries } from "./roomSelectionCode.js";
 import { approximateCoordinates, hasPublicExactLocation } from "./propertyLocationPrivacy.js";
+import { getRouteWithTraffic } from "./mapbox.js";
 import { homeUnits } from "./homeSizes.js";
 import { blockedPickIds, lowRatedAmong } from "./salesDistributionReferral.js";
 import { REPEAT_OPEN_WINDOW_MS, bookingOutcome } from "./salesDistribution.js";
@@ -162,6 +163,36 @@ export async function staysNearPlace(db: any, place: any, options: { only?: numb
     .sort((a, b) => Number(b.choice === "FEATURED") - Number(a.choice === "FEATURED") || a.km - b.km || b.property.id - a.property.id);
 }
 
+const counted = new Map<string, { at: number; ids: number[] }>();
+let counting = false;
+const COUNT_FOR_MS = 3_600_000, MAX_COUNTED = 2000;
+const countKey = (place: any) => `${place.id}:${place.latitude}:${place.longitude}:${place.radiusKm}`;
+
+/**
+ * How many stays are near an event, for the list of events: null until counted. Nobody waits for it;
+ * a reading starts the next count in the background, one place after another.
+ */
+export function staysNearEvent(places: any[]): number | null {
+  const known = places.filter((p) => p.latitude != null && countryOpen(p.country)).map((p) => counted.get(countKey(p)));
+  return known.some((k) => !k) ? null : new Set(known.flatMap((k) => k!.ids)).size;
+}
+export async function countStaysNear(db: any, places: any[]): Promise<void> {
+  if (counting) return;
+  counting = true;
+  try {
+    for (const place of places) {
+      if (place.latitude == null || !countryOpen(place.country)) continue;
+      const key = countKey(place), known = counted.get(key);
+      if (known && Date.now() - known.at < COUNT_FOR_MS) continue;
+      const ids = (await staysNearPlace(db, place, { count: true })).map((row) => row.property.id);
+      if (counted.size >= MAX_COUNTED) counted.delete(counted.keys().next().value!);
+      counted.set(key, { at: Date.now(), ids });
+    }
+  } catch (error) {
+    console.warn("[sales-events] stays near events were not counted:", (error as any)?.message);
+  } finally { counting = false; }
+}
+
 /** The lowest nightly price still free on these nights, as the guest pays it. */
 export function guestNightlyFrom(property: any, answer: StayAvailability, systemCommission: number): number | null {
   const free = homeUnits(property)
@@ -256,7 +287,7 @@ export async function eventStayCards(db: any, place: any, dates: NonNullable<Ret
     freeStays(rows.map((row) => row.property), dates.range),
     db.systemSetting.findUnique({ where: { id: 1 }, select: { commissionPercent: true } }),
   ]);
-  return rows.flatMap(({ property, km, approximate, choice }) => {
+  return rows.flatMap(({ property, at, km, approximate, choice }) => {
     const answer = free.get(property.id);
     const nightly = answer ? guestNightlyFrom(property, answer, Number(settings?.commissionPercent ?? 0)) : null;
     if (!nightly) return [];
@@ -266,11 +297,64 @@ export async function eventStayCards(db: any, place: any, dates: NonNullable<Ret
       type: String(property.type || ""),
       area: [...new Set([property.ward, property.city || property.district || property.regionName].filter(Boolean))].join(", "),
       image: pickImages({ images: property.images, photos: property.photos, limit: 1 })[0] ?? null,
+      // For the map: a private home gives its shifted point, as on its own page.
+      at: onMap(at),
       km, approximate, first: choice === "FEATURED",
       currency: property.currency || "TZS",
       total: Math.round(nightly * dates.nights * 100) / 100,
     }];
   });
+}
+
+/** Longitude first, as maps read it. */
+export const onMap = (point: { latitude: unknown; longitude: unknown }): [number, number] => [Number(point.longitude), Number(point.latitude)];
+
+export type StayDrive = { km: number; minutes: number; line: Array<[number, number]> };
+const knownDrives = new Map<string, { at: number; drive: StayDrive }>();
+const KEEP_DRIVE_MS = 24 * 3_600_000, MAX_DRIVES = 500;
+
+/**
+ * The drive from a stay of this page to the venue on an ordinary day. Both ends are ours, never the
+ * caller's, so this cannot be used as a free route service; a private home starts from its shifted point.
+ * Null when the stay is not on the page, "none" when no road was found.
+ */
+export async function eventStayDrive(db: any, place: any, slug: string): Promise<StayDrive | "none" | null> {
+  const key = extractPublicKeyFromSlug(slug);
+  const property = key ? await db.property.findFirst({ where: { nrmsBookingKey: key, status: "APPROVED", rentalMode: "NIGHTLY" }, select: { id: true } }) : null;
+  const [near] = property ? await staysNearPlace(db, place, { only: property.id }) : [];
+  if (!near) return null;
+  const from = onMap(near.at), to = onMap(place), pair = `${from}:${to}`;
+  const known = knownDrives.get(pair);
+  if (known && Date.now() - known.at < KEEP_DRIVE_MS) return known.drive;
+  const answer = await getRouteWithTraffic({ from: { lng: from[0], lat: from[1] }, to: { lng: to[0], lat: to[1] }, profile: "driving", alternatives: false });
+  const route = answer?.routes[0], points = route?.geometry?.coordinates;
+  if (!route || !Array.isArray(points) || points.length < 2) return "none";
+  const drive: StayDrive = {
+    km: Math.round(route.distance / 100) / 10, minutes: Math.max(1, Math.round(route.duration / 60)),
+    line: points.map(([lng, lat]: [number, number]) => [Number(lng.toFixed(5)), Number(lat.toFixed(5))]),
+  };
+  if (knownDrives.size >= MAX_DRIVES) knownDrives.delete(knownDrives.keys().next().value!);
+  knownDrives.set(pair, { at: Date.now(), drive });
+  return drive;
+}
+
+/** A car must be able to come this close to an event's point, or directions end in the wrong place. */
+export const ROAD_WITHIN_M = 100;
+const ROAD_WAIT_MS = 6000;
+
+/** Where a car can really stop for this point, and how far that is from it. Null when the road service did not answer. */
+export async function roadNear(point: { latitude: number; longitude: number }): Promise<{ metres: number; at: [number, number] } | null> {
+  const to = { lng: point.longitude, lat: point.latitude };
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  // Any drive to the point ends where the road does, so a short one from the north is enough.
+  const answer = await Promise.race([
+    getRouteWithTraffic({ from: { lng: to.lng, lat: to.lat + 0.01 }, to, profile: "driving", alternatives: false }).catch(() => null),
+    new Promise<null>((done) => { timer = setTimeout(() => done(null), ROAD_WAIT_MS); }),
+  ]).finally(() => clearTimeout(timer));
+  const end = answer?.routes[0]?.geometry?.coordinates?.at(-1);
+  if (!Array.isArray(end) || !end.every(Number.isFinite)) return null;
+  const at: [number, number] = [Number(end[0].toFixed(6)), Number(end[1].toFixed(6))];
+  return { metres: Math.round(kmBetween(point, { latitude: at[1], longitude: at[0] }) * 1000), at };
 }
 
 type EventTour = TourCard & { fromCollection: boolean };

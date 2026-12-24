@@ -4,6 +4,7 @@ import { prisma } from "@nolsaf/prisma";
 import { requireAuth, requireRole, type AuthedRequest } from "../middleware/auth.js";
 import { asyncHandler } from "../middleware/errorHandler.js";
 import { notifyAgencyPartnerAboutGroup } from "../lib/salesAgencyGroups.js";
+import { eventsOfGroups, kmFromEvent } from "../lib/groupStayEvent.js";
 import type { RequestHandler } from "express";
 
 const router = Router();
@@ -155,13 +156,22 @@ router.get("/available", asyncHandler(async (req: Request, res: Response) => {
   const take = pageSizeNum;
 
   try {
+    // A request for an event is only for owners within its distance; the others never see it.
+    const openIds = (await prisma.groupBooking.findMany({ where, select: { id: true } })).map((gb: { id: number }) => gb.id);
+    const events = await eventsOfGroups(prisma, openIds);
+    const own = events.size ? await prisma.property.findMany({ where: { ownerId, status: "APPROVED" }, select: { id: true, type: true, latitude: true, longitude: true } }) : [];
+    const distances = new Map([...events].map(([id, event]) => [id, own.flatMap((property: any) => {
+      const km = kmFromEvent(event, property);
+      return km == null ? [] : [{ propertyId: property.id as number, km }];
+    })]));
+    const tooFar = [...events].filter(([id, event]) => !distances.get(id)!.some((d) => d.km <= event.radiusKm)).map(([id]) => id);
+    if (tooFar.length) where.id = { notIn: tooFar };
+
     const [items, total] = await Promise.all([
       prisma.groupBooking.findMany({
         where,
+        // Who the guest is stays out: an owner learns that once chosen, on the assigned group stay.
         include: {
-          user: {
-            select: { id: true, name: true, email: true, phone: true },
-          },
           claims: {
             select: {
               id: true,
@@ -241,12 +251,15 @@ router.get("/available", asyncHandler(async (req: Request, res: Response) => {
         toRegion: gb.toRegion,
         toDistrict: gb.toDistrict,
         toLocation: gb.toLocation,
+        event: events.has(gb.id) ? {
+          name: events.get(gb.id)!.name, region: events.get(gb.id)!.region, venue: events.get(gb.id)!.venue, radiusKm: events.get(gb.id)!.radiusKm,
+          distances: distances.get(gb.id)!.map((d) => ({ propertyId: d.propertyId, km: Math.round(d.km * 10) / 10, inRange: d.km <= events.get(gb.id)!.radiusKm })),
+        } : null,
         checkIn: gb.checkIn,
         checkOut: gb.checkOut,
         status: gb.status,
         totalAmount: gb.totalAmount,
         currency: gb.currency,
-        user: gb.user,
         ownerClaims: ownerClaims,
         otherClaims: otherClaims,
         hasOwnerClaim: hasOwnerClaim,
@@ -406,6 +419,8 @@ router.post("/", asyncHandler(async (req: Request, res: Response) => {
           district: true,
           services: true,
           hotelStar: true,
+          latitude: true,
+          longitude: true,
         },
       });
 
@@ -426,21 +441,27 @@ router.post("/", asyncHandler(async (req: Request, res: Response) => {
         throw new HttpError(400, `This property type does not match the requested accommodation type (${groupBooking.accommodationType}).`);
       }
 
-      // 3) Location must match the requested destination (region + optional district).
+      // 3) Location: near the venue for an event, else the requested region + optional district.
+      const event = (await eventsOfGroups(tx, [groupBooking.id])).get(groupBooking.id);
+      if (event) {
+        const km = kmFromEvent(event, property);
+        if (km == null) throw new HttpError(400, "This property has no point on the map. Add its location before making an offer.");
+        if (km > event.radiusKm) throw new HttpError(400, `This property is ${km.toFixed(1)} km from ${event.name}. Offers are taken from stays within ${event.radiusKm} km of the venue.`);
+      }
       const bookingRegion = normalizeText(groupBooking.toRegion);
       const bookingDistrict = normalizeDistrictName(groupBooking.toDistrict);
       const propertyRegion = normalizeText(property.regionName);
       const propertyDistrict = normalizeDistrictName(property.district);
 
-      if (!propertyRegion) {
+      if (!event && !propertyRegion) {
         throw new HttpError(400, "This property is missing a region. Please complete the property location details before claiming.");
       }
 
-      if (bookingRegion && propertyRegion !== bookingRegion) {
+      if (!event && bookingRegion && propertyRegion !== bookingRegion) {
         throw new HttpError(400, "This property is not in the requested destination region.");
       }
 
-      if (bookingDistrict) {
+      if (!event && bookingDistrict) {
         if (!propertyDistrict) {
           throw new HttpError(400, "This property is missing a district. Please complete the property location details before claiming.");
         }
@@ -601,9 +622,6 @@ router.get("/my-claims", asyncHandler(async (req: Request, res: Response) => {
               toRegion: true,
               checkIn: true,
               checkOut: true,
-              user: {
-                select: { id: true, name: true, email: true, phone: true },
-              },
             },
           },
           property: {

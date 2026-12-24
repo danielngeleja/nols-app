@@ -270,7 +270,8 @@ events are listed at `/public/events`.
 - **Admin screen:** a timeline of what is coming, then each event with the stays
   its cities really have. The studio asks for the event, dates and cities; the
   guest page and a map show the result while it is typed, and stays are counted
-  around the pin before anything is saved. Events we know are coming
+  around the pin before anything is saved. Directions end at the pin, so an
+  event goes live only when a car can come within 100 m of it. Events we know are coming
   (`STARTERS` in the page's `model.ts`) fill in a draft only: a person places
   the pins and checks dates and venues with the organiser.
 - **Which stays:** approved nightly stays within the chosen distance with a room
@@ -292,6 +293,19 @@ events are listed at `/public/events`.
   booking when it is made. Everything goes through the same switch, cap and
   review queue.
 - Tours on the page credit a partner only when the tour is in their collection.
+
+### Group requests for an event
+
+A guest who comes from an event page, or whose group is of the kind "Event",
+picks a listed event instead of a region (`components/groupstays/EventPicker.tsx`).
+"My event is not here" brings the region fields back. The request keeps its
+event and city in `group_booking_event` (migration
+`20261224090000_group_booking_event`, one new table, prepared, not applied).
+
+Once an admin opens it for offers, only owners with an approved property within
+the city's `radiusKm` of the venue see it, and the same distance decides whether
+an offer is taken; the region and district are not compared
+(`lib/groupStayEvent.ts`). Requests without an event keep the region rule.
 
 ## One referral system
 

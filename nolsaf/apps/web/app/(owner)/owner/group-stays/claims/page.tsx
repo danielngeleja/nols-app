@@ -16,12 +16,13 @@ type AvailableGroupStay = {
   toRegion: string;
   toDistrict?: string | null;
   toLocation?: string | null;
+  /** A group going to a listed event: how far each of the owner's properties is from its venue. */
+  event?: { name: string; region: string; venue: string | null; radiusKm: number; distances: Array<{ propertyId: number; km: number; inRange: boolean }> } | null;
   checkIn: string | null;
   checkOut: string | null;
   status: string;
   totalAmount: number | null;
   currency: string;
-  user: { id: number; name: string; email: string; phone: string | null } | null;
   existingClaimsCount: number;
   ownerClaims?: Array<{
     id: number;
@@ -202,7 +203,15 @@ function marketOf(gs: AvailableGroupStay) {
 }
 
 function placeOf(gs: AvailableGroupStay): string {
+  if (gs.event) return `${gs.event.name}, ${gs.event.region}`;
   return [gs.toLocation, gs.toDistrict, gs.toRegion].filter(Boolean).map((p) => placeName(p as string)).slice(0, 2).join(", ") || placeName(gs.toRegion);
+}
+
+/** How close this owner is to the venue of an event group. */
+function nearestOf(gs: AvailableGroupStay): string | null {
+  if (!gs.event?.distances.length) return null;
+  const km = Math.min(...gs.event.distances.map((d) => d.km));
+  return `${km > 0 ? `${km} km` : "A few steps"} from ${gs.event.venue ?? "the venue"}`;
 }
 
 /** Plain reasons a property cannot host this group. Mirrors the server checks. */
@@ -210,9 +219,14 @@ function reasonsFor(property: Property, gs: AvailableGroupStay): string[] {
   const reasons: string[] = [];
   if (!propertyAllowsGroupStay(property)) reasons.push("Group stays are not switched on for this property");
   if (!isAccommodationCompatible(gs.accommodationType, property.type)) reasons.push(`It is a ${describeAccommodationType(property.type)}; the group asked for a ${describeAccommodationType(gs.accommodationType)}`);
-  const region = normalizeText(gs.toRegion);
+  if (gs.event) {
+    const from = gs.event.distances.find((d) => d.propertyId === property.id);
+    if (!from) reasons.push("The property has no point on the map");
+    else if (!from.inRange) reasons.push(`It is ${from.km} km from ${gs.event.name}; offers are taken within ${gs.event.radiusKm} km of the venue`);
+  }
+  const region = gs.event ? "" : normalizeText(gs.toRegion);
   if (region && normalizeText(property.regionName) !== region) reasons.push(`It is in ${property.regionName || "another region"}; the group is going to ${placeName(gs.toRegion)}`);
-  const district = normalizeDistrictName(gs.toDistrict);
+  const district = gs.event ? "" : normalizeDistrictName(gs.toDistrict);
   if (district) {
     const own = normalizeDistrictName(property.district);
     if (!own) reasons.push("The property has no district on record");
@@ -383,6 +397,7 @@ export default function OwnerClaimBookingPage() {
 
                   <ul className="m-0 mt-3 flex list-none flex-wrap gap-1.5 p-0">
                     <li className="inline-flex items-center gap-1 rounded-md bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 ring-1 ring-inset ring-slate-200"><Building2 className="h-3 w-3" aria-hidden />{humanize(gs.accommodationType) || "Any stay"}</li>
+                    {nearestOf(gs) ? <li className="inline-flex min-w-0 items-center gap-1 rounded-md bg-[#eaf6f2] px-2.5 py-1 text-[11px] font-semibold text-[#02665e] ring-1 ring-inset ring-[#b9ddd1]"><MapPin className="h-3 w-3 shrink-0" aria-hidden />{nearestOf(gs)}</li> : null}
                     {gs.minHotelStar ? <li className="inline-flex items-center gap-1 rounded-md bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 ring-1 ring-inset ring-slate-200"><Star className="h-3 w-3" aria-hidden />{gs.minHotelStar} stars or more</li> : null}
                     {gs.minDiscountPercent ? <li className="inline-flex items-center gap-1 rounded-md bg-violet-50 px-2.5 py-1 text-[11px] font-semibold text-violet-800 ring-1 ring-inset ring-violet-200"><Percent className="h-3 w-3" aria-hidden />At least {gs.minDiscountPercent}% off</li> : null}
                   </ul>

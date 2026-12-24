@@ -42,7 +42,7 @@ export default function Greeting({ name, answers }: { name: string; answers: str
       later(on, READ);
     };
     const on = () => {
-      if (document.hidden || box.current?.matches(":hover")) return later(on, 600);
+      if (document.hidden || box.current?.matches(":hover, [data-rest] *")) return later(on, 600);
       if (Date.now() - askedAt >= ASK_EVERY) return ask();
       if (count.current < 2) return later(on, READ);
       say((line + 1) % count.current);

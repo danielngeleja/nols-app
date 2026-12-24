@@ -2,10 +2,10 @@
 import type { Tour } from "@/app/public/sales-partner/[code]/TourCard";
 
 export type KeyDay = { on: string; label: string };
-export type EventPlace = { slug: string; country: string; countryName: string; region: string; venue: string | null; open: boolean; days: KeyDay[] };
+export type EventPlace = { slug: string; country: string; countryName: string; region: string; venue: string | null; open: boolean; days: KeyDay[]; radiusKm?: number };
 export type EventBasics = { slug: string; name: string; story: string | null; officialUrl: string | null; startsOn: string | null; endsOn: string | null; expected: string | null; places: EventPlace[] };
 export type EventInfo = EventBasics & { ended: boolean };
-export type EventStay = { slug: string; title: string; type: string; area: string; image: string | null; km: number; approximate: boolean; first: boolean; currency: string; total: number };
+export type EventStay = { slug: string; title: string; type: string; area: string; image: string | null; at?: [number, number]; km: number; approximate: boolean; first: boolean; currency: string; total: number };
 export type EventTour = Tour & { fromCollection: boolean };
 /** `city`: the place on show. `dates` is null while the event has none; `roomsOpenOn` is set while rooms are not open yet. */
 export type EventPage = { event: EventInfo; city: string | null; today: string; roomsOpenOn: string | null; dates: Nights | null; partner: { name: string } | null; tours: EventTour[] };
@@ -56,6 +56,15 @@ export function eventDays({ startsOn, endsOn, expected }: { startsOn: string | n
   return `${show(startsOn, sameMonth ? { day: "numeric" } : { day: "numeric", month: "long" })} to ${show(endsOn, { day: "numeric", month: "long", year: "numeric" })}`;
 }
 
+/** How long after one event the next one starts: "4 months later". Nothing when they start together or a date is missing. */
+export function untilNext(event: { startsOn: string | null }, next: { startsOn: string | null }): string | null {
+  if (!event.startsOn || !next.startsOn) return null;
+  const days = Math.round((Date.parse(next.startsOn) - Date.parse(event.startsOn)) / 86_400_000);
+  if (days <= 0) return null;
+  const [count, unit] = days < 14 ? [days, "day"] : days < 60 ? [Math.round(days / 7), "week"] : [Math.round(days / 30.4), "month"];
+  return `${count} ${unit}${count === 1 ? "" : "s"} later`;
+}
+
 /** A story is written for guests. Something pasted from a terminal or a file is not one, and is never shown. */
 const NOT_WORDS = /\b(npx|npm|pnpm|sudo|curl|prisma)\s+\S|(^|\s)--[a-z]|\.(sql|tsx?|js|sh|json)\b|<\/?[a-z][^>]*>/i;
 export const inWords = (story: string | null | undefined): string | null => {
@@ -82,7 +91,7 @@ export function arrangeStays(stays: EventStay[], { near, cheap }: { near: boolea
 
 const list = (words: string[]) => (words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} and ${words[words.length - 1]}`);
 /** "Arusha, Tanzania", or the cities of a larger event. */
-export function placesLine(places: EventPlace[], most = 3): string {
+export function placesLine(places: Pick<EventPlace, "region" | "countryName">[], most = 3): string {
   const cities = [...new Set(places.map((p) => p.region))];
   const countries = [...new Set(places.map((p) => p.countryName))];
   if (cities.length === 1) return `${cities[0]}, ${countries[0]}`;

@@ -4,6 +4,9 @@ import { useState, useEffect, useRef, useCallback } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Image from "next/image";
 import Link from "next/link";
+import AccountStep from "@/components/booking/AccountStep";
+import { fetchAccountSession } from "@/lib/accountSession";
+import { forgetBookingDetails } from "@/lib/bookingDetails";
 import {
   ChevronLeft,
   Check,
@@ -305,8 +308,6 @@ export default function PaymentPage() {
 
   const paymentReturnQuery = searchParams?.toString();
   const paymentReturnPath = `/public/booking/payment${paymentReturnQuery ? `?${paymentReturnQuery}` : ""}`;
-  const loginHref = `/account/login?next=${encodeURIComponent(paymentReturnPath)}`;
-  const registerHref = `/account/register?mode=register&role=traveller&next=${encodeURIComponent(paymentReturnPath)}`;
 
   const fetchInvoice = useCallback(
     async (invoiceId: number, accessToken: string) => {
@@ -383,6 +384,20 @@ export default function PaymentPage() {
     fetchInvoice(invoiceIdNum, accessToken);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchParams, fetchInvoice]);
+
+  // Paying needs an account. Ask before a wallet number or a bank code is typed, not after.
+  const unpaid = Boolean(invoice && invoice.status !== "PAID");
+  useEffect(() => {
+    if (!unpaid || paymentStatus !== "idle") return;
+    let alive = true;
+    fetchAccountSession({ cache: "no-store" }).then((session) => { if (alive && session.status === 401) setAuthRequired(true); }).catch(() => {});
+    return () => { alive = false; };
+  }, [unpaid, paymentStatus]);
+
+  // Paid: the details kept for this booking are not needed any more.
+  useEffect(() => {
+    if (paymentStatus === "success") forgetBookingDetails();
+  }, [paymentStatus]);
 
   // Cleanup polling on unmount
   useEffect(() => {
@@ -1989,42 +2004,7 @@ export default function PaymentPage() {
       </div>
 
       {/* Auth Required Modal */}
-      {authRequired && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 px-4 backdrop-blur-sm">
-          <div className="w-full max-w-sm rounded-3xl border border-emerald-100 bg-white p-5 shadow-[0_28px_90px_rgba(15,23,42,0.24)] animate-in fade-in zoom-in-95 duration-200">
-            <div className="flex items-start gap-3">
-              <div className="flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-2xl bg-emerald-50 text-[#02665e] ring-1 ring-emerald-100">
-                <ShieldCheck className="h-5 w-5" />
-              </div>
-              <div className="min-w-0">
-                <h2 className="text-xl font-bold leading-tight text-slate-950">
-                  Sign in to continue payment
-                </h2>
-                <p className="mt-2 text-sm leading-6 text-slate-600">
-                  Your booking is still reserved. You will return here after sign in.
-                </p>
-              </div>
-            </div>
-
-            <div className="mt-5 grid gap-2 sm:grid-cols-2">
-              <Link
-                href={loginHref}
-                className="inline-flex items-center justify-center rounded-2xl bg-[#02665e] px-4 py-3 text-sm font-semibold text-white no-underline shadow-md transition hover:bg-[#014e47] hover:no-underline"
-                style={{ textDecoration: "none" }}
-              >
-                Sign in
-              </Link>
-              <Link
-                href={registerHref}
-                className="inline-flex items-center justify-center rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-800 no-underline transition hover:bg-emerald-100 hover:no-underline"
-                style={{ textDecoration: "none" }}
-              >
-                Create account
-              </Link>
-            </div>
-          </div>
-        </div>
-      )}
+      {authRequired ? <AccountStep next={paymentReturnPath} name={invoice?.property?.title ?? ""} /> : null}
     </div>
   );
 }

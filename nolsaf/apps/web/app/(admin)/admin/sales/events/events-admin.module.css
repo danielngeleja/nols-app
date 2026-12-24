@@ -187,3 +187,8 @@
 @media (max-width: 899px) { .body[data-step="EVENT"] .view, .body[data-step="DATES"] .view, .body[data-step="PARTNERS"] .view { height: auto; } .body:not([data-step="CITIES"]):not([data-step="STAYS"]) .preview { position: static; } .nearby { padding-inline: 16px; } }
 @media (prefers-reduced-motion: reduce) { .nearby li, .bubble, .journey li { animation: none; } }
 .told { padding: 0 24px 24px; }
+/* The pin seen close: how far a car stops from it, and the way back to the wide view. */
+.road { display: flex; align-items: center; gap: 10px; margin-top: 8px; padding: 9px 11px; border-radius: 6px; background: #eef6f4; color: #02524c; } .road[data-state="far"] { background: #fdf1ee; color: #a3310c; } .road > svg { flex: none; width: 18px; height: 18px; } .road p { flex: 1; min-width: 0; margin: 0; font-size: 12px; line-height: 1.4; } .road b { display: block; font-size: 13.5px; font-weight: 700; }
+.road button { flex: none; height: 32px; padding: 0 11px; border: 0; border-radius: 6px; background: #02665e; color: #fff; font-family: inherit; font-size: 12.5px; font-weight: 650; cursor: pointer; } .road button:hover { background: #01534c; }
+.sight { position: absolute; z-index: 2; top: 14px; left: 14px; display: flex; padding: 3px; border-radius: 7px; background: #fff; box-shadow: 0 1px 6px rgba(2, 40, 36, .28); } .sight button { height: 32px; padding: 0 12px; border: 0; border-radius: 5px; background: transparent; color: #3f5f58; font-family: inherit; font-size: 12.5px; font-weight: 650; cursor: pointer; } .sight button[aria-pressed="true"] { background: #02665e; color: #fff; }
+.found em { margin-left: 7px; font-size: 11.5px; font-style: normal; font-weight: 600; color: #a3310c; }

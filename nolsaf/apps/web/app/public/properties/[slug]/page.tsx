@@ -18,7 +18,7 @@ import { createPortal } from "react-dom";
 import Link from "next/link";
 import StayNotFound from "@/components/StayNotFound";
 
-import { useEffect, useMemo, useState, useRef, useCallback } from "react";
+import { useEffect, useMemo, useState, useRef, useCallback, useSyncExternalStore } from "react";
 
 import { motion } from "framer-motion";
 
@@ -29,7 +29,7 @@ import type { ComponentType } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { fetchAccountSession } from "@/lib/accountSession";
 import { captureShareToken, createShareLink } from "@/lib/propertyShareToken";
-import { goBackFromProperty, propertyShareFallbackUrl } from "@/lib/propertyNavigation";
+import { eventReturn, goBackFromProperty, propertyShareFallbackUrl } from "@/lib/propertyNavigation";
 import { readTrip } from "@/lib/stayTrip";
 import { rememberStay, toRecentStay } from "@/lib/recentStays";
 
@@ -141,6 +141,7 @@ const BUTTON_SHAPE = "box-border inline-flex h-10 flex-none cursor-pointer items
 const BUTTON_SOLID = `${BUTTON_SHAPE} border-0 bg-[#02665e] text-white hover:bg-[#014e47] disabled:bg-slate-300 disabled:active:scale-100`;
 const BUTTON_LIGHT = `${BUTTON_SHAPE} border border-solid border-[#bcd8d2] bg-white text-[#02665e] hover:border-[#02665e] hover:bg-[#f1f8f6]`;
 /** Back, save and share: on the photos on a phone, beside the name on larger screens. */
+const noChanges = () => () => {};
 const HEAD_BUTTON = "box-border inline-flex h-10 w-10 flex-none cursor-pointer items-center justify-center rounded-md border-0 shadow-[0_2px_10px_rgba(15,23,42,0.18)] sm:border sm:border-solid sm:border-slate-200 sm:shadow-none sm:hover:border-[#02665e]";
 const BUTTON_CHECKING = "disabled:!cursor-progress disabled:!bg-[#dcebe7] !text-[#02665e]";
 
@@ -2001,6 +2002,8 @@ export default function PublicPropertyDetailPage() {
   const params = useParams();
   const router = useRouter();
   const goBack = () => goBackFromProperty((href) => router.replace(href));
+  // Opened from an event's page, so back leads there and says so.
+  const fromEvent = useSyncExternalStore(noChanges, () => eventReturn(window.location.search) !== null, () => false);
   const slug = String((params as any)?.slug ?? "");
 
   // A visitor arriving on ?s=<token> came through someone's shared link. Record
@@ -2827,8 +2830,9 @@ export default function PublicPropertyDetailPage() {
         {/* Top of the stay: the name, then the photos. On phones back, save and share sit on the photos, so the
             name has the full width; on larger screens they stand beside it. */}
         <div className="relative grid grid-cols-1 sm:grid-cols-[auto_minmax(0,1fr)_auto] sm:items-center sm:gap-x-4">
-          <button type="button" onClick={goBack} aria-label="Back to properties" title="Back to properties" className={`${HEAD_BUTTON} group z-10 col-start-1 row-start-2 ml-1 mt-3 self-start bg-white text-slate-800 hover:text-[#02665e] sm:col-start-auto sm:row-start-auto sm:m-0 sm:self-center`}>
+          <button type="button" onClick={goBack} aria-label={fromEvent ? "Back to the event" : "Back to properties"} title={fromEvent ? "Back to the event" : "Back to properties"} className={`${HEAD_BUTTON} ${fromEvent ? "!w-auto gap-1 pl-2 pr-3 text-[14px] font-semibold" : ""} group z-10 col-start-1 row-start-2 ml-1 mt-3 self-start bg-white text-slate-800 hover:text-[#02665e] sm:col-start-auto sm:row-start-auto sm:m-0 sm:self-center`}>
             <ChevronLeft className="h-5 w-5 transition-transform duration-200 group-hover:-translate-x-0.5 motion-reduce:transition-none" aria-hidden />
+            {fromEvent ? "Back to the event" : null}
           </button>
           <header id="stay-top" className="col-start-1 row-start-1 min-w-0 px-2 pb-3 pt-2.5 sm:col-start-auto sm:row-start-auto sm:p-0">
             <h1 className="m-0 text-balance text-[26px] font-bold leading-[1.15] tracking-[-0.02em] text-slate-950 [overflow-wrap:anywhere] sm:text-[34px]" title={property.title}>

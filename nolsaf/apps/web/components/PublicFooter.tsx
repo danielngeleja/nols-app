@@ -4,12 +4,14 @@ import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { BadgeCheck, PhoneCall, ShieldCheck, Linkedin, Instagram, Youtube, X, Facebook, Mail, MapPin, MessageCircle } from "lucide-react";
+import { useUpcomingEvents } from "@/components/header/EventsMenu";
 import AppDownloadPromotion from "./app-distribution/AppDownloadPromotion";
 
 const APP_VERSION = "v0.1.0";
 
 // `withRail` is accepted for existing callers; the full-width footer draws its own brand line.
 export default function PublicFooter(_props: { withRail?: boolean }) {
+  const hasEvents = useUpcomingEvents().items.length > 0;
   const year = new Date().getFullYear();
   const [newsletterEmail, setNewsletterEmail] = useState<string>('');
   const [newsletterLoading, setNewsletterLoading] = useState(false);
@@ -175,6 +177,7 @@ export default function PublicFooter(_props: { withRail?: boolean }) {
                   { href: "/public/properties", label: "Stays" },
                   { href: "/public/tour-packages", label: "Tour packages" },
                   { href: "/public/group-stays", label: "Group stays" },
+                  ...(hasEvents ? [{ href: "/public/events", label: "Events" }] : []),
                   { href: "/public/nolscope", label: "Cost estimator" },
                   { href: "/public/countries/tanzania", label: "Explore Tanzania" },
                 ],

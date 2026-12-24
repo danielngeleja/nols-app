@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import DatePicker from "@/components/ui/DatePicker";
+import DateTimeField from "@/components/ui/DateTimeField";
 import BookingTypeNav from "@/components/longStay/BookingTypeNav";
 
 const api = apiClient;
@@ -136,11 +137,24 @@ function PaymentCasePanel({ booking, nowTick, onCreated }: { booking: Booking; n
   const [payerPhoneLast4, setPayerPhoneLast4] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [tried, setTried] = useState(false);
   if (booking.bookingCode && !booking.paymentCase) return null;
   const paymentCase = booking.paymentCase;
   const eligibility = booking.paymentReportEligibility;
   const waiting = eligibility?.state === "WAITING" && Boolean(eligibility.availableAt) && new Date(eligibility.availableAt!).getTime() > nowTick;
   const unverified = eligibility?.state === "UNVERIFIED";
+  // "YYYY-MM-DDTHH:mm" on the guest's own clock, for the last day and the first time offered.
+  const localNow = new Date(nowTick - new Date(nowTick).getTimezoneOffset() * 60_000).toISOString();
+  const halfHour = `${localNow.slice(11, 13)}:${Number(localNow.slice(14, 16)) < 30 ? "00" : "30"}`;
+  // What still has to be filled, shown under each field once the guest tries to send.
+  const missing = {
+    method: unverified && !paymentMethod ? "Choose how you paid." : "",
+    time: !unverified ? "" : !approximatePaidAt ? "Choose the date and time you paid." : new Date(approximatePaidAt).getTime() > nowTick + 60_000 ? "The payment time cannot be in the future." : "",
+    phone: unverified && paymentMethod === "MOBILE_MONEY" && payerPhoneLast4.length !== 4 ? "Enter the last 4 digits of the phone that paid." : "",
+  };
+  const star = <span className="text-rose-600" aria-hidden>*</span>;
+  const note = (id: string, text: string) => tried && text ? <span id={id} className="mt-1 block text-xs font-medium text-rose-700">{text}</span> : null;
+  const edge = (text: string) => tried && text ? "border-rose-400" : "border-slate-300";
   const waitMinutes = waiting ? Math.max(1, Math.ceil((new Date(eligibility!.availableAt!).getTime() - nowTick) / 60_000)) : 0;
   const caseMessage = paymentCase?.status === "RESOLVED" && paymentCase.resolution === "NOT_PAID"
     ? "We checked with the payment provider and no payment reached NoLSAF, so no code was issued. If money left your account, contact NoLSAF support with your provider receipt."
@@ -168,21 +182,19 @@ function PaymentCasePanel({ booking, nowTick, onCreated }: { booking: Booking; n
             Paid but did not get a check-in code?
           </button>
           {open ? (
-            <form className="mt-3 grid gap-3 sm:grid-cols-2" onSubmit={async (event) => {
+            <form noValidate className="mt-3 grid gap-3 sm:grid-cols-2" onSubmit={async (event) => {
               event.preventDefault();
-              setBusy(true); setError("");
+              setError(""); setTried(true);
+              if (missing.method || missing.time || missing.phone) return;
+              setBusy(true);
               try {
                 const paidAt = approximatePaidAt ? new Date(approximatePaidAt) : null;
-                if (unverified && (!paymentMethod || !paidAt || !Number.isFinite(paidAt.getTime()))) {
-                  setError("Choose how and approximately when you paid.");
-                  return;
-                }
                 const response = await api.post("/api/customer/booking-payment-cases", {
                   bookingReference: booking.bookingReference,
                   transactionReference: transactionReference.trim() || undefined,
                   paymentMethod: paymentMethod || undefined,
                   approximatePaidAt: paidAt && Number.isFinite(paidAt.getTime()) ? paidAt.toISOString() : undefined,
-                  payerPhoneLast4: payerPhoneLast4 || undefined,
+                  payerPhoneLast4: paymentMethod === "MOBILE_MONEY" && payerPhoneLast4 ? payerPhoneLast4 : undefined,
                 });
                 onCreated(booking.bookingReference, response.data.paymentCase);
                 setOpen(false);
@@ -195,14 +207,27 @@ function PaymentCasePanel({ booking, nowTick, onCreated }: { booking: Booking; n
                 Transaction reference <span className="font-normal text-slate-500">(optional)</span>
                 <input value={transactionReference} onChange={(event) => setTransactionReference(event.target.value)} maxLength={100} placeholder="From your payment message" className="mt-1 box-border block h-9 w-full min-w-0 max-w-full rounded-lg border border-solid border-slate-300 bg-white px-3 text-sm text-slate-900" />
               </label>
-              {unverified ? <label className="min-w-0 font-medium text-slate-700">Payment method
-                <select value={paymentMethod} onChange={(event) => setPaymentMethod(event.target.value)} className="mt-1 box-border block h-9 w-full min-w-0 max-w-full rounded-lg border border-solid border-slate-300 bg-white px-3 text-sm text-slate-900"><option value="">Choose method</option><option value="MOBILE_MONEY">Mobile money</option><option value="CARD">Card</option><option value="BANK">Bank transfer</option><option value="OTHER">Other</option></select>
+              {unverified ? <label className="min-w-0 font-medium text-slate-700">Payment method {star}
+                <select required aria-invalid={tried && Boolean(missing.method)} aria-describedby="payment-method-note" value={paymentMethod} onChange={(event) => setPaymentMethod(event.target.value)} className={`mt-1 box-border block h-9 w-full min-w-0 max-w-full rounded-lg border border-solid ${edge(missing.method)} bg-white px-3 text-sm text-slate-900`}><option value="">Choose method</option><option value="MOBILE_MONEY">Mobile money</option><option value="CARD">Card</option><option value="BANK">Bank transfer</option><option value="OTHER">Other</option></select>
+                {note("payment-method-note", missing.method)}
               </label> : null}
-              {unverified ? <label className="min-w-0 font-medium text-slate-700">Approximate payment time
-                <input type="datetime-local" value={approximatePaidAt} onChange={(event) => setApproximatePaidAt(event.target.value)} className="mt-1 box-border block h-9 w-full min-w-0 max-w-full rounded-lg border border-solid border-slate-300 bg-white px-3 text-sm text-slate-900" />
-              </label> : null}
-              {unverified && paymentMethod === "MOBILE_MONEY" ? <label className="min-w-0 font-medium text-slate-700">Payer phone last 4 digits <span className="font-normal text-slate-500">(optional)</span>
-                <input inputMode="numeric" pattern="[0-9]{4}" value={payerPhoneLast4} onChange={(event) => setPayerPhoneLast4(event.target.value.replace(/\D/g, "").slice(0, 4))} placeholder="1234" className="mt-1 box-border block h-9 w-full min-w-0 max-w-full rounded-lg border border-solid border-slate-300 bg-white px-3 text-sm text-slate-900" />
+              {unverified ? <div className="min-w-0 font-medium text-slate-700">Approximate payment time {star}
+                <div className="mt-1">
+                  <DateTimeField
+                    label="Approximate payment time, required"
+                    value={approximatePaidAt}
+                    onChangeAction={setApproximatePaidAt}
+                    defaultTime={halfHour}
+                    allowPast
+                    maxDate={localNow.slice(0, 10)}
+                    buttonClassName={`box-border h-9 rounded-lg border border-solid ${edge(missing.time)} bg-white text-sm text-slate-900 [font-family:inherit] hover:border-slate-400 focus:border-[#02665e] focus:ring-2 focus:ring-[#02665e]/15`}
+                  />
+                </div>
+                {note("payment-time-note", missing.time)}
+              </div> : null}
+              {unverified && paymentMethod === "MOBILE_MONEY" ? <label className="min-w-0 font-medium text-slate-700">Payer phone last 4 digits {star}
+                <input required aria-invalid={tried && Boolean(missing.phone)} aria-describedby="payment-phone-note" title="The last 4 digits of the phone that paid" inputMode="numeric" pattern="[0-9]{4}" value={payerPhoneLast4} onChange={(event) => setPayerPhoneLast4(event.target.value.replace(/\D/g, "").slice(0, 4))} placeholder="1234" className={`mt-1 box-border block h-9 w-full min-w-0 max-w-full rounded-lg border border-solid ${edge(missing.phone)} bg-white px-3 text-sm text-slate-900`} />
+                {note("payment-phone-note", missing.phone)}
               </label> : null}
               <div className="flex items-end sm:col-span-2"><button type="submit" disabled={busy} className="h-9 cursor-pointer rounded-lg border-0 bg-teal-800 px-4 font-semibold text-white disabled:opacity-50">{busy ? "Sending…" : "Report payment"}</button></div>
             </form>

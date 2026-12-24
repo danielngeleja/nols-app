@@ -15,6 +15,7 @@ import ServiceLines, { type Earning, type LineKey, type LineRow } from "./Servic
 import apiClient from "@/lib/apiClient";
 import DistributionSources, { type DistributionSource } from "@/app/(sales)/sales/distribution/DistributionSources";
 import ReferralReview from "./ReferralReview";
+import { plainCell } from "@/lib/csvText";
 
 type Outcomes = { completed: number; confirmed: number; unfinished: number; cancelled: number };
 type Reservations = { requested: number; active: number; closed: number; cancelled: number };
@@ -102,7 +103,7 @@ export default function AdminSalesDistributionPage() {
     if (!report) return;
     const head = ["Name", "ID number", "Region", "Lines", "Collection", "Stays in collection", "Collection opens", "Browser sessions", "Property opens", "Bookings", "Completed", "Confirmed", "Unfinished", "Cancelled", "Long stay reservations", "Tours in collection", "Tour opens", "Tour bookings", "Tours completed", "Conversion %", "Pause reason"];
     const body = report.partners.map((r) => [r.name, r.agentCode, r.region || "", (r.lines || []).map((l) => LINE_LABEL[l]).join(" + "), STATE[r.collection].label, r.collectionSize, r.collectionOpens, r.sessions, r.propertyOpens, total(r.bookings), r.bookings.completed, r.bookings.confirmed, r.bookings.unfinished, r.bookings.cancelled, total(r.reservations), r.tours?.inCollection ?? 0, r.tours?.opens ?? 0, r.tours ? total(r.tours.bookings) : 0, r.tours?.bookings.completed ?? 0, r.conversion ?? "", r.pauseReason || ""]);
-    const csv = [head, ...body].map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(",")).join("\n");
+    const csv = [head, ...body].map((r) => r.map((v) => `"${plainCell(v).replace(/"/g, '""')}"`).join(",")).join("\n");
     const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
     const a = document.createElement("a");
     a.href = url; a.download = `NoLSAF-sales-distribution-${report.days}d.csv`; a.click();

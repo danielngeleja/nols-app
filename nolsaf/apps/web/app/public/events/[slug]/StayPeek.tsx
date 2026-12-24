@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, 
 import { createPortal } from "react-dom";
 import Image from "next/image";
 import Link from "next/link";
-import { ArrowRight, Bandage, Bath, BedDouble, Beer, Bus, Car, Check, ChefHat, ChevronLeft, ChevronRight, CigaretteOff, Cigarette, CircleCheck, Circle, Coffee, ConciergeBell, Dumbbell, ExternalLink, FireExtinguisher, Fuel, Gamepad2, Gift, Hospital, ListChecks, LogIn, LogOut, MapPin, Moon, Palmtree, PartyPopper, Pause, PawPrint, Plane, Play, Plus, Quote, RotateCcw, Shield, ShoppingBag, Sparkles, Star, Store, Thermometer, Ticket, Trophy, Users, UtensilsCrossed, WashingMachine, Waves, Wifi, X, Zap, type LucideIcon } from "lucide-react";
+import { ArrowRight, ArrowUpRight, Bandage, Bath, BedDouble, Beer, Bus, Car, Check, ChefHat, ChevronLeft, ChevronRight, CigaretteOff, Cigarette, CircleCheck, Circle, Coffee, ConciergeBell, Dumbbell, FireExtinguisher, Fuel, Gamepad2, Gift, Hospital, Hotel, House, ListChecks, LogIn, LogOut, MapPin, Moon, Palmtree, PartyPopper, Pause, PawPrint, Plane, Play, Plus, Quote, RotateCcw, Shield, ShoppingBag, Sparkles, Star, Store, Thermometer, Ticket, Trophy, Users, UtensilsCrossed, WashingMachine, Waves, Wifi, X, Zap, type LucideIcon } from "lucide-react";
 import { BATHROOM_ICONS, HOME_AMENITIES_ICONS, OTHER_AMENITIES_ICONS } from "@/lib/amenityIcons";
 import { electricityEstimate, electricityHeadline, guestPaysElectricity, type ElectricityRule } from "@/lib/electricityRule";
 import { nightsOf, shortDay, type EventStay, type Nights } from "@/lib/eventStays";
@@ -248,10 +248,11 @@ export default function StayPeek({ stay, kind, area, far, venue, event, city, ni
     <div className={css.back} onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div ref={box} className={css.pop} role="dialog" aria-modal="true" aria-label={stay.title} tabIndex={-1}>
         <header className={css.head}>
-          <div><h2>{stay.title}</h2><p>{[kind, area].filter(Boolean).join(", ")}</p></div>
+          <button type="button" className={css.home} aria-label="Back to the event" onClick={onClose}><ChevronLeft aria-hidden /><span>Event</span></button>
+          <div className={css.who}><i aria-hidden>{/hotel|lodge|motel|resort|hostel/i.test(kind) ? <Hotel /> : <House />}</i><div><h2 title={stay.title}>{stay.title}</h2><p>{kind}{area ? <span><MapPin aria-hidden />{area}</span> : null}</p></div></div>
           {peek?.rating ? <p className={css.rating} aria-label={`Rated ${peek.rating.average} out of 5 by ${some(peek.rating.count, "guest")}`}><b><Star aria-hidden />{peek.rating.average}</b><span>{some(peek.rating.count, "guest")}</span></p> : null}
-          <Link href={fullHref} aria-label="Full page"><ExternalLink aria-hidden /><span>Full page</span></Link>
-          <button type="button" aria-label="Close" onClick={onClose}><X aria-hidden /></button>
+          <Link href={fullHref} className={css.full} aria-label="Full page"><span>Full page</span><ArrowUpRight aria-hidden /></Link>
+          <button type="button" className={css.shut} aria-label="Close" onClick={onClose}><X aria-hidden /></button>
         </header>
         <div ref={body} className={css.body} onScroll={onScroll}>
           <div className={css.look}>

@@ -1,21 +1,23 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { Loader2, MapPin, Plus, Search, Trash2 } from "lucide-react";
+import { Car, Loader2, MapPin, Plus, Search, Trash2 } from "lucide-react";
 import CityInput from "@/components/sales/CityInput";
 import { dialogField, dialogLabel, dialogSecondary } from "@/components/sales/SalesDialog";
 import apiClient from "@/lib/apiClient";
 import { shortDay, type KeyDay } from "@/lib/eventStays";
 import { isoCountries } from "@/lib/isoCountries";
-import { eachDay, MAX_KEY_DAYS, MAX_PLACES, newPlace, type Form, type PlaceForm, type Point } from "./model";
+import { eachDay, MAX_KEY_DAYS, MAX_PLACES, newPlace, ROAD_WITHIN_M, type Form, type PlaceForm, type Point, type Road } from "./model";
 import css from "./events-admin.module.css";
 
-type Found = Point & { name: string; address: string };
+type Found = Point & { name: string; address: string; wide: boolean };
+/** What the map calls a town, a district or a whole region: never exact enough for directions. */
+const WIDE = ["country", "region", "postcode", "district", "place", "locality", "neighborhood"];
 
 /** Search one country for a place. An empty list means nothing matched. */
 export async function findPlaces(query: string, country: string, limit = 5, near: Point | null = null): Promise<Found[]> {
   const { data } = await apiClient.post("/api/geocoding/forward", { query: query.slice(0, 200), country, limit, ...(near ? { proximity: { lng: near.longitude, lat: near.latitude } } : {}) });
-  return (data.features ?? []).filter((f: any) => Array.isArray(f.coordinates)).map((f: any) => ({ longitude: Number(f.coordinates[0]), latitude: Number(f.coordinates[1]), name: f.text, address: f.placeName }));
+  return (data.features ?? []).filter((f: any) => Array.isArray(f.coordinates)).map((f: any) => ({ longitude: Number(f.coordinates[0]), latitude: Number(f.coordinates[1]), name: f.text, address: f.placeName, wide: WIDE.includes(String(f.id ?? "").split(".")[0]) }));
 }
 
 /** "-3.3349, 37.3404" as Google Maps copies it. */
@@ -55,7 +57,7 @@ function KeyDays({ days, all, onChange }: { days: KeyDay[]; all: string[]; onCha
 }
 
 /** The cities of an event. The first is where the guest page opens. */
-export default function CityStep({ form, place, openCountries, onEdit, onPlaces, onActive }: { form: Form; place: PlaceForm; openCountries: string[]; onEdit: (id: string, change: Partial<PlaceForm>) => void; onPlaces: (places: PlaceForm[]) => void; onActive: (id: string) => void }) {
+export default function CityStep({ form, place, openCountries, onEdit, onPlaces, onActive, road }: { form: Form; place: PlaceForm; openCountries: string[]; onEdit: (id: string, change: Partial<PlaceForm>) => void; onPlaces: (places: PlaceForm[]) => void; onActive: (id: string) => void; road: Road | undefined }) {
   const countries = useMemo(() => isoCountries(), []);
   const country = countries.find((c) => c.code === place.country)?.name ?? place.country;
   const sells = openCountries.includes(place.country);
@@ -99,8 +101,15 @@ export default function CityStep({ form, place, openCountries, onEdit, onPlaces,
             <input id="venue" value={place.venue} maxLength={160} onChange={(e) => { edit({ venue: e.target.value }); setFound(null); }} onKeyDown={(e) => { if (e.key === "Enter" && place.venue.trim()) { e.preventDefault(); void search(); } }} className={`${input} !mt-0 min-w-0 flex-1`} />
             <button type="button" disabled={searching || place.venue.trim().length < 3} onClick={() => void search()} className={`${dialogSecondary} !h-10`}>{searching ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Search className="h-3.5 w-3.5" />}Find</button>
           </div>
-          {found?.length ? <ul className={css.found}>{found.map((f) => <li key={`${f.latitude}${f.longitude}`}><button type="button" onClick={() => { edit({ point: { latitude: f.latitude, longitude: f.longitude } }); setFound(null); setNote("Pin placed. Drag it if it is not exact."); }}><MapPin aria-hidden /><b>{f.name}</b><small>{f.address}</small></button></li>)}</ul> : null}
-          <p aria-live="polite" className="m-0 mt-1.5 text-xs text-neutral-600">{note || (place.point ? "Drag the pin on the map to move it." : sells ? "Find it, or click it on the map." : "")}</p>
+          {found?.length ? <ul className={css.found}>{found.map((f) => <li key={`${f.latitude}${f.longitude}`}><button type="button" onClick={() => { edit({ point: { latitude: f.latitude, longitude: f.longitude } }); setFound(null); setNote(f.wide ? "This is the whole area, not the venue. Click the gate or start line on the map." : "Pin placed. Drag it to the gate or start line."); }}><MapPin aria-hidden /><b>{f.name}{f.wide ? <em>Whole area</em> : null}</b><small>{f.address}</small></button></li>)}</ul> : null}
+          <p aria-live="polite" className="m-0 mt-1.5 text-xs text-neutral-600">{note || (place.point ? "Drag the pin to the gate or start line." : sells ? "Find it, or click it on the map." : "")}</p>
+          {place.point && road !== null ? (
+            <div className={css.road} data-state={!road ? "wait" : road.metres > ROAD_WITHIN_M ? "far" : "good"} aria-live="polite">
+              {!road ? <Loader2 className="animate-spin" aria-hidden /> : <Car aria-hidden />}
+              <p>{!road ? "Checking the road" : <><b>{road.metres < 5 ? "On the road" : `${road.metres} m from a road`}</b><span>{road.metres > ROAD_WITHIN_M ? `Directions need ${ROAD_WITHIN_M} m or less` : "Directions will end here"}</span></>}</p>
+              {road && road.metres > ROAD_WITHIN_M ? <button type="button" onClick={() => { edit({ point: { latitude: road.at[1], longitude: road.at[0] } }); setNote("Pin moved to the road. Drag it to the gate guests use."); }}>Move to road</button> : null}
+            </div>
+          ) : place.point && sells ? <p className="m-0 mt-2 text-xs text-amber-800">The road could not be checked. Look closely that the pin is at the gate.</p> : null}
         </div>
         {sells ? null : <p className="m-0 rounded-md bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-900">NoLSAF does not book stays in {country} yet. The page names this city but offers no rooms there.</p>}
         {all.length > 1 ? <KeyDays key={place.id} days={place.days} all={all} onChange={(days) => edit({ days })} /> : null}

@@ -11,6 +11,7 @@ import { validatePasswordAgainstPolicy } from "@/lib/passwordPolicy";
 import { useServerPasswordPolicy } from "@/hooks/useServerPasswordPolicy";
 import { readShareToken, clearShareToken } from "@/lib/propertyShareToken";
 import { CountryCodePicker, getPhoneLengthHint, getPhonePlaceholder, isPhoneLengthValid, joinPhoneByCountry, sanitizePhoneInput, splitPhoneByCountry } from "@/components/auth/phoneCountry";
+import { isBookingReturn, readBookingDetails } from "@/lib/bookingDetails";
 import * as Icons from 'lucide-react';
 import { User, Mail, UserCircle, Globe, CreditCard, FileText, Upload, CheckCircle2, Truck, MapPin, Phone, ChevronDown, AlertCircle, ChevronLeft, ChevronRight, Loader2, Car, X, Clock, Building2, UserCircle2, ArrowLeft, Star, Shield, Lock, AlertTriangle, Calendar, Check, Eye, EyeOff } from 'lucide-react';
 
@@ -262,7 +263,8 @@ export default function OnboardRole() {
 
         const actualRole = normalizeAccountRole(me?.role);
         if (actualRole && requestedRole !== actualRole) {
-          router.replace(getDefaultRouteForRole(actualRole));
+          // An owner or a driver who came from a booking still goes back to it.
+          router.replace(isBookingReturn(nextPath) ? nextPath : getDefaultRouteForRole(actualRole));
           return;
         }
 
@@ -289,8 +291,9 @@ export default function OnboardRole() {
           setKycFieldApprovals(me.kycFieldApprovals as Record<string, 'approved' | 'flagged'>);
         }
         // Pre-fill all form fields with existing user data so locked fields show their values
-        if (me?.name || me?.fullName)   setName(me.fullName ?? me.name ?? '');
-        if (me?.email)                  setEmail(me.email);
+        const typed = isBookingReturn(nextPath) ? readBookingDetails()?.guest : undefined;
+        if (me?.name || me?.fullName || typed?.name) setName(me.fullName ?? me.name ?? typed?.name ?? '');
+        if (me?.email || typed?.email)  setEmail(me.email || typed?.email || '');
         if (me?.dateOfBirth)            setDateOfBirth(String(me.dateOfBirth).split('T')[0]);
         if (me?.nin)                    setNin(me.nin);
         if (me?.licenseNumber)          setLicenseNumber(me.licenseNumber);

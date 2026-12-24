@@ -43,6 +43,7 @@
 .facts svg { grid-row: 1 / 3; align-self: center; width: 18px; height: 18px; color: #7fe0c8; stroke-width: 1.8; }
 .facts b { font-size: 14px; font-weight: 650; line-height: 1.35; color: #fff; animation: settle .4s cubic-bezier(.22, 1, .36, 1); }
 .facts span { font-size: 12.5px; line-height: 1.4; color: #a9d6cc; }
+.facts [data-heat] { font-weight: 650; color: #7fe0c8; } .facts [data-heat="1"] { color: #ffc46b; } .facts [data-heat="2"] { color: #ff9f73; }
 .facts [data-free] b { color: #7fe0c8; }
 
 /* From the venue to the nearest free stays. */
@@ -157,11 +158,11 @@
 .listHead p { margin-top: 2px !important; font-size: 13px; color: #546663; }
 .toggles { display: flex; gap: 6px; }
 .toggles button { height: 34px; padding: 0 12px; border: 1px solid #cfdcd8; border-radius: 6px; background: #fff; color: #2b403c; font-size: 13px; font-weight: 600; transition: background .2s, color .2s, border-color .2s; }
+.toggles button[data-map] { display: inline-flex; align-items: center; gap: 6px; border-color: #02665e; color: #02665e; } .toggles button[data-map]:hover { background: #eaf6f2; } .toggles button svg { width: 16px; height: 16px; }
 .toggles button[aria-pressed="true"] { border-color: #02665e; background: #02665e; color: #fff; }
 
 .stays { display: grid; gap: 8px; margin: 12px 0 0; padding: 0; list-style: none; transition: opacity .2s; }
 .waiting { opacity: .45; }
-.waitingRow { height: 92px; border-radius: 8px; }
 .stay { min-width: 0; border: 1px solid #dfe8e5; border-radius: 8px; background: #fff; animation: rise .35s ease backwards; transition: border-color .2s, box-shadow .2s; }
 .stay:hover { border-color: #a9cbc3; }
 .stayOn, .stayOn:hover { border-color: #02665e; box-shadow: 0 10px 24px -18px rgba(2, 102, 94, .8); }
@@ -273,3 +274,5 @@
 }
 /* Nothing listed: no column is kept open beside it. */
 .columns[data-none] { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+/* Off the screen or behind a popup: everything that moves waits (lib/restOffScreen.ts). */
+.page[data-rest] *, .page[data-rest] *::before, .page[data-rest] *::after, .page [data-rest] *, .page [data-rest] *::before, .page [data-rest] *::after { animation-play-state: paused !important; }

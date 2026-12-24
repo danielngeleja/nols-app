@@ -1,7 +1,8 @@
 /* A current leaves one piece and lights the next as it arrives. `wired` goes on what holds both, `lit` on the one that lights. */
 .wire { display: block; width: 40px; height: 40px; overflow: visible; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; } .wire path { stroke: #9ccabd; } .wire path + path { stroke: #f0a21a; stroke-width: 2.5; stroke-dasharray: 26 200; stroke-dashoffset: 27; animation: current 2.8s linear infinite; } .wire circle { fill: #02665e; stroke: #fff; stroke-width: 1.5; }
-.lit { animation: lit 2.8s ease-out infinite; }
-.wired:hover .wire path + path, .wired:hover .lit { animation-duration: 1.4s; }
+/* The glow is drawn once and only fades, which costs a phone next to nothing. */
+.lit { position: relative; } .lit::after { content: ""; position: absolute; inset: -1.5px; border-radius: inherit; box-shadow: 0 0 0 4px rgba(240, 162, 26, .5); opacity: 0; pointer-events: none; animation: lit 2.8s ease-out infinite; }
+.wired:hover .wire path + path, .wired:hover .lit::after { animation-duration: 1.4s; }
 @keyframes current { 0%, 25% { stroke-dashoffset: 27; } 60%, 100% { stroke-dashoffset: -101; } }
-@keyframes lit { 0%, 55% { box-shadow: 0 0 0 0 rgba(240, 162, 26, 0); } 62% { box-shadow: 0 0 0 3px rgba(240, 162, 26, .5); } 95%, 100% { box-shadow: 0 0 0 7px rgba(240, 162, 26, 0); } }
-@media (prefers-reduced-motion: reduce) { .lit, .wire path + path { animation: none !important; } }
+@keyframes lit { 0%, 55% { opacity: 0; } 62% { opacity: 1; } 95%, 100% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .lit::after, .wire path + path { animation: none !important; } }

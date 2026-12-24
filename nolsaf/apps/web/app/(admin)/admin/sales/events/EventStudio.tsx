@@ -18,7 +18,7 @@ import { isoCountries } from "@/lib/isoCountries";
 import { readable } from "@/lib/shareText";
 import CityStep, { findPlaces } from "./CityStep";
 import Story from "@/app/public/events/[slug]/Story";
-import { daysBetween, formOf, gapsOf, MAX_EVENT_DAYS, savable, starterForm, type Detail, type Form, type PlaceForm, type Point, type Starter, type Stay, type Step } from "./model";
+import { daysBetween, formOf, gapsOf, MAX_EVENT_DAYS, savable, starterForm, type Detail, type Form, type PlaceForm, type Point, type Starter, type Stay, type Step, type Road, ROAD_WITHIN_M, spotOf } from "./model";
 import css from "./events-admin.module.css";
 
 const StudioMap = dynamic(() => import("./StudioMap"), { ssr: false });
@@ -128,6 +128,22 @@ export default function EventStudio({ eventKey, starter, today, maxSharerRate, o
   const counting = Boolean(nearKey) && near.key !== nearKey;
   const shown = stays.filter((s) => s.choice !== "HIDDEN").length;
 
+  // Directions end at the pin, so a car must be able to come within 100 metres of it.
+  const spot = sells && point ? spotOf(place.country, point) : "";
+  const [roads, setRoads] = useState<Record<string, Road>>({});
+  const asked = !spot || spot in roads;
+  useEffect(() => {
+    if (asked || step !== "CITIES") return;
+    let gone = false;
+    const [code, lat, lng] = spot.split("|");
+    const keep = (road: Road) => { if (!gone) setRoads((all) => ({ ...all, [spot]: road })); };
+    const wait = setTimeout(() => { apiClient.get<{ road: Road }>("/api/admin/sales/events/road", { params: { country: code, lat, lng } }).then(({ data }) => keep(data.road), () => keep(null)); }, 350);
+    return () => { gone = true; clearTimeout(wait); };
+  }, [spot, asked, step]);
+  const [close, setClose] = useState(true);
+  const road = spot ? roads[spot] : undefined;
+  const closeUp = step === "CITIES" && Boolean(spot) && close;
+
   // Without a pin yet, the map goes to the city so the venue can be clicked.
   const [look, setLook] = useState<(Point & { id: string }) | null>(null);
   const seen = useRef(new Map<string, Point | null>());
@@ -149,6 +165,10 @@ export default function EventStudio({ eventKey, starter, today, maxSharerRate, o
 
   const gaps = gapsOf(form, openCountries, today);
   if (form.story.trim().length >= 20 && !inWords(form.story)) gaps.unshift({ step: "EVENT", text: "Write the story in words" });
+  for (const p of form.places) {
+    const near = p.point ? roads[spotOf(p.country, p.point)] : null;
+    if (near && near.metres > ROAD_WITHIN_M) gaps.push({ step: "CITIES", text: `Move the pin in ${p.region || "the city"} to a road`, place: p.id });
+  }
   const tooLong = form.known && form.startsOn && form.endsOn && daysBetween(form.startsOn, form.endsOn) >= MAX_EVENT_DAYS;
   const canSave = savable(form) && !tooLong && (dirty || !key) && !busy;
   const editable = event?.state !== "DECLINED";
@@ -243,7 +263,7 @@ export default function EventStudio({ eventKey, starter, today, maxSharerRate, o
               </div>
             ) : null}
 
-            {!waiting && step === "CITIES" ? <CityStep form={form} place={place} openCountries={openCountries} onEdit={edit} onPlaces={(places) => set({ places })} onActive={setActive} /> : null}
+            {!waiting && step === "CITIES" ? <CityStep form={form} place={place} openCountries={openCountries} onEdit={edit} onPlaces={(places) => set({ places })} onActive={setActive} road={spot ? road : null} /> : null}
 
             {!waiting && step === "STAYS" ? (
               <>
@@ -290,8 +310,9 @@ export default function EventStudio({ eventKey, starter, today, maxSharerRate, o
             <div className={css.view}>
               {onMap ? (
                 <>
-                  <StudioMap places={mapPlaces} active={place.id} radiusKm={place.radiusKm} stays={stays} look={look} onActive={setActive} onPick={step === "CITIES" && editable ? pick : undefined} />
-                  {sells && point ? (
+                  <StudioMap places={mapPlaces} active={place.id} radiusKm={place.radiusKm} stays={stays} look={look} closeUp={closeUp} road={road ?? null} onActive={setActive} onPick={step === "CITIES" && editable ? pick : undefined} />
+                  {step === "CITIES" && spot ? <div className={css.sight} role="group" aria-label="Map view"><button type="button" aria-pressed={close} onClick={() => setClose(true)}>Exact spot</button><button type="button" aria-pressed={!close} onClick={() => setClose(false)}>Stays around</button></div> : null}
+                  {sells && point && !closeUp ? (
                     <div className={css.reach}>
                       <strong aria-live="polite" data-none={!counting && !shown ? true : undefined}>{near.error && !settled && !counting ? near.error : <><b>{counting ? "…" : shown}</b> {shown === 1 ? "stay" : "stays"} within {place.radiusKm} km</>}</strong>
                       {step === "CITIES" ? <label><span className="sr-only">Distance in kilometres</span><input type="range" min={1} max={60} value={place.radiusKm} onChange={(e) => edit(place.id, { radiusKm: Number(e.target.value) })} />{place.radiusKm} km</label> : null}

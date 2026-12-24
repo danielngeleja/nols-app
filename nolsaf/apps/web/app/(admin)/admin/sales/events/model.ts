@@ -60,6 +60,11 @@ export const openStarters = (events: Array<Pick<AdminEvent, "name">>, today: str
 export type Step = "EVENT" | "DATES" | "CITIES" | "STAYS" | "PARTNERS";
 export type Gap = { step: Step; text: string; place?: string };
 
+/** How close a car can come to a pin; null when the road service did not answer. */
+export type Road = { metres: number; at: [number, number] } | null;
+export const ROAD_WITHIN_M = 100;
+export const spotOf = (country: string, point: Point) => `${country}|${point.latitude}|${point.longitude}`;
+
 /** What stands between this form and a page guests can see, in the order it is filled in. */
 export function gapsOf(form: Form, open: string[], today: string): Gap[] {
   const gaps: Gap[] = [];

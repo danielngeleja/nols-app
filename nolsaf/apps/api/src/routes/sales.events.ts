@@ -2,9 +2,10 @@
  * Event stay pages (docs/SALES_DISTRIBUTION.md, Event stays).
  *
  * Public, no sign-in:
- *   GET  /api/public/event-stays                        live events, for the list page and the sitemap
+ *   GET  /api/public/event-stays                        live events, for the list page and the sitemap; ?menu=1 the next few, for the site header
  *   GET  /api/public/event-stays/:slug?by=&city=        one event page at one of its places, and who shared it
  *   GET  /api/public/event-stays/:slug/stays?city&checkIn&checkOut   stays free on those nights
+ *   GET  /api/public/event-stays/:slug/stays/:stay/drive?city   the drive from one of them to the venue
  *   POST /api/public/event-stays/:slug/open             { code, token?, source? } anonymous open of a partner's link
  *
  * Partner (Sales workspace):
@@ -14,6 +15,7 @@
  * Admin:
  *   GET  /api/admin/sales/events                        every event with totals
  *   GET  /api/admin/sales/events/near?country&lat&lng&km   stays around a pin that is still being placed
+ *   GET  /api/admin/sales/events/road?country&lat&lng   how close a car can come to that pin
  *   GET  /api/admin/sales/events/coverage               how many stays each city of the coming events has
  *   GET  /api/admin/sales/events/:key                   one event: stays in range of each place, partners
  *   POST /api/admin/sales/events                        create a draft
@@ -40,8 +42,8 @@ import { lineEarns, referralSettings } from "../lib/salesDistributionReferral.js
 import { propertyRef, resolveAmong } from "../lib/salesReference.js";
 import { MAX_SHARER_RATE, eventTablesMissing } from "../lib/salesEventCredit.js";
 import {
-  EVENT_KEY, type EventDates, EVENT_RADIUS, EVENT_SLUG, MAX_EVENT_DAYS, addDays, defaultStayDates, eventEnded, eventFigures, eventState, eventStayCards, eventStayPeek, eventStayDates, eventTours,
-  freeEventSlug, isoDay, newEventKey, noFigures, roomsOpenOn, staysNearPlace, todayEat, type EventFigures, type EventStayRow,
+  EVENT_KEY, type EventDates, EVENT_RADIUS, EVENT_SLUG, MAX_EVENT_DAYS, addDays, countStaysNear, defaultStayDates, eventEnded, eventFigures, eventState, eventStayCards, eventStayDrive, eventStayPeek, eventStayDates, eventTours,
+  freeEventSlug, isoDay, newEventKey, noFigures, onMap, ROAD_WITHIN_M, roadNear, roomsOpenOn, staysNearEvent, staysNearPlace, todayEat, type EventFigures, type EventStayRow,
 } from "../lib/salesEvents.js";
 import {
   MAX_EVENT_PLACES, MAX_KEY_DAYS, countryNameOf, countryOpen, keyDays, openCountries, placeSlug, placeView, placesInWords, placesOf, pointInCountry, type EventPlace,
@@ -59,6 +61,7 @@ const MAX_WAITING = 3;
 // The page itself is read by the web server for every guest, so its limit is wider.
 const pageLimit = rateLimitWithRedis({ windowMs: 60_000, limit: 600, standardHeaders: "draft-7", legacyHeaders: false });
 const staysLimit = rateLimitWithRedis({ windowMs: 60_000, limit: 40, standardHeaders: "draft-7", legacyHeaders: false });
+const driveLimit = rateLimitWithRedis({ windowMs: 60_000, limit: 30, standardHeaders: "draft-7", legacyHeaders: false });
 const writeLimit = rateLimitWithRedis({ windowMs: 60_000, limit: 35, standardHeaders: "draft-7", legacyHeaders: false });
 const suggestLimit = rateLimitWithRedis({ windowMs: 60_000, limit: 6, standardHeaders: "draft-7", legacyHeaders: false });
 
@@ -101,10 +104,25 @@ function choosePlace(places: EventPlace[], city: unknown): EventPlace | null {
 
 // ---------------------------------------------------------------- Public
 
-publicRouter.get("/", pageLimit, whenReady(false, async (_req, res) => {
+const MENU_EVENTS = 5;
+
+publicRouter.get("/", pageLimit, whenReady(false, async (req, res) => {
   const events = await db.salesEvent.findMany({ where: { status: "LIVE", OR: [{ endsOn: null }, { endsOn: { gte: new Date(`${todayEat()}T00:00:00Z`) } }] }, orderBy: { startsOn: "asc" }, take: 500 });
   const places = await placesOf(db, events.map((e: any) => e.id));
-  return res.json({ items: events.sort(bySoonest).map((e: any) => ({ ...eventView(e, places.get(e.id)!), updatedAt: e.updatedAt })), total: events.length });
+  events.sort(bySoonest);
+  // The site's menu is read on every visit: the next few, in short, and kept a while.
+  if (req.query.menu === "1") {
+    res.setHeader("Cache-Control", "public, max-age=300");
+    return res.json({
+      items: events.slice(0, MENU_EVENTS).map((e: any) => {
+        const { slug, name, startsOn, endsOn, expected, places: at } = eventView(e, places.get(e.id)!);
+        return { slug, name, startsOn, endsOn, expected, places: at.map(({ region, countryName }) => ({ region, countryName })) };
+      }),
+      total: events.length,
+    });
+  }
+  void countStaysNear(db, events.flatMap((e: any) => places.get(e.id)!));
+  return res.json({ items: events.map((e: any) => ({ ...eventView(e, places.get(e.id)!), stays: staysNearEvent(places.get(e.id)!), updatedAt: e.updatedAt })), total: events.length });
 }));
 
 publicRouter.get("/:slug", pageLimit, whenReady(false, async (req, res) => {
@@ -136,7 +154,7 @@ publicRouter.get("/:slug/stays", staysLimit, whenReady(false, async (req, res) =
   const dates = eventStayDates(event, place, req.query.checkIn, req.query.checkOut);
   if (!dates) return res.status(400).json({ error: "Choose nights around the event" });
   res.setHeader("Cache-Control", "no-store");
-  return res.json({ checkIn: dates.checkIn, checkOut: dates.checkOut, nights: dates.nights, stays: await eventStayCards(db, place, dates) });
+  return res.json({ checkIn: dates.checkIn, checkOut: dates.checkOut, nights: dates.nights, venue: place.latitude == null || place.longitude == null ? null : onMap(place), stays: await eventStayCards(db, place, dates) });
 }));
 
 /** One stay of the page, in short: rooms free on these nights, photos, what it offers. */
@@ -149,6 +167,17 @@ publicRouter.get("/:slug/stays/:stay", staysLimit, whenReady(false, async (req, 
   const peek = await eventStayPeek(db, place, dates, String(req.params.stay));
   res.setHeader("Cache-Control", "no-store");
   return peek ? res.json(peek) : res.status(404).json({ error: "Stay not found" });
+}));
+
+/** The road from one stay of the page to the venue, for the map. */
+publicRouter.get("/:slug/stays/:stay/drive", driveLimit, whenReady(false, async (req, res) => {
+  const event = await liveEvent(req.params.slug);
+  const place = event && choosePlace((await placesOf(db, [event.id])).get(event.id)!, req.query.city);
+  const drive = place && !eventEnded(event) && String(req.params.stay).length <= 220 ? await eventStayDrive(db, place, String(req.params.stay)) : null;
+  if (!drive) return res.status(404).json({ error: "Stay not found" });
+  if (drive === "none") return res.status(503).json({ error: "The drive could not be worked out" });
+  res.setHeader("Cache-Control", "no-store");
+  return res.json(drive);
 }));
 
 const openSchema = z.object({ code: z.string().regex(/^[a-f0-9]{20}$/), token: z.string().regex(PORTFOLIO_TOKEN).nullish(), source: z.enum(PORTFOLIO_SOURCES).optional() }).strict();
@@ -287,6 +316,17 @@ function missingForLive(event: any, places: Array<Pick<EventPlace, "country" | "
   ].filter(Boolean) as string[];
 }
 
+/**
+ * Directions end at the event's point, so guests may only see it once a car can come within 100 metres.
+ * When the road service does not answer nothing is blocked: the admin has already seen the pin close up.
+ */
+async function noRoadTo(places: Array<{ country: string; region: string; latitude?: unknown; longitude?: unknown }>): Promise<string | null> {
+  const found = await Promise.all(places.filter((p) => countryOpen(p.country) && p.latitude != null && p.longitude != null)
+    .map(async (p) => ({ region: p.region, road: await roadNear({ latitude: Number(p.latitude), longitude: Number(p.longitude) }) })));
+  const far = found.find((f) => f.road && f.road.metres > ROAD_WITHIN_M);
+  return far ? `The pin in ${far.region} is ${far.road!.metres} m from the nearest road. Move it to the gate or start line, within ${ROAD_WITHIN_M} m of a road, so directions end in the right place.` : null;
+}
+
 function addUp(rows: EventFigures[]): EventFigures {
   const total = noFigures();
   for (const row of rows) {
@@ -338,6 +378,15 @@ adminRouter.get("/events/near", limitSalesAdminRead as any, whenReady(true, asyn
   if (!pointInCountry(code, lat, lng)) return res.status(400).json({ error: `This pin is not in ${countryNameOf(code)}.` });
   res.setHeader("Cache-Control", "no-store");
   return res.json({ stays: (await staysNearPlace(db, { country: code, latitude: lat, longitude: lng, radiusKm: km })).map(stayView) });
+}));
+
+adminRouter.get("/events/road", limitSalesAdminRead as any, whenReady(true, async (req, res) => {
+  const at = nearSchema.omit({ km: true }).safeParse(req.query);
+  if (!at.success) return res.status(400).json({ error: "Place the pin first." });
+  const { country: code, lat, lng } = at.data;
+  if (!pointInCountry(code, lat, lng)) return res.status(400).json({ error: `This pin is not in ${countryNameOf(code)}.` });
+  res.setHeader("Cache-Control", "no-store");
+  return res.json({ road: await roadNear({ latitude: lat, longitude: lng }), within: ROAD_WITHIN_M });
 }));
 
 /** Cities looked at in one reading: enough for a tournament and the races around it. */
@@ -469,9 +518,14 @@ adminRouter.put("/events/:key", limitSalesAdminWrite as any, whenReady(true, asy
   if (!edit) return;
   const missing = missingForLive({ ...event, ...edit.data }, edit.places as any);
   if (event.status === "LIVE" && missing.length) return res.status(409).json({ error: `This page is live and still needs: ${missing.join(", ")}.` });
+  const oldPlaces = (await placesOf(db, [event.id])).get(event.id)!;
+  if (event.status === "LIVE") {
+    const spot = (p: any) => `${Number(p.latitude)},${Number(p.longitude)}`, checked = new Set(oldPlaces.filter((p) => p.latitude != null).map(spot));
+    const problem = await noRoadTo(edit.places.filter((p) => !checked.has(spot(p))));
+    if (problem) return res.status(409).json({ error: problem });
+  }
   // Links already shared must keep working, so the address is fixed once a page has been live.
   const slug = event.liveAt ? event.slug : await freeEventSlug(db, edit.data.name, edit.startsOn, event.id);
-  const oldPlaces = (await placesOf(db, [event.id])).get(event.id)!;
   await db.$transaction(async (tx: any) => {
     await tx.salesEvent.update({ where: { id: event.id }, data: { ...edit.data, slug, updatedById: req.user!.id } });
     await savePlaces(tx, event.id, edit.places);
@@ -493,8 +547,11 @@ adminRouter.post("/events/:key/status", limitSalesAdminWrite as any, whenReady(t
   if (!FROM[to].includes(event.status)) return res.status(409).json({ error: "This event has already changed. Refresh and look again." });
   if (to !== "LIVE" && !reason) return res.status(400).json({ error: "Give a short reason (5 to 300 characters)." });
   if (to === "LIVE") {
-    const missing = missingForLive(event, (await placesOf(db, [event.id])).get(event.id)!);
+    const places = (await placesOf(db, [event.id])).get(event.id)!;
+    const missing = missingForLive(event, places);
     if (missing.length) return res.status(409).json({ error: `Still needed before this page can go live: ${missing.join(", ")}.` });
+    const problem = await noRoadTo(places);
+    if (problem) return res.status(409).json({ error: problem });
   }
   const changed = await db.salesEvent.updateMany({
     where: { id: event.id, status: event.status },

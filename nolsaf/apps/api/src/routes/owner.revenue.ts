@@ -17,6 +17,7 @@ import {
 } from "../lib/ownerPayoutReceiptSeal.js";
 import { customerBookingReference, ownerInvoiceReference } from "../lib/customerBookingReference.js";
 import { payoutReleaseEnabled } from "../services/payouts/release.js";
+import { plainCell } from "../lib/csv.js";
 export const router = Router();
 router.use(requireAuth as RequestHandler, requireRole("OWNER") as RequestHandler, hideOwnerCheckinCode);
 
@@ -374,7 +375,7 @@ router.get("/invoices.csv", (async (req: AuthedRequest, res) => {
       inv.paidAt ? inv.paidAt.toISOString() : "",
       inv.receiptNumber ?? "",
       inv.paymentRef ?? "",
-    ].map(v => `"${String(v).replace(/"/g, '""')}"`);
+    ].map(v => `"${plainCell(v).replace(/"/g, '""')}"`);
     lines.push(row.join(","));
   }
 

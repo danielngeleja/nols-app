@@ -3,6 +3,7 @@ import { prisma } from "@nolsaf/prisma";
 import { blockImpersonated, requireAuth, requireRole } from "../middleware/auth.js";
 import { requireAdminFinanceGrant } from "../middleware/financeGrant.js";
 import { extractPaymentMetadata, extractRecordedPayerAccount, formatPaymentExportTimestamp, maskPaymentAccount } from "../lib/adminPaymentsView.js";
+import { plainCell } from "../lib/csv.js";
 
 const router = Router();
 
@@ -338,7 +339,7 @@ router.get("/summary", async (_req, res) => {
 function toCsv(rows: Array<Record<string, any>>, fields: string[]) {
   const esc = (v: any) => {
     if (v === null || v === undefined) return "";
-    const s = String(v).replace(/"/g, '""');
+    const s = plainCell(v).replace(/"/g, '""');
     if (s.includes(',') || s.includes('\n') || s.includes('"')) return `"${s}"`;
     return s;
   };

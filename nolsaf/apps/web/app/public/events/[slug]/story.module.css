@@ -25,6 +25,9 @@
 .story[data-seen] .words > * { animation: settle .7s calc(.1s + var(--n, 0) * .08s) var(--glide) backwards; }
 .words > :nth-child(2) { --n: 1; } .words > :nth-child(3) { --n: 2; } .words > :nth-child(4) { --n: 3; }
 .glow { opacity: 0; transform-box: fill-box; transform-origin: center; }
+/* The rim runs out from full to what is left. */
+.story[data-seen] .runs { animation: runs 1.6s 1.6s cubic-bezier(.4, 0, .2, 1) backwards; }
+@keyframes runs { from { stroke-dasharray: 100 100; } }
 .story[data-seen] .glow { animation: glow 3.6s 2.6s ease-out infinite; }
 .hand { animation: turn 60s linear infinite; }
 .road { stroke-dasharray: 100 100; } .story[data-seen] .road { animation: draw 1.4s .8s ease-in-out backwards; }
@@ -61,6 +64,6 @@
   .place { padding-left: 26px; bottom: 12px; }
 }
 @container (max-width: 699px) { .place span { display: none; } }
-@container (min-width: 1200px) { .clouds { display: block; } }
+@container (min-width: 1200px) { .clouds { display: var(--clouds, block); } }
 @container (min-width: 700px) and (max-width: 860px) { .scene { width: 380px; } .place { bottom: 8px; } }
 @media (prefers-reduced-motion: reduce) { .story *:not(.hand), .story { animation: none !important; } .hand { animation-play-state: paused; } }

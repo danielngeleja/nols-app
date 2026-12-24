@@ -6,6 +6,7 @@ import apiClient from "@/lib/apiClient";
 import ReportsFilter, { ReportsFilters } from "@/components/ReportsFilter";
 import { Download, Printer, ShieldCheck, AlertTriangle } from "lucide-react";
 import { escapeHtml } from "@/utils/html";
+import { plainCell } from "@/lib/csvText";
 
 // Use same-origin requests to leverage Next.js rewrites and avoid CORS
 const api = apiClient;
@@ -170,7 +171,7 @@ function buildPropertyAddress(p: PropertyHeader | null) {
 }
 
 function csvEscape(cell: unknown) {
-  const s = String(cell ?? "");
+  const s = plainCell(cell);
   return `"${s.replace(/"/g, '""')}"`;
 }
 

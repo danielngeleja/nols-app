@@ -10,6 +10,7 @@ import { useCallback, useEffect, useState } from "react";
 import apiClient from "@/lib/apiClient";
 import { AlertTriangle, Check, Copy, Link2, Loader2, Mail, RotateCcw, Send, ShieldOff, Upload, UserCheck, X } from "lucide-react";
 import ModalFrame from "./NrmsModalFrame";
+import { readListFile } from "@/lib/passengerList";
 import type { GroupBlockRoom } from "./NrmsGroupBlockModals";
 
 type RoomingRow = {
@@ -183,7 +184,7 @@ export default function NrmsRoomingListModal({
   const importCsv = async (file: File | undefined) => {
     if (!file) return;
     try {
-      const text = (await file.text()).replace(/^\uFEFF/, "");
+      const text = (await readListFile(file, "This is an Excel workbook. In Excel, save it as CSV, then choose that file.")).replace(/^\uFEFF/, "");
       const lines = text.split(/\r?\n/).filter((line) => line.trim());
       if (lines.length < 2) throw new Error("CSV_EMPTY");
       const headers = parseCsvLine(lines[0]).map((header) => header.toLowerCase().replace(/[^a-z0-9]/g, ""));
@@ -211,7 +212,7 @@ export default function NrmsRoomingListModal({
     } catch (error) {
       if (error instanceof Error && error.message === "CSV_NAME_HEADER") setError("The CSV needs a Full Name column");
       else if (error instanceof Error && error.message === "CSV_EMPTY") setError("The CSV has no guest rows to import");
-      else setError("The CSV could not be read");
+      else setError(error instanceof Error ? error.message : "The CSV could not be read");
     }
   };
 

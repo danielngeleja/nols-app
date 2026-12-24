@@ -56,6 +56,8 @@ exports[`door manifest > the set of open doors only changes on purpose (review t
   "public GET /api/public/event-stays",
   "public GET /api/public/event-stays/:slug",
   "public GET /api/public/event-stays/:slug/stays",
+  "public GET /api/public/event-stays/:slug/stays/:stay",
+  "public GET /api/public/event-stays/:slug/stays/:stay/drive",
   "public GET /api/public/group-stays/receipt",
   "public GET /api/public/invoices/:id",
   "public GET /api/public/listing-notice/:token",

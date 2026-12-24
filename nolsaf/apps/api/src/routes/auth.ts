@@ -29,7 +29,7 @@ import { OTP_MAX_ATTEMPTS, registerOtpAttempt, resetOtpAttempts } from '../lib/o
 import { maybeAuth, requireAuth, blockImpersonated } from '../middleware/auth.js';
 import { invalidateAuthSessionCacheForUser } from '../lib/authSessionCache.js';
 import { limitAccountCheck, limitOtpSend, limitOtpVerify, limitLoginAttempts, limitRegisterAttempts, limitPasswordResetRequest, limitPasswordResetRequestPerIp, limitPasswordResetSubmit } from '../middleware/rateLimit.js';
-import { findUserByResetToken, maskLogin, passwordSetupLink, sameTokenHash } from '../lib/passwordSetupLink.js';
+import { bookingReturn, findUserByResetToken, maskLogin, passwordSetupLink, sameTokenHash } from '../lib/passwordSetupLink.js';
 import { maskEmail, pendingOwnerEmailFor, preparePendingEmailCode, rejectPendingEmail, verifyPendingEmailCode } from '../lib/ownerPendingEmail.js';
 import { isEmailLocked, recordFailedAttempt, clearFailedAttempts } from '../lib/loginAttemptTracker.js';
 import { asyncHandler } from '../middleware/errorHandler.js';
@@ -2784,7 +2784,7 @@ export default router;
 
 // POST /api/auth/forgot-password
 router.post('/forgot-password', limitPasswordResetRequestPerIp, limitPasswordResetRequest, async (req, res) => {
-  const { email, phone, resetApp } = req.body || {};
+  const { email, phone, resetApp, next } = req.body || {};
   if (!email && !phone) return res.status(400).json({ message: 'email or phone required' });
 
   const normalizedPhone = phone ? normalizePhoneForAuth(String(phone)) : null;
@@ -2832,7 +2832,7 @@ router.post('/forgot-password', limitPasswordResetRequestPerIp, limitPasswordRes
     // Send via email if available, otherwise via SMS
     if (user.email) {
       try {
-        const { subject: resetSubject, html: resetHtml } = getPasswordResetEmail(user.name || user.email || 'there', resetLink);
+        const { subject: resetSubject, html: resetHtml } = getPasswordResetEmail(user.name || user.email || 'there', passwordSetupLink(origin, raw, { next: bookingReturn(next) }));
         await sendMail(user.email, resetSubject, resetHtml, undefined, { from: SECURITY_EMAIL_FROM, replyTo: "support@nolsaf.com" });
       } catch (e) {
         console.warn('Failed to send reset email:', e);

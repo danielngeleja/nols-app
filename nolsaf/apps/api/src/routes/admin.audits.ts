@@ -9,6 +9,7 @@ import { sanitizeText } from "../lib/sanitize.js";
 import { rateLimitWithRedis as rateLimit } from "../lib/redisRateLimitStore.js";
 import { Prisma } from "@prisma/client";
 import { asyncHandler } from "../middleware/errorHandler.js";
+import { plainCell } from "../lib/csv.js";
 
 // ============================================================
 // Constants
@@ -115,7 +116,7 @@ function parseDate(dateString: string): Date | null {
 function toCsv(rows: Array<Record<string, any>>, fields: readonly string[]): string {
   const esc = (v: any): string => {
     if (v === null || v === undefined) return "";
-    const s = String(v).replace(/"/g, '""');
+    const s = plainCell(v).replace(/"/g, '""');
     if (s.includes(',') || s.includes('\n') || s.includes('"')) return `"${s}"`;
     return s;
   };

@@ -10,6 +10,7 @@ import { evaluateNrmsDunning } from "../lib/nrmsDunning.js";
 import { accrueNrmsSalesCommissionAfterCommit } from "../lib/nrmsBilling.js";
 import { isTransactionCapacityError, runNrmsPaymentTransaction } from "../lib/nrmsTransaction.js";
 import { recognizeNrmsPaymentRevenue } from "../lib/revenueRecognition.js";
+import { plainCell } from "../lib/csv.js";
 
 const router = Router();
 router.use(requireAuth as RequestHandler, requireRole("ADMIN") as RequestHandler, blockImpersonated as RequestHandler);
@@ -29,7 +30,7 @@ function number(value: unknown) {
 }
 
 function csvCell(value: unknown) {
-  const text = value == null ? "" : String(value);
+  const text = plainCell(value);
   return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 

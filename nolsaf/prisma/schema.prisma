@@ -12247,6 +12247,19 @@ model SalesEventBooking {
   @@map("sales_event_booking")
 }
 
+/// The event a group stay request is for: owners near its venue may offer,
+/// instead of the ones in a region (lib/groupStayEvent.ts). Plain columns.
+model GroupBookingEvent {
+  id             Int      @id @default(autoincrement())
+  groupBookingId Int      @unique
+  eventId        Int
+  placeId        Int
+  createdAt      DateTime @default(now())
+
+  @@index([eventId])
+  @@map("group_booking_event")
+}
+
 /// A property NoLSAF does not allow as a NoLSAF pick (owner request, quality).
 /// It leaves every collection at once; stays already booked keep their referral.
 /// Plain columns, no foreign keys, like sales_portfolio_item.

@@ -33,6 +33,25 @@ export function sunOf(today: string, startsOn: string | null, endsOn: string | n
   return { at: Math.max(0.04, 1 - days / 365), days, state: "COMING" };
 }
 
+/** While an event runs and a week or less remains: "4 days left". Null at any other time. */
+export function daysLeft(today: string, startsOn: string | null, endsOn: string | null): string | null {
+  if (sunOf(today, startsOn, endsOn).state !== "ON") return null;
+  const left = Math.round((Date.parse(endsOn ?? startsOn!) - Date.parse(today)) / 86_400_000);
+  if (left > 7) return null;
+  if (left > 0) return `${left} ${left === 1 ? "day" : "days"} left`;
+  return !endsOn || endsOn === startsOn ? "Today" : "Last day";
+}
+
+/** Its last week as a ring that runs out: how much is left (0 to 1), and how close the end is. Null when it is not running out. */
+export function runsOut(today: string, startsOn: string | null, endsOn: string | null): { part: number; heat: 0 | 1 | 2 } | null {
+  const said = daysLeft(today, startsOn, endsOn);
+  if (!said || said === "Today") return null;
+  const left = parseInt(said, 10) || 0;
+  return { part: Math.max(0.07, left / 7), heat: left > 4 ? 0 : left > 2 ? 1 : 2 };
+}
+/** Green, then amber, then burnt orange: each reads on white. */
+export const HEAT = ["#02665e", "#a85f08", "#c2410c"] as const;
+
 /** Said when an event has no story of its own. */
 export const kindLine: Record<EventKind, string> = {
   MOTOR: "Sleep close and be in your place before the engines start.",

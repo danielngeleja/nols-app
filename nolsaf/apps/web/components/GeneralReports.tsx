@@ -4,6 +4,7 @@ import { AlertTriangle, BarChart3, Download, FileImage, FileSpreadsheet, Printer
 import Chart from "@/components/Chart";
 import { REGIONS } from "@/lib/tzRegions";
 import { escapeAttr, escapeHtml } from "@/utils/html";
+import { plainCell } from "@/lib/csvText";
 
 /**
  * Admin home reports. Figures come from /admin/stats/*:
@@ -446,7 +447,7 @@ export default function GeneralReports() {
       rows.push([], ["room_type", "rooms_declared", "properties", "bookings", "room_nights", "sell_through_percent"]);
       rooms.rows.forEach((r) => rows.push([r.type, String(r.roomsDeclared), String(r.properties), String(r.bookings), String(r.roomNights), r.sellThrough == null ? "" : String(r.sellThrough)]));
     }
-    const csv = rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(",")).join("\n");
+    const csv = rows.map((r) => r.map((c) => `"${plainCell(c).replace(/"/g, '""')}"`).join(",")).join("\n");
     const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8;" }));
     const a = document.createElement("a");
     a.href = url;

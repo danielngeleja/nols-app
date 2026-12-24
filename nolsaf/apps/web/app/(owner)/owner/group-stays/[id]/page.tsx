@@ -4,7 +4,7 @@ import apiClient from "@/lib/apiClient";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { humanize, placeName } from "@/components/owner-groups/GroupStaysChrome";
-import { ArrowLeft, CircleAlert, Clock3, Compass, Bus, CheckCircle, Calendar, User, Phone, Mail, Building2, MapPin, Users, X, Search, MessageSquare, Send, CheckCircle2, Info, Sparkles, Car, UtensilsCrossed, UserCheck, Wrench, FileText, ShieldCheck, CalendarX, TrendingUp, HeartHandshake, Wallet } from "lucide-react";
+import { ArrowLeft, CircleAlert, Clock3, Compass, Bus, CheckCircle, Calendar, User, Phone, Mail, Building2, MapPin, Users, X, Search, MessageSquare, Send, CheckCircle2, Info, Sparkles, Car, UtensilsCrossed, UserCheck, Wrench, FileText, ShieldCheck, CalendarX, TrendingUp, HeartHandshake, Wallet, Lock } from "lucide-react";
 
 const api = apiClient;
 
@@ -41,7 +41,10 @@ type GroupStayDetail = {
   checkIn: string | null;
   checkOut: string | null;
   status: string;
-  user: { id: number; name: string; email: string; phone: string | null } | null;
+  user: { id: number; name: string | null; email: string | null; phone: string | null } | null;
+  /** False until the guest has paid: no phone, email or member list yet. */
+  contactsOpen?: boolean;
+  passengerCount?: number;
   confirmedProperty: { id: number; title: string; type: string; status: string } | null;
   passengers?: Passenger[];
   messages?: Message[];
@@ -271,6 +274,7 @@ export default function GroupStayDetail() {
   const arrivalPassed = groupStay.checkIn ? new Date(groupStay.checkIn).getTime() < Date.now() : false;
   const unpaidAndPast = arrivalPassed && (status === "AWAITING_DEPOSIT" || status === "PENDING");
   const daysToArrival = groupStay.checkIn ? Math.round((new Date(groupStay.checkIn).getTime() - Date.now()) / 86_400_000) : null;
+  const closed = groupStay.contactsOpen === false;
   const hasRoster = Boolean(groupStay.passengers && groupStay.passengers.length > 0);
 
   const goToMessaging = () => {
@@ -528,12 +532,19 @@ export default function GroupStayDetail() {
 
       <section className={`${card} p-5`}>
         <p className="m-0 text-sm font-bold text-slate-900">Reach {guestFirstName || "the guest"}</p>
+        {closed ? (
+          <>
+            <p className="m-0 mt-3 flex items-start gap-2.5 text-sm leading-5 text-slate-600"><Lock className="mt-0.5 h-4 w-4 shrink-0 text-[#02665e]" aria-hidden />{isCancelled || unpaidAndPast ? "The guest did not pay, so phone and email stay closed." : "Phone, email and names open once the guest has paid."}</p>
+            <button type="button" onClick={goToMessaging} className="mt-3 inline-flex h-10 w-full items-center justify-center gap-2 rounded-md border-0 bg-[#012a26] px-3 text-sm font-semibold text-[#5eead4] hover:bg-[#033a34]"><MessageSquare className="h-4 w-4" aria-hidden />Message on NoLSAF</button>
+          </>
+        ) : (<>
         <div className="mt-3 grid grid-cols-3 gap-2">
           <a href={groupStay.user?.phone ? `tel:${groupStay.user.phone}` : undefined} aria-disabled={!groupStay.user?.phone} className={`flex flex-col items-center gap-1 rounded-md px-2 py-3 text-xs font-semibold no-underline ring-1 ring-inset ${groupStay.user?.phone ? "bg-white text-slate-800 ring-slate-200 hover:bg-emerald-50" : "pointer-events-none bg-slate-50 text-slate-300 ring-slate-100"}`}><Phone className="h-4 w-4" aria-hidden />Call</a>
           <a href={groupStay.user?.email ? `mailto:${groupStay.user.email}` : undefined} aria-disabled={!groupStay.user?.email} className={`flex flex-col items-center gap-1 rounded-md px-2 py-3 text-xs font-semibold no-underline ring-1 ring-inset ${groupStay.user?.email ? "bg-white text-slate-800 ring-slate-200 hover:bg-emerald-50" : "pointer-events-none bg-slate-50 text-slate-300 ring-slate-100"}`}><Mail className="h-4 w-4" aria-hidden />Email</a>
           <button type="button" onClick={goToMessaging} className="flex flex-col items-center gap-1 rounded-md border-0 bg-[#012a26] px-2 py-3 text-xs font-semibold text-[#5eead4] hover:bg-[#033a34]"><MessageSquare className="h-4 w-4" aria-hidden />Message</button>
         </div>
         {groupStay.user?.phone ? <p className="m-0 mt-3 truncate text-xs text-slate-500">{groupStay.user.phone}{groupStay.user.email ? ` · ${groupStay.user.email}` : ""}</p> : null}
+        </>)}
       </section>
 
       <button type="button" onClick={() => setShowPolicyModal(true)} className="flex w-full items-center gap-3 rounded-lg border border-solid border-slate-200 bg-white px-4 py-3 text-left hover:bg-slate-50">
@@ -609,7 +620,7 @@ export default function GroupStayDetail() {
                 </span>
                 <div className="min-w-[8rem] flex-1">
                   <p className="m-0 text-[11px] font-bold text-slate-400">Lead guest</p>
-                  <p className="m-0 break-words text-sm font-bold text-slate-900">{groupStay.user?.name || "Not on record"}</p>
+                  <p className="m-0 break-words text-sm font-bold text-slate-900">{groupStay.user?.name || (closed ? "Guest" : "Not on record")}</p>
                 </div>
                 {groupStay.confirmedProperty && (
                   <span className="inline-flex max-w-full items-center gap-1.5 rounded-md bg-[#012a26] px-3 py-1.5 text-xs font-semibold text-[#5eead4]"><Building2 className="h-3.5 w-3.5 shrink-0" aria-hidden /><span className="truncate">{groupStay.confirmedProperty.title}</span></span>
@@ -622,7 +633,7 @@ export default function GroupStayDetail() {
           <div className="flex gap-1 overflow-x-auto border-0 border-b border-solid border-slate-200" role="tablist">
             {([
               { key: "overview", label: "Overview", count: null as number | null },
-              { key: "members", label: "Group members", count: groupStay.passengers?.length ?? 0 },
+              { key: "members", label: "Group members", count: groupStay.passengerCount ?? groupStay.passengers?.length ?? 0 },
               { key: "messages", label: "Messages", count: groupStay.messages?.length ?? 0 },
             ] as const).map((item) => {
               const active = tab === item.key;
@@ -692,9 +703,9 @@ export default function GroupStayDetail() {
                 </>
               ) : (
                 <div className="flex flex-col items-center px-6 py-10 text-center">
-                  <span className="grid h-11 w-11 place-items-center rounded-lg bg-slate-100 text-slate-500"><Users className="h-5 w-5" aria-hidden /></span>
-                  <p className="m-0 mt-3 text-sm font-bold text-slate-900">No member list yet</p>
-                  <p className="m-0 mt-1 max-w-sm text-xs text-slate-500">The group shares names before arrival. They appear here as soon as they do.</p>
+                  <span className="grid h-11 w-11 place-items-center rounded-lg bg-slate-100 text-slate-500">{closed ? <Lock className="h-5 w-5" aria-hidden /> : <Users className="h-5 w-5" aria-hidden />}</span>
+                  <p className="m-0 mt-3 text-sm font-bold text-slate-900">{closed ? "Names open after payment" : "No member list yet"}</p>
+                  <p className="m-0 mt-1 max-w-sm text-xs text-slate-500">{closed ? (groupStay.passengerCount ? `${groupStay.passengerCount} name${groupStay.passengerCount === 1 ? " is" : "s are"} ready. You see them once the guest has paid.` : "Any names the group shares appear here once the guest has paid.") : "The group shares names before arrival. They appear here as soon as they do."}</p>
                 </div>
               )}
             </section>
