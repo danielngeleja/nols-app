@@ -14,10 +14,19 @@ export const MAX_SHARER_RATE = 15;
  */
 export const NOLSAF_ITSELF = 0;
 
-/** An owner looking at an event's page for owners. Kept the same way, and never counted among guests. */
-export const OWNERS_PAGE = -1;
+/**
+ * An owner looking at an event's page for owners. Kept in the same column below
+ * zero, so it is never counted among guests: -1 when nobody sent them, else
+ * the partner who did (-1 minus their number).
+ */
+export const ownersPageOf = (partnerId = NOLSAF_ITSELF) => -1 - partnerId;
+export const isOwnersPage = (partnerId: number) => partnerId < NOLSAF_ITSELF;
 
-/** Audit note for an owner who asked for a visit from an event's owner page: { visitRequestId, place }. */
+/**
+ * Audit note for an owner an event's owner page brought: { visitRequestId, place }
+ * when they asked for a visit, { propertyId, ownerId } when they listed by
+ * themselves, and partnerId when a partner's link sent them.
+ */
 export const OWNER_ACTION = "SALES_EVENT_OWNER";
 
 /** The event tables or their client are not deployed yet. */

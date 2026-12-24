@@ -11,7 +11,7 @@ import { ArrowRight, Check, DoorOpen, Inbox, MapPin, Phone, UserCheck, XCircle }
 import apiClient from "@/lib/apiClient";
 import SalesAdminHeader from "@/components/admin/sales/SalesAdminHeader";
 import VisitDialog from "./VisitDialog";
-import { INTEREST, STAGES, dial, failure, initials, place, waited, when, type Payload, type Status, type VisitRequest } from "./model";
+import { INTEREST, STAGES, dial, failure, initials, origin, place, waited, when, type Payload, type Status, type VisitRequest } from "./model";
 import css from "./visits.module.css";
 
 const NOTHING: Record<Status, string> = { NEW: "Every owner has a partner", ASSIGNED: "Nothing given yet", CLOSED: "Nothing closed" };
@@ -70,7 +70,7 @@ export default function SalesVisitRequestsPage() {
                   return (
                     <li key={r.ref} data-late={late || undefined} style={{ "--part": `${Math.round(part * 100)}%`, animationDelay: `${Math.min(i, 6) * 45}ms` } as CSSProperties}>
                       <i className={css.ring} aria-hidden><span>{r.status === "NEW" ? waited(r.waitedHours) : r.status === "ASSIGNED" ? initials(r.assignedTo?.name ?? "") : <XCircle />}</span></i>
-                      <button type="button" className={css.name} onClick={() => setOpen(r)}><b>{r.propertyName}</b><small>{place(r)}</small></button>
+                      <button type="button" className={css.name} onClick={() => setOpen(r)}><b>{r.propertyName}</b><small>{place(r)}</small>{r.from ? <small>{origin(r)}</small> : null}</button>
                       {r.status === "NEW" ? (
                         <>
                           <p className={css.owner}><b>{r.contactName}</b><a href={`tel:+${dial(r.contactPhone)}`}><Phone aria-hidden />{r.contactPhone}</a></p>

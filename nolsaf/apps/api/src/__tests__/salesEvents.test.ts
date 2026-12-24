@@ -32,6 +32,7 @@ import { recordPortfolioBooking } from "../lib/salesDistribution.js";
 import { eventSharerRate, recordOwnEventBooking } from "../lib/salesEventCredit.js";
 import { addDays, defaultStayDates, eventFigures, eventStayDates, kmBetween, roomsOpenOn, staysNearPlace, todayEat } from "../lib/salesEvents.js";
 import { countryNameOf, placeSlug, pointInCountry } from "../lib/salesEventPlaces.js";
+import { readReportSealTicket } from "../lib/reportSealTicket.js";
 import { approximateCoordinates } from "../lib/propertyLocationPrivacy.js";
 
 const app = express();
@@ -110,6 +111,13 @@ describe("the page for owners", () => {
     h.visit = { id: 9, partnerId: -1, firstOpenedAt: new Date() };
     expect((await look({ owner: TOKEN })).status).toBe(200); expect(h.opens).toHaveLength(1);
   });
+  it("remembers the partner whose link the owner opened, also when they come back without it", async () => {
+    await look({ code: CODE });
+    expect(h.opens[0]).toMatchObject({ partnerId: -4 });
+    h.visit = { id: 9, partnerId: -4, firstOpenedAt: new Date() };
+    expect((await look({ owner: TOKEN })).status).toBe(200); expect(h.opens).toHaveLength(1);
+    h.user = { id: 50 }; await look({ code: CODE }); expect(h.opens).toHaveLength(1);
+  });
   it("counts no crawler and none of our own people", async () => {
     await look({}, "Googlebot/2.1"); h.user = { id: 1, role: "ADMIN" }; await look({});
     expect(h.opens).toHaveLength(0);
@@ -118,6 +126,97 @@ describe("the page for owners", () => {
     h.user = { id: 1, role: "ADMIN" }; h.db.auditLog = { findMany: vi.fn(async () => []) };
     expect((await request(app).get("/api/admin/sales/events/insights?days=30")).body.steps).toMatchObject({ visited: 0 });
     expect((await request(app).get("/api/admin/sales/events/insights?days=12")).status).toBe(400);
+  });
+});
+
+describe("the result of a finished event", () => {
+  const read = () => request(app).get(`/api/admin/sales/events/${KEY}/report`);
+  beforeEach(() => { h.user = { id: 1, role: "ADMIN" }; h.db.auditLog = { findMany: vi.fn(async () => []) }; process.env.JWT_SECRET ||= "test-secret-for-report-tickets-only"; });
+  it("is there only when the event is over, and only for staff", async () => {
+    expect((await read()).status).toBe(409);
+    h.event.startsOn = h.event.endsOn = new Date(`${addDays(todayEat(), -2)}T00:00:00Z`);
+    h.db.salesEvent.findMany.mockResolvedValue([]);
+    const { body, status } = await read();
+    expect(status).toBe(200);
+    expect(body).toMatchObject({ settled: false, settlesOn: addDays(todayEat(), 5), before: null, commission: 0 });
+    expect(body.cities).toEqual([expect.objectContaining({ region: "Kilimanjaro", ready: 2, wanted: 20, hosted: 0 })]);
+    expect(readReportSealTicket(body.sealTicket, 1)).toMatchObject({ kind: "EVENT_RESULT", title: "Kili run: event result" });
+    expect(readReportSealTicket(body.sealTicket, 2)).toBeNull();
+    expect(JSON.stringify(body)).not.toMatch(/"id"|propertyId|ownerId/);
+    h.user = { id: 2, role: "OWNER" }; expect((await read()).status).toBe(403);
+  });
+});
+
+describe("NoLSAF's own list of coming events", () => {
+  const URL = "/api/admin/sales/events", cup = { name: "City cup", startsOn: raceDay, officialUrl: "https://example.org", note: "Ask the league", places: [{ country: "tz", region: "Arusha", venue: "Main stadium" }, { country: "KE", region: "Nairobi" }] };
+  const page = { name: "City cup", startsOn: raceDay, places: [{ country: "TZ", region: "Arusha" }] };
+  beforeEach(() => { h.user = { id: 1, role: "ADMIN" }; });
+  it("keeps an event with its cities, and only for staff", async () => {
+    expect((await request(app).post(`${URL}/coming`).send(cup)).status).toBe(201);
+    expect(h.db.salesEvent.create.mock.calls[0][0].data).toMatchObject({ status: "COMING", name: "City cup", proposalNote: "Ask the league", updatedById: 1 });
+    expect(h.db.salesEventPlace.create.mock.calls.map(([c]: any) => [c.data.country, c.data.region, c.data.latitude])).toEqual([["TZ", "Arusha", null], ["KE", "Nairobi", null]]);
+    h.user = { id: 2, role: "OWNER" }; expect((await request(app).post(`${URL}/coming`).send(cup)).status).toBe(403);
+  });
+  it("refuses days that are over, no city, and an address that is not a safe website", async () => {
+    for (const bad of [{ ...cup, startsOn: addDays(todayEat(), -3) }, { ...cup, places: [] }, { ...cup, officialUrl: "http://example.org" }, { ...cup, startsOn: "" }, { ...cup, status: "LIVE" }]) {
+      expect((await request(app).post(`${URL}/coming`).send(bad)).status).toBe(400);
+    }
+    expect(h.db.salesEvent.create).not.toHaveBeenCalled();
+  });
+  it("remembers the first name of an event NoLSAF knew, so it is not offered again", async () => {
+    await request(app).post(`${URL}/coming`).send({ ...cup, name: "Another name", was: "City cup" });
+    await request(app).post(`${URL}/coming`).send({ ...cup, was: "City cup", drop: true });
+    const made = h.db.salesEvent.create.mock.calls.map(([c]: any) => c.data);
+    expect(made.map((m: any) => m.status)).toEqual(["COMING", "DROPPED"]);
+    for (const m of made) expect(m.slug).toMatch(/^city-cup/);
+  });
+  it("edits, removes and puts back, but never touches an event that already has a page", async () => {
+    expect((await request(app).put(`${URL}/coming/${KEY}`).send(cup)).status).toBe(200);
+    expect((await request(app).post(`${URL}/coming/${KEY}/list`).send({ listed: false })).status).toBe(200);
+    expect(h.db.salesEvent.updateMany.mock.calls.map(([c]: any) => [c.where.status, c.data.status])).toEqual([["COMING", undefined], ["COMING", "DROPPED"]]);
+    h.db.salesEvent.updateMany.mockResolvedValue({ count: 0 }); h.db.salesEventPlace.update.mockClear(); h.db.salesEventPlace.create.mockClear(); h.db.salesEventPlace.deleteMany.mockClear();
+    expect((await request(app).put(`${URL}/coming/${KEY}`).send(cup)).status).toBe(409);
+    expect((await request(app).post(`${URL}/coming/${KEY}/list`).send({ listed: true })).status).toBe(409);
+    expect(h.db.salesEventPlace.create).not.toHaveBeenCalled(); expect(h.db.salesEventPlace.deleteMany).not.toHaveBeenCalled();
+  });
+  it("starts the page from the same record, once", async () => {
+    h.event.status = "COMING";
+    const { status, body } = await request(app).post(URL).send({ ...page, coming: KEY });
+    expect([status, body]).toEqual([201, { event: { key: KEY } }]);
+    expect(h.db.salesEvent.create).not.toHaveBeenCalled(); expect(h.db.salesEvent.updateMany.mock.calls[0][0]).toMatchObject({ where: { id: 7, status: "COMING" }, data: { status: "DRAFT" } });
+    h.event.status = "DRAFT"; expect((await request(app).post(URL).send({ ...page, coming: KEY })).status).toBe(409);
+  });
+  it("lists them apart from the pages", async () => {
+    h.db.salesEvent.findMany.mockResolvedValue([h.event, { ...h.event, id: 8, publicKey: "d".repeat(20), status: "COMING", name: "City cup" }, { ...h.event, id: 9, publicKey: "e".repeat(20), status: "DROPPED" }]);
+    h.places.push({ ...h.places[0], id: 80, eventId: 8 });
+    const { body } = await request(app).get(URL);
+    expect([body.events.length, body.dropped.length]).toEqual([1, 1]);
+    expect(body.coming).toEqual([expect.objectContaining({ name: "City cup", startsOn: raceDay, places: [{ country: "TZ", region: "Kilimanjaro", venue: "Stadium" }] })]);
+    expect(JSON.stringify([body.coming, body.dropped])).not.toMatch(/"id"/);
+  });
+});
+
+describe("the partner's workspace for one event", () => {
+  const read = (path = "") => request(app).get(`/api/sales/events/kili-run-2027${path}`);
+  beforeEach(() => { h.user = { id: 50 }; h.db.auditLog = { findMany: vi.fn(async () => []) }; });
+  it("gives both links, what each city needs and the partner's own places", async () => {
+    h.db.propertySalesAttribution.findMany.mockResolvedValue([{ propertyId: 1 }]);
+    const { body, status } = await read();
+    expect(status).toBe(200);
+    expect(body.url).toContain(`?by=${CODE}`); expect(body.ownersUrl).toContain(`/owners?by=${CODE}`);
+    expect(body.cities).toEqual([expect.objectContaining({ slug: "kilimanjaro", ready: 2, wanted: 20 })]);
+    expect(body.mine.map((p: any) => p.title)).toEqual(["Stay 1"]);
+    expect(h.db.propertySalesAttribution.findMany.mock.calls[0][0].where.salesPartnerId).toBe(3);
+    expect(JSON.stringify(body)).not.toMatch(/"id"|propertyId|ownerId/);
+  });
+  it("counts only this partner's guests and owners", async () => {
+    expect((await read("/insights?days=90")).status).toBe(200);
+    expect(h.db.salesEventOpen.findMany.mock.calls[0][0].where.partnerId).toEqual({ in: [3, -4] });
+    expect(h.db.salesEventBooking.findMany.mock.calls[0][0].where.partnerId).toBe(3);
+  });
+  it("shows no event that is not open, and nothing to a stranger", async () => {
+    h.event.status = "DRAFT"; expect((await read()).status).toBe(404); expect((await read("/insights")).status).toBe(404);
+    h.user = null; expect((await read()).status).toBe(401);
   });
 });
 

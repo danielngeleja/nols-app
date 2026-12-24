@@ -111,7 +111,7 @@ export default function SalesWorkspaceLayout({ children }: { children: ReactNode
   };
 
   const here = [...ALL_ITEMS].reverse().find((item) => isActive(pathname, item)), title = here?.label ?? "Sales";
-  const page = here?.pages?.slice(1).find((p) => p.href === pathname)?.label;
+  const page = here?.pages?.slice(1).find((p) => p.href === pathname || pathname.startsWith(`${p.href}/`))?.label;
   const unlock = () => window.dispatchEvent(new CustomEvent("finance-grant-required"));
 
   const badgeFor = (item: NavItem) => {
@@ -198,7 +198,7 @@ export default function SalesWorkspaceLayout({ children }: { children: ReactNode
                     <div className={`grid transition-[grid-template-rows] duration-300 motion-reduce:transition-none ${unfolded ? "grid-rows-[1fr]" : "grid-rows-[0fr]"}`}>
                       <ul className={`m-0 min-h-0 list-none overflow-hidden p-0 transition-[visibility] duration-300 ${unfolded ? "visible" : "invisible"}`}>
                         {item.pages.map((p, i) => {
-                          const on = pathname === p.href;
+                          const on = pathname === p.href || (p !== item.pages![0] && pathname.startsWith(`${p.href}/`));
                           return (
                             <li key={p.href} className={`relative pl-[2.1rem] ${i ? "" : "pt-1"}`}>
                               <span className={`absolute left-[1.07rem] w-px bg-white/20 ${i ? "top-0" : "top-1"} ${i === item.pages!.length - 1 ? "h-4" : "bottom-0"}`} aria-hidden />

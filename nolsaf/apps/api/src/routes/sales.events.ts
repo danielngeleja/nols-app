@@ -11,6 +11,7 @@
  *
  * Partner (Sales workspace):
  *   GET  /api/sales/events                              live events with their own link and figures, and their suggestions
+ *   GET  /api/sales/events/:slug                        one event to work on: links, cities, own places, next steps; /insights for the graphs
  *   POST /api/sales/events/suggest                      suggest one; NoLSAF decides
  *
  * Admin:
@@ -19,6 +20,7 @@
  *   GET  /api/admin/sales/events/road?country&lat&lng   how close a car can come to that pin
  *   GET  /api/admin/sales/events/coverage               how many stays each city of the coming events has
  *   GET  /api/admin/sales/events/insights?days&event    the graphs: guests step by step, visits over time, owners
+ *   GET  /api/admin/sales/events/:key/report            the result of a finished event, with the ticket its printed copy is sealed with
  *   GET  /api/admin/sales/events/:key                   one event: stays in range of each place, partners
  *   POST /api/admin/sales/events                        create a draft
  *   PUT  /api/admin/sales/events/:key                   edit
@@ -41,15 +43,18 @@ import { notifyAdmins, notifyOwner, notifyUser } from "../lib/notifications.js";
 import { PORTFOLIO_SOURCES, PORTFOLIO_TOKEN, PORTFOLIO_WINDOW_DAYS, REPEAT_OPEN_WINDOW_MS, isLikelyBot, newPortfolioToken, publicPartnerName } from "../lib/salesDistribution.js";
 import { INSIGHT_DAYS, readEventInsights } from "../lib/salesEventInsights.js";
 import { ASK_ACTION, asksOf, eventDaysInWords, ownersNear, readEventNeeds } from "../lib/salesEventNeeds.js";
+import { partnerEvent, partnerNextSteps } from "../lib/salesEventPartner.js";
+import { readEventReport, reportFigures } from "../lib/salesEventReport.js";
+import { signReportSealTicket } from "../lib/reportSealTicket.js";
 import { PLACES_WANTED, TARGET_ACTION, circleOf, goalsOf } from "../lib/salesEventPlacesWanted.js";
 import { matchRegionId } from "../lib/salesRegions.js";
 import { hasLine, partnerLines } from "../lib/salesLines.js";
 import { lineEarns, referralSettings } from "../lib/salesDistributionReferral.js";
 import { extractPublicKeyFromSlug } from "../lib/publicPropertyKey.js";
 import { propertyRef, resolveAmong } from "../lib/salesReference.js";
-import { MAX_SHARER_RATE, NOLSAF_ITSELF, OWNERS_PAGE, eventTablesMissing } from "../lib/salesEventCredit.js";
+import { MAX_SHARER_RATE, NOLSAF_ITSELF, isOwnersPage, ownersPageOf, eventTablesMissing } from "../lib/salesEventCredit.js";
 import {
-  EVENT_KEY, type EventDates, EVENT_RADIUS, EVENT_SLUG, MAX_EVENT_DAYS, addDays, countStaysNear, defaultStayDates, eventEnded, eventFigures, eventState, eventStayCards, eventStayDrive, eventStayPeek, eventStayDates, eventTours,
+  EVENT_KEY, type EventDates, EVENT_RADIUS, EVENT_SLUG, MAX_EVENT_DAYS, addDays, countStaysNear, defaultStayDates, eventEnded, eventFigures, eventState, sameEvent, eventStayCards, eventStayDrive, eventStayPeek, eventStayDates, eventTours,
   freeEventSlug, isoDay, newEventKey, noFigures, onMap, recordEventStayOpen, ROAD_WITHIN_M, roadNear, roomsOpenOn, staysNearEvent, staysNearPlace, todayEat, type EventFigures, type EventStayRow,
 } from "../lib/salesEvents.js";
 import {
@@ -164,6 +169,12 @@ publicRouter.get("/:slug/stays", staysLimit, whenReady(false, async (req, res) =
   return res.json({ checkIn: dates.checkIn, checkOut: dates.checkOut, nights: dates.nights, venue: place.latitude == null || place.longitude == null ? null : onMap(place), stays: await eventStayCards(db, place, dates) });
 }));
 
+/** The partner whose link this is, when their links work and they sell stays. */
+async function senderOf(code: unknown) {
+  const partner = code ? await livePartner(String(code)) : null;
+  return partner && hasLine(await partnerLines(db, partner.id), "STAYS") ? partner : null;
+}
+
 /** For owners near a venue: the circle, and what is still wanted inside it. Their own place is measured in their browser and never sent here. */
 publicRouter.get("/:slug/owners", staysLimit, whenReady(false, async (req, res) => {
   const event = await liveEvent(req.params.slug);
@@ -171,7 +182,8 @@ publicRouter.get("/:slug/owners", staysLimit, whenReady(false, async (req, res) 
   const place = choosePlace(places, req.query.city);
   if (!event || !place || place.latitude == null || place.longitude == null) return res.status(404).json({ error: "Event not found" });
   res.setHeader("Cache-Control", "no-store");
-  return res.json({ event: eventView(event, places), city: place.slug, today: todayEat(), venue: onMap(place), radiusKm: Number(place.radiusKm) || EVENT_RADIUS.default, ...(await circleOf(db, event.id, place)) });
+  const sender = await senderOf(req.query.by);
+  return res.json({ event: eventView(event, places), city: place.slug, today: todayEat(), partner: sender ? { name: publicPartnerName(sender.user, sender.distributionNameStyle) } : null, venue: onMap(place), radiusKm: Number(place.radiusKm) || EVENT_RADIUS.default, ...(await circleOf(db, event.id, place)) });
 }));
 
 /** One stay of the page, in short: rooms free on these nights, photos, what it offers. */
@@ -238,7 +250,7 @@ publicRouter.post("/:slug/open", maybeAuth as RequestHandler, writeLimit, whenRe
   return res.status(known ? 200 : 201).json({ [partner ? "token" : "own"]: visit.token, counted: !recent });
 }));
 
-const ownerOpenSchema = z.object({ owner: visitToken.nullish() }).strict();
+const ownerOpenSchema = z.object({ owner: visitToken.nullish(), code: z.string().regex(/^[a-f0-9]{20}$/).nullish().catch(null) }).strict();
 
 /** An owner looked at the page made for owners. Kept apart from the guests, with a token of its own. */
 publicRouter.post("/:slug/owner-open", maybeAuth as RequestHandler, writeLimit, whenReady(false, async (req, res) => {
@@ -246,10 +258,15 @@ publicRouter.post("/:slug/owner-open", maybeAuth as RequestHandler, writeLimit, 
   if (!parsed.success) return res.status(400).json({ error: "Invalid visit" });
   const event = await liveEvent(req.params.slug);
   if (!event || eventEnded(event) || isLikelyBot(req.headers["user-agent"]) || String(req.user?.role ?? "").toUpperCase() === "ADMIN") return res.json({ owner: null });
-  const known = await visitOf(parsed.data.owner, OWNERS_PAGE);
-  const visit = known ?? await db.salesPortfolioVisit.create({ data: { token: newPortfolioToken(), partnerId: OWNERS_PAGE, source: null, openCount: 0 } });
+  const sender = await senderOf(parsed.data.code);
+  if (sender && req.user?.id && req.user.id === sender.user?.id) return res.json({ owner: null });
+  const page = ownersPageOf(sender?.id);
+  const kept = parsed.data.owner ? await db.salesPortfolioVisit.findUnique({ where: { token: parsed.data.owner } }) : null;
+  // Back without the link: still the owner of whoever sent them first.
+  const known = kept && (kept.partnerId === page || (!sender && isOwnersPage(kept.partnerId))) && Date.now() - new Date(kept.firstOpenedAt).getTime() <= WINDOW_MS ? kept : null;
+  const visit = known ?? await db.salesPortfolioVisit.create({ data: { token: newPortfolioToken(), partnerId: page, source: null, openCount: 0 } });
   const seen = known ? await db.salesEventOpen.findFirst({ where: { visitId: visit.id, eventId: event.id, propertyId: null }, select: { id: true } }) : null;
-  if (!seen) await db.salesEventOpen.create({ data: { eventId: event.id, visitId: visit.id, partnerId: OWNERS_PAGE } });
+  if (!seen) await db.salesEventOpen.create({ data: { eventId: event.id, visitId: visit.id, partnerId: visit.partnerId } });
   return res.status(known ? 200 : 201).json({ owner: visit.token });
 }));
 
@@ -269,6 +286,11 @@ publicRouter.post("/stay-open", maybeAuth as RequestHandler, writeLimit, whenRea
 
 partnerRouter.use("/events", requireAuth as RequestHandler, requireWorkspaceAccess("SALES"), requireActivePartnerContract);
 
+const whyBlocked = (partner: any, lines: Awaited<ReturnType<typeof partnerLines>>): string | null => !hasLine(lines, "STAYS") ? "You do not sell stays yet. Ask NoLSAF to switch on the Stays line."
+  : partner?.distributionPausedAt ? "NoLSAF paused your links."
+    : partner?.distributionEnabled === false ? "Your collection is switched off. Switch it on under Distribution to share events." : null;
+const insightsSchema = z.object({ days: z.coerce.number().refine((n) => (INSIGHT_DAYS as readonly number[]).includes(n)).default(30), event: z.string().max(20).optional() });
+
 partnerRouter.get("/events", whenReady(true, async (req: SalesAuthedRequest, res) => {
   const partnerId = partnerIdFor(req);
   if (!partnerId) return res.status(403).json({ error: "Sales partner context required" });
@@ -283,9 +305,7 @@ partnerRouter.get("/events", whenReady(true, async (req: SalesAuthedRequest, res
   ]);
   const [figures, places] = await Promise.all([eventFigures(db, events.map((e: any) => e.id), partnerId), placesOf(db, [...events, ...suggested].map((e: any) => e.id))]);
   const code = partner?.distributionCode || "";
-  const blocked = !hasLine(lines, "STAYS") ? "You do not sell stays yet. Ask NoLSAF to switch on the Stays line."
-    : partner?.distributionPausedAt ? "NoLSAF paused your links."
-      : partner?.distributionEnabled === false ? "Your collection is switched off. Switch it on under Distribution to share events." : null;
+  const blocked = whyBlocked(partner, lines);
   const ended = (e: any) => Number(eventEnded(e));
   res.setHeader("Cache-Control", "no-store");
   return res.json({
@@ -299,6 +319,39 @@ partnerRouter.get("/events", whenReady(true, async (req: SalesAuthedRequest, res
     })),
     suggested: suggested.map((event: any) => ({ key: event.publicKey, name: event.name, where: placesInWords(places.get(event.id)!), startsOn: dayOrNull(event.startsOn), expected: event.expected ?? null, status: event.status === "DECLINED" ? "DECLINED" : "WAITING", reason: event.status === "DECLINED" ? event.decisionReason : null })),
   });
+}));
+
+/** One event of the partner's list, also for 60 days after it is over. */
+const sharedEvent = async (slug: unknown) => {
+  const event = await liveEvent(slug);
+  return event && (event.endsOn == null || isoDay(event.endsOn) >= addDays(todayEat(), -60)) ? event : null;
+};
+
+/** The partner's workspace for one event: links, cities, their own places near it and what to do next. */
+partnerRouter.get("/events/:slug", staysLimit, whenReady(true, async (req: SalesAuthedRequest, res) => {
+  const partnerId = partnerIdFor(req);
+  if (!partnerId) return res.status(403).json({ error: "Sales partner context required" });
+  const event = await sharedEvent(req.params.slug);
+  if (!event) return res.status(404).json({ error: "This event is not open to share" });
+  const [partner, lines, settings, figures, places] = await Promise.all([ensureCode(partnerId), partnerLines(db, partnerId), referralSettings(db), eventFigures(db, [event.id], partnerId), placesOf(db, [event.id])]);
+  const all = places.get(event.id)!, work = await partnerEvent(db, event, all, partnerId), mine = figures.get(`${event.id}:${partnerId}`) ?? noFigures(), blocked = whyBlocked(partner, lines);
+  const link = `${publicOrigin()}/public/events/${event.slug}`, code = partner?.distributionCode || "", ended = eventEnded(event), bookable = event.startsOn != null && !roomsOpenOn(event);
+  res.setHeader("Cache-Control", "no-store");
+  return res.json({
+    blocked, earning: lineEarns(settings, "STAYS"), today: todayEat(), event: { ...eventView(event, all), state: eventState(event) }, url: `${link}?by=${code}`, ownersUrl: `${link}/owners?by=${code}`,
+    roomsOpenOn: roomsOpenOn(event), sharerRatePercent: event.sharerRatePercent == null ? null : Number(event.sharerRatePercent), figures: mine, ...work,
+    next: blocked ? [] : partnerNextSteps({ ended, bookable, opened: mine.opened, viewed: mine.viewed, booked: mine.booked + mine.started, ...work }),
+  });
+}));
+
+partnerRouter.get("/events/:slug/insights", staysLimit, whenReady(true, async (req: SalesAuthedRequest, res) => {
+  const partnerId = partnerIdFor(req), asked = insightsSchema.safeParse(req.query);
+  if (!partnerId) return res.status(403).json({ error: "Sales partner context required" });
+  if (!asked.success) return res.status(400).json({ error: "Choose one of the periods shown" });
+  const event = await sharedEvent(req.params.slug);
+  if (!event) return res.status(404).json({ error: "This event is not open to share" });
+  res.setHeader("Cache-Control", "no-store");
+  return res.json(await readEventInsights(db, [event], asked.data.days, async () => new Map(), new Date(), partnerId));
 }));
 
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((v) => !Number.isNaN(Date.parse(`${v}T00:00:00Z`)) && isoDay(`${v}T00:00:00Z`) === v);
@@ -406,19 +459,29 @@ async function partnerNames(ids: number[]) {
 /** Where eventFigures keeps the guests nobody sent. */
 const ownKey = (eventId: number) => `${eventId}:${NOLSAF_ITSELF}`;
 
+/** Events NoLSAF only keeps an eye on. Nobody outside sees them, and they have no page yet. */
+const KNOWN_ONLY = ["COMING", "DROPPED"];
+const comingView = (event: any, places: EventPlace[]) => ({
+  key: event.publicKey, slug: event.slug, name: event.name, startsOn: event.startsOn ? isoDay(event.startsOn) : null, endsOn: event.endsOn ? isoDay(event.endsOn) : null, expected: event.expected,
+  officialUrl: event.officialUrl, note: event.proposalNote, places: places.map((p) => ({ country: p.country, region: p.region, venue: p.venue })),
+});
+
 /** Partners who can share an event page. */
 const SHARES_EVENTS = { status: "ACTIVE", salesLines: { contains: "STAYS" } };
 
 adminRouter.get("/events", limitSalesAdminRead as any, whenReady(true, async (_req, res) => {
-  const [events, settings] = await Promise.all([db.salesEvent.findMany({ orderBy: { startsOn: "desc" }, take: 300 }), referralSettings(db)]);
+  const [all, settings] = await Promise.all([db.salesEvent.findMany({ orderBy: { startsOn: "desc" }, take: 500 }), referralSettings(db)]);
+  const events = all.filter((e: any) => !KNOWN_ONLY.includes(e.status));
   const [figures, places, names] = await Promise.all([
     eventFigures(db, events.map((e: any) => e.id)),
-    placesOf(db, events.map((e: any) => e.id)),
+    placesOf(db, all.map((e: any) => e.id)),
     partnerNames([...new Set<number>(events.map((e: any) => e.proposedByPartnerId).filter(Boolean))]),
   ]);
   const of = (id: number) => [...figures].filter(([key]) => key.startsWith(`${id}:`) && key !== ownKey(id)).map(([, value]) => value);
   res.setHeader("Cache-Control", "no-store");
+  const known = (status: string) => all.filter((e: any) => e.status === status).map((e: any) => comingView(e, places.get(e.id)!));
   return res.json({
+    coming: known("COMING"), dropped: known("DROPPED"),
     partnersToTell: await db.salesPartnerProfile.count({ where: SHARES_EVENTS }),
     today: todayEat(), earning: lineEarns(settings, "STAYS"), maxSharerRate: MAX_SHARER_RATE, openCountries: openCountries(),
     events: events.map((event: any) => {
@@ -461,8 +524,6 @@ adminRouter.get("/events/coverage", limitSalesAdminRead as any, whenReady(true, 
   return res.json(await readEventNeeds(db));
 }));
 
-const insightsSchema = z.object({ days: z.coerce.number().refine((n) => (INSIGHT_DAYS as readonly number[]).includes(n)).default(30), event: z.string().max(20).optional() });
-
 /** The graphs: people from the first look to the paid stay, over time and by where they came from. */
 adminRouter.get("/events/insights", limitSalesAdminRead as any, whenReady(true, async (req, res) => {
   const asked = insightsSchema.safeParse(req.query);
@@ -472,6 +533,19 @@ adminRouter.get("/events/insights", limitSalesAdminRead as any, whenReady(true, 
   const events = one ? [one] : await db.salesEvent.findMany({ where: { status: { in: ["LIVE", "OFF"] } }, orderBy: { id: "desc" }, take: 300 });
   res.setHeader("Cache-Control", "no-store");
   return res.json(await readEventInsights(db, events, asked.data.days, partnerNames));
+}));
+
+/** What a finished event brought, city by city, and what to do differently next time. */
+adminRouter.get("/events/:key/report", limitSalesAdminRead as any, whenReady(true, async (req: AuthedRequest, res) => {
+  const event = await byKey(req.params.key);
+  if (!event) return res.status(404).json({ error: "Event not found" });
+  if (eventState(event) !== "ENDED") return res.status(409).json({ error: "The result is ready when the event is over." });
+  const report = await readEventReport(db, event, partnerNames), places = (await placesOf(db, [event.id])).get(event.id)!;
+  res.setHeader("Cache-Control", "no-store");
+  return res.json({
+    event: { key: event.publicKey, ...eventView(event, places) }, ...report,
+    sealTicket: signReportSealTicket(req.user!.id, { kind: "EVENT_RESULT", title: `${event.name}: event result`, from: isoDay(event.startsOn), to: isoDay(event.endsOn), figures: reportFigures(report) }),
+  });
 }));
 
 adminRouter.get("/events/:key", limitSalesAdminRead as any, whenReady(true, async (req, res) => {
@@ -512,7 +586,17 @@ const editSchema = z.object({
   name: text(3, 120), startsOn: optional(day), endsOn: optional(day), expected: optional(text(2, 60)), story: optional(text(20, 600)), officialUrl: optional(website),
   places: z.array(placeSchema).min(1).max(MAX_EVENT_PLACES),
 }).strict();
+/** An event we only know about: what it is, when and where. */
+const comingSchema = z.object({
+  name: text(3, 120), startsOn: optional(day), endsOn: optional(day), expected: optional(text(2, 60)), officialUrl: optional(website), note: optional(text(2, 300)),
+  places: z.array(z.object({ country, region: text(2, 80), venue: optional(text(2, 160)) }).strict()).min(1).max(MAX_EVENT_PLACES),
+}).strict();
+const newComingSchema = comingSchema.extend({
+  /** The name NoLSAF first knew it by, so an event changed or removed is not offered again. */
+  was: optional(text(3, 120)), drop: z.boolean().optional(),
+}).strict();
 
+const CHANGED = "This event has already changed. Refresh and look again.";
 const FIELD_ERRORS: Record<string, string> = {
   latitude: "Write each point as two numbers, like -3.3349, 37.3404.", longitude: "Write each point as two numbers, like -3.3349, 37.3404.", region: "Name the city of every place.",
   country: "Choose the country of every place.", days: `A place may have up to ${MAX_KEY_DAYS} key days.`, label: "Give every key day a short name (2 to 40 characters).", on: "Choose the date of every key day.",
@@ -567,15 +651,80 @@ async function savePlaces(tx: any, eventId: number, wanted: PlaceEdit[]) {
   }
 }
 
-adminRouter.post("/events", limitSalesAdminWrite as any, whenReady(true, async (req: AuthedRequest, res) => {
-  const edit = readEdit(req.body, res);
-  if (!edit) return;
-  const slug = await freeEventSlug(db, edit.data.name, edit.startsOn);
+function comingDates(input: z.infer<typeof comingSchema>) {
+  const startsOn = input.startsOn ?? null, endsOn = input.endsOn ?? startsOn;
+  return { startsOn, problem: dayProblem(startsOn, endsOn, input.expected), data: { name: input.name, startsOn: asDate(startsOn), endsOn: asDate(endsOn), expected: startsOn ? null : input.expected ?? null, officialUrl: input.officialUrl ?? null, proposalNote: input.note ?? null } };
+}
+const comingPlaces = (places: z.infer<typeof comingSchema>["places"]) => places.map((p) => placeSchema.parse(p));
+const comingRefused = (error: z.ZodError) => FIELD_ERRORS[String([...(error.issues[0]?.path ?? [])].reverse().find((part) => typeof part === "string" && FIELD_ERRORS[part]))] || "Give the event name, its city and when it is.";
+
+/** Put an event on the list of coming ones, or take one that NoLSAF knew off it. */
+adminRouter.post("/events/coming", limitSalesAdminWrite as any, whenReady(true, async (req: AuthedRequest, res) => {
+  const parsed = newComingSchema.safeParse(req.body ?? {});
+  if (!parsed.success) return res.status(400).json({ error: comingRefused(parsed.error) });
+  const { was, drop, ...input } = parsed.data, { startsOn, problem, data } = comingDates(input);
+  if (problem && !drop) return res.status(400).json({ error: problem });
+  const status = drop ? "DROPPED" : "COMING", slug = await freeEventSlug(db, was || input.name, startsOn);
   const event = await db.$transaction(async (tx: any) => {
+    const created = await tx.salesEvent.create({ data: { ...data, publicKey: newEventKey(), slug, status, updatedById: req.user!.id } });
+    await savePlaces(tx, created.id, comingPlaces(input.places));
+    return created;
+  });
+  await audit(req as any, drop ? "SALES_EVENT_COMING_REMOVE" : "SALES_EVENT_COMING_ADD", "SALES_EVENT", null, { ...data, places: input.places }, event.id);
+  return res.status(201).json({ event: { key: event.publicKey } });
+}));
+
+adminRouter.put("/events/coming/:key", limitSalesAdminWrite as any, whenReady(true, async (req: AuthedRequest, res) => {
+  const parsed = comingSchema.safeParse(req.body ?? {});
+  if (!parsed.success) return res.status(400).json({ error: comingRefused(parsed.error) });
+  const { problem, data } = comingDates(parsed.data);
+  if (problem) return res.status(400).json({ error: problem });
+  const event = await byKey(req.params.key);
+  if (!event) return res.status(404).json({ error: "Event not found" });
+  const before = (await placesOf(db, [event.id])).get(event.id)!;
+  const saved = await db.$transaction(async (tx: any) => {
+    // Its address keeps the first name; it is made anew when the page is started.
+    const { count } = await tx.salesEvent.updateMany({ where: { id: event.id, status: "COMING" }, data: { ...data, updatedById: req.user!.id } });
+    if (count) await savePlaces(tx, event.id, comingPlaces(parsed.data.places));
+    return count > 0;
+  });
+  if (!saved) return res.status(409).json({ error: CHANGED });
+  await audit(req as any, "SALES_EVENT_COMING_UPDATE", "SALES_EVENT", { ...comingView(event, before) }, { ...data, places: parsed.data.places }, event.id);
+  return res.json({ ok: true });
+}));
+
+/** Take it off the list, or put it back. */
+adminRouter.post("/events/coming/:key/list", limitSalesAdminWrite as any, whenReady(true, async (req: AuthedRequest, res) => {
+  const body = z.object({ listed: z.boolean() }).strict().safeParse(req.body ?? {});
+  if (!body.success) return res.status(400).json({ error: "Choose to remove it or put it back." });
+  const event = await byKey(req.params.key), [from, to] = body.data.listed ? ["DROPPED", "COMING"] : ["COMING", "DROPPED"];
+  if (!event) return res.status(404).json({ error: "Event not found" });
+  const { count } = await db.salesEvent.updateMany({ where: { id: event.id, status: from }, data: { status: to, updatedById: req.user!.id } });
+  if (!count) return res.status(409).json({ error: CHANGED });
+  await audit(req as any, body.data.listed ? "SALES_EVENT_COMING_ADD" : "SALES_EVENT_COMING_REMOVE", "SALES_EVENT", { status: from }, { status: to }, event.id);
+  return res.json({ ok: true });
+}));
+
+adminRouter.post("/events", limitSalesAdminWrite as any, whenReady(true, async (req: AuthedRequest, res) => {
+  const { coming, ...form } = req.body ?? {};
+  const edit = readEdit(form, res);
+  if (!edit) return;
+  // A page started from the list of coming events takes that event over, so it is never there twice.
+  const listed = coming == null ? null : await byKey(coming);
+  if (coming != null && listed?.status !== "COMING") return res.status(409).json({ error: CHANGED });
+  const slug = await freeEventSlug(db, edit.data.name, edit.startsOn, listed?.id);
+  const event = await db.$transaction(async (tx: any) => {
+    if (listed) {
+      const { count } = await tx.salesEvent.updateMany({ where: { id: listed.id, status: "COMING" }, data: { ...edit.data, slug, status: "DRAFT", updatedById: req.user!.id } });
+      if (!count) return null;
+      await savePlaces(tx, listed.id, edit.places);
+      return listed;
+    }
     const created = await tx.salesEvent.create({ data: { ...edit.data, publicKey: newEventKey(), slug, status: "DRAFT", updatedById: req.user!.id } });
     await savePlaces(tx, created.id, edit.places);
     return created;
   });
+  if (!event) return res.status(409).json({ error: CHANGED });
   await audit(req as any, "SALES_EVENT_CREATE", "SALES_EVENT", null, { ...edit.data, places: edit.places }, event.id);
   return res.status(201).json({ event: { key: event.publicKey } });
 }));
@@ -613,7 +762,7 @@ adminRouter.post("/events/:key/status", limitSalesAdminWrite as any, whenReady(t
   const event = await byKey(req.params.key);
   if (!event) return res.status(404).json({ error: "Event not found" });
   const { to, reason, tellPartners } = body.data;
-  if (!FROM[to].includes(event.status)) return res.status(409).json({ error: "This event has already changed. Refresh and look again." });
+  if (!FROM[to].includes(event.status)) return res.status(409).json({ error: CHANGED });
   if (to !== "LIVE" && !reason) return res.status(400).json({ error: "Give a short reason (5 to 300 characters)." });
   if (to === "LIVE") {
     const places = (await placesOf(db, [event.id])).get(event.id)!;
@@ -626,7 +775,7 @@ adminRouter.post("/events/:key/status", limitSalesAdminWrite as any, whenReady(t
     where: { id: event.id, status: event.status },
     data: { status: to, decisionReason: to === "LIVE" ? null : reason, updatedById: req.user!.id, ...(to === "LIVE" && !event.liveAt ? { liveAt: new Date() } : {}) },
   });
-  if (!changed.count) return res.status(409).json({ error: "This event has already changed. Refresh and look again." });
+  if (!changed.count) return res.status(409).json({ error: CHANGED });
   await audit(req as any, `SALES_EVENT_${to}`, "SALES_EVENT", { status: event.status }, { status: to, reason: reason ?? null }, event.id);
   // The partner who suggested it hears the first decision.
   if (event.proposedByPartnerId && !event.liveAt && to !== "OFF") {
@@ -646,9 +795,6 @@ async function tellEveryPartner(event: any) {
   for (let i = 0; i < others.length; i += 5) await Promise.all(others.slice(i, i + 5).map((p: any) => notifyUser(p.userId, "sales_event_open", told)));
 }
 
-/** "AFCON 2027" and "AFCON 2028" are the same event in another year. */
-const sameEvent = (name: string) => name.toLowerCase().replace(/\b20\d\d\b/g, "").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
-
 /** Start the next edition from one that is over: its story, cities, pins and chosen stays, never its dates or its percent. */
 adminRouter.post("/events/:key/repeat", limitSalesAdminWrite as any, whenReady(true, async (req: AuthedRequest, res) => {
   const event = await byKey(req.params.key);
@@ -658,11 +804,14 @@ adminRouter.post("/events/:key/repeat", limitSalesAdminWrite as any, whenReady(t
   const made = await db.$transaction(async (tx: any) => {
     // One next edition, however many times the button is pressed.
     await tx.$queryRaw`SELECT id FROM sales_event WHERE id = ${event.id} FOR UPDATE`;
-    const others = await tx.salesEvent.findMany({ where: { status: { in: ["PROPOSED", "DRAFT", "LIVE"] }, OR: [{ startsOn: null }, { startsOn: { gt: event.endsOn ?? event.startsOn } }] }, select: { name: true, publicKey: true } });
-    const there = others.find((e: any) => sameEvent(e.name) === sameEvent(event.name));
+    const others = await tx.salesEvent.findMany({ where: { status: { in: ["PROPOSED", "DRAFT", "LIVE", "COMING"] }, OR: [{ startsOn: null }, { startsOn: { gt: event.endsOn ?? event.startsOn } }] }, select: { id: true, name: true, publicKey: true, status: true, startsOn: true, endsOn: true, expected: true } });
+    const same = others.filter((e: any) => sameEvent(e.name) === sameEvent(event.name)), there = same.find((e: any) => e.status !== "COMING");
     if (there) return { key: there.publicKey as string, id: null };
-    const name = event.name.replace(/\b20\d\d\b/, String(year));
-    const created = await tx.salesEvent.create({ data: { name, story: event.story, officialUrl: event.officialUrl, startsOn: null, endsOn: null, expected: String(year), publicKey: newEventKey(), slug: await freeEventSlug(tx, name, null), status: "DRAFT", updatedById: req.user!.id } });
+    // The dates already written on the list of coming events are used, and its line there is done.
+    const planned = same.find((e: any) => e.status === "COMING"), name = planned?.name ?? event.name.replace(/\b20\d\d\b/, String(year));
+    const when = planned ? { startsOn: planned.startsOn, endsOn: planned.endsOn, expected: planned.expected } : { startsOn: null, endsOn: null, expected: String(year) };
+    if (planned) await tx.salesEvent.update({ where: { id: planned.id }, data: { status: "DROPPED", updatedById: req.user!.id } });
+    const created = await tx.salesEvent.create({ data: { name, story: event.story, officialUrl: event.officialUrl, ...when, publicKey: newEventKey(), slug: await freeEventSlug(tx, name, when.startsOn ? isoDay(when.startsOn) : null), status: "DRAFT", updatedById: req.user!.id } });
     for (const place of (await placesOf(tx, [event.id])).get(event.id)!) {
       const next = await tx.salesEventPlace.create({ data: { eventId: created.id, slug: place.slug, country: place.country, region: place.region, venue: place.venue, latitude: place.latitude, longitude: place.longitude, radiusKm: place.radiusKm, days: Prisma.DbNull, sortOrder: place.sortOrder } });
       const stays = await tx.salesEventStay.findMany({ where: { placeId: place.id }, select: { propertyId: true, choice: true } });
@@ -752,7 +901,7 @@ adminRouter.post("/events/:key/places/:place/ask", limitSalesAdminWrite as any, 
     await auditOrThrow(db, req as any, ASK_ACTION, "SALES_EVENT", null, { placeId: place.id, place: place.slug, ownerIds: [...byOwner.keys()], lead: Boolean(lead) }, event.id);
     const told = { eventName: event.name, region: place.region, dates: eventDaysInWords(event) };
     for (const [ownerId, stays] of byOwner) await notifyOwner(ownerId, "event_guests_coming", { ...told, stays: stays.length > 2 ? `${stays.slice(0, 2).join(", ")} and ${stays.length - 2} more` : stays.join(" and ") });
-    if (lead) await notifyUser(lead.userId, "sales_event_region_need", { ...told, venue: place.venue ?? place.region, link: `${publicOrigin()}/public/events/${event.slug}/owners?city=${place.slug}`, actionPath: "/sales/leads" });
+    if (lead) await notifyUser(lead.userId, "sales_event_region_need", { ...told, venue: place.venue ?? place.region, link: `${publicOrigin()}/public/events/${event.slug}/owners?city=${place.slug}`, actionPath: `/sales/events/${event.slug}?part=owners` });
     return res.json({ owners: byOwner.size, lead: Boolean(lead) });
   } finally { askingNow.delete(event.id); }
 }));

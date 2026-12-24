@@ -1,5 +1,5 @@
-/** A page to print: an owner reads it on a wall and opens the circle from its QR code. */
-export async function downloadPoster({ event, days, region, link }: { event: string; days: string; region: string; link: string }): Promise<void> {
+/** A page to print: a guest or an owner reads it on a wall and opens the event from its QR code. */
+export async function downloadPoster({ event, days, region, link, guests = false }: { event: string; days: string; region: string; link: string; guests?: boolean }): Promise<void> {
   const QR: any = await import("qrcode");
   const code = document.createElement("canvas");
   await (QR.toCanvas ?? QR.default.toCanvas)(code, link, { width: 520, margin: 1, color: { dark: "#10221f", light: "#ffffff" } });
@@ -19,15 +19,15 @@ export async function downloadPoster({ event, days, region, link }: { event: str
   pen.fillStyle = "#fff"; pen.fillRect(0, 0, 1240, 1754);
   pen.fillStyle = "#0b3a35"; pen.fillRect(0, 0, 1240, 620);
   write("NoLSAF", 46, 110, "#7fe0c8");
-  const y = write(`${event} is coming to ${region}`, 78, 250, "#ffffff");
+  const y = write(guests ? `Going to ${event}?` : `${event} is coming to ${region}`, 78, 250, "#ffffff");
   write(days, 38, y + 10, "#c9ecdf", 500);
-  const next = write("Is your place near the venue?", 60, 750, "#10221f");
-  write("Scan, see how far it is, and list it for guests", 38, next + 4, "#40564f", 500);
+  const next = write(guests ? "Find your bed close by" : "Is your place near the venue?", 60, 750, "#10221f");
+  write(guests ? "Scan, choose your nights and book" : "Scan, see how far it is, and list it for guests", 38, next + 4, "#40564f", 500);
   pen.drawImage(code, 360, 900);
-  write(link.replace(/^https?:\/\/(www\.)?/, ""), 27, 1490, "#02665e", 600);
+  write(link.replace(/^https?:\/\/(www\.)?|\?.*$/g, ""), 27, 1490, "#02665e", 600);
   write("NoLSAF is not the organiser or an official partner of this event", 25, 1690, "#566b65", 400);
   const a = document.createElement("a");
   a.href = page.toDataURL("image/png");
-  a.download = `NoLSAF ${event} ${region}.png`.replace(/[\\/:*?"<>|]/g, "");
+  a.download = `NoLSAF ${event} ${region}${guests ? " guests" : ""}.png`.replace(/[\\/:*?"<>|]/g, "");
   a.click();
 }

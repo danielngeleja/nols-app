@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { axisTop, dayLabel, ribbon, sourceName } from "../app/(admin)/admin/sales/events/figures";
+import { axisTop, dayLabel, ribbon, sourceName } from "./eventGraphs";
 
 describe("event graphs", () => {
   it("gives the axis a round top that halves evenly and is never too low", () => {

@@ -13,6 +13,7 @@ vi.mock("../lib/salesVisitRequests.js", async (real) => ({ ...(await real<object
 import { prisma } from "@nolsaf/prisma";
 import router from "../routes/public.visitRequests.js";
 import { audit } from "../lib/audit.js";
+import { notifyUser } from "../lib/notifications.js";
 
 const app = express().set("trust proxy", 1).use(express.json()).use(router);
 let n = 100, ip = 1;
@@ -58,6 +59,15 @@ describe("the code before a visit request", () => {
     expect((await ask({ event: "kili-run" })).status).toBe(201);
     expect((await ask({ event: "<b>", city: 5 })).status).toBe(201);
     expect(notes()).toHaveLength(1);
+  });
+  it("notes the partner whose link brought the owner, and tells them without a name or number", async () => {
+    (prisma as any).salesEvent = { findFirst: vi.fn(async () => ({ id: 7, name: "Kili run" })) };
+    (prisma as any).salesPartnerProfile.findFirst = vi.fn(async () => ({ id: 3, userId: 50 }));
+    save.mockResolvedValue({ created: true, request: { id: 45, publicRef: "VR-ABCDEFGH" }, region: null });
+    const body = { ...visit(), event: "kili-run", by: "a".repeat(20) }; await post(body); await post({ ...body, code: lastCode() });
+    expect(vi.mocked(audit).mock.calls.find((c) => c[1] === "SALES_EVENT_OWNER")?.[4]).toEqual({ visitRequestId: 45, place: null, partnerId: 3 });
+    const told = vi.mocked(notifyUser).mock.calls.find((c) => c[1] === "sales_event_owner_asked")!;
+    expect(told[0]).toBe(50); expect(JSON.stringify(told)).not.toMatch(/Asha|0754|Meru/);
   });
   it("does not take a code sent to another phone", async () => {
     const body = visit(); await post(body);

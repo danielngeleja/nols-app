@@ -7,17 +7,19 @@ import { OG_IMAGE, SITE_URL } from "@/lib/seo";
 import { shareText } from "@/lib/shareText";
 import OwnerCircle from "./OwnerCircle";
 
-type Props = { params: Promise<{ slug: string }>; searchParams: Promise<{ city?: string | string[] }> };
+type Props = { params: Promise<{ slug: string }>; searchParams: Promise<{ city?: string | string[]; by?: string | string[] }> };
 
-const load = cache(async (slug: string, city: string): Promise<OwnersPage | null> => {
+const load = cache(async (slug: string, city: string, by = ""): Promise<OwnersPage | null> => {
   const url = new URL(`/api/public/event-stays/${encodeURIComponent(slug)}/owners`, process.env.API_ORIGIN || process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000");
   if (city) url.searchParams.set("city", city);
+  if (by) url.searchParams.set("by", by);
   const response = await fetch(url, { cache: "no-store" });
   if (response.status === 404) return null;
   if (!response.ok) throw new Error("Could not load the event");
   return await response.json() as OwnersPage;
 });
 const cityOf = (value: string | string[] | undefined) => (typeof value === "string" && /^[a-z0-9-]{1,60}$/.test(value) ? value : "");
+const codeOf = (value: string | string[] | undefined) => (typeof value === "string" && /^[a-f0-9]{20}$/.test(value) ? value : "");
 
 export async function generateMetadata({ params, searchParams }: Props): Promise<Metadata> {
   const [{ slug }, { city }] = await Promise.all([params, searchParams]);
@@ -35,8 +37,8 @@ export async function generateMetadata({ params, searchParams }: Props): Promise
 }
 
 export default async function EventOwnersPage({ params, searchParams }: Props) {
-  const [{ slug }, { city }] = await Promise.all([params, searchParams]);
-  const page = await load(slug, cityOf(city));
+  const [{ slug }, { city, by }] = await Promise.all([params, searchParams]), code = codeOf(by);
+  const page = await load(slug, cityOf(city), code);
   if (!page) notFound();
-  return <OwnerCircle key={page.city} page={page} />;
+  return <OwnerCircle key={page.city} page={page} code={page.partner ? code : ""} />;
 }

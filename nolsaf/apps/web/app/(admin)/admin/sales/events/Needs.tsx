@@ -18,6 +18,7 @@ function say(need: Need) {
     case "FILLING": return { title: `${need.region} is filling up`, note: `${need.name}, ${need.free} of ${need.rooms} rooms left`, act: "Ask for more rooms", Icon: BedDouble, value: String(need.free), part: 1 - (need.free ?? 0) / Math.max(1, need.rooms ?? 1), heat: 1 };
     case "GROUPS": return { title: need.groups === 1 ? `A group of ${need.people} has no offer` : `${need.groups} groups have no offer`, note: `${need.name}, ${need.groups === 1 ? "" : `${need.people?.toLocaleString("en-US")} people, first `}asked ${ago(need.waited)}`, act: need.groups === 1 ? "See the group" : "See the groups", Icon: Users, value: null, part: Math.min(1, 0.3 + (need.waited ?? 0) / 10), heat: 2 };
     case "NO_DATE": return { title: `${need.name} has no date`, note: `Last looked at ${ago(need.waited)}`, act: "Set date", Icon: CalendarClock, value: null, part, heat: 1 };
+    case "NO_PAGE": return { title: `${need.name} has no page yet`, note: `It starts ${inDays(need.days)}`, act: "Start page", Icon: FileText, value: null, part, heat: 1 };
     case "DRAFT": return { title: `${need.name} is still a draft`, note: `It starts ${inDays(need.days)}`, act: "Finish it", Icon: FileText, value: null, part, heat: 1 };
     default: return { title: `A partner suggested ${need.name}`, note: `Sent ${ago(need.waited)}`, act: "Review", Icon: Lightbulb, value: null, part: Math.min(1, 0.2 + (need.waited ?? 0) / 10), heat: 0 };
   }

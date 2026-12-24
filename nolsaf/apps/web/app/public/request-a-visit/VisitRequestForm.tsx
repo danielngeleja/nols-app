@@ -15,7 +15,7 @@ import PhoneCode from "./PhoneCode";
 import css from "./visit.module.css";
 
 type Region = { code: string; name: string };
-type EventAt = { slug: string; name: string; city: string; region: string };
+type EventAt = { by: string; slug: string; name: string; city: string; region: string };
 
 const TYPES = [["Hotel", Hotel], ["Lodge", Trees], ["Guest house", BedDouble], ["Apartment", Building2], ["Villa", Palmtree], ["Home", Home], ["Camp", Tent], ["Other", Layers]] as const;
 const INTERESTS = [
@@ -56,11 +56,11 @@ export default function VisitRequestForm() {
 
   // An owner sent here by an event keeps it: the partner who calls then knows what the visit is about.
   useEffect(() => {
-    const query = new URLSearchParams(window.location.search), slug = query.get("event") ?? "", city = query.get("city") ?? "";
+    const query = new URLSearchParams(window.location.search), slug = query.get("event") ?? "", city = query.get("city") ?? "", by = query.get("by") ?? "";
     if (!/^[a-z0-9-]{1,90}$/.test(slug) || !/^[a-z0-9-]{0,60}$/.test(city)) return;
     apiClient.get<{ event: { name: string; places: Array<{ slug: string; region: string }> }; city: string }>(`/api/public/event-stays/${slug}/owners`, { params: { city } }).then(({ data }) => {
       const region = data.event.places.find((p) => p.slug === data.city)?.region ?? "";
-      setEvent({ slug, name: data.event.name, city: data.city, region });
+      setEvent({ by: /^[a-f0-9]{20}$/.test(by) ? by : "", slug, name: data.event.name, city: data.city, region });
       setForm((now) => ({ ...now, interest: now.interest === "NOT_SURE" ? "MARKETPLACE" : now.interest, location: now.location || region, message: now.message || `I would like to open my place for ${data.event.name}${region ? ` in ${region}` : ""}.` }));
     }).catch(() => undefined);
   }, []);
@@ -86,7 +86,7 @@ export default function VisitRequestForm() {
   const send = async (read?: string) => {
     setBusy(true); setError("");
     try {
-      const { data } = await apiClient.post<{ ref: string; repeat?: boolean; codeSent?: boolean; phone?: string; minutes?: number }>("/api/public/visit-requests", { ...form, estimatedRooms: rooms, ...(event ? { event: event.slug, city: event.city } : {}), ...(read ? { code: read } : {}) });
+      const { data } = await apiClient.post<{ ref: string; repeat?: boolean; codeSent?: boolean; phone?: string; minutes?: number }>("/api/public/visit-requests", { ...form, estimatedRooms: rooms, ...(event ? { event: event.slug, city: event.city, by: event.by || null } : {}), ...(read ? { code: read } : {}) });
       moved.current = true;
       if (data.codeSent) { setCode(""); setAsked({ phone: data.phone || form.contactPhone, minutes: data.minutes ?? 5, sentAt: Date.now() }); }
       else setDone({ ref: data.ref, repeat: Boolean(data.repeat) });
@@ -112,7 +112,7 @@ export default function VisitRequestForm() {
     await send();
   };
 
-  const back = event ? `/public/events/${event.slug}/owners?city=${event.city}` : "/";
+  const back = event ? `/public/events/${event.slug}/owners?city=${event.city}${event.by ? `&by=${event.by}` : ""}` : "/";
   const first = form.contactName.trim().split(/\s+/)[0];
 
   return (

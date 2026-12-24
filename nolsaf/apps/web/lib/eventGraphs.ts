@@ -2,11 +2,11 @@
 export type Split = { key: string; label: string; people: number; paid: number };
 type Money = { currency: string; amount: number };
 export type InsightData = {
-  from: string; to: string; step: number; cut: boolean; nights: number; value: Money[]; earned: Money[];
+  from: string; to: string; step: number; cut: boolean; nights: number; /** Bookings, where steps count people. */ paidStays: number; value: Money[]; earned: Money[];
   steps: { visited: number; viewed: number; booked: number; paid: number; waiting: number; cancelled: number };
   line: Array<{ on: string; own: number; partners: number; paid: number }>;
   events: Split[]; sources: Split[]; partners: Split[]; cities: Split[]; stays: Split[];
-  owners: { opened: number; asked: number; given: number; visited: number; joined: number; newPlaces: number; newOwners: number; invited: number };
+  owners: { opened: number; started: number; asked: number; given: number; checked: number; joined: number; newPlaces: number; newOwners: number; invited: number };
 };
 
 /** An even, round top for the axis, so its half is a whole number too. */

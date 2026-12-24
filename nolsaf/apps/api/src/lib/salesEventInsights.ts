@@ -7,7 +7,7 @@
  */
 import { bookingOutcome } from "./salesDistribution.js";
 import { visitProgress } from "./salesVisitQueue.js";
-import { NOLSAF_ITSELF, OWNER_ACTION, OWNERS_PAGE } from "./salesEventCredit.js";
+import { NOLSAF_ITSELF, OWNER_ACTION, isOwnersPage, ownersPageOf } from "./salesEventCredit.js";
 import { countryOpen, placesOf } from "./salesEventPlaces.js";
 import { propertiesAround } from "./salesEventPlacesWanted.js";
 import { addDays, commissionsOf, todayEat } from "./salesEvents.js";
@@ -22,10 +22,10 @@ export type Steps = { visited: number; viewed: number; booked: number; paid: num
 export type Split = { key: string; label: string; people: number; paid: number };
 export type Insights = {
   days: number; from: string; to: string; /** Days in one point of the line. */ step: number;
-  steps: Steps; value: Money[]; earned: Money[]; nights: number;
+  steps: Steps; value: Money[]; earned: Money[]; nights: number; /** Bookings, where steps count people. */ paidStays: number;
   line: Array<{ on: string; own: number; partners: number; paid: number }>;
   events: Split[]; sources: Split[]; partners: Split[]; cities: Split[]; stays: Split[];
-  owners: { opened: number; asked: number; given: number; visited: number; joined: number; /** Approved near a live event since its page opened, however they came. */ newPlaces: number; newOwners: number; invited: number };
+  owners: { opened: number; /** Asked for a visit, or began to list a place. */ started: number; asked: number; given: number; /** Visited, or sent the place for approval. */ checked: number; joined: number; /** Approved near a live event since its page opened, however they came. */ newPlaces: number; newOwners: number; invited: number };
   /** The oldest visits were left out: there are more than one reading takes. */
   cut: boolean;
 };
@@ -80,44 +80,59 @@ function addMoney(into: Money[], currency: string, amount: number) {
 }
 
 /** Owners who asked for a visit from these events' owner pages, and how far each has come. */
-async function ownersFrom(db: any, eventIds: number[], since: Date | null, now: Date) {
+async function ownersFrom(db: any, eventIds: number[], since: Date | null, now: Date, partnerId?: number) {
   const when = since ? { createdAt: { gte: since } } : {};
   const notes = await db.auditLog.findMany({ where: { action: OWNER_ACTION, entity: "SALES_EVENT", entityId: { in: eventIds }, ...when }, select: { afterJson: true }, orderBy: { id: "desc" }, take: 5000 });
-  const ids = [...new Set<number>(notes.map((n: any) => Number(n.afterJson?.visitRequestId)).filter(Boolean))];
-  const rows = ids.length ? await db.salesVisitRequest.findMany({ where: { id: { in: ids } }, select: { leadId: true, assignedAt: true } }) : [];
-  const stages = [...(await visitProgress(db, rows, now)).values()];
-  const joined = stages.filter((s) => s.stage === "JOINED").length;
-  // Someone who joined may never have needed the visit, but is past that step.
-  return { asked: rows.length, given: rows.filter((r: any) => r.leadId != null).length, visited: stages.filter((s) => s.visitedAt || s.stage === "JOINED").length, joined };
+  const mine = notes.map((n: any) => n.afterJson ?? {}).filter((n: any) => partnerId === undefined || n.partnerId === partnerId);
+  const ids = [...new Set<number>(mine.map((n: any) => Number(n.visitRequestId)).filter(Boolean))], listed = [...new Set<number>(mine.map((n: any) => Number(n.propertyId)).filter(Boolean))];
+  const [rows, homes] = await Promise.all([
+    ids.length ? db.salesVisitRequest.findMany({ where: { id: { in: ids } }, select: { leadId: true, assignedAt: true, contactPhone: true } }) : [],
+    listed.length ? db.property.findMany({ where: { id: { in: listed } }, select: { ownerId: true, status: true, owner: { select: { phone: true } } } }) : [],
+  ]);
+  const progress = await visitProgress(db, rows, now);
+  // One owner is counted once, at their furthest step, also when they asked for a visit and then listed alone.
+  const owners = new Map<string, { asked: boolean; given: boolean; checked: boolean; joined: boolean }>();
+  const add = (key: string, step: { asked?: boolean; given?: boolean; checked?: boolean; joined?: boolean }) => {
+    const had = owners.get(key);
+    owners.set(key, { asked: Boolean(had?.asked || step.asked), given: Boolean(had?.given || step.given), checked: Boolean(had?.checked || step.checked || step.joined), joined: Boolean(had?.joined || step.joined) });
+  };
+  const numberOf = (phone: unknown) => String(phone ?? "").replace(/\D/g, "").slice(-9);
+  rows.forEach((r: any, i: number) => {
+    const at = r.leadId == null ? null : progress.get(r.leadId);
+    add(numberOf(r.contactPhone) || `request:${i}`, { asked: true, given: r.leadId != null, checked: Boolean(at?.visitedAt), joined: at?.stage === "JOINED" });
+  });
+  for (const home of homes) add(numberOf(home.owner?.phone) || `owner:${home.ownerId}`, { checked: home.status !== "DRAFT", joined: home.status === "APPROVED" });
+  const all = [...owners.values()], count = (step: "asked" | "given" | "checked" | "joined") => all.filter((o) => o[step]).length;
+  return { started: all.length, asked: count("asked"), given: count("given"), checked: count("checked"), joined: count("joined") };
 }
 
-/** Places approved near live events since each page opened. One place near two events is counted once. */
+/** Places approved near live events since each page opened, until the event is over. One place near two events is counted once. */
 async function newNear(db: any, events: any[], places: Map<number, any[]>, since: Date | null) {
-  const cities = events.filter((e) => e.status === "LIVE" && e.liveAt).flatMap((e) => (places.get(e.id) ?? []).filter((p) => countryOpen(p.country)).map((place) => ({ place, from: since && since > e.liveAt ? since : e.liveAt }))).slice(0, MAX_CITIES);
+  const cities = events.filter((e) => e.status === "LIVE" && e.liveAt).flatMap((e) => (places.get(e.id) ?? []).filter((p) => countryOpen(p.country)).map((place) => ({ place, from: since && since > e.liveAt ? since : e.liveAt, until: e.endsOn ? new Date(new Date(e.endsOn).getTime() + DAY_MS) : null }))).slice(0, MAX_CITIES);
   const found = new Map<number, number>();
   for (let i = 0; i < cities.length; i += 3) {
-    const rows = await Promise.all(cities.slice(i, i + 3).map(({ place, from }) => propertiesAround(db, place, { status: "APPROVED", createdAt: { gte: from } })));
+    const rows = await Promise.all(cities.slice(i, i + 3).map(({ place, from, until }) => propertiesAround(db, place, { status: "APPROVED", createdAt: { gte: from, ...(until ? { lt: until } : {}) } })));
     for (const p of rows.flat()) found.set(p.id, p.ownerId);
   }
   return { newPlaces: found.size, newOwners: new Set(found.values()).size };
 }
 
-export async function readEventInsights(db: any, events: any[], days: number, names: (partnerIds: number[]) => Promise<Map<number, { name: string }>>, now = new Date()): Promise<Insights> {
+export async function readEventInsights(db: any, events: any[], days: number, names: (partnerIds: number[]) => Promise<Map<number, { name: string }>>, now = new Date(), /** Only what this partner brought. */ partnerId?: number): Promise<Insights> {
   const ids = events.map((e) => e.id), today = todayEat(now);
   const since = days ? new Date(`${addDays(today, 1 - days)}T00:00:00+03:00`) : null;
-  const where = { eventId: { in: ids } };
+  const where = { eventId: { in: ids } }, mine = partnerId === undefined ? {} : { partnerId };
   const [rows, bookedRows, asks, places] = await Promise.all([
-    db.salesEventOpen.findMany({ where: { ...where, ...(since ? { openedAt: { gte: since } } : {}) }, orderBy: { id: "desc" }, take: MAX_ROWS, select: { eventId: true, visitId: true, partnerId: true, propertyId: true, placeId: true, source: true, openedAt: true } }),
-    db.salesEventBooking.findMany({ where: { ...where, ...(since ? { createdAt: { gte: since } } : {}) }, orderBy: { id: "desc" }, take: 20_000, select: { bookingId: true, eventId: true, visitId: true, partnerId: true, propertyId: true, placeId: true, createdAt: true } }),
-    db.auditLog.findMany({ where: { action: "SALES_EVENT_ASK", entity: "SALES_EVENT", entityId: { in: ids }, ...(since ? { createdAt: { gte: since } } : {}) }, select: { afterJson: true }, take: 2000 }),
+    db.salesEventOpen.findMany({ where: { ...where, ...(partnerId === undefined ? {} : { partnerId: { in: [partnerId, ownersPageOf(partnerId)] } }), ...(since ? { openedAt: { gte: since } } : {}) }, orderBy: { id: "desc" }, take: MAX_ROWS, select: { eventId: true, visitId: true, partnerId: true, propertyId: true, placeId: true, source: true, openedAt: true } }),
+    db.salesEventBooking.findMany({ where: { ...where, ...mine, ...(since ? { createdAt: { gte: since } } : {}) }, orderBy: { id: "desc" }, take: 20_000, select: { bookingId: true, eventId: true, visitId: true, partnerId: true, propertyId: true, placeId: true, createdAt: true } }),
+    partnerId !== undefined ? [] : db.auditLog.findMany({ where: { action: "SALES_EVENT_ASK", entity: "SALES_EVENT", entityId: { in: ids }, ...(since ? { createdAt: { gte: since } } : {}) }, select: { afterJson: true }, take: 2000 }),
     placesOf(db, ids),
   ]);
-  const opens: Open[] = rows.filter((r: Open) => r.partnerId !== OWNERS_PAGE);
+  const opens: Open[] = rows.filter((r: Open) => !isOwnersPage(r.partnerId));
   const bookingIds = bookedRows.map((b: any) => b.bookingId);
   const [bookings, commissions, ownerRoad, near] = await Promise.all([
     bookingIds.length ? db.booking.findMany({ where: { id: { in: bookingIds } }, select: { id: true, status: true, totalAmount: true, checkIn: true, checkOut: true, property: { select: { currency: true } } } }) : [],
     bookingIds.length ? commissionsOf(db, bookingIds) : [],
-    ownersFrom(db, ids, since, now), newNear(db, events, places, since),
+    ownersFrom(db, ids, since, now, partnerId), partnerId === undefined ? newNear(db, events, places, since) : { newPlaces: 0, newOwners: 0 },
   ]);
   const byId = new Map<number, any>(bookings.map((b: any) => [b.id, b]));
   const booked: Booked[] = bookedRows.map((b: any) => ({ ...b, status: byId.has(b.bookingId) ? String(byId.get(b.bookingId).status) : null }));
@@ -147,14 +162,14 @@ export async function readEventInsights(db: any, events: any[], days: number, na
   const firstDay = [...opens.map((o) => o.openedAt), ...booked.map((b) => b.createdAt)].reduce<string>((first, at) => { const day = dayOf(at); return day < first ? day : first; }, today);
   const from = since ? dayOf(since) : [firstDay, addDays(today, -29)].sort()[0];
   return {
-    days, from, to: today, ...lineOf(opens, booked, from, today), steps: stepsOf(opens, booked), value, earned, nights,
+    days, from, to: today, ...lineOf(opens, booked, from, today), steps: stepsOf(opens, booked), value, earned, nights, paidStays: booked.filter(isPaid).length,
     events: say(splitBy(opens, booked, (r) => String(r.eventId)), (key) => event.get(key)?.name ?? "Event"),
     sources: say(splitBy(opens, booked, (r) => visitSource.get(r.visitId) ?? "direct"), (key) => key),
     partners: say(partners, (key) => called.get(Number(key))?.name ?? "Partner"),
     cities: say(splitBy(opens, booked, (r) => (r.placeId == null ? null : cityOf.get(r.placeId) ?? null)), (key) => key),
     stays: say(stays, (key) => title.get(key) ?? "Stay"),
     owners: {
-      opened: new Set(rows.filter((r: Open) => r.partnerId === OWNERS_PAGE).map((r: Open) => r.visitId)).size, ...ownerRoad, ...near,
+      opened: new Set(rows.filter((r: Open) => isOwnersPage(r.partnerId)).map((r: Open) => r.visitId)).size, ...ownerRoad, ...near,
       invited: new Set(asks.flatMap((a: any) => (Array.isArray(a.afterJson?.ownerIds) ? a.afterJson.ownerIds : []))).size,
     },
     cut: rows.length >= MAX_ROWS,

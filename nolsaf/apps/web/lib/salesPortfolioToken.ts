@@ -61,15 +61,26 @@ export function readOwnEventVisit(): string | null {
 
 const OWNER_KEY = "nolsaf.eventOwner";
 
-/** An owner opened an event's page for owners. Remembered in this tab only, so reading it twice counts once. */
-export async function noteOwnersPage(event: string): Promise<void> {
+/** The owner page's own token: kept like a guest's own visit, in this tab, and for 30 days with Marketing cookies. */
+export function readEventOwner(): string | null {
   try {
-    const kept = window.sessionStorage.getItem(OWNER_KEY);
+    const kept = JSON.parse(window.sessionStorage.getItem(OWNER_KEY) || (marketingConsent() ? window.localStorage.getItem(OWNER_KEY) : null) || "null") as Stored | null;
+    return kept?.token && PATTERN.test(kept.token) && kept.at && Date.now() - kept.at <= MAX_AGE_MS ? kept.token : null;
+  } catch { return null; }
+}
+
+/** An owner opened an event's page for owners. Remembered, so reading it twice counts once and a place they list is counted for the event. */
+export async function noteOwnersPage(event: string, code = ""): Promise<void> {
+  try {
+    const kept = readEventOwner();
     const response = await fetch(`/api/public/event-stays/${encodeURIComponent(event)}/owner-open`, {
-      method: "POST", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ owner: kept && PATTERN.test(kept) ? kept : null }),
+      method: "POST", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ owner: kept, code: code || null }),
     });
     const { owner } = response.ok ? await response.json() : { owner: null };
-    if (owner && PATTERN.test(owner)) window.sessionStorage.setItem(OWNER_KEY, owner);
+    if (!owner || !PATTERN.test(owner) || owner === kept) return;
+    const value = JSON.stringify({ token: owner, at: Date.now() });
+    window.sessionStorage.setItem(OWNER_KEY, value);
+    if (marketingConsent()) window.localStorage.setItem(OWNER_KEY, value); else window.localStorage.removeItem(OWNER_KEY);
   } catch { /* The page works without being counted. */ }
 }
 

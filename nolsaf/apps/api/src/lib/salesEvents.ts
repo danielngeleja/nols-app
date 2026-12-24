@@ -51,6 +51,9 @@ export function eventEnded(event: Pick<EventDates, "endsOn">, now = new Date()):
   return event.endsOn != null && isoDay(event.endsOn) < todayEat(now);
 }
 
+/** One event through the years: its name without the year. */
+export const sameEvent = (name: string) => name.toLowerCase().replace(/\b20\d\d\b/g, "").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+
 /** What a partner and an admin see: ENDED follows from the date, never from a job. */
 export function eventState(event: { status: string; endsOn: Date | string | null }, now = new Date()): string {
   return event.status === "LIVE" && eventEnded(event, now) ? "ENDED" : event.status;

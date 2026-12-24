@@ -12,7 +12,8 @@
 .flow svg { position: absolute; top: 76px; left: 0; width: 100%; height: 62px; border-radius: 6px; } .lostArea { fill: #e3f3ed; } .band { transform-origin: left; animation: open .8s cubic-bezier(.22, 1, .36, 1); }
 .flow ol { position: relative; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin: 0; padding: 0; list-style: none; }
 .flow li { display: grid; grid-template-rows: 20px 30px 26px 62px minmax(24px, auto); min-width: 0; padding-left: 10px; } .flow li + li { border-left: 1px solid #cfe2dc; }
-.flow li span { display: flex; align-items: center; gap: 5px; min-width: 0; overflow: hidden; font-size: 12.5px; font-weight: 600; white-space: nowrap; color: #40564f; } .flow li span svg { position: static; flex: none; width: 14px; height: 14px; border-radius: 0; color: #02665e; }
+.flow li small span { display: inline; font-size: inherit; font-weight: inherit; color: inherit; }
+.flow li > span { display: flex; align-items: center; gap: 5px; min-width: 0; overflow: hidden; font-size: 12.5px; font-weight: 600; white-space: nowrap; color: #40564f; } .flow li > span svg { position: static; flex: none; width: 14px; height: 14px; border-radius: 0; color: #02665e; }
 .flow li b { font-size: 23px; font-weight: 700; line-height: 30px; color: #10221f; font-variant-numeric: tabular-nums; } .flow li small { font-size: 12px; color: #566b65; }
 .flow li em { grid-row: 5; padding: 5px 4px 0 0; font-size: 12px; font-style: normal; font-weight: 600; line-height: 1.3; color: #a85f08; }
 
@@ -37,6 +38,6 @@
 .near { display: flex; align-items: flex-start; gap: 9px; margin: 8px 0 0; padding-top: 11px; border-top: 1px solid #e8efec; font-size: 13px; line-height: 1.45; color: #40564f; } .near svg { flex: none; width: 16px; height: 16px; margin-top: 1px; color: #02665e; } .near b { color: #10221f; }
 .state { display: grid; justify-items: center; gap: 9px; padding: 44px 16px; color: #02665e; } .state svg { width: 22px; height: 22px; } .state b { font-size: 14px; color: #10221f; } .state button { padding: 0; border: 0; background: none; font-size: 13px; font-weight: 650; font-family: inherit; color: #02665e; cursor: pointer; }
 .filters button:focus-visible, .filters select:focus-visible, .tabs button:focus-visible, .state button:focus-visible, .table summary:focus-visible { outline: 2px solid #02665e; outline-offset: 2px; }
-@media (max-width: 480px) { .card { padding: 13px 12px; } .flow li { padding-left: 6px; } .flow li span { font-size: 12px; } .flow li span svg { display: none; } .flow li b { font-size: 19px; } }
+@media (max-width: 480px) { .card { padding: 13px 12px; } .flow li { padding-left: 6px; } .flow li > span { font-size: 12px; } .flow li > span svg { display: none; } .flow li b { font-size: 19px; } .flow li small span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } }
 @keyframes open { from { transform: scaleX(0); } } @keyframes grow { from { transform: scaleX(0); } }
 @media (prefers-reduced-motion: reduce) { .band, .bars u { animation: none; } .cards { transition: none; } }

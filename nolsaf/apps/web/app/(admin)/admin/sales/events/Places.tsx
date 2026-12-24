@@ -7,7 +7,7 @@ import SalesDialog from "@/components/sales/SalesDialog";
 import apiClient from "@/lib/apiClient";
 import { eventDays } from "@/lib/eventStays";
 import type { AdminEvent, PlacesWanted } from "./model";
-import { downloadPoster } from "./poster";
+import { downloadPoster } from "@/lib/eventPoster";
 import css from "./needs.module.css";
 
 const STEP = 5, MOST = 200, DRAWN = 40;

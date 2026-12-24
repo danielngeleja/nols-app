@@ -102,6 +102,8 @@ export const submitSchema = z.object({
   /** The event whose page for owners sent them, so its campaign can be measured. */
   event: z.string().trim().max(90).regex(/^[a-z0-9-]+$/).nullish().catch(null),
   city: z.string().trim().max(60).regex(/^[a-z0-9-]+$/).nullish().catch(null),
+  /** The partner whose link opened that page. */
+  by: z.string().regex(/^[a-f0-9]{20}$/).nullish().catch(null),
   /** Hidden from people; a filled value means a bot. */
   website: z.string().max(200).optional(),
   /** Read back from the SMS; left out when asking for one. */
@@ -133,11 +135,15 @@ function complete(req: Request, res: Response, next: NextFunction) {
   return next();
 }
 
-/** Which event brought this owner. A report only: it never stands in the way of the request. */
-async function noteEventOwner(req: Request, slug: string, city: string | null, visitRequestId: number) {
+/** Which event, and which partner's link, brought this owner. A report only: it never stands in the way of the request. */
+async function noteEventOwner(req: Request, { slug, city, by }: { slug: string; city: string | null; by: string | null }, visitRequestId: number) {
   try {
-    const event = await db.salesEvent?.findFirst({ where: { slug, status: "LIVE" }, select: { id: true } });
-    if (event) await audit(req as any, OWNER_ACTION, "SALES_EVENT", null, { visitRequestId, place: city }, event.id);
+    const event = await db.salesEvent?.findFirst({ where: { slug, status: "LIVE" }, select: { id: true, name: true } });
+    if (!event) return;
+    const sender = by ? await db.salesPartnerProfile.findFirst({ where: { distributionCode: by, status: "ACTIVE", distributionEnabled: true, distributionPausedAt: null }, select: { id: true, userId: true } }) : null;
+    await audit(req as any, OWNER_ACTION, "SALES_EVENT", null, { visitRequestId, place: city, ...(sender ? { partnerId: sender.id } : {}) }, event.id);
+    // No name or number: NoLSAF decides who goes, and only then does a partner see the owner.
+    if (sender) await notifyUser(sender.userId, "sales_event_owner_asked", { eventName: event.name, actionPath: `/sales/events/${slug}?part=owners` });
   } catch (error: any) { console.warn("[visit-requests] event not noted:", error?.code || error?.message); }
 }
 
@@ -157,7 +163,7 @@ async function sendCode(req: Request, res: Response, phone: string) {
 }
 
 router.post("/", submitLimiter, codeLimiter, complete, phoneLimiter, async (req: Request, res: Response) => {
-  const { code, event, city, ...input } = res.locals.visit as Omit<z.infer<typeof submitSchema>, "consent" | "owns" | "website">;
+  const { code, event, city, by, ...input } = res.locals.visit as Omit<z.infer<typeof submitSchema>, "consent" | "owns" | "website">;
   const phone = normalizeSalesLeadPhone(input.contactPhone)!;
   try {
     if (!code) return await sendCode(req, res, phone);
@@ -170,7 +176,7 @@ router.post("/", submitLimiter, codeLimiter, complete, phoneLimiter, async (req:
     await audit(req as any, "NO4P_OTP_USED", otpAuditEntity("PHONE", phone, code), null, { ...otpAuditDestinationFields("PHONE", phone), usedFor: "VISIT_REQUEST", policyCompliant: true }).catch(() => undefined);
     const outcome = await createVisitRequest(db, input, { ipHash: hashResponseIp(req.ip) });
     if (outcome.created) {
-      if (event) await noteEventOwner(req, event, city ?? null, outcome.request.id);
+      if (event) await noteEventOwner(req, { slug: event, city: city ?? null, by: by ?? null }, outcome.request.id);
       const region = outcome.region ?? null;
       const leadUserId = region?.leadPartnerId
         ? (await db.salesPartnerProfile.findUnique({ where: { id: region.leadPartnerId }, select: { userId: true, status: true } }).catch(() => null))

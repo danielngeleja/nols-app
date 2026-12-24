@@ -12,7 +12,7 @@ export type AdminEvent = Omit<EventBasics, "places"> & {
 /** Rooms still free in one city on the nights its page offers. */
 export type CityRooms = { stays: number; free: number; rooms: number; checkIn: string; checkOut: string; more: boolean };
 export type CityAsk = { owners: number; lead: boolean; on: string };
-export type Need = { kind: "NO_STAYS" | "FULL" | "FILLING" | "NO_DATE" | "SUGGESTED" | "DRAFT" | "GROUPS"; event: string; name: string; place: string | null; region: string | null; days: number | null; waited: number | null; free: number | null; rooms: number | null; groups?: number; people?: number };
+export type Need = { kind: "NO_STAYS" | "FULL" | "FILLING" | "NO_DATE" | "NO_PAGE" | "SUGGESTED" | "DRAFT" | "GROUPS"; event: string; name: string; place: string | null; region: string | null; days: number | null; waited: number | null; free: number | null; rooms: number | null; groups?: number; people?: number };
 /** A group request made for an event. Who sent it stays on the request itself. */
 export type GroupAsk = { ref: string | null; type: string; people: number; rooms: number; region: string; checkIn: string | null; checkOut: string | null; status: string; offers: number; waited: number };
 /** Places to sleep near a venue: the goal, the approved ones, and the ones being listed. */
@@ -42,11 +42,15 @@ export const formOf = (e: AdminEvent): Form => ({
     : [newPlace()],
 });
 
-export type Starter = { id: string; name: string; startsOn?: string; endsOn?: string; expected?: string; officialUrl: string; places: Array<[country: string, region: string, venue: string]> };
+export type Starter = { id: string; name: string; startsOn?: string; endsOn?: string; expected?: string; officialUrl: string; places: Array<[country: string, region: string, venue: string]>;
+  /** Set once it is saved on NoLSAF's own list; without it, it is one of those looked up below. */ key?: string; note?: string };
+/** A line of that list as the server sends it. */
+export type Listed = { key: string; slug: string; name: string; startsOn: string | null; endsOn: string | null; expected: string | null; officialUrl: string | null; note: string | null; places: Array<{ country: string; region: string; venue: string | null }> };
 
 /**
- * Events we know are coming, looked up in December 2026 from news reports. A
- * starter only fills in a draft; a person checks it with the organiser before
+ * Events we know are coming, looked up in December 2026 from news reports, to
+ * begin the list with. Editing or removing one saves it on the list. A starter
+ * only fills in a draft; a person checks it with the organiser before
  * it is published. Leave out anything that is not known.
  */
 export const STARTERS: Starter[] = [
@@ -66,6 +70,16 @@ export const openStarters = (events: Array<Pick<AdminEvent, "name">>, today: str
   const have = new Set(events.map((e) => words(e.name)));
   return STARTERS.filter((s) => !have.has(words(s.name)) && (!s.endsOn || s.endsOn >= today));
 };
+const starterOf = (l: Listed): Starter => ({ id: l.key, key: l.key, name: l.name, startsOn: l.startsOn ?? undefined, endsOn: l.endsOn ?? undefined, expected: l.expected ?? undefined, officialUrl: l.officialUrl ?? "", note: l.note ?? "", places: l.places.map((p) => [p.country, p.region, p.venue ?? ""]) });
+export const isOver = (s: Pick<Starter, "endsOn">, today: string) => Boolean(s.endsOn && s.endsOn < today);
+/** Everything coming that has no page: the list, and what we looked up. Soonest first, then the undated, then those whose dates have passed. */
+export function comingEvents({ events, coming = [], dropped = [], today }: { events: Array<Pick<AdminEvent, "name" | "state">>; coming?: Listed[]; dropped?: Listed[]; today: string }): Starter[] {
+  const paged = new Set(events.filter((e) => e.state !== "ENDED" && e.state !== "DECLINED").map((e) => words(e.name)));
+  // The address keeps the first name, so one that was renamed is still known.
+  const seen = [...events, ...[...coming, ...dropped].flatMap((l) => [{ name: l.name }, { name: l.slug.replace(/-/g, " ") }])];
+  const rank = (s: Starter) => (isOver(s, today) ? `3${s.endsOn}` : s.startsOn ? `1${s.startsOn}` : `2${/20\d\d/.exec(s.expected ?? "")?.[0] ?? "9999"}`);
+  return [...coming.filter((l) => !paged.has(words(l.name))).map(starterOf), ...openStarters(seen, today)].sort((a, b) => rank(a).localeCompare(rank(b)));
+}
 
 export type Step = "EVENT" | "DATES" | "CITIES" | "STAYS" | "PARTNERS";
 export type Gap = { step: Step; text: string; place?: string };

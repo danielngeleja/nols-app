@@ -292,6 +292,34 @@ events are listed at `/public/events`.
   The signing partner's commission never changes. The share is copied to the
   booking when it is made. Everything goes through the same switch, cap and
   review queue.
+- **Partner's workspace** (`/sales/events/<slug>`): what to do next, then three
+  parts. Guests: their link, a ready message in Swahili or English, a poster and
+  their own graphs. Owners: what each city still needs and their link to the
+  owners' page. My places: free rooms on the event nights in places they signed.
+- **Owners a partner brings:** the owners' page takes the same `?by=<code>`. A
+  visit request sent from it keeps the event and the partner in the audit log
+  (`SALES_EVENT_OWNER`), and the admin sees that partner as a good fit. NoLSAF
+  still chooses who goes; the partner is told that an owner came, never who.
+- **Owners who list by themselves** within 30 days of opening the owners' page
+  are counted too, for the event and for the partner whose link it was, by the
+  same audit note. It is counting only: the place is not signed by that partner
+  and no commission changes. One owner is counted once, also after a visit request.
+- **Coming events** (`/admin/sales/events/coming`): NoLSAF's own list of events
+  that have no page yet. They are `sales_event` rows with status `COMING`, or
+  `DROPPED` once removed; no partner or guest route reads either. The few events
+  in `STARTERS` (code) begin the list; changing or removing one saves it, and its
+  slug keeps the first name so it is not offered again. Starting a page turns the
+  same row into a `DRAFT`. An event in a country where stays are sold is asked
+  about 240 days before it starts if it still has no page.
+- **Result of a finished event** (`/admin/sales/events/results`,
+  `lib/salesEventReport.ts`): ready the day after the event, worked out from the
+  records when it is read, so later refunds are in it; the money is called final
+  seven days after the last day. It has guests, cities (places with a paid guest
+  on event nights, however the guest found them), when people booked, owners,
+  groups, the edition before it, and at most four things to do next time. The
+  printed copy is sealed with the server's figures (`EVENT_RESULT` ticket) and
+  every print is recorded. Admins, and partners whose link was opened, are told
+  once, three days after the end.
 - Tours on the page credit a partner only when the tour is in their collection.
 
 ### Group requests for an event

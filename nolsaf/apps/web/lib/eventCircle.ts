@@ -1,7 +1,7 @@
 /** The circle around a venue on the owner's page: where each place stands in it, drawn to scale. */
 export type Spot = { x: number; y: number };
 export type LngLat = [longitude: number, latitude: number];
-export type OwnersPage = { event: import("./eventStays").EventBasics; city: string; today: string; venue: LngLat; radiusKm: number; wanted: number; ready: number; coming: number; at: LngLat[] };
+export type OwnersPage = { event: import("./eventStays").EventBasics; city: string; today: string; venue: LngLat; radiusKm: number; wanted: number; ready: number; coming: number; at: LngLat[]; /** Whose link this is. */ partner?: { name: string } | null };
 
 /** The picture: its middle, and how far the edge of the circle is from it. */
 export const MIDDLE = 150, EDGE = 112;

@@ -51,7 +51,20 @@ describe("the whole report", () => {
   it("keeps owners apart from guests and follows them until they join", async () => {
     const r = await read(make());
     expect(r.steps).toMatchObject({ visited: 2, viewed: 1, booked: 1, paid: 1 });
-    expect(r.owners).toEqual({ opened: 2, asked: 2, given: 1, visited: 1, joined: 1, newPlaces: 2, newOwners: 1, invited: 2 });
+    expect(r.owners).toEqual({ opened: 2, started: 2, asked: 2, given: 1, checked: 1, joined: 1, newPlaces: 2, newOwners: 1, invited: 2 });
+  });
+  it("counts an owner who listed alone, once, at the furthest step", async () => {
+    const notes = [{ visitRequestId: 4, partnerId: 3 }, { propertyId: 21, partnerId: 3 }, { propertyId: 22, partnerId: 3 }, { propertyId: 23, partnerId: 3 }, { propertyId: 24 }];
+    const homes: any = { 21: { ownerId: 6, status: "PENDING", owner: { phone: "+255700000001" } }, 22: { ownerId: 6, status: "DRAFT", owner: { phone: "+255700000001" } }, 23: { ownerId: 7, status: "APPROVED", owner: { phone: null } }, 24: { ownerId: 8, status: "DRAFT", owner: { phone: "+255700000003" } } };
+    const db = make({
+      auditLog: { findMany: vi.fn(async ({ where }: any) => (where.action === "SALES_EVENT_OWNER" ? notes.map((afterJson) => ({ afterJson })) : [])) },
+      salesVisitRequest: { findMany: vi.fn(async () => [{ leadId: null, assignedAt: null, contactPhone: "255700000001" }]) },
+      property: { findMany: vi.fn(async ({ where, select }: any) => (select?.owner ? where.id.in.map((id: number) => homes[id]) : [])) },
+    });
+    const all = await read(db), partner = await readEventInsights(db as any, [event], 30, async () => new Map(), NOW, 3);
+    // The one who asked and then sent a place is one owner.
+    expect(all.owners).toMatchObject({ started: 3, asked: 1, given: 0, checked: 2, joined: 1 });
+    expect(partner.owners).toMatchObject({ started: 2, asked: 1, checked: 2, joined: 1 });
   });
   it("adds up paid money and nights, and not another partner's commission", async () => {
     const r = await read(make());

@@ -1,5 +1,5 @@
 import { beforeEach, expect, it, vi } from "vitest";
-import { noteStayOpened, readOwnEventVisit, saveOwnEventVisit, saveSalesPortfolioToken, visitArriving, whenVisitKnown } from "./salesPortfolioToken";
+import { noteOwnersPage, noteStayOpened, readEventOwner, readOwnEventVisit, saveOwnEventVisit, saveSalesPortfolioToken, visitArriving, whenVisitKnown } from "./salesPortfolioToken";
 
 const TOKEN = "a".repeat(32);
 beforeEach(() => {
@@ -43,4 +43,15 @@ it("tells the right counter that a stay was opened", async () => {
   saveOwnEventVisit(TOKEN);
   await noteStayOpened("a-stay");
   expect(asked.mock.calls.map(([path]) => path)).toEqual(["/api/public/event-stays/stay-open"]);
+});
+
+it("remembers the owner page until a place is listed, and sends the partner's code", async () => {
+  const asked = vi.fn(async (_path: string, _init?: RequestInit) => new Response(JSON.stringify({ owner: TOKEN })));
+  vi.stubGlobal("fetch", asked);
+  expect(readEventOwner()).toBeNull();
+  await noteOwnersPage("kili-run", "b".repeat(20));
+  expect(readEventOwner()).toBe(TOKEN);
+  expect(window.localStorage.getItem("nolsaf.eventOwner")).toBeNull();
+  await noteOwnersPage("kili-run");
+  expect(asked.mock.calls.map((c) => JSON.parse(String(c[1]?.body)))).toEqual([{ owner: null, code: "b".repeat(20) }, { owner: TOKEN, code: null }]);
 });

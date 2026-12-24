@@ -21,7 +21,7 @@ const TURN = 11;
 const passing = (s: Spot): CSSProperties => ({ animationDelay: `${((Math.atan2(s.y - MIDDLE, s.x - MIDDLE) / (Math.PI * 2) + 1) % 1) * TURN - TURN}s` });
 type Mine = { spot: Spot; km: number; measured: boolean };
 
-export default function OwnerCircle({ page }: { page: OwnersPage }) {
+export default function OwnerCircle({ page, code = "" }: { page: OwnersPage; /** The partner who sent this owner. */ code?: string }) {
   const { event, venue, radiusKm, wanted, ready, coming } = page;
   const place = event.places.find((p) => p.slug === page.city)!, venueName = place.venue ?? "the venue";
   const [mine, setMine] = useState<Mine | null>(null);
@@ -31,7 +31,7 @@ export default function OwnerCircle({ page }: { page: OwnersPage }) {
   const left = Math.max(0, wanted - ready - coming), all = Math.max(wanted, ready + coming, 1);
   const days = event.startsOn ? Math.round((Date.parse(event.startsOn) - Date.parse(page.today)) / 86_400_000) : 0;
 
-  useEffect(() => { void noteOwnersPage(event.slug); }, [event.slug]);
+  useEffect(() => { void noteOwnersPage(event.slug, code); }, [event.slug, code]);
 
   const stays = useMemo(() => page.at.map((at) => spotOf(venue, at, radiusKm)), [page.at, venue, radiusKm]);
   const kms = useMemo(() => page.at.map((at) => kmApart(venue, at)), [page.at, venue]);
@@ -56,8 +56,9 @@ export default function OwnerCircle({ page }: { page: OwnersPage }) {
     );
   };
 
+  const sent: Record<string, string> = code ? { by: code } : {};
   const others = event.places.filter((p) => p.open && p.slug !== page.city);
-  const visit = `/public/request-a-visit?${new URLSearchParams({ event: event.slug, city: page.city })}`;
+  const visit = `/public/request-a-visit?${new URLSearchParams({ event: event.slug, city: page.city, ...sent })}`;
 
   return (
     <main className={css.page}>
@@ -110,7 +111,8 @@ export default function OwnerCircle({ page }: { page: OwnersPage }) {
           </div>
           <ol className={css.steps}>{STEPS.map(([Icon, title, note]) => <li key={title}><i aria-hidden><Icon /></i><b>{title}</b><span>{note}</span></li>)}</ol>
           <div className={css.go}><Link href="/account/register?role=owner&next=%2Fowner%2Fproperties%2Fadd" data-main>{mine && inside ? "Take this place" : "List my place"}<ArrowRight aria-hidden /></Link><Link href={visit}>Ask for a visit</Link></div>
-          {others.length ? <p className={css.others}>Also wanted in{others.map((p) => <Link key={p.slug} href={`/public/events/${event.slug}/owners?city=${p.slug}`} replace scroll={false}>{p.region}</Link>)}</p> : null}
+          {page.partner ? <p className={css.others}>{page.partner.name}, a NoLSAF sales partner, sent you this page. A visit is free.</p> : null}
+          {others.length ? <p className={css.others}>Also wanted in{others.map((p) => <Link key={p.slug} href={`/public/events/${event.slug}/owners?${new URLSearchParams({ city: p.slug, ...sent })}`} replace scroll={false}>{p.region}</Link>)}</p> : null}
         </div>
       </div>
       <footer className={css.end}>Your location never leaves your device. NoLSAF is not the organiser or an official partner of this event, and listing a place does not promise bookings.</footer>

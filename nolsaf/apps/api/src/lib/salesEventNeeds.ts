@@ -10,7 +10,7 @@ import { adminRecordReferenceOrNull } from "./adminRecordReference.js";
 import { eventTablesMissing } from "./salesEventCredit.js";
 import { countryOpen, placesOf, type EventPlace } from "./salesEventPlaces.js";
 import { PLACES_WANTED, comingNear, goalsOf, type PlacesWanted } from "./salesEventPlacesWanted.js";
-import { EVENT_RADIUS, defaultStayDates, eventEnded, isoDay, roomsOpenOn, staysNearPlace, todayEat } from "./salesEvents.js";
+import { EVENT_RADIUS, defaultStayDates, eventEnded, isoDay, roomsOpenOn, sameEvent, staysNearPlace, todayEat } from "./salesEvents.js";
 
 export const ASK_ACTION = "SALES_EVENT_ASK";
 /** Rooms are read for this many of the nearest stays of a city. */
@@ -20,14 +20,14 @@ const FEW_ROOMS = 3, FEW_PART = 0.2;
 /** After asking, owners get this long before the city asks for attention again. */
 const ANSWER_DAYS = 7;
 /** A missing date is looked at again after this many days, a draft is late from here. */
-const CHECK_DATE_DAYS = 30, DRAFT_LATE_DAYS = 120;
+const CHECK_DATE_DAYS = 30, DRAFT_LATE_DAYS = 120, /** Rooms can be held long before, so a page is worth starting early. */ PAGE_LATE_DAYS = 240;
 const DAY_MS = 86_400_000;
 
 export type CityRooms = { stays: number; free: number; rooms: number; checkIn: string; checkOut: string; /** More stays than were read. */ more: boolean };
 export type CityAsk = { owners: number; lead: boolean; on: string };
 export type EventAsks = { ownerIds: Set<number>; places: Map<number, CityAsk> };
 export type Need = {
-  kind: "NO_STAYS" | "FULL" | "FILLING" | "NO_DATE" | "SUGGESTED" | "DRAFT" | "GROUPS";
+  kind: "NO_STAYS" | "FULL" | "FILLING" | "NO_DATE" | "NO_PAGE" | "SUGGESTED" | "DRAFT" | "GROUPS";
   event: string; name: string; place: string | null; region: string | null;
   /** Days until the event. */
   days: number | null;
@@ -61,7 +61,8 @@ export async function roomsOfCity(db: any, event: any, place: EventPlace, now = 
   return rooms;
 }
 
-async function roomsLeft(stays: any[], range: StayDates): Promise<Map<number, { free: number; all: number }>> {
+/** Free rooms on these nights, and all of them, by stay. */
+export async function roomsLeft(stays: any[], range: StayDates): Promise<Map<number, { free: number; all: number }>> {
   const out = new Map<number, { free: number; all: number }>();
   if (!stays.length) return out;
   for (const [id, answer] of await stayAnswers(stays, range)) {
@@ -135,11 +136,17 @@ export function eventNeeds(events: any[], places: Map<number, EventPlace[]>, cov
       needs.push({ ...base, kind: "SUGGESTED", waited, rank: Math.max(5, 60 - waited * 5) });
       continue;
     }
+    // Its page has taken over from the line on the list.
+    if (event.status === "COMING" && events.some((e) => e !== event && e.status !== "COMING" && !eventEnded(e, now) && sameEvent(e.name) === sameEvent(event.name))) continue;
     if (days == null) {
       const waited = since(event.updatedAt), year = expectedYear(event.expected);
       // Something years away is not asked about every month.
       const patience = year && year > Number(today.slice(0, 4)) + 1 ? 180 : CHECK_DATE_DAYS;
       if (waited >= patience) needs.push({ ...base, kind: "NO_DATE", waited, rank: 150 });
+      continue;
+    }
+    if (event.status === "COMING") {
+      if (days <= PAGE_LATE_DAYS && (places.get(event.id) ?? []).some((p) => countryOpen(p.country))) needs.push({ ...base, kind: "NO_PAGE", rank: days + 40 });
       continue;
     }
     if (event.status === "DRAFT") {
@@ -171,7 +178,7 @@ const MAX_CITIES = 60;
 /** Stays, rooms and what needs doing, over every event that is not finished. */
 export async function readEventNeeds(db: any, now = new Date()) {
   const events = await db.salesEvent.findMany({
-    where: { status: { in: ["PROPOSED", "DRAFT", "LIVE"] }, OR: [{ endsOn: null }, { endsOn: { gte: new Date(`${todayEat(now)}T00:00:00Z`) } }] }, orderBy: { startsOn: "asc" }, take: 100,
+    where: { status: { in: ["PROPOSED", "DRAFT", "LIVE", "COMING"] }, OR: [{ endsOn: null }, { endsOn: { gte: new Date(`${todayEat(now)}T00:00:00Z`) } }] }, orderBy: { startsOn: "asc" }, take: 100,
   });
   const ids = events.map((e: any) => e.id);
   const [places, asks, groups, goals] = await Promise.all([placesOf(db, ids), asksOf(db, ids), groupsOfEvents(db, ids, now), goalsOf(db, ids)]);
@@ -233,6 +240,7 @@ export function needInWords(need: Need): string {
   if (kind === "GROUPS") return `${need.groups === 1 ? "A group" : `${need.groups} groups`} for ${name}, ${need.people} people, ${need.groups === 1 ? "has" : "have"} no offer yet.`;
   if (kind === "SUGGESTED") return `A partner suggested ${name}${waited ? ` ${waited} ${waited === 1 ? "day" : "days"} ago` : " today"}.`;
   if (kind === "DRAFT") return `${name} is still a draft${when}.`;
+  if (kind === "NO_PAGE") return `${name} is coming and has no page yet${when}.`;
   return `${name} has no date yet.`;
 }
 

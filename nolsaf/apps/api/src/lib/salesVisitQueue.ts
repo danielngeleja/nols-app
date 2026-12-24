@@ -4,20 +4,21 @@
  */
 import { parseSalesLines } from "./salesLines.js";
 import { CLOSED_LEAD_STATUSES, isContractEarning } from "./salesPartner.js";
+import { OWNER_ACTION } from "./salesEventCredit.js";
 import { VISIT_FOLLOW_UP_HOURS } from "./salesVisitRequests.js";
 
 const HOUR_MS = 3_600_000;
 export const hoursSince = (at: Date | string, now: Date) => Math.max(0, Math.floor((now.getTime() - new Date(at).getTime()) / HOUR_MS));
 
-export type VisitPartner = { code: string; name: string; region: string | null; near: boolean; knows: boolean; toCall: number };
+export type VisitPartner = { code: string; name: string; region: string | null; near: boolean; knows: boolean; /** Their event link brought this owner. */ sent: boolean; toCall: number };
 
-/** Someone already working with this owner, then the owner's region, then whoever has the fewest owners still to call. */
+/** Someone already working with this owner, then whoever's link brought them, then the owner's region, then whoever has the fewest owners still to call. */
 export function rankPartners(partners: VisitPartner[]) {
-  return [...partners].sort((a, b) => Number(b.knows) - Number(a.knows) || Number(b.near) - Number(a.near) || a.toCall - b.toCall || a.name.localeCompare(b.name));
+  return [...partners].sort((a, b) => Number(b.knows) - Number(a.knows) || Number(b.sent) - Number(a.sent) || Number(b.near) - Number(a.near) || a.toCall - b.toCall || a.name.localeCompare(b.name));
 }
 
 /** The partners assignVisitRequest would accept for this request. */
-export async function visitPartners(db: any, request: { regionId: number | null; contactPhoneNormalized: string }, now = new Date()): Promise<VisitPartner[]> {
+export async function visitPartners(db: any, request: { regionId: number | null; contactPhoneNormalized: string }, now = new Date(), sentBy: number | null = null): Promise<VisitPartner[]> {
   const rows = await db.salesPartnerProfile.findMany({
     where: { status: "ACTIVE" },
     select: {
@@ -38,9 +39,23 @@ export async function visitPartners(db: any, request: { regionId: number | null;
   const uncalled = new Set(fresh.map((l: any) => l.id)), regionName = new Map(regions.map((r: any) => [r.id, r.name])), knows = new Set(working.map((l: any) => l.salesPartnerId));
   return rankPartners(able.map((p: any) => ({
     code: p.agentCode, name: p.user?.fullName || p.user?.name || p.agentCode, region: (regionName.get(p.regionId) as string) ?? null,
-    near: request.regionId != null && p.regionId === request.regionId, knows: knows.has(p.id),
+    near: request.regionId != null && p.regionId === request.regionId, knows: knows.has(p.id), sent: p.id === sentBy,
     toCall: given.filter((g: any) => g.assignedPartnerId === p.id && uncalled.has(g.leadId)).length,
   })));
+}
+
+/** The event page each request came from, and the partner whose link opened it. */
+export async function visitOrigins(db: any, rows: Array<{ id: number; createdAt: Date }>): Promise<Map<number, { event: string; partnerId: number | null }>> {
+  const out = new Map<number, { event: string; partnerId: number | null }>();
+  if (!rows.length || !db.salesEvent) return out;
+  try {
+    const wanted = new Set(rows.map((r) => r.id)), first = new Date(Math.min(...rows.map((r) => new Date(r.createdAt).getTime())));
+    const notes = (await db.auditLog.findMany({ where: { action: OWNER_ACTION, entity: "SALES_EVENT", createdAt: { gte: first } }, select: { entityId: true, afterJson: true }, orderBy: { id: "desc" }, take: 5000 })).filter((n: any) => wanted.has(Number(n.afterJson?.visitRequestId)));
+    const events = notes.length ? await db.salesEvent.findMany({ where: { id: { in: [...new Set(notes.map((n: any) => n.entityId))] } }, select: { id: true, name: true } }) : [];
+    const name = new Map<number, string>(events.map((e: any) => [e.id, e.name]));
+    for (const n of notes) out.set(Number(n.afterJson.visitRequestId), { event: name.get(n.entityId) ?? "an event", partnerId: Number(n.afterJson.partnerId) || null });
+  } catch (error: any) { console.warn("[visit-requests] origins unavailable:", error?.code || error?.message); }
+  return out;
 }
 
 /** GIVEN, then CALLED, VISITED and JOINED; ENDED when the partner let it go. */

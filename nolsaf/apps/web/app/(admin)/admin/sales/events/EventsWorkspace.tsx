@@ -9,21 +9,22 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 import { usePathname } from "next/navigation";
 import { Loader2, Plus, RefreshCw } from "lucide-react";
 import apiClient from "@/lib/apiClient";
+import ComingDialog from "./ComingDialog";
 import EventStudio from "./EventStudio";
 import FindOwners from "./FindOwners";
 import Places from "./Places";
 import Timeline from "./Timeline";
-import { daysBetween, openStarters, type AdminEvent, type Coverage, type Starter } from "./model";
+import { comingEvents, daysBetween, isOver, type AdminEvent, type Coverage, type Listed, type Starter } from "./model";
 import { EVENT_SECTIONS } from "./sections";
 import css from "./events-admin.module.css";
 
-type Data = { partnersToTell: number; today: string; earning: boolean; maxSharerRate: number; openCountries: string[]; events: AdminEvent[] };
+type Data = { partnersToTell: number; today: string; earning: boolean; maxSharerRate: number; openCountries: string[]; events: AdminEvent[]; coming?: Listed[]; dropped?: Listed[] };
 type Workspace = {
   data: Data; starters: Starter[];
   /** Null while it is counted; "failed" when it could not be. */
   coverage: Coverage | null | "failed";
   repeating: string;
-  reload: () => void; openEvent: (key: string) => void; start: (starter: Starter) => void; repeat: (key: string) => void;
+  reload: () => void; openEvent: (key: string) => void; start: (starter: Starter) => void; /** Add to the list of coming events, or change one on it. */ list: (starter?: Starter) => void; repeat: (key: string) => void;
   findOwners: (event: string, place: string) => void; invite: (event: string, place: string | null) => void;
 };
 const Shared = createContext<Workspace | null>(null);
@@ -35,7 +36,7 @@ export function useEvents() {
 
 export default function EventsWorkspace({ children }: { children: ReactNode }) {
   const pathname = usePathname();
-  const section = EVENT_SECTIONS.find((s) => s.href === pathname) ?? EVENT_SECTIONS[0], overview = section === EVENT_SECTIONS[0];
+  const section = EVENT_SECTIONS.find((s) => s.href === pathname) ?? EVENT_SECTIONS.slice(1).find((s) => pathname.startsWith(`${s.href}/`)) ?? EVENT_SECTIONS[0], overview = section === EVENT_SECTIONS[0];
   const [data, setData] = useState<Data | null>(null);
   const [coverage, setCoverage] = useState<Coverage | null | "failed">(null);
   const [loading, setLoading] = useState(true);
@@ -43,8 +44,9 @@ export default function EventsWorkspace({ children }: { children: ReactNode }) {
   const [open, setOpen] = useState<{ key: string | null; starter?: Starter } | null>(null);
   const [owners, setOwners] = useState<{ event: string; place: string } | null>(null);
   const [inviting, setInviting] = useState<{ event: string; place: string | null } | null>(null);
+  const [listing, setListing] = useState<{ starter?: Starter } | null>(null);
   const [repeating, setRepeating] = useState("");
-  const close = useCallback(() => setOpen(null), []), closeOwners = useCallback(() => setOwners(null), []), closeInvite = useCallback(() => setInviting(null), []);
+  const close = useCallback(() => setOpen(null), []), closeOwners = useCallback(() => setOwners(null), []), closeInvite = useCallback(() => setInviting(null), []), closeListing = useCallback(() => setListing(null), []);
 
   const load = useCallback(async () => {
     setLoading(true); setError("");
@@ -62,10 +64,10 @@ export default function EventsWorkspace({ children }: { children: ReactNode }) {
     try { const { data: made } = await apiClient.post<{ event: { key: string } }>(`/api/admin/sales/events/${key}/repeat`); setOpen({ key: made.event.key }); void load(); }
     catch (cause: any) { setError(cause?.response?.data?.error || "The next one was not started. Try again."); } finally { setRepeating(""); }
   }, [load]);
-  const starters = useMemo(() => (data ? openStarters(data.events, data.today) : []), [data]);
+  const starters = useMemo(() => (data ? comingEvents(data) : []), [data]);
   const shared = useMemo<Workspace | null>(() => (data ? {
     data, starters, coverage, repeating,
-    reload: () => { setCoverage((now) => (now === "failed" ? null : now)); void load(); }, openEvent: (key) => setOpen({ key }), start: (starter) => setOpen({ key: null, starter }), repeat: (key) => void repeat(key),
+    reload: () => { setCoverage((now) => (now === "failed" ? null : now)); void load(); }, openEvent: (key) => setOpen({ key }), start: (starter) => setOpen({ key: null, starter }), list: (starter) => setListing({ starter }), repeat: (key) => void repeat(key),
     findOwners: (event, place) => setOwners({ event, place }), invite: (event, place) => setInviting({ event, place }),
   } : null), [data, starters, coverage, repeating, load, repeat]);
 
@@ -86,7 +88,7 @@ export default function EventsWorkspace({ children }: { children: ReactNode }) {
             <button type="button" onClick={() => setOpen({ key: null })} disabled={!data} className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-md border-0 bg-white px-3.5 text-xs font-bold text-[#0b2420] [font-family:inherit] hover:bg-emerald-50 disabled:opacity-50"><Plus className="h-3.5 w-3.5" />New event</button>
           </div>
         </div>
-        {data && overview ? <Timeline events={events} starters={starters} today={data.today} onOpen={shared!.openEvent} onStart={shared!.start} /> : null}
+        {data && overview ? <Timeline events={events} starters={starters.filter((s) => !isOver(s, data.today))} today={data.today} onOpen={shared!.openEvent} onStart={shared!.start} /> : null}
       </header>
 
       {error ? <p role="alert" className="m-0 rounded-md border border-solid border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">{error}</p> : null}
@@ -95,6 +97,7 @@ export default function EventsWorkspace({ children }: { children: ReactNode }) {
 
       {asking && owners ? <FindOwners event={asking} place={owners.place} onClose={closeOwners} onInvite={() => { setInviting(owners); setOwners(null); }} onAsked={() => void load()} onWiden={() => { setOwners(null); setOpen({ key: owners.event }); }} /> : null}
       {invited && inviting && counted?.wanted[invited.key] ? <Places event={invited} places={counted.wanted[invited.key]} first={inviting.place} onClose={closeInvite} onChanged={() => void load()} /> : null}
+      {listing && data ? <ComingDialog starter={listing.starter} today={data.today} onClose={closeListing} onSaved={() => { setListing(null); void load(); }} /> : null}
       {open && data ? <EventStudio partnersToTell={data.partnersToTell} key={open.key ?? open.starter?.id ?? "new"} eventKey={open.key} starter={open.starter} today={data.today} maxSharerRate={data.maxSharerRate} openCountries={data.openCountries} earning={data.earning} onClose={close} onChanged={() => void load()} /> : null}
     </div>
   );

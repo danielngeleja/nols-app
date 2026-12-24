@@ -5,7 +5,7 @@ import { groupStayPath, regionOfTown } from "./lib/groupStayLink.ts";
 import { kindOf, landOf, sunOf } from "./lib/eventScene.ts";
 import { aroundDay, arrangeStays, chooseDay, closedCities, eventDays, inWords, nightsOf, payLine, placesLine, storyParts, stripDays } from "./lib/eventStays.ts";
 import { bedsLine, bookingHref, gallery, nearbyPlaces, offerRows, ruleItems } from "./lib/stayPeek.ts";
-import { eachDay, gapsOf, openStarters, savable, starterForm, STARTERS } from "./app/(admin)/admin/sales/events/model.ts";
+import { comingEvents, eachDay, gapsOf, openStarters, savable, starterForm, STARTERS } from "./app/(admin)/admin/sales/events/model.ts";
 
 const RACE = { startsOn: "2027-02-28", endsOn: "2027-02-28" };
 const CUP = { startsOn: "2027-06-19", endsOn: "2027-07-17" };
@@ -81,6 +81,20 @@ test("an event that has a page, or is over, is not offered again", () => {
   assert.ok(ids(["Afcon"]).includes("kilimanjaro-marathon"));
   assert.ok(!ids([], "2027-02-08").includes("kilimanjaro-marathon"));
   assert.equal(eachDay("2027-02-27", "2027-03-01").join(), "2027-02-27,2027-02-28,2027-03-01");
+});
+
+test("the list of coming events is NoLSAF's own, in order, and nothing is there twice", () => {
+  const today = "2026-12-23";
+  const line = (name, startsOn, more = {}) => ({ key: name, slug: name.toLowerCase().replace(/ /g, "-"), name, startsOn, endsOn: startsOn, expected: null, officialUrl: null, note: null, places: [{ country: "TZ", region: "Arusha", venue: null }], ...more });
+  const names = (data) => comingEvents({ events: [], coming: [], dropped: [], today, ...data }).map((s) => s.name);
+  assert.deepEqual(names({ coming: [line("Old run", "2026-12-01"), line("City run", "2027-03-01")] }), ["Kilimanjaro Marathon", "City run", "AFCON 2027", "World Athletics Championships", "NBC Dodoma Marathon", "African Grand Prix", "Old run"]);
+  // Changed, renamed or removed: what we looked up is not offered again.
+  assert.ok(!names({ coming: [line("Africa Cup", "2027-06-19", { slug: "afcon-2027" })] }).includes("AFCON 2027"));
+  assert.ok(!names({ dropped: [line("AFCON 2027", "2027-06-19")] }).includes("AFCON 2027"));
+  // A page takes it off the list, but last year's page does not.
+  assert.ok(!names({ coming: [line("City run", "2027-03-01")], events: [{ name: "City Run 2027", state: "DRAFT" }] }).includes("City run"));
+  assert.ok(names({ coming: [line("City run", "2027-03-01")], events: [{ name: "City Run 2026", state: "ENDED" }] }).includes("City run"));
+  assert.ok(savable(starterForm(comingEvents({ events: [], coming: [line("City run", "2027-03-01")], today }).find((s) => s.key))));
 });
 
 test("a story leads with its first sentence, and a pasted command is never a story", () => {

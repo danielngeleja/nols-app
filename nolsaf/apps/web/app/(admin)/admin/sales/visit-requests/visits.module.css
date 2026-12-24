@@ -34,3 +34,4 @@
 @media (max-width: 520px) { .facts { grid-template-columns: minmax(0, 1fr); } .facts li { padding: 8px 11px; } .facts li + li { border-top: 1px solid #dcebe6; border-left: 0; } }
 @keyframes come { from { opacity: 0; transform: translateY(6px); } } @keyframes breathe { 50% { opacity: .5; } } @keyframes turn { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .page *, .box * { animation: none !important; transition: none !important; } }
+.facts li:nth-child(4) { grid-column: 1 / -1; border-top: 1px solid #dcebe6; border-left: 0; }

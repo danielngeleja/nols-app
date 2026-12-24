@@ -272,6 +272,10 @@ export async function notifyAdmins(template: string, data: any) {
           title: Number(data.count) === 1 ? "An event needs you" : `${data.count || "Some"} things to do for events`,
           body: `${(Array.isArray(data.lines) ? data.lines : []).join(" ")}${Number(data.more) > 0 ? ` And ${data.more} more.` : ""} Open Event Management.`
         },
+        sales_event_result: {
+          title: `The result of ${data.eventName || "an event"} is ready`,
+          body: `${data.eventName || "The event"} is over. See what it brought, city by city, and what to do differently next time.`
+        },
         sales_line_requested: {
           title: `Partner asks to sell ${data.lineLabel || "another line"}`,
           body: `${data.partnerName || "A sales partner"}${data.agentCode ? ` (${data.agentCode})` : ""} asks NoLSAF to switch on ${data.lineLabel || "another line"}. Open the partner and change their lines; they are told at once.`
@@ -1229,6 +1233,18 @@ export async function createUserNotification(db: Pick<Prisma.TransactionClient, 
       sales_event_region_need: {
         title: `${data.region || "Your region"} needs stays for ${data.eventName || "an event"}`,
         body: `${data.eventName || "An event"} is in ${data.region || "your region"} on ${data.dates || "dates to be confirmed"} and NoLSAF needs more places to sleep near ${data.venue || "the venue"}. Please bring owners close to it.${data.link ? ` A page you can send them: ${data.link}` : ""}`
+      },
+      sales_event_owner_asked: {
+        title: "An owner came from your link",
+        body: `An owner asked NoLSAF for a visit from your ${data.eventName || "event"} link. NoLSAF chooses who goes, and you are told if it is you.`
+      },
+      sales_event_owner_listed: {
+        title: "An owner from your link is listing",
+        body: `An owner who opened your ${data.eventName || "event"} link has started listing a place on NoLSAF. It is counted for you on the event.`
+      },
+      sales_event_result: {
+        title: `See what you brought to ${data.eventName || "the event"}`,
+        body: `${data.eventName || "The event"} is over. Open it to see the guests and owners who came from your link.`
       },
       sales_event_open: {
         title: `${data.eventName || "A new event"} is open to share`,

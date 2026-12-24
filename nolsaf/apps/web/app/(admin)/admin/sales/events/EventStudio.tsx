@@ -86,7 +86,7 @@ export default function EventStudio({ partnersToTell, eventKey, starter, today, 
       places: form.places.map((p) => ({ slug: p.slug, country: p.country, region: p.region, venue: p.venue, latitude: p.point?.latitude ?? null, longitude: p.point?.longitude ?? null, radiusKm: p.radiusKm, days: inside(p) })),
     };
     if (key) { await apiClient.put(`/api/admin/sales/events/${key}`, body); return key; }
-    const { data } = await apiClient.post<{ event: { key: string } }>("/api/admin/sales/events", body);
+    const { data } = await apiClient.post<{ event: { key: string } }>("/api/admin/sales/events", { ...body, ...(starter?.key ? { coming: starter.key } : {}) });
     setKey(data.event.key);
     return data.event.key;
   };
@@ -234,9 +234,9 @@ export default function EventStudio({ partnersToTell, eventKey, starter, today, 
 
             {!waiting && step === "EVENT" ? (
               <div className="grid gap-3.5">
-                {event?.proposalNote ? <p className="m-0 rounded-md bg-amber-50 px-3 py-2 text-[13px] leading-5 text-amber-900">Partner&apos;s note: {event.proposalNote}</p> : null}
+                {event?.proposalNote ? <p className="m-0 rounded-md bg-amber-50 px-3 py-2 text-[13px] leading-5 text-amber-900">Note: {event.proposalNote}</p> : null}
                 {event?.decisionReason ? <p className="m-0 rounded-md bg-neutral-100 px-3 py-2 text-[13px] leading-5 text-neutral-700">Reason: {event.decisionReason}</p> : null}
-                {starter && !key ? <p className="m-0 rounded-md bg-amber-50 px-3 py-2 text-[13px] leading-5 text-amber-900">Filled in from news reports. Check the dates and venues with the organiser.</p> : null}
+                {starter && !key ? <p className="m-0 rounded-md bg-amber-50 px-3 py-2 text-[13px] leading-5 text-amber-900">{starter.key ? "Filled in from your list." : "Filled in from news reports."} Check the dates and venues with the organiser.</p> : null}
                 <label className={dialogLabel}>Event name<input value={form.name} maxLength={120} onChange={(e) => set({ name: e.target.value })} className={input} /></label>
                 <label className={dialogLabel}><span className="flex justify-between">Its story, in your own words<span className="font-normal text-neutral-500">{form.story.length}/600</span></span><textarea value={form.story} maxLength={600} rows={7} onFocus={() => about.current?.scrollIntoView({ behavior: "smooth", block: "nearest" })} placeholder="Who comes, what the town feels like, why to sleep close by." onChange={(e) => set({ story: e.target.value })} className={`${dialogField} resize-y py-2 leading-5`} />{form.story.trim() && !inWords(form.story) ? <span role="alert" className="text-[13px] font-normal text-red-700">This looks like a command, not a story. Guests will not see it.</span> : null}</label>
                 <label className={dialogLabel}>Official website<input type="url" value={form.officialUrl} maxLength={300} placeholder="https://" onChange={(e) => set({ officialUrl: e.target.value })} className={input} /></label>

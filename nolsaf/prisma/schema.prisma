@@ -12149,7 +12149,7 @@ model SalesEvent {
   /// Opaque key for the admin and partner screens; the slug is the public address.
   publicKey           String    @unique @db.VarChar(20)
   slug                String    @unique @db.VarChar(90)
-  /// PROPOSED | DRAFT | LIVE | OFF | DECLINED. "Ended" follows from endsOn.
+  /// COMING (known, no page yet) | DROPPED (taken off that list) | PROPOSED | DRAFT | LIVE | OFF | DECLINED. "Ended" follows from endsOn.
   status              String    @default("DRAFT") @db.VarChar(16)
   name                String    @db.VarChar(120)
   /// Null until the organiser announces them; expected then says it in words ("Early 2030s").

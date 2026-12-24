@@ -138,6 +138,7 @@ export const ADMIN_NOTIFICATION_KINDS: Record<string, AdminKind> = {
   sales_event_suggested: act("attention", "sales"),
   // The Events page itself keeps the list, so the alert may go once it is read.
   sales_event_needs: info("sales"),
+  sales_event_result: info("sales"),
   sales_team_at_risk: act("attention", "sales"),
   sales_region_recommendation: info("sales"),
   sales_visit_request_new: act("attention", "sales"),

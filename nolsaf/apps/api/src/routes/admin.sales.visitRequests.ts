@@ -31,7 +31,7 @@ import {
   VisitRequestError,
 } from "../lib/salesVisitRequests.js";
 
-import { hoursSince, visitPartners, visitProgress } from "../lib/salesVisitQueue.js";
+import { hoursSince, visitOrigins, visitPartners, visitProgress } from "../lib/salesVisitQueue.js";
 
 /** Owners are told a call comes within two days. */
 const PROMISED_HOURS = 48;
@@ -70,7 +70,8 @@ router.get("/visit-requests", limitSalesAdminRead as any, asyncHandler(async (re
       db.salesVisitRequest.count({ where: { status: "NEW", createdAt: { lt: new Date(now.getTime() - PROMISED_HOURS * 3_600_000) } } }),
     ]);
     const progress = await visitProgress(db, rows, now);
-    const labels = await partnerLabels(db, rows.map((r: any) => r.assignedPartnerId));
+    const origins = await visitOrigins(db, rows);
+    const labels = await partnerLabels(db, [...rows.map((r: any) => r.assignedPartnerId), ...[...origins.values()].map((o) => o.partnerId ?? 0)]);
     res.setHeader("Cache-Control", "no-store");
     return res.json({
       counts: Object.fromEntries(VISIT_STATUSES.map((s) => [s, Number(counts.find((c: any) => c.status === s)?._count?._all ?? 0)])),
@@ -83,6 +84,7 @@ router.get("/visit-requests", limitSalesAdminRead as any, asyncHandler(async (re
           partner: row.assignedPartnerId ? labels.get(row.assignedPartnerId) ?? null : null,
         }),
         waitedHours: hoursSince(row.createdAt, now),
+        from: origins.has(row.id) ? { event: origins.get(row.id)!.event, partner: labels.get(origins.get(row.id)!.partnerId ?? 0)?.name ?? null } : null,
         progress: row.leadId ? progress.get(row.leadId) ?? null : null,
       })),
     });
@@ -96,7 +98,7 @@ router.get("/visit-requests/:ref/partners", limitSalesAdminRead as any, asyncHan
     const request = await findVisitRequest(db, String(req.params.ref || ""));
     if (!request) return res.status(404).json({ error: "Request not found" });
     res.setHeader("Cache-Control", "no-store");
-    return res.json({ partners: request.status === "NEW" ? await visitPartners(db, request) : [] });
+    return res.json({ partners: request.status === "NEW" ? await visitPartners(db, request, new Date(), (await visitOrigins(db, [request])).get(request.id)?.partnerId ?? null) : [] });
   } catch (error) {
     return sendError(res, error);
   }

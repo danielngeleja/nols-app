@@ -1,10 +1,10 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { ArrowLeft, BedDouble, Check, Loader2, Mail, MapPin, MessageCircle, Phone, Search, Sparkles } from "lucide-react";
+import { ArrowLeft, BedDouble, CalendarHeart, Check, Loader2, Mail, MapPin, MessageCircle, Phone, Search, Sparkles } from "lucide-react";
 import SalesDialog, { dialogPrimary, dialogSecondary } from "@/components/sales/SalesDialog";
 import apiClient from "@/lib/apiClient";
-import { INTEREST, dial, failure, initials, when, type VisitPartner, type VisitRequest } from "./model";
+import { INTEREST, dial, failure, initials, origin, when, type VisitPartner, type VisitRequest } from "./model";
 import css from "./visits.module.css";
 
 const PRODUCTS = [["MARKETPLACE", "Bookings"], ["NRMS", "NRMS"], ["NRMS_AND_MARKETPLACE", "Both"]] as const;
@@ -12,7 +12,7 @@ const REASONS = ["Could not reach the owner", "Not a real property", "Already as
 /** Fewer than this are read faster than searched. */
 const SEARCH_FROM = 7;
 
-const fits = (p: VisitPartner) => (p.knows ? "Already working with this owner" : `${p.region ?? "No region"}, ${p.toCall ? `${p.toCall} still to call` : "free now"}`);
+const fits = (p: VisitPartner) => (p.knows ? "Already working with this owner" : p.sent ? "Their event link brought this owner" : `${p.region ?? "No region"}, ${p.toCall ? `${p.toCall} still to call` : "free now"}`);
 
 export default function VisitDialog({ request: r, onClose, onDone }: { request: VisitRequest; onClose: () => void; onDone: (said: string) => void }) {
   const waiting = r.status === "NEW";
@@ -33,7 +33,7 @@ export default function VisitDialog({ request: r, onClose, onDone }: { request: 
       if (gone) return;
       setPartners(data.partners);
       // Only a real fit is chosen beforehand: they know the owner, or work in the same region.
-      if (data.partners[0]?.knows || data.partners[0]?.near) setChosen(data.partners[0].code);
+      if (data.partners[0]?.knows || data.partners[0]?.sent || data.partners[0]?.near) setChosen(data.partners[0].code);
     }).catch((cause) => { if (!gone) { setPartners([]); setError(failure(cause)); } });
     return () => { gone = true; };
   }, [url, waiting]);
@@ -70,6 +70,7 @@ export default function VisitDialog({ request: r, onClose, onDone }: { request: 
           <li><BedDouble aria-hidden /><b>{[r.propertyType, r.estimatedRooms ? `${r.estimatedRooms} ${r.estimatedRooms === 1 ? "room" : "rooms"}` : ""].filter(Boolean).join(", ") || "Not said"}</b></li>
           <li><MapPin aria-hidden /><b>{r.location}</b></li>
           <li><Sparkles aria-hidden /><b>{INTEREST[r.interest] ?? r.interest}</b></li>
+          {r.from ? <li><CalendarHeart aria-hidden /><b>{origin(r)}</b></li> : null}
         </ul>
         {r.message ? <blockquote>{r.message}</blockquote> : null}
 
@@ -88,7 +89,7 @@ export default function VisitDialog({ request: r, onClose, onDone }: { request: 
               : !shown.length ? <p className={css.wait}>{word ? "Nobody by that name" : "No active partner with a current agreement"}</p>
                 : (
                   <div role="radiogroup" aria-label="Who should go?" className={css.partners}>
-                    {shown.map((p) => <label key={p.code}><input type="radio" name="partner" value={p.code} checked={chosen === p.code} onChange={() => { setChosen(p.code); setError(""); }} /><i aria-hidden><span>{initials(p.name)}</span><Check /></i><p><b>{p.name}</b><small>{fits(p)}</small></p>{p === partners[0] && (p.knows || p.near) ? <em>Best fit</em> : null}</label>)}
+                    {shown.map((p) => <label key={p.code}><input type="radio" name="partner" value={p.code} checked={chosen === p.code} onChange={() => { setChosen(p.code); setError(""); }} /><i aria-hidden><span>{initials(p.name)}</span><Check /></i><p><b>{p.name}</b><small>{fits(p)}</small></p>{p === partners[0] && (p.knows || p.sent || p.near) ? <em>Best fit</em> : null}</label>)}
                   </div>
                 )}
             <div className={css.about} role="group" aria-label="What to talk about"><span>To talk about</span><div>{PRODUCTS.map(([value, name]) => <button key={value} type="button" aria-pressed={product === value} onClick={() => setProduct(value)}>{name}</button>)}</div></div>

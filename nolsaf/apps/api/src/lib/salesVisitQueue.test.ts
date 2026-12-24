@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { progressOf, visitPartners, visitProgress } from "./salesVisitQueue.js";
+import { progressOf, rankPartners, visitOrigins, visitPartners, visitProgress } from "./salesVisitQueue.js";
 
 const now = new Date("2026-12-24T09:00:00Z"), hoursAgo = (h: number) => new Date(now.getTime() - h * 3_600_000);
 const contract = [{ status: "ACTIVE", startsAt: new Date("2026-01-01"), expiresAt: new Date("2027-12-31") }];
@@ -21,6 +21,15 @@ describe("who could go", () => {
     expect(out[1]).toMatchObject({ region: "Arusha", near: true, knows: false });
     expect(JSON.stringify(out)).not.toContain('"id"');
   });
+});
+
+it("puts whoever's link brought the owner before the region, and after someone who knows them", () => {
+  const p = (name: string, more: object) => ({ code: name, name, region: null, near: false, knows: false, sent: false, toCall: 0, ...more });
+  expect(rankPartners([p("near", { near: true }), p("sent", { sent: true, toCall: 3 }), p("knows", { knows: true })]).map((x) => x.name)).toEqual(["knows", "sent", "near"]);
+});
+it("says which event and which partner a request came from", async () => {
+  const db: any = { auditLog: { findMany: vi.fn(async () => [{ entityId: 7, afterJson: { visitRequestId: 1, partnerId: 3 } }, { entityId: 7, afterJson: { visitRequestId: 99 } }]) }, salesEvent: { findMany: vi.fn(async () => [{ id: 7, name: "Kili run" }]) } };
+  expect([...(await visitOrigins(db, [{ id: 1, createdAt: now }, { id: 2, createdAt: now }]))]).toEqual([[1, { event: "Kili run", partnerId: 3 }]]);
 });
 
 describe("how far it has come", () => {

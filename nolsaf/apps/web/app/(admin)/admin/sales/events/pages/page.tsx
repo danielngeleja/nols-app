@@ -1,7 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { CalendarRange, ChevronDown, ExternalLink, Loader2, Lock, Repeat } from "lucide-react";
+import Link from "next/link";
+import { CalendarRange, ChevronDown, ExternalLink, Flag, Loader2, Lock, Repeat } from "lucide-react";
 import EventFigures from "@/components/sales/EventFigures";
 import { eventDays } from "@/lib/eventStays";
 import CityRing from "../CityRing";
@@ -44,6 +45,7 @@ export default function EventPagesPage() {
               <ol className={css.rings}>{event.places.map((p) => <CityRing key={p.slug} place={p} rooms={coverage?.rooms[event.key]?.[p.slug]} asked={coverage?.asked[event.key]?.[p.slug]} stays={coverage?.coverage[event.key]?.[p.slug] ?? (coverage || !NOW.includes(event.state) ? null : undefined)} />)}</ol>
               <div className={css.act}>
                 {event.state === "LIVE" ? <a href={event.url} target="_blank" rel="noopener noreferrer" aria-label={`Open the page of ${event.name}`} title="Open page" className="grid h-9 w-9 place-items-center rounded-md border border-solid border-neutral-300 bg-white text-neutral-700 hover:bg-neutral-50"><ExternalLink className="h-3.5 w-3.5" /></a> : null}
+                {event.state === "ENDED" ? <Link href={`/admin/sales/events/results/${event.key}`} className="inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-md border border-solid border-[#02665e] bg-white px-3.5 text-xs font-semibold text-[#02665e] no-underline hover:bg-[#eaf6f2] hover:no-underline"><Flag className="h-3.5 w-3.5" />Result</Link> : null}
                 {event.state === "ENDED" ? <button type="button" disabled={Boolean(repeating)} onClick={() => repeat(event.key)} className="inline-flex h-9 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md border border-solid border-[#02665e] bg-white px-3.5 text-xs font-semibold text-[#02665e] [font-family:inherit] hover:bg-[#eaf6f2]">{repeating === event.key ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Repeat className="h-3.5 w-3.5" />}Plan the next</button> : null}
                 <button type="button" onClick={() => openEvent(event.key)} className="h-9 cursor-pointer rounded-md border-0 bg-[#02665e] px-4 text-xs font-semibold text-white [font-family:inherit] hover:bg-[#01534c]">{event.state === "PROPOSED" ? "Review" : event.state === "DRAFT" ? "Continue" : "Manage"}</button>
               </div>

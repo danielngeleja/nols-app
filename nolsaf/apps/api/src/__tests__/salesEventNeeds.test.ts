@@ -23,7 +23,7 @@ import request from "supertest";
 import { adminSalesEventsRouter, publicSalesEventsRouter } from "../routes/sales.events.js";
 import { eventNeeds, needInWords } from "../lib/salesEventNeeds.js";
 import { addDays, todayEat } from "../lib/salesEvents.js";
-import { runSalesEventNeeds } from "../workers/salesEventNeeds.js";
+import { runSalesEventNeeds, runSalesEventResults } from "../workers/salesEventNeeds.js";
 
 const app = express();
 app.use(express.json());
@@ -35,7 +35,7 @@ const day = (d: string) => new Date(`${d}T00:00:00Z`);
 const stay = (id: number, ownerId: number, km: number) => ({ id, ownerId, title: `Stay ${id}`, type: "HOTEL", latitude: AT.latitude + km / 111.2, longitude: AT.longitude, district: "Arusha", regionName: "Arusha" });
 // Nine in the morning in Tanzania.
 const morning = () => new Date(`${todayEat()}T06:00:00Z`);
-let radius = 8;
+let radius = 6;
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -165,6 +165,27 @@ describe("groups, partners and the next edition", () => {
     expect(h.notifyUser).not.toHaveBeenCalled();
   });
 
+  it("uses the dates already on the list of coming events", async () => {
+    const year = Number(todayEat().slice(0, 4)), next = day(`${year + 1}-03-07`);
+    Object.assign(h.event, { name: `Cup ${year - 1}`, startsOn: day(`${year - 1}-03-01`), endsOn: day(`${year - 1}-03-02`) });
+    h.db.salesEvent.findMany.mockResolvedValue([{ id: 9, name: `Cup ${year + 1}`, publicKey: "d".repeat(20), status: "COMING", startsOn: next, endsOn: next, expected: null }]);
+    h.db.salesEvent.findUnique.mockImplementation(async ({ where }: any) => (where.publicKey ? h.event : null));
+    h.db.salesEvent.create = vi.fn(async ({ data }: any) => ({ id: 8, ...data })); h.db.salesEvent.update = vi.fn(async () => ({}));
+    h.db.salesEventPlace.create = vi.fn(async ({ data }: any) => ({ id: 80, ...data }));
+    expect((await request(app).post(`/api/admin/sales/events/${KEY}/repeat`)).status).toBe(201);
+    expect(h.db.salesEvent.create.mock.calls[0][0].data).toMatchObject({ name: `Cup ${year + 1}`, startsOn: next, expected: null, status: "DRAFT" });
+    expect(h.db.salesEvent.update.mock.calls[0][0]).toMatchObject({ where: { id: 9 }, data: { status: "DROPPED" } });
+  });
+
+  it("says when a coming event needs its page, but not when it has one or no stays are sold there", () => {
+    const at = (id: number, days: number, extra = {}) => ({ id, publicKey: `k${id}`, name: `Race ${id === 1 ? "one" : id === 2 ? "two" : "three"}`, status: "COMING", startsOn: day(addDays(todayEat(), days)), endsOn: day(addDays(todayEat(), days)), createdAt: new Date(), updatedAt: new Date(), ...extra });
+    const places = new Map<number, any>([[1, [{ country: "TZ" }]], [2, [{ country: "KE" }]], [3, [{ country: "TZ" }]]]);
+    const read = (events: any[]) => eventNeeds(events, places, {}, {}, new Map()).map((n) => `${n.kind}:${n.event}`);
+    expect(read([at(1, 100), at(2, 100), at(3, 400)])).toEqual(["NO_PAGE:k1"]);
+    expect(read([at(1, 100), at(4, 150, { name: "Race one 2030", status: "DRAFT" })])).toEqual([]);
+    expect(read([at(1, -5)])).toEqual([]);
+  });
+
   it("plans the next edition once, without dates or percent", async () => {
     const again = () => request(app).post(`/api/admin/sales/events/${KEY}/repeat`);
     expect((await again()).status).toBe(409);
@@ -240,5 +261,20 @@ describe("the daily alert", () => {
     h.db.notification.findMany.mockResolvedValue([{ createdAt: new Date(morning().getTime() - 86_400_000), meta: said }]);
     expect(await runSalesEventNeeds(morning(), h.db)).toBe(0);
     expect(h.notifyAdmins).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("a finished event", () => {
+  it("tells the admins and the partners who shared it, once", async () => {
+    h.db.salesEventOpen = { groupBy: vi.fn(async () => [{ partnerId: 5 }]) };
+    h.db.salesPartnerProfile.findMany.mockResolvedValue([{ userId: 50 }]);
+    expect(await runSalesEventResults(new Date(`${todayEat()}T01:00:00Z`), h.db)).toBe(0);
+    expect(await runSalesEventResults(morning(), h.db)).toBe(1);
+    const days = h.db.salesEvent.findMany.mock.calls[0][0].where.endsOn;
+    expect([days.gte, days.lte].map((d: Date) => d.toISOString().slice(0, 10))).toEqual([addDays(todayEat(), -9), addDays(todayEat(), -3)]);
+    expect(h.notifyAdmins).toHaveBeenCalledWith("sales_event_result", expect.objectContaining({ eventKey: KEY, href: `/admin/sales/events/results/${KEY}` }));
+    expect(h.notifyUser).toHaveBeenCalledWith(50, "sales_event_result", { eventName: "The cup", actionPath: "/sales/events/cup" });
+    h.db.notification.findMany.mockResolvedValue([{ meta: { eventKey: KEY } }]);
+    expect(await runSalesEventResults(morning(), h.db)).toBe(0);
   });
 });
