@@ -1488,6 +1488,7 @@ export default function FloatingChatWidget({
                                   <a
                                     key={link.href}
                                     href={link.href}
+                                    {...(link.href.startsWith("https://") ? { target: "_blank", rel: "noopener noreferrer nofollow" } : {})}
                                     className="inline-flex items-center gap-1 rounded-md border border-solid border-[#02665e]/40 bg-white px-2.5 py-1.5 text-xs font-semibold text-[#02665e] no-underline transition hover:bg-[#02665e]/[0.07]"
                                   >
                                     {link.label}

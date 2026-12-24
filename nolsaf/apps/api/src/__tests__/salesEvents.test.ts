@@ -249,6 +249,17 @@ describe("the guest page", () => {
     expect(await list()).toBeNull();
   });
 
+  it("points a finished event to its next year, and keeps it for the sitemap", async () => {
+    const page = async () => (await request(app).get("/api/public/event-stays/kili-run-2027")).body;
+    expect(await page()).toMatchObject({ next: null });
+    const past = new Date(`${addDays(todayEat(), -10)}T00:00:00Z`);
+    Object.assign(h.event, { name: "Kili run 2027", startsOn: past, endsOn: past });
+    h.db.salesEvent.findMany.mockResolvedValue([h.event, { id: 9, slug: "city-cup", name: "City cup" }, { id: 8, slug: "kili-run-2028", name: "Kili Run 2028", startsOn: new Date(`${raceDay}T00:00:00Z`), endsOn: new Date(`${raceDay}T00:00:00Z`), expected: null }]);
+    expect(await page()).toMatchObject({ event: { ended: true }, staysNear: null, next: { slug: "kili-run-2028", startsOn: raceDay } });
+    h.db.salesEvent.findMany.mockClear();
+    expect((await request(app).get("/api/public/event-stays?past=1")).status).toBe(200);
+    expect(h.db.salesEvent.findMany.mock.calls[0][0].where).toMatchObject({ status: "LIVE", endsOn: { lt: new Date(`${todayEat()}T00:00:00Z`) } });
+  });
   it("refuses nights far from the event, backwards or not real", () => {
     expect(eventStayDates(h.event, h.places[0], addDays(raceDay, -1), addDays(raceDay, 1))?.nights).toBe(2);
     expect(eventStayDates(h.event, h.places[0], addDays(raceDay, -9), raceDay)).toBeNull();

@@ -1,5 +1,6 @@
 import type { MetadataRoute } from "next";
 import { browsePath, regionName } from "@/lib/browseSeo";
+import { inWords } from "@/lib/eventStays";
 import { slugifyProfile } from "@/lib/profileSlug";
 import { SITE_URL, destinationSeoRoutes, publicSeoRoutes } from "@/lib/seo";
 
@@ -28,12 +29,13 @@ async function readAll<T>(path: string): Promise<T[]> {
 }
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
-  const [stays, monthly, venues, operators, events] = await Promise.all([
+  const [stays, monthly, venues, operators, events, past] = await Promise.all([
     readAll<Row>("/api/public/properties"),
     readAll<Row>("/api/public/properties?rental=long-stay"),
     readAll<Row>("/api/public/properties/event-venues"),
     readAll<{ publicKey?: string; profile?: { companyName?: string } | null }>("/api/public/agents"),
     readAll<Row>("/api/public/event-stays"),
+    readAll<Row & { story?: string | null }>("/api/public/event-stays?past=1"),
   ]);
 
   const pages = new Map<string, MetadataRoute.Sitemap[number]>();
@@ -58,6 +60,8 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   for (const row of venues) if (row.slug) add(`/public/event-venues/${row.slug}`, 0.85, row.updatedAt);
   if (events.length) add("/public/events", 0.88);
   for (const row of events) if (row.slug) add(`/public/events/${row.slug}`, 0.85, row.updatedAt);
+  // Finished events stay found, under the same rule their own page follows.
+  for (const row of past) if (row.slug && inWords(row.story)) add(`/public/events/${row.slug}`, 0.5, row.updatedAt);
   for (const { publicKey, profile } of operators) if (publicKey && profile?.companyName) add(`/public/tour-packages/operators/${publicKey}/${slugifyProfile(profile.companyName)}`, 0.8);
 
   return [...publicSeoRoutes, ...destinationSeoRoutes, ...pages.values()];

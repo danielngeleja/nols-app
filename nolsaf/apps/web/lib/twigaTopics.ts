@@ -21,7 +21,7 @@ export interface TwigaTopic {
 }
 
 export const TWIGA_TOPICS: TwigaTopic[] = [
-  { id: "stays", label: "Stays", headline: "Find your next stay", icon: "stay", finder: "all", questions: ["Homes by the month in Dar es Salaam"] },
+  { id: "stays", label: "Stays", headline: "Find your next stay", icon: "stay", finder: "all", questions: ["Which events are coming?", "Homes by the month in Dar es Salaam"] },
   { id: "events", label: "Events", headline: "Find a space for your event", icon: "event", questions: ["Wedding venues in Dar es Salaam", "How does event hire work?", "What does hiring a venue cost?"] },
   { id: "booking", label: "Booking", headline: "Keep your booking on track", icon: "booking", questions: ["Where is my booking code?", "What payment methods do you accept?", "How do I cancel my booking?"] },
   { id: "tours", label: "Tours", headline: "Choose your next tour", icon: "tour", questions: ["Tours in Zanzibar", "How do I book a tour?", "When is the best time to visit?"] },
@@ -35,6 +35,8 @@ export const PAGE_TOPICS: Array<{ test: RegExp; replaces: string; tab?: Omit<Twi
   { test: /^\/public\/booking/, replaces: "booking", tab: { label: "Payment", headline: "Pay and get your receipt", icon: "payment", questions: ["What payment methods do you accept?", "Is it safe to pay on NoLSAF?", "Can I change my dates later?"] } },
   { test: /^\/public\/tour-packages\/.+/, replaces: "tours", tab: { label: "This tour", headline: "Ask about this tour", icon: "tour", questions: ["What is included in this tour?", "How do I join a tour?", "Can I cancel a tour booking?"] } },
   { test: /^\/(public\/tour-packages|tourism)/, replaces: "tours" },
+  { test: /^\/public\/events\/[^/]+/, replaces: "events", tab: { label: "This event", headline: "Ask about this event", icon: "event", questions: ["Which nights should I book for the event?", "Where do I get event tickets?", "What payment methods do you accept?"] } },
+  { test: /^\/public\/events\/?$/, replaces: "events", tab: { label: "Events", headline: "Sleep close to the big day", icon: "event", questions: ["Which events are coming?", "Is there a marathon coming?", "Where do I get event tickets?"] } },
   { test: /^\/public\/event-venues\/[^/]+/, replaces: "events", tab: { label: "Venue", headline: "Ask about hiring a venue", icon: "event", questions: ["What does hiring a venue cost?", "Is the venue deposit refundable?", "Can I bring my own caterer to the venue?"] } },
   { test: /^\/(public\/event-venues|account\/event-requests)|^\/public\/properties\/?\?(.*&)?rental=events\b/, replaces: "events" },
   { test: /^\/account\/(long-stays?|bookings\/long-stays)/, replaces: "stays", tab: { label: "Monthly", headline: "Your home by the month", icon: "home", questions: ["What do I need to rent by the month?", "Can I cancel a long stay?", "How do I renew a long stay?"] } },
@@ -71,6 +73,7 @@ export function twigaHelloFor(pathname: string | null): TwigaHello {
   if (/^\/public\/booking/.test(p)) return { ask: "Need a hand paying?", picks: [["Ways to pay", "What payment methods do you accept?"], ["Is it safe?", "Is it safe to pay on NoLSAF?"]] };
   if (/^\/(public\/tour-packages|tourism)/.test(p)) return { ask: "Planning a tour?", picks: [["How to book", "How do I book a tour?"], ["Best time to go", "When is the best time to visit?"]] };
   if (/^\/(public|account)\/group-stays/.test(p)) return { ask: "Travelling as a group?", picks: [["How it works", "How do group stays work?"], ["Zanzibar", "Group stay in Zanzibar"], ["Arusha", "Group stay in Arusha"]] };
+  if (/^\/public\/events(\/|$)/.test(p)) return { ask: "Going to an event?", picks: [["Which nights", "Which nights should I book for the event?"], ["Tickets", "Where do I get event tickets?"], ["Coming events", "Which events are coming?"]] };
   if (/^\/(public\/event-venues|account\/event-requests)|^\/public\/properties\/?\?(.*&)?rental=events\b/.test(p)) return { ask: "Planning an event?", picks: [["How it works", "How does event hire work?"], ["What it costs", "What does hiring a venue cost?"], ["Deposit", "Is the venue deposit refundable?"]] };
   if (/^\/account\/(long-stays?|bookings\/long-stays)|^\/public\/properties\/?\?(.*&)?rental=long-stay\b/.test(p)) return { ask: "Renting by the month?", picks: [["How it works", "How do long stays work?"], ["What it costs", "What does a long stay cost?"], ["What I need", "What do I need to rent by the month?"]] };
   if (/^\/account\/(login|register|forgot-password|reset-password)/.test(p)) return { ask: "Trouble getting in?", picks: [["I cannot sign in", "I cannot sign in"], ["New account", "How do I create an account?"]] };

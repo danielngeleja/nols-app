@@ -322,6 +322,17 @@ events are listed at `/public/events`.
   once, three days after the end.
 - Tours on the page credit a partner only when the tour is in their collection.
 
+### Event pages in search
+
+- `apps/web/lib/eventSeo.ts` writes the title, description, Google facts (Event, no organiser, no tickets) and the "Good to know" answers.
+- `/public/events/:slug/picture?city=` draws the picture an event is shared with. Its `v=` changes with the name, days or place, because WhatsApp keeps old pictures. When it cannot be drawn it falls back to the general one.
+- A finished event stays in search while it has a story, and links to its next year (same name without the year). The sitemap reads `/api/public/event-stays?past=1` (400 days).
+- When the API cannot be read, the pages never ask Google to forget them.
+
+### Twiga and events
+
+`apps/api/src/lib/twiga/bigEventAnswers.ts` answers from the live events (read again every minute), so publishing one teaches it. It matches names with typos and short forms ("kili marathon"), lists what is coming by sort and city, and says so when something is not listed. It is asked before the other subjects, and gives way to tours, rides, halls, payments and cancelling. Signed-in owners reach it too.
+
 ### Group requests for an event
 
 A guest who comes from an event page, or whose group is of the kind "Event",

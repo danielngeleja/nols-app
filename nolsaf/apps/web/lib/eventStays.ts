@@ -8,7 +8,8 @@ export type EventInfo = EventBasics & { ended: boolean };
 export type EventStay = { slug: string; title: string; type: string; area: string; image: string | null; at?: [number, number]; km: number; approximate: boolean; first: boolean; currency: string; total: number };
 export type EventTour = Tour & { fromCollection: boolean };
 /** `city`: the place on show. `dates` is null while the event has none; `roomsOpenOn` is set while rooms are not open yet. */
-export type EventPage = { event: EventInfo; city: string | null; today: string; roomsOpenOn: string | null; dates: Nights | null; partner: { name: string } | null; tours: EventTour[] };
+/** `next`: the same event the next time, once a finished one has it. `staysNear`: every stay in range of the city on show, when counted. */
+export type EventPage = { event: EventInfo; next?: Pick<EventBasics, "slug" | "name" | "startsOn" | "endsOn" | "expected"> | null; staysNear?: number | null; city: string | null; today: string; roomsOpenOn: string | null; dates: Nights | null; partner: { name: string } | null; tours: EventTour[] };
 export type Nights = { checkIn: string; checkOut: string };
 
 export const addDays = (day: string, days: number) => new Date(Date.parse(`${day}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
@@ -110,4 +111,15 @@ export function closedCities(places: EventPlace[]): { cities: string; note: stri
   const closed = [...new Set(places.filter((p) => !p.open).map((p) => p.region))];
   const open = [...new Set(places.filter((p) => p.open).map((p) => p.countryName))];
   return closed.length && open.length ? { cities: `Also in ${list(closed)}`, note: `NoLSAF books stays in ${list(open)} for now` } : null;
+}
+
+/** One event page from the API; null when there is no such page. */
+export async function readEventPage(slug: string, by = "", city = ""): Promise<EventPage | null> {
+  const url = new URL(`/api/public/event-stays/${encodeURIComponent(slug)}`, process.env.API_ORIGIN || process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000");
+  if (by) url.searchParams.set("by", by);
+  if (city) url.searchParams.set("city", city);
+  const response = await fetch(url, { cache: "no-store" });
+  if (response.status === 404) return null;
+  if (!response.ok) throw new Error("Could not load the event");
+  return await response.json() as EventPage;
 }

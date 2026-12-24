@@ -11,7 +11,7 @@ import { plainWords, readStayWords, type KnownPlace, type StayWords } from "./st
  * asks here, so one subject cannot take a message from another.
  */
 
-export type Subject = "tours" | "transport" | "events" | "monthly" | "group" | "stays";
+export type Subject = "tours" | "transport" | "events" | "bigEvents" | "monthly" | "group" | "stays";
 
 const TOUR = /\b(tours?|tour packages?|excursions?|day trips?|safaris?|game drives?|trekking|hiking|ziara|utalii)\b/;
 const TRANSPORT = /\b(transport(ation)?|transfers? (from|to)|airport transfers?|rides?|taxis?|cabs?|shuttles?|pick(ed|ing)? ?-?up|drop(ped)? ?-?off|car (hire|rental)|(hire|rent) a car|how (do|can) i get (to|from|there|around)|usafiri|teksi|boda|bajaji|kuchukuliwa)\b/;
@@ -19,6 +19,10 @@ const GROUP_FIRST = /\b(group (stays?|bookings?|requests?|accommodations?|accomo
 const GROUP = /\b(large group|big group|a group|our group|groups|group of|kikundi|kundi|makundi|retreat|school trip|corporate|delegation)\b/;
 /** A space for an occasion. "A party of 4" is people, and guests who sleep over are a group. */
 const EVENT = /\b(venues?|event (hire|spaces?|halls?|places?|gardens?)|halls?|ukumbi|kumbi|(meeting|conference|board) ?rooms?|(host|hold|hosting|holding|organi[sz]e|organi[sz]ing) (an? |my |our )?(\w+ )?(event|party|function|meeting|ceremony)|weddings?|harusi|send ?-?offs?|birthdays?|graduations?|mahafali|conferences?|workshops?|seminars?|semina|kongamano|sherehe|(photo|video) ?-?shoots?|(kitchen|house|office|garden|birthday|engagement|farewell) party|(a|for|my|our) party(?! of)|corporate event|for (an? |the |my |our )?events?)\b/;
+/** Something people travel to, held by others: a marathon, a match, a festival. Not a space to hire. */
+export const BIG_EVENT = /\b(marathons?|triathlon|(fun|charity) runs?|mbio za|festivals?|tamasha|matamasha|concerts?|(football|soccer) match(es)?|mechi za|afcon|(world|nations|africa|football) cup|kombe la|tournaments?|championships?|grand prix|trade fairs?|expo|saba ?saba|nane ?nane|(upcoming|coming|next|live|active|big|public|sports?|which|what|any|all) events?|events? (stays?|near|in|around|calendar|coming|happening)|(go|going|coming|travel\w*|come|here) (to|for) (an?|the|this) event|(for|of|to|near) the event|event tickets?|matukio|tukio)\b/;
+/** Nights and tickets belong to an event someone else holds, not to a hall. */
+const GOING = /\b(nights?|usiku|tickets?|tiketi)\b.*\b(events?|tukio)\b|\b(events?|tukio)\b.*\b(tickets?|tiketi)\b/;
 const SLEEPS = /\b(accommodations?|accomodations?|rooms? for (the |our |my )?(guests|wedding)|sleep|stays?|hotels?|malazi|hoteli|kulala)\b/;
 /** Someone who wants to drive is not looking for a ride. */
 const NEITHER = /\b(become (a )?driver|register|driver (registration|account|sign ?up)|kuwa dereva)\b/;
@@ -33,9 +37,11 @@ export function subjectOf(text: string, words: Pick<StayWords, "noun" | "monthly
   if (!NEITHER.test(text)) {
     if (GROUP_FIRST.test(text)) return "group";
     if (TRANSPORT.test(text)) return "transport";
+    if (GOING.test(text)) return "bigEvents";
     if (EVENT.test(text)) return SLEEPS.test(text) && !/\b(venues?|halls?|ukumbi|kumbi)\b/.test(text) ? "group" : "events";
     if (words.monthly) return "monthly";
     if (TOUR.test(text)) return "tours";
+    if (BIG_EVENT.test(text)) return "bigEvents";
     if (GROUP.test(text)) return "group";
   }
   return words.noun ? "stays" : null;
@@ -56,6 +62,7 @@ export function pageSubject(page: string | null): Subject | null {
   if (/^\/(public\/tour-packages|tourism)/.test(path)) return "tours";
   if (/^\/account\/rides/.test(path)) return "transport";
   if (/^\/(public|account)\/group-stays/.test(path)) return "group";
+  if (/^\/public\/events(\/|\?|$)/.test(path)) return "bigEvents";
   if (/^\/(public\/event-venues|account\/event-requests)|^\/public\/properties\/?\?(.*&)?rental=events\b/.test(path)) return "events";
   if (/^\/account\/(long-stays?|bookings\/long-stays)|^\/public\/properties\/?\?(.*&)?rental=long-stay\b/.test(path)) return "monthly";
   return null;

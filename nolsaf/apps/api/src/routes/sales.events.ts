@@ -2,7 +2,7 @@
  * Event stay pages (docs/SALES_DISTRIBUTION.md, Event stays).
  *
  * Public, no sign-in:
- *   GET  /api/public/event-stays                        live events, for the list page and the sitemap; ?menu=1 the next few, for the site header
+ *   GET  /api/public/event-stays                        live events, for the list page and the sitemap (?past=1 those over within a year); ?menu=1 the next few, for the site header
  *   GET  /api/public/event-stays/:slug?by=&city=        one event page at one of its places, and who shared it
  *   GET  /api/public/event-stays/:slug/stays?city&checkIn&checkOut   stays free on those nights
  *   GET  /api/public/event-stays/:slug/stays/:stay/drive?city   the drive from one of them to the venue
@@ -117,8 +117,23 @@ function choosePlace(places: EventPlace[], city: unknown): EventPlace | null {
 // ---------------------------------------------------------------- Public
 
 const MENU_EVENTS = 5;
+/** Until the same event a year later has surely had its turn. */
+const PAST_DAYS = 400;
+
+/** The next time a finished event is held, when it has a page already. */
+async function nextOf(event: any) {
+  const live = await db.salesEvent.findMany({ where: { status: "LIVE", OR: [{ endsOn: null }, { endsOn: { gte: new Date(`${todayEat()}T00:00:00Z`) } }] }, take: 500, select: { id: true, slug: true, name: true, startsOn: true, endsOn: true, expected: true } });
+  const next = live.filter((e: any) => e.id !== event.id && sameEvent(e.name) === sameEvent(event.name)).sort(bySoonest)[0];
+  return next ? { slug: next.slug, name: next.name, startsOn: dayOrNull(next.startsOn), endsOn: dayOrNull(next.endsOn), expected: next.expected ?? null } : null;
+}
 
 publicRouter.get("/", pageLimit, whenReady(false, async (req, res) => {
+  // A yearly event keeps its page in search after its day, so the sitemap asks for these too.
+  if (req.query.past === "1") {
+    const today = todayEat(), day = (on: string) => new Date(`${on}T00:00:00Z`);
+    const over = await db.salesEvent.findMany({ where: { status: "LIVE", endsOn: { lt: day(today), gte: day(addDays(today, -PAST_DAYS)) } }, orderBy: { endsOn: "desc" }, take: 500, select: { slug: true, story: true, updatedAt: true } });
+    return res.json({ items: over, total: over.length });
+  }
   const events = await db.salesEvent.findMany({ where: { status: "LIVE", OR: [{ endsOn: null }, { endsOn: { gte: new Date(`${todayEat()}T00:00:00Z`) } }] }, orderBy: { startsOn: "asc" }, take: 500 });
   const places = await placesOf(db, events.map((e: any) => e.id));
   events.sort(bySoonest);
@@ -146,9 +161,12 @@ publicRouter.get("/:slug", pageLimit, whenReady(false, async (req, res) => {
   const ended = eventEnded(event);
   const places = (await placesOf(db, [event.id])).get(event.id)!;
   const place = choosePlace(places, req.query.city);
+  if (!ended) void countStaysNear(db, places);
   res.setHeader("Cache-Control", "no-store");
   return res.json({
     event: { ...eventView(event, places), ended },
+    next: ended ? await nextOf(event) : null,
+    staysNear: ended || !place ? null : staysNearEvent([place]),
     city: place?.slug ?? null,
     today: todayEat(),
     roomsOpenOn: roomsOpenOn(event),

@@ -13,6 +13,7 @@ import { readOwnEventVisit, readSalesPortfolioToken, saveOwnEventVisit, saveSale
 import { readable } from "@/lib/shareText";
 import { visitSource } from "@/lib/visitSource";
 import TourCard, { TOUR_CARD_CSS } from "@/app/public/sales-partner/[code]/TourCard";
+import Answers from "./Answers";
 import TripCard from "./TripCard";
 import Checking from "./Checking";
 import checking from "./checking.module.css";
@@ -124,6 +125,7 @@ export default function EventStays({ page, code, payWays, preview }: { page: Eve
     });
   }, [bookable, event.endsOn, event.startsOn, eventHref, page.today, preview]);
   const cityHref = (slug: string) => `/public/events/${event.slug}?${new URLSearchParams({ ...(code ? { by: code } : {}), city: slug })}`;
+  const next = event.ended ? page.next : null;
   const closed = closedCities(event.places);
   // The way from the venue: the three nearest by name, the rest as one stop.
   const found: Array<Pick<EventStay, "title" | "km" | "approximate"> | EventStay> = preview ?? all;
@@ -190,9 +192,10 @@ export default function EventStays({ page, code, payWays, preview }: { page: Eve
       {preview ? null : <div className="public-container">
         {!bookable ? (
           <Empty level="h2" icon={event.ended ? Flag : BedDouble} around={event.ended ? MapPin : CalendarDays}
-            title={event.ended ? "This event is over" : page.roomsOpenOn ? `Rooms open ${shortDay(page.roomsOpenOn)} ${page.roomsOpenOn.slice(0, 4)}` : "Dates coming soon"}
-            note={event.ended ? `${where} is still open to you` : page.roomsOpenOn ? "One year before the event" : "Rooms open once they are set"}>
-            <Link href={browse} data-main>Stays in {where}<ArrowRight aria-hidden /></Link>
+            title={next ? `Next: ${next.name}` : event.ended ? "This event is over" : page.roomsOpenOn ? `Rooms open ${shortDay(page.roomsOpenOn)} ${page.roomsOpenOn.slice(0, 4)}` : "Dates coming soon"}
+            note={next ? eventDays(next) : event.ended ? `${where} is still open to you` : page.roomsOpenOn ? "One year before the event" : "Rooms open once they are set"}>
+            <Link href={browse} data-main={next ? undefined : true}>Stays in {where}<ArrowRight aria-hidden /></Link>
+            {next ? <Link href={`/public/events/${next.slug}${code ? `?by=${code}` : ""}`} data-main>Find my stay<ArrowRight aria-hidden /></Link> : null}
           </Empty>
         ) : (
           <div className={css.columns} data-none={searching || failed || (answer.stays !== null && !stays.length) || undefined}>
@@ -268,6 +271,8 @@ export default function EventStays({ page, code, payWays, preview }: { page: Eve
         )}
 
         {event.ended && !inWords(event.story) ? null : <Story event={event} region={place?.region ?? null} country={place?.countryName ?? null} today={page.today} />}
+
+        {event.ended ? null : <Answers page={page} />}
 
         {tours.length ? (
           <section className={css.tours} aria-labelledby="stay-on">
