@@ -35,3 +35,9 @@
 @keyframes come { from { opacity: 0; transform: translateY(6px); } } @keyframes breathe { 50% { opacity: .5; } } @keyframes turn { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .page *, .box * { animation: none !important; transition: none !important; } }
 .facts li:nth-child(4) { grid-column: 1 / -1; border-top: 1px solid #dcebe6; border-left: 0; }
+
+/* What the partner has done. */
+.done { overflow: hidden; border: 1px solid #cfe2dc; border-radius: 8px; } .done ul { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 0; padding: 0; list-style: none; } .done li { display: grid; grid-template-columns: 20px minmax(0, 1fr); align-items: center; gap: 1px 8px; padding: 11px 12px; } .done li + li { border-left: 1px solid #dfeae7; }
+.done i { display: grid; place-items: center; width: 20px; height: 20px; border: 1.5px solid #9fb8b1; border-radius: 5px; background: #fff; color: #fff; } .done svg { width: 13px; height: 13px; } .done li b { font-size: 13.5px; font-weight: 650; color: #10221f; } .done small { grid-column: 2; font-size: 12px; line-height: 1.35; color: #566b65; } .done li[data-done] { background: #f3faf7; } .done li[data-done] i { border-color: #02665e; background: #02665e; } .done li[data-late] i { border-color: #c2410c; } .done li[data-late] small { font-weight: 600; color: #b23a0a; }
+.done > p { margin: 0; padding: 10px 12px; border-top: 1px solid #dfeae7; font-size: 12px; line-height: 1.45; color: #566b65; } .done > p b { display: block; font-size: 13.5px; font-weight: 500; color: #10221f; overflow-wrap: anywhere; }
+@media (max-width: 460px) { .done ul { grid-template-columns: 1fr; } .done li + li { border-top: 1px solid #dfeae7; border-left: 0; } }

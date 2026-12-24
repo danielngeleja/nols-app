@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { progressOf, rankPartners, visitOrigins, visitPartners, visitProgress } from "./salesVisitQueue.js";
+import { contactOf, progressOf, rankPartners, visitOrigins, visitPartners, visitProgress } from "./salesVisitQueue.js";
 
 const now = new Date("2026-12-24T09:00:00Z"), hoursAgo = (h: number) => new Date(now.getTime() - h * 3_600_000);
 const contract = [{ status: "ACTIVE", startsAt: new Date("2026-01-01"), expiresAt: new Date("2027-12-31") }];
@@ -38,6 +38,15 @@ describe("how far it has come", () => {
     expect([at("NEW"), at("CONTACTED"), at("CONTACTED", now), at("NEW", now), at("CONVERTED"), at("LOST")].map((p) => p.stage)).toEqual(["GIVEN", "CALLED", "VISITED", "VISITED", "JOINED", "ENDED"]);
     expect([at("NEW", null, 47).late, at("NEW", null, 48).late, at("CONTACTED", null, 90).late]).toEqual([false, true, false]);
     expect([at("LOST").why, at("CONTACTED").why]).toEqual(["Not interested", null]);
+  });
+  it("counts a recorded call even when the lead still says new", () => {
+    const did = (type: string, h: number, createdById = 5, description = type) => ({ type, description, createdById, createdAt: hoursAgo(h) });
+    const none = contactOf([did("NOTE", 60, 1, "Call the owner"), did("NOTE", 50, 5, "Called, no answer.")], 5);
+    expect(none).toMatchObject({ calledAt: null, followedUpAt: null, last: { text: "Called, no answer." } });
+    expect(progressOf({ status: "NEW", lostReason: null }, null, hoursAgo(60), now, none)).toMatchObject({ stage: "GIVEN", late: true });
+    const once = contactOf([did("CALL", 40)], 5), twice = contactOf([did("CALL", 40), did("CALL", 10), did("STATUS_CHANGED", 5)], 5, now);
+    expect(progressOf({ status: "NEW", lostReason: null }, null, hoursAgo(60), now, once)).toMatchObject({ stage: "CALLED", late: false });
+    expect([once.followedUpAt, twice.calledAt, twice.followedUpAt, twice.last?.text, twice.nextAt]).toEqual([null, hoursAgo(40), hoursAgo(10), "CALL", now]);
   });
   it("asks the database nothing when nothing was given", async () => {
     expect((await visitProgress({} as any, [{ leadId: null, assignedAt: null }], now)).size).toBe(0);

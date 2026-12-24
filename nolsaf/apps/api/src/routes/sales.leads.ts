@@ -527,8 +527,10 @@ router.get("/leads/:id", limitSalesLeadRead as any, asyncHandler(async (req: Sal
     select: { status: true, dueBy: true, submittedAt: true, reviewedAt: true, validUntil: true },
   }) : null;
   const homeInspection = inspection ? { ...inspection, current: inspectionCurrent(inspection, todayInEat()) } : null;
+  const visits: Array<{ status: string; capturedAt: Date }> = await db.salesLeadVisit.findMany({ where: { leadId: lead.id }, orderBy: { id: "desc" }, take: 50, select: { status: true, capturedAt: true } });
+  const visit = visits.find((v) => v.status === "VERIFIED") ?? visits[0] ?? null;
   res.setHeader("Cache-Control", "no-store");
-  return res.json({ lead: { ...publicLead(leadData), homeInspection, convertedPropertyRef: propertyId ? propertyRef(propertyId) : null } });
+  return res.json({ lead: { ...publicLead(leadData), visit: visit && { verified: visit.status === "VERIFIED", at: visit.capturedAt }, homeInspection, convertedPropertyRef: propertyId ? propertyRef(propertyId) : null } });
 }));
 
 /** PATCH /api/sales/leads/:id */
@@ -640,7 +642,10 @@ router.post("/leads/:id/activities", blockImpersonated, limitSalesLeadWrite as a
   const nextStatus =
     input.type === "PROPOSAL_SENT" && !["LOST", "CANCELLED"].includes(lead.status)
       ? "PROPOSAL_SENT"
-      : lead.status;
+      // Reaching the owner is what NoLSAF waits for, so it moves the lead on by itself.
+      : lead.status === "NEW" && ["CALL", "MEETING"].includes(input.type)
+        ? "CONTACTED"
+        : lead.status;
 
   const result = await db.$transaction(async (tx: any) => {
     const activity = await tx.salesLeadActivity.create({

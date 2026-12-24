@@ -60,22 +60,40 @@ export async function visitOrigins(db: any, rows: Array<{ id: number; createdAt:
 
 /** GIVEN, then CALLED, VISITED and JOINED; ENDED when the partner let it go. */
 export type VisitStage = "GIVEN" | "CALLED" | "VISITED" | "JOINED" | "ENDED";
-export type VisitProgress = { stage: VisitStage; late: boolean; visitedAt: Date | null; why: string | null };
+export type VisitProgress = { stage: VisitStage; late: boolean; visitedAt: Date | null; why: string | null } & Contact;
+/** What the partner has recorded with this owner. */
+export type Contact = { calledAt: Date | null; followedUpAt: Date | null; nextAt: Date | null; /** Their latest words. */ last: { text: string; at: Date } | null };
+const NO_CONTACT: Contact = { calledAt: null, followedUpAt: null, nextAt: null, last: null };
+const REACHED = ["CALL", "MEETING"], FOLLOWED = [...REACHED, "FOLLOW_UP", "EMAIL", "PROPOSAL_SENT", "DOCUMENT_RECEIVED"];
 
-export function progressOf(lead: { status: string; lostReason: string | null } | undefined, visitedAt: Date | null, assignedAt: Date | string | null, now: Date): VisitProgress {
+/** Called is the first time they spoke; anything done with the owner after that is a follow-up. Oldest first. */
+export function contactOf(activities: Array<{ type: string; description: string; createdAt: Date; createdById: number }>, partnerUserId: number | null, nextAt: Date | null = null): Contact {
+  const called = activities.find((a) => REACHED.includes(a.type));
+  const followed = activities.filter((a) => a !== called && FOLLOWED.includes(a.type)).at(-1);
+  const said = activities.filter((a) => a.createdById === partnerUserId && a.type !== "STATUS_CHANGED").at(-1);
+  return { calledAt: called?.createdAt ?? null, followedUpAt: followed?.createdAt ?? null, nextAt, last: said ? { text: said.description.slice(0, 200), at: said.createdAt } : null };
+}
+
+export function progressOf(lead: { status: string; lostReason: string | null } | undefined, visitedAt: Date | null, assignedAt: Date | string | null, now: Date, contact: Contact = NO_CONTACT): VisitProgress {
   const status = lead?.status ?? "NEW";
-  const stage: VisitStage = status === "CONVERTED" ? "JOINED" : status === "LOST" || status === "CANCELLED" ? "ENDED" : visitedAt ? "VISITED" : status === "NEW" ? "GIVEN" : "CALLED";
-  return { stage, visitedAt, why: stage === "ENDED" ? lead?.lostReason ?? null : null, late: stage === "GIVEN" && assignedAt != null && hoursSince(assignedAt, now) >= VISIT_FOLLOW_UP_HOURS };
+  const stage: VisitStage = status === "CONVERTED" ? "JOINED" : status === "LOST" || status === "CANCELLED" ? "ENDED" : visitedAt ? "VISITED" : status === "NEW" && !contact.calledAt ? "GIVEN" : "CALLED";
+  return { ...contact, stage, visitedAt, why: stage === "ENDED" ? lead?.lostReason ?? null : null, late: stage === "GIVEN" && assignedAt != null && hoursSince(assignedAt, now) >= VISIT_FOLLOW_UP_HOURS };
 }
 
 /** Progress by lead id, for the requests already given to a partner. */
 export async function visitProgress(db: any, rows: Array<{ leadId: number | null; assignedAt: Date | null }>, now = new Date()): Promise<Map<number, VisitProgress>> {
   const given = rows.filter((r): r is { leadId: number; assignedAt: Date | null } => r.leadId != null), ids = given.map((r) => r.leadId);
   if (!ids.length) return new Map();
-  const [leads, visits] = await Promise.all([
-    db.salesLead.findMany({ where: { id: { in: ids } }, select: { id: true, status: true, lostReason: true } }),
+  const [leads, visits, activities] = await Promise.all([
+    db.salesLead.findMany({ where: { id: { in: ids } }, select: { id: true, status: true, lostReason: true, nextFollowUpAt: true, salesPartner: { select: { userId: true } } } }),
     db.salesLeadVisit.findMany({ where: { leadId: { in: ids }, status: "VERIFIED" }, orderBy: { id: "asc" }, select: { leadId: true, capturedAt: true } }).catch(() => []),
+    db.salesLeadActivity.findMany({ where: { leadId: { in: ids } }, orderBy: { id: "asc" }, select: { leadId: true, type: true, description: true, createdAt: true, createdById: true } }).catch(() => []),
   ]);
   const byId = new Map<number, any>(leads.map((l: any) => [l.id, l])), seen = new Map<number, Date>(visits.map((v: any) => [v.leadId, v.capturedAt]));
-  return new Map(given.map((r) => [r.leadId, progressOf(byId.get(r.leadId), seen.get(r.leadId) ?? null, r.assignedAt, now)]));
+  const done = new Map<number, any[]>();
+  for (const a of activities as any[]) done.set(a.leadId, [...(done.get(a.leadId) ?? []), a]);
+  return new Map(given.map((r) => {
+    const lead = byId.get(r.leadId);
+    return [r.leadId, progressOf(lead, seen.get(r.leadId) ?? null, r.assignedAt, now, contactOf(done.get(r.leadId) ?? [], lead?.salesPartner?.userId ?? null, lead?.nextFollowUpAt ?? null))];
+  }));
 }

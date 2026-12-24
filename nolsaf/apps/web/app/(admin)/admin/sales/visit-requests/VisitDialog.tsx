@@ -14,6 +14,17 @@ const SEARCH_FROM = 7;
 
 const fits = (p: VisitPartner) => (p.knows ? "Already working with this owner" : p.sent ? "Their event link brought this owner" : `${p.region ?? "No region"}, ${p.toCall ? `${p.toCall} still to call` : "free now"}`);
 
+/** The same ticks the partner sees on the lead. */
+function Done({ progress: p }: { progress: NonNullable<VisitRequest["progress"]> }) {
+  const called = Boolean(p.calledAt) || p.stage === "CALLED";
+  return (
+    <div className={css.done}>
+      <ul>{([["Called", called, p.calledAt, p.late ? "Not reached after 48 hours" : "Not yet"], ["Followed up", Boolean(p.followedUpAt), p.followedUpAt, p.nextAt ? `Next ${when(p.nextAt)}` : "Not yet"], ["Visited", Boolean(p.visitedAt), p.visitedAt, "Not yet"]] as const).map(([name, ok, at, open]) => <li key={name} data-done={ok || undefined} data-late={(name === "Called" && !ok && p.late) || undefined}><i aria-hidden>{ok ? <Check /> : null}</i><b>{name}</b><small>{at ? when(at) : ok ? "Done" : open}</small></li>)}</ul>
+      {p.last ? <p><b>{p.last.text}</b>Partner&apos;s last note, {when(p.last.at)}</p> : null}
+    </div>
+  );
+}
+
 export default function VisitDialog({ request: r, onClose, onDone }: { request: VisitRequest; onClose: () => void; onDone: (said: string) => void }) {
   const waiting = r.status === "NEW";
   const [partners, setPartners] = useState<VisitPartner[] | null>(null);
@@ -74,8 +85,9 @@ export default function VisitDialog({ request: r, onClose, onDone }: { request: 
         </ul>
         {r.message ? <blockquote>{r.message}</blockquote> : null}
 
+        {!waiting && r.progress ? <Done progress={r.progress} /> : null}
         {!waiting ? (
-          <p className={css.told}>{r.status === "CLOSED" ? <><b>{r.closedReason}</b>Closed {when(r.closedAt)}</> : <><b>{r.assignedTo?.name}, {r.assignedTo?.code}</b>Given by {r.assignedByRole === "REGION_LEAD" ? "the regional lead" : "an admin"}, {when(r.assignedAt)}{r.progress?.visitedAt ? <span>Visited {when(r.progress.visitedAt)}</span> : r.progress?.late ? <em>Not called after 48 hours</em> : null}</>}</p>
+          <p className={css.told}>{r.status === "CLOSED" ? <><b>{r.closedReason}</b>Closed {when(r.closedAt)}</> : <><b>{r.assignedTo?.name}, {r.assignedTo?.code}</b>Given by {r.assignedByRole === "REGION_LEAD" ? "the regional lead" : "an admin"}, {when(r.assignedAt)}</>}</p>
         ) : ending ? (
           <fieldset className={css.ending}>
             <legend>Why is no visit needed?</legend>

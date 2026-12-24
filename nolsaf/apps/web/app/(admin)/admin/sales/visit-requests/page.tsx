@@ -99,5 +99,5 @@ export default function SalesVisitRequestsPage() {
 function Track({ request: { progress } }: { request: VisitRequest }) {
   if (progress?.stage === "ENDED") return <p className={css.why}><b>Did not go on</b><small>{progress.why ?? "No reason written"}</small></p>;
   const at = Math.max(0, STAGES.findIndex(([stage]) => stage === progress?.stage));
-  return <ol className={css.track} aria-label={progress?.late ? "Not called after 48 hours" : `${STAGES[at][1]}`}>{STAGES.map(([stage, name], i) => <li key={stage} data-is={i <= at ? "" : undefined}><i aria-hidden>{i <= at ? <Check /> : null}</i><span>{progress?.late && i === 1 ? "Not called" : name}</span></li>)}</ol>;
+  return <ol className={css.track} aria-label={progress?.late ? "Owner not reached after 48 hours" : `${STAGES[at][1]}`}>{STAGES.map(([stage, name], i) => <li key={stage} data-is={i <= at ? "" : undefined}><i aria-hidden>{i <= at ? <Check /> : null}</i><span>{progress?.late && i === 1 ? "Not called" : name}</span></li>)}</ol>;
 }

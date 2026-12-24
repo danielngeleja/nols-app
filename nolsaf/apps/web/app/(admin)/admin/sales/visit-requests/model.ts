@@ -9,7 +9,7 @@ export type VisitRequest = {
   closedReason: string | null; closedAt: string | null; createdAt: string; waitedHours: number;
   /** The event page they came from, and whose link it was. */
   from: { event: string; partner: string | null } | null;
-  progress: { stage: Stage; late: boolean; visitedAt: string | null; why: string | null } | null;
+  progress: { stage: Stage; late: boolean; visitedAt: string | null; why: string | null; calledAt: string | null; followedUpAt: string | null; nextAt: string | null; last: { text: string; at: string } | null } | null;
 };
 export type Payload = { counts: Record<Status, number>; late: number; promisedHours: number; regions: Array<{ code: string; name: string }>; requests: VisitRequest[] };
 export type VisitPartner = { code: string; name: string; region: string | null; near: boolean; knows: boolean; sent: boolean; toCall: number };
