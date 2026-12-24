@@ -48,6 +48,12 @@ describe("how far it has come", () => {
     expect(progressOf({ status: "NEW", lostReason: null }, null, hoursAgo(60), now, once)).toMatchObject({ stage: "CALLED", late: false });
     expect([once.followedUpAt, twice.calledAt, twice.followedUpAt, twice.last?.text, twice.nextAt]).toEqual([null, hoursAgo(40), hoursAgo(10), "CALL", now]);
   });
+  it("gives each step its time, also when Called was set by hand", () => {
+    const moved = { type: "STATUS_CHANGED", description: "Status changed from NEW to CONTACTED.", createdById: 5, createdAt: hoursAgo(3) };
+    expect(contactOf([moved], 5)).toMatchObject({ calledAt: hoursAgo(3), followedUpAt: null });
+    expect(contactOf([{ ...moved, description: "Status changed from NEW to LOST." }], 5).calledAt).toBeNull();
+    expect(progressOf({ status: "CONVERTED", lostReason: null, convertedAt: hoursAgo(1) }, null, hoursAgo(9), now).joinedAt).toEqual(hoursAgo(1));
+  });
   it("asks the database nothing when nothing was given", async () => {
     expect((await visitProgress({} as any, [{ leadId: null, assignedAt: null }], now)).size).toBe(0);
   });

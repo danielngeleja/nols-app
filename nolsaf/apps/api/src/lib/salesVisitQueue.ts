@@ -60,7 +60,7 @@ export async function visitOrigins(db: any, rows: Array<{ id: number; createdAt:
 
 /** GIVEN, then CALLED, VISITED and JOINED; ENDED when the partner let it go. */
 export type VisitStage = "GIVEN" | "CALLED" | "VISITED" | "JOINED" | "ENDED";
-export type VisitProgress = { stage: VisitStage; late: boolean; visitedAt: Date | null; why: string | null } & Contact;
+export type VisitProgress = { stage: VisitStage; late: boolean; visitedAt: Date | null; joinedAt: Date | null; why: string | null } & Contact;
 /** What the partner has recorded with this owner. */
 export type Contact = { calledAt: Date | null; followedUpAt: Date | null; nextAt: Date | null; /** Their latest words. */ last: { text: string; at: Date } | null };
 const NO_CONTACT: Contact = { calledAt: null, followedUpAt: null, nextAt: null, last: null };
@@ -71,13 +71,15 @@ export function contactOf(activities: Array<{ type: string; description: string;
   const called = activities.find((a) => REACHED.includes(a.type));
   const followed = activities.filter((a) => a !== called && FOLLOWED.includes(a.type)).at(-1);
   const said = activities.filter((a) => a.createdById === partnerUserId && a.type !== "STATUS_CHANGED").at(-1);
-  return { calledAt: called?.createdAt ?? null, followedUpAt: followed?.createdAt ?? null, nextAt, last: said ? { text: said.description.slice(0, 200), at: said.createdAt } : null };
+  // Called can also be set by hand, as the lead's status; then that is when it happened.
+  const moved = activities.find((a) => a.type === "STATUS_CHANGED" && /from NEW to (?!LOST|CANCELLED)/.test(a.description));
+  return { calledAt: called?.createdAt ?? moved?.createdAt ?? null, followedUpAt: followed?.createdAt ?? null, nextAt, last: said ? { text: said.description.slice(0, 200), at: said.createdAt } : null };
 }
 
-export function progressOf(lead: { status: string; lostReason: string | null } | undefined, visitedAt: Date | null, assignedAt: Date | string | null, now: Date, contact: Contact = NO_CONTACT): VisitProgress {
+export function progressOf(lead: { status: string; lostReason: string | null; convertedAt?: Date | null } | undefined, visitedAt: Date | null, assignedAt: Date | string | null, now: Date, contact: Contact = NO_CONTACT): VisitProgress {
   const status = lead?.status ?? "NEW";
   const stage: VisitStage = status === "CONVERTED" ? "JOINED" : status === "LOST" || status === "CANCELLED" ? "ENDED" : visitedAt ? "VISITED" : status === "NEW" && !contact.calledAt ? "GIVEN" : "CALLED";
-  return { ...contact, stage, visitedAt, why: stage === "ENDED" ? lead?.lostReason ?? null : null, late: stage === "GIVEN" && assignedAt != null && hoursSince(assignedAt, now) >= VISIT_FOLLOW_UP_HOURS };
+  return { ...contact, stage, visitedAt, joinedAt: stage === "JOINED" ? lead?.convertedAt ?? null : null, why: stage === "ENDED" ? lead?.lostReason ?? null : null, late: stage === "GIVEN" && assignedAt != null && hoursSince(assignedAt, now) >= VISIT_FOLLOW_UP_HOURS };
 }
 
 /** Progress by lead id, for the requests already given to a partner. */
@@ -85,7 +87,7 @@ export async function visitProgress(db: any, rows: Array<{ leadId: number | null
   const given = rows.filter((r): r is { leadId: number; assignedAt: Date | null } => r.leadId != null), ids = given.map((r) => r.leadId);
   if (!ids.length) return new Map();
   const [leads, visits, activities] = await Promise.all([
-    db.salesLead.findMany({ where: { id: { in: ids } }, select: { id: true, status: true, lostReason: true, nextFollowUpAt: true, salesPartner: { select: { userId: true } } } }),
+    db.salesLead.findMany({ where: { id: { in: ids } }, select: { id: true, status: true, lostReason: true, convertedAt: true, nextFollowUpAt: true, salesPartner: { select: { userId: true } } } }),
     db.salesLeadVisit.findMany({ where: { leadId: { in: ids }, status: "VERIFIED" }, orderBy: { id: "asc" }, select: { leadId: true, capturedAt: true } }).catch(() => []),
     db.salesLeadActivity.findMany({ where: { leadId: { in: ids } }, orderBy: { id: "asc" }, select: { leadId: true, type: true, description: true, createdAt: true, createdById: true } }).catch(() => []),
   ]);

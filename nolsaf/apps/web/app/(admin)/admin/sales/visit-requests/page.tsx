@@ -79,7 +79,7 @@ export default function SalesVisitRequestsPage() {
                         </>
                       ) : r.status === "ASSIGNED" ? (
                         <>
-                          <p className={css.owner}><b>{r.assignedTo?.name}</b><small>{when(r.assignedAt)}</small></p>
+                          <p className={css.owner}><b>{r.assignedTo?.name}</b><small>{r.progress?.nextAt && r.progress.stage !== "JOINED" && r.progress.stage !== "ENDED" ? `Next ${when(r.progress.nextAt)}` : r.assignedTo?.code}</small></p>
                           <Track request={r} />
                         </>
                       ) : <p className={css.why}><b>{r.closedReason}</b><small>{when(r.closedAt)}</small></p>}
@@ -95,9 +95,22 @@ export default function SalesVisitRequestsPage() {
   );
 }
 
-/** Given, called, visited, joined: filled as far as the partner has come. */
-function Track({ request: { progress } }: { request: VisitRequest }) {
+/** The day, and the time under it. */
+function Stamp({ at }: { at: string }) {
+  const [day, time] = when(at).split(", ");
+  return <time dateTime={at}>{day}<br />{time}</time>;
+}
+
+/** Given, called, visited, joined: filled as far as the partner has come, each with its own time. */
+function Track({ request: { progress, assignedAt } }: { request: VisitRequest }) {
   if (progress?.stage === "ENDED") return <p className={css.why}><b>Did not go on</b><small>{progress.why ?? "No reason written"}</small></p>;
   const at = Math.max(0, STAGES.findIndex(([stage]) => stage === progress?.stage));
-  return <ol className={css.track} aria-label={progress?.late ? "Owner not reached after 48 hours" : `${STAGES[at][1]}`}>{STAGES.map(([stage, name], i) => <li key={stage} data-is={i <= at ? "" : undefined}><i aria-hidden>{i <= at ? <Check /> : null}</i><span>{progress?.late && i === 1 ? "Not called" : name}</span></li>)}</ol>;
+  const times = { GIVEN: assignedAt, CALLED: progress?.calledAt, VISITED: progress?.visitedAt, JOINED: progress?.joinedAt };
+  return (
+    <ol className={css.track} aria-label={progress?.late ? "Owner not reached after 48 hours" : `${STAGES[at][1]}`}>{STAGES.map(([stage, name], i) => {
+      // An owner can join without a visit, and then no visit is claimed.
+      const done = i <= at && (stage !== "VISITED" || Boolean(times.VISITED)), time = done ? times[stage] : null;
+      return <li key={stage} data-is={done ? "" : undefined}><i aria-hidden>{done ? <Check /> : null}</i><span>{progress?.late && i === 1 ? "Not reached" : name}</span>{time ? <Stamp at={time} /> : null}</li>;
+    })}</ol>
+  );
 }
