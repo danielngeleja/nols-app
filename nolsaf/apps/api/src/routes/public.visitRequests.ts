@@ -24,7 +24,7 @@ import { normalizeSalesLeadPhone } from "../lib/salesLeadMatching.js";
 import { beforeSmsCode } from "../lib/security/inline.js";
 import { sendSms } from "../lib/sms.js";
 import { OWNER_ACTION } from "../lib/salesEventCredit.js";
-import { VISIT_CODE_MINUTES, checkVisitCode, newVisitCode } from "../lib/visitPhoneCode.js";
+import { VisitCodeUnavailable, VISIT_CODE_MINUTES, checkVisitCode, newVisitCode } from "../lib/visitPhoneCode.js";
 import { hashResponseIp } from "../lib/salesOwnerConfirmation.js";
 import {
   canRing,
@@ -204,6 +204,10 @@ router.post("/", submitLimiter, codeLimiter, complete, phoneLimiter, async (req:
   } catch (error: any) {
     if (error instanceof VisitRequestError) return res.status(error.status).json({ ok: false, error: error.message });
     if (isMissingTable(error)) return res.status(503).json(UNAVAILABLE);
+    if (error instanceof VisitCodeUnavailable) {
+      console.error("[visit-requests] codes are off: the shared store is away");
+      return res.status(503).json({ ok: false, error: "We cannot check codes right now. Please try again in a few minutes." });
+    }
     console.error("[visit-requests] submit failed", error?.message || error);
     return res.status(500).json({ ok: false, error: "Could not save your request. Please try again." });
   }

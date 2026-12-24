@@ -8,12 +8,14 @@ import { timingSafeEqual } from "node:crypto";
 import { generate6, hashCode } from "./otp.js";
 import { OTP_MAX_ATTEMPTS, registerOtpAttempt, resetOtpAttempts } from "./otpAttempts.js";
 import { getRedis } from "./redis.js";
+import { degraded } from "./securityStore.js";
 
 export const VISIT_CODE_MINUTES = 5;
 const TTL_SEC = VISIT_CODE_MINUTES * 60;
-/** Local development only: production needs the store every server shares. */
+/** Used when the shared store is away, by the rule in securityStore.ts. A code kept here only works on this server, never twice. */
 const memory = new Map<string, { hash: string; expiresAt: number }>();
 const keyOf = (phone: string) => `visit-code:${phone}`;
+export class VisitCodeUnavailable extends Error {}
 const live = () => process.env.NODE_ENV === "production";
 const hashOf = (phone: string, code: string) => hashCode(`${phone}|${code}`);
 
@@ -21,11 +23,12 @@ const hashOf = (phone: string, code: string) => hashCode(`${phone}|${code}`);
 export async function newVisitCode(phone: string): Promise<string> {
   const code = generate6(), key = keyOf(phone), hash = hashOf(phone, code);
   await resetOtpAttempts(key);
+  let away = "redis not configured";
   try {
     const redis = getRedis();
     if (redis) { await redis.set(key, hash, "EX", TTL_SEC); memory.delete(key); return code; }
-  } catch { /* decided below */ }
-  if (live()) throw new Error("visit code store unavailable");
+  } catch (error: any) { away = `redis failed: ${error?.message ?? "unknown"}`; }
+  if (degraded("visit-code", away).kind === "unavailable") throw new VisitCodeUnavailable("visit code store unavailable");
   memory.set(key, { hash, expiresAt: Date.now() + TTL_SEC * 1000 });
   return code;
 }
@@ -33,13 +36,13 @@ export async function newVisitCode(phone: string): Promise<string> {
 async function stored(key: string): Promise<string | null> {
   const here = memory.get(key);
   if (here) { if (here.expiresAt > Date.now()) return here.hash; memory.delete(key); return null; }
-  try { return (await getRedis()?.get(key)) ?? null; } catch (error) { if (live()) throw error; return null; }
+  try { return (await getRedis()?.get(key)) ?? null; } catch { if (live()) throw new VisitCodeUnavailable("visit code store unavailable"); return null; }
 }
 
 /** True for the one caller that took it away. */
 async function take(key: string): Promise<boolean> {
   if (memory.delete(key)) return true;
-  try { return (await getRedis()?.del(key)) === 1; } catch (error) { if (live()) throw error; return false; }
+  try { return (await getRedis()?.del(key)) === 1; } catch { if (live()) throw new VisitCodeUnavailable("visit code store unavailable"); return false; }
 }
 
 /** VALID uses the code up. GONE covers ended, used, never sent and too many tries. */

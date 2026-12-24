@@ -3,7 +3,7 @@ import request from "supertest";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const { sms, save, pause } = vi.hoisted(() => ({ sms: vi.fn(), save: vi.fn(), pause: vi.fn() }));
-vi.mock("@nolsaf/prisma", () => ({ prisma: { salesPartnerProfile: { findUnique: vi.fn() } } }));
+vi.mock("@nolsaf/prisma", () => ({ prisma: { auditLog: { create: vi.fn(async () => ({})) }, salesPartnerProfile: { findUnique: vi.fn() } } }));
 vi.mock("../lib/notifications.js", () => ({ notifyAdmins: vi.fn(async () => undefined), notifyUser: vi.fn(async () => undefined) }));
 vi.mock("../lib/audit.js", () => ({ audit: vi.fn(async () => undefined) }));
 vi.mock("../lib/sms.js", () => ({ sendSms: sms }));
@@ -94,6 +94,21 @@ describe("the code before a visit request", () => {
     await post({ ...visit(), website: "x" }); await post({ ...visit(), estimatedRooms: 0 }); await post({ ...visit(), contactPhone: "+254722000111" });
     pause.mockReturnValue({}); expect((await post(visit())).status).toBe(429);
     expect(sms).not.toHaveBeenCalled();
+  });
+  it("still works on a live server without Redis, and sends nothing when the store must be shared", async () => {
+    const before = [process.env.NODE_ENV, process.env.SECURITY_STORE_MODE];
+    try {
+      process.env.NODE_ENV = "production"; delete process.env.SECURITY_STORE_MODE;
+      const body = visit(); expect((await post(body)).status).toBe(202);
+      const code = lastCode(); expect((await post({ ...body, code })).status).toBe(201);
+      expect((await post({ ...body, code })).body.code).toBe("CODE_GONE");
+      process.env.SECURITY_STORE_MODE = "strict"; sms.mockClear();
+      const refused = await post(visit());
+      expect([refused.status, refused.body.error]).toEqual([503, "We cannot check codes right now. Please try again in a few minutes."]);
+      expect(sms).not.toHaveBeenCalled();
+    } finally {
+      process.env.NODE_ENV = before[0]; if (before[1] === undefined) delete process.env.SECURITY_STORE_MODE; else process.env.SECURITY_STORE_MODE = before[1];
+    }
   });
   it("says so when the SMS did not go", async () => {
     sms.mockResolvedValue({ success: false, error: "down" });
