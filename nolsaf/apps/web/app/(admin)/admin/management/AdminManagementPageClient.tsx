@@ -144,6 +144,8 @@ export default function AdminManagementPageClient() {
   useEffect(() => {
     const id = window.setInterval(() => {
       setCountdown((seconds) => {
+        // A hidden tab waits at the last second and reads when it is opened.
+        if (seconds <= 1 && document.hidden) return 1;
         if (seconds <= 1) { void fetchData(true); return REFRESH_SECONDS; }
         return seconds - 1;
       });

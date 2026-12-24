@@ -1,5 +1,6 @@
 "use client";
 
+import { whileVisible } from "@/lib/whileVisible";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { AdminActivity } from "@/lib/adminActivity";
 
@@ -179,11 +180,11 @@ export function useAdminMonitoring(turn = 0) {
     }
 
     load();
-    const t = setInterval(load, 30_000);
+    const stop = whileVisible(load, 30_000);
     return () => {
       mounted = false;
       controller.abort();
-      clearInterval(t);
+      stop();
     };
   }, [turn]);
 
@@ -222,11 +223,11 @@ export function useAdminHomeKpis(turn = 0) {
     }
 
     loadAll();
-    const t = setInterval(loadAll, 30_000);
+    const stop = whileVisible(loadAll, 30_000);
     return () => {
       mounted = false;
       controller.abort();
-      clearInterval(t);
+      stop();
     };
   }, [turn]);
 
@@ -249,10 +250,10 @@ export function useAdminRecentActivities() {
       if (Array.isArray(items)) setActivity(items);
     }
     void load();
-    const timer = setInterval(load, 30_000);
+    const stop = whileVisible(load, 30_000);
     return () => {
       controller.abort();
-      clearInterval(timer);
+      stop();
     };
   }, [turn]);
 
@@ -276,11 +277,11 @@ export function useAdminPerformanceHighlights(days = 30) {
     }
 
     load();
-    const t = setInterval(load, 60_000);
+    const stop = whileVisible(load, 60_000);
     return () => {
       mounted = false;
       controller.abort();
-      clearInterval(t);
+      stop();
     };
   }, [days]);
 

@@ -1,4 +1,5 @@
 "use client";
+import { whileVisible } from "@/lib/whileVisible";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import React from "react";
@@ -28,12 +29,12 @@ function useTwigaQueueCount() {
       }
     };
     void load();
-    const timer = window.setInterval(() => void load(), 60_000);
+    const stop = whileVisible(() => load(), 60_000);
     window.addEventListener("nols:twiga-activity", load);
     window.addEventListener("nols:twiga-queue-change", load);
     return () => {
       cancelled = true;
-      window.clearInterval(timer);
+      stop();
       window.removeEventListener("nols:twiga-activity", load);
       window.removeEventListener("nols:twiga-queue-change", load);
     };

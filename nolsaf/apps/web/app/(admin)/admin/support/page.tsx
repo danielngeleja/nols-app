@@ -5,6 +5,7 @@
 // where each one is handled, and a way to escalate to engineering.
 // Data: GET /api/admin/support/overview (read-only).
 
+import { whileVisible } from "@/lib/whileVisible";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
@@ -203,8 +204,7 @@ export default function SupportDeskPage() {
 
   useEffect(() => {
     void load();
-    const t = window.setInterval(() => void load(), 60_000);
-    return () => window.clearInterval(t);
+    return whileVisible(load, 60_000);
   }, [load]);
 
   const waiting = useMemo(() => (data?.queues ?? []).filter((q) => QUEUES[q.key]?.waiting), [data]);

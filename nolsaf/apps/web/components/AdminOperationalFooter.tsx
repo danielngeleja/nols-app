@@ -1,5 +1,6 @@
 "use client";
 
+import { whileVisible } from "@/lib/whileVisible";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { Activity, Headphones, RefreshCw, ScrollText } from "lucide-react";
@@ -97,8 +98,8 @@ export default function AdminOperationalFooter() {
     void checkHealth(controller.signal);
     void checkImpact(controller.signal);
 
-    const healthInterval = window.setInterval(() => void checkHealth(), 60_000);
-    const impactInterval = window.setInterval(() => void checkImpact(), 30_000);
+    const stopHealth = whileVisible(checkHealth, 60_000);
+    const stopImpact = whileVisible(checkImpact, 30_000);
     const onOnline = () => {
       setHealth("checking");
       void checkHealth();
@@ -110,8 +111,8 @@ export default function AdminOperationalFooter() {
 
     return () => {
       controller.abort();
-      window.clearInterval(healthInterval);
-      window.clearInterval(impactInterval);
+      stopHealth();
+      stopImpact();
       window.removeEventListener("online", onOnline);
       window.removeEventListener("offline", onOffline);
     };

@@ -1,5 +1,6 @@
 "use client";
 
+import { whileVisible } from "@/lib/whileVisible";
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
@@ -155,12 +156,8 @@ export default function DisbursementBatchesPage() {
 
   // Keep watching for new approvals and batch progress while the tab is open.
   useEffect(() => {
-    const timer = window.setInterval(() => {
-      if (typeof document !== "undefined" && document.hidden) return;
-      if (forming) return;
-      void load(true);
-    }, 30_000);
-    return () => window.clearInterval(timer);
+    if (forming) return;
+    return whileVisible(() => load(true), 30_000);
   }, [load, forming]);
 
   const formBatch = async () => {

@@ -1,5 +1,6 @@
 "use client";
 
+import { whileVisible } from "@/lib/whileVisible";
 import { type ReactNode, useCallback, useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import AdminRecordGate from "@/components/admin/AdminRecordGate";
@@ -313,8 +314,7 @@ function BatchDetail({ batchId }: { batchId: number }) {
   const moving = batch?.status === "AUTHORIZED" || batch?.status === "PROCESSING";
   useEffect(() => {
     if (!moving) return;
-    const timer = window.setInterval(() => void load(true), 15000);
-    return () => window.clearInterval(timer);
+    return whileVisible(() => load(true), 15_000);
   }, [moving, load]);
 
   const resetCode = () => {

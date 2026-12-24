@@ -7,6 +7,7 @@
 // /api/sales/me, which is entitlement gated on the server.
 //
 // See docs/SALES_PARTNER_WORKSPACE.md sections 9.1 and 9.7.
+import { whileVisible } from "@/lib/whileVisible";
 import {
   Suspense,
   useCallback,
@@ -369,11 +370,11 @@ export default function SalesShell({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!me) return;
-    const interval = window.setInterval(() => void refreshUnread(), 60_000);
+    const stop = whileVisible(refreshUnread, 60_000);
     const onChanged = () => void refreshUnread();
     window.addEventListener("sales-notifications-changed", onChanged);
     return () => {
-      window.clearInterval(interval);
+      stop();
       window.removeEventListener("sales-notifications-changed", onChanged);
     };
   }, [me, refreshUnread]);

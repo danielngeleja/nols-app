@@ -1,5 +1,6 @@
 "use client";
 
+import { whileVisible } from "@/lib/whileVisible";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CircleCheck, Pause, Play } from "lucide-react";
 import apiClient from "@/lib/apiClient";
@@ -42,8 +43,7 @@ export default function PlatformPage() {
   useEffect(() => { void load(); }, [load]);
   useEffect(() => {
     if (!live) return;
-    const timer = window.setInterval(() => { if (!document.hidden) { setBeat((n) => n + 1); void load(); } }, EVERY_MS);
-    return () => window.clearInterval(timer);
+    return whileVisible(() => { setBeat((n) => n + 1); void load(); }, EVERY_MS);
   }, [live, load]);
 
   const askToClose = (problem: Problem) => { setDetails(null); setNote(""); setSaveFailed(false); setClosing(problem); };

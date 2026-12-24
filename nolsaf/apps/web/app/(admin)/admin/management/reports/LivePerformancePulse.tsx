@@ -1,5 +1,6 @@
 "use client";
 
+import { whileVisible } from "@/lib/whileVisible";
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Building2, CalendarCheck, Coins, RefreshCw, UserRound, WifiOff } from "lucide-react";
@@ -60,8 +61,7 @@ export default function LivePerformancePulse() {
   }, []);
   useEffect(() => {
     void load();
-    const timer = window.setInterval(() => void load(), 60_000);
-    return () => window.clearInterval(timer);
+    return whileVisible(load, 60_000);
   }, [load]);
   const again = () => { setBusy(true); void load(); };
 
