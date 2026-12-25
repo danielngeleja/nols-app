@@ -312,6 +312,8 @@ export async function validateBookingCode(
   booking?: any;
   error?: string;
   cancellationStatus?: string | null;
+  /** The stay of a closed code, only for its own owner. */
+  closedBookingId?: number | null;
 }> {
   try {
     if (!code || typeof code !== 'string') {
@@ -516,6 +518,7 @@ export async function validateBookingCode(
         valid: false,
         error,
         cancellationStatus: latestCancellation?.status ?? null,
+        closedBookingId: ownerId != null && Number(checkinCode.booking.property.ownerId) === Number(ownerId) ? checkinCode.booking.id : null,
       };
     }
 

@@ -21,6 +21,9 @@ import { resolveUserRoles } from '../lib/userRoles.js';
 import { NRMS_STAFF_ROLES, nrmsStaffRoleLabel } from '../lib/nrmsStaffRoles.js';
 import { buildCustomerStatement } from '../lib/customerStatement.js';
 import { adminBookingReference } from '../lib/adminBookingReference.js';
+import type { Prisma } from '@prisma/client';
+import { customerFilters, customersOrder, PAID_STAY, STAGES, stagePages, stageWhere, type CustomerStage } from '../lib/customersSheet.js';
+import { isDeleted } from '../lib/ownersSheet.js';
 import { customerWarnings, isImpossiblePhone } from '../lib/customerWarnings.js';
 import { classifyBookingAttempt } from '../lib/bookingAttemptState.js';
 import { shapeKaribuPreferences } from '../lib/karibuPreferences.js';
@@ -176,7 +179,7 @@ function buildBookingWhereForUser(user: { id: number; phone?: string | null; ema
 
 /*
  * GET /admin/users
- * Query: { page?: string, perPage?: string, q?: string, role?: string, status?: "ACTIVE"|"SUSPENDED", registrationStatus?: "COMPLETE"|"INCOMPLETE" }
+ * Query: { page?: string, perPage?: string, q?: string, role?: string, status?: "ACTIVE"|"SUSPENDED", registrationStatus?: "COMPLETE"|"INCOMPLETE", verified?: "yes"|"no", booked?: "yes"|"no", from?: day, to?: day, stage?: "PAID"|"TRIED"|"NEVER", sortBy?: "stage"|"name"|"bookings"|"createdAt", sortDir?: "asc"|"desc" }
  */
 router.get('/', async (req, res) => {
   try {
@@ -216,6 +219,9 @@ router.get('/', async (req, res) => {
       baseWhere.registrationStatus = registrationStatus;
     }
 
+    const extra = customerFilters(req.query as Record<string, unknown>);
+    if (extra.length) baseWhere.AND = [...(baseWhere.AND ?? []), ...extra];
+
     const where: any = { ...baseWhere };
     if (role) where.role = String(role);
 
@@ -245,52 +251,57 @@ router.get('/', async (req, res) => {
       holdsRoleFilters = holdsRoleOptions().map((option) => ({ ...option, count: -1 }));
     }
 
-    const [total, users, roleCountsRaw] = await Promise.all([
-      prisma.user.count({ where }),
-      prisma.user.findMany({
-        where,
-        skip: (p - 1) * pp,
-        take: pp,
-        orderBy: { createdAt: 'desc' },
+    const select = {
+      id: true,
+      name: true,
+      email: true,
+      phone: true,
+      role: true,
+      nrmsFinanceRole: true,
+      createdAt: true,
+      emailVerifiedAt: true,
+      phoneVerifiedAt: true,
+      registrationStatus: true,
+      registrationSource: true,
+      profileCompletedAt: true,
+      twoFactorEnabled: true,
+      suspendedAt: true,
+      isDisabled: true,
+      deletedAt: true,
+      _count: {
         select: {
-          id: true,
-          name: true,
-          email: true,
-          phone: true,
-          role: true,
-          nrmsFinanceRole: true,
-          createdAt: true,
-          emailVerifiedAt: true,
-          phoneVerifiedAt: true,
-          registrationStatus: true,
-          registrationSource: true,
-          profileCompletedAt: true,
-          twoFactorEnabled: true,
-          suspendedAt: true,
-          isDisabled: true,
-          deletedAt: true,
-          _count: {
-            select: {
-              bookings: true,
-              tourBookings: true,
-              groupBookings: true,
-              transportBookingsAsCustomer: true,
-              propertyReviews: true,
-              savedProperties: true,
-            },
-          },
-          bookings: {
-            orderBy: { createdAt: 'desc' },
-            take: 1,
-            select: { guestName: true, createdAt: true },
-          },
-          tourBookings: {
-            orderBy: { createdAt: 'desc' },
-            take: 1,
-            select: { guestName: true, createdAt: true },
-          },
+          bookings: true,
+          tourBookings: true,
+          groupBookings: true,
+          transportBookingsAsCustomer: true,
+          propertyReviews: true,
+          savedProperties: true,
         },
-      }),
+      },
+      bookings: {
+        orderBy: { createdAt: 'desc' },
+        take: 1,
+        select: { guestName: true, createdAt: true },
+      },
+      tourBookings: {
+        orderBy: { createdAt: 'desc' },
+        take: 1,
+        select: { guestName: true, createdAt: true },
+      },
+    } satisfies Prisma.UserSelect;
+    const orderBy = customersOrder(req.query as Record<string, unknown>);
+    const byStage = req.query.sortBy === 'stage';
+    const stageCounts = byStage
+      ? Object.fromEntries(await Promise.all(STAGES.map(async (stage) => [stage, await prisma.user.count({ where: { AND: [where, stageWhere(stage)] } })]))) as Record<CustomerStage, number>
+      : null;
+
+    const [total, users, roleCountsRaw] = await Promise.all([
+      stageCounts ? STAGES.reduce((sum, stage) => sum + stageCounts[stage], 0) : prisma.user.count({ where }),
+      stageCounts
+        ? Promise.all(stagePages(stageCounts, (p - 1) * pp, pp).map(async (part) =>
+            (await prisma.user.findMany({ where: { AND: [where, stageWhere(part.stage)] }, skip: part.skip, take: part.take, orderBy, select })).map((user) => ({ ...user, stage: part.stage as CustomerStage | undefined })),
+          )).then((parts) => parts.flat())
+        : prisma.user.findMany({ where, skip: (p - 1) * pp, take: pp, orderBy, select }).then((rows) => rows.map((user) => ({ ...user, stage: undefined as CustomerStage | undefined }))),
       prisma.user.groupBy({
         by: ['role'],
         where: baseWhere,
@@ -312,6 +323,7 @@ router.get('/', async (req, res) => {
       const displayName = accountName || bookingGuestName || 'Incomplete profile';
       const baseUser = {
         ...user,
+        deleted: isDeleted(user),
         bookings: undefined,
         tourBookings: undefined,
         displayName,
@@ -336,13 +348,13 @@ router.get('/', async (req, res) => {
         where: bookingWhere,
       });
 
-      // Total spent should reflect what the customer paid on bookings.
-      // In some environments an Invoice may not exist for a booking, so we sum Booking.totalAmount.
+      // What they paid for stays. A booking still unpaid is an attempt, so it adds nothing.
       const totalSpentAgg = await prisma.booking.aggregate({
         where: {
           ...(bookingWhere as any),
-          status: { not: 'CANCELED' },
+          status: { in: PAID_STAY },
         },
+        _count: { _all: true },
         _sum: { totalAmount: true },
       });
 
@@ -368,6 +380,7 @@ router.get('/', async (req, res) => {
           user._count.transportBookingsAsCustomer +
           user._count.propertyReviews +
           user._count.savedProperties,
+        paidStays: Number((totalSpentAgg as any)?._count?._all || 0),
         totalSpent: Number((totalSpentAgg as any)?._sum?.totalAmount || 0),
         lastBookingDate: [
           lastBooking?.createdAt,
@@ -427,172 +440,11 @@ router.get('/', async (req, res) => {
       console.warn('Failed to fetch list roles, continuing without them:', rolesError?.message);
     }
 
-    return res.json({ meta: { page: p, perPage: pp, total, countsByRole, holdsRoleFilters }, data: withRoles });
+    return res.json({ meta: { page: p, perPage: pp, total, countsByRole, holdsRoleFilters, stages: stageCounts }, data: withRoles });
   } catch (err: any) {
     console.error('Error in GET /admin/users:', err);
     res.setHeader('Content-Type', 'application/json');
     return res.status(500).json({ error: 'Internal server error', message: err?.message || 'Unknown error' });
-  }
-});
-
-/**
- * GET /admin/users/summary - Customer-focused statistics
- * IMPORTANT: This route must come before /:id to avoid matching "summary" as an ID
- */
-router.get('/summary', async (req, res) => {
-  try {
-    // Total customers only
-    const totalCustomers = await prisma.user.count({ where: { role: "CUSTOMER" } });
-
-    // Customers with verified email
-    const verifiedEmailCount = await prisma.user.count({
-      where: { role: "CUSTOMER", emailVerifiedAt: { not: null } },
-    });
-
-    // Customers with verified phone
-    const verifiedPhoneCount = await prisma.user.count({
-      where: { role: "CUSTOMER", phoneVerifiedAt: { not: null } },
-    });
-    const verifiedCustomerCount = await prisma.user.count({
-      where: {
-        role: "CUSTOMER",
-        OR: [{ emailVerifiedAt: { not: null } }, { phoneVerifiedAt: { not: null } }],
-      },
-    });
-    const incompleteRegistrationCount = await prisma.user.count({
-      where: { role: "CUSTOMER", registrationStatus: "INCOMPLETE" },
-    });
-
-    // Customers with 2FA enabled
-    const twoFactorEnabledCount = await prisma.user.count({
-      where: { role: "CUSTOMER", twoFactorEnabled: true },
-    });
-
-    // Recent customers (last 5)
-    const recentCustomers = await prisma.user.findMany({
-      where: { role: "CUSTOMER" },
-      select: {
-        id: true,
-        name: true,
-        email: true,
-        phone: true,
-        createdAt: true,
-        emailVerifiedAt: true,
-        phoneVerifiedAt: true,
-        twoFactorEnabled: true,
-      },
-      orderBy: { createdAt: "desc" },
-      take: 5,
-    });
-
-    // Customers created in the last 7 days
-    const sevenDaysAgo = new Date();
-    sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 7);
-    const newCustomersLast7Days = await prisma.user.count({
-      where: { role: "CUSTOMER", createdAt: { gte: sevenDaysAgo } },
-    });
-
-    // Customers created in the last 30 days
-    const thirtyDaysAgo = new Date();
-    thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
-    const newCustomersLast30Days = await prisma.user.count({
-      where: { role: "CUSTOMER", createdAt: { gte: thirtyDaysAgo } },
-    });
-
-    // Customer bookings statistics
-    const totalBookings = await prisma.booking.count({
-      where: { userId: { not: null } },
-    });
-
-    const confirmedBookings = await prisma.booking.count({
-      where: { userId: { not: null }, status: "CONFIRMED" },
-    });
-
-    const checkedInBookings = await prisma.booking.count({
-      where: { userId: { not: null }, status: "CHECKED_IN" },
-    });
-
-    const completedBookings = await prisma.booking.count({
-      where: { userId: { not: null }, status: "CHECKED_OUT" },
-    });
-
-    // Total revenue from customer bookings (via invoices)
-    const revenueResult = await prisma.invoice.aggregate({
-      where: {
-        booking: { userId: { not: null } },
-        status: { in: ["APPROVED", "PAID"] },
-      },
-      _sum: { total: true },
-    });
-    const totalRevenue = revenueResult._sum.total || 0;
-
-    // Customers who have made bookings
-    const customersWithBookings = await prisma.user.count({
-      where: {
-        role: "CUSTOMER",
-        bookings: { some: {} },
-      },
-    });
-
-    // Group bookings by customers
-    const totalGroupBookings = await (prisma as any).groupBooking.count({
-      where: { userId: { not: null } },
-    }).catch(() => 0);
-
-    // Transportation requests in group bookings
-    const transportationRequests = await (prisma as any).groupBooking.count({
-      where: { userId: { not: null }, arrTransport: true },
-    }).catch(() => 0);
-
-    // Active customers (made at least one booking)
-    const [totalTourBookings, totalTransportBookings, activeCustomers] = await Promise.all([
-      prisma.tourBooking.count({ where: { customerId: { not: null } } }).catch(() => 0),
-      prisma.transportBooking.count({ where: { userId: { not: null } } }).catch(() => 0),
-      prisma.user.count({
-        where: {
-          role: "CUSTOMER",
-          OR: [
-            { bookings: { some: {} } },
-            { groupBookings: { some: {} } },
-            { tourBookings: { some: {} } },
-            { transportBookingsAsCustomer: { some: {} } },
-          ],
-        },
-      }),
-    ]);
-
-    // Average bookings per customer
-    const avgBookingsPerCustomer = activeCustomers > 0
-      ? Math.round((totalBookings + totalGroupBookings + totalTourBookings + totalTransportBookings) / activeCustomers)
-      : 0;
-
-    res.json({
-      totalCustomers,
-      verifiedEmailCount,
-      verifiedPhoneCount,
-      verifiedCustomerCount,
-      incompleteRegistrationCount,
-      twoFactorEnabledCount,
-      newCustomersLast7Days,
-      newCustomersLast30Days,
-      recentCustomers,
-      totalBookings: totalBookings + totalGroupBookings + totalTourBookings + totalTransportBookings,
-      totalAccommodationBookings: totalBookings,
-      totalTourBookings,
-      totalTransportBookings,
-      confirmedBookings,
-      checkedInBookings,
-      completedBookings,
-      totalRevenue: Number(totalRevenue),
-      customersWithBookings,
-      activeCustomers,
-      totalGroupBookings,
-      transportationRequests,
-      avgBookingsPerCustomer,
-    });
-  } catch (err) {
-    console.error("admin.users.summary error", err);
-    res.status(500).json({ error: "failed" });
   }
 });
 

@@ -49,7 +49,7 @@ export default function CancellationsPage() {
     return () => window.clearTimeout(wait);
   }, [typed]);
 
-  if (!data || !asked) return failed ? <PageProblem what="cancellations" cause={failed} onRetry={load} /> : <Waiting text="Reading the cancellations" />;
+  if (!data || !asked) return failed ? <PageProblem what="cancellations" title="The cancellations did not open" cause={failed} onRetry={load} /> : <Waiting text="Reading the cancellations" />;
 
   const pick = (next: Partial<Asked>) => setAsked((now) => now && { ...now, page: 1, ...next });
   const service = (next: Service) => { pick({ service: next, step: null }); window.history.replaceState(null, "", next === "all" ? window.location.pathname : `?service=${next}`); };

@@ -7,6 +7,7 @@ import { setAuthCookie, setImpersonationHandoffCookie, signUserJwt } from "../li
 import { createSupportHandoff } from "../lib/supportImpersonation.js";
 import { Prisma } from "@prisma/client";
 import { toCsv } from "../lib/csv.js";
+import { countOwners, isDeleted, joinedByMonth, LIVE_PAYMENT_LINK, ownerFacts, ownersOrder, ownersWhere } from "../lib/ownersSheet.js";
 import { sanitizeUserDocument } from "../lib/userDocumentSecurity.js";
 import { revokeUserAuthorization } from "../lib/authorizationInvalidation.js";
 import { deliverOwnerNotice, findReachableOwner } from "../lib/ownerNotice.js";
@@ -42,35 +43,6 @@ const limitOwnerSupportSession = rateLimit({
 
 export const router = Router();
 router.use(requireAuth as unknown as RequestHandler, requireRole("ADMIN") as unknown as RequestHandler);
-
-/** A live merchant link whose merchant holds an ACTIVE provider account. This
- *  is the only state in which money can actually move, so it is what
- *  "has a payment method" means everywhere in this file. */
-const LIVE_PAYMENT_LINK = {
-  effectiveTo: null,
-  merchant: { providerAccounts: { some: { status: "ACTIVE" } } },
-} as const;
-
-/** Prisma `where` fragments for the NRMS and Payments capability filters.
- *  `yes` means at least one property qualifies; `no` means none does. Any
- *  other value (including absent) means no filter. */
-function capabilityWhere(nrms: unknown, payments: unknown): any[] {
-  const clauses: any[] = [];
-
-  const nrmsValue = String(nrms ?? "").toLowerCase();
-  if (nrmsValue === "yes" || nrmsValue === "no") {
-    const match = { nrmsActivatedAt: { not: null } };
-    clauses.push({ properties: nrmsValue === "yes" ? { some: match } : { none: match } });
-  }
-
-  const paymentsValue = String(payments ?? "").toLowerCase();
-  if (paymentsValue === "yes" || paymentsValue === "no") {
-    const match = { merchantLinks: { some: LIVE_PAYMENT_LINK } };
-    clauses.push({ properties: paymentsValue === "yes" ? { some: match } : { none: match } });
-  }
-
-  return clauses;
-}
 
 router.get("/:id/account-activity", async (req, res) => {
   const id = Number(req.params.id);
@@ -323,446 +295,73 @@ router.post(
   },
 );
 
-/** GET /admin/owners/counts */
-router.get("/counts", async (req, res) => {
+/** GET /admin/owners/counts : the figures over the list, and who joined in the last twelve months. */
+router.get("/counts", async (_req, res) => {
   try {
-    // Get total count first (this should always work)
-    const total = await prisma.user.count({ where: { role: "OWNER" } }).catch(() => 0);
-    
-    // Try to get other counts, but handle cases where fields might not exist
-    let active = 0;
-    let suspended = 0;
-    let pendingKYC = 0;
-    let approvedKYC = 0;
-    let rejectedKYC = 0;
-
-    try {
-      // Try suspendedAt field - if it doesn't exist, all are "active"
-      const [activeCount, suspendedCount] = await Promise.all([
-        prisma.user.count({ where: { role: "OWNER", suspendedAt: null } }).catch(() => total),
-        prisma.user.count({ where: { role: "OWNER", suspendedAt: { not: null } } }).catch(() => 0),
-      ]);
-      active = activeCount;
-      suspended = suspendedCount;
-    } catch (e) {
-      // If suspendedAt field doesn't exist, assume all are active
-      active = total;
-      suspended = 0;
-    }
-
-    try {
-      // Try kycStatus field - if it doesn't exist, all are 0
-      const [pending, approved, rejected] = await Promise.all([
-        prisma.user.count({ where: { role: "OWNER", kycStatus: "PENDING_KYC" } }).catch(() => 0),
-        prisma.user.count({ where: { role: "OWNER", kycStatus: "APPROVED_KYC" } }).catch(() => 0),
-        prisma.user.count({ where: { role: "OWNER", kycStatus: "REJECTED_KYC" } }).catch(() => 0),
-      ]);
-      pendingKYC = pending;
-      approvedKYC = approved;
-      rejectedKYC = rejected;
-    } catch (e) {
-      // If kycStatus field doesn't exist, all are 0
-      pendingKYC = 0;
-      approvedKYC = 0;
-      rejectedKYC = 0;
-    }
-
-    // Capability counts, so the NRMS and Payments filter chips carry numbers
-    // the way the status chips do. Same definitions the list filter uses.
-    let nrmsYes = 0;
-    let paymentsYes = 0;
-    let nrmsNoPayments = 0;
-    try {
-      const [a, b, c] = await Promise.all([
-        prisma.user.count({ where: { role: "OWNER", properties: { some: { nrmsActivatedAt: { not: null } } } } }),
-        prisma.user.count({ where: { role: "OWNER", properties: { some: { merchantLinks: { some: LIVE_PAYMENT_LINK } } } } }),
-        // The one that actually drives a sales call: running the system with no
-        // way to take money.
-        prisma.user.count({
-          where: {
-            role: "OWNER",
-            AND: [
-              { properties: { some: { nrmsActivatedAt: { not: null } } } },
-              { properties: { none: { merchantLinks: { some: LIVE_PAYMENT_LINK } } } },
-            ],
-          },
-        }),
-      ]);
-      nrmsYes = a;
-      paymentsYes = b;
-      nrmsNoPayments = c;
-    } catch (e) {
-      // Capability counts are optional; the chips fall back to zero.
-    }
-
-    // Return flat structure matching frontend expectations
-    return res.status(200).json({
-      "": total,
-      "ACTIVE": active,
-      "SUSPENDED": suspended,
-      "PENDING_KYC": pendingKYC,
-      "APPROVED_KYC": approvedKYC,
-      "REJECTED_KYC": rejectedKYC,
-      "NRMS_ACTIVE": nrmsYes,
-      "PAYMENTS_ACTIVE": paymentsYes,
-      "NRMS_NO_PAYMENTS": nrmsNoPayments,
-    });
-  } catch (err: any) {
-    console.error('Unhandled error in GET /admin/owners/counts:', err);
-    // Always return JSON, never HTML
-    return res.status(500).json({ 
-      error: 'Internal server error',
-      message: err?.message || 'Unknown error',
-      // Return default counts on error so frontend doesn't break
-      "": 0,
-      "ACTIVE": 0,
-      "SUSPENDED": 0,
-      "PENDING_KYC": 0,
-      "APPROVED_KYC": 0,
-      "REJECTED_KYC": 0,
-    });
+    const [counts, months] = await Promise.all([countOwners(prisma), joinedByMonth(prisma)]);
+    return res.json({ ...counts, months });
+  } catch (err) {
+    console.error("Error in GET /admin/owners/counts:", err);
+    return res.status(500).json({ error: "Could not count the owners" });
   }
 });
 
-/** GET /admin/owners?q=&status=&page=&pageSize= or &limit= */
+/** GET /admin/owners?q=&account=&kyc=&properties=&nrms=&payments=&from=&to=&sortBy=&sortDir=&page=&pageSize= (or &limit=). */
 router.get("/", async (req, res) => {
-  // Wrap everything in try-catch at the very top level
+  const query = req.query as Record<string, any>;
+  const page = Math.max(1, Math.floor(Number(query.page)) || 1), pageSize = Math.min(100, Math.max(1, Math.floor(Number(query.pageSize || query.limit)) || 50));
+  const where = ownersWhere(query);
   try {
-    const { q = "", status = "", page = "1", pageSize, limit, from, to, propertiesMin, propertiesMax, nrms, payments, assignable } = req.query as any;
-    const pageSizeValue = pageSize || limit || "50";
-    const pageNum = Number(page) || 1;
-    const skip = (pageNum - 1) * Number(pageSizeValue);
-    const take = Math.min(Number(pageSizeValue), 100);
-
-    // Build where clause safely
-    const where: any = { role: "OWNER" };
-    
-    if (q && String(q).trim()) {
-      const searchTerm = String(q).trim();
-      where.OR = [
-        { name: { contains: searchTerm } },
-        { email: { contains: searchTerm } },
-        { phone: { contains: searchTerm } },
-      ];
-    }
-    
-    if (status) {
-      const statusStr = String(status);
-      if (statusStr === "SUSPENDED") {
-        where.suspendedAt = { not: null };
-      } else if (statusStr === "ACTIVE") {
-        where.suspendedAt = null;
-      } else if (["PENDING_KYC", "APPROVED_KYC", "REJECTED_KYC"].includes(statusStr)) {
-        where.kycStatus = statusStr;
-      }
-    }
-    
-    // Owners an admin may hand work to (e.g. group stay assignment): not
-    // suspended, not disabled, and not a soft-deleted account.
-    if (String(assignable) === "true") {
-      where.suspendedAt = null;
-      where.deletedAt = null;
-      where.NOT = [...(where.NOT ?? []), { isDisabled: true }];
-    }
-
-    // Date range filter (joined date)
-    if (from || to) {
-      where.createdAt = {};
-      if (from) where.createdAt.gte = new Date(String(from));
-      if (to) where.createdAt.lte = new Date(String(to));
-    }
-
-    // Capability filters. Applied to the main query, not to the enriched page,
-    // so "owners running NRMS with no way to take payment" is answerable across
-    // the whole table rather than only within the current 50 rows.
-    // Both are property-level facts, so they filter through User.properties.
-    const capabilityClauses = capabilityWhere(nrms, payments);
-    if (capabilityClauses.length === 1) {
-      Object.assign(where, capabilityClauses[0]);
-    } else if (capabilityClauses.length > 1) {
-      // Two independent `properties` conditions must both hold, and they may be
-      // satisfied by different properties, so they cannot be merged into one.
-      where.AND = [...(where.AND ?? []), ...capabilityClauses];
-    }
-
-    // Simplified query - no relations first, just basic data
-    let items: any[] = [];
-    let total = 0;
-    
-    try {
-      // First try: basic query with count
-      const [users, countResult] = await Promise.all([
-        prisma.user.findMany({
-          where,
-          select: {
-            id: true,
-            name: true,
-            email: true,
-            phone: true,
-            suspendedAt: true,
-            kycStatus: true,
-            createdAt: true,
-          },
-          orderBy: { id: "desc" },
-          skip,
-          take,
-        }),
-        prisma.user.count({ where }),
-      ]);
-      
-      items = users;
-      total = countResult;
-      
-      // Now try to get property counts separately (non-blocking)
-      try {
-        const userIds = users.map(u => u.id);
-        if (userIds.length > 0) {
-          const propertyCounts = await prisma.property.groupBy({
-            by: ['ownerId'],
-            where: { ownerId: { in: userIds } },
-            _count: { _all: true },
-          });
-          
-          const countMap = new Map(propertyCounts.map(p => [p.ownerId, p._count._all]));
-          
-          // Try to get region/district from first property
-          const firstProperties = await prisma.property.findMany({
-            where: { ownerId: { in: userIds } },
-            select: {
-              ownerId: true,
-              regionName: true,
-              regionId: true,
-              district: true,
-            },
-            distinct: ['ownerId'],
-            orderBy: { id: 'asc' },
-          });
-          
-          const propertyMap = new Map(firstProperties.map(p => [p.ownerId, p]));
-
-          // Which owners actually run NRMS, and which can take payment. Both
-          // are per-property facts rolled up to the owner: an owner counts as
-          // activated when any one of their properties is.
-          const nrmsRows = await prisma.property.findMany({
-            where: { ownerId: { in: userIds }, nrmsActivatedAt: { not: null } },
-            select: { ownerId: true },
-            distinct: ['ownerId'],
-          });
-          const nrmsOwners = new Set(nrmsRows.map(row => row.ownerId));
-
-          // A live link plus an ACTIVE provider account is the only state that
-          // means money can actually move. A draft or queued application is
-          // setup in progress, not a payment method.
-          const payingRows = await (prisma as any).merchantPropertyLink.findMany({
-            where: {
-              effectiveTo: null,
-              property: { ownerId: { in: userIds } },
-              merchant: { providerAccounts: { some: { status: "ACTIVE" } } },
-            },
-            select: { property: { select: { ownerId: true } } },
-          });
-          const payingOwners = new Set<number>(payingRows.map((row: any) => row.property.ownerId));
-
-          // Merge data. The capability flags are only meaningful because the
-          // queries above succeeded; if they had not, this line is never
-          // reached and the flags stay absent rather than false.
-          items = users.map(user => ({
-            ...user,
-            _propertyCount: countMap.get(user.id) || 0,
-            _firstProperty: propertyMap.get(user.id) || null,
-            _nrmsActive: nrmsOwners.has(user.id),
-            _paymentsActive: payingOwners.has(user.id),
-            _capabilitiesResolved: true,
-          }));
-        }
-      } catch (propError: any) {
-        console.warn('Failed to fetch property data, continuing without it:', propError?.message);
-        // Continue without property data
-      }
-      
-    } catch (dbError: any) {
-      console.error('Database query failed:', dbError);
-      console.error('Error details:', {
-        code: dbError?.code,
-        message: dbError?.message,
-        meta: dbError?.meta,
-      });
-      
-      // Return empty result instead of crashing
-      return res.json({
-        total: 0,
-        page: pageNum,
-        pageSize: take,
-        items: [],
-      });
-    }
-
-    // Transform to frontend format
-    const transformedItems = items.map((item: any) => ({
-      id: item.id,
-      name: item.name ?? null,
-      email: item.email ?? null,
-      phone: item.phone ?? null,
-      createdAt: item.createdAt ? new Date(item.createdAt).toISOString() : new Date().toISOString(),
-      suspendedAt: item.suspendedAt ? new Date(item.suspendedAt).toISOString() : null,
-      kycStatus: item.kycStatus ?? null,
-      _count: {
-        properties: item._propertyCount ?? 0,
-      },
-      // null, not false, when the capability lookup did not run. "We do not
-      // know" and "they do not have it" are different answers, and rendering
-      // the first as the second is a silent lie on a sales-facing column.
-      nrmsActive: item._capabilitiesResolved ? item._nrmsActive === true : null,
-      paymentsActive: item._capabilitiesResolved ? item._paymentsActive === true : null,
-      // Additional fields for detail view
-      region: item._firstProperty?.regionName ?? item._firstProperty?.regionId ?? null,
-      district: item._firstProperty?.district ?? null,
-    }));
-
+    const [users, total] = await Promise.all([
+      prisma.user.findMany({
+        where, orderBy: ownersOrder(query), skip: (page - 1) * pageSize, take: pageSize,
+        select: { id: true, name: true, fullName: true, email: true, phone: true, suspendedAt: true, deletedAt: true, kycStatus: true, createdAt: true },
+      }),
+      prisma.user.count({ where }),
+    ]);
+    const facts = await ownerFacts(prisma, users.map((user) => user.id));
     return res.json({
-      total,
-      page: pageNum,
-      pageSize: take,
-      items: transformedItems,
+      total, page, pageSize,
+      items: users.map((user) => {
+        const place = facts.first.get(user.id);
+        return {
+          id: user.id, name: user.name || user.fullName || null, email: user.email ?? null, phone: user.phone ?? null, createdAt: user.createdAt, suspendedAt: user.suspendedAt, deleted: isDeleted(user), kycStatus: user.kycStatus ?? null,
+          _count: { properties: facts.places.get(user.id) ?? 0 }, nrmsActive: facts.nrms.has(user.id), paymentsActive: facts.paying.has(user.id), region: place?.regionName ?? place?.regionId ?? null, district: place?.district ?? null,
+        };
+      }),
     });
-    
-  } catch (err: any) {
-    // Ultimate fallback - catch ANY error
-    console.error('CRITICAL ERROR in GET /admin/owners:', err);
-    console.error('Error type:', typeof err);
-    console.error('Error constructor:', err?.constructor?.name);
-    console.error('Error message:', err?.message);
-    console.error('Error stack:', err?.stack);
-    
-    // Always return valid JSON response
-    const pageNum = Number((req.query as any)?.page) || 1;
-    const pageSizeNum = Math.min(Number((req.query as any)?.pageSize || (req.query as any)?.limit || 50), 100);
-    
-    return res.json({
-      total: 0,
-      page: pageNum,
-      pageSize: pageSizeNum,
-      items: [],
-    });
+  } catch (err) {
+    // Never an empty list: that would read as "no owners".
+    console.error("Error in GET /admin/owners:", err);
+    return res.status(500).json({ error: "Could not read the owners" });
   }
 });
 
-/** GET /admin/owners/export.csv?status=...&from=...&to=...&q=...&propertiesMin=...&propertiesMax=...
- * Exports owners to CSV.
- */
+/** GET /admin/owners/export.csv : the same owners the list shows, for the same filters. Recorded before the file leaves. */
 router.get("/export.csv", async (req, res) => {
   try {
-    const { status, from, to, q, propertiesMin, propertiesMax } = req.query as any;
-
-    const where: any = { role: "OWNER" };
-    
-    if (q && String(q).trim()) {
-      // MySQL doesn't support `mode: "insensitive"`; rely on default CI collations.
-      const searchTerm = String(q).trim().slice(0, 120);
-      where.OR = [
-        { name: { contains: searchTerm } },
-        { email: { contains: searchTerm } },
-        { phone: { contains: searchTerm } },
-      ];
-    }
-    
-    if (status) {
-      const statusStr = String(status);
-      if (statusStr === "SUSPENDED") {
-        where.suspendedAt = { not: null };
-      } else if (statusStr === "ACTIVE") {
-        where.suspendedAt = null;
-      } else if (["PENDING_KYC", "APPROVED_KYC", "REJECTED_KYC"].includes(statusStr)) {
-        where.kycStatus = statusStr;
-      }
-    }
-    
-    if (from || to) {
-      where.createdAt = {};
-      if (from) where.createdAt.gte = new Date(String(from));
-      if (to) where.createdAt.lte = new Date(String(to));
-    }
-
+    const query = req.query as Record<string, unknown>, MOST = 10_000;
     const owners = await prisma.user.findMany({
-      where,
-      select: {
-        id: true,
-        name: true,
-        email: true,
-        phone: true,
-        createdAt: true,
-        suspendedAt: true,
-        kycStatus: true,
-      },
-      orderBy: { id: "desc" },
-      take: 10000,
+      where: ownersWhere(query), orderBy: ownersOrder(query), take: MOST,
+      select: { id: true, name: true, fullName: true, email: true, phone: true, createdAt: true, suspendedAt: true, deletedAt: true, kycStatus: true },
     });
-
-    // Get property counts
-    const userIds = owners.map(u => u.id);
-    const propertyCounts = await prisma.property.groupBy({
-      by: ['ownerId'],
-      where: { ownerId: { in: userIds } },
-      _count: { _all: true },
-    });
-    const countMap = new Map(propertyCounts.map(p => [p.ownerId, p._count._all]));
-
-    // Same two capability roll-ups the list view shows, so the export and the
-    // table never disagree.
-    const nrmsRows = await prisma.property.findMany({
-      where: { ownerId: { in: userIds }, nrmsActivatedAt: { not: null } },
-      select: { ownerId: true },
-      distinct: ['ownerId'],
-    });
-    const nrmsOwners = new Set(nrmsRows.map(row => row.ownerId));
-
-    const payingRows = await (prisma as any).merchantPropertyLink.findMany({
-      where: {
-        effectiveTo: null,
-        property: { ownerId: { in: userIds } },
-        merchant: { providerAccounts: { some: { status: "ACTIVE" } } },
-      },
-      select: { property: { select: { ownerId: true } } },
-    });
-    const payingOwners = new Set<number>(payingRows.map((row: any) => row.property.ownerId));
-
-    // Transform and filter by property count
-    let rows = owners.map((owner: any) => {
-      const propCount = countMap.get(owner.id) || 0;
+    const facts = await ownerFacts(prisma, owners.map((owner) => owner.id));
+    const rows = owners.map((owner) => {
+      const gone = isDeleted(owner);
       return {
-        id: owner.id,
-        name: owner.name ?? "",
-        email: owner.email ?? "",
-        phone: owner.phone ?? "",
-        propertiesCount: propCount,
-        nrmsActive: nrmsOwners.has(owner.id) ? "Yes" : "No",
-        paymentsActive: payingOwners.has(owner.id) ? "Yes" : "No",
-        kycStatus: owner.kycStatus ?? "",
-        accountStatus: owner.suspendedAt ? "Suspended" : "Active",
-        joinedAt: owner.createdAt.toISOString(),
-        suspendedAt: owner.suspendedAt ? owner.suspendedAt.toISOString() : "",
+        name: owner.name || owner.fullName || "", email: gone ? "" : owner.email ?? "", phone: gone ? "" : owner.phone ?? "", propertiesCount: facts.places.get(owner.id) ?? 0,
+        nrmsActive: facts.nrms.has(owner.id) ? "Yes" : "No", paymentsActive: facts.paying.has(owner.id) ? "Yes" : "No", kycStatus: owner.kycStatus ?? "",
+        accountStatus: gone ? "Deleted" : owner.suspendedAt ? "Suspended" : "Active", joinedAt: owner.createdAt.toISOString(), suspendedAt: owner.suspendedAt?.toISOString() ?? "",
       };
     });
-
-    // Filter by property count range
-    if (propertiesMin || propertiesMax) {
-      const min = propertiesMin ? Number(propertiesMin) : 0;
-      const max = propertiesMax ? Number(propertiesMax) : Infinity;
-      rows = rows.filter(r => r.propertiesCount >= min && r.propertiesCount <= max);
-    }
-
-    const csv = toCsv(rows, [
-      "id", "name", "email", "phone", "propertiesCount", "nrmsActive", "paymentsActive",
-      "kycStatus", "accountStatus", "joinedAt", "suspendedAt"
-    ]);
-
-    const filename = `owners_export_${new Date().toISOString().split('T')[0]}.csv`;
+    await prisma.adminAudit.create({ data: { adminId: Number((req as any).user?.id), targetUserId: null, action: "OWNERS_CSV_EXPORT", details: { rows: rows.length } } });
     res.setHeader("Content-Type", "text/csv; charset=utf-8");
-    res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
-    res.send(csv);
-  } catch (err: any) {
+    res.setHeader("Cache-Control", "private, no-store");
+    res.setHeader("Content-Disposition", `attachment; filename="owners_${new Date().toISOString().slice(0, 10)}.csv"`);
+    return res.send(toCsv(rows, ["name", "email", "phone", "propertiesCount", "nrmsActive", "paymentsActive", "kycStatus", "accountStatus", "joinedAt", "suspendedAt"]));
+  } catch (err) {
     console.error("Error in GET /admin/owners/export.csv:", err);
-    res.status(500).json({ error: "Internal server error" });
+    return res.status(500).json({ error: "Could not make the file" });
   }
 });
 

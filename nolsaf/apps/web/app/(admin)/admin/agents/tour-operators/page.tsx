@@ -8,7 +8,9 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { AlertTriangle, BarChart3, ChevronDown, ChevronLeft, ChevronRight, ChevronsUpDown, ChevronUp, ClipboardList, Filter, Inbox, Mail, MapPin, Phone, RefreshCw, Search, ShieldCheck, ShieldOff, Star, UserCheck, Users, X, XCircle } from "lucide-react";
+import { AlertTriangle, ChevronDown, ChevronLeft, ChevronRight, ChevronsUpDown, ChevronUp, Filter, Inbox, Mail, MapPin, Phone, Search, ShieldCheck, ShieldOff, Star, UserCheck, Users, X, XCircle, Award, Crown, Medal, Trophy, type LucideIcon } from "lucide-react";
+import DeskHeader from "@/components/admin/DeskHeader";
+import desk from "@/components/admin/desk-header.module.css";
 import apiClient from "@/lib/apiClient";
 import DatePickerField from "@/components/DatePickerField";
 import { useAdminHref } from "@/lib/adminRecordRefs";
@@ -59,22 +61,19 @@ type AccountFilter = "" | "ACTIVE" | "PENDING" | "HIRED" | "REJECTED" | "SUSPEND
 const LADDER_SIZE = 100;
 
 // Same tier colours as the ladder editor in management settings; hex for the dark band.
-const TIERS: Array<{ key: TierKey; label: string; hex: string; pill: string; dot: string }> = [
-  { key: "BRONZE", label: "Bronze", hex: "#e0a26f", pill: "border-orange-100 bg-orange-50 text-orange-700", dot: "bg-orange-500" },
-  { key: "SILVER", label: "Silver", hex: "#cbd5e1", pill: "border-slate-200 bg-slate-50 text-slate-600", dot: "bg-slate-400" },
-  { key: "GOLD", label: "Gold", hex: "#fbbf24", pill: "border-amber-100 bg-amber-50 text-amber-700", dot: "bg-amber-400" },
-  { key: "PLATINUM", label: "Platinum", hex: "#a5b4fc", pill: "border-indigo-100 bg-indigo-50 text-indigo-700", dot: "bg-indigo-500" },
+const TIERS: Array<{ key: TierKey; label: string; hex: string; pill: string; dot: string; Icon: LucideIcon }> = [
+  { key: "BRONZE", label: "Bronze", hex: "#e0a26f", pill: "border-orange-100 bg-orange-50 text-orange-700", dot: "bg-orange-500", Icon: Medal },
+  { key: "SILVER", label: "Silver", hex: "#cbd5e1", pill: "border-slate-200 bg-slate-50 text-slate-600", dot: "bg-slate-400", Icon: Award },
+  { key: "GOLD", label: "Gold", hex: "#fbbf24", pill: "border-amber-100 bg-amber-50 text-amber-700", dot: "bg-amber-400", Icon: Trophy },
+  { key: "PLATINUM", label: "Platinum", hex: "#a5b4fc", pill: "border-indigo-100 bg-indigo-50 text-indigo-700", dot: "bg-indigo-500", Icon: Crown },
 ];
 const tierOf = (level?: string | null) => TIERS.find((t) => t.key === String(level || "").toUpperCase()) ?? TIERS[0];
 const tierIndex = (level?: string | null) => Math.max(0, TIERS.findIndex((t) => t.key === String(level || "").toUpperCase()));
 
-// Position on the Bronze to Platinum track, 0 to 100: the tier's milestone plus
-// the API's overall progress toward the next one.
+// Position on the Bronze to Platinum line, 0 to 100: the tier plus the progress toward the next one.
 function trackPosition(r: OperatorRow) {
-  const idx = tierIndex(r.level);
-  const step = 100 / (TIERS.length - 1);
-  if (idx >= TIERS.length - 1) return 100;
-  return idx * step + (Math.min(100, Number(r.nextLevel?.progress?.overall || 0)) / 100) * step;
+  const idx = tierIndex(r.level), step = 100 / (TIERS.length - 1);
+  return idx >= TIERS.length - 1 ? 100 : idx * step + (Math.min(100, Number(r.nextLevel?.progress?.overall || 0)) / 100) * step;
 }
 
 // What still stands between an operator and the next tier, in plain words.
@@ -89,8 +88,6 @@ function missingFor(r: OperatorRow) {
   return out;
 }
 
-const heroButton =
-  "inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border border-solid border-white/15 bg-white/[0.06] px-3 text-xs font-semibold text-white/85 no-underline transition-colors hover:bg-white/[0.12] hover:text-white hover:no-underline disabled:opacity-60";
 
 function fmtDate(iso: string | null | undefined) {
   if (!iso) return "-";
@@ -156,23 +153,6 @@ function DateCell({ iso }: { iso?: string | null }) {
   );
 }
 
-// Contour lines behind the header: a quiet nod to the land these operators sell.
-function Contours() {
-  return (
-    <svg aria-hidden className="pointer-events-none absolute inset-0 h-full w-full" preserveAspectRatio="none" viewBox="0 0 800 300">
-      {Array.from({ length: 9 }).map((_, i) => (
-        <path
-          key={i}
-          d={`M -20 ${250 - i * 22} C 140 ${215 - i * 26}, 260 ${300 - i * 20}, 420 ${236 - i * 24} S 700 ${170 - i * 18}, 840 ${206 - i * 25}`}
-          fill="none"
-          stroke="white"
-          strokeOpacity={0.035 + (i % 3) * 0.012}
-          strokeWidth="1"
-        />
-      ))}
-    </svg>
-  );
-}
 
 export default function AdminAgentsTourOperatorsPage() {
   const recordHref = useAdminHref();
@@ -290,19 +270,14 @@ export default function AdminAgentsTourOperatorsPage() {
         reviews += Number(r.totalReviews);
       }
     }
-    // Operators sitting within a few points of each other share one pile on the track.
-    const placed = ladderRows.map((r) => ({ r, pos: trackPosition(r) })).sort((a, b) => a.pos - b.pos);
-    const piles: Array<{ pos: number; members: OperatorRow[] }> = [];
-    for (const p of placed) {
-      const last = piles[piles.length - 1];
-      if (last && p.pos - last.pos < 4) last.members.push(p.r);
-      else piles.push({ pos: p.pos, members: [p.r] });
-    }
+    // On the line: whoever is well on the way to the next tier, one per spot so faces never hide each other.
+    const climbing: OperatorRow[] = [];
+    for (const r of [...ladderRows].filter((x) => { const p = Number(x.nextLevel?.progress?.overall ?? 0); return p >= 15 && p <= 85; }).sort((x, y) => trackPosition(y) - trackPosition(x))) if (climbing.length < 8 && climbing.every((x) => Math.abs(trackPosition(x) - trackPosition(r)) >= 3)) climbing.push(r);
     // Closest to promotion: highest overall progress among those with a next tier.
     const closest = ladderRows
       .filter((r) => r.nextLevel)
       .sort((a, b) => Number(b.nextLevel!.progress.overall) - Number(a.nextLevel!.progress.overall) || Number(b.noLSAFRevenue || 0) - Number(a.noLSAFRevenue || 0))[0] ?? null;
-    return { byTier, piles, closest, tours, commission, rating: reviews ? ratingSum / reviews : null, reviews };
+    return { byTier, climbing, closest, tours, commission, rating: reviews ? ratingSum / reviews : null, reviews };
   }, [ladderRows]);
   const [focus, setFocus] = useState<OperatorRow | null>(null);
 
@@ -487,123 +462,18 @@ export default function AdminAgentsTourOperatorsPage() {
       {/* Preflight is disabled in this project; scope border-box so w-full pieces don't overflow */}
       <style>{`#tour-operators, #tour-operators * { box-sizing: border-box; }`}</style>
 
-      {/* Header: the promotion track */}
-      <section className="relative overflow-hidden rounded-2xl bg-[#0b2420] text-white">
-        <Contours />
-        <div className="relative px-5 py-5 sm:px-6 sm:py-6">
-          <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-            <div className="min-w-0">
-              <p className="m-0 text-[11px] font-semibold uppercase tracking-[0.18em] text-emerald-300/80">Agents module</p>
-              <h1 className="m-0 mt-1 text-xl font-bold tracking-tight text-white sm:text-2xl">Tour operators</h1>
-              <p className="m-0 mt-1 max-w-xl text-sm text-white/60">Who is climbing, and who is close to the next tier.</p>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <Link href="/admin/agents" className={heroButton}><Users className="h-3.5 w-3.5" /> Agents module</Link>
-              <Link href="/admin/agents/tour-bookings" className={heroButton}><ClipboardList className="h-3.5 w-3.5" /> Tour bookings</Link>
-              <Link href="/admin/agents/tour-experience" className={heroButton}><BarChart3 className="h-3.5 w-3.5" /> Tour experience</Link>
-              <button type="button" onClick={() => void load()} aria-disabled={loading} title="Refresh tour operators" aria-label="Refresh tour operators" className={`${heroButton} w-9 px-0`}>
-                <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} aria-hidden />
-              </button>
-            </div>
-          </div>
-
-          {/* Track: operators sit where their progress puts them */}
-          <div className="mt-8 px-3 sm:px-4">
-            <div className="relative h-10" onMouseLeave={() => setFocus(null)}>
-              {ladder.piles.map((pile) => {
-                const shown = pile.members.slice(0, 5);
-                return (
-                  <span
-                    key={`${pile.pos}-${pile.members[0].id}`}
-                    className="absolute top-0 flex -space-x-2 transition-all duration-700"
-                    style={{ left: `${pile.pos}%`, transform: `translateX(-${pile.pos}%)` }}
-                  >
-                    {shown.map((m) => {
-                      const tier = tierOf(m.level);
-                      const on = focus?.id === m.id || (!focus && ladder.closest?.id === m.id);
-                      return (
-                        <Link
-                          key={m.id}
-                          href={recordHref("agent", m.id)}
-                          onMouseEnter={() => setFocus(m)}
-                          onFocus={() => setFocus(m)}
-                          aria-label={`${nameOf(m) || "Operator"}, ${tier.label}`}
-                          className={`relative grid h-8 w-8 place-items-center rounded-full bg-[#0b2420] text-[10px] font-bold text-white/90 no-underline transition-transform hover:z-10 hover:-translate-y-1 ${on ? "z-10 -translate-y-1" : ""}`}
-                          style={{ boxShadow: `0 0 0 ${on ? 2.5 : 1.5}px ${tier.hex}` }}
-                        >
-                          {lettersOf(nameOf(m) || m.user?.email || "")}
-                        </Link>
-                      );
-                    })}
-                    {pile.members.length > shown.length ? (
-                      <span className="relative grid h-8 min-w-8 place-items-center rounded-full bg-[#163a34] px-1.5 text-[10px] font-bold text-white/70 ring-1 ring-white/15">+{pile.members.length - shown.length}</span>
-                    ) : null}
-                  </span>
-                );
-              })}
-            </div>
-
-            {/* Rail with a milestone per tier; each milestone filters the register */}
-            <div className="relative mt-3 h-1.5 rounded-full bg-white/10">
-              <span
-                className="absolute inset-y-0 left-0 rounded-full transition-all duration-700"
-                style={{ width: `${Math.max(...ladder.piles.map((p) => p.pos), 0)}%`, background: `linear-gradient(90deg, ${TIERS.map((t) => t.hex).join(", ")})`, opacity: 0.55 }}
-                aria-hidden
-              />
-            </div>
-            <div className="relative mt-[-0.6rem] h-16" role="group" aria-label="Filter by operator tier">
-              {TIERS.map((tier, i) => {
-                const pos = (i / (TIERS.length - 1)) * 100;
-                const count = ladder.byTier.get(tier.key)!.length;
-                const on = tierFilter === tier.key;
-                return (
-                  <button
-                    key={tier.key}
-                    type="button"
-                    onClick={() => selectTier(tier.key)}
-                    aria-pressed={on}
-                    className={`absolute top-0 flex cursor-pointer flex-col border-0 bg-transparent p-0 ${i === 0 ? "items-start" : i === TIERS.length - 1 ? "items-end" : "items-center"}`}
-                    style={{ left: `${pos}%`, transform: `translateX(-${pos}%)` }}
-                  >
-                    <span className="block h-[0.85rem] w-[0.85rem] rounded-full border-2 border-solid bg-[#0b2420]" style={{ borderColor: tier.hex, background: count ? tier.hex : "#0b2420" }} aria-hidden />
-                    <span className={`mt-2 rounded-md px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.14em] transition-colors ${on ? "bg-white/10" : "hover:bg-white/[0.06]"}`} style={{ color: tier.hex }}>{tier.label}</span>
-                    <span className={`mt-0.5 px-1.5 text-[11px] tabular-nums ${count ? "text-white/75" : "text-white/35"}`}>
-                      {loading && !ladderRows.length ? "..." : `${count} ${count === 1 ? "operator" : "operators"}`}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Spotlight on the hovered operator, else whoever is closest to promotion */}
-          <div className="mt-2 flex flex-col gap-3 border-0 border-t border-solid border-white/10 pt-4 lg:flex-row lg:items-center lg:justify-between">
-            <p className="m-0 min-w-0 text-xs text-white/60">
-              {!spotlight ? (
-                loading ? "Reading the track" : "No operators on the track yet."
-              ) : !spotlight.nextLevel ? (
-                <><span className="font-semibold text-white">{nameOf(spotlight) || "Operator"}</span> has reached Platinum, the top tier.</>
-              ) : (
-                <>
-                  <span className="text-white/45">{focus ? tierOf(spotlight.level).label : `Closest to ${spotlightNext?.label}`}:</span>{" "}
-                  <span className="font-semibold text-white">{nameOf(spotlight) || "Operator"}</span>
-                  <span className="mx-1.5 tabular-nums font-semibold" style={{ color: spotlightNext?.hex }}>{Math.round(spotlight.nextLevel.progress.overall)}% to {spotlightNext?.label}</span>
-                  {missingFor(spotlight).length ? <span className="text-white/50">needs {missingFor(spotlight).join(", ")}</span> : null}
-                </>
-              )}
-            </p>
-            <p className="m-0 flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 text-xs text-white/50">
-              <span><span className="font-semibold tabular-nums text-white">{ladder.tours.toLocaleString()}</span> tours completed</span>
-              <span><span className="font-semibold tabular-nums text-emerald-300">{usd(ladder.commission)}</span> NoLSAF commission</span>
-              <span>
-                {ladder.rating != null
-                  ? <><span className="font-semibold tabular-nums text-white">{ladder.rating.toFixed(1)}</span> rating from {ladder.reviews} reviews</>
-                  : "No ratings yet"}
-              </span>
-            </p>
-          </div>
-        </div>
-      </section>
+      <DeskHeader title="Tour operators" busy={loading} onRefresh={() => void load()} links={[{ href: "/admin/agents", label: "Tour companies" }, { href: "/admin/agents/tour-bookings", label: "Tour commerce" }, { href: "/admin/agents/tour-experience", label: "Tour experience" }]}
+        flow={TIERS.map((tier, i) => {
+          const count = ladder.byTier.get(tier.key)!.length;
+          return { level: i / (TIERS.length - 1), Icon: tier.Icon, name: tier.label, value: ladderRows.length || !loading ? (error && !ladderRows.length ? "Not read" : String(count)) : "...", detail: count === 1 ? "operator" : "operators", on: tierFilter === tier.key, onPick: () => selectTier(tier.key) };
+        })}
+        riders={ladder.climbing.map((m) => ({ key: String(m.id), at: trackPosition(m) / 100, node: <Link href={recordHref("agent", m.id)} className={desk.rides} data-on={spotlight?.id === m.id || undefined} title={nameOf(m) || "Operator"} aria-label={`${nameOf(m) || "Operator"}, ${Math.round(m.nextLevel!.progress.overall)}% to the next tier`} onMouseEnter={() => setFocus(m)} onMouseLeave={() => setFocus(null)} onFocus={() => setFocus(m)}>{lettersOf(nameOf(m) || m.user?.email || "")}</Link> }))}
+        foot={spotlight ? <>
+          {spotlight.nextLevel ? (
+            <p>{focus ? "" : "Closest: "}<b>{nameOf(spotlight) || "Operator"}</b><span className={desk.climb} aria-hidden><i style={{ width: `${Math.min(100, Math.round(spotlight.nextLevel.progress.overall))}%` }} /></span><b>{Math.round(spotlight.nextLevel.progress.overall)}%</b> to {spotlightNext?.label}{missingFor(spotlight).length ? `, has ${missingFor(spotlight).join(", ")}` : ""}</p>
+          ) : <p><b>{nameOf(spotlight) || "Operator"}</b> has reached Platinum, the top tier.</p>}
+          <p style={{ marginLeft: "auto" }}><b>{ladder.tours.toLocaleString("en-US")}</b> {ladder.tours === 1 ? "tour" : "tours"} done, <b>{usd(ladder.commission)}</b> NoLSAF commission, {ladder.rating != null ? <><b>{ladder.rating.toFixed(1)}</b> from {ladder.reviews} {ladder.reviews === 1 ? "review" : "reviews"}</> : "no ratings yet"}</p>
+        </> : null} />
 
       {/* Intake pipeline: applications in, accounts live, exits on the side */}
       <section aria-label="Filter by stage" className="rounded-2xl border border-solid border-neutral-200 bg-white p-2">
@@ -741,7 +611,7 @@ export default function AdminAgentsTourOperatorsPage() {
           </div>
         ) : null}
 
-        <div className="overflow-x-auto">
+        <div className="relative overflow-x-auto">
           <table className="w-full min-w-[1000px] table-fixed border-collapse text-left">
             <caption className="sr-only">{showingApplications ? "Tour operator applications" : "Tour operators"}</caption>
             <colgroup>

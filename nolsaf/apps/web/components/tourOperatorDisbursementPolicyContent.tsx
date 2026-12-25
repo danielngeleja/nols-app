@@ -6,7 +6,7 @@
 import Link from "@/components/PolicyLink";
 import { TermsSection } from "./Terms";
 
-export const TOUR_OPERATOR_DISBURSEMENT_POLICY_LAST_UPDATED = "19 November 2026";
+export const TOUR_OPERATOR_DISBURSEMENT_POLICY_LAST_UPDATED = "25 December 2026";
 
 export const TOUR_OPERATOR_DISBURSEMENT_POLICY_SECTIONS: TermsSection[] = [
   {
@@ -17,7 +17,7 @@ export const TOUR_OPERATOR_DISBURSEMENT_POLICY_SECTIONS: TermsSection[] = [
           This policy explains when and how NoLSAF pays tour operators for tour packages booked through the NoLSAF platform. It applies to every tour operator account that receives bookings on NoLSAF, and it works alongside our <Link href="/terms" className="text-blue-600 hover:text-blue-800 underline">Terms of Service</Link> and the tour section of our <Link href="/cancellation-policy" className="text-blue-600 hover:text-blue-800 underline">Cancellation Policy</Link>.
         </p>
         <p>
-          <strong>1.1 Travellers pay NoLSAF first.</strong> Every traveller payment is received by NoLSAF and held until the rules in this policy release it to the operator. Operators are never asked to collect money from travellers directly.
+          <strong>1.1 Travellers pay NoLSAF first.</strong> Every traveller payment is received by NoLSAF and held until the rules in this policy release it to the operator. Operators are never asked to collect money from travellers directly. An operator is paid only after the traveller&apos;s payment for that booking has been received (section 5.5).
         </p>
         <p>
           <strong>1.2 Two payments per trip.</strong> An operator is paid in two parts: an <strong>advance before the trip</strong>, so park fees, lodges, vehicles and fuel can be paid on time, and the <strong>balance after the trip</strong>, once delivery is confirmed.
@@ -104,6 +104,9 @@ export const TOUR_OPERATOR_DISBURSEMENT_POLICY_SECTIONS: TermsSection[] = [
         <p>
           <strong>5.4 Payout destinations.</strong> Claims require a verified mobile money wallet or a verified bank account listed by the payout provider. Bank payouts are in TZS.
         </p>
+        <p>
+          <strong>5.5 The traveller&apos;s payment comes first.</strong> An advance or balance is paid only after the traveller&apos;s payment for that booking has been confirmed by the payment provider and recorded by NoLSAF. This is checked when a claim is verified, when it is approved and again just before the money is sent. If no payment is on record, the payout is held, even if the claim was already approved, and it can continue once the payment is confirmed.
+        </p>
       </div>
     ),
   },
@@ -126,6 +129,9 @@ export const TOUR_OPERATOR_DISBURSEMENT_POLICY_SECTIONS: TermsSection[] = [
         <p>
           <strong>6.5 Unpaid advances.</strong> An advance that has not yet been paid when a trip is cancelled is declined and is not paid.
         </p>
+        <p>
+          <strong>6.6 Unpaid balances.</strong> When a booking is cancelled or refunded, its payout stops, even if it was already approved. Any amount still due to the operator is decided in that trip&apos;s case.
+        </p>
       </div>
     ),
   },
@@ -147,7 +153,7 @@ export const TOUR_OPERATOR_DISBURSEMENT_POLICY_SECTIONS: TermsSection[] = [
     content: (
       <div className="space-y-4">
         <p>
-          <strong>8.1 Version.</strong> This is version 2026-12-19, published on 19 November 2026 and in force from 19 December 2026. Until then version 2026-09-26 applies, which is the same except that it has no open advance limit (section 3.7). A claim is handled under the version in force when it was made.
+          <strong>8.1 Version.</strong> This is version 2026-12-19, published on 19 November 2026 and in force from 19 December 2026. It added the open advance limit (section 3.7) to version 2026-09-26. On 25 December 2026, sections 5.5 and 6.6 were added to explain how section 1.1 is applied; they do not change the amounts or the times in this policy. A claim is handled under the version in force when it was made.
         </p>
         <p>
           <strong>8.2 Notice.</strong> As your operator agreement requires, NoLSAF gives at least <strong>30 days&apos; written notice</strong> before a change to payout rules takes effect, and you may object within that period.

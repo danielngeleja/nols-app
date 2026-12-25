@@ -2,19 +2,20 @@
 import Link from "next/link";
 import {
   ArrowUpRight,
-  Building2,
-  Eye,
-  EyeOff,
+  BedDouble,
+  Building2,
   HandCoins,
   Landmark,
   ReceiptText,
-  RefreshCw,
   ScanLine,
   Users,
+  UsersRound,
+  Wallet,
 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { io, Socket } from "socket.io-client";
 import GeneralReports from "@/components/GeneralReports";
+import DeskHeader, { type DeskFact } from "@/components/admin/DeskHeader";
 import CheckinCodeCard from "@/components/admin/CheckinCodeCard";
 
 // Relative paths go through the Next.js rewrites (no CORS).
@@ -206,22 +207,13 @@ export default function AdminHome() {
 
   const money = (value: number | undefined) => (showAmounts ? compactTzs(Number(value ?? 0)) : MASK);
   const tourRevenue = Number(overview?.companyRevenueTour ?? 0);
-  const facts = [
-    { label: "Active owners", value: loadingKpis ? "..." : fmt(Number(overview?.ownersCount ?? 0)), detail: "verified, with a live property", tone: "text-white" },
-    { label: "Live properties", value: loadingKpis ? "..." : fmt(Number(overview?.propertiesCount ?? 0)), detail: overview?.roomsDeclared ? `approved listings · ${fmt(Number(overview.roomsDeclared))} rooms` : "approved listings", tone: "text-white" },
-    { label: "Guest bookings", value: loadingKpis ? "..." : money(overview?.totalPayment), detail: "confirmed stays, all time", tone: "text-white" },
-    {
-      label: "Owed to payees",
-      value: loadingKpis ? "..." : money(overview?.owedToPayees),
-      detail: `${fmt(Number(overview?.owedToPayeesCount ?? 0))} invoices · ${showAmounts ? compactTzs(Number(overview?.disbursedToPayees ?? 0)) : MASK} delivered`,
-      tone: Number(overview?.owedToPayeesCount ?? 0) > 0 ? "text-amber-300" : "text-white",
-    },
-    {
-      label: "NoLSAF revenue",
-      value: loadingKpis ? "..." : money(overview?.companyRevenue),
-      detail: tourRevenue > 0 ? `commission · plus ${showAmounts ? `${overview?.companyRevenueTourCurrency ?? "USD"} ${fmt(tourRevenue)}` : MASK} tours` : "commission, property and transport",
-      tone: "text-emerald-300",
-    },
+  const known = (words: string) => (loadingKpis && !overview ? "..." : overview ? words : "Not read");
+  const facts: DeskFact[] = [
+    { colour: "green", Icon: UsersRound, name: "Active owners", value: known(fmt(Number(overview?.ownersCount ?? 0))), detail: "verified, with a live place" },
+    { colour: "olive", Icon: Building2, name: "Live places", value: known(fmt(Number(overview?.propertiesCount ?? 0))), detail: overview?.roomsDeclared ? `${fmt(Number(overview.roomsDeclared))} rooms` : "approved" },
+    { colour: "blue", Icon: BedDouble, name: "Guest bookings", value: known(money(overview?.totalPayment)), detail: "confirmed stays" },
+    { colour: "clay", Icon: HandCoins, name: "Still to pay out", need: Number(overview?.owedToPayeesCount ?? 0) > 0, value: known(money(overview?.owedToPayees)), detail: `${fmt(Number(overview?.owedToPayeesCount ?? 0))} ${Number(overview?.owedToPayeesCount) === 1 ? "bill" : "bills"}, ${showAmounts ? compactTzs(Number(overview?.disbursedToPayees ?? 0)) : MASK} sent` },
+    { colour: "stone", Icon: Wallet, name: "NoLSAF income", value: known(money(overview?.companyRevenue)), detail: tourRevenue > 0 ? `plus ${showAmounts ? `${overview?.companyRevenueTourCurrency ?? "USD"} ${fmt(tourRevenue)}` : MASK} from tours` : "stays and transport" },
   ];
 
   const propertyTotal = PROPERTY_ROWS.reduce((sum, row) => sum + Number(propertyCounts[row.key] ?? 0), 0);
@@ -234,44 +226,10 @@ export default function AdminHome() {
   const cardClass = "flex min-w-0 flex-col overflow-hidden rounded-2xl border border-solid border-neutral-300 bg-white shadow-sm";
   const cardHead = "flex items-center gap-3 border-0 border-b border-solid border-neutral-200 px-4 py-3";
   const cardIcon = "grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-[#0b2420] text-emerald-300";
-  const heroButton =
-    "inline-flex h-9 items-center gap-1.5 rounded-lg border border-solid border-white/15 bg-white/[0.06] px-3 text-xs font-semibold text-white/85 transition-colors hover:bg-white/[0.12] hover:text-white disabled:opacity-60";
 
   return (
     <div className="w-full min-w-0 space-y-5">
-      {/* Header */}
-      <section className="relative overflow-hidden rounded-2xl bg-[#0b2420] text-white">
-        <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(120%_140%_at_100%_0%,rgba(16,185,129,0.22)_0%,rgba(11,36,32,0)_55%)]" aria-hidden />
-        <div className="relative px-5 py-5 sm:px-6 sm:py-6">
-          <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-            <div className="min-w-0">
-              <p className="m-0 text-[11px] font-semibold uppercase tracking-[0.18em] text-emerald-300/80">Control centre</p>
-              <h1 className="m-0 mt-1 text-xl font-bold tracking-tight text-white sm:text-2xl">Owners control dashboard</h1>
-              <p className="m-0 mt-1 max-w-2xl text-sm text-white/60">Owners, properties and the money moving between guests, NoLSAF and payees, live.</p>
-            </div>
-            <div className="flex shrink-0 items-center gap-2">
-              <button type="button" onClick={() => setShowAmounts((v) => !v)} className={heroButton} aria-pressed={showAmounts}>
-                {showAmounts ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-                {showAmounts ? "Hide amounts" : "Show amounts"}
-              </button>
-              <button type="button" onClick={refreshAll} disabled={loadingKpis} className={`${heroButton} w-9 justify-center px-0`} aria-label="Refresh" title="Refresh">
-                <RefreshCw className={`h-3.5 w-3.5 ${loadingKpis ? "animate-spin" : ""}`} />
-              </button>
-            </div>
-          </div>
-
-          <dl className="m-0 mt-5 grid grid-cols-2 gap-y-4 border-0 border-t border-solid border-white/10 pt-4 lg:grid-cols-5 lg:gap-y-0">
-            {facts.map((fact, index) => (
-              <div key={fact.label} className={`min-w-0 pr-4 ${index % 2 === 1 ? "border-0 border-l border-solid border-white/10 pl-4 lg:pl-5" : ""} ${index > 0 && index % 2 === 0 ? "lg:border-0 lg:border-l lg:border-solid lg:border-white/10 lg:pl-5" : ""}`}>
-                <dt className="text-[10px] font-semibold uppercase tracking-[0.16em] text-white/45">{fact.label}</dt>
-                <dd className={`m-0 mt-1.5 truncate text-xl font-bold leading-tight tabular-nums ${fact.tone}`}>{fact.value}</dd>
-                <dd className="m-0 mt-1 truncate text-xs text-white/50" title={fact.detail}>{fact.detail}</dd>
-              </div>
-            ))}
-          </dl>
-          {overview?.lastUpdated && <p className="m-0 mt-4 text-[11px] text-white/40">Updated {eatClock(overview.lastUpdated)} · all-time figures</p>}
-        </div>
-      </section>
+      <DeskHeader title="Owners dashboard" facts={facts} updated={overview?.lastUpdated ? `Updated ${eatClock(overview.lastUpdated)}` : ""} shown={showAmounts} busy={loadingKpis} onShow={() => setShowAmounts((v) => !v)} onRefresh={refreshAll} />
 
       {/* Needs attention */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">

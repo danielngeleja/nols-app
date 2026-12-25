@@ -14,6 +14,8 @@ export type BookingOutcome = "RECEIVED" | "PAYING" | "NOT_PAID" | "CANCELLED";
 export type InsightBooking = {
   id: number;
   propertyId: number;
+  userId?: number | null;
+  guestPhone?: string | null;
   status: string;
   createdAt: Date;
   checkIn: Date;
@@ -24,7 +26,7 @@ export type InsightBooking = {
     receiptNumber?: string | null;
     commissionAmount?: unknown;
     paymentMethod?: string | null;
-    paymentEvents?: Array<{ status: string }>;
+    paymentEvents?: Array<{ status: string; paymentChannel?: string | null }>;
   }>;
 };
 
@@ -92,7 +94,7 @@ export function summarizeBookingInsights(bookings: InsightBooking[], opts: { now
   const byProperty = new Map<number, Counts>();
   let nightsSum = 0;
   let leadSum = 0;
-  const classified: Array<{ booking: InsightBooking; outcome: BookingOutcome }> = [];
+  const classified: Array<ReturnType<typeof classifyInsightBooking> & { booking: InsightBooking }> = [];
 
   for (const booking of bookings) {
     const created = new Date(booking.createdAt);
@@ -105,7 +107,7 @@ export function summarizeBookingInsights(bookings: InsightBooking[], opts: { now
       continue;
     }
 
-    classified.push({ booking, outcome: c.outcome });
+    classified.push({ booking, ...c });
     totals.tried += 1;
     if (c.reachedPayment) totals.reachedPayment += 1;
     if (c.paymentFailed) totals.paymentFailed += 1;

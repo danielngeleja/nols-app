@@ -121,6 +121,8 @@ export const SECURITY_EVENTS: Record<string, SecurityEventDef> = {
   USER_DATA_EXPORT_REQUESTED: ev("DATA_ACCESS", "info"),
   USER_DATA_EXPORT_VERIFIED: ev("DATA_ACCESS", "info"),
   PAYMENTS_CSV_EXPORT: ev("DATA_ACCESS", "notice", "admin"),
+  OWNERS_CSV_EXPORT: ev("DATA_ACCESS", "notice", "admin"),
+  PAYMENT_DEALT_WITH: ev("DATA_ACCESS", "notice", "admin"),
   REPORT_PRINT: ev("DATA_ACCESS", "info", "admin"),
   OWNER_PAYOUT_RECORD_EXPORTED: ev("DATA_ACCESS", "notice", "admin"),
   NRMS_DISPUTE_EXPORT: ev("DATA_ACCESS", "info"),

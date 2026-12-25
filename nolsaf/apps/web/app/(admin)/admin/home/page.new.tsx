@@ -172,8 +172,8 @@ export default function AdminHomePage() {
       key: "listings", count: pendingCount, label: "Listings to review", href: "/admin/properties/previews",
       why: oldestPending ? `Oldest waiting ${oldestPending.days === 0 ? "since today" : plural(oldestPending.days, "day", "days")}: ${oldestPending.title}` : "New and edited listings",
     },
-    { key: "payouts", count: Number(paymentsWaiting ?? 0), label: "Owner payouts to send", href: "/admin/payments", why: payoutsInProgress ? `Approved invoices, money not yet sent. ${plural(payoutsInProgress, "payout is", "payouts are")} already moving through Disbursements` : "Approved invoices, money not yet sent" },
-    { key: "exceptions", count: Number(paymentExceptions ?? 0), label: "Payments to match", href: "/admin/payments", why: "Money received with no booking attached" },
+    { key: "payouts", count: Number(paymentsWaiting ?? 0), label: "Owner payouts to send", href: "/admin/payments?view=send", why: payoutsInProgress ? `Approved invoices, money not yet sent. ${plural(payoutsInProgress, "payout is", "payouts are")} already moving through Disbursements` : "Approved invoices, money not yet sent" },
+    { key: "exceptions", count: Number(paymentExceptions ?? 0), label: "Payments to match", href: "/admin/payments?view=lost", why: "Money received that did not settle a booking" },
     { key: "trips", count: Number(driversPending ?? 0), label: "Driver trips to settle", href: "/admin/drivers", why: "Completed trips not yet paid" },
     { key: "longStayRequests", count: Number(navCounts?.longStayRequests ?? 0), label: "Long stay requests", href: "/admin/long-stay/requests", why: "Sales partners asking to switch long stay on for an owner" },
   ];

@@ -21,6 +21,8 @@ import { askGuestToReview } from "../lib/stayReviews.js";
 import { findUnitConflicts, getRoomTypeAvailability, lockPropertyInventory } from "../lib/nrmsAvailability.js";
 import { adminBookingReference, resolveAdminBookingReference } from "../lib/adminBookingReference.js";
 import { classifyBookingAttempt } from "../lib/bookingAttemptState.js";
+import { bookingsInNeed, doorsFor, ownerCodeHabit } from "../lib/bookingDoor.js";
+import { bookingPulse, MOMENTS, momentWhere } from "../lib/bookingPulse.js";
 import { plainCell } from "../lib/csv.js";
 
 export const router = Router();
@@ -108,9 +110,12 @@ async function idempotentConfirmAndCode(tx: typeof prisma, bookingId: number): P
  * GET /admin/bookings
  * Query: date=YYYY-MM-DD OR start=YYYY-MM-DD&end=YYYY-MM-DD
  *        &status=&propertyId=&ownerId=&userId=&q=&page=&pageSize=
+ *        &status=NEEDS (what an admin should look at now) or ANY (stays and payment attempts)
+ *        &door=1 adds what happened at the door of each stay
+ *        &sort=arrival|leaving
  */
 router.get("/", async (req, res) => {
-  const { date, start, end, status, propertyId, ownerId, userId, q, page = "1", pageSize = "30" } = req.query as any;
+  const { date, start, end, status, propertyId, ownerId, userId, q, door, when, sort, page = "1", pageSize = "30" } = req.query as any;
 
   const where: any = {};
   const hasStatusFilter = typeof status === "string" && status.trim().length > 0;
@@ -120,6 +125,10 @@ router.get("/", async (req, res) => {
     if (status === 'DRAFT') {
       where.status = 'NEW';
       where.invoices = { some: {} };
+    } else if (status === 'NEEDS') {
+      where.id = { in: await bookingsInNeed(prisma) };
+    } else if (status === 'ANY') {
+      where.AND = [{ OR: [{ status: { notIn: ['NEW', 'VOID'] } }, { status: 'NEW', invoices: { some: {} } }] }];
     } else if (status === 'CHECKED_IN') {
       // When filtering by CHECKED_IN, include PENDING_CHECKIN as well (matches frontend count display)
       where.status = { in: ['CHECKED_IN', 'PENDING_CHECKIN'] };
@@ -131,6 +140,8 @@ router.get("/", async (req, res) => {
     // the explicit DRAFT view and never inflate booking counts.
     where.status = { in: ["CONFIRMED", "CHECKED_IN", "PENDING_CHECKIN", "CHECKED_OUT", "CANCELED"] };
   }
+  // One of the figures over the list: exactly the bookings it counted.
+  if (MOMENTS.includes(when)) where.AND = [...(where.AND || []), momentWhere(when)];
   if (propertyId) where.propertyId = Number(propertyId);
   if (ownerId) where.property = { is: { ownerId: Number(ownerId) } };
   if (userId) where.userId = Number(userId);
@@ -166,6 +177,8 @@ router.get("/", async (req, res) => {
       { property: { is: { title: { contains: search } } } },
       { code: { is: { codeVisible: { contains: search } } } },
       { user: { is: { email: { contains: search } } } },
+      { guestPhone: { contains: search } },
+      ...(/^#?\d{1,9}$/.test(search) ? [{ id: Number(search.replace("#", "")) }] : []),
     ];
   }
 
@@ -183,7 +196,7 @@ router.get("/", async (req, res) => {
             ownerId: true,
             regionName: true,
             city: true,
-            owner: { select: { id: true, name: true, email: true } }
+            owner: { select: { id: true, name: true, email: true, phone: true } }
           } 
         },
         code: { 
@@ -230,13 +243,14 @@ router.get("/", async (req, res) => {
           take: 1, // Get the most recent cancellation request
         },
       },
-      orderBy: { id: "desc" },
+      orderBy: sort === "arrival" ? [{ checkIn: "asc" }, { id: "asc" }] : sort === "leaving" ? [{ checkOut: "asc" }, { id: "asc" }] : { id: "desc" },
       skip,
       take,
     }),
     prisma.booking.count({ where }),
   ]);
 
+  const doors = door === "1" ? await doorsFor(prisma, items as any[]) : null;
   const response = {
     total,
     page: Number(page),
@@ -324,11 +338,22 @@ router.get("/", async (req, res) => {
         draftExpiryStatus,
         attemptState: attempt?.state ?? null,
         attemptNeedsReview: attempt?.needsReview ?? false,
+        ...(doors ? { door: doors.get(b.id) } : {}),
       };
     }),
   };
   
   res.json(response);
+});
+
+/** GET /admin/bookings/pulse : the small figures over the list. */
+router.get("/pulse", async (_req, res) => {
+  try {
+    return res.json(await bookingPulse(prisma));
+  } catch (err) {
+    console.error("Error in GET /admin/bookings/pulse:", err);
+    return res.status(500).json({ error: "Could not read the figures" });
+  }
 });
 
 /**
@@ -366,6 +391,7 @@ router.get("/counts", async (req, res) => {
       } catch (e) {
         counts["DRAFT"] = 0;
       }
+      counts["NEEDS"] = (await bookingsInNeed(prisma).catch(() => [])).length;
 
       return res.json(counts);
     }
@@ -538,9 +564,13 @@ router.get("/:id", async (req, res) => {
       ? b.cancellationRequests[0] 
       : null;
     const attempt = classifyBookingAttempt(b);
+    const ownerId = (b as any).property?.owner?.id;
+    const [doors, codeHabit] = await Promise.all([doorsFor(prisma, [b]), ownerId ? ownerCodeHabit(prisma, ownerId) : null]);
     
     const response: any = {
       ...b,
+      door: doors.get(b.id),
+      codeHabit,
       attemptState: attempt?.state ?? null,
       attemptNeedsReview: attempt?.needsReview ?? false,
       draftExpiresAt: attempt?.expiresAt.toISOString() ?? null,

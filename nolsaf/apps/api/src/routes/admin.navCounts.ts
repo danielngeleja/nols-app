@@ -1,3 +1,4 @@
+import { claimsToSend } from "../lib/paymentDesk.js";
 import { Router } from "express";
 import type { RequestHandler } from "express";
 import { prisma } from "@nolsaf/prisma";
@@ -17,7 +18,7 @@ router.get("/", async (_req, res) => {
     // Owners: listings waiting for review (same as the admin home queue).
     safe(prisma.property.count({ where: { status: "PENDING" } as any })),
     // Disbursements: approved owner invoices whose money is not yet sent (payments summary "waiting").
-    safe(prisma.invoice.count({ where: { status: "APPROVED" } })),
+    safe(claimsToSend(prisma).then((ids) => ids.length)),
     // Drivers: completed trips not yet paid (drivers summary "tripsPendingReconciliation").
     safe(
       (prisma as any).transportBooking.count({

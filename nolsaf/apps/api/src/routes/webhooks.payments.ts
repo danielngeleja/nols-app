@@ -703,7 +703,7 @@ async function recordPaymentVariance(
         expected,
         received,
         shortfall,
-        actionUrl: "/admin/payments",
+        actionUrl: outcome === "held" ? "/admin/payments?view=lost" : "/admin/payments?view=in",
       });
     }
   } catch {
@@ -1592,9 +1592,7 @@ router.post("/azampay", webhookLimiter, async (req: any, res) => {
         amount,
         status: normalizedStatus,
         paymentRef: paymentRef ?? null,
-        // The unmatched list is served by GET /admin/payments/events?tab=unmatched.
-        // Point at the page that renders today; deep-link once it has that tab.
-        actionUrl: "/admin/payments",
+        actionUrl: "/admin/payments?view=lost",
       }).catch(() => { /* never block the ack */ });
     }
 

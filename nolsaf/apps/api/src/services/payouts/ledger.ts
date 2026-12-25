@@ -21,6 +21,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { prisma } from "@nolsaf/prisma";
 import type { Disbursement, Prisma } from "@prisma/client";
 import { loadEligiblePayoutSource, type PayoutSourceType } from "./eligibility.js";
+import { guestPaymentProblem } from "../../lib/tourGuestPayment.js";
 import { computeApprovalFingerprint } from "./fingerprint.js";
 import { guestCheckInAlertAccepted } from "../../lib/checkInConfirmationSms.js";
 import { customerBookingReference } from "../../lib/customerBookingReference.js";
@@ -653,6 +654,20 @@ export async function submitToAzamPay(disbursementId: number): Promise<Disbursem
     }catch{
       await divertToSecurityReview(disbursementId,"Event settlement, funding or beneficiary changed before provider submission");
       throw new PayoutStateError("Event payout was held for financial review before submission");
+    }
+  }
+
+  // A tour can be cancelled or refunded, or its payment reversed, after the
+  // payout was approved. Look at the traveller's payment once more.
+  if (disbursement.sourceType === "TOUR_BOOKING" || disbursement.sourceType === "TOUR_ADVANCE") {
+    const select = { status: true, paymentStatus: true, paidAt: true } as const;
+    const booking = disbursement.sourceType === "TOUR_BOOKING"
+      ? await prisma.tourBooking.findUnique({ where: { id: disbursement.sourceId }, select })
+      : (await prisma.tourFinancialTransaction.findUnique({ where: { id: disbursement.sourceId }, select: { booking: { select } } }))?.booking;
+    const unpaid = booking ? guestPaymentProblem(booking) : "the tour booking was not found";
+    if (unpaid) {
+      await divertToSecurityReview(disbursementId, `Tour payout stopped before provider submission: ${unpaid}`);
+      throw new PayoutStateError(`Tour payout held for review: ${unpaid}`);
     }
   }
 

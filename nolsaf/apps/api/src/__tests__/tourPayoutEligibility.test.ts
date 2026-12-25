@@ -73,13 +73,22 @@ const recoveryRow = (id: number, amount: number, offsetApplied = 0) => ({
 });
 
 describe("tour balance", () => {
-  const booking = { id: 9, payoutStatus: "APPROVED", operatorPayoutAmount: dec("13000.00"), operatorAgentId: 7, currency: "USD", operator: { userId: 5 } };
+  const booking = { id: 9, status: "COMPLETED", paymentStatus: "PAID", paidAt: new Date("2026-10-01T00:00:00Z"), payoutStatus: "APPROVED", operatorPayoutAmount: dec("13000.00"), operatorAgentId: 7, currency: "USD", operator: { userId: 5 } };
 
   it("pays the net share minus advances already paid", async () => {
     mocks.findBooking.mockResolvedValue(booking);
     mocks.listTx.mockResolvedValue([advanceRow(1, "DISBURSED", 9100), advanceRow(2, "REJECTED", 500)]);
     const source = await loadEligiblePayoutSource("TOUR_BOOKING", 9);
     expect(source.amount.toString()).toBe("3900");
+  });
+
+  it("never pays a balance the traveller has not paid for, or that was cancelled or refunded", async () => {
+    mocks.findBooking.mockResolvedValue({ ...booking, paymentStatus: "UNPAID", paidAt: null });
+    await expect(loadEligiblePayoutSource("TOUR_BOOKING", 9)).rejects.toThrow(/no guest payment on record/);
+    mocks.findBooking.mockResolvedValue({ ...booking, status: "CANCELED" });
+    await expect(loadEligiblePayoutSource("TOUR_BOOKING", 9)).rejects.toThrow(/cancelled/);
+    mocks.findBooking.mockResolvedValue({ ...booking, paymentStatus: "REFUNDED" });
+    await expect(loadEligiblePayoutSource("TOUR_BOOKING", 9)).rejects.toThrow(/refunded/);
   });
 
   it("waits while an advance is still being processed", async () => {
@@ -129,8 +138,14 @@ describe("tour advance", () => {
     amount: dec("3900.00"),
     currency: "USD",
     metadata: { tranche: "ADVANCE" },
-    booking: { id: 9, status: "CONFIRMED", operatorPayoutAmount: dec("13000.00"), operatorAgentId: 7, operator: { userId: 5 } },
+    booking: { id: 9, status: "CONFIRMED", paymentStatus: "PAID", paidAt: new Date("2026-10-01T00:00:00Z"), operatorPayoutAmount: dec("13000.00"), operatorAgentId: 7, operator: { userId: 5 } },
     ...overrides,
+  });
+
+  it("never pays an advance the traveller has not paid for", async () => {
+    const row = tx();
+    mocks.findTx.mockResolvedValue({ ...row, booking: { ...row.booking, paymentStatus: "PENDING", paidAt: null } });
+    await expect(loadEligiblePayoutSource("TOUR_ADVANCE", 3)).rejects.toThrow(/no guest payment on record/);
   });
 
   it("pays an approved advance to the operator", async () => {

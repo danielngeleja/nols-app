@@ -11,10 +11,13 @@ const mocks = vi.hoisted(() => ({
   banks: vi.fn(),
   payoutAccountFindUnique: vi.fn(),
   loadEligiblePayoutSource: vi.fn(),
+  findTour: vi.fn(),
 }));
 
 vi.mock("@nolsaf/prisma", () => ({
   prisma: {
+    tourBooking: { findUnique: mocks.findTour },
+    tourFinancialTransaction: { findUnique: async () => ({ booking: await mocks.findTour() }) },
     disbursement: {
       findUnique: mocks.findDisbursement,
       // No earlier failed payouts to this payee: the pre-send guard passes.
@@ -126,6 +129,7 @@ function providerEvent(status: "success" | "failure", overrides: Record<string, 
 describe("disbursement state-machine attack resistance", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.findTour.mockResolvedValue({ status: "COMPLETED", paymentStatus: "PAID", paidAt: new Date() });
     vi.stubEnv("AZAMPAY_DISBURSE_SOURCE_ACCOUNT", "255700000000");
     vi.stubEnv("AZAMPAY_DISBURSE_TRANSFER_TYPE", "MOBILE_MONEY");
     mocks.eventCreate.mockResolvedValue({});
@@ -183,6 +187,21 @@ describe("disbursement state-machine attack resistance", () => {
     await expect(requestDisbursement({ sourceType, sourceId: 55, payoutAccountId: 19, requestedById: 44 }))
       .resolves.toEqual({ id: 501 });
     expect(mocks.transaction).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["TOUR_BOOKING", { status: "COMPLETED", paymentStatus: "UNPAID", paidAt: null }],
+    ["TOUR_ADVANCE", { status: "REFUNDED", paymentStatus: "REFUNDED", paidAt: new Date() }],
+    ["TOUR_BOOKING", null],
+  ])("holds an authorized %s when the traveller's money is not there", async (sourceType, tour) => {
+    const row = payout("AUTHORIZED");
+    row.sourceType = sourceType;
+    row.approvalFingerprint = computeApprovalFingerprint(row, row.payoutAccount);
+    mocks.findDisbursement.mockResolvedValue(row);
+    mocks.findTour.mockResolvedValue(tour);
+    vi.stubEnv("DISBURSEMENTS_ENABLED", "true");
+    await expect(submitToAzamPay(row.id)).rejects.toThrow(/Tour payout held for review/);
+    expect(mocks.azamPayDisburse).not.toHaveBeenCalled();
   });
 
   it("rechecks a removed bank before claiming an authorized tour transfer", async () => {

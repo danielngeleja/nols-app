@@ -21,6 +21,7 @@ import { Prisma } from "@prisma/client";
 import { isAdvanceRow, loadAdvanceTotalsFor, loadOperatorStanding } from "../../lib/tourPayouts.js";
 import { checkAdvanceExposure } from "../../lib/tourPayoutControls.js";
 import { balanceAfterAdvances, tourPayoutPolicyAt } from "../../lib/tourPayoutPolicy.js";
+import { guestPaymentProblem } from "../../lib/tourGuestPayment.js";
 import { quoteBalanceWithRecovery } from "../../lib/tourRecoveryOffset.js";
 import { guestCheckInAlertAccepted } from "../../lib/checkInConfirmationSms.js";
 import { tenancyPayoutSource } from "../../lib/longStay/payout.js";
@@ -39,7 +40,7 @@ export class PayoutIneligibleError extends Error {
   constructor(
     readonly sourceType: PayoutSourceType,
     readonly sourceId: number,
-    reason: string
+    readonly reason: string
   ) {
     super(`Payout source ${sourceType}:${sourceId} is not eligible: ${reason}`);
     this.name = "PayoutIneligibleError";
@@ -317,6 +318,9 @@ async function loadTourBooking(sourceId: number): Promise<EligiblePayoutSource> 
     where: { id: sourceId },
     select: {
       id: true,
+      status: true,
+      paymentStatus: true,
+      paidAt: true,
       payoutStatus: true,
       operatorPayoutAmount: true,
       operatorAgentId: true,
@@ -328,6 +332,8 @@ async function loadTourBooking(sourceId: number): Promise<EligiblePayoutSource> 
   if (booking.payoutStatus !== "APPROVED") {
     throw new PayoutIneligibleError("TOUR_BOOKING", sourceId, `payoutStatus is ${booking.payoutStatus}, expected APPROVED`);
   }
+  const unpaid = guestPaymentProblem(booking);
+  if (unpaid) throw new PayoutIneligibleError("TOUR_BOOKING", sourceId, unpaid);
 
   // Never release operator money while a traveller case is unresolved — it
   // turns a simple payout hold into a post-disbursement recovery debt. This
@@ -398,6 +404,8 @@ async function loadTourAdvance(sourceId: number): Promise<EligiblePayoutSource> 
         select: {
           id: true,
           status: true,
+          paymentStatus: true,
+          paidAt: true,
           operatorPayoutAmount: true,
           operatorAgentId: true,
           operator: { select: { userId: true } },
@@ -415,6 +423,8 @@ async function loadTourAdvance(sourceId: number): Promise<EligiblePayoutSource> 
   if (["CANCELED", "CANCELLED", "REFUNDED"].includes(bookingStatus)) {
     throw new PayoutIneligibleError("TOUR_ADVANCE", sourceId, `booking is ${bookingStatus}, an advance can no longer be paid`);
   }
+  const unpaid = guestPaymentProblem(row.booking);
+  if (unpaid) throw new PayoutIneligibleError("TOUR_ADVANCE", sourceId, unpaid);
   const openCase = await prisma.tourCase.findFirst({
     where: {
       tourBookingId: row.booking.id,

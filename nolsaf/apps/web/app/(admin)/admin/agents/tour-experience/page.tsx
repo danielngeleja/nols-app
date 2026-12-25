@@ -10,17 +10,21 @@ import { Fragment, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
+  BadgeCheck,
   CheckCircle2,
   ChevronDown,
   ExternalLink,
+  Handshake,
   Loader2,
-  RefreshCw,
   Search,
-  ShieldCheck,
+  Share2,
+  Star,
   TrendingDown,
   TrendingUp,
+  UserPlus,
   X,
 } from "lucide-react";
+import DeskHeader, { DeskSplit, type FlowStop } from "@/components/admin/DeskHeader";
 import apiClient from "@/lib/apiClient";
 
 type EventPoint = { key: string; axisLabel: string; day: number; time?: string; title: string; average: number; ratingCount: number; label: string };
@@ -87,8 +91,6 @@ const STAGE_PILL: Record<string, string> = {
 // Fewer ratings than this behind a score is shown as thin evidence.
 const THIN_EVIDENCE = 3;
 
-const HERO_BUTTON =
-  "inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border border-solid border-white/15 bg-white/[0.06] px-3 text-xs font-semibold text-white/85 no-underline transition-colors hover:bg-white/[0.12] hover:text-white hover:no-underline";
 
 // One scale for every score on the page.
 function tone(score: number, has = true) {
@@ -113,7 +115,6 @@ function tidyName(value: string) {
   return v.toLowerCase().replace(/(^|[\s'-])([a-z])/g, (_m, p, c) => p + c.toUpperCase());
 }
 
-const pct = (part: number, whole: number) => (whole ? Math.round((part / whole) * 100) : 0);
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 export default function AdminTourExperiencePage() {
@@ -175,87 +176,23 @@ export default function AdminTourExperiencePage() {
     return { rated: rated.length, strong, fair, weak: rated.length - strong - fair };
   }, [payload]);
 
-  const funnel = [
-    { label: "Meetup validated", value: summary?.meetupValidated ?? 0, of: total, note: "Operator and traveller met" },
-    { label: "Timeline shared", value: summary?.inviteGenerated ?? 0, of: total, note: "Invite link generated" },
-    { label: "Travellers joined", value: summary?.joinedTravellers ?? 0, of: null, note: "Through shared links" },
-    { label: "Finished rating", value: summary?.completedTravellers ?? 0, of: null, note: `${plural(summary?.totalRatings ?? 0, "rating", "ratings")} in total` },
+  const read = (value: string | number) => (summary ? String(value) : loading ? "..." : "Not read");
+  // Against the busiest count, so the line shows where travellers stop taking part.
+  const most = Math.max(1, total, summary?.joinedTravellers ?? 0, summary?.completedTravellers ?? 0), share = (count = 0) => count / most;
+  const facts: FlowStop[] = [
+    { level: average / 5, Icon: Star, name: "Average score", value: summary ? (hasRatings ? `${average.toFixed(1)} of 5` : "None yet") : read(""), detail: hasRatings ? `${avgTone.word}, ${plural(summary?.totalRatings ?? 0, "rating", "ratings")}` : "from travellers", need: hasRatings && average < 3 },
+    { level: share(summary?.meetupValidated), Icon: Handshake, name: "Met their operator", value: read(summary?.meetupValidated ?? 0), detail: `of ${plural(total, "trip", "trips")}` },
+    { level: share(summary?.inviteGenerated), Icon: Share2, name: "Shared the timeline", value: read(summary?.inviteGenerated ?? 0), detail: `of ${plural(total, "trip", "trips")}` },
+    { level: share(summary?.joinedTravellers), Icon: UserPlus, name: "Travellers joined", value: read(summary?.joinedTravellers ?? 0), detail: "through shared links" },
+    { level: share(summary?.completedTravellers), Icon: BadgeCheck, name: "Finished rating", value: read(summary?.completedTravellers ?? 0), detail: (summary?.completedTravellers ?? 0) === 1 ? "traveller" : "travellers" },
   ];
 
   return (
     <div id="tour-experience" className="w-full min-w-0 space-y-4">
       <style>{`#tour-experience, #tour-experience * { box-sizing: border-box; }`}</style>
 
-      {/* Header: the experience pulse */}
-      <section className="relative overflow-hidden rounded-2xl bg-[#0b2420] text-white">
-        <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(90%_120%_at_0%_100%,rgba(16,185,129,0.16)_0%,rgba(11,36,32,0)_60%)]" aria-hidden />
-        <div className="relative px-5 py-5 sm:px-6 sm:py-6">
-          <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-            <div className="min-w-0">
-              <p className="m-0 flex flex-wrap items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.18em] text-emerald-300/80">
-                Tour operators
-                <span
-                  className="inline-flex items-center gap-1 rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-medium normal-case tracking-normal text-white/70"
-                  title="Aggregate only. Invite tokens, session tokens and private timeline links are never shown here."
-                >
-                  <ShieldCheck className="h-3 w-3" aria-hidden /> Audit-safe
-                </span>
-              </p>
-              <h1 className="m-0 mt-1 text-xl font-bold tracking-tight text-white sm:text-2xl">Tour experience</h1>
-              <p className="m-0 mt-1 max-w-xl text-sm text-white/60">How travellers rate every moment of a trip, pooled across all trips of each package.</p>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <Link href="/admin/agents/tour-bookings" className={HERO_BUTTON}>Tour commerce</Link>
-              <Link href="/admin/agents/tour-operators" className={HERO_BUTTON}>Tour operators</Link>
-              <button type="button" onClick={() => void load()} aria-disabled={loading} aria-label="Refresh" title="Refresh" className={`${HERO_BUTTON} w-9 px-0`}>
-                <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} aria-hidden />
-              </button>
-            </div>
-          </div>
-
-          <div className="mt-6 grid gap-6 lg:grid-cols-[16rem_minmax(0,1fr)] lg:items-center">
-            {/* Overall score */}
-            <div className="lg:border-0 lg:border-r lg:border-solid lg:border-white/10 lg:pr-6">
-              <p className="m-0 text-[10px] font-bold uppercase tracking-[0.14em] text-white/45">Average traveller score</p>
-              <p className="m-0 mt-1 flex items-baseline gap-2">
-                <span className={`text-5xl font-bold tabular-nums leading-none ${hasRatings ? "text-white" : "text-white/30"}`}>{loading && !summary ? "..." : hasRatings ? average.toFixed(1) : "None"}</span>
-                {hasRatings ? <span className="text-sm text-white/50">/ 5 · {avgTone.word}</span> : null}
-              </p>
-              {bands.rated ? (
-                <>
-                  <div className="mt-3 flex h-2 overflow-hidden rounded-full bg-white/10" aria-hidden>
-                    <span className="bg-emerald-400" style={{ width: `${pct(bands.strong, bands.rated)}%` }} />
-                    <span className="bg-amber-300" style={{ width: `${pct(bands.fair, bands.rated)}%` }} />
-                    <span className="bg-rose-400" style={{ width: `${pct(bands.weak, bands.rated)}%` }} />
-                  </div>
-                  <p className="m-0 mt-1.5 text-[11px] text-white/50">
-                    {plural(bands.rated, "rated trip", "rated trips")}: <span className="text-emerald-300">{bands.strong} strong</span> · <span className="text-amber-200">{bands.fair} fair</span> · <span className="text-rose-300">{bands.weak} weak</span>
-                  </p>
-                </>
-              ) : (
-                <p className="m-0 mt-2 text-[11px] text-white/45">Scores appear once travellers rate their trip.</p>
-              )}
-            </div>
-
-            {/* Engagement funnel */}
-            <ol className="m-0 grid list-none grid-cols-2 gap-x-4 gap-y-4 p-0 sm:grid-cols-4">
-              {funnel.map((f) => (
-                <li key={f.label} className="min-w-0">
-                  <p className="m-0 text-[10px] font-bold uppercase tracking-[0.12em] text-white/45">{f.label}</p>
-                  <p className="m-0 mt-1.5 text-2xl font-bold tabular-nums leading-none text-white">
-                    {loading && !summary ? "..." : f.value}
-                    {f.of != null ? <span className="ml-1 text-sm font-medium text-white/40">/ {f.of}</span> : null}
-                  </p>
-                  {f.of != null ? (
-                    <span className="mt-2 block h-1 overflow-hidden rounded-full bg-white/10"><span className="block h-full rounded-full bg-emerald-400" style={{ width: `${pct(f.value, f.of)}%` }} /></span>
-                  ) : null}
-                  <p className="m-0 mt-1.5 text-[11px] text-white/45">{f.note}</p>
-                </li>
-              ))}
-            </ol>
-          </div>
-        </div>
-      </section>
+      <DeskHeader title="Tour experience" flow={facts} busy={loading} onRefresh={() => void load()} links={[{ href: "/admin/agents/tour-bookings", label: "Tour commerce" }, { href: "/admin/agents/tour-operators", label: "Tour operators" }]}
+        foot={bands.rated ? <><p><b>{bands.rated}</b> rated {bands.rated === 1 ? "trip" : "trips"}</p><DeskSplit parts={[{ name: "strong", count: bands.strong, tone: "deep" }, { name: "fair", count: bands.fair, tone: "olive" }, { name: "weak", count: bands.weak, tone: "orange" }]} /></> : null} />
 
       {error ? (
         <div role="alert" className="flex items-start gap-2 rounded-xl border border-solid border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">

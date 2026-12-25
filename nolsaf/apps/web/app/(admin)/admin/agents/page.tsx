@@ -7,7 +7,8 @@
 import { useEffect, useState, useCallback, useRef } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
-import { AlertCircle, ChevronRight, ExternalLink, Loader2, RefreshCw, Search, Star, X } from "lucide-react";
+import { AlertCircle, ChevronRight, Loader2, RefreshCw, Search, Star, X } from "lucide-react";
+import DeskHeader, { DeskTabs } from "@/components/admin/DeskHeader";
 import apiClient from "@/lib/apiClient";
 import { useAdminHref } from "@/lib/adminRecordRefs";
 
@@ -138,7 +139,7 @@ export default function AdminAgentsPage() {
   useEffect(() => { setPage(1); }, [status, level, areasOfOperation, languages, debouncedQ]);
 
   // Roster totals for the header cards, independent of the filters below.
-  const [rosterCounts, setRosterCounts] = useState({ loaded: false, all: 0, ACTIVE: 0, INACTIVE: 0, SUSPENDED: 0, available: 0 });
+  const [rosterCounts, setRosterCounts] = useState({ loaded: false, failed: false, all: 0, ACTIVE: 0, INACTIVE: 0, SUSPENDED: 0, available: 0 });
   const loadRosterCounts = useCallback(async () => {
     try {
       const count = (params: Record<string, string>) =>
@@ -150,9 +151,9 @@ export default function AdminAgentsPage() {
         count({ status: "SUSPENDED" }),
         count({ status: "ACTIVE", available: "true" }),
       ]);
-      setRosterCounts({ loaded: true, all, ACTIVE: active, INACTIVE: inactive, SUSPENDED: suspended, available });
+      setRosterCounts({ loaded: true, failed: false, all, ACTIVE: active, INACTIVE: inactive, SUSPENDED: suspended, available });
     } catch {
-      setRosterCounts((c) => ({ ...c, loaded: true }));
+      setRosterCounts((c) => ({ ...c, loaded: true, failed: true }));
     }
   }, []);
   useEffect(() => { void loadRosterCounts(); }, [loadRosterCounts]);
@@ -182,53 +183,10 @@ export default function AdminAgentsPage() {
   return (
     <div id="tour-companies" className="w-full min-w-0 space-y-4">
       <style>{`#tour-companies, #tour-companies * { box-sizing: border-box; }`}</style>
-      {/* Header: the roster at a glance; each status card filters the list */}
-      <section className="relative overflow-hidden rounded-2xl bg-[#0b2420] text-white">
-        <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(120%_140%_at_100%_0%,rgba(16,185,129,0.18)_0%,rgba(11,36,32,0)_55%)]" aria-hidden />
-        <div className="relative px-5 py-5 sm:px-6 sm:py-6">
-          <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-            <div className="min-w-0">
-              <p className="m-0 text-[11px] font-semibold uppercase tracking-[0.18em] text-emerald-300/80">Company operations</p>
-              <h1 className="m-0 mt-1 text-xl font-bold tracking-tight text-white sm:text-2xl">Tour companies</h1>
-              <p className="m-0 mt-1 max-w-2xl text-sm text-white/60">Every hired tour company: status, tier, workload and documents. New companies join through hiring.</p>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <Link href="/admin/management/careers?tab=applications" className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-solid border-white/15 bg-white/[0.06] px-3 text-xs font-semibold text-white/85 no-underline transition-colors hover:bg-white/[0.12] hover:text-white hover:no-underline">
-                <ExternalLink className="h-3.5 w-3.5" aria-hidden /> Hire via applications
-              </Link>
-              <button type="button" onClick={() => { void load(); void loadRosterCounts(); }} aria-label="Refresh tour companies" title="Refresh" className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg border border-solid border-white/15 bg-white/[0.06] text-white/85 transition-colors hover:bg-white/[0.12]">
-                <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} aria-hidden />
-              </button>
-            </div>
-          </div>
-
-          <div className="mt-6 grid grid-cols-2 gap-2 lg:grid-cols-4">
-            {([
-              ["", "All companies", rosterCounts.all, "Hired through applications", "bg-white/60"],
-              ["ACTIVE", "Active", rosterCounts.ACTIVE, `${rosterCounts.available} taking new work`, "bg-emerald-400"],
-              ["INACTIVE", "Inactive", rosterCounts.INACTIVE, "Not assigned work", "bg-white/30"],
-              ["SUSPENDED", "Suspended", rosterCounts.SUSPENDED, rosterCounts.SUSPENDED ? "Review before restoring" : "No one suspended", "bg-rose-400"],
-            ] as const).map(([value, label, count, note, dot]) => {
-              const on = status === value;
-              return (
-                <button
-                  key={value || "all"}
-                  type="button"
-                  onClick={() => setStatus(value)}
-                  aria-pressed={on}
-                  className={`min-w-0 cursor-pointer rounded-xl border border-solid p-3 text-left transition ${on ? "border-white/50 bg-white/[0.12]" : value === "SUSPENDED" && count ? "border-rose-300/30 bg-rose-400/[0.06] hover:bg-rose-400/[0.1]" : "border-white/10 bg-white/[0.04] hover:bg-white/[0.08]"}`}
-                >
-                  <span className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.12em] text-white/55">
-                    <span className={`h-1.5 w-1.5 rounded-full ${dot}`} aria-hidden /> {label}
-                  </span>
-                  <span className={`mt-2 block text-2xl font-bold tabular-nums leading-none ${count ? "text-white" : "text-white/30"}`}>{rosterCounts.loaded ? count : "..."}</span>
-                  <span className="mt-1 block truncate text-[11px] text-white/45">{note}</span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      </section>
+      <DeskHeader title="Tour companies" busy={loading} onRefresh={() => { void load(); void loadRosterCounts(); }} links={[{ href: "/admin/management/careers?tab=applications", label: "Hire through applications" }]}>
+        <DeskTabs label="Status" tabs={([["", "All", rosterCounts.all], ["ACTIVE", "Active", rosterCounts.ACTIVE], ["INACTIVE", "Inactive", rosterCounts.INACTIVE], ["SUSPENDED", "Suspended", rosterCounts.SUSPENDED]] as const).map(([value, name, count]) => ({ name, count: rosterCounts.loaded ? (rosterCounts.failed ? "?" : String(count)) : "...", on: status === value, need: value === "SUSPENDED" && count > 0, onPick: () => setStatus(value) }))} />
+        {rosterCounts.loaded && !rosterCounts.failed ? <small>{rosterCounts.available} taking new work</small> : null}
+      </DeskHeader>
 
       {/* Filter bar */}
       <section className="min-w-0 rounded-2xl border border-solid border-neutral-200 bg-white">
@@ -332,7 +290,7 @@ export default function AdminAgentsPage() {
             <p className="m-0 mt-1 text-xs text-neutral-500">{filtering ? "Try a broader search or clear the filters." : "Companies appear here once an application is marked hired."}</p>
           </div>
         ) : (
-          <div className={`overflow-x-auto transition-opacity ${loading ? "opacity-60" : ""}`}>
+          <div className={`relative overflow-x-auto transition-opacity ${loading ? "opacity-60" : ""}`}>
             <table className="w-full min-w-[1080px] border-collapse text-left text-xs">
               <thead>
                 <tr className="border-0 border-b border-solid border-neutral-100">

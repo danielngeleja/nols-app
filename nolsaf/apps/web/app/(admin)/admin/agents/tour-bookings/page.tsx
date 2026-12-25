@@ -10,17 +10,19 @@ import {
   Building2,
   CheckCircle2,
   ChevronDown,
-  ChevronRight,
   ChevronsUpDown,
   ChevronUp,
   Eye,
   EyeOff,
   PackageCheck,
-  RefreshCw,
+  MapPinCheck,
   Search,
-  ShieldCheck,
+  Send,
+  ShoppingCart,
+  Wallet,
   X,
 } from "lucide-react";
+import DeskHeader, { DeskNext, DeskSplit, type SplitPart } from "@/components/admin/DeskHeader";
 import apiClient from "@/lib/apiClient";
 import DatePickerField from "@/components/DatePickerField";
 
@@ -805,10 +807,10 @@ export default function AdminAgentsTourBookingsPage() {
   const jPaidOut = journey?.paidOut.count ?? 0;
   const rateOf = (part: number, whole: number) => (whole > 0 ? Math.min(100, Math.round((part / whole) * 100)) : null);
   const journeyStages = [
-    { key: "started", label: "Checkout started", count: jStarted, amount: journey?.started.amount ?? 0, note: "Value of every checkout", dot: "bg-white/50" },
-    { key: "paid", label: "Paid", count: jPaid, amount: journey?.paid.amount ?? 0, note: "Collected, after refunds", dot: "bg-emerald-400" },
-    { key: "done", label: "Trip done", count: jDone, amount: journey?.completed.amount ?? 0, note: "Paid trips completed", dot: "bg-teal-300" },
-    { key: "paidout", label: "Payout sent", count: jPaidOut, amount: journey?.paidOut.amount ?? 0, note: "Sent to operators", dot: "bg-violet-300" },
+    { key: "started", Icon: ShoppingCart, name: "Checkout started", of: "", count: jStarted, amount: journey?.started.amount ?? 0 },
+    { key: "paid", Icon: Wallet, name: "Paid", of: "checkouts", count: jPaid, amount: journey?.paid.amount ?? 0 },
+    { key: "done", Icon: MapPinCheck, name: "Trip done", of: "paid", count: jDone, amount: journey?.completed.amount ?? 0 },
+    { key: "paidout", Icon: Send, name: "Payout sent", of: "trips done", count: jPaidOut, amount: journey?.paidOut.amount ?? 0 },
   ];
   const journeyHops = [
     {
@@ -837,12 +839,12 @@ export default function AdminAgentsTourBookingsPage() {
     return worst as number | null;
   })();
   const refundedAfterPaying = Math.max(0, jStarted - jPaid - (journey?.unpaidOpen.count ?? 0) - (journey?.cancelledBeforePayment ?? 0));
-  const journeySplit = [
-    { key: "paid", label: "Paid", count: jPaid, bar: "bg-emerald-400" },
-    { key: "open", label: "Still unpaid", count: journey?.unpaidOpen.count ?? 0, bar: "bg-amber-400" },
-    { key: "abandoned", label: "Abandoned before paying", count: journey?.cancelledBeforePayment ?? 0, bar: "bg-rose-400" },
-    { key: "refunded", label: "Refunded or cancelled after paying", count: refundedAfterPaying, bar: "bg-violet-300" },
-  ].filter((s) => s.count > 0).map((s) => ({ ...s, pct: jStarted > 0 ? (s.count / jStarted) * 100 : 0 }));
+  const journeySplit = ([
+    { name: "paid", count: jPaid, tone: "deep" },
+    { name: "still unpaid", count: journey?.unpaidOpen.count ?? 0, tone: "grey" },
+    { name: "abandoned", count: journey?.cancelledBeforePayment ?? 0, tone: "orange" },
+    { name: "refunded or cancelled after paying", count: refundedAfterPaying, tone: "blue" },
+  ] as SplitPart[]).filter((s) => s.count > 0);
   const oldestUnpaidDays = journey?.unpaidOpen.oldestAt
     ? Math.max(0, Math.floor((Date.now() - new Date(journey.unpaidOpen.oldestAt).getTime()) / 86_400_000))
     : null;
@@ -874,100 +876,22 @@ export default function AdminAgentsTourBookingsPage() {
     ? `Showing the latest ${loadedInBucket} of ${allTimeInBucket}.`
     : "";
 
-  const HERO_BUTTON =
-    "inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border border-solid border-white/15 bg-white/[0.06] px-3 text-xs font-semibold text-white/85 no-underline transition-colors hover:bg-white/[0.12] hover:text-white hover:no-underline";
 
   return (
     <div id="tour-commerce" className="space-y-4 min-w-0 w-full">
       {/* Preflight is disabled in this project; scope border-box so w-full pieces don't overflow */}
       <style>{`#tour-commerce, #tour-commerce * { box-sizing: border-box; }`}</style>
 
-      {/* Header: the booking journey, from checkout to the operator being paid */}
-      <section className="relative overflow-hidden rounded-2xl bg-[#0b2420] text-white">
-        <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(80%_120%_at_0%_100%,rgba(16,185,129,0.14)_0%,rgba(11,36,32,0)_60%)]" aria-hidden />
-        <div className="relative px-5 pb-2 pt-5 sm:px-6 sm:pt-6">
-          <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-            <div className="min-w-0">
-              <p className="m-0 text-[11px] font-semibold uppercase tracking-[0.18em] text-emerald-300/80">Agents module</p>
-              <h1 className="m-0 mt-1 text-xl font-bold tracking-tight text-white sm:text-2xl">Tour commerce</h1>
-              <p className="m-0 mt-1 max-w-2xl text-sm text-white/60">Where tour bookings travel, and where they stop. All time.</p>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <Link href="/admin/agents/tour-operators" className={HERO_BUTTON}><Building2 className="h-3.5 w-3.5" aria-hidden /> Tour operators</Link>
-              <Link href="/admin/agents/tour-experience" className={HERO_BUTTON}><ShieldCheck className="h-3.5 w-3.5" aria-hidden /> Tour experience</Link>
-              <button type="button" onClick={() => void load()} aria-disabled={loading} title="Refresh tour commerce" aria-label="Refresh tour commerce" className={`${HERO_BUTTON} w-9 px-0`}>
-                <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} aria-hidden />
-              </button>
-            </div>
-          </div>
-
-          {/* Stages with the hand-off rate between each pair */}
-          <ol className="m-0 mt-6 grid list-none grid-cols-2 gap-x-3 gap-y-5 p-0 lg:grid-cols-4 lg:gap-0">
-            {journeyStages.map((stage, i) => {
-              const hop = i > 0 ? journeyHops[i - 1] : null;
-              const isLeak = hop != null && leakIndex === i - 1;
-              return (
-                <li key={stage.key} className="relative min-w-0 lg:pl-6 lg:first:pl-0">
-                  {hop ? (
-                    <span
-                      className={`absolute -top-3 left-0 hidden -translate-x-1/2 items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold tabular-nums lg:inline-flex ${isLeak ? "bg-rose-500/20 text-rose-200 ring-1 ring-rose-400/40" : "bg-white/10 text-white/70"}`}
-                      title={`${hop.rate == null ? "Nothing reached" : `${hop.rate}% of`} ${journeyStages[i - 1].label.toLowerCase()} moved on`}
-                    >
-                      <ChevronRight className="h-3 w-3" aria-hidden /> {hop.rate == null ? "None" : `${hop.rate}%`}
-                    </span>
-                  ) : null}
-                  {i > 0 ? <span className="absolute bottom-1 left-0 top-1 hidden w-px bg-white/10 lg:block" aria-hidden /> : null}
-                  <p className="m-0 flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.14em] text-white/45">
-                    <span className={`h-1.5 w-1.5 rounded-full ${stage.dot}`} aria-hidden /> {stage.label}
-                  </p>
-                  <p className={`m-0 mt-2 text-3xl font-bold tabular-nums leading-none ${stage.count ? "text-white" : "text-white/30"}`}>{loading && !summary ? "..." : stage.count}</p>
-                  <p className={`m-0 mt-1.5 text-xs tabular-nums ${stage.count ? "text-white/70" : "text-white/30"}`}>{money(stage.amount, currency)}</p>
-                  <p className="m-0 mt-0.5 text-[11px] text-white/40">{stage.note}</p>
-                </li>
-              );
-            })}
-          </ol>
-
-          {/* Where every checkout ended up */}
-          {journey && journey.started.count > 0 ? (
-            <div className="mt-6">
-              <div className="flex h-2.5 overflow-hidden rounded-full bg-white/10" aria-hidden>
-                {journeySplit.map((seg) => (
-                  <span key={seg.key} className={`${seg.bar} transition-all duration-700`} style={{ width: `${seg.pct}%` }} title={`${seg.label}: ${seg.count}`} />
-                ))}
-              </div>
-              <p className="m-0 mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-white/55">
-                {journeySplit.map((seg) => (
-                  <span key={seg.key} className="inline-flex items-center gap-1.5">
-                    <span className={`h-2 w-2 rounded-full ${seg.bar}`} aria-hidden /> {seg.label} <span className="font-semibold tabular-nums text-white/85">{seg.count}</span>
-                  </span>
-                ))}
-              </p>
-            </div>
-          ) : null}
-
-          {/* The one sentence an admin needs */}
-          <div className="mt-5 flex flex-col gap-3 border-0 border-t border-solid border-white/10 py-3.5 sm:flex-row sm:items-center sm:justify-between">
-            <p className="m-0 text-sm text-white/70">
-              {!journey || journey.started.count === 0 ? (
-                "No traveller has started a tour checkout yet."
-              ) : leakIndex != null ? (
-                <>
-                  <span className="font-semibold text-rose-200">Biggest leak: {journeyHops[leakIndex].label}.</span>{" "}
-                  {journeyHops[leakIndex].text}
-                </>
-              ) : (
-                <span className="text-emerald-200">Every stage is moving. No step is losing most of its bookings.</span>
-              )}
-            </p>
-            {journey && journey.unpaidOpen.count > 0 ? (
-              <button type="button" onClick={() => jumpTo("tour-bookings-table", () => switchBookingBucket("DRAFT"))} className={`${HERO_BUTTON} shrink-0`}>
-                {journey.unpaidOpen.count} unpaid{oldestUnpaidDays != null ? `, oldest ${oldestUnpaidDays} ${oldestUnpaidDays === 1 ? "day" : "days"}` : ""} <ArrowRight className="h-3.5 w-3.5" aria-hidden />
-              </button>
-            ) : null}
-          </div>
-        </div>
-      </section>
+      <DeskHeader title="Tour commerce" busy={loading} onRefresh={() => void load()} links={[{ href: "/admin/agents/tour-operators", label: "Tour operators" }, { href: "/admin/agents/tour-experience", label: "Tour experience" }]}
+        flow={journeyStages.map(({ key, of, amount, count, ...stage }, i) => {
+          const rate = i ? journeyHops[i - 1].rate : null;
+          return { ...stage, level: jStarted ? count / jStarted : 0, need: leakIndex === i - 1 && i > 0, value: journey ? String(count) : loading ? "..." : "Not read", detail: [rate == null ? "" : `${rate}% of ${of}`, amount ? money(amount, currency) : ""].filter(Boolean).join(", ") || "none yet" };
+        })}
+        foot={journey ? <>
+          {jStarted ? <DeskSplit parts={journeySplit} /> : <p>No traveller has started a tour checkout yet.</p>}
+          {leakIndex === 2 ? <p data-need>{journeyHops[2].text}</p> : null}
+          {journey.unpaidOpen.count > 0 ? <DeskNext onPick={() => jumpTo("tour-bookings-table", () => switchBookingBucket("DRAFT"))}>See the unpaid{oldestUnpaidDays != null ? `, oldest ${oldestUnpaidDays} ${oldestUnpaidDays === 1 ? "day" : "days"}` : ""}</DeskNext> : null}
+        </> : null} />
 
       {error ? (
         <div className="flex items-start gap-2.5 rounded-xl border border-solid border-red-200 bg-red-50 p-3.5 text-sm font-medium text-red-700" role="alert">
@@ -1291,7 +1215,7 @@ export default function AdminAgentsTourBookingsPage() {
           {loadedWindowNote ? <span className="text-neutral-400">{loadedWindowNote}</span> : null}
         </p>
 
-        <div className="overflow-x-auto">
+        <div className="relative overflow-x-auto">
           <table className="w-full min-w-[1150px] border-collapse text-left text-xs">
             <thead>
               <tr className="border-0 border-y border-solid border-neutral-100">

@@ -4,6 +4,8 @@ import { blockImpersonated, requireAuth, requireRole } from "../middleware/auth.
 import { requireAdminFinanceGrant } from "../middleware/financeGrant.js";
 import { extractPaymentMetadata, extractRecordedPayerAccount, formatPaymentExportTimestamp, maskPaymentAccount } from "../lib/adminPaymentsView.js";
 import { plainCell } from "../lib/csv.js";
+import { claimsToSend, countLost, KINDS, OPEN_PAYOUTS, PERIODS, readDesk, VIEWS } from "../lib/paymentDesk.js";
+import { z } from "zod";
 
 const router = Router();
 
@@ -82,142 +84,149 @@ router.use(
   requireRole("ADMIN") as unknown as RequestHandler
 );
 
-// GET /admin/payments/invoices?tab=waiting|paid&q=&page=&pageSize=
-// Returns invoices based on status: APPROVED (waiting) or PAID (paid history)
-router.get("/invoices", async (req, res) => {
+const deskAsk = z.object({
+  view: z.enum(VIEWS).default("IN"),
+  period: z.enum(PERIODS).default("all"),
+  kind: z.enum(KINDS).optional(),
+  q: z.string().trim().max(80).default(""),
+  page: z.coerce.number().int().min(1).max(200).default(1),
+});
+const DESK_SIZE = 10;
+const MAX_EXPORT = 5000;
+
+// GET /admin/payments/desk?view=IN|SEND|SENT|LOST&period=&kind=&q=&page= : the Payments page.
+router.get("/desk", async (req, res) => {
+  const ask = deskAsk.safeParse(req.query);
+  if (!ask.success) return res.status(400).json({ error: "Invalid filters" });
   try {
-    const { tab = "waiting", q, page = "1", pageSize = "50" } = req.query as any;
-    
-    const where: any = {};
-    
-    // Filter by tab: "waiting" = APPROVED invoices, "paid" = PAID invoices
-    if (tab === "waiting") {
-      where.status = "APPROVED";
-    } else if (tab === "paid") {
-      where.status = "PAID";
-    }
-
-    // Search query
-    if (q && String(q).trim() !== '') {
-      const searchTerm = String(q).trim();
-      where.OR = [
-        { invoiceNumber: { contains: searchTerm } },
-        { receiptNumber: { contains: searchTerm } },
-        { paymentRef: { contains: searchTerm } },
-        { owner: { name: { contains: searchTerm } } },
-        { owner: { email: { contains: searchTerm } } },
-        { booking: { property: { title: { contains: searchTerm } } } },
-      ];
-    }
-
-    const skip = (Number(page) - 1) * Number(pageSize);
-    const take = Math.min(Number(pageSize), 100);
-
-    const [items, total] = await Promise.all([
-      prisma.invoice.findMany({
-        where,
-        include: {
-          owner: {
-            select: { id: true, name: true, email: true, phone: true },
-          },
-          booking: {
-            include: {
-              property: {
-                select: { id: true, title: true, type: true },
-              },
-            },
-          },
-          approvedByUser: {
-            select: { id: true, name: true },
-          },
-          paymentEvents: {
-            where: { status: "SUCCESS" },
-            orderBy: { id: "desc" },
-            take: 1,
-            select: {
-              id: true,
-              provider: true,
-              eventId: true,
-              amount: true,
-              currency: true,
-              status: true,
-              phone: true,
-              createdAt: true,
-              payload: true, // Include payload to extract account info
-            },
-          },
-        },
-        orderBy: tab === "paid" ? { paidAt: "desc" } : { approvedAt: "desc" },
-        skip,
-        take,
-      }),
-      prisma.invoice.count({ where }),
-    ]);
-
-    const transfers = await ownerPayoutTransfers(items.filter((inv) => isOwnerPayoutInvoice(inv.invoiceNumber)).map((inv) => inv.id));
-
-    // Transform to payment-like format
-    const transformed = items.map((inv) => {
-      const payout = isOwnerPayoutInvoice(inv.invoiceNumber);
-      const paymentEvent = payout ? null : inv.paymentEvents?.[0] || null;
-      const payoutTransfers = payout ? transfers.get(inv.id) ?? [] : [];
-      // The transfer that actually paid the owner, else the latest attempt.
-      const settled = payoutTransfers.filter((t) => t.status === "PAID").at(-1) ?? payoutTransfers.at(-1) ?? null;
-      const accountNumber = payout ? settled?.account ?? null : maskPaymentAccount(extractRecordedPayerAccount(inv, paymentEvent));
-      const metadata = payout
-        ? { bankName: null, providerReference: settled?.providerReference ?? null }
-        : extractPaymentMetadata(paymentEvent?.payload, inv.checkoutSessionId);
-
-      return {
-        id: inv.id,
-        invoiceId: inv.id,
-        invoiceNumber: inv.invoiceNumber || `INV-${inv.id}`,
-        kind: payout ? "OWNER_PAYOUT" : "GUEST_PAYMENT",
-        receiptNumber: inv.receiptNumber,
-        issuedAt: inv.issuedAt,
-        ...metadata,
-        date: tab === "paid" ? (inv.paidAt || inv.updatedAt) : (inv.approvedAt || inv.updatedAt),
-        // A guest payment shows what the guest paid; an owner payout shows what the owner is paid.
-        amount: Number(payout ? inv.netPayable ?? inv.total ?? 0 : inv.total ?? 0),
-        guestPaid: Number(inv.total ?? 0),
-        ownerShare: inv.netPayable == null ? null : Number(inv.netPayable),
-        commission: inv.commissionAmount == null ? null : Number(inv.commissionAmount),
-        transfers: payoutTransfers,
-        currency: "TZS", // Default, can be extended if needed
-        status: inv.status,
-        owner: {
-          id: inv.owner.id,
-          name: inv.owner.name,
-          email: inv.owner.email,
-          phone: inv.owner.phone,
-        },
-        property: inv.booking?.property ? {
-          id: inv.booking.property.id,
-          title: inv.booking.property.title,
-          type: inv.booking.property.type,
-        } : null,
-        paymentMethod: payout ? settled?.method ?? inv.paymentMethod ?? null : inv.paymentMethod || paymentEvent?.provider || null,
-        paymentRef: inv.paymentRef,
-        accountNumber: accountNumber, // Add account number
-        approvedBy: inv.approvedByUser ? {
-          id: inv.approvedByUser.id,
-          name: inv.approvedByUser.name,
-        } : null,
-        approvedAt: inv.approvedAt,
-        paidAt: inv.paidAt,
-        paymentEvent: paymentEvent ? {
-          provider: paymentEvent.provider,
-          eventId: paymentEvent.eventId,
-          status: paymentEvent.status,
-          createdAt: paymentEvent.createdAt,
-        } : null,
-      };
-    });
-
-    res.json({ total, page: Number(page), pageSize: take, items: transformed });
+    res.set("Cache-Control", "private, no-store");
+    return res.json({ ...(await readDesk(prisma, { ...ask.data, size: DESK_SIZE })), page: ask.data.page, pageSize: DESK_SIZE });
   } catch (err: any) {
-    console.error("Error in GET /admin/payments/invoices:", err);
-    res.status(500).json({ error: "Internal server error" });
+    console.error("Error in GET /admin/payments/desk:", err);
+    return res.status(500).json({ error: "Could not read the payments" });
+  }
+});
+
+// GET /admin/payments/invoices/:id : one guest bill or owner claim, for its receipt card.
+router.get("/invoices/:id", async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: "Invalid record" });
+  try {
+    const inv = await prisma.invoice.findUnique({
+      where: { id },
+      include: {
+        owner: {
+          select: { id: true, name: true, email: true, phone: true },
+        },
+        booking: {
+          include: {
+            property: {
+              select: { id: true, title: true, type: true },
+            },
+          },
+        },
+        approvedByUser: {
+          select: { id: true, name: true },
+        },
+        paymentEvents: {
+          where: { status: "SUCCESS" },
+          orderBy: { id: "desc" },
+          take: 1,
+          select: {
+            id: true,
+            provider: true,
+            eventId: true,
+            amount: true,
+            currency: true,
+            status: true,
+            phone: true,
+            createdAt: true,
+            payload: true, // Include payload to extract account info
+          },
+        },
+      },
+    });
+    if (!inv) return res.status(404).json({ error: "Record not found" });
+    const payout = isOwnerPayoutInvoice(inv.invoiceNumber);
+    const paymentEvent = payout ? null : inv.paymentEvents?.[0] || null;
+    const payoutTransfers = payout ? (await ownerPayoutTransfers([inv.id])).get(inv.id) ?? [] : [];
+    // The transfer that actually paid the owner, else the latest attempt.
+    const settled = payoutTransfers.filter((t) => t.status === "PAID").at(-1) ?? payoutTransfers.at(-1) ?? null;
+    const accountNumber = payout ? settled?.account ?? null : maskPaymentAccount(extractRecordedPayerAccount(inv, paymentEvent));
+    const metadata = payout
+      ? { bankName: null, providerReference: settled?.providerReference ?? null }
+      : extractPaymentMetadata(paymentEvent?.payload, inv.checkoutSessionId);
+
+    return res.json({
+      id: inv.id,
+      invoiceId: inv.id,
+      invoiceNumber: inv.invoiceNumber || `INV-${inv.id}`,
+      kind: payout ? "OWNER_PAYOUT" : "GUEST_PAYMENT",
+      receiptNumber: inv.receiptNumber,
+      issuedAt: inv.issuedAt,
+      ...metadata,
+      date: inv.paidAt || inv.approvedAt || inv.updatedAt,
+      // A guest payment shows what the guest paid; an owner payout shows what the owner is paid.
+      amount: Number(payout ? inv.netPayable ?? inv.total ?? 0 : inv.total ?? 0),
+      guestPaid: Number(inv.total ?? 0),
+      ownerShare: inv.netPayable == null ? null : Number(inv.netPayable),
+      commission: inv.commissionAmount == null ? null : Number(inv.commissionAmount),
+      transfers: payoutTransfers,
+      currency: "TZS", // Default, can be extended if needed
+      status: inv.status,
+      owner: {
+        id: inv.owner.id,
+        name: inv.owner.name,
+        email: inv.owner.email,
+        phone: inv.owner.phone,
+      },
+      property: inv.booking?.property ? {
+        id: inv.booking.property.id,
+        title: inv.booking.property.title,
+        type: inv.booking.property.type,
+      } : null,
+      paymentMethod: payout ? settled?.method ?? inv.paymentMethod ?? null : inv.paymentMethod || paymentEvent?.provider || null,
+      paymentRef: inv.paymentRef,
+      accountNumber: accountNumber, // Add account number
+      approvedBy: inv.approvedByUser ? {
+        id: inv.approvedByUser.id,
+        name: inv.approvedByUser.name,
+      } : null,
+      approvedAt: inv.approvedAt,
+      paidAt: inv.paidAt,
+      paymentEvent: paymentEvent ? {
+        provider: paymentEvent.provider,
+        eventId: paymentEvent.eventId,
+        status: paymentEvent.status,
+        createdAt: paymentEvent.createdAt,
+      } : null,
+    });
+  } catch (err: any) {
+    console.error("Error in GET /admin/payments/invoices/:id:", err);
+    return res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+// POST /admin/payments/events/:id/dealt { note } : money with no booking, or the wrong amount, that a person has settled.
+// It leaves the "no owner" list and nothing else: no booking is paid and no money moves here.
+router.post("/events/:id/dealt", blockImpersonated as RequestHandler, requireAdminFinanceGrant as RequestHandler, async (req, res) => {
+  const id = Number(req.params.id), note = String(req.body?.note ?? "").trim().slice(0, 500);
+  if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: "Invalid payment" });
+  if (note.length < 10) return res.status(400).json({ error: "Write what you did, at least 10 letters." });
+  try {
+    const { ids } = await countLost(prisma);
+    if (!ids.includes(id)) return res.status(409).json({ error: "This payment is no longer waiting." });
+    const adminId = Number((req as any).user?.id);
+    await prisma.$transaction(async (tx) => {
+      const row = await tx.paymentEvent.findUniqueOrThrow({ where: { id }, select: { payload: true, eventId: true, amount: true, currency: true } });
+      const payload = row.payload && typeof row.payload === "object" && !Array.isArray(row.payload) ? row.payload as Record<string, unknown> : {};
+      await tx.paymentEvent.update({ where: { id }, data: { payload: { ...payload, dealt: { at: new Date().toISOString(), by: adminId, note } } as any } });
+      await tx.adminAudit.create({ data: { adminId, targetUserId: null, action: "PAYMENT_DEALT_WITH", details: { paymentEventId: id, providerReference: row.eventId, amount: String(row.amount), currency: row.currency, note } } });
+    });
+    return res.json({ ok: true });
+  } catch (err: any) {
+    console.error("Error in POST /admin/payments/events/:id/dealt:", err);
+    return res.status(500).json({ error: "Could not save this" });
   }
 });
 
@@ -232,17 +241,7 @@ router.get("/events", async (req, res) => {
   // NRMS token was advanced, so they need a human. Without this filter they were
   // only findable by scrolling the full event list.
   if (String(tab || "") === "unmatched") {
-    const rows = await prisma.$queryRaw<Array<{ id: number }>>`
-      SELECT id FROM payment_events
-      WHERE status = 'SUCCESS'
-        AND invoiceId IS NULL
-        AND tourBookingId IS NULL
-        AND groupBookingId IS NULL
-        AND JSON_EXTRACT(payload, '$.nrmsToken') IS NULL
-      ORDER BY id DESC
-      LIMIT 5000
-    `;
-    where.id = { in: rows.map((row) => Number(row.id)) };
+    where.id = { in: (await countLost(prisma)).unmatched };
   }
 
   // tab=variance: settled or held payments whose amount did not match what was
@@ -301,33 +300,23 @@ router.get("/events/:id", async (req, res) => {
 // GET /admin/payments/summary
 router.get("/summary", async (_req, res) => {
   try {
-    const [waitingCount, paidCount, nrmsPayable, nrmsPaid, payoutOpen, payoutPaid, unmatchedRows, variance] = await Promise.all([
-      prisma.invoice.count({ where: { status: "APPROVED" } }),
-      prisma.invoice.count({ where: { status: "PAID" } }),
+    const [toSend, paidCount, nrmsPayable, nrmsPaid, payoutOpen, payoutPaid, lost] = await Promise.all([
+      claimsToSend(prisma),
+      prisma.invoice.count({ where: { status: "PAID", invoiceNumber: { startsWith: "OINV-" } } }),
       prisma.nrmsBillingStatement.count({ where: { status: "PAYABLE" } }),
       prisma.nrmsBillingStatement.count({ where: { status: "PAID" } }),
-      prisma.disbursement.count({ where: { status: { in: ["REQUESTED", "APPROVED", "BATCHED", "AUTHORIZED", "SUBMITTED", "PROCESSING", "SECURITY_REVIEW"] } } }),
+      prisma.disbursement.count({ where: { status: { in: OPEN_PAYOUTS } } }),
       prisma.disbursement.count({ where: { status: "PAID" } }),
-      prisma.$queryRaw<Array<{ count: bigint }>>`
-        SELECT COUNT(*) AS count FROM payment_events
-        WHERE status = 'SUCCESS'
-          AND invoiceId IS NULL
-          AND tourBookingId IS NULL
-          AND groupBookingId IS NULL
-          AND JSON_EXTRACT(payload, '$.nrmsToken') IS NULL
-      `,
-      prisma.paymentEvent.count({
-        where: { payload: { path: "$.variance.recordedAt", string_contains: "T" } },
-      }),
+      countLost(prisma),
     ]);
-    const unmatched = Number(unmatchedRows[0]?.count ?? 0);
+    const waitingCount = toSend.length;
     res.json({
       waiting: waitingCount,
       paid: paidCount,
       booking: { waiting: waitingCount, paid: paidCount },
       nrms: { waiting: nrmsPayable, paid: nrmsPaid },
       payouts: { open: payoutOpen, paid: payoutPaid },
-      exceptions: { unmatched, variance, total: unmatched + variance },
+      exceptions: { unmatched: lost.unmatched.length, variance: lost.held.length, total: lost.ids.length },
     });
   } catch (err: any) {
     console.error("Error in GET /admin/payments/summary:", err);
@@ -351,124 +340,15 @@ function toCsv(rows: Array<Record<string, any>>, fields: string[]) {
 // GET /admin/payments/export.csv
 router.get("/export.csv", blockImpersonated as RequestHandler, requireAdminFinanceGrant as RequestHandler, async (req, res) => {
   try {
-    const { tab = "waiting", q, selectedIds } = req.query as any;
-    
-    const where: any = {};
-    
-    // Filter by tab: "waiting" = APPROVED invoices, "paid" = PAID invoices
-    if (tab === "waiting") {
-      where.status = "APPROVED";
-    } else if (tab === "paid") {
-      where.status = "PAID";
-    }
-
-    // If specific IDs are selected, filter by those
-    if (selectedIds) {
-      const ids = String(selectedIds).split(',').map(Number).filter(Boolean);
-      if (ids.length > 0) {
-        where.id = { in: ids };
-      }
-    }
-
-    // Search query
-    if (q && String(q).trim() !== '') {
-      const searchTerm = String(q).trim();
-      where.OR = [
-        { invoiceNumber: { contains: searchTerm } },
-        { receiptNumber: { contains: searchTerm } },
-        { paymentRef: { contains: searchTerm } },
-        { owner: { name: { contains: searchTerm } } },
-        { owner: { email: { contains: searchTerm } } },
-        { booking: { property: { title: { contains: searchTerm } } } },
-      ];
-    }
-
-    const items = await prisma.invoice.findMany({
-      where,
-      include: {
-        owner: { select: { id: true, name: true, email: true, phone: true } },
-        booking: { include: { property: { select: { id: true, title: true, type: true } } } },
-        approvedByUser: { select: { id: true, name: true } },
-        paymentEvents: {
-          where: { status: "SUCCESS" },
-          orderBy: { id: "desc" },
-          take: 1,
-          select: { provider: true, phone: true, payload: true, eventId: true, createdAt: true, status: true },
-        },
-      },
-      orderBy: tab === "paid" ? { paidAt: "desc" } : { approvedAt: "desc" },
-    });
-
-    // Generate CSV
-    const headers = [
-      'Invoice ID',
-      'Invoice Number',
-      'Type',
-      'Receipt Number',
-      'Status',
-      'Status Date (EAT UTC+3)',
-      'Invoice Issued At (EAT UTC+3)',
-      'Amount (TZS)',
-      'Owner Name',
-      'Owner Email',
-      'Owner Phone',
-      'Property Title',
-      'Property Type',
-      'Payment Method',
-      'Bank Name',
-      'Merchant Reference',
-      'Bank / Provider Transaction Reference',
-      'Recorded Payer Account (Masked)',
-      'Provider',
-      'Provider Event ID',
-      'Provider Event Status',
-      'Provider Event At (EAT UTC+3)',
-      'Approved By',
-      'Approved At (EAT UTC+3)',
-      'Paid At (EAT UTC+3)',
-    ];
-
-    const transfers = await ownerPayoutTransfers(items.filter((inv) => isOwnerPayoutInvoice(inv.invoiceNumber)).map((inv) => inv.id));
-
-    const rows = items.map((inv) => {
-      const payout = isOwnerPayoutInvoice(inv.invoiceNumber);
-      const paymentEvent = payout ? null : inv.paymentEvents?.[0] || null;
-      const payoutTransfers = payout ? transfers.get(inv.id) ?? [] : [];
-      const settled = payoutTransfers.filter((t) => t.status === "PAID").at(-1) ?? payoutTransfers.at(-1) ?? null;
-      const accountNumber = payout ? settled?.account ?? null : maskPaymentAccount(extractRecordedPayerAccount(inv, paymentEvent));
-      const date = tab === "paid" ? (inv.paidAt || inv.updatedAt) : (inv.approvedAt || inv.updatedAt);
-      const metadata = payout
-        ? { bankName: null, providerReference: settled?.providerReference ?? null }
-        : extractPaymentMetadata(paymentEvent?.payload, inv.checkoutSessionId);
-
-      return {
-        'Invoice ID': inv.id,
-        'Invoice Number': inv.invoiceNumber || `INV-${inv.id}`,
-        'Type': payout ? 'Owner payout' : 'Guest payment',
-        'Receipt Number': inv.receiptNumber || '',
-        'Status': inv.status,
-        'Status Date (EAT UTC+3)': formatPaymentExportTimestamp(date),
-        'Invoice Issued At (EAT UTC+3)': formatPaymentExportTimestamp(inv.issuedAt),
-        'Amount (TZS)': Number(payout ? inv.netPayable ?? inv.total ?? 0 : inv.total ?? 0),
-        'Owner Name': inv.owner.name || '',
-        'Owner Email': inv.owner.email || '',
-        'Owner Phone': inv.owner.phone || '',
-        'Property Title': inv.booking?.property?.title || '',
-        'Property Type': inv.booking?.property?.type || '',
-        'Payment Method': payout ? settled?.method || inv.paymentMethod || '' : inv.paymentMethod || paymentEvent?.provider || '',
-        'Bank Name': metadata.bankName || '',
-        'Merchant Reference': inv.paymentRef || '',
-        'Bank / Provider Transaction Reference': metadata.providerReference || '',
-        'Recorded Payer Account (Masked)': accountNumber || '',
-        'Provider': paymentEvent?.provider || '',
-        'Provider Event ID': paymentEvent?.eventId || '',
-        'Provider Event Status': paymentEvent?.status || '',
-        'Provider Event At (EAT UTC+3)': formatPaymentExportTimestamp(paymentEvent?.createdAt),
-        'Approved By': inv.approvedByUser?.name || '',
-        'Approved At (EAT UTC+3)': formatPaymentExportTimestamp(inv.approvedAt),
-        'Paid At (EAT UTC+3)': formatPaymentExportTimestamp(inv.paidAt),
-      };
-    });
+    const ask = deskAsk.safeParse(req.query);
+    if (!ask.success) return res.status(400).json({ error: "Invalid filters" });
+    const { items, total } = await readDesk(prisma, { ...ask.data, page: 1, size: MAX_EXPORT });
+    if (total > MAX_EXPORT) return res.status(400).json({ error: `This is ${total.toLocaleString("en-US")} rows. Choose a shorter period.` });
+    const headers = ["Date (EAT UTC+3)", "Kind", "Who", "For", "Currency", "Amount", "Expected", "State", "Method", "Account (masked)", "NoLSAF reference", "Provider reference", "Invoice number", "Receipt number", "Owner"];
+    const rows = items.map((row) => ({
+      "Date (EAT UTC+3)": formatPaymentExportTimestamp(row.at), "Kind": row.kind, "Who": row.who, "For": row.what, "Currency": row.currency, "Amount": row.amount, "Expected": row.expected, "State": row.state,
+      "Method": row.method, "Account (masked)": row.account, "NoLSAF reference": row.reference, "Provider reference": row.providerReference, "Invoice number": row.invoiceNumber, "Receipt number": row.receiptNumber, "Owner": row.owner,
+    }));
 
     const csvContent = toCsv(rows, headers);
 
@@ -478,7 +358,7 @@ router.get("/export.csv", blockImpersonated as RequestHandler, requireAdminFinan
           adminId: Number((req.user as any)?.id) || null,
           targetUserId: null,
           action: "PAYMENTS_CSV_EXPORT",
-          details: { tab, query: q ? String(q).slice(0, 120) : null, selectedCount: selectedIds ? String(selectedIds).split(",").filter(Boolean).length : 0, rows: rows.length },
+          details: { view: ask.data.view, period: ask.data.period, kind: ask.data.kind ?? null, query: ask.data.q || null, rows: rows.length },
         },
       });
     } catch (auditError) {
@@ -486,11 +366,11 @@ router.get("/export.csv", blockImpersonated as RequestHandler, requireAdminFinan
     }
 
     res.setHeader('Content-Type', 'text/csv');
-    res.setHeader('Content-Disposition', `attachment; filename="payments-${tab}-${new Date().toISOString().split('T')[0]}.csv"`);
+    res.setHeader('Content-Disposition', `attachment; filename="payments-${ask.data.view.toLowerCase()}-${new Date().toISOString().split('T')[0]}.csv"`);
     res.send(csvContent);
   } catch (err: any) {
     console.error('Error in GET /admin/payments/export.csv:', err);
-    res.status(500).json({ error: 'Internal server error', message: err?.message || 'Unknown error' });
+    res.status(500).json({ error: 'Internal server error' });
   }
 });
 

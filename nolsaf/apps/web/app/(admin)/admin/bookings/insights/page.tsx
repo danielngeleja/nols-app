@@ -7,11 +7,14 @@
 //   /admin/bookings/insights?region=Dar%20es%20Salaam&days=30
 // Data: GET /api/admin/performance/booking-insights (same query).
 
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { AlertTriangle, ArrowLeft, ArrowRight, Building2, CalendarDays, CreditCard, Eye, Layers, MapPin, Moon, ShieldAlert, Sun, Table2, BarChart3 } from "lucide-react";
+import { ArrowLeft, BarChart3, Building2, CalendarSearch, Eye, MapPin, Table2 } from "lucide-react";
+import PageProblem from "@/components/ui/PageProblem";
 import apiClient from "@/lib/apiClient";
+import type { BookingTry } from "@/lib/bookingTries";
+import Tries from "./Tries";
 
 type Outcome = "RECEIVED" | "PAYING" | "NOT_PAID" | "CANCELLED";
 type Day = { day: string; received: number; paying: number; notPaid: number; cancelled: number };
@@ -49,32 +52,31 @@ type Insights = {
     districts: Array<{ name: string; tried: number; received: number }>;
     types: Array<{ type: string; tried: number; received: number }>;
   };
-  recent?: Array<{ ref: string; createdAt: string; checkIn: string; nights: number; amount: number; outcome: Outcome }>;
+  /** Got at least as far as: started, at payment, paid, arrived. */
+  line: number[];
+  lost: number;
+  tries: BookingTry[];
   seasons?: Seasons;
   truncated: boolean;
 };
 
-// Outcome colours. Validated as a set (dataviz validate_palette.js, light and
-// dark): lightness band, chroma floor, colour-blind and normal-vision separation,
-// 3:1 contrast. Identity is never colour alone: every use has a label beside it.
+// Outcome colours: green shades for money in or coming, orange for lost, grey for cancelled.
+// Told apart by eye and with colour blindness; every use also has its label beside it.
 const OUTCOMES: Array<{ key: Outcome; field: keyof Omit<Day, "day">; label: string; color: string; meaning: string }> = [
-  { key: "RECEIVED", field: "received", label: "Received", color: "#0d9488", meaning: "Paid and confirmed" },
-  { key: "PAYING", field: "paying", label: "Still paying", color: "#2563eb", meaning: "Checkout open or payment processing" },
-  { key: "NOT_PAID", field: "notPaid", label: "Did not pay", color: "#d97706", meaning: "Left before paying, or the payment window closed" },
-  { key: "CANCELLED", field: "cancelled", label: "Cancelled", color: "#9333ea", meaning: "Cancelled after booking" },
+  { key: "RECEIVED", field: "received", label: "Received", color: "#02665e", meaning: "Paid and confirmed" },
+  { key: "PAYING", field: "paying", label: "Still paying", color: "#3fb59b", meaning: "Checkout open or payment processing" },
+  { key: "NOT_PAID", field: "notPaid", label: "Did not pay", color: "#c2410c", meaning: "Left before paying, or the payment window closed" },
+  { key: "CANCELLED", field: "cancelled", label: "Cancelled", color: "#7d8f8a", meaning: "Cancelled after booking" },
 ];
-const OUTCOME_BY_KEY = Object.fromEntries(OUTCOMES.map((o) => [o.key, o])) as Record<Outcome, (typeof OUTCOMES)[number]>;
 const WINDOWS = [7, 30, 90] as const;
 const CHANNEL_LABEL: Record<string, string> = { MNO: "Mobile money", CARD: "Card", BANK: "Bank", NOT_RECORDED: "Not recorded" };
 
-const CARD = "min-w-0 rounded-2xl border border-solid border-neutral-200 bg-white";
-const LABEL = "m-0 text-[11px] font-semibold uppercase tracking-[0.1em] text-neutral-500";
+const CARD = "min-w-0 rounded-[10px] border border-solid border-[#cfe2dc] bg-white";
+const LABEL = "m-0 text-[14px] font-bold text-[#063f3a]";
 const tsh = (v: number) => `TSh ${Math.round(Number(v) || 0).toLocaleString()}`;
 const plural = (n: number, one: string, many: string) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
 const pct = (part: number, whole: number) => (whole > 0 ? Math.round((part / whole) * 100) : 0);
 const humanize = (v: string) => String(v || "").split(/_+/).filter(Boolean).map((t, i) => (i === 0 ? t.charAt(0) + t.slice(1).toLowerCase() : t.toLowerCase())).join(" ");
-const eatDate = (iso: string, withYear = false) =>
-  new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", ...(withYear ? { year: "numeric" } : {}), timeZone: "Africa/Dar_es_Salaam" });
 const dayLabel = (day: string) => new Date(`${day}T12:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
 
 export default function BookingInsightsPage() {
@@ -96,28 +98,28 @@ function BookingInsights() {
   const days = (WINDOWS as readonly number[]).includes(requestedDays) ? requestedDays : 30;
 
   const [data, setData] = useState<Insights | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<{ kind?: "missing"; title?: string; cause?: unknown } | null>(null);
   const [loading, setLoading] = useState(true);
+  const asked = useRef(0);
 
-  useEffect(() => {
+  const load = useCallback(async () => {
+    const mine = (asked.current += 1);
     if (!property && !type && !region) {
-      setError("Choose a property, a property type or a region from the admin home.");
+      setError({ kind: "missing", title: "Choose a listing, a type or a region" });
       setLoading(false);
       return;
     }
-    let cancelled = false;
     setLoading(true);
-    setError(null);
-    apiClient
-      .get<Insights>("/api/admin/performance/booking-insights", { params: { days, ...(property ? { property } : type ? { type } : { region }) } })
-      .then((res) => { if (!cancelled) setData(res.data); })
-      .catch((err) => {
-        if (cancelled) return;
-        setError(err?.response?.status === 404 ? "This property could not be found." : "Booking insights could not load. Try again.");
-      })
-      .finally(() => { if (!cancelled) setLoading(false); });
-    return () => { cancelled = true; };
+    try {
+      const res = await apiClient.get<Insights>("/api/admin/performance/booking-insights", { params: { days, ...(property ? { property } : type ? { type } : { region }) } });
+      if (mine === asked.current) { setData(res.data); setError(null); }
+    } catch (cause) {
+      if (mine === asked.current) setError({ cause });
+    } finally {
+      if (mine === asked.current) setLoading(false);
+    }
   }, [property, type, region, days]);
+  useEffect(() => { void load(); return () => { asked.current += 1; }; }, [load]);
 
   const setDays = (next: number) => {
     const q = new URLSearchParams(params.toString());
@@ -131,243 +133,63 @@ function BookingInsights() {
   const typeHref = data ? `/admin/bookings/insights?type=${encodeURIComponent(data.subject.type)}&days=${days}` : "#";
 
   return (
-    <div id="booking-insights" className="w-full min-w-0 space-y-5">
+    <div id="booking-insights" className="w-full min-w-0 space-y-4">
       <style>{`#booking-insights, #booking-insights * { box-sizing: border-box; }`}</style>
 
-      <Link href="/admin/home" className="inline-flex items-center gap-1.5 text-xs font-semibold text-neutral-500 no-underline hover:text-[#02665e]">
-        <ArrowLeft className="h-3.5 w-3.5" aria-hidden /> Admin home
-      </Link>
-
-      {/* Subject */}
-      <header className="flex flex-wrap items-end justify-between gap-4">
+      <header className="flex flex-wrap items-end justify-between gap-x-5 gap-y-3">
         <div className="min-w-0">
-          <p className={LABEL}>Booking insights</p>
-          <h1 className="m-0 mt-1 truncate text-2xl font-semibold text-neutral-950">{title || (loading ? " " : "Bookings")}</h1>
+          <Link href="/admin/home" className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-[#02665e] no-underline"><ArrowLeft className="h-3.5 w-3.5" aria-hidden />Admin home</Link>
+          <h1 className="m-0 mt-1.5 text-[22px] font-bold leading-tight text-[#063f3a]">{title || (loading ? "\u00a0" : "Bookings")}</h1>
           {data ? (
-            <p className="m-0 mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-neutral-500">
+            <p className="m-0 mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-[13.5px] text-[#40564f]">
               {isProperty ? (
                 <>
-                  <span className="inline-flex items-center gap-1"><Building2 className="h-3.5 w-3.5" aria-hidden />{humanize(data.subject.type)}</span>
-                  {data.subject.regionName ? <><span aria-hidden className="text-neutral-300">·</span><span>{[data.subject.district, data.subject.regionName].filter(Boolean).join(", ")}</span></> : null}
-                  {data.subject.status ? <><span aria-hidden className="text-neutral-300">·</span><span>{humanize(data.subject.status)}</span></> : null}
+                  <Link href={typeHref} className="inline-flex items-center gap-1.5 text-[#02665e] no-underline hover:underline"><Building2 className="h-3.5 w-3.5" aria-hidden />{humanize(data.subject.type)}</Link>
+                  {data.subject.regionName ? <span className="inline-flex items-center gap-1.5"><MapPin className="h-3.5 w-3.5 text-[#02665e]" aria-hidden />{[data.subject.district, data.subject.regionName].filter(Boolean).join(", ")}</span> : null}
+                  {data.subject.status && data.subject.status !== "APPROVED" ? <span>{humanize(data.subject.status)}</span> : null}
+                  {data.subject.propertyRef ? <Link href={`/admin/properties/previews?previewId=${encodeURIComponent(data.subject.propertyRef)}`} className="inline-flex items-center gap-1.5 text-[#02665e] no-underline hover:underline"><Eye className="h-3.5 w-3.5" aria-hidden />See the listing</Link> : null}
                 </>
-              ) : (
-                <span className="inline-flex items-center gap-1">
-                  {isRegion ? <MapPin className="h-3.5 w-3.5" aria-hidden /> : <Layers className="h-3.5 w-3.5" aria-hidden />}
-                  {plural(data.subject.propertyCount ?? 0, "approved listing", "approved listings")}{isRegion ? " in this region" : ""}
-                </span>
-              )}
+              ) : <span className="inline-flex items-center gap-1.5">{isRegion ? <MapPin className="h-3.5 w-3.5 text-[#02665e]" aria-hidden /> : <Building2 className="h-3.5 w-3.5 text-[#02665e]" aria-hidden />}{plural(data.subject.propertyCount ?? 0, "approved listing", "approved listings")}</span>}
             </p>
           ) : null}
         </div>
-        {data && isProperty ? (
-          <div className="flex flex-wrap gap-2">
-            <Link href={typeHref} className="inline-flex items-center gap-1.5 rounded-lg border border-solid border-neutral-200 bg-white px-3 py-2 text-xs font-semibold text-neutral-700 no-underline hover:bg-neutral-50">
-              <Layers className="h-3.5 w-3.5" aria-hidden /> All {humanize(data.subject.type).toLowerCase()} listings
-            </Link>
-            {data.subject.propertyRef ? (
-              <Link href={`/admin/properties/previews?previewId=${encodeURIComponent(data.subject.propertyRef)}`} className="inline-flex items-center gap-1.5 rounded-lg border border-solid border-neutral-200 bg-white px-3 py-2 text-xs font-semibold text-neutral-700 no-underline hover:bg-neutral-50">
-                <Eye className="h-3.5 w-3.5" aria-hidden /> Listing preview
-              </Link>
-            ) : null}
-          </div>
-        ) : null}
+        <div role="group" aria-label="Bookings placed in the last" className="flex gap-4">
+          {WINDOWS.map((w) => <button key={w} type="button" onClick={() => setDays(w)} aria-pressed={days === w} className={`cursor-pointer border-0 border-b-2 border-solid bg-transparent px-0 py-1.5 text-[13.5px] font-semibold [font-family:inherit] ${days === w ? "border-[#02665e] text-[#02665e]" : "border-transparent text-[#566b65] hover:text-[#02665e]"}`}>{w} days</button>)}
+        </div>
       </header>
 
-      {/* Filter row: scopes everything below */}
-      <div className="flex flex-wrap items-center gap-3">
-        <div role="group" aria-label="Time range" className="inline-flex rounded-lg border border-solid border-neutral-200 bg-white p-0.5">
-          {WINDOWS.map((w) => (
-            <button
-              key={w}
-              type="button"
-              onClick={() => setDays(w)}
-              aria-pressed={days === w}
-              className={`cursor-pointer rounded-md border-0 px-3 py-1.5 text-xs font-semibold transition ${days === w ? "bg-[#02665e] text-white" : "bg-transparent text-neutral-600 hover:bg-neutral-100"}`}
-            >
-              Last {w} days
-            </button>
-          ))}
-        </div>
-        <p className="m-0 text-xs text-neutral-500">Bookings placed in this window, by booking date (EAT).</p>
-      </div>
-
-      {error ? (
-        <div className={`${CARD} flex items-center gap-3 p-5 text-sm text-neutral-700`}>
-          <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" aria-hidden /> {error}
-        </div>
-      ) : !data ? (
-        <div className={`${CARD} h-64 animate-pulse bg-neutral-50`} aria-busy="true" aria-label="Loading booking insights" />
+      {error ? <PageProblem what="report" kind={error.kind} cause={error.cause} title={error.title} back={{ href: "/admin/home", label: "Admin home" }} onRetry={load}
+      /> : !data ? (
+        <div className={`${CARD} h-64 animate-pulse bg-[#f3faf7]`} aria-busy="true" aria-label="Loading booking insights" />
       ) : (
-        <div className={`space-y-5 transition-opacity ${loading ? "opacity-60" : ""}`}>
-          <Headline data={data} />
-          {data.totals.needsReview > 0 || data.totals.paymentFailed > 0 ? <Alerts data={data} /> : null}
+        <div className={`space-y-4 transition-opacity ${loading ? "opacity-60" : ""}`}>
           {data.totals.tried === 0 ? (
-            <div className={`${CARD} p-8 text-center`}>
-              <p className="m-0 text-base font-semibold text-neutral-900">No bookings placed in the last {days} days</p>
-              <p className="m-0 mt-1 text-sm text-neutral-500">
-                {data.previous.tried > 0 ? `${plural(data.previous.tried, "booking was", "bookings were")} placed in the ${days} days before.` : "Try a longer window."}
-              </p>
+            <div className={`${CARD} grid justify-items-center gap-1 px-5 py-9 text-center`}>
+              <span className="mb-2 grid h-11 w-11 place-items-center rounded-[10px] border border-solid border-[#b4d3c9] bg-[#f3faf7] text-[#02665e]"><CalendarSearch className="h-5 w-5" aria-hidden /></span>
+              <p className="m-0 text-[15px] font-bold text-[#063f3a]">Nobody tried to book in {days} days</p>
+              <p className="m-0 text-[13.5px] text-[#40564f]">{data.previous.tried > 0 ? `${plural(data.previous.tried, "try", "tries")} in the ${days} days before.` : days < 90 ? "Choose more days above." : "Nobody in the 90 days before either."}</p>
             </div>
           ) : (
             <>
-              <div className="grid gap-5 lg:grid-cols-2">
-                <Funnel data={data} />
-                <Outcomes data={data} />
-              </div>
-              <DailyChart data={data} />
-              <div className="grid gap-5 lg:grid-cols-3">
-                <Channels data={data} />
-                <div className="lg:col-span-2">{isProperty ? <RecentBookings data={data} /> : <TopListings data={data} days={days} />}</div>
-              </div>
+              <Tries key={`${property}${type}${region}${days}`} line={data.line} tries={data.tries} showStay={!isProperty}
+                figures={{ received: data.totals.receivedValue, lost: data.lost, commission: data.totals.commission, nights: data.totals.avgNights, ahead: data.totals.avgLeadDays, before: data.previous, days, needsReview: data.totals.needsReview }} />
+              {/* A chart of one or two tries says less than the line above. */}
+              {data.totals.tried > 2 ? <DailyChart data={data} /> : null}
+              {data.channels.length || !isProperty ? (
+                <div className={`grid gap-4 ${data.channels.length && !isProperty ? "lg:grid-cols-[1fr_2fr]" : ""}`}>
+                  {data.channels.length ? <Channels data={data} /> : null}
+                  {isProperty ? null : <TopListings data={data} days={days} />}
+                </div>
+              ) : null}
               {isRegion && data.breakdown ? <RegionBreakdown data={data} days={days} /> : null}
             </>
           )}
           {/* Seasons read all received stays, not just this window, so they show even when the window is quiet. */}
           {data.seasons ? <SeasonsSection seasons={data.seasons} scope={data.scope} /> : null}
-          {data.truncated ? <p className="m-0 text-xs text-neutral-500">Showing the most recent 20,000 bookings in this window.</p> : null}
+          {data.truncated ? <p className="m-0 text-[12.5px] text-[#566b65]">Showing the most recent 20,000 bookings in this window.</p> : null}
         </div>
       )}
     </div>
-  );
-}
-
-function Delta({ now, before, days }: { now: number; before: number; days: number }) {
-  if (before === 0) return <span className="text-xs text-neutral-500">None in the {days} days before</span>;
-  const change = Math.round(((now - before) / before) * 100);
-  const tone = change > 0 ? "text-emerald-700" : change < 0 ? "text-red-700" : "text-neutral-500";
-  return (
-    <span className="text-xs text-neutral-500">
-      <span className={`font-semibold ${tone}`}>{change > 0 ? "+" : ""}{change}%</span> vs the {days} days before ({before.toLocaleString()})
-    </span>
-  );
-}
-
-function Headline({ data }: { data: Insights }) {
-  const t = data.totals;
-  const days = data.window.days;
-  const tiles = [
-    { label: "Tried to book", value: t.tried.toLocaleString(), foot: <Delta now={t.tried} before={data.previous.tried} days={days} /> },
-    { label: "Booking value received", value: tsh(t.receivedValue), foot: <span className="text-xs text-neutral-500">{tsh(t.commission)} NoLSAF commission</span> },
-    {
-      label: "Typical stay", value: t.avgNights != null ? plural(t.avgNights, "night", "nights") : "None yet",
-      foot: <span className="text-xs text-neutral-500">{t.avgLeadDays != null ? `Booked ${plural(t.avgLeadDays, "day", "days")} ahead on average` : "From received bookings"}</span>,
-    },
-  ];
-  return (
-    <section className="grid gap-3 lg:grid-cols-[1.3fr_repeat(3,1fr)]" aria-label="Summary">
-      <div className={`${CARD} p-5`}>
-        <p className={LABEL}>Bookings received</p>
-        <p className="m-0 mt-2 text-5xl font-semibold leading-none text-neutral-950">{t.received.toLocaleString()}</p>
-        <p className="m-0 mt-3 text-sm text-neutral-600">
-          {t.conversion != null ? <><span className="font-semibold text-neutral-900">{Math.round(t.conversion * 100)}%</span> of {plural(t.tried, "try", "tries")} became a booking</> : "No tries yet"}
-        </p>
-        <div className="mt-1"><Delta now={t.received} before={data.previous.received} days={days} /></div>
-      </div>
-      {tiles.map((tile) => (
-        <div key={tile.label} className={`${CARD} p-5`}>
-          <p className="m-0 text-xs font-medium text-neutral-500">{tile.label}</p>
-          <p className="m-0 mt-2 truncate text-2xl font-semibold text-neutral-950">{tile.value}</p>
-          <div className="mt-2">{tile.foot}</div>
-        </div>
-      ))}
-    </section>
-  );
-}
-
-function Alerts({ data }: { data: Insights }) {
-  const t = data.totals;
-  return (
-    <div className="flex flex-wrap gap-3">
-      {t.needsReview > 0 ? (
-        <Link href="/admin/payment-cases" className="inline-flex items-center gap-2 rounded-xl border border-solid border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900 no-underline hover:bg-amber-100/70">
-          <ShieldAlert className="h-4 w-4 shrink-0" aria-hidden />
-          <span><span className="font-semibold">{plural(t.needsReview, "payment needs", "payments need")} review:</span> money signal on an unconfirmed booking</span>
-          <ArrowRight className="h-3.5 w-3.5" aria-hidden />
-        </Link>
-      ) : null}
-      {t.paymentFailed > 0 ? (
-        <div className="inline-flex items-center gap-2 rounded-xl border border-solid border-neutral-200 bg-white px-3 py-2 text-sm text-neutral-700">
-          <CreditCard className="h-4 w-4 shrink-0 text-neutral-500" aria-hidden />
-          <span><span className="font-semibold text-neutral-900">{plural(t.paymentFailed, "try", "tries")}</span> had a failed payment and did not complete</span>
-        </div>
-      ) : null}
-    </div>
-  );
-}
-
-function Funnel({ data }: { data: Insights }) {
-  const t = data.totals;
-  const steps = [
-    { label: "Tried to book", value: t.tried, note: "Started a booking" },
-    { label: "Reached payment", value: t.reachedPayment, note: "Got as far as an invoice" },
-    { label: "Received", value: t.received, note: "Paid and confirmed" },
-  ];
-  return (
-    <section className={`${CARD} p-5`} aria-labelledby="funnel-title">
-      <p id="funnel-title" className={LABEL}>From try to booking</p>
-      <ol className="m-0 mt-4 list-none space-y-4 p-0">
-        {steps.map((step, i) => {
-          const share = pct(step.value, t.tried);
-          const drop = i > 0 ? steps[i - 1].value - step.value : 0;
-          return (
-            <li key={step.label}>
-              <div className="flex items-baseline justify-between gap-3">
-                <span className="text-sm font-medium text-neutral-800">{step.label}</span>
-                <span className="text-sm text-neutral-500"><span className="font-semibold text-neutral-950">{step.value.toLocaleString()}</span> · {share}%</span>
-              </div>
-              <div className="mt-1.5 h-3 w-full rounded-full bg-teal-50" role="img" aria-label={`${step.label}: ${step.value} (${share}% of tries)`}>
-                <div className="h-3 rounded-full" style={{ width: `${Math.max(step.value > 0 ? 2 : 0, share)}%`, background: "#0d9488" }} />
-              </div>
-              <p className="m-0 mt-1 text-xs text-neutral-500">{step.note}{i > 0 && drop > 0 ? `. ${plural(drop, "try", "tries")} stopped before this step` : ""}</p>
-            </li>
-          );
-        })}
-      </ol>
-    </section>
-  );
-}
-
-function Outcomes({ data }: { data: Insights }) {
-  const t = data.totals;
-  const values: Record<Outcome, number> = { RECEIVED: t.received, PAYING: t.paying, NOT_PAID: t.notPaid, CANCELLED: t.cancelled };
-  const [hover, setHover] = useState<Outcome | null>(null);
-  return (
-    <section className={`${CARD} p-5`} aria-labelledby="outcome-title">
-      <p id="outcome-title" className={LABEL}>How every try ended</p>
-      <div
-        className="mt-4 flex h-7 w-full gap-[2px]"
-        role="img"
-        aria-label={OUTCOMES.map((o) => `${o.label} ${values[o.key]} (${pct(values[o.key], t.tried)}%)`).join(", ")}
-      >
-        {OUTCOMES.filter((o) => values[o.key] > 0).map((o) => {
-          const share = pct(values[o.key], t.tried);
-          return (
-            <div
-              key={o.key}
-              onPointerEnter={() => setHover(o.key)}
-              onPointerLeave={() => setHover(null)}
-              title={`${o.label}: ${values[o.key]} (${share}%)`}
-              className="flex h-7 min-w-[4px] items-center overflow-visible rounded-[4px] px-2 transition-opacity"
-              style={{ flex: `${values[o.key]} 1 0`, background: o.color, opacity: hover && hover !== o.key ? 0.45 : 1 }}
-            >
-              {share >= 12 ? <span className="whitespace-nowrap text-xs font-semibold text-white">{share}%</span> : null}
-            </div>
-          );
-        })}
-      </div>
-      <ul className="m-0 mt-4 grid list-none gap-2.5 p-0 sm:grid-cols-2">
-        {OUTCOMES.map((o) => (
-          <li key={o.key} className="flex items-start gap-2.5" onPointerEnter={() => setHover(o.key)} onPointerLeave={() => setHover(null)}>
-            <span className="mt-1 h-2.5 w-2.5 shrink-0 rounded-[3px]" style={{ background: o.color }} aria-hidden />
-            <span className="min-w-0">
-              <span className="block text-sm text-neutral-800"><span className="font-semibold text-neutral-950">{values[o.key].toLocaleString()}</span> {o.label.toLowerCase()}</span>
-              <span className="block text-xs text-neutral-500">{o.meaning}</span>
-            </span>
-          </li>
-        ))}
-      </ul>
-    </section>
   );
 }
 
@@ -394,14 +216,14 @@ function DailyChart({ data }: { data: Insights }) {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <p id="daily-title" className={LABEL}>Tries per day, by how they ended</p>
-          <p className="m-0 mt-1 text-xs text-neutral-500">
+          <p className="m-0 mt-1 text-[12.5px] text-[#566b65]">
             {busiest >= 0 ? `Busiest day: ${dayLabel(data.daily[busiest].day)}, ${plural(totals[busiest], "try", "tries")}` : "No tries in this window"}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-3">
           <ul className="m-0 flex list-none flex-wrap gap-3 p-0" aria-label="Legend">
             {OUTCOMES.map((o) => (
-              <li key={o.key} className="inline-flex items-center gap-1.5 text-xs text-neutral-600">
+              <li key={o.key} className="inline-flex items-center gap-1.5 text-[12.5px] text-[#40564f]">
                 <span className="h-2.5 w-2.5 rounded-[3px]" style={{ background: o.color }} aria-hidden />{o.label}
               </li>
             ))}
@@ -409,7 +231,7 @@ function DailyChart({ data }: { data: Insights }) {
           <button
             type="button"
             onClick={() => setAsTable((v) => !v)}
-            className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-solid border-neutral-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-neutral-700 hover:bg-neutral-50"
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-solid border-[#cfe2dc] bg-white px-2.5 py-1.5 text-[12.5px] font-semibold text-[#40564f] hover:bg-[#f3faf7]"
           >
             {asTable ? <><BarChart3 className="h-3.5 w-3.5" aria-hidden /> Chart</> : <><Table2 className="h-3.5 w-3.5" aria-hidden /> Table</>}
           </button>
@@ -420,7 +242,7 @@ function DailyChart({ data }: { data: Insights }) {
         <div className="mt-4 max-h-80 overflow-auto">
           <table className="w-full border-collapse text-sm">
             <thead>
-              <tr className="text-left text-xs text-neutral-500">
+              <tr className="text-left text-[12.5px] text-[#566b65]">
                 <th className="py-2 pr-3 font-medium">Day</th>
                 {OUTCOMES.map((o) => <th key={o.key} className="py-2 pr-3 text-right font-medium">{o.label}</th>)}
                 <th className="py-2 text-right font-medium">Tries</th>
@@ -428,10 +250,10 @@ function DailyChart({ data }: { data: Insights }) {
             </thead>
             <tbody>
               {data.daily.map((d, i) => (
-                <tr key={d.day} className="border-0 border-t border-solid border-neutral-100">
-                  <td className="py-1.5 pr-3 text-neutral-700">{dayLabel(d.day)}</td>
-                  {OUTCOMES.map((o) => <td key={o.key} className="py-1.5 pr-3 text-right tabular-nums text-neutral-700">{d[o.field]}</td>)}
-                  <td className="py-1.5 text-right font-semibold tabular-nums text-neutral-900">{totals[i]}</td>
+                <tr key={d.day} className="border-0 border-t border-solid border-[#e8efec]">
+                  <td className="py-1.5 pr-3 text-[#40564f]">{dayLabel(d.day)}</td>
+                  {OUTCOMES.map((o) => <td key={o.key} className="py-1.5 pr-3 text-right tabular-nums text-[#40564f]">{d[o.field]}</td>)}
+                  <td className="py-1.5 text-right font-semibold tabular-nums text-[#10221f]">{totals[i]}</td>
                 </tr>
               ))}
             </tbody>
@@ -441,25 +263,25 @@ function DailyChart({ data }: { data: Insights }) {
         <div className="relative mt-4">
           {/* Tooltip: values lead, labels follow */}
           {shown ? (
-            <div className="pointer-events-none absolute right-0 top-0 z-10 rounded-lg border border-solid border-neutral-200 bg-white px-3 py-2 text-xs shadow-sm">
-              <p className="m-0 font-semibold text-neutral-900">{dayLabel(shown.day)} · {plural(totals[active!], "try", "tries")}</p>
+            <div className="pointer-events-none absolute right-0 top-0 z-10 rounded-lg border border-solid border-[#cfe2dc] bg-white px-3 py-2 text-[12.5px] shadow-sm">
+              <p className="m-0 font-semibold text-[#10221f]">{dayLabel(shown.day)} · {plural(totals[active!], "try", "tries")}</p>
               {OUTCOMES.map((o) => (
-                <p key={o.key} className="m-0 mt-1 flex items-center gap-2 text-neutral-600">
+                <p key={o.key} className="m-0 mt-1 flex items-center gap-2 text-[#40564f]">
                   <span className="h-0.5 w-3 rounded" style={{ background: o.color }} aria-hidden />
-                  <span className="min-w-[1.5rem] font-semibold tabular-nums text-neutral-900">{shown[o.field]}</span>{o.label}
+                  <span className="min-w-[1.5rem] font-semibold tabular-nums text-[#10221f]">{shown[o.field]}</span>{o.label}
                 </p>
               ))}
             </div>
           ) : null}
           <div className="flex">
-            <div className="flex h-48 w-8 shrink-0 flex-col justify-between pr-2 text-right text-[10px] tabular-nums text-neutral-400" aria-hidden>
+            <div className="flex h-36 w-8 shrink-0 flex-col justify-between pr-2 text-right text-[11px] tabular-nums text-[#566b65]" aria-hidden>
               {ticks.map((tick) => <span key={tick} className="-translate-y-1/2 first:translate-y-0 last:translate-y-0">{tick}</span>)}
             </div>
             <div className="relative min-w-0 flex-1">
-              <div className="pointer-events-none absolute inset-x-0 top-0 h-48" aria-hidden>
-                {ticks.map((tick, i) => <div key={tick} className="absolute inset-x-0 border-0 border-t border-solid border-neutral-100" style={{ top: `${(i / (ticks.length - 1)) * 100}%` }} />)}
+              <div className="pointer-events-none absolute inset-x-0 top-0 h-36" aria-hidden>
+                {ticks.map((tick, i) => <div key={tick} className="absolute inset-x-0 border-0 border-t border-solid border-[#e8efec]" style={{ top: `${(i / (ticks.length - 1)) * 100}%` }} />)}
               </div>
-              <div className="relative flex h-48 items-end" onPointerLeave={() => setActive(null)}>
+              <div className="relative flex h-36 items-end" onPointerLeave={() => setActive(null)}>
                 {data.daily.map((d, i) => {
                   const total = totals[i];
                   const height = (total / max) * 100;
@@ -472,7 +294,7 @@ function DailyChart({ data }: { data: Insights }) {
                       onPointerEnter={() => setActive(i)}
                       onFocus={() => setActive(i)}
                       onBlur={() => setActive(null)}
-                      className={`flex h-full min-w-0 flex-1 cursor-default items-end justify-center px-[1px] outline-none ${active === i ? "bg-neutral-50" : ""}`}
+                      className={`flex h-full min-w-0 flex-1 cursor-default items-end justify-center px-[1px] outline-none ${active === i ? "bg-[#f3faf7]" : ""}`}
                     >
                       <div className="flex w-full max-w-[24px] flex-col-reverse gap-[2px]" style={{ height: `${height}%` }}>
                         {OUTCOMES.filter((o) => d[o.field] > 0).map((o, idx, list) => (
@@ -487,7 +309,7 @@ function DailyChart({ data }: { data: Insights }) {
                   );
                 })}
               </div>
-              <div className="mt-2 flex text-[10px] text-neutral-400" aria-hidden>
+              <div className="mt-2 flex text-[11px] text-[#566b65]" aria-hidden>
                 {data.daily.map((d, i) => (
                   <span key={d.day} className="min-w-0 flex-1 overflow-visible whitespace-nowrap text-center">
                     {i % labelEvery === 0 || i === data.daily.length - 1 ? dayLabel(d.day) : ""}
@@ -508,71 +330,22 @@ function Channels({ data }: { data: Insights }) {
     <section className={`${CARD} p-5`} aria-labelledby="channels-title">
       <p id="channels-title" className={LABEL}>How received bookings paid</p>
       {total === 0 ? (
-        <p className="m-0 mt-4 text-sm text-neutral-500">No received bookings yet.</p>
+        <p className="m-0 mt-4 text-sm text-[#566b65]">No received bookings yet.</p>
       ) : (
         <ul className="m-0 mt-4 list-none space-y-3 p-0">
           {data.channels.map((c) => (
             <li key={c.channel}>
               <div className="flex items-baseline justify-between gap-2 text-sm">
-                <span className="text-neutral-800">{CHANNEL_LABEL[c.channel] ?? c.channel}</span>
-                <span className="text-neutral-500"><span className="font-semibold text-neutral-950">{c.count}</span> · {pct(c.count, total)}%</span>
+                <span className="text-[#10221f]">{CHANNEL_LABEL[c.channel] ?? c.channel}</span>
+                <span className="text-[#566b65]"><span className="font-semibold text-[#10221f]">{c.count}</span> · {pct(c.count, total)}%</span>
               </div>
-              <div className="mt-1 h-2 rounded-full bg-teal-50" aria-hidden>
-                <div className="h-2 rounded-full" style={{ width: `${pct(c.count, total)}%`, background: "#0d9488" }} />
+              <div className="mt-1 h-2 rounded-full bg-[#e3f3ed]" aria-hidden>
+                <div className="h-2 rounded-full" style={{ width: `${pct(c.count, total)}%`, background: "#02665e" }} />
               </div>
             </li>
           ))}
         </ul>
       )}
-    </section>
-  );
-}
-
-function OutcomeTag({ outcome }: { outcome: Outcome }) {
-  const o = OUTCOME_BY_KEY[outcome];
-  return (
-    <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-xs text-neutral-700">
-      <span className="h-2 w-2 rounded-full" style={{ background: o.color }} aria-hidden />{o.label}
-    </span>
-  );
-}
-
-function RecentBookings({ data }: { data: Insights }) {
-  const rows = data.recent ?? [];
-  return (
-    <section className={`${CARD} overflow-hidden`} aria-labelledby="recent-title">
-      <div className="flex items-center justify-between gap-3 p-5 pb-3">
-        <p id="recent-title" className={LABEL}>Latest tries</p>
-        <span className="text-xs text-neutral-500">{plural(rows.length, "booking", "bookings")}</span>
-      </div>
-      <div className="overflow-x-auto">
-        <table className="w-full min-w-[560px] border-collapse text-sm">
-          <thead>
-            <tr className="text-left text-xs text-neutral-500">
-              <th className="px-5 py-2 font-medium">Booking</th>
-              <th className="py-2 pr-3 font-medium">Placed</th>
-              <th className="py-2 pr-3 font-medium"><span className="inline-flex items-center gap-1"><CalendarDays className="h-3 w-3" aria-hidden />Check-in</span></th>
-              <th className="py-2 pr-3 text-right font-medium"><span className="inline-flex items-center gap-1"><Moon className="h-3 w-3" aria-hidden />Nights</span></th>
-              <th className="py-2 pr-3 text-right font-medium">Value</th>
-              <th className="py-2 pr-5 font-medium">Outcome</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((r) => (
-              <tr key={r.ref} className="border-0 border-t border-solid border-neutral-100 hover:bg-neutral-50">
-                <td className="px-5 py-2.5">
-                  <Link href={`/admin/bookings/${encodeURIComponent(r.ref)}`} className="font-mono text-xs text-[#02665e] no-underline hover:underline">{r.ref}</Link>
-                </td>
-                <td className="py-2.5 pr-3 text-neutral-700">{eatDate(r.createdAt)}</td>
-                <td className="py-2.5 pr-3 text-neutral-700">{eatDate(r.checkIn, true)}</td>
-                <td className="py-2.5 pr-3 text-right tabular-nums text-neutral-700">{r.nights}</td>
-                <td className="py-2.5 pr-3 text-right tabular-nums text-neutral-900">{tsh(r.amount)}</td>
-                <td className="py-2.5 pr-5"><OutcomeTag outcome={r.outcome} /></td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
     </section>
   );
 }
@@ -583,12 +356,12 @@ function TopListings({ data, days }: { data: Insights; days: number }) {
     <section className={`${CARD} overflow-hidden`} aria-labelledby="listings-title">
       <div className="flex items-center justify-between gap-3 p-5 pb-3">
         <p id="listings-title" className={LABEL}>{data.scope === "region" ? "Listings in this region" : "Listings in this type"}</p>
-        <span className="text-xs text-neutral-500">Ranked by bookings received</span>
+        <span className="text-[12.5px] text-[#566b65]">Ranked by bookings received</span>
       </div>
       <div className="overflow-x-auto">
         <table className="w-full min-w-[520px] border-collapse text-sm">
           <thead>
-            <tr className="text-left text-xs text-neutral-500">
+            <tr className="text-left text-[12.5px] text-[#566b65]">
               <th className="px-5 py-2 font-medium">Listing</th>
               <th className="py-2 pr-3 text-right font-medium">Tried</th>
               <th className="py-2 pr-3 text-right font-medium">Received</th>
@@ -600,21 +373,21 @@ function TopListings({ data, days }: { data: Insights; days: number }) {
               const share = pct(r.received, r.tried);
               const href = r.ref ? `/admin/bookings/insights?property=${encodeURIComponent(r.ref)}&days=${days}` : null;
               return (
-                <tr key={r.ref ?? i} className="border-0 border-t border-solid border-neutral-100 hover:bg-neutral-50">
+                <tr key={r.ref ?? i} className="border-0 border-t border-solid border-[#e8efec] hover:bg-[#f3faf7]">
                   <td className="max-w-[260px] px-5 py-2.5">
                     {href ? (
-                      <Link href={href} className="block truncate font-medium text-neutral-900 no-underline hover:text-[#02665e]">{r.title}</Link>
-                    ) : <span className="block truncate font-medium text-neutral-900">{r.title}</span>}
-                    {r.regionName ? <span className="block truncate text-xs text-neutral-500">{r.regionName}</span> : null}
+                      <Link href={href} className="block truncate font-medium text-[#10221f] no-underline hover:text-[#02665e]">{r.title}</Link>
+                    ) : <span className="block truncate font-medium text-[#10221f]">{r.title}</span>}
+                    {r.regionName ? <span className="block truncate text-[12.5px] text-[#566b65]">{r.regionName}</span> : null}
                   </td>
-                  <td className="py-2.5 pr-3 text-right tabular-nums text-neutral-700">{r.tried}</td>
-                  <td className="py-2.5 pr-3 text-right tabular-nums font-semibold text-neutral-900">{r.received}</td>
+                  <td className="py-2.5 pr-3 text-right tabular-nums text-[#40564f]">{r.tried}</td>
+                  <td className="py-2.5 pr-3 text-right tabular-nums font-semibold text-[#10221f]">{r.received}</td>
                   <td className="py-2.5 pr-5">
                     <span className="flex items-center gap-2">
-                      <span className="h-2 w-20 rounded-full bg-teal-50" aria-hidden>
-                        <span className="block h-2 rounded-full" style={{ width: `${share}%`, background: "#0d9488" }} />
+                      <span className="h-2 w-20 rounded-full bg-[#e3f3ed]" aria-hidden>
+                        <span className="block h-2 rounded-full" style={{ width: `${share}%`, background: "#02665e" }} />
                       </span>
-                      <span className="text-xs tabular-nums text-neutral-600">{share}%</span>
+                      <span className="text-[12.5px] tabular-nums text-[#40564f]">{share}%</span>
                     </span>
                   </td>
                 </tr>
@@ -636,22 +409,22 @@ function RegionBreakdown({ data, days }: { data: Insights; days: number }) {
       <section className={`${CARD} p-5`} aria-label={title}>
         <p className={LABEL}>{title}</p>
         {rows.length === 0 ? (
-          <p className="m-0 mt-4 text-sm text-neutral-500">{empty}</p>
+          <p className="m-0 mt-4 text-sm text-[#566b65]">{empty}</p>
         ) : (
           <ul className="m-0 mt-4 list-none space-y-3 p-0">
             {rows.slice(0, 10).map((r) => (
               <li key={r.key}>
                 <div className="flex items-baseline justify-between gap-2 text-sm">
                   {r.href ? (
-                    <Link href={r.href} className="truncate text-neutral-800 no-underline hover:text-[#02665e]">{r.label}</Link>
-                  ) : <span className="truncate text-neutral-800">{r.label}</span>}
-                  <span className="shrink-0 text-neutral-500">
-                    <span className="font-semibold text-neutral-950">{r.received}</span> received of {r.tried}
+                    <Link href={r.href} className="truncate text-[#10221f] no-underline hover:text-[#02665e]">{r.label}</Link>
+                  ) : <span className="truncate text-[#10221f]">{r.label}</span>}
+                  <span className="shrink-0 text-[#566b65]">
+                    <span className="font-semibold text-[#10221f]">{r.received}</span> received of {r.tried}
                   </span>
                 </div>
-                <div className="mt-1 h-2 rounded-full bg-teal-50" role="img" aria-label={`${r.label}: ${r.tried} tries, ${r.received} received`}>
-                  <div className="relative h-2 rounded-full bg-teal-200" style={{ width: `${(r.tried / max) * 100}%` }}>
-                    <div className="absolute inset-y-0 left-0 rounded-full" style={{ width: `${pct(r.received, r.tried)}%`, background: "#0d9488" }} />
+                <div className="mt-1 h-2 rounded-full bg-[#e3f3ed]" role="img" aria-label={`${r.label}: ${r.tried} tries, ${r.received} received`}>
+                  <div className="relative h-2 rounded-full bg-[#9fd5c5]" style={{ width: `${(r.tried / max) * 100}%` }}>
+                    <div className="absolute inset-y-0 left-0 rounded-full" style={{ width: `${pct(r.received, r.tried)}%`, background: "#02665e" }} />
                   </div>
                 </div>
               </li>
@@ -662,7 +435,7 @@ function RegionBreakdown({ data, days }: { data: Insights; days: number }) {
     );
   };
   return (
-    <div className="grid gap-5 lg:grid-cols-2">
+    <div className="grid gap-4 lg:grid-cols-2">
       {list(b.districts.map((d) => ({ key: d.name, label: d.name, tried: d.tried, received: d.received })), "Districts", "No district bookings in this window.")}
       {list(
         b.types.map((t) => ({ key: t.type, label: humanize(t.type), tried: t.tried, received: t.received, href: `/admin/bookings/insights?type=${encodeURIComponent(t.type)}&days=${days}` })),
@@ -677,9 +450,9 @@ function RegionBreakdown({ data, days }: { data: Insights; days: number }) {
 // every bar in the legend and in each bar's label.
 const LEVELS: Array<{ key: SeasonLevel; label: string; color: string; meaning: string }> = [
   { key: "PEAK", label: "Peak", color: "#02665e", meaning: "A quarter or more above the average month" },
-  { key: "HIGH", label: "High", color: "#2dd4bf", meaning: "Above the average month" },
-  { key: "NORMAL", label: "Normal", color: "#94a3b8", meaning: "Close to the average month" },
-  { key: "LOW", label: "Quiet", color: "#d97706", meaning: "A quarter or more below the average month" },
+  { key: "HIGH", label: "High", color: "#7fcfb9", meaning: "Above the average month" },
+  { key: "NORMAL", label: "Normal", color: "#bcd6cd", meaning: "Close to the average month" },
+  { key: "LOW", label: "Quiet", color: "#e0926a", meaning: "A quarter or more below the average month" },
 ];
 const LEVEL_BY_KEY = Object.fromEntries(LEVELS.map((l) => [l.key, l])) as Record<SeasonLevel, (typeof LEVELS)[number]>;
 const CONFIDENCE: Record<Seasons["confidence"], { label: string; text: string }> = {
@@ -721,33 +494,35 @@ function SeasonsSection({ seasons, scope }: { seasons: Seasons; scope: Insights[
     },
   ];
 
+  if (seasons.confidence === "NONE") return <p className={`${CARD} m-0 px-5 py-3.5 text-[13.5px] text-[#40564f]`}><b className="text-[#063f3a]">No season to read yet.</b> It starts with the first paid stay for {scopeWord}.</p>;
+
   return (
     <section className={`${CARD} p-5`} aria-labelledby="seasons-title">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
-          <p id="seasons-title" className={`${LABEL} flex items-center gap-1.5`}><Sun className="h-3.5 w-3.5" aria-hidden /> Seasons for {scopeWord}</p>
-          <p className="m-0 mt-1 max-w-3xl text-xs text-neutral-500">
-            When guests come, by check-in month (EAT), from {plural(seasons.pastStays, "received stay", "received stays")} over {plural(seasons.monthsObserved, "month", "months")}. This reads all history, not only the window above. {conf.text}
+          <p id="seasons-title" className={`${LABEL} flex items-center gap-1.5`}>Seasons for {scopeWord}</p>
+          <p className="m-0 mt-1 max-w-3xl text-[12.5px] text-[#566b65]">
+            {plural(seasons.pastStays, "paid stay", "paid stays")} over {plural(seasons.monthsObserved, "month", "months")}, by check-in month. All history, not only the days above. {conf.text}
           </p>
         </div>
-        <span className="shrink-0 rounded-full border border-solid border-neutral-200 px-2.5 py-1 text-xs font-semibold text-neutral-700">{conf.label}</span>
+        <span className="shrink-0 text-[12.5px] font-semibold text-[#02665e]">{conf.label}</span>
       </div>
 
-      <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <ul className="m-0 mt-4 grid list-none gap-x-6 gap-y-3 border-0 border-y border-solid border-[#e8efec] p-0 py-3 sm:grid-cols-2 lg:grid-cols-4">
         {tiles.map((t) => (
-          <div key={t.label} className="min-w-0 rounded-xl border border-solid border-neutral-200 p-4">
-            <p className="m-0 text-xs font-medium text-neutral-500">{t.label}</p>
-            <p className="m-0 mt-1.5 truncate text-lg font-semibold text-neutral-950" title={t.value}>{t.value}</p>
-            <p className="m-0 mt-1 text-xs text-neutral-500">{t.foot}</p>
-          </div>
+          <li key={t.label} className="min-w-0 text-[12.5px] text-[#566b65]">
+            {t.label}
+            <b className="block truncate text-[15.5px] font-bold text-[#10221f]" title={t.value}>{t.value}</b>
+            {t.foot}
+          </li>
         ))}
-      </div>
+      </ul>
 
       <div className="mt-6 grid gap-6 lg:grid-cols-2">
         {/* Typical year */}
         <div className="min-w-0">
-          <p className="m-0 text-sm font-semibold text-neutral-900">A typical year</p>
-          <p className="m-0 mt-0.5 text-xs text-neutral-500">Average stays per calendar month across the years seen</p>
+          <p className="m-0 text-sm font-semibold text-[#10221f]">A typical year</p>
+          <p className="m-0 mt-0.5 text-[12.5px] text-[#566b65]">Average stays per calendar month across the years seen</p>
           <div className="mt-3 flex h-40 items-end gap-1">
             {seasons.profile.map((m) => {
               const level = m.level ? LEVEL_BY_KEY[m.level] : null;
@@ -761,12 +536,12 @@ function SeasonsSection({ seasons, scope }: { seasons: Seasons; scope: Insights[
               );
             })}
           </div>
-          <div className="mt-1.5 flex gap-1 text-[10px] text-neutral-400" aria-hidden>
+          <div className="mt-1.5 flex gap-1 text-[11px] text-[#566b65]" aria-hidden>
             {seasons.profile.map((m) => <span key={m.month} className="min-w-0 flex-1 text-center">{m.name.slice(0, 1)}</span>)}
           </div>
           <ul className="m-0 mt-3 flex list-none flex-wrap gap-x-4 gap-y-1.5 p-0" aria-label="Season levels">
             {LEVELS.map((l) => (
-              <li key={l.key} className="inline-flex items-center gap-1.5 text-xs text-neutral-600" title={l.meaning}>
+              <li key={l.key} className="inline-flex items-center gap-1.5 text-[12.5px] text-[#40564f]" title={l.meaning}>
                 <span className="h-2.5 w-2.5 rounded-[3px]" style={{ background: l.color }} aria-hidden />{l.label}
               </li>
             ))}
@@ -775,14 +550,14 @@ function SeasonsSection({ seasons, scope }: { seasons: Seasons; scope: Insights[
 
         {/* Month by month, with the months ahead */}
         <div className="relative min-w-0">
-          <p className="m-0 text-sm font-semibold text-neutral-900">Month by month</p>
-          <p className="m-0 mt-0.5 text-xs text-neutral-500">The last 24 months, then 6 ahead: on the books so far, and the usual level as an outline</p>
+          <p className="m-0 text-sm font-semibold text-[#10221f]">Month by month</p>
+          <p className="m-0 mt-0.5 text-[12.5px] text-[#566b65]">The last 24 months, then 6 ahead: on the books so far, and the usual level as an outline</p>
           {shown ? (
-            <div className="pointer-events-none absolute right-0 top-0 z-10 rounded-lg border border-solid border-neutral-200 bg-white px-3 py-2 text-xs shadow-sm">
-              <p className="m-0 font-semibold text-neutral-900">{monthLabel(shown.month)}{shown.future ? ", ahead" : ""}</p>
-              <p className="m-0 mt-1 text-neutral-600"><span className="font-semibold text-neutral-900">{shown.stays}</span> {shown.future ? "on the books" : "stays"} · {plural(shown.nights, "night", "nights")}</p>
-              {shown.expected != null ? <p className="m-0 text-neutral-600">Usually about <span className="font-semibold text-neutral-900">{shown.expected}</span></p> : null}
-              {!shown.future && shown.value > 0 ? <p className="m-0 text-neutral-600">{tsh(shown.value)}</p> : null}
+            <div className="pointer-events-none absolute right-0 top-0 z-10 rounded-lg border border-solid border-[#cfe2dc] bg-white px-3 py-2 text-[12.5px] shadow-sm">
+              <p className="m-0 font-semibold text-[#10221f]">{monthLabel(shown.month)}{shown.future ? ", ahead" : ""}</p>
+              <p className="m-0 mt-1 text-[#40564f]"><span className="font-semibold text-[#10221f]">{shown.stays}</span> {shown.future ? "on the books" : "stays"} · {plural(shown.nights, "night", "nights")}</p>
+              {shown.expected != null ? <p className="m-0 text-[#40564f]">Usually about <span className="font-semibold text-[#10221f]">{shown.expected}</span></p> : null}
+              {!shown.future && shown.value > 0 ? <p className="m-0 text-[#40564f]">{tsh(shown.value)}</p> : null}
             </div>
           ) : null}
           <div className="mt-3 flex h-40 items-end gap-[2px]" onPointerLeave={() => setActive(null)}>
@@ -792,30 +567,30 @@ function SeasonsSection({ seasons, scope }: { seasons: Seasons; scope: Insights[
               return (
                 <div key={m.month} tabIndex={0} onPointerEnter={() => setActive(i)} onFocus={() => setActive(i)} onBlur={() => setActive(null)}
                   role="img" aria-label={`${monthLabel(m.month)}: ${m.stays} ${m.future ? "on the books" : "stays"}${m.expected != null ? `, usually about ${m.expected}` : ""}`}
-                  className={`relative flex h-full min-w-0 flex-1 items-end outline-none ${active === i ? "bg-neutral-50" : ""}`}>
+                  className={`relative flex h-full min-w-0 flex-1 items-end outline-none ${active === i ? "bg-[#f3faf7]" : ""}`}>
                   {e != null ? <div className="absolute inset-x-0 bottom-0 rounded-t-[4px] border border-dashed border-[#02665e]/60" style={{ height: `${e}%` }} aria-hidden /> : null}
-                  <div className="relative w-full rounded-t-[4px]" style={{ height: `${h}%`, minHeight: m.stays ? 2 : 0, background: m.future ? "#2dd4bf" : "#0d9488" }} />
+                  <div className="relative w-full rounded-t-[4px]" style={{ height: `${h}%`, minHeight: m.stays ? 2 : 0, background: m.future ? "#7fcfb9" : "#02665e" }} />
                 </div>
               );
             })}
           </div>
-          <div className="mt-1.5 flex gap-[2px] text-[10px] text-neutral-400" aria-hidden>
+          <div className="mt-1.5 flex gap-[2px] text-[11px] text-[#566b65]" aria-hidden>
             {seasons.series.map((m, i) => (
               <span key={m.month} className="min-w-0 flex-1 overflow-visible whitespace-nowrap text-center">{i % 6 === 0 ? monthLabel(m.month) : ""}</span>
             ))}
           </div>
           <ul className="m-0 mt-3 flex list-none flex-wrap gap-x-4 gap-y-1.5 p-0" aria-label="Legend">
-            <li className="inline-flex items-center gap-1.5 text-xs text-neutral-600"><span className="h-2.5 w-2.5 rounded-[3px] bg-[#0d9488]" aria-hidden />Stays</li>
-            <li className="inline-flex items-center gap-1.5 text-xs text-neutral-600"><span className="h-2.5 w-2.5 rounded-[3px] bg-[#2dd4bf]" aria-hidden />On the books</li>
-            <li className="inline-flex items-center gap-1.5 text-xs text-neutral-600"><span className="h-2.5 w-2.5 rounded-[3px] border border-dashed border-[#02665e]" aria-hidden />Usual level</li>
+            <li className="inline-flex items-center gap-1.5 text-[12.5px] text-[#40564f]"><span className="h-2.5 w-2.5 rounded-[3px] bg-[#02665e]" aria-hidden />Stays</li>
+            <li className="inline-flex items-center gap-1.5 text-[12.5px] text-[#40564f]"><span className="h-2.5 w-2.5 rounded-[3px] bg-[#7fcfb9]" aria-hidden />On the books</li>
+            <li className="inline-flex items-center gap-1.5 text-[12.5px] text-[#40564f]"><span className="h-2.5 w-2.5 rounded-[3px] border border-dashed border-[#02665e]" aria-hidden />Usual level</li>
           </ul>
         </div>
       </div>
 
       <div className="mt-6 grid gap-6 lg:grid-cols-2">
         <div>
-          <p className="m-0 text-sm font-semibold text-neutral-900">How far ahead guests book</p>
-          {leadTotal === 0 ? <p className="m-0 mt-2 text-sm text-neutral-500">No started stays yet.</p> : (
+          <p className="m-0 text-sm font-semibold text-[#10221f]">How far ahead guests book</p>
+          {leadTotal === 0 ? <p className="m-0 mt-2 text-sm text-[#566b65]">No started stays yet.</p> : (
             <ul className="m-0 mt-3 list-none space-y-2.5 p-0">
               {[
                 { label: "Within a week", n: seasons.lead.sameWeek },
@@ -825,24 +600,24 @@ function SeasonsSection({ seasons, scope }: { seasons: Seasons; scope: Insights[
               ].map((b) => (
                 <li key={b.label}>
                   <div className="flex items-baseline justify-between gap-2 text-sm">
-                    <span className="text-neutral-800">{b.label}</span>
-                    <span className="text-neutral-500"><span className="font-semibold text-neutral-950">{b.n}</span> · {pct(b.n, leadTotal)}%</span>
+                    <span className="text-[#10221f]">{b.label}</span>
+                    <span className="text-[#566b65]"><span className="font-semibold text-[#10221f]">{b.n}</span> · {pct(b.n, leadTotal)}%</span>
                   </div>
-                  <div className="mt-1 h-2 rounded-full bg-teal-50" aria-hidden><div className="h-2 rounded-full" style={{ width: `${pct(b.n, leadTotal)}%`, background: "#0d9488" }} /></div>
+                  <div className="mt-1 h-2 rounded-full bg-[#e3f3ed]" aria-hidden><div className="h-2 rounded-full" style={{ width: `${pct(b.n, leadTotal)}%`, background: "#02665e" }} /></div>
                 </li>
               ))}
             </ul>
           )}
         </div>
         <div>
-          <p className="m-0 text-sm font-semibold text-neutral-900">Check-in day</p>
-          {leadTotal === 0 ? <p className="m-0 mt-2 text-sm text-neutral-500">No started stays yet.</p> : (
+          <p className="m-0 text-sm font-semibold text-[#10221f]">Check-in day</p>
+          {leadTotal === 0 ? <p className="m-0 mt-2 text-sm text-[#566b65]">No started stays yet.</p> : (
             <div className="mt-3 flex h-28 items-end gap-2">
               {seasons.weekdays.map((w) => (
                 <div key={w.name} className="flex h-full min-w-0 flex-1 flex-col items-center justify-end gap-1" role="img" aria-label={`${w.name}: ${w.stays} check-ins`}>
-                  <span className="text-[10px] tabular-nums text-neutral-500">{w.stays}</span>
-                  <div className="w-full max-w-[28px] rounded-t-[4px]" style={{ height: `${(w.stays / weekdayMax) * 100}%`, minHeight: w.stays ? 2 : 0, background: w.name === seasons.busiestWeekday ? "#02665e" : "#99f6e4" }} />
-                  <span className="text-[10px] text-neutral-500">{w.name.slice(0, 3)}</span>
+                  <span className="text-[11px] tabular-nums text-[#566b65]">{w.stays}</span>
+                  <div className="w-full max-w-[28px] rounded-t-[4px]" style={{ height: `${(w.stays / weekdayMax) * 100}%`, minHeight: w.stays ? 2 : 0, background: w.name === seasons.busiestWeekday ? "#02665e" : "#b9ddd1" }} />
+                  <span className="text-[11px] text-[#566b65]">{w.name.slice(0, 3)}</span>
                 </div>
               ))}
             </div>

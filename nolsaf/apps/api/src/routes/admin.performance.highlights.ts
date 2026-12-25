@@ -4,8 +4,10 @@ import { prisma } from "@nolsaf/prisma";
 import { requireAuth, requireRole } from "../middleware/auth.js";
 import { withCache, cacheKeys, cacheTags, measureTime } from "../lib/performance.js";
 import { adminRecordReferenceOrNull, resolveAdminRecordReference } from "../lib/adminRecordReference.js";
-import { adminBookingReference } from "../lib/adminBookingReference.js";
+import { adminBookingReference, resolveAdminBookingReference } from "../lib/adminBookingReference.js";
 import { summarizeBookingInsights } from "../lib/bookingInsights.js";
+import { bookingTries } from "../lib/bookingTries.js";
+import { auditOrThrow } from "../lib/audit.js";
 import { summarizeSeasonality } from "../lib/bookingSeasonality.js";
 
 export const router = Router();
@@ -230,6 +232,8 @@ router.get("/highlights", async (req, res) => {
 
 const INSIGHT_WINDOWS = new Set([7, 30, 90]);
 const INSIGHT_BOOKING_CAP = 20_000;
+/** The latest tries that carry a name; the counts still read every one. */
+const NAMED_TRIES = 200;
 const SEASON_STAY_CAP = 50_000;
 const RECEIVED_BOOKING_STATUSES = ["CONFIRMED", "CHECKED_IN", "CHECKED_OUT"];
 /** The highlights query groups properties with no region under this label. */
@@ -246,6 +250,8 @@ const UNKNOWN_REGION = "Unknown";
  * Every scope also carries `seasons`: when guests come, month by month, from
  * received stays (lib/bookingSeasonality.ts), independent of the window.
  * A region also carries its districts and property types.
+ * `tries` names the guests behind the latest tries and where each one stopped,
+ * without a phone or email.
  */
 router.get("/booking-insights", async (req, res) => {
   try {
@@ -296,11 +302,11 @@ router.get("/booking-insights", async (req, res) => {
         ...scope,
       },
       select: {
-        id: true, propertyId: true, status: true, createdAt: true, checkIn: true, checkOut: true, totalAmount: true,
+        id: true, propertyId: true, userId: true, guestPhone: true, status: true, createdAt: true, checkIn: true, checkOut: true, totalAmount: true,
         invoices: {
           select: {
             status: true, receiptNumber: true, commissionAmount: true, paymentMethod: true,
-            paymentEvents: { select: { status: true } },
+            paymentEvents: { select: { status: true, paymentChannel: true } },
           },
         },
       },
@@ -358,16 +364,18 @@ router.get("/booking-insights", async (req, res) => {
 
     const seasons = summarizeSeasonality(await seasonStays as any, { now });
 
-    const recent = property
-      ? summary.classified.slice(0, 10).map(({ booking, outcome }) => ({
-          ref: adminBookingReference(booking.id),
-          createdAt: booking.createdAt,
-          checkIn: booking.checkIn,
-          nights: Math.max(1, Math.round((new Date(booking.checkOut).getTime() - new Date(booking.checkIn).getTime()) / 86_400_000)),
-          amount: Math.round(Number(booking.totalAmount ?? 0)),
-          outcome,
-        }))
-      : undefined;
+    const { line, lost, tries: latest } = bookingTries(summary.classified, now, NAMED_TRIES);
+    const people = latest.length
+      ? await prisma.booking.findMany({
+          where: { id: { in: latest.map((t) => t.bookingId) } },
+          select: { id: true, guestName: true, nationality: true, user: { select: { fullName: true, name: true } }, property: { select: { title: true } } },
+        })
+      : [];
+    const person = new Map<number, any>(people.map((row: any) => [row.id, row]));
+    const tries = latest.map(({ bookingId, propertyId: _property, ...rest }) => {
+      const who = person.get(bookingId);
+      return { ...rest, ref: adminBookingReference(bookingId), name: String(who?.guestName || "").trim() || displayName(who?.user, "") || null, country: who?.nationality || null, stay: who?.property?.title ?? "Property" };
+    });
 
     res.set("Cache-Control", "private, no-store");
     return res.json({
@@ -391,13 +399,35 @@ router.get("/booking-insights", async (req, res) => {
       channels: summary.channels,
       properties,
       breakdown,
-      recent,
+      line,
+      lost,
+      tries,
       seasons,
       truncated: bookings.length >= INSIGHT_BOOKING_CAP,
     });
   } catch (err) {
     console.error("admin.performance.booking-insights error", err);
     return res.status(500).json({ error: "failed" });
+  }
+});
+
+/**
+ * POST /api/admin/performance/booking-insights/contact { ref }
+ *
+ * The phone and email of one guest whose booking did not finish. Recorded first:
+ * without the record there is no contact.
+ */
+router.post("/booking-insights/contact", async (req, res) => {
+  try {
+    const id = await resolveAdminBookingReference(typeof req.body?.ref === "string" ? req.body.ref : "");
+    const booking = id ? await prisma.booking.findUnique({ where: { id }, select: { id: true, guestPhone: true, user: { select: { phone: true, email: true } } } }) : null;
+    if (!booking) return res.status(404).json({ error: "This booking could not be found." });
+    await auditOrThrow(prisma as any, req, "BOOKING_GUEST_CONTACT_OPENED", "BOOKING", null, { reason: "Help a guest finish a booking" }, booking.id);
+    res.set("Cache-Control", "private, no-store");
+    return res.json({ phone: booking.guestPhone || booking.user?.phone || null, email: booking.user?.email || null });
+  } catch (err: any) {
+    console.error("admin.performance.booking-insights contact error", err?.message);
+    return res.status(500).json({ error: "The contact could not be opened. Try again." });
   }
 });
 

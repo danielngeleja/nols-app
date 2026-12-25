@@ -1125,7 +1125,8 @@ router.get("/", validate(listAgentsQuerySchema, "query"), async (req: any, res) 
         }),
         prisma.tourBooking.groupBy({
           by: ["operatorAgentId"],
-          where: { operatorAgentId: { in: agentIds } },
+          // Paid bookings only, as on the operator's own dashboard and statement.
+          where: { operatorAgentId: { in: agentIds }, OR: [{ paymentStatus: "PAID" }, { paidAt: { not: null } }] },
           _sum: { commissionAmount: true },
         }),
         prisma.agentReview.groupBy({
@@ -1384,11 +1385,11 @@ router.get("/:id", validate(getAgentParamsSchema, "params"), async (req: any, re
     // - Money counts bookings the guest actually paid and that were not cancelled or refunded.
     // - Awaiting: live bookings still waiting for payment, shown apart, never in the totals.
     // - Paid out: operator payouts already disbursed.
-    // `bookingRevenue` (every booking) is kept for the tier, which other surfaces share.
+    // `bookingRevenue` (every booking the traveller paid for) decides the tier, as on the operator's own pages.
     const notCancelled = { notIn: ["CANCELED", "CANCELLED", "REFUNDED"] };
     const [bookingRevenue, paidRevenue, awaitingRevenue, disbursedRevenue, accommodationAccess, accommodationIdentity, approvedEvidenceCount] = await Promise.all([
       prisma.tourBooking.aggregate({
-        where: { operatorAgentId: agent.id },
+        where: { operatorAgentId: agent.id, OR: [{ paymentStatus: "PAID" }, { paidAt: { not: null } }] },
         _sum: {
           grossAmount: true,
           commissionAmount: true,
