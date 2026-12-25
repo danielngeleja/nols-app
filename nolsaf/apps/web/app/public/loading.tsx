@@ -8,7 +8,7 @@ import { hasClientNavigated } from "@/components/RouteProgress";
 // header and shows listing-shaped skeletons instead.
 export default function PublicLoading() {
   const [navigated] = useState(hasClientNavigated);
-  if (!navigated) return <LoadingScreen label="Finding verified stays…" />;
+  if (!navigated) return <LoadingScreen label="Loading stays" />;
 
   return (
     <main role="status" aria-live="polite" aria-label="Loading" className="header-offset min-h-screen">

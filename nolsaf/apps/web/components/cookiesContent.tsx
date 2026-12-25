@@ -3,7 +3,7 @@
 import Link from "@/components/PolicyLink";
 import { TermsSection } from "./Terms";
 
-export const COOKIES_LAST_UPDATED = "28 June 2026";
+export const COOKIES_LAST_UPDATED = "24 December 2026";
 
 export const COOKIES_SECTIONS: TermsSection[] = [
   {
@@ -92,6 +92,7 @@ export const COOKIES_SECTIONS: TermsSection[] = [
           b. <strong>token:</strong> A compatibility authentication cookie used by parts of the platform to verify your logged-in session.<br />
           c. <strong>role:</strong> Stores your user role (Customer, Owner, Driver, Agent, or Admin) so the app can route you to the correct interface and protect role-specific pages.<br />
           d. <strong>CSRF/security tokens:</strong> May be issued to help protect forms and API requests from unauthorized cross-site actions.<br />
+          e. <strong>nolsaf_device:</strong> Holds a random number for your browser. We use it to recognise a device you have signed in on before and alert you about a new one, and to count NoLScope trip estimates by browser, so that estimates you made before signing in can join your account. It does not contain your name or contact details.<br />
           <em>Example: The &quot;nolsaf_token&quot; and &quot;token&quot; cookies prove that you are signed in. The &quot;role&quot; cookie helps the app send you to the correct dashboard.</em>
         </p>
 
@@ -159,6 +160,7 @@ export const COOKIES_SECTIONS: TermsSection[] = [
           b. <strong>Cookie Consent and Preferences:</strong> May remain on your device until you clear site data, reset preferences, or we ask for renewed consent<br />
           c. <strong>Preference Cookies and Local Storage:</strong> May remain on your device until you change preferences, clear site data, or uninstall the app<br />
           d. <strong>Analytics or Marketing Cookies:</strong> Where enabled, these usually expire based on the provider's configured retention period<br />
+          e. <strong>Device Cookie (nolsaf_device):</strong> Remains for up to 400 days from the last time it is renewed, or until you clear your cookies<br />
           <em>Example: Your authentication cookie might be set to expire after 30 days of inactivity. If you log in every day, it keeps refreshing. But if you don&#39;t visit for 30 days, the cookie expires and you&#39;ll need to log in again for security.</em>
         </p>
 

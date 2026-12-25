@@ -6,6 +6,7 @@ import apiClient from "@/lib/apiClient";
 import { AlertTriangle, CheckCircle2, CircleHelp, Link2, Loader2, LockKeyhole, Plus, Plug, RefreshCw, Save, ShieldCheck, Trash2, Unplug } from "lucide-react";
 import { useNrms } from "../_components/NrmsProvider";
 import CalendarFeeds from "./CalendarFeeds";
+import { NrmsNoProperty } from "@/app/(owner)/owner/nrms/_components/NrmsPropertyGate";
 
 type ProviderCode = "EXPEDIA" | "BOOKING_COM" | "AIRBNB";
 type RoomType = { id: number; name: string; units?: Array<{ id: number; code: string; status: string }> };
@@ -182,7 +183,7 @@ export default function NrmsChannelsPage() {
     await run("rates", async () => { await apiClient.post(`${baseUrl}/mappings/rates`, { mappings }); setNotice(`${mappings.length} room-rate mapping${mappings.length === 1 ? "" : "s"} saved.`); });
   };
 
-  if (!selectedPropertyId) return <p className="py-10 text-center text-sm text-neutral-500">Add a property first to configure OTA channels.</p>;
+  if (!selectedPropertyId) return <NrmsNoProperty />;
 
   return (
     <div className="mx-auto max-w-6xl space-y-5 pb-10">

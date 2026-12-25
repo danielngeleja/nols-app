@@ -257,7 +257,7 @@ function optimizeCloudinaryImageUrl(url: string, width = 1280): string {
   return url.replace("/image/upload/", `/image/upload/f_auto,q_auto,w_${clampedWidth}/`);
 }
 
-function toPublicImageUrl(url: string, width?: number): string | null {
+export function toPublicImageUrl(url: string, width?: number): string | null {
   const safe = safeString(url);
   if (!safe || !isRenderablePublicImageUrl(safe)) return null;
   return optimizeCloudinaryImageUrl(safe, width);

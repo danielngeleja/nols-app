@@ -10,6 +10,7 @@ import { useAdminQueryId } from "@/lib/adminRecordRefs";
 import { useSearchParams } from "next/navigation";
 import Link from "next/link";
 import TablePagination from "@/components/TablePagination";
+import PageProblem from "@/components/ui/PageProblem";
 
 // Use same-origin for HTTP calls so Next.js rewrites proxy to the API
 const api = apiClient;
@@ -512,7 +513,7 @@ export default function AdminGroupStaysClaimsPage() {
                   <p className="m-0 text-sm text-neutral-500">Loading offers...</p>
                 </div>
               ) : !bookingClaims ? (
-                <p className="m-0 py-10 text-center text-sm text-neutral-500">Failed to load offers.</p>
+                <PageProblem compact what="booking" title="The offers did not open" kind="offline" onRetry={activeBookingId ? () => openBookingReview(activeBookingId) : undefined} />
               ) : (() => {
                 const visible = bookingClaims.claims.filter((c) => {
                   if (!showShortlistOnly || !bookingClaims.shortlist) return true;

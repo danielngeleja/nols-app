@@ -13,6 +13,7 @@ import { useNrms } from "../../../../_components/NrmsProvider";
 import { STOCK_CATEGORY_LABELS, apiError, categoryTone, formatMoney, formatStockQuantity } from "../../../../_components/stockFormat";
 import { Pill, SectionCard, cardClass, quietButton } from "../../../items/_components/ui";
 import { formatDay, formatWhen } from "../../../operations/_components/shared";
+import { plainCell } from "@/lib/csvText";
 
 type Breakdown = { opening: number; received: number; transferredIn: number; transferredOut: number; sold: number; writtenOff: number; expected: number };
 type Row = {
@@ -62,7 +63,7 @@ export default function CountReportPage() {
   const exportCsv = () => {
     const header = ["Good", "Category", "Since", "Opening", "Received", "Transferred in", "Transferred out", "Sold", "Written off", "Expected", "Counted", "Variance", "Stock fell by", "Unit", "At cost", "At selling price", "Within normal loss"];
     const lines = report.rows.map((row) => [row.name, STOCK_CATEGORY_LABELS[row.category] ?? row.category, row.since ? formatDay(row.since) : "Start", row.breakdown.opening, row.breakdown.received, row.breakdown.transferredIn, row.breakdown.transferredOut, row.breakdown.sold, row.breakdown.writtenOff, row.expected, row.counted, row.variance, row.stockFell, row.baseUnit, row.varianceCost ?? "", row.varianceSales ?? "", row.withinTolerance ? "Yes" : "No"]);
-    const csv = [header, ...lines].map((line) => line.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(",")).join("\n");
+    const csv = [header, ...lines].map((line) => line.map((cell) => `"${plainCell(cell).replace(/"/g, '""')}"`).join(",")).join("\n");
     const url = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
     const link = document.createElement("a");
     link.href = url;

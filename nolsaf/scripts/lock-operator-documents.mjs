@@ -14,9 +14,11 @@
  *   node scripts/lock-operator-documents.mjs --apply --host=<database host>
  *
  * Uses DATABASE_URL and CLOUDINARY_* from the environment, else apps/api/.env.
+ * For a database that requires TLS, set DB_TLS_CA (CA file) and, through a tunnel, DB_TLS_SERVERNAME.
  * Works only on files this database refers to, and is safe to run again.
  * Prints kinds and counts, never a document's address.
  */
+import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
 import mysql from "mysql2/promise";
@@ -54,9 +56,13 @@ function fileOf(url) {
   }
 }
 
+// Production requires TLS. Through a local tunnel the host is 127.0.0.1, so the certificate is checked against
+// DB_TLS_SERVERNAME (the real database host) using the CA file in DB_TLS_CA.
+const { DB_TLS_CA: tlsCa, DB_TLS_SERVERNAME: tlsName } = process.env;
 const db = await mysql.createConnection({
   host: target.hostname, port: Number(target.port || 3306), database: target.pathname.slice(1).split("?")[0],
   user: decodeURIComponent(target.username), password: decodeURIComponent(target.password),
+  ...(tlsCa ? { ssl: { ca: fs.readFileSync(tlsCa), rejectUnauthorized: true, ...(tlsName ? { servername: tlsName } : {}) } } : {}),
 });
 let failed = 0;
 try {

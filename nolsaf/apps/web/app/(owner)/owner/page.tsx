@@ -223,7 +223,8 @@ export default function OwnerPage() {
     const onOnline = () => refresh();
     document.addEventListener("visibilitychange", onVis);
     window.addEventListener("online", onOnline);
-    const poll = window.setInterval(refresh, 60000);
+    // Opening the tab already reads again, above.
+    const poll = window.setInterval(() => { if (!document.hidden) refresh(); }, 60_000);
 
     return () => {
       window.clearInterval(poll);

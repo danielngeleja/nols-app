@@ -11,9 +11,12 @@
 import { Router, type RequestHandler, type Response } from "express";
 import { prisma } from "@nolsaf/prisma";
 import { requireAuth, type AuthedRequest } from "../middleware/auth.js";
+import { limitGroupStayRequests } from "../middleware/rateLimit.js";
 import { sanitizeText } from "../lib/sanitize.js";
 import { notifyAdmins, notifyUser } from "../lib/notifications.js";
 import { groupStayCustomerStatus } from "../lib/groupStayExpiry.js";
+import { eventForGroup } from "../lib/groupStayEvent.js";
+import { eventTablesMissing } from "../lib/salesEventCredit.js";
 import {
   CreateGroupBookingInput,
   UpdateGroupBookingStatusInput,
@@ -78,8 +81,18 @@ const createGroupBooking: RequestHandler = async (req, res) => {
       duration = Math.ceil((checkOutDate.getTime() - checkInDate.getTime()) / (1000 * 60 * 60 * 24));
     }
     
-    // Create group booking with nested passenger creation
-    const groupBooking = await (prisma as any).groupBooking.create({
+    const chosen = validatedInput.event;
+    if (chosen && !(prisma as any).groupBookingEvent) {
+      return (res as Response).status(503).json({ success: false, error: "Requests for an event are not open yet. Choose the region instead." });
+    }
+    const event = chosen ? await eventForGroup(prisma, chosen.slug, chosen.city) : null;
+    if (chosen && !event) {
+      return (res as Response).status(409).json({ success: false, error: "This event is no longer open for group requests. Choose another event, or the region you are going to." });
+    }
+
+    // The request and its event are saved together: without the event, owners far from the venue would be asked.
+    const groupBooking = await prisma.$transaction(async (tx: any) => {
+    const created = await tx.groupBooking.create({
       data: {
         // User association
         userId,
@@ -97,8 +110,8 @@ const createGroupBooking: RequestHandler = async (req, res) => {
         // Destination information
         toRegion: validatedInput.toRegion,
         toDistrict: validatedInput.toDistrict || null,
-        toWard: validatedInput.toWard || null,
-        toLocation: validatedInput.toLocation || null,
+        toWard: event ? null : validatedInput.toWard || null,
+        toLocation: event ? event.title : validatedInput.toLocation || null,
         
         // Accommodation details
         accommodationType: validatedInput.accommodationType,
@@ -123,9 +136,9 @@ const createGroupBooking: RequestHandler = async (req, res) => {
         arrMeals: validatedInput.arrangements.meals,
         arrGuide: validatedInput.arrangements.guide,
         arrEquipment: validatedInput.arrangements.equipment,
-        pickupLocation: validatedInput.arrangements.pickupLocation || null,
+        pickupLocation: sanitizeText(validatedInput.arrangements.pickupLocation) || null,
         pickupTime: validatedInput.arrangements.pickupTime || null,
-        arrangementNotes: validatedInput.arrangements.notes || null,
+        arrangementNotes: sanitizeText(validatedInput.arrangements.notes) || null,
         
         // Store roster as JSON for quick access
         roster: validatedInput.roster as any,
@@ -146,10 +159,10 @@ const createGroupBooking: RequestHandler = async (req, res) => {
         },
       },
     });
-    
-    // Optionally create individual passenger records for structured querying
-    if (validatedInput.roster && validatedInput.roster.length > 0) {
-      await (prisma as any).groupBookingPassenger.createMany({
+    if (event) await tx.groupBookingEvent.create({ data: { groupBookingId: created.id, eventId: event.eventId, placeId: event.placeId } });
+    // The people are saved with the request, so a list that cannot be saved never leaves half a request behind.
+    if (validatedInput.roster.length > 0) {
+      await tx.groupBookingPassenger.createMany({
         data: validatedInput.roster.map((passenger: PassengerInput, index: number) => ({
           groupBookingId: groupBooking.id,
           firstName: passenger.firstname,
@@ -163,6 +176,8 @@ const createGroupBooking: RequestHandler = async (req, res) => {
         skipDuplicates: true,
       });
     }
+    return created;
+    });
 
     // Auto-send "application received" message (system) so the customer immediately sees confirmation.
     // Best-effort: should never block booking creation.
@@ -223,7 +238,7 @@ const createGroupBooking: RequestHandler = async (req, res) => {
       groupBookingId: groupBooking.id,
       customerName: (req as AuthedRequest).user?.name || null,
       headcount: groupBooking.headcount ?? null,
-      destination: [groupBooking.toDistrict, groupBooking.toRegion].filter(Boolean).join(", ") || null,
+      destination: event ? `${event.title}, ${event.region}` : [groupBooking.toDistrict, groupBooking.toRegion].filter(Boolean).join(", ") || null,
       checkIn: groupBooking.checkIn ? new Date(groupBooking.checkIn).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "Africa/Dar_es_Salaam" }) : null,
       href: "/admin/group-stays/bookings",
     }).catch(() => undefined);
@@ -270,6 +285,11 @@ const createGroupBooking: RequestHandler = async (req, res) => {
       });
     }
     
+    // The event tables are not in this database yet; nothing was saved.
+    if (req.body?.event && eventTablesMissing(error)) {
+      return (res as Response).status(503).json({ success: false, error: "Requests for an event are not open yet. Choose the region instead." });
+    }
+
     // Handle database errors
     if ((error as any).code === "P2002") {
       console.error("[GroupBooking] Database constraint violation:", error);
@@ -284,8 +304,7 @@ const createGroupBooking: RequestHandler = async (req, res) => {
     console.error("[GroupBooking] Creation error:", error);
     return (res as Response).status(500).json({
       success: false,
-      error: "Failed to create group booking",
-      message: error instanceof Error ? error.message : "Unknown error occurred",
+      error: "We could not send your request. Please try again.",
     });
   }
 };
@@ -654,7 +673,7 @@ const deleteGroupBooking: RequestHandler = async (req, res) => {
 
 // ==================== Route Registration ====================
 
-router.post("/", createGroupBooking);
+router.post("/", limitGroupStayRequests, createGroupBooking);
 router.get("/", getGroupBookings);
 router.get("/:id", getGroupBookingById);
 router.patch("/:id/status", updateGroupBookingStatus);

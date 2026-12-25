@@ -264,6 +264,18 @@ export async function notifyAdmins(template: string, data: any) {
           title: "Owner asked for a visit",
           body: `${data.contactName || "An owner"} asked for a NoLSAF visit to ${data.propertyName || "their property"} in ${data.location || "an unnamed place"}${data.regionName ? ` (${data.regionName})` : " (no region chosen)"}. Request ${data.ref || ""}. ${data.regionLead ? "The regional lead was told too; assign it if they have not." : "Assign a Sales Partner in Sales, Visit requests."}`
         },
+        sales_event_suggested: {
+          title: "Partner suggests an event page",
+          body: `${data.partnerName || "A sales partner"}${data.agentCode ? ` (${data.agentCode})` : ""} suggests ${data.eventName || "an event"} in ${data.region || "Tanzania"}. Check the dates and start point in Sales, Events, then publish or decline it.`
+        },
+        sales_event_needs: {
+          title: Number(data.count) === 1 ? "An event needs you" : `${data.count || "Some"} things to do for events`,
+          body: `${(Array.isArray(data.lines) ? data.lines : []).join(" ")}${Number(data.more) > 0 ? ` And ${data.more} more.` : ""} Open Event Management.`
+        },
+        sales_event_result: {
+          title: `The result of ${data.eventName || "an event"} is ready`,
+          body: `${data.eventName || "The event"} is over. See what it brought, city by city, and what to do differently next time.`
+        },
         sales_line_requested: {
           title: `Partner asks to sell ${data.lineLabel || "another line"}`,
           body: `${data.partnerName || "A sales partner"}${data.agentCode ? ` (${data.agentCode})` : ""} asks NoLSAF to switch on ${data.lineLabel || "another line"}. Open the partner and change their lines; they are told at once.`
@@ -299,6 +311,10 @@ export async function notifyAdmins(template: string, data: any) {
         payment_shortfall_absorbed: {
           title: "Payment settled with a shortfall",
           body: `${data.target || "A payment"} settled for ${Number(data.received || 0).toLocaleString("en-US")} TZS against ${Number(data.expected || 0).toLocaleString("en-US")} TZS expected, a shortfall of ${Number(data.shortfall || 0).toLocaleString("en-US")} TZS inside the accepted tolerance.`
+        },
+        money_job_stopped: {
+          title: data.state === "failing" ? "A money job keeps failing" : "A money job has stopped",
+          body: `"${data.label || data.job}" has not finished properly${data.lastGoodAt ? ` since ${new Date(data.lastGoodAt).toLocaleString("en-GB", { timeZone: "Africa/Dar_es_Salaam", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })} EAT` : " yet"}.${data.problem ? ` Last problem: ${data.problem}.` : ""} Payments or payouts may be waiting.`
         },
         payment_stuck_unsettled: {
           title: "Paid but not settled, needs a human",
@@ -563,6 +579,10 @@ export async function notifyOwner(ownerId: number, template: string, data: any) 
       : typeof data?.bookingReference === "string" ? data.bookingReference : null;
     // Create notification in database if Notification model exists
     const notificationTemplates: Record<string, { title: string; body: string }> = {
+      event_guests_coming: {
+        title: `Guests are coming for ${data.eventName || "an event"}`,
+        body: `${data.eventName || "An event"} is in ${data.region || "your area"} on ${data.dates || "dates near you"}. ${data.stays || "Your place"} is near it. Open your rooms and check your prices for those nights, so NoLSAF can bring you guests.`
+      },
       long_stay_addon_decided: {
         title: data.status === "APPROVED" ? "Monthly renting is on" : data.status === "PAUSED" ? "Monthly renting paused" : "Monthly renting not approved",
         body: data.status === "APPROVED"
@@ -1213,6 +1233,38 @@ export async function createUserNotification(db: Pick<Prisma.TransactionClient, 
       sales_distribution_paused: {
         title: "Your collection link is paused",
         body: `NoLSAF paused your public collection${data.reason ? `: ${data.reason}` : ""}. Guests opening the link see that it is unavailable. Your earnings are not affected.`
+      },
+      sales_event_region_need: {
+        title: `${data.region || "Your region"} needs stays for ${data.eventName || "an event"}`,
+        body: `${data.eventName || "An event"} is in ${data.region || "your region"} on ${data.dates || "dates to be confirmed"} and NoLSAF needs more places to sleep near ${data.venue || "the venue"}. Please bring owners close to it.${data.link ? ` A page you can send them: ${data.link}` : ""}`
+      },
+      sales_event_owner_asked: {
+        title: "An owner came from your link",
+        body: `An owner asked NoLSAF for a visit from your ${data.eventName || "event"} link. NoLSAF chooses who goes, and you are told if it is you.`
+      },
+      sales_event_owner_listed: {
+        title: "An owner from your link is listing",
+        body: `An owner who opened your ${data.eventName || "event"} link has started listing a place on NoLSAF. It is counted for you on the event.`
+      },
+      sales_event_result: {
+        title: `See what you brought to ${data.eventName || "the event"}`,
+        body: `${data.eventName || "The event"} is over. Open it to see the guests and owners who came from your link.`
+      },
+      sales_event_open: {
+        title: `${data.eventName || "A new event"} is open to share`,
+        body: `${data.eventName || "An event"}, ${data.dates || "dates to be confirmed"}${data.cities ? `, in ${data.cities}` : ""}. Open Events to copy your own link and send it to people who are going.`
+      },
+      sales_event_received: {
+        title: "NoLSAF received your event",
+        body: `${data.eventName || "Your event"} is waiting for a check. We may call the organiser, then tell you what we decide.`
+      },
+      sales_event_live: {
+        title: "Your event page is live",
+        body: `NoLSAF published the page for ${data.eventName || "the event you suggested"}. Open Events to copy your own link and share it.`
+      },
+      sales_event_declined: {
+        title: "NoLSAF did not publish your event",
+        body: `${data.eventName || "The event you suggested"} was not published${data.reason ? `: ${data.reason}` : "."}`
       },
       sales_distribution_resumed: {
         title: "Your collection link is back",

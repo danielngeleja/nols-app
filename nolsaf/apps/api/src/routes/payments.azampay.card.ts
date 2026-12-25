@@ -19,10 +19,10 @@ import { callbackTrace } from "../lib/security/callbackEvidence.js";
 
 import { Router } from "express";
 import { z } from "zod";
-import jwt from "jsonwebtoken";
 import { prisma } from "@nolsaf/prisma";
 import { requireAuth } from "../middleware/auth.js";
 import { getAzamPayToken, invalidateAzamPayToken } from "../lib/azampay.auth.js";
+import { decodePublicInvoiceAccessToken } from "../lib/publicInvoiceAccess.js";
 import { computeDraftBookingAvailability, unavailableDraftPaymentResponse } from "../lib/draftBookingAvailability.js";
 import {
   idemGet,
@@ -61,39 +61,17 @@ export const cardInitiateSchema = z.object({
 
 // ── Public invoice access JWT ───
 
-type PublicInvoiceAccessPayload = {
-  typ: "PUBLIC_INVOICE_ACCESS";
-  invoiceId: number;
-  bookingId: number;
-};
-
-function getPublicInvoiceAccessSecret(): string {
-  const secret =
-    process.env.PUBLIC_LINK_TOKEN_SECRET ||
-    process.env.JWT_SECRET ||
-    (process.env.NODE_ENV !== "production" ? process.env.DEV_JWT_SECRET || "dev_jwt_secret" : "");
-  if (!secret) throw new Error("public_invoice_access_secret_missing");
-  return secret;
-}
-
 function verifyPublicInvoiceAccessToken(
   token: string | undefined,
   invoiceId: number,
   bookingId: number
 ): boolean {
-  if (!token) return false;
-  try {
-    const decoded = jwt.verify(token, getPublicInvoiceAccessSecret(), {
-      issuer: "nolsaf-public",
-    }) as PublicInvoiceAccessPayload;
-    return (
-      decoded?.typ === "PUBLIC_INVOICE_ACCESS" &&
-      Number(decoded.invoiceId) === invoiceId &&
-      Number(decoded.bookingId) === bookingId
-    );
-  } catch {
-    return false;
-  }
+  const decoded = decodePublicInvoiceAccessToken(token || "");
+  return (
+    decoded?.typ === "PUBLIC_INVOICE_ACCESS" &&
+    Number(decoded.invoiceId) === invoiceId &&
+    Number(decoded.bookingId) === bookingId
+  );
 }
 
 // ── Helpers ────

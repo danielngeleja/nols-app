@@ -8,6 +8,7 @@ import WithdrawPanel from "@/components/owner-payouts/WithdrawPanel";
 import OwnerActivity, { isWithdrawalActive } from "@/components/owner-payouts/OwnerActivity";
 import UpcomingFlowNotice from "@/components/owner-payouts/UpcomingFlowNotice";
 import { PROVIDER_NAMES, formatEat, formatTzs, readableDestination, sum, timeLeft, useNow, useOwnerPayouts } from "@/components/owner-payouts/shared";
+import PageProblem from "@/components/ui/PageProblem";
 
 type PayoutAccount = { id: number; type: string; provider: string; accountNumber: string; isVerified: boolean; isActive: boolean; isDefault: boolean };
 
@@ -72,7 +73,7 @@ export default function PayoutsOverviewPage() {
   }
 
   if (error) {
-    return <p className="m-0 rounded-lg border border-solid border-rose-200 bg-rose-50 px-5 py-4 text-sm text-rose-800">{error}</p>;
+    return <PageProblem what="page" title="Your payouts did not open" kind="offline" onRetry={reload} />;
   }
 
   if (!enabled) return <UpcomingFlowNotice />;

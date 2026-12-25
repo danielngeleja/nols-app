@@ -2,6 +2,7 @@
 
 // NRMS unified room calendar (doc 7.2, 10.3): a complete room-rack view
 // combining NoLSAF bookings, external reservations and availability blocks.
+import { whileVisible } from "@/lib/whileVisible";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -10,6 +11,7 @@ import { BedDouble, CalendarDays, ChevronLeft, ChevronRight, Loader2, LogIn, Log
 import { useNrms } from "../_components/NrmsProvider";
 import { useNrmsAccessRole } from "../_components/NrmsAccessRole";
 import { useSocket } from "@/hooks/useSocket";
+import { NrmsNoProperty } from "@/app/(owner)/owner/nrms/_components/NrmsPropertyGate";
 
 type FeedUnit = { id: number; code: string; floor: number | null; status: string };
 type FeedType = {
@@ -210,7 +212,7 @@ export default function NrmsCalendarPage() {
   // cancellation, room assignment or stay transition changes inventory.
   useEffect(() => {
     const refresh = () => { if (document.visibilityState === "visible") void load(true); };
-    const timer = window.setInterval(refresh, 60_000);
+    const stop = whileVisible(refresh, 60_000);
     if (socket) {
       socket.on("owner:bookings:updated", refresh);
       socket.on("booking.changed", refresh);
@@ -220,7 +222,7 @@ export default function NrmsCalendarPage() {
       socket.on("booking:cancellation_update", refresh);
     }
     return () => {
-      window.clearInterval(timer);
+      stop();
       if (socket) {
         socket.off("owner:bookings:updated", refresh);
         socket.off("booking.changed", refresh);
@@ -290,7 +292,7 @@ export default function NrmsCalendarPage() {
   };
 
   if (!selectedPropertyId) {
-    return <p className="py-10 text-center text-sm text-neutral-500">Add a property first to see the calendar.</p>;
+    return <NrmsNoProperty />;
   }
 
   return (

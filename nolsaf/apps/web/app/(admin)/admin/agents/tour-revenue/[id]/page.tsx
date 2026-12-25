@@ -24,6 +24,7 @@ import apiClient from "@/lib/apiClient";
 import QRCode from "@/components/QRCode";
 import TourAdvancePanel, { type TourAdvanceRow } from "@/components/admin/TourAdvancePanel";
 import { useAdminHref } from "@/lib/adminRecordRefs";
+import PageProblem from "@/components/ui/PageProblem";
 
 const api = apiClient;
 
@@ -153,6 +154,7 @@ function AdminTourRevenueDetail({ id }: { id: number }) {
   const [approveReason, setApproveReason] = useState("");
   const [actionLoading, setActionLoading] = useState(false);
 
+  const [loadCause, setLoadCause] = useState<unknown>(null);
   const load = useCallback(async () => {
     if (!id) {
       setError("Invalid revenue record");
@@ -170,6 +172,7 @@ function AdminTourRevenueDetail({ id }: { id: number }) {
         setError("Failed to load revenue details");
       }
     } catch (e: any) {
+      setLoadCause(e);
       setError(e?.response?.data?.error || e?.message || "Failed to load revenue details");
     } finally {
       setLoading(false);
@@ -306,15 +309,7 @@ function AdminTourRevenueDetail({ id }: { id: number }) {
   }
 
   if (error || !revenue) {
-    return (
-      <div className="min-w-0">
-        <div className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-700">{error || "Revenue record not found"}</div>
-        <Link href="/admin/agents/tour-revenue" className="mt-4 inline-flex items-center gap-2 text-sm font-semibold text-[#02665e] hover:underline">
-          <ArrowLeft className="h-4 w-4" />
-          Back to Tour Revenue
-        </Link>
-      </div>
-    );
+    return <PageProblem what="payout record" cause={loadCause} note={error} back={{ href: "/admin/agents/tour-revenue", label: "Tour revenue" }} onRetry={load} />;
   }
 
   const status = statusConfig[revenue.status];

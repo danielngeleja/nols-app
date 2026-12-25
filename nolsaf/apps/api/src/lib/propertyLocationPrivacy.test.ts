@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { APPROX_LOCATION_RADIUS_M, approximateCoordinates, hasPublicExactLocation } from "./propertyLocationPrivacy.js";
 import { toPublicDetail } from "./publicPropertyDto.js";
 
@@ -31,6 +31,18 @@ describe("property location privacy", () => {
       expect(d).toBeLessThan(APPROX_LOCATION_RADIUS_M);
       expect(approximateCoordinates(id, real.latitude, real.longitude)).toEqual(shifted);
     }
+  });
+
+  it("does not move a home when the public link secret is rotated", () => {
+    vi.stubEnv("JWT_SECRET", "session-secret-used-for-the-offset-0123456789");
+    vi.stubEnv("PUBLIC_LINK_TOKEN_SECRET", "");
+    const before = approximateCoordinates(7, -6.7938, 39.2103);
+    vi.stubEnv("PUBLIC_LINK_TOKEN_SECRET", "a-brand-new-public-link-secret-0123456789");
+    expect(approximateCoordinates(7, -6.7938, 39.2103)).toEqual(before);
+    vi.stubEnv("LOCATION_OFFSET_SECRET", "session-secret-used-for-the-offset-0123456789");
+    vi.stubEnv("JWT_SECRET", "a-rotated-session-secret-0123456789abcdef");
+    expect(approximateCoordinates(7, -6.7938, 39.2103)).toEqual(before);
+    vi.unstubAllEnvs();
   });
 
   it("withholds street and exact point for homes in the public detail", () => {

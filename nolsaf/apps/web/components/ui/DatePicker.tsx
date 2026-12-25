@@ -337,7 +337,7 @@ export default function DatePicker({
         </button>
         {twoMonths && view2 ? (
           <div className="text-base font-semibold text-gray-900">
-            {MONTHS[view.month]} {view.year} – {MONTHS[view2.month]} {view2.year}
+            {MONTHS[view.month]} {view.year} to {MONTHS[view2.month]} {view2.year}
           </div>
         ) : (
           <div className="flex items-center gap-1.5">

@@ -13,6 +13,7 @@ import { audit } from "./audit.js";
 import { getLoginAlertEmail } from "./authEmailTemplates.js";
 import { sendMail, SECURITY_EMAIL_FROM } from "./mailer.js";
 import { notifyOwner, notifyUser } from "./notifications.js";
+import { claimEstimates, requestCountry } from "./nolscopeVisitor.js";
 import {
   describeDevice,
   ensureLoginDeviceCookie,
@@ -30,11 +31,6 @@ function webOrigin(): string {
 function clientIp(req: Request): string | undefined {
   const ip = req.ip || req.socket?.remoteAddress || "";
   return ip && ip !== "unknown" ? ip : undefined;
-}
-
-function country(req: Request): string | undefined {
-  const value = String(req.headers["cf-ipcountry"] || req.headers["x-country-code"] || req.headers["x-vercel-ip-country"] || "");
-  return value || undefined;
 }
 
 /** Where the person reviews devices, by account type. */
@@ -57,6 +53,9 @@ export async function recordSuccessfulSignIn(
 
   let deviceTag: string | null = null;
   try { deviceTag = loginDeviceTag(ensureLoginDeviceCookie(req, res)); } catch { deviceTag = null; }
+
+  // Trip estimates made in this browser before signing in now belong to the account.
+  if (role === "CUSTOMER") void claimEstimates(req, user.id).catch(() => {});
 
   // Decide before this sign-in is recorded, so it never counts as its own history.
   const alert = await shouldSendNewSignInAlert({ userId: user.id, deviceTag, userAgent }).catch(() => false);
@@ -111,7 +110,7 @@ async function deliverNewSignInAlert(
     loginAt: new Date(),
     ipAddress: clientIp(req),
     device,
-    country: country(req),
+    country: requestCountry(req) ?? undefined,
     resetPasswordUrl: `${origin}/account/forgot-password`,
     signOutDeviceUrl: signOutUrl,
     reviewDevicesUrl: `${origin}${href}`,

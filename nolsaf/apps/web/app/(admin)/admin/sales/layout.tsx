@@ -5,9 +5,11 @@ import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
-  Building2, ChevronsLeft, ChevronsRight, DoorOpen, FileText, Globe2, HeartPulse, KeyRound, LogOut, MapPinned, Menu, ShieldCheck, Trophy, Users, Wallet, X,
+  Building2, CalendarHeart, ChevronDown, ChevronsLeft, ChevronsRight, DoorOpen, FileText, Globe2, HeartPulse, KeyRound, LogOut, MapPinned, Menu, ShieldCheck, Trophy, Users, Wallet, X,
 } from "lucide-react";
 import FinanceGrantPanel from "@/components/FinanceGrantPanel";
+import { DISTRIBUTION_SECTIONS } from "./distribution/sections";
+import { EVENT_SECTIONS } from "./events/sections";
 
 /**
  * Sales workspace: partners, teams and their money, as one self-contained
@@ -17,7 +19,7 @@ import FinanceGrantPanel from "@/components/FinanceGrantPanel";
  */
 
 type Badge = "invites" | "review" | "risk" | "holds" | "queries" | "visits";
-type NavItem = { href: string; label: string; icon: typeof Users; exact?: boolean; badge?: Badge };
+type NavItem = { href: string; label: string; icon: typeof Users; exact?: boolean; badge?: Badge; /** Pages of its own, folded under it. The first is the item itself. */ pages?: Array<{ href: string; label: string }> };
 const NAV: Array<{ title: string; items: NavItem[] }> = [
   {
     title: "Partners",
@@ -34,7 +36,8 @@ const NAV: Array<{ title: string; items: NavItem[] }> = [
       { href: "/admin/sales/regions", label: "Regions", icon: MapPinned },
       { href: "/admin/sales/teams", label: "Team health", icon: HeartPulse, badge: "risk" },
       { href: "/admin/sales/leaderboard", label: "Leaderboard", icon: Trophy },
-      { href: "/admin/sales/distribution", label: "Distribution", icon: Globe2 },
+      { href: "/admin/sales/distribution", label: "Distribution", icon: Globe2, pages: DISTRIBUTION_SECTIONS },
+      { href: "/admin/sales/events", label: "Event Management", icon: CalendarHeart, pages: EVENT_SECTIONS },
     ],
   },
   { title: "Money", items: [{ href: "/admin/sales/finance", label: "Finance", icon: Wallet, badge: "review" }] },
@@ -87,11 +90,18 @@ export default function SalesWorkspaceLayout({ children }: { children: ReactNode
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const pulse = usePulse(pathname);
+  /** Folded or not by hand; otherwise an item is unfolded while one of its pages is open. */
+  const [folds, setFolds] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     try { setCollapsed(localStorage.getItem("admin-sales-sidebar-collapsed") === "1"); } catch { /* storage blocked */ }
   }, []);
   useEffect(() => setMobileOpen(false), [pathname]);
+  // The menu is taller than most laptops: the page being read is brought into its view once it has unfolded.
+  useEffect(() => {
+    const timer = setTimeout(() => document.querySelectorAll("#admin-sales-workspace nav").forEach((nav) => [...nav.querySelectorAll('[aria-current="page"]')].pop()?.scrollIntoView({ block: "nearest" })), 320);
+    return () => clearTimeout(timer);
+  }, [pathname, mobileOpen]);
 
   const toggleCollapsed = () => {
     setCollapsed((current) => {
@@ -101,7 +111,8 @@ export default function SalesWorkspaceLayout({ children }: { children: ReactNode
     });
   };
 
-  const title = [...ALL_ITEMS].reverse().find((item) => isActive(pathname, item))?.label ?? "Sales";
+  const here = [...ALL_ITEMS].reverse().find((item) => isActive(pathname, item)), title = here?.label ?? "Sales";
+  const page = here?.pages?.slice(1).find((p) => p.href === pathname || pathname.startsWith(`${p.href}/`))?.label;
   const unlock = () => window.dispatchEvent(new CustomEvent("finance-grant-required"));
 
   const badgeFor = (item: NavItem) => {
@@ -160,10 +171,12 @@ export default function SalesWorkspaceLayout({ children }: { children: ReactNode
               {group.items.map((item) => {
                 const active = isActive(pathname, item);
                 const Icon = item.icon;
-                return (
+                const unfolded = Boolean(item.pages) && !collapsed && (folds[item.href] ?? active);
+                const link = (
                   <Link
                     key={item.href}
                     href={item.href}
+                    onClick={item.pages ? () => { setCollapsed(false); setFolds((now) => ({ ...now, [item.href]: true })); } : undefined}
                     title={collapsed ? item.label : undefined}
                     aria-current={active ? "page" : undefined}
                     className={`group relative flex h-9 items-center rounded-md text-[13px] font-medium no-underline transition-colors hover:no-underline ${collapsed ? "justify-center px-2" : "gap-2.5 px-2.5"} ${active ? "bg-white/[0.09] text-white" : "text-white/60 hover:bg-white/[0.05] hover:text-white"}`}
@@ -173,6 +186,31 @@ export default function SalesWorkspaceLayout({ children }: { children: ReactNode
                     {!collapsed && <span className="flex-1 truncate">{item.label}</span>}
                     {!collapsed ? badgeFor(item) : null}
                   </Link>
+                );
+                if (!item.pages || collapsed) return link;
+                return (
+                  <div key={item.href}>
+                    <div className="relative [&>a]:pr-10">
+                      {link}
+                      <button type="button" aria-expanded={unfolded} aria-label={`${unfolded ? "Hide" : "Show"} the pages of ${item.label}`} onClick={() => setFolds((now) => ({ ...now, [item.href]: !unfolded }))} className="absolute right-1 top-1 grid h-7 w-7 cursor-pointer place-items-center rounded border-0 bg-transparent text-white/60 hover:bg-white/10 hover:text-white">
+                        <ChevronDown className={`h-4 w-4 transition-transform duration-200 motion-reduce:transition-none ${unfolded ? "rotate-180" : ""}`} aria-hidden />
+                      </button>
+                    </div>
+                    <div className={`grid transition-[grid-template-rows] duration-300 motion-reduce:transition-none ${unfolded ? "grid-rows-[1fr]" : "grid-rows-[0fr]"}`}>
+                      <ul className={`m-0 min-h-0 list-none overflow-hidden p-0 transition-[visibility] duration-300 ${unfolded ? "visible" : "invisible"}`}>
+                        {item.pages.map((p, i) => {
+                          const on = pathname === p.href || (p !== item.pages![0] && pathname.startsWith(`${p.href}/`));
+                          return (
+                            <li key={p.href} className={`relative pl-[2.1rem] ${i ? "" : "pt-1"}`}>
+                              <span className={`absolute left-[1.07rem] w-px bg-white/20 ${i ? "top-0" : "top-1"} ${i === item.pages!.length - 1 ? "h-4" : "bottom-0"}`} aria-hidden />
+                              <span className={`absolute left-[0.88rem] h-[7px] w-[7px] rounded-full ${i ? "top-[0.78rem]" : "top-[1.03rem]"} ${on ? "bg-emerald-400" : "bg-[#49645f]"}`} aria-hidden />
+                              <Link href={p.href} aria-current={on ? "page" : undefined} className={`flex h-8 items-center rounded-md px-2 text-[12.5px] font-medium no-underline transition-colors hover:no-underline ${on ? "text-white" : "text-white/60 hover:bg-white/[0.05] hover:text-white"}`}>{p.label}</Link>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    </div>
+                  </div>
                 );
               })}
             </div>
@@ -214,7 +252,7 @@ export default function SalesWorkspaceLayout({ children }: { children: ReactNode
               <Menu className="h-5 w-5" />
             </button>
             <p className="m-0 min-w-0 flex-1 truncate text-sm font-semibold text-neutral-500">
-              Sales <span className="text-neutral-300">/</span> <span className="text-neutral-900">{title}</span>
+              Sales <span className="text-neutral-300">/</span> <span className={page ? "" : "text-neutral-900"}>{title}</span>{page ? <> <span className="text-neutral-300">/</span> <span className="text-neutral-900">{page}</span></> : null}
             </p>
             <button type="button" onClick={unlock} className="inline-flex h-9 shrink-0 items-center gap-2 rounded-md border border-solid border-emerald-200 bg-emerald-50 px-3 text-xs font-bold text-emerald-800 transition hover:bg-emerald-100">
               <KeyRound className="h-3.5 w-3.5" /><span className="hidden sm:inline">Unlock finance</span><span className="sm:hidden">Unlock</span>

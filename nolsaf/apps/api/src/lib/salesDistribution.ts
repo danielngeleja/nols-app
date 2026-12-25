@@ -1,4 +1,5 @@
 import { randomBytes } from "crypto";
+import { eventOfStay, recordEventBooking } from "./salesEventCredit.js";
 
 export const PORTFOLIO_TOKEN = /^[a-f0-9]{32}$/;
 export const PORTFOLIO_WINDOW_DAYS = 30;
@@ -129,7 +130,7 @@ export async function recordPortfolioBooking(db: any, token: unknown, bookingId:
   if (typeof token !== "string" || !PORTFOLIO_TOKEN.test(token) || !Number.isSafeInteger(bookingId)) return false;
   try {
     const visit = await db.salesPortfolioVisit.findUnique({ where: { token } });
-    if (!visit || Date.now() - new Date(visit.firstOpenedAt).getTime() > PORTFOLIO_WINDOW_DAYS * 86_400_000) return false;
+    if (!(visit?.partnerId > 0) || Date.now() - new Date(visit.firstOpenedAt).getTime() > PORTFOLIO_WINDOW_DAYS * 86_400_000) return false;
     const booking = await db.booking.findUnique({ where: { id: bookingId }, select: { propertyId: true, userId: true } });
     if (!booking) return false;
     if (booking.userId) {
@@ -146,7 +147,9 @@ export async function recordPortfolioBooking(db: any, token: unknown, bookingId:
       where: { partnerId: visit.partnerId, propertyId: booking.propertyId, added: true },
       select: { id: true },
     });
-    if (!attributed && !picked) return false;
+    // A stay opened from an event page the partner shared counts as well.
+    const event = await eventOfStay(db, visit.id, booking.propertyId);
+    if (!attributed && !picked && !event) return false;
     const opened = await db.salesPortfolioPropertyOpen.findFirst({
       where: { visitId: visit.id, partnerId: visit.partnerId, propertyId: booking.propertyId },
       select: { id: true },
@@ -155,6 +158,7 @@ export async function recordPortfolioBooking(db: any, token: unknown, bookingId:
     await db.salesPortfolioBooking.create({
       data: { bookingId, visitId: visit.id, partnerId: visit.partnerId, propertyId: booking.propertyId },
     });
+    if (event) await recordEventBooking(db, { bookingId, ...event, visitId: visit.id, partnerId: visit.partnerId, propertyId: booking.propertyId });
     return true;
   } catch (error: any) {
     if (error?.code !== "P2002") console.warn("[sales-distribution] booking report unavailable:", error?.message || String(error));
@@ -167,7 +171,7 @@ export async function recordPortfolioTenancy(db: any, token: unknown, tenancyId:
   if (typeof token !== "string" || !PORTFOLIO_TOKEN.test(token) || !Number.isSafeInteger(tenancyId)) return false;
   try {
     const visit = await db.salesPortfolioVisit.findUnique({ where: { token } });
-    if (!visit || Date.now() - new Date(visit.firstOpenedAt).getTime() > PORTFOLIO_WINDOW_DAYS * 86_400_000) return false;
+    if (!(visit?.partnerId > 0) || Date.now() - new Date(visit.firstOpenedAt).getTime() > PORTFOLIO_WINDOW_DAYS * 86_400_000) return false;
     const tenancy = await db.tenancy.findUnique({ where: { id: tenancyId }, select: { propertyId: true, tenantId: true } });
     if (!tenancy) return false;
     const partner = await db.salesPartnerProfile.findUnique({ where: { id: visit.partnerId }, select: { userId: true } });

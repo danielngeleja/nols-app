@@ -5,6 +5,7 @@
  *   GET  /api/public/nolscope/destinations          list all active destinations
  *   GET  /api/public/nolscope/visa-fee/:nationality visa fee for one nationality
  *   GET  /api/public/nolscope/activities?dest=CODE  activities for a destination
+ *   POST /api/public/nolscope/preview               compute a quick price, nothing is saved
  *   POST /api/public/nolscope/estimate              compute + persist breakdown
  *   GET  /api/public/nolscope/estimate/:reference   retrieve a saved estimate by its es_ reference
  *
@@ -19,8 +20,11 @@ import { prisma } from '@nolsaf/prisma';
 import { asyncHandler } from '../middleware/errorHandler.js';
 import { z } from 'zod';
 import { rateLimitWithRedis as rateLimit } from "../lib/redisRateLimitStore.js";
-import { getAnonymizedClientIp, truncateSessionId } from '../lib/privacy.js';
 import { nolscopeEstimateReference, resolveNolscopeEstimateReference } from '../lib/nolscopeEstimateReference.js';
+import { daysAhead, fareMultiplier, inForce, seasonRule, tripRules, type PriceRule } from '../lib/nolscopeRules.js';
+import { estimateVisitor, isPhoneApp, requestCountry } from '../lib/nolscopeVisitor.js';
+import { CHARGE_CATEGORY, isZanzibar, tripCharges } from '../lib/nolscopeCharges.js';
+import { answerWithoutDashes } from '../lib/plainDashes.js';
 
 const router = Router();
 
@@ -29,7 +33,7 @@ const router = Router();
 // Strict limiter for compute-heavy estimate creation
 const limitNolScopeEstimate = rateLimit({
   windowMs: 15 * 60_000, // 15 minutes
-  limit: 5, // 5 estimates per IP per 15 min
+  limit: 20, // phone networks put many people behind one IP
   standardHeaders: true,
   legacyHeaders: false,
   message: { 
@@ -94,6 +98,8 @@ const EstimateRequestSchema = z.object({
   
   startDate: z.string()
     .regex(/^\d{4}-\d{2}-\d{2}$/, 'Date must be in YYYY-MM-DD format')
+    // Yesterday is allowed: the traveller's day can end after ours starts.
+    .refine(v => { const at = Date.parse(v); return at > Date.now() - 2 * 86_400_000 && at < Date.now() + 3 * 365 * 86_400_000; }, 'Choose a start date from today')
     .optional()
     .transform(v => v ? new Date(v) : undefined),
   
@@ -130,28 +136,6 @@ const EstimateRequestSchema = z.object({
     .default('standard')
 }).strict(); // Reject unknown fields
 
-// ─── types ────────────────────────────────────────────────────────────────────
-
-interface DestinationInput {
-  code: string;
-  days: number;
-}
-
-interface EstimateRequestBody {
-  nationality: string;
-  /** Array of destinations IN VISIT ORDER with how many nights to spend at each */
-  destinations: DestinationInput[];
-  /** ISO date string — used to determine season/pricing multiplier */
-  startDate?: string;
-  travelers: { adults: number; children?: number };
-  /** Preferred transport mode between destinations */
-  transportPreference?: 'flight' | 'bus' | 'private-car' | 'ferry' | 'shared-taxi' | 'any';
-  /** Activity codes from the activity_costs table to include in estimate */
-  activities?: string[];
-  /** Accommodation quality tier — drives nightly rate base */
-  tier?: 'budget' | 'standard' | 'luxury';
-}
-
 // ─── constants ────────────────────────────────────────────────────────────────
 
 /** Nightly accommodation base rates per ADULT (USD) — multiplied by destination's accommodationMultiplier */
@@ -166,8 +150,8 @@ const PARK_CODE_ALIASES: Record<string, string> = {
   SELOUS: 'NYERERE', // destination is SELOUS, park fee row uses NYERERE
 };
 
-/** Service charge percentage applied by NoLScope on top of the trip subtotal */
-const SERVICE_CHARGE_PCT = 5;
+/** Kinds of place where a guide and a driver are tipped each day. */
+const SAFARI_TYPES = ['park', 'national-park', 'conservation-area', 'game-reserve'];
 
 // ─── helpers ──────────────────────────────────────────────────────────────────
 
@@ -178,16 +162,6 @@ const n = (val: unknown): number =>
     : Number(val ?? 0);
 
 const r2 = (val: number) => Math.round(val * 100) / 100;
-
-/**
- * Returns true when `month` (1–12) falls within the range [start, end].
- * Handles year-wrap correctly e.g. Dec–Feb: start=12, end=2.
- */
-function monthInRange(month: number, start: number | null | undefined, end: number | null | undefined): boolean {
-  if (!start || !end) return false;
-  if (start <= end) return month >= start && month <= end;
-  return month >= start || month <= end;
-}
 
 // ─── GET /api/public/nolscope/destinations ────────────────────────────────────
 
@@ -304,7 +278,7 @@ const calculateEstimate = async (req: any, res: any, preview: boolean) => {
   if (!validation.success) {
     const errors = validation.error.format();
     return res.status(400).json({ 
-      error: 'Invalid request data',
+      error: errors.startDate ? 'Choose a start date from today.' : 'Invalid request data',
       details: errors,
       message: 'Please check your input and try again.'
     });
@@ -325,23 +299,25 @@ const calculateEstimate = async (req: any, res: any, preview: boolean) => {
   const tier = body.tier || 'standard';
   const requestedActivityCodes = body.activities || [];
 
-  if (preview && (destInputs.length > 2 || requestedActivityCodes.length || !Number.isFinite(startDate.getTime()))) {
+  if (preview && (destInputs.length > 2 || requestedActivityCodes.length)) {
     return res.status(400).json({ error: "Preview supports up to two stops and no activities." });
   }
 
   const destCodes = destInputs.map((d) => d.code.toUpperCase());
 
   // ── fetch all reference data in parallel ────────────────────────────────────
-  const [destinations, visaRows, parkFees, allTransport, activityRows, pricingRules] = await Promise.all([
+  const [destinations, visaRows, gateRows, allTransport, activityRows, pricingRules] = await Promise.all([
     (prisma as any).tripDestination.findMany({ where: { destinationCode: { in: destCodes }, isActive: true } }),
     (prisma as any).visaFee.findMany({ where: { nationality: { in: [nationality, 'XX'] }, visaType: 'tourist', isActive: true } }),
-    (prisma as any).parkFee.findMany({ where: { isActive: true } }),
+    (prisma as any).parkFee.findMany({ where: { OR: [{ isActive: true }, { category: CHARGE_CATEGORY }] } }),
     (prisma as any).transportCostAverage.findMany({ where: { isActive: true } }),
     requestedActivityCodes.length > 0
       ? (prisma as any).activityCost.findMany({ where: { activityCode: { in: requestedActivityCodes }, isActive: true } })
       : Promise.resolve([]),
     (prisma as any).pricingRule.findMany({ where: { isActive: true }, orderBy: { priority: 'desc' } }),
   ]);
+
+  const parkFees = gateRows.filter((row: any) => row.category !== CHARGE_CATEGORY);
 
   // ── build lookup maps ────────────────────────────────────────────────────────
   const destMap    = new Map<string, any>(destinations.map((d: any) => [d.destinationCode, d]));
@@ -359,14 +335,16 @@ const calculateEstimate = async (req: any, res: any, preview: boolean) => {
   const visaTotal = r2(visaAmountPerAdult * adults); // children typically free / different rate
 
   // ── pricing rules — seasonal multiplier ────────────────────────────────────
-  const seasonalRules = pricingRules.filter((r: any) =>
-    r.startMonth && r.endMonth && monthInRange(travelMonth, r.startMonth, r.endMonth)
-  );
-
-  // Global seasonal rule (no destination restriction), highest priority wins
-  const globalRule = seasonalRules.find((r: any) => !r.destination) ?? null;
-  const globalMultiplier = globalRule ? n(globalRule.priceMultiplier) : 1.0;
-  const seasonName: string = globalRule?.seasonName ?? 'standard';
+  const now = new Date();
+  const rules: PriceRule[] = pricingRules.filter((r: any) => inForce(r, now));
+  // Each stop has its own season (Zanzibar peaks in January, the parks in August).
+  const seasons = new Map<string, PriceRule | null>(destCodes.map((code) => [code, seasonRule(rules, travelMonth, destMap.get(code))]));
+  const generalSeason = seasonRule(rules, travelMonth);
+  const seasonName: string = (generalSeason ?? [...seasons.values()].find(Boolean))?.seasonName ?? 'standard';
+  // A large group pays less, a trip that starts within days pays more.
+  const bookingRules = tripRules(rules, totalPax, daysAhead(startDate, now));
+  const bookingMultiplier = bookingRules.reduce((sum, r) => sum * n(r.priceMultiplier), 1);
+  const appliedRules = [...new Set([...seasons.values(), ...bookingRules].filter((r): r is PriceRule => Boolean(r)))];
 
   // ── park fees ─────────────────────────────────────────────────────────────────
   let pfMin = 0, pfAvg = 0, pfMax = 0;
@@ -458,8 +436,7 @@ const calculateEstimate = async (req: any, res: any, preview: boolean) => {
     candidates.sort((a, b) => n(a.averageCost) - n(b.averageCost) || n(b.confidence) - n(a.confidence));
     const chosen = candidates[0];
 
-    const isPeakMonth = monthInRange(travelMonth, globalRule?.startMonth, globalRule?.endMonth);
-    const multiplier  = isPeakMonth ? n(chosen.peakMultiplier) : n(chosen.offPeakMultiplier);
+    const multiplier  = fareMultiplier(seasons.get(to.destinationCode) ?? null, n(chosen.peakMultiplier), n(chosen.offPeakMultiplier));
     const isPerVehicle = chosen.transportType === 'private-car';
 
     const unitMin = n(chosen.minCost)     * multiplier;
@@ -515,8 +492,7 @@ const calculateEstimate = async (req: any, res: any, preview: boolean) => {
       candidates.sort((a, b) => n(a.averageCost) - n(b.averageCost) || n(b.confidence) - n(a.confidence));
       const chosen = candidates[0];
 
-      const isPeakMonth = monthInRange(travelMonth, globalRule?.startMonth, globalRule?.endMonth);
-      const multiplier = isPeakMonth ? n(chosen.peakMultiplier) : n(chosen.offPeakMultiplier);
+      const multiplier = fareMultiplier(seasons.get(dest.destinationCode) ?? null, n(chosen.peakMultiplier), n(chosen.offPeakMultiplier));
       const isPerVehicle = chosen.transportType === 'private-car';
 
       const unitMin = n(chosen.minCost) * multiplier;
@@ -543,7 +519,7 @@ const calculateEstimate = async (req: any, res: any, preview: boolean) => {
         legCostAvg: r2(legAvg),
         requiresBooking: chosen.requiresBooking,
         bookingLeadDays: chosen.bookingLeadDays ?? undefined,
-        note: `Round-trip gateway transport: ${gateway} ↔ ${dest.destinationName}`,
+        note: `Transport both ways between ${gateway} and ${dest.destinationName}`,
       });
     }
   }
@@ -558,8 +534,8 @@ const calculateEstimate = async (req: any, res: any, preview: boolean) => {
     unrecognised.push(...requestedActivityCodes.filter((c) => !foundCodes.has(c)));
 
     for (const act of activityRows) {
-      const isPeakMonth = monthInRange(travelMonth, globalRule?.startMonth, globalRule?.endMonth);
-      const multiplier  = isPeakMonth ? n(act.peakMultiplier) : n(act.offPeakMultiplier);
+      const at = [...destMap.values()].find((d: any) => String(act.destination).toLowerCase().includes(String(d.destinationName).toLowerCase()));
+      const multiplier  = fareMultiplier(at ? seasons.get(at.destinationCode) ?? null : generalSeason, n(act.peakMultiplier), n(act.offPeakMultiplier)) * bookingMultiplier;
       const isPerPerson = act.priceUnit !== 'per-vehicle' && act.priceUnit !== 'per-group';
 
       const unitMin = n(act.minCost)     * multiplier;
@@ -597,10 +573,12 @@ const calculateEstimate = async (req: any, res: any, preview: boolean) => {
     const dest = destMap.get(di.code.toUpperCase())!;
     const accMult = n(dest.accommodationMultiplier);
 
-    // Apply both the destination multiplier and the global seasonal multiplier
-    const nightMin = base.min * accMult * globalMultiplier;
-    const nightAvg = base.avg * accMult * globalMultiplier;
-    const nightMax = base.max * accMult * globalMultiplier;
+    // The place's own level, its season, and the group or late-booking rule
+    const season = seasons.get(dest.destinationCode);
+    const seasonMultiplier = (season ? n(season.priceMultiplier) : 1) * bookingMultiplier;
+    const nightMin = base.min * accMult * seasonMultiplier;
+    const nightAvg = base.avg * accMult * seasonMultiplier;
+    const nightMax = base.max * accMult * seasonMultiplier;
 
     const stayMin = nightMin * di.days * adults;
     const stayAvg = nightAvg * di.days * adults;
@@ -622,14 +600,9 @@ const calculateEstimate = async (req: any, res: any, preview: boolean) => {
   // ── tips & gratuities ─────────────────────────────────────────────────────────
   // Culturally expected in Tanzania: safari guides, drivers, hotel/lodge staff
   // Safari parks: $15-20/day (guide + driver), Accommodation: $3-5/night, Activities: $5 each
-  const safariDestCount = destInputs.filter((d) => {
-    const dest = destMap.get(d.code.toUpperCase());
-    return dest && ['national-park', 'conservation-area'].includes(dest.destinationType ?? '');
-  }).length;
-  
   const safariDays = destInputs.filter((d) => {
     const dest = destMap.get(d.code.toUpperCase());
-    return dest && ['national-park', 'conservation-area'].includes(dest.destinationType ?? '');
+    return dest && SAFARI_TYPES.includes(dest.destinationType ?? '');
   }).reduce((sum, d) => sum + d.days, 0);
 
   const guideTipsMin = safariDays * 12;  // $12/day minimum for guide+driver
@@ -646,23 +619,25 @@ const calculateEstimate = async (req: any, res: any, preview: boolean) => {
   const tipsAvg = r2(guideTipsAvg + accommodationTipsAvg + activityTips);
   const tipsMax = r2(guideTipsMax + accommodationTipsMax + activityTips);
 
+  // ── government charges ── required on arrival, or paid where you stay
+  const charges = tripCharges(
+    gateRows.filter((row: any) => row.category === CHARGE_CATEGORY),
+    destInputs.map((d) => ({ zanzibar: isZanzibar(destMap.get(d.code.toUpperCase())), nights: d.days })),
+    nationality, adults, children,
+  );
+
   // ── travel insurance (recommended) ────────────────────────────────────────────
   // Typically 5-7% of trip cost, covers medical, cancellation, luggage, safari incidents
-  const baseSubtotal = visaTotal + pfAvg + trAvg + acAvg + accAvg;
+  // A visitor who must buy the government policy is not charged for a second one.
+  const baseSubtotal = charges.insured ? 0 : visaTotal + pfAvg + trAvg + acAvg + accAvg;
   const insuranceMin = r2(baseSubtotal * 0.05);  // 5%
   const insuranceAvg = r2(baseSubtotal * 0.06);  // 6%
   const insuranceMax = r2(baseSubtotal * 0.07);  // 7%
 
-  // ── service charge ────────────────────────────────────────────────────────────
-  const subtotalAvgRaw = visaTotal + pfAvg + trAvg + acAvg + accAvg + tipsAvg + insuranceAvg;
-  const scAvg = subtotalAvgRaw * (SERVICE_CHARGE_PCT / 100);
-  const scMin = (visaTotal + pfMin + trMin + acMin + accMin + tipsMin + insuranceMin) * (SERVICE_CHARGE_PCT / 100);
-  const scMax = (visaTotal + pfMax + trMax + acMax + accMax + tipsMax + insuranceMax) * (SERVICE_CHARGE_PCT / 100);
-
   // ── totals ────────────────────────────────────────────────────────────────────
-  const totalMin = r2(visaTotal + pfMin + trMin + acMin + accMin + tipsMin + insuranceMin + scMin);
-  const totalAvg = r2(visaTotal + pfAvg + trAvg + acAvg + accAvg + tipsAvg + insuranceAvg + scAvg);
-  const totalMax = r2(visaTotal + pfMax + trMax + acMax + accMax + tipsMax + insuranceMax + scMax);
+  const totalMin = r2(visaTotal + pfMin + trMin + acMin + accMin + tipsMin + insuranceMin + charges.total);
+  const totalAvg = r2(visaTotal + pfAvg + trAvg + acAvg + accAvg + tipsAvg + insuranceAvg + charges.total);
+  const totalMax = r2(visaTotal + pfMax + trMax + acMax + accMax + tipsMax + insuranceMax + charges.total);
   const perAdultAvg = r2(totalAvg / adults);
 
   // Confidence: lower if some transport legs have no data
@@ -765,12 +740,10 @@ const calculateEstimate = async (req: any, res: any, preview: boolean) => {
         note:   'Highly recommended. Covers medical emergencies, trip cancellation, lost luggage, and safari-related incidents.',
       },
 
-      serviceCharge: {
-        percent: SERVICE_CHARGE_PCT,
-        total:   r2(scAvg),
-        range:   { min: r2(scMin), max: r2(scMax) },
-        note:    'NoLScope planning fee applied to total trip cost',
-      },
+      governmentCharges: { total: charges.total, range: { min: charges.total, max: charges.total }, detail: charges.detail, note: charges.note },
+
+      // NoLSAF adds no fee. Kept at zero for phone apps that still read it.
+      serviceCharge: { percent: 0, total: 0, range: { min: 0, max: 0 } },
     },
 
     totalMin,
@@ -779,7 +752,7 @@ const calculateEstimate = async (req: any, res: any, preview: boolean) => {
     perAdultAvg,
     confidence,
 
-    appliedRules: seasonalRules.map((r: any) => ({
+    appliedRules: appliedRules.map((r) => ({
       ruleName:    r.ruleName,
       seasonName:  r.seasonName,
       multiplier:  n(r.priceMultiplier),
@@ -803,15 +776,14 @@ const calculateEstimate = async (req: any, res: any, preview: boolean) => {
     const endDate = new Date(startDate);
     endDate.setDate(endDate.getDate() + totalDays);
 
-    // Extract user identity from request (optional — anonymous is fine)
-    // GDPR compliance: IP addresses are anonymized, session IDs are truncated
+    // The account when signed in; otherwise a digest that names nobody. No IP address is kept.
     const userId    = (req as any).user?.id   ?? null;
-    const sessionId = truncateSessionId(req.headers['x-session-id'] as string | undefined);
-    const ipAddress = getAnonymizedClientIp(req);
+    const sessionId = estimateVisitor(req, res);
+    const visit     = { from: isPhoneApp(req) ? 'app' : 'web', country: requestCountry(req) };
 
     const saved = await (prisma as any).tripEstimate.create({
       data: {
-        destination:         destCodes.join(', '),
+        destination:         destCodes.join(', ').slice(0, 120),
         destinationType:     destCodes.length > 1 ? 'multi' : (destMap.get(destCodes[0])?.destinationType ?? 'unknown'),
         startDate:           startDate,
         endDate:             endDate,
@@ -820,14 +792,14 @@ const calculateEstimate = async (req: any, res: any, preview: boolean) => {
         transportPreference: transportPref === 'any' ? null : transportPref,
         nationality:         nationality,
         currency:            'USD',
-        requestedActivities: requestedActivityCodes.length > 0 ? requestedActivityCodes : null,
+        requestedActivities: requestedActivityCodes.length > 0 ? requestedActivityCodes : undefined,
 
         totalCost:  totalAvg,
         confidence: confidence,
         // `report` keeps what the shareable printable report needs beyond the
         // breakdown (traveller split, nights per stop, rules, freshness), so a
         // reference link reproduces the estimate exactly as it was calculated.
-        breakdown:  { ...responsePayload.breakdown, report: reportSnapshot(responsePayload) },
+        breakdown:  { ...responsePayload.breakdown, report: { ...reportSnapshot(responsePayload), visit } },
         minCost:    totalMin,
         maxCost:    totalMax,
 
@@ -840,13 +812,13 @@ const calculateEstimate = async (req: any, res: any, preview: boolean) => {
 
         userId,
         sessionId,
-        ipAddress,
       },
       select: { id: true },
     });
     savedId = saved.id;
-  } catch (_err) {
-    // Non-fatal — estimate is still returned even if save fails
+  } catch (err: any) {
+    // The traveller still gets the estimate, but a lost record must be seen.
+    console.error('[nolscope] estimate not saved', err?.code || err?.name || 'error', String(err?.message || '').split('\n').pop());
   }
 
   return res.status(201).json({
@@ -901,8 +873,8 @@ const getEstimate = async (req: any, res: any) => {
 
   if (!row) return res.status(404).json({ error: 'Estimate not found' });
 
-  // Increment view count in background — don't await
-  (prisma as any).tripEstimate.update({
+  // Increment view count in background — don't await. Staff looking is not a view.
+  if (req.user?.role !== 'ADMIN') (prisma as any).tripEstimate.update({
     where: { id },
     data: { viewCount: { increment: 1 }, lastViewedAt: new Date() },
   }).catch(() => {});
@@ -911,7 +883,6 @@ const getEstimate = async (req: any, res: any) => {
   const route = Array.isArray(report.route) ? report.route : [];
   return res.json({
     reference,
-    estimateId: row.id,
     currency: row.currency,
     nationality: row.nationality,
     travelers: report.travelers ?? null,
@@ -938,37 +909,12 @@ const getEstimate = async (req: any, res: any) => {
   });
 };
 
-// ─── GET /api/public/nolscope/data-freshness ────────────────────────────────
-
-const getDataFreshness = async (_req: any, res: any) => {
-  const [visaRow, parkRow, transportRow, activityRow, pricingRow] = await Promise.all([
-    (prisma as any).visaFee.findFirst({ where: { isActive: true }, orderBy: { lastVerified: 'desc' }, select: { lastVerified: true, updatedAt: true } }),
-    (prisma as any).parkFee.findFirst({ where: { isActive: true }, orderBy: { lastVerified: 'desc' }, select: { lastVerified: true, updatedAt: true } }),
-    (prisma as any).transportCostAverage.findFirst({ where: { isActive: true }, orderBy: { lastUpdated: 'desc' }, select: { lastUpdated: true, updatedAt: true } }),
-    (prisma as any).activityCost.findFirst({ where: { isActive: true }, orderBy: { updatedAt: 'desc' }, select: { updatedAt: true } }),
-    (prisma as any).pricingRule.findFirst({ where: { isActive: true }, orderBy: { updatedAt: 'desc' }, select: { updatedAt: true } }),
-  ]);
-  const categories = {
-    visaFees:    visaRow      ? ((visaRow.lastVerified      ?? visaRow.updatedAt)      as Date | null)?.toISOString() ?? null : null,
-    parkFees:    parkRow      ? ((parkRow.lastVerified      ?? parkRow.updatedAt)      as Date | null)?.toISOString() ?? null : null,
-    transport:   transportRow ? ((transportRow.lastUpdated  ?? transportRow.updatedAt) as Date | null)?.toISOString() ?? null : null,
-    activities:  activityRow  ? (activityRow.updatedAt  as Date | null)?.toISOString()  ?? null : null,
-    pricingRules: pricingRow  ? (pricingRow.updatedAt   as Date | null)?.toISOString()  ?? null : null,
-  };
-  const allTs = Object.values(categories).filter(Boolean).map(s => new Date(s!).getTime());
-  return res.json({
-    lastUpdatedAt: allTs.length > 0 ? new Date(Math.max(...allTs)).toISOString() : null,
-    updatedBy: 'NoLSAF Research Team',
-    categories,
-  });
-};
-
 // ─── register routes ──────────────────────────────────────────────────────────
 
+router.use(answerWithoutDashes);
 router.get('/destinations',          limitNolScopeList, asyncHandler(listDestinations));
 router.get('/visa-fee/:nationality', limitNolScopeList, asyncHandler(getVisaFee));
 router.get('/activities',            limitNolScopeList, asyncHandler(listActivities));
-router.get('/data-freshness',        limitNolScopeList, asyncHandler(getDataFreshness));
 router.post('/preview', limitNolScopeList, asyncHandler((req, res) => calculateEstimate(req, res, true)));
 router.post('/estimate', limitNolScopeEstimate, asyncHandler((req, res) => calculateEstimate(req, res, false)));
 router.get('/estimate/:reference',   limitNolScopeList, asyncHandler(getEstimate));

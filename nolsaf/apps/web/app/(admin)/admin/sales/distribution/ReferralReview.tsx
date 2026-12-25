@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Ban, Check, CheckCircle2, Loader2, Power, Settings2, Undo2, XCircle } from "lucide-react";
+import { Check, CheckCircle2, Loader2, Power, Settings2, XCircle } from "lucide-react";
 import apiClient from "@/lib/apiClient";
 
 type Held = { key: string; kind?: "STAY" | "TOUR" | "LONG_STAY"; partner: string; agentCode: string | null; property: string | null; amount: number; currency: string; heldAt: string; reason: string | null; stay: { status: string; checkOut: string } | null };
@@ -9,8 +9,6 @@ type Data = {
   enabled: boolean; switchedOn: boolean; forcedOff: boolean; monthlyCap: number; changedAt: string | null; changeReason: string | null;
   month: { earned: number; netRevenue: number; bookings: number; refused: number }; held: Held[];
 };
-type Block = { ref: string; title: string; place: string | null; reason: string; blockedAt: string };
-type TourBlock = { key: string; wholeOperator: boolean; title: string; operator: string; reason: string; blockedAt: string };
 type Change = { kind: "switch"; enable: boolean } | { kind: "cap" };
 
 const money = (value: number, currency = "TZS") => `${currency === "TZS" ? "TSh" : currency} ${Math.round(value).toLocaleString("en-US")}`;
@@ -20,11 +18,10 @@ const smallButton = "inline-flex h-7 items-center gap-1 rounded-md border border
 
 /**
  * Collection referrals, admin side: the on/off switch and monthly cap, this
- * month's totals, earnings held above the cap, and stays kept out of picks.
+ * month's totals and what is held above the cap.
  */
-export default function ReferralReview({ onSettingsChanged }: { onSettingsChanged?: () => void } = {}) {
+export default function ReferralReview({ onChanged }: { onChanged?: () => void }) {
   const [data, setData] = useState<Data | null>(null);
-  const [blocks, setBlocks] = useState<Block[]>([]);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
   const [rejecting, setRejecting] = useState<Held | null>(null);
@@ -32,27 +29,11 @@ export default function ReferralReview({ onSettingsChanged }: { onSettingsChange
   const [change, setChange] = useState<Change | null>(null);
   const [changeReason, setChangeReason] = useState("");
   const [cap, setCap] = useState("");
-  const [blockLink, setBlockLink] = useState("");
-  const [blockReason, setBlockReason] = useState("");
-  const [tourBlocks, setTourBlocks] = useState<TourBlock[]>([]);
-  const [tourLink, setTourLink] = useState("");
-  const [tourReason, setTourReason] = useState("");
-  const [wholeOperator, setWholeOperator] = useState(false);
 
   const load = useCallback(async () => {
     setError("");
-    try {
-      const [res, blockRes, tourRes] = await Promise.all([
-        apiClient.get<Data>("/api/admin/sales/distribution/referrals"),
-        apiClient.get<{ blocks: Block[] }>("/api/admin/sales/distribution/blocks"),
-        apiClient.get<{ blocks: TourBlock[] }>("/api/admin/sales/distribution/tour-blocks").catch(() => ({ data: { blocks: [] as TourBlock[] } })),
-      ]);
-      setData(res.data);
-      setBlocks(blockRes.data.blocks);
-      setTourBlocks(tourRes.data.blocks);
-    } catch (cause: any) {
-      setError(cause?.response?.data?.error || "Could not load referral earnings.");
-    }
+    try { setData((await apiClient.get<Data>("/api/admin/sales/distribution/referrals")).data); }
+    catch (cause: any) { setError(cause?.response?.data?.error || "Could not load referral earnings."); }
   }, []);
   useEffect(() => { void load(); }, [load]);
 
@@ -66,26 +47,19 @@ export default function ReferralReview({ onSettingsChanged }: { onSettingsChange
   const act = (row: Held, kind: "release" | "reject") => run(row.key, async () => {
     await apiClient.post(`/api/admin/sales/distribution/referrals/${kind}`, kind === "release" ? { key: row.key } : { key: row.key, reason: reason.trim() });
     setRejecting(null); setReason("");
+    onChanged?.();
   });
 
   const saveChange = () => change && run("settings", async () => {
     const body = change.kind === "switch" ? { enabled: change.enable, reason: changeReason.trim() } : { monthlyCap: Number(cap), reason: changeReason.trim() };
     await apiClient.put("/api/admin/sales/distribution/referrals/settings", body);
     setChange(null); setChangeReason("");
-    onSettingsChanged?.();
+    onChanged?.();
   });
 
-  const block = () => run("block", async () => {
-    await apiClient.post("/api/admin/sales/distribution/blocks", { property: blockLink.trim(), reason: blockReason.trim() });
-    setBlockLink(""); setBlockReason("");
-  });
-
-  const blockTour = () => run("block-tour", async () => {
-    await apiClient.post("/api/admin/sales/distribution/tour-blocks", { tour: tourLink.trim(), wholeOperator, reason: tourReason.trim() });
-    setTourLink(""); setTourReason(""); setWholeOperator(false);
-  });
-
-  if (!data && !error) return null;
+  if (!data) return error
+    ? <p role="alert" className="m-0 rounded-md border border-solid border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">{error} <button type="button" onClick={() => void load()} className="cursor-pointer border-0 bg-transparent p-0 text-sm font-semibold text-rose-900 underline [font-family:inherit]">Try again</button></p>
+    : <p className="m-0 flex items-center gap-2 p-5 text-sm text-neutral-600"><Loader2 className="h-4 w-4 animate-spin" />Loading</p>;
   const capValid = cap.trim() !== "" && Number.isFinite(Number(cap)) && Number(cap) >= 0;
 
   return <section className="rounded-lg border border-solid border-neutral-200 bg-white">
@@ -143,7 +117,7 @@ export default function ReferralReview({ onSettingsChanged }: { onSettingsChange
         ].map((item) => <div key={item.label} className="bg-white px-4 py-2.5"><p className="m-0 text-[11px] text-neutral-500">{item.label}</p><p className={`m-0 mt-0.5 text-base font-bold tabular-nums ${item.tone}`}>{item.value}</p></div>)}
       </div>
 
-      <div className="border-0 border-t border-solid border-neutral-100 px-4 py-3">
+      <div id="held" className="scroll-mt-20 border-0 border-t border-solid border-neutral-100 px-4 py-3">
         <h3 className="m-0 flex items-center gap-2 text-xs font-bold text-neutral-800">Held above the monthly cap{data.held.length ? <span className="rounded-full bg-amber-50 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">{data.held.length}</span> : null}</h3>
         {data.held.length ? <div className="mt-2 overflow-x-auto"><table className="w-full min-w-[720px] border-collapse text-xs">
           <thead><tr className="text-left text-[11px] text-neutral-500"><th className="py-1.5 pr-3 font-semibold">Partner</th><th className="py-1.5 pr-3 font-semibold">Stay</th><th className="py-1.5 pr-3 font-semibold">Guest status</th><th className="py-1.5 pr-3 text-right font-semibold">Amount</th><th className="py-1.5 pr-3 font-semibold">Held since</th><th className="py-1.5 font-semibold" /></tr></thead>
@@ -162,35 +136,6 @@ export default function ReferralReview({ onSettingsChanged }: { onSettingsChange
         <p className="m-0 mt-2 text-[11px] leading-4 text-neutral-500">Released earnings still wait for checkout before the partner can withdraw them. The partner is told either way.</p>
       </div>
     </> : null}
-
-    <div className="border-0 border-t border-solid border-neutral-100 px-4 py-3">
-      <h3 className="m-0 flex items-center gap-1.5 text-xs font-bold text-neutral-800"><Ban className="h-3.5 w-3.5" />Blocked stays</h3>
-      <p className="m-0 mt-0.5 text-[11px] leading-4 text-neutral-500">A blocked stay leaves every partner&apos;s picks at once and cannot be added again. Bookings already made keep their referral.</p>
-      <div className="mt-2 grid gap-2 md:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_auto]">
-        <input value={blockLink} onChange={(e) => setBlockLink(e.target.value)} placeholder="Paste the stay's link" className={field} aria-label="Stay link" />
-        <input value={blockReason} maxLength={300} onChange={(e) => setBlockReason(e.target.value)} placeholder="Reason, for example owner asked" className={field} aria-label="Reason" />
-        <button type="button" disabled={busy === "block" || blockLink.trim().length < 5 || blockReason.trim().length < 5} onClick={() => void block()} className="inline-flex h-[34px] items-center justify-center gap-1.5 rounded-md border-0 bg-rose-600 px-3 text-xs font-bold text-white [font-family:inherit] disabled:opacity-40">{busy === "block" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Ban className="h-3.5 w-3.5" />}Block</button>
-      </div>
-      {blocks.length ? <ul className="m-0 mt-2 list-none divide-y divide-neutral-100 p-0">{blocks.map((b) => <li key={b.ref} className="flex items-center gap-3 py-2 text-xs">
-        <div className="min-w-0 flex-1"><p className="m-0 truncate font-semibold text-neutral-900">{b.title}</p><p className="m-0 truncate text-[11px] text-neutral-500">{[b.place, b.reason, `blocked ${eatDate(b.blockedAt)}`].filter(Boolean).join(" · ")}</p></div>
-        <button type="button" disabled={!!busy} onClick={() => void run(b.ref, () => apiClient.post(`/api/admin/sales/distribution/blocks/${encodeURIComponent(b.ref)}/unblock`, {}))} className={`${smallButton} border-neutral-200 text-neutral-700 hover:bg-neutral-50`}>{busy === b.ref ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Undo2 className="h-3.5 w-3.5" />}Unblock</button>
-      </li>)}</ul> : <p className="m-0 mt-2 text-xs text-neutral-500">No stays are blocked.</p>}
-    </div>
-
-    <div className="border-0 border-t border-solid border-neutral-100 px-4 py-3">
-      <h3 className="m-0 flex items-center gap-1.5 text-xs font-bold text-neutral-800"><Ban className="h-3.5 w-3.5" />Blocked tours</h3>
-      <p className="m-0 mt-0.5 text-[11px] leading-4 text-neutral-500">A blocked tour, or every tour by a blocked operator, leaves every partner&apos;s collection at once and cannot be added again. Tours already booked keep their referral.</p>
-      <div className="mt-2 grid gap-2 md:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_auto_auto]">
-        <input value={tourLink} onChange={(e) => setTourLink(e.target.value)} placeholder="Paste the tour's booking link" className={field} aria-label="Tour link" />
-        <input value={tourReason} maxLength={300} onChange={(e) => setTourReason(e.target.value)} placeholder="Reason, for example operator complaints" className={field} aria-label="Reason" />
-        <label className="inline-flex items-center gap-1.5 whitespace-nowrap text-[11px] font-semibold text-neutral-700"><input type="checkbox" checked={wholeOperator} onChange={(e) => setWholeOperator(e.target.checked)} />Whole operator</label>
-        <button type="button" disabled={busy === "block-tour" || tourLink.trim().length < 5 || tourReason.trim().length < 5} onClick={() => void blockTour()} className="inline-flex h-[34px] items-center justify-center gap-1.5 rounded-md border-0 bg-rose-600 px-3 text-xs font-bold text-white [font-family:inherit] disabled:opacity-40">{busy === "block-tour" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Ban className="h-3.5 w-3.5" />}Block</button>
-      </div>
-      {tourBlocks.length ? <ul className="m-0 mt-2 list-none divide-y divide-neutral-100 p-0">{tourBlocks.map((b) => <li key={b.key} className="flex items-center gap-3 py-2 text-xs">
-        <div className="min-w-0 flex-1"><p className="m-0 flex items-center gap-1.5 truncate font-semibold text-neutral-900">{b.title}{b.wholeOperator ? <span className="rounded-[3px] bg-neutral-100 px-1 py-0.5 text-[10px] font-semibold text-neutral-600">Whole operator</span> : null}</p><p className="m-0 truncate text-[11px] text-neutral-500">{[b.wholeOperator ? null : b.operator, b.reason, `blocked ${eatDate(b.blockedAt)}`].filter(Boolean).join(" · ")}</p></div>
-        <button type="button" disabled={!!busy} onClick={() => void run(b.key, () => apiClient.post("/api/admin/sales/distribution/tour-blocks/unblock", { key: b.key }))} className={`${smallButton} border-neutral-200 text-neutral-700 hover:bg-neutral-50`}>{busy === b.key ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Undo2 className="h-3.5 w-3.5" />}Unblock</button>
-      </li>)}</ul> : <p className="m-0 mt-2 text-xs text-neutral-500">No tours are blocked.</p>}
-    </div>
 
     {rejecting ? <div className="fixed inset-0 z-[10001] grid place-items-center bg-neutral-950/45 p-4" role="dialog" aria-modal="true" aria-labelledby="reject-title">
       <div className="w-full max-w-md rounded-lg border border-solid border-neutral-200 bg-white p-5 shadow-xl">

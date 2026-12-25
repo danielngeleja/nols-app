@@ -316,15 +316,23 @@ function recentAnswer(stay: StayForAvailability, { checkIn, checkOut }: StayDate
 
 /** The stays free for these dates (and people), each with its answer. */
 export async function freeStays(stays: StayForAvailability[], dates: StayDates, guests?: number): Promise<Map<number, StayAvailability>> {
-  const free = new Map<number, StayAvailability>();
-  let next = 0, failed: unknown, answered = 0;
+  const free = await stayAnswers(stays, dates);
+  for (const stay of stays) {
+    const answer = free.get(stay.id);
+    if (answer && (!answer.available || (guests && !freeRoomsSleep(answer, stay, guests)))) free.delete(stay.id);
+  }
+  return free;
+}
+
+/** What each stay answers for these dates, full ones too. */
+export async function stayAnswers(stays: StayForAvailability[], dates: StayDates): Promise<Map<number, StayAvailability>> {
+  const answers = new Map<number, StayAvailability>();
+  let next = 0, failed: unknown;
   await Promise.all(Array.from({ length: Math.min(AT_ONCE, stays.length) }, async () => {
     while (next < stays.length) {
       const stay = stays[next++];
       try {
-        const answer = await recentAnswer(stay, dates);
-        answered++;
-        if (answer.available && (!guests || freeRoomsSleep(answer, stay, guests))) free.set(stay.id, answer);
+        answers.set(stay.id, await recentAnswer(stay, dates));
       } catch (error) {
         // One stay that cannot be read must not hide the others.
         failed = error;
@@ -333,6 +341,6 @@ export async function freeStays(stays: StayForAvailability[], dates: StayDates, 
     }
   }));
   // Nothing could be read: an error, never "everything is full".
-  if (failed && !answered) throw failed;
-  return free;
+  if (failed && !answers.size) throw failed;
+  return answers;
 }

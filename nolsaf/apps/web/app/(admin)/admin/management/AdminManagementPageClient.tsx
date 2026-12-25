@@ -65,7 +65,7 @@ const TOOL_GROUPS: Array<{ title: string; tools: Tool[] }> = [
       { title: "Newsletter", subtitle: "Subscribers and sends", href: "/admin/management/newsletter", icon: Mail },
       { title: "Podcasts", subtitle: "Episodes", href: "/admin/management/podcasts", icon: Mic },
       { title: "Trust partners", subtitle: "Partner logos and links", href: "/admin/management/trust-partners", icon: Handshake },
-      { title: "NoLScope", subtitle: "Destination guides", href: "/admin/management/nolscope", icon: Telescope },
+      { title: "NoLScope", subtitle: "Travellers and rates", href: "/admin/management/nolscope", icon: Telescope },
     ],
   },
 ];
@@ -144,6 +144,8 @@ export default function AdminManagementPageClient() {
   useEffect(() => {
     const id = window.setInterval(() => {
       setCountdown((seconds) => {
+        // A hidden tab waits at the last second and reads when it is opened.
+        if (seconds <= 1 && document.hidden) return 1;
         if (seconds <= 1) { void fetchData(true); return REFRESH_SECONDS; }
         return seconds - 1;
       });

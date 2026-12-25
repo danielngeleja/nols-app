@@ -114,7 +114,7 @@ function RequestOverview({ row, owner, ownerAction, hold }: {
         <summary><ShieldCheck size={17} aria-hidden />Venue rules<ChevronDown size={15} aria-hidden /></summary>
         {terms.description && <p>{terms.description}</p>}
         {(terms.earliestStart && terms.latestEnd || terms.noiseCutoff) && <dl>
-          {terms.earliestStart && terms.latestEnd && <div><dt>Event hours</dt><dd>{terms.earliestStart}–{endLabel(terms.earliestStart, terms.latestEnd)} EAT</dd></div>}
+          {terms.earliestStart && terms.latestEnd && <div><dt>Event hours</dt><dd>{terms.earliestStart} to {endLabel(terms.earliestStart, terms.latestEnd)} EAT</dd></div>}
           {terms.noiseCutoff && <div><dt>Noise cutoff</dt><dd>{terms.noiseCutoff} EAT</dd></div>}
         </dl>}
         {allowed.length ? <ul aria-label="Allowed activities">{allowed.map(rule => <li key={rule.key}>{rule.label}</li>)}</ul>

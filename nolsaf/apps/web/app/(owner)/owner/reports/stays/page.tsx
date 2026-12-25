@@ -6,6 +6,7 @@ import apiClient from "@/lib/apiClient";
 import ReportsFilter, { ReportsFilters } from "@/components/ReportsFilter";
 import { Download, Printer, ShieldCheck, AlertTriangle } from "lucide-react";
 import { escapeHtml } from "@/utils/html";
+import { plainCell } from "@/lib/csvText";
 
 // Use same-origin requests to leverage Next.js rewrites and avoid CORS
 const api = apiClient;
@@ -34,6 +35,7 @@ type PropertyHeader = {
 
 type StaysReport = {
   generatedAt: string;
+  sealTicket?: string | null;
   header: {
     from: string;
     to: string;
@@ -169,7 +171,7 @@ function buildPropertyAddress(p: PropertyHeader | null) {
 }
 
 function csvEscape(cell: unknown) {
-  const s = String(cell ?? "");
+  const s = plainCell(cell);
   return `"${s.replace(/"/g, '""')}"`;
 }
 
@@ -460,24 +462,9 @@ export default function StaysReportPage() {
         headers: { "Content-Type": "application/json" },
         credentials: "include",
         body: JSON.stringify({
-          kind: "OWNER",
-          title: "Property Stays Report",
+          // NoLSAF's own figures, signed when this report was built.
+          ticket: data.sealTicket,
           ref: `OWN-${refDigits(data.header.from)}-${refDigits(data.header.to)}`,
-          from: String(data.header.from).slice(0, 10),
-          to: String(data.header.to).slice(0, 10),
-          figures: [
-            { label: "Property", value: propertyTitle },
-            { label: "View", value: data.header.groupBy },
-            { label: "Revenue (TZS)", value: `TZS ${fmtMoneyTZS(Number(data.stats?.revenueTzs) || 0)}` },
-            { label: "NoLSAF bookings", value: String(data.stats?.nolsafBookings ?? 0) },
-            { label: "External reservations", value: String(data.stats?.externalReservations ?? 0) },
-            { label: "Group stays received", value: String(data.stats?.groupStaysReceived ?? 0) },
-            { label: "Auction claims submitted", value: String(data.stats?.auctionClaimsSubmitted ?? 0) },
-            { label: "Auction claims accepted", value: String(data.stats?.auctionClaimsAccepted ?? 0) },
-            { label: "Nights booked", value: String(data.stats?.nightsBooked ?? 0) },
-            { label: "Nights blocked", value: String(data.stats?.nightsBlocked ?? 0) },
-            { label: "Group stay nights", value: String(data.stats?.groupStayNights ?? 0) },
-          ],
         }),
       });
       const sealJson: any = await sealRes.json();

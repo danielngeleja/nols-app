@@ -10,12 +10,18 @@ import Chart from "@/components/Chart";
 import DatePickerField from "@/components/DatePickerField";
 import { 
   Mail, Phone, Calendar, Lock, CheckCircle, XCircle,
-  ShoppingCart, ArrowLeft, Ban, UserCheck, 
+  ShoppingCart, UserCheck, 
   CreditCard, Eye, History, Activity, Clock, X, Coins, Home, Tag, MoreHorizontal,
   ChevronUp, ChevronDown, ChevronsUpDown, ChevronRight,
-  Map as MapIcon, Car, Users, Star, Bookmark, Filter, Search, FileText, Copy, Check, IdCard, Gift, Bell, Download
+  Map as MapIcon, Car, Users, Star, Bookmark, Filter, Search, Copy, Check, IdCard, Gift, Bell, Download, Shield
 } from "lucide-react";
+import SuspendAccountDialog from "./SuspendAccountDialog";
+import CustomerSecurityPanel from "./CustomerSecurityPanel";
 import CustomerKaribuPanel, { eatStamp, type CustomerKaribu } from "./CustomerKaribuPanel";
+import PageProblem from "@/components/ui/PageProblem";
+import CustomerHeader from "./CustomerHeader";
+import { customerStory, landingTab } from "@/lib/customerStory";
+import { useNameThisRecord } from "@/lib/adminRecordName";
 
 // IMPORTANT: Use same-origin requests so Next.js can proxy via `rewrites()`.
 // Hardcoding `http://localhost:4000` from the browser triggers CORS failures.
@@ -70,7 +76,7 @@ type CustomerActivity = {
 type ActivityTabKey = "transport" | "tours" | "groups" | "other";
 // No "overview" tab: the profile header already carries the identity, role,
 // registration, and verification state it used to repeat.
-type ProfileTabKey = "stays" | "attempts" | ActivityTabKey | "behaviour" | "karibu" | "audit";
+type ProfileTabKey = "stays" | "attempts" | ActivityTabKey | "behaviour" | "security" | "karibu" | "audit";
 
 const AUDIT_PAGE_SIZE = 8;
 
@@ -212,81 +218,6 @@ type BehaviourResponse = {
     restrictions: { id: number; referenceCode: string; scope: string; status: string; reason: string; appliedAt: string; resolvedAt: string | null }[];
   };
   coverage: { note: string };
-};
-
-/**
- * Per tab accent. Every class is written out in full because Tailwind scans for
- * literal strings: a built-up `bg-${accent}-50` would be purged from the build.
- * The hues match BEHAVIOUR_PRODUCT_COLORS so a product keeps one colour from the
- * tab bar through to the charts.
- */
-const PROFILE_TAB_ACCENTS: Record<
-  ProfileTabKey,
-  { activePill: string; activeIcon: string; activeBadge: string; idleIcon: string; idleHover: string }
-> = {
-  stays: {
-    activePill: "bg-blue-50 text-blue-800 ring-1 ring-blue-200",
-    activeIcon: "text-blue-600",
-    activeBadge: "bg-blue-100 text-blue-800",
-    idleIcon: "text-blue-400",
-    idleHover: "hover:bg-blue-50 hover:text-blue-800 hover:ring-1 hover:ring-blue-100",
-  },
-  attempts: {
-    activePill: "bg-amber-50 text-amber-800 ring-1 ring-amber-200",
-    activeIcon: "text-amber-600",
-    activeBadge: "bg-amber-100 text-amber-800",
-    idleIcon: "text-amber-400",
-    idleHover: "hover:bg-amber-50 hover:text-amber-800 hover:ring-1 hover:ring-amber-100",
-  },
-  tours: {
-    activePill: "bg-violet-50 text-violet-800 ring-1 ring-violet-200",
-    activeIcon: "text-violet-600",
-    activeBadge: "bg-violet-100 text-violet-800",
-    idleIcon: "text-violet-400",
-    idleHover: "hover:bg-violet-50 hover:text-violet-800 hover:ring-1 hover:ring-violet-100",
-  },
-  transport: {
-    activePill: "bg-orange-50 text-orange-800 ring-1 ring-orange-200",
-    activeIcon: "text-orange-600",
-    activeBadge: "bg-orange-100 text-orange-800",
-    idleIcon: "text-orange-400",
-    idleHover: "hover:bg-orange-50 hover:text-orange-800 hover:ring-1 hover:ring-orange-100",
-  },
-  groups: {
-    activePill: "bg-teal-50 text-teal-800 ring-1 ring-teal-200",
-    activeIcon: "text-teal-600",
-    activeBadge: "bg-teal-100 text-teal-800",
-    idleIcon: "text-teal-400",
-    idleHover: "hover:bg-teal-50 hover:text-teal-800 hover:ring-1 hover:ring-teal-100",
-  },
-  other: {
-    activePill: "bg-rose-50 text-rose-800 ring-1 ring-rose-200",
-    activeIcon: "text-rose-600",
-    activeBadge: "bg-rose-100 text-rose-800",
-    idleIcon: "text-rose-400",
-    idleHover: "hover:bg-rose-50 hover:text-rose-800 hover:ring-1 hover:ring-rose-100",
-  },
-  karibu: {
-    activePill: "bg-emerald-50 text-emerald-800 ring-1 ring-emerald-200",
-    activeIcon: "text-emerald-600",
-    activeBadge: "bg-emerald-100 text-emerald-800",
-    idleIcon: "text-emerald-400",
-    idleHover: "hover:bg-emerald-50 hover:text-emerald-800 hover:ring-1 hover:ring-emerald-100",
-  },
-  behaviour: {
-    activePill: "bg-indigo-50 text-indigo-800 ring-1 ring-indigo-200",
-    activeIcon: "text-indigo-600",
-    activeBadge: "bg-indigo-100 text-indigo-800",
-    idleIcon: "text-indigo-400",
-    idleHover: "hover:bg-indigo-50 hover:text-indigo-800 hover:ring-1 hover:ring-indigo-100",
-  },
-  audit: {
-    activePill: "bg-violet-50 text-violet-800 ring-1 ring-violet-200",
-    activeIcon: "text-violet-600",
-    activeBadge: "bg-violet-100 text-violet-800",
-    idleIcon: "text-violet-400",
-    idleHover: "hover:bg-violet-50 hover:text-violet-800 hover:ring-1 hover:ring-violet-100",
-  },
 };
 
 /** Product colours are shared by the engagement chart, the mix chart, and the funnels. */
@@ -940,6 +871,12 @@ type UserRoleSummary = {
 
 type UserDetailResponse = {
   user?: UserDetail | null;
+  /** Reasons to look twice at this account; empty for almost everyone. */
+  warnings?: { code: string; label: string }[];
+  /** False when the phone number cannot exist. */
+  phoneCallable?: boolean;
+  /** When this admin's passkey sign-in stops being fresh enough for security actions. */
+  passkeyUntil?: string | null;
   roles?: UserRoleSummary | null;
   bookings?: Booking[];
   activities?: CustomerActivity[];
@@ -957,6 +894,8 @@ type UserDetailResponse = {
       settled: number;
       canceled: number;
       valueTzs: number;
+      /** Confirmed bookings only; absent from an older API. */
+      settledTzs?: number;
       byCurrency: { currency: string; amount: number; records: number; convertedAmount: number; convertedTzs: number; unconvertedAmount: number }[];
       unconvertedCurrencies: string[];
       byProduct: { key: string; label: string; records: number }[];
@@ -975,8 +914,6 @@ type UserDetailResponse = {
 
 type BookingSortKey = "property" | "propertyType" | "region" | "district" | "checkInOut" | "amount" | "status" | "code";
 
-/** Secondary action on the dark record header, as on the booking and sales records. */
-const recordHeroButton = "inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border border-solid border-white/15 bg-white/[0.06] px-3 text-xs font-semibold text-white/85 no-underline transition-colors hover:bg-white/[0.12] hover:text-white hover:no-underline";
 
 export default function AdminUserDetailPage() {
   const routeParams = useParams<{ id?: string | string[] }>();
@@ -993,18 +930,16 @@ function AdminUserDetail({ userId }: { userId: number }) {
   const router = useRouter();
   const [data, setData] = useState<UserDetailResponse | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadCause, setLoadCause] = useState<unknown>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [actionLoading, setActionLoading] = useState(false);
   // An alert can open the record on a given tab, e.g. ?tab=karibu from a data alert.
   const requestedTab = useSearchParams()?.get("tab");
-  const [tab, setTab] = useState<ProfileTabKey>(requestedTab === "karibu" || requestedTab === "behaviour" || requestedTab === "audit" ? requestedTab : "stays");
+  const [pickedTab, setTab] = useState<ProfileTabKey | null>(requestedTab === "karibu" || requestedTab === "behaviour" || requestedTab === "security" || requestedTab === "audit" ? requestedTab : null);
+  const [detailsOpen, setDetailsOpen] = useState(false);
   const [auditHistory, setAuditHistory] = useState<any[]>([]);
   const [auditLoading, setAuditLoading] = useState(false);
   const [auditPage, setAuditPage] = useState(1);
-  const [showSuspendForm, setShowSuspendForm] = useState(false);
-  const [suspendReason, setSuspendReason] = useState("");
-  const [showUnsuspendForm, setShowUnsuspendForm] = useState(false);
-  const [unsuspendNotification, setUnsuspendNotification] = useState("");
+  const [suspension, setSuspension] = useState<"suspend" | "unsuspend" | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [bookingPage, setBookingPage] = useState(1);
   const bookingPageSize = 6;
@@ -1043,8 +978,16 @@ function AdminUserDetail({ userId }: { userId: number }) {
   const [profileFilters, setProfileFilters] = useState<ProfileFilters>(PROFILE_FILTERS_DEFAULT);
   const [profileFiltersOpen, setProfileFiltersOpen] = useState(false);
 
+  useNameThisRecord(data?.user ? data.user.displayName || data.user.name || "Unnamed customer" : null);
   const allBookings = useMemo(() => data?.bookings ?? [], [data]);
   const allActivities = useMemo(() => data?.activities ?? [], [data]);
+  // Until someone picks a tab, the page opens where this customer has something.
+  const openingTab = useMemo<ProfileTabKey>(() => {
+    const count = (type: string) => allActivities.filter((item) => item.type === type).length;
+    const attempts = allBookings.filter((booking) => booking.status === "NEW").length;
+    return landingTab({ stays: allBookings.length - attempts, attempts, tours: count("TOUR_BOOKING"), transport: count("TRANSPORT_BOOKING"), groups: count("GROUP_BOOKING") });
+  }, [allBookings, allActivities]);
+  const tab = pickedTab ?? openingTab;
   const filtersActive = profileFiltersActive(profileFilters);
 
   // Every status the customer actually has, so the picker never offers a value
@@ -1246,11 +1189,8 @@ function AdminUserDetail({ userId }: { userId: number }) {
         stage || message
           ? `Server error${stage ? ` (${stage})` : ""}${message ? `: ${message}` : ""}`
           : (typeof serverData?.error === "string" ? serverData.error : null);
-      setLoadError(errorText || "Failed to load user details");
-      if (err?.response?.status === 404) {
-        alert("User not found");
-        router.push("/admin/users/list");
-      }
+      setLoadError(errorText);
+      setLoadCause(err);
     } finally {
       setLoading(false);
     }
@@ -1325,78 +1265,10 @@ function AdminUserDetail({ userId }: { userId: number }) {
     }
   }, [load, loadAuditHistory, isValidUserId]);
 
-  async function handleSuspendSubmit() {
-    if (!suspendReason.trim()) {
-      setSuccessMessage(null);
-      alert("Please provide a reason for suspension. This action will be logged.");
-      return;
-    }
-    
-    setActionLoading(true);
-    try {
-      await api.post(`/api/admin/users/${userId}/suspend`, { 
-        reason: suspendReason.trim()
-      });
-      setSuspendReason("");
-      setShowSuspendForm(false);
-      await load();
-      await loadAuditHistory();
-      setSuccessMessage("User suspended successfully. The user can no longer access their account.");
-      setTimeout(() => setSuccessMessage(null), 5000);
-    } catch (err: any) {
-      console.error("Failed to suspend user:", err);
-      setSuccessMessage(null);
-      alert(err?.response?.data?.error || "Failed to suspend user");
-    } finally {
-      setActionLoading(false);
-    }
-  }
-
-  function handleSuspendClick() {
-    setShowSuspendForm(true);
-    setSuspendReason("");
-  }
-
-  function cancelSuspend() {
-    setShowSuspendForm(false);
-    setSuspendReason("");
-  }
-
-  async function handleUnsuspendSubmit() {
-    if (!unsuspendNotification.trim()) {
-      setSuccessMessage(null);
-      alert("Please provide a notification message for the user. This will be logged in the audit history.");
-      return;
-    }
-    
-    setActionLoading(true);
-    try {
-      await api.post(`/api/admin/users/${userId}/unsuspend`, { 
-        notification: unsuspendNotification.trim()
-      });
-      setUnsuspendNotification("");
-      setShowUnsuspendForm(false);
-      await load();
-      await loadAuditHistory();
-      setSuccessMessage("User unsuspended successfully. The user can now access their account again.");
-      setTimeout(() => setSuccessMessage(null), 5000);
-    } catch (err: any) {
-      console.error("Failed to unsuspend user:", err);
-      setSuccessMessage(null);
-      alert(err?.response?.data?.error || "Failed to unsuspend user");
-    } finally {
-      setActionLoading(false);
-    }
-  }
-
-  function handleUnsuspendClick() {
-    setShowUnsuspendForm(true);
-    setUnsuspendNotification("");
-  }
-
-  function cancelUnsuspend() {
-    setShowUnsuspendForm(false);
-    setUnsuspendNotification("");
+  async function handleSuspensionDone(done: "suspend" | "unsuspend") {
+    await Promise.all([load(), loadAuditHistory()]);
+    setSuccessMessage(done === "suspend" ? "Account suspended. The person can no longer sign in." : "Account restored. The person can sign in again.");
+    setTimeout(() => setSuccessMessage(null), 5000);
   }
 
   if (loading) {
@@ -1410,16 +1282,7 @@ function AdminUserDetail({ userId }: { userId: number }) {
   }
 
   if (!data) {
-    return (
-      <div className="p-6">
-        <div className="text-center">
-          <p className="m-0 text-gray-500">{loadError || "Failed to load user data"}</p>
-          <Link href="/admin/users/list" className="text-emerald-600 hover:text-emerald-700 mt-4 inline-block">
-            ← Back to users list
-          </Link>
-        </div>
-      </div>
-    );
+    return <PageProblem what="customer" cause={loadCause} note={loadError} back={{ href: "/admin/users/list", label: "Users" }} onRetry={load} />;
   }
 
   const user = data.user ?? null;
@@ -1441,16 +1304,7 @@ function AdminUserDetail({ userId }: { userId: number }) {
     } satisfies NonNullable<UserDetailResponse["stats"]>);
 
   if (!user) {
-    return (
-      <div className="p-6">
-        <div className="text-center">
-          <p className="m-0 text-gray-500">User not found (or invalid response)</p>
-          <Link href="/admin/users/list" className="text-emerald-600 hover:text-emerald-700 mt-4 inline-block">
-            ← Back to users list
-          </Link>
-        </div>
-      </div>
-    );
+    return <PageProblem what="customer" back={{ href: "/admin/users/list", label: "Users" }} />;
   }
 
   // Header figures, across every product rather than stays alone.
@@ -1459,36 +1313,43 @@ function AdminUserDetail({ userId }: { userId: number }) {
   // Only amounts that are not already folded into the TZS figure get their own
   // line, so a currency is never counted twice.
   const excludedForeign = (activityStats?.byCurrency || []).filter((entry) => entry.currency !== "TZS" && entry.unconvertedAmount > 0);
-  const totalValue = activityStats ? activityStats.valueTzs : stats.revenue.total;
   const openRecords = activityStats ? activityStats.totalRecords - activityStats.settled - activityStats.canceled : 0;
-  const suspended = Boolean(user.suspendedAt || user.isDisabled);
   const customerName = user.displayName || user.name || "Unnamed customer";
   const eatDateTime = (value: string) =>
     `${new Date(value).toLocaleString("en-GB", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "Africa/Dar_es_Salaam" })} EAT`;
   const sourceName = String(user.registrationSource || "Unknown").replaceAll("_", " ").toLowerCase().replace(/^\w/, (c) => c.toUpperCase());
 
-  const headerFacts = [
-    {
-      label: "Total activity",
-      value: (activityStats?.totalRecords ?? stats.booking.total).toLocaleString(),
-      detail: `${productBreakdown.length ? `${productBreakdown.length} of 4 services used` : "No service used yet"}${stats.lastBooking?.createdAt ? ` · last ${new Date(stats.lastBooking.createdAt).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric", timeZone: "Africa/Dar_es_Salaam" })}` : ""}`,
-    },
-    {
-      label: "Confirmed",
-      value: (activityStats?.settled ?? stats.booking.confirmed).toLocaleString(),
-      detail: activityStats
-        ? [`${activityStats.canceled} canceled`, openRecords > 0 ? `${openRecords} still open` : null].filter(Boolean).join(" · ")
-        : "Ready or completed stays",
-    },
-    {
-      label: "Total value",
-      value: `${totalValue.toLocaleString()} TZS`,
-      detail: excludedForeign.length
-        ? excludedForeign.map((entry) => `${entry.unconvertedAmount.toLocaleString()} ${entry.currency}`).join(" · ") + " recorded separately"
-        : "All products, money of record",
-    },
-    { label: "Invoices", value: stats.revenue.invoiceCount.toLocaleString(), detail: "Documents issued" },
-  ];
+  const attemptCount = allAttemptBookings.length;
+  // An unfinished checkout is not a service used.
+  const onlyAttempts = attemptCount > 0 && (activityStats?.totalRecords ?? stats.booking.total) === 0;
+  const phoneCallable = data?.phoneCallable !== false;
+  const warnings = data?.warnings ?? [];
+
+  const story = customerStory({
+    createdAt: user.createdAt,
+    contactConfirmed: Boolean(user.emailVerifiedAt || user.phoneVerifiedAt),
+    suspendedAt: user.suspendedAt,
+    disabled: Boolean(user.isDisabled),
+    warnings: warnings.map((warning) => warning.label),
+    downloadsLocked: Boolean(karibu?.dataExportLock?.locked),
+    canCall: Boolean(user.phone) && phoneCallable,
+    canEmail: Boolean(user.email),
+    bookings: allBookings,
+    activities: allActivities,
+    records: activityStats?.totalRecords ?? stats.booking.total,
+    settled: activityStats?.settled ?? stats.booking.confirmed,
+    canceled: activityStats?.canceled ?? stats.booking.canceled,
+    settledTzs: activityStats?.settledTzs,
+  });
+  const extraRoles = data?.roles?.hasAdditionalRoles ? data.roles.roles.filter((role) => role.additive) : [];
+  const roleText = [...(user.role === "CUSTOMER" && !extraRoles.length ? [] : [sentenceCaseStatus(user.role)]), ...extraRoles.map((role) => role.label)].join(", ") || null;
+  const bookingTally = [
+    activityStats ? `${activityStats.settled} confirmed` : null,
+    openRecords > 0 ? `${openRecords} open` : null,
+    activityStats?.canceled ? `${activityStats.canceled} canceled` : null,
+    stats.revenue.invoiceCount ? `${stats.revenue.invoiceCount} ${stats.revenue.invoiceCount === 1 ? "invoice" : "invoices"}` : null,
+    ...excludedForeign.map((entry) => `${entry.unconvertedAmount.toLocaleString()} ${entry.currency}`),
+  ].filter(Boolean).join(" · ");
 
   const copyText = (key: string, text: string) => {
     void navigator.clipboard?.writeText(text).then(() => {
@@ -1519,9 +1380,13 @@ function AdminUserDetail({ userId }: { userId: number }) {
       {value ? (
         <>
           {copyButton(key, value, kind === "mail" ? "email" : "phone")}
-          <a href={kind === "mail" ? `mailto:${value}` : `tel:${value}`} className="inline-flex h-7 shrink-0 items-center rounded-md bg-[#0b2420] px-2 text-[11px] font-semibold text-white no-underline hover:bg-[#12342f] hover:no-underline">
-            {kind === "mail" ? "Email" : "Call"}
-          </a>
+          {kind === "tel" && !phoneCallable ? (
+            <span className="shrink-0 text-[11px] font-semibold text-amber-700">Not a real number</span>
+          ) : (
+            <a href={kind === "mail" ? `mailto:${value}` : `tel:${value}`} className="inline-flex h-7 shrink-0 items-center rounded-md bg-[#0b2420] px-2 text-[11px] font-semibold text-white no-underline hover:bg-[#12342f] hover:no-underline">
+              {kind === "mail" ? "Email" : "Call"}
+            </a>
+          )}
         </>
       ) : null}
     </div>
@@ -1533,82 +1398,9 @@ function AdminUserDetail({ userId }: { userId: number }) {
     </span>
   );
 
-  return (
-    // The admin layout owns the gutter, width and border-box rule.
-    <div className="w-full min-w-0">
-      <div className="w-full min-w-0">
-        {/* Success Message Card */}
-        {successMessage && (
-          <div className="mb-4 flex items-start gap-3 rounded-2xl border border-solid border-emerald-200 bg-emerald-50/60 px-4 py-3 text-sm text-emerald-900">
-            <CheckCircle className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
-            <span className="flex-1">{successMessage}</span>
-            <button type="button" onClick={() => setSuccessMessage(null)} className="border-0 bg-transparent p-0 text-xs font-semibold text-emerald-700 hover:underline" aria-label="Dismiss">
-              Dismiss
-            </button>
-          </div>
-        )}
-
-        {/* Header: dark brand band, like the other admin records */}
-        <section className="relative mb-4 overflow-hidden rounded-2xl bg-[#0b2420] text-white">
-          <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(120%_140%_at_100%_0%,rgba(16,185,129,0.22)_0%,rgba(11,36,32,0)_55%)]" aria-hidden />
-          <div className="relative px-5 py-5 sm:px-6 sm:py-6">
-            <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-              <div className="flex min-w-0 items-start gap-4">
-                {/* The avatar ring doubles as the account state light. */}
-                <span className={`mt-1 inline-flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-white/10 text-sm font-bold text-white ring-2 ring-offset-2 ring-offset-[#0b2420] ${suspended ? "ring-rose-400" : "ring-emerald-400"}`}>
-                  {customerName.split(/\s+/).map((part) => part[0]).join("").slice(0, 2).toUpperCase() || "?"}
-                </span>
-                <div className="min-w-0">
-                  <Link href="/admin/users/list" className="inline-flex items-center gap-1 text-[11px] font-semibold uppercase tracking-[0.18em] text-emerald-300/80 no-underline hover:text-emerald-200">
-                    <ArrowLeft className="h-3.5 w-3.5" /> Customers
-                  </Link>
-                  <h1 className="m-0 mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xl font-bold tracking-tight text-white sm:text-2xl">
-                    <span className="min-w-0 truncate">{customerName}</span>
-                    <span className="rounded-full bg-white/10 px-2.5 py-0.5 text-xs font-semibold text-white/80">{sentenceCaseStatus(user.role)}</span>
-                    {suspended ? (
-                      <span className="inline-flex items-center gap-1.5 rounded-full bg-rose-500/20 px-2.5 py-0.5 text-xs font-semibold text-rose-200"><Ban className="h-3 w-3" /> Suspended</span>
-                    ) : (
-                      <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-400/15 px-2.5 py-0.5 text-xs font-semibold text-emerald-200"><span className="h-1.5 w-1.5 rounded-full bg-emerald-300" /> Active</span>
-                    )}
-                    {user.registrationStatus === "INCOMPLETE" && <span className="rounded-full bg-amber-400/15 px-2.5 py-0.5 text-xs font-semibold text-amber-200">Incomplete profile</span>}
-                  </h1>
-                  <p className="m-0 mt-1 max-w-2xl truncate text-sm text-white/60">
-                    Customer since {new Date(user.createdAt).toLocaleDateString("en-GB", { month: "long", year: "numeric", timeZone: "Africa/Dar_es_Salaam" })} · Registered via {sourceName}
-                  </p>
-                </div>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                {user.phone && <a href={`tel:${user.phone}`} className={recordHeroButton}><Phone className="h-3.5 w-3.5" /> Call</a>}
-                {user.email && <a href={`mailto:${user.email}`} className={recordHeroButton}><Mail className="h-3.5 w-3.5" /> Email</a>}
-                {/* A printable record of everything this customer has used and
-                    paid for, for the case where they come back disputing it. */}
-                <Link href={recordHref("user", userId, { suffix: "/statement" })} className={recordHeroButton}><FileText className="h-3.5 w-3.5" /> Statement</Link>
-                {user.suspendedAt ? (
-                  <button type="button" onClick={handleUnsuspendClick} disabled={actionLoading} className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border-0 bg-emerald-500 px-3 text-xs font-semibold text-[#0b2420] transition-colors hover:bg-emerald-400 disabled:opacity-60">
-                    <UserCheck className="h-3.5 w-3.5" /> Unsuspend
-                  </button>
-                ) : (
-                  <button type="button" onClick={handleSuspendClick} disabled={actionLoading} className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border border-solid border-rose-300/30 bg-rose-500/15 px-3 text-xs font-semibold text-rose-100 transition-colors hover:bg-rose-500/25 disabled:opacity-60">
-                    <Ban className="h-3.5 w-3.5" /> Suspend
-                  </button>
-                )}
-              </div>
-            </div>
-
-            <dl className="m-0 mt-5 grid grid-cols-2 gap-y-4 border-0 border-t border-solid border-white/10 pt-4 lg:grid-cols-4 lg:gap-y-0">
-              {headerFacts.map((fact, index) => (
-                <div key={fact.label} className={`min-w-0 pr-4 ${index % 2 === 1 ? "border-0 border-l border-solid border-white/10 pl-4 sm:pl-5" : ""} ${index === 2 ? "lg:border-0 lg:border-l lg:border-solid lg:border-white/10 lg:pl-5" : ""}`}>
-                  <dt className="text-[10px] font-semibold uppercase tracking-[0.16em] text-white/45">{fact.label}</dt>
-                  <dd className="m-0 mt-1.5 truncate text-xl font-bold leading-tight tabular-nums text-white" title={fact.value}>{fact.value}</dd>
-                  <dd className="m-0 mt-1 truncate text-xs text-white/50" title={fact.detail}>{fact.detail}</dd>
-                </div>
-              ))}
-            </dl>
-          </div>
-        </section>
-
-        {/* Customer pass: the identifiers and contacts someone will ask for, ready to copy */}
-        <section className="mb-4 overflow-hidden rounded-2xl border border-solid border-neutral-300 bg-white shadow-sm" aria-label="Customer pass">
+  // The identifiers and contacts someone will ask for, ready to copy.
+  const customerDetails = (
+    <>
           <div className="grid gap-px bg-neutral-200 sm:grid-cols-2 xl:grid-cols-[minmax(0,0.7fr)_minmax(0,1.2fr)_minmax(0,1fr)_minmax(0,0.9fr)]">
             <div className="min-w-0 bg-white px-5 py-4">
               <p className="m-0 flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.16em] text-neutral-400"><IdCard className="h-3.5 w-3.5" /> Account</p>
@@ -1633,7 +1425,8 @@ function AdminUserDetail({ userId }: { userId: number }) {
               <p className="m-0 text-[10px] font-semibold uppercase tracking-[0.16em] text-neutral-400">Last activity</p>
               <p className="m-0 mt-0.5 text-sm font-semibold text-neutral-900">{stats.lastBooking?.createdAt ? eatDateTime(stats.lastBooking.createdAt) : "Nothing yet"}</p>
               <p className="m-0 mt-3 text-[10px] font-semibold uppercase tracking-[0.16em] text-neutral-400">Services used</p>
-              <p className="m-0 mt-0.5 text-sm font-semibold text-neutral-900">{productBreakdown.length ? `${productBreakdown.length} of 4` : "None yet"}</p>
+              <p className="m-0 mt-0.5 text-sm font-semibold text-neutral-900">{productBreakdown.length && !onlyAttempts ? `${productBreakdown.length} of 4` : "None yet"}</p>
+              {bookingTally && !onlyAttempts && <p className="m-0 mt-0.5 text-xs text-neutral-500">{bookingTally}</p>}
             </div>
           </div>
 
@@ -1643,6 +1436,7 @@ function AdminUserDetail({ userId }: { userId: number }) {
             {chip(Boolean(user.emailVerifiedAt), "bg-blue-50 text-blue-700 ring-blue-200", <>{user.emailVerifiedAt ? <CheckCircle className="h-3.5 w-3.5" /> : <XCircle className="h-3.5 w-3.5" />}Email {user.emailVerifiedAt ? "verified" : "not verified"}</>, "email")}
             {chip(Boolean(user.phoneVerifiedAt), "bg-emerald-50 text-emerald-700 ring-emerald-200", <>{user.phoneVerifiedAt ? <CheckCircle className="h-3.5 w-3.5" /> : <XCircle className="h-3.5 w-3.5" />}Phone {user.phoneVerifiedAt ? "verified" : "not verified"}</>, "phone")}
             {chip(Boolean(user.twoFactorEnabled), "bg-violet-50 text-violet-700 ring-violet-200", <><Lock className="h-3.5 w-3.5" />2FA {user.twoFactorEnabled ? "enabled" : "off"}</>, "2fa")}
+            {user.registrationStatus === "INCOMPLETE" && <span className="inline-flex items-center rounded-full bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-800 ring-1 ring-amber-200">Incomplete profile</span>}
             {user.isDisabled && <span className="inline-flex items-center gap-1.5 rounded-full bg-neutral-200 px-2.5 py-1 text-[11px] font-semibold text-neutral-700"><XCircle className="h-3.5 w-3.5" />Disabled</span>}
 
             {/* Roles beyond the account role: one person is often several things at once. */}
@@ -1700,172 +1494,71 @@ function AdminUserDetail({ userId }: { userId: number }) {
               })()}
             </div>
           )}
-        </section>
+    </>
+  );
 
-        {/* Suspend Form */}
-        {showSuspendForm && (
-          <div className="w-full bg-white rounded-xl border border-red-200 shadow-sm p-3 sm:p-4 md:p-6 mb-4 sm:mb-6 box-border">
-            <div className="flex items-center gap-2 sm:gap-3 mb-3 sm:mb-4">
-              <div className="w-6 h-6 sm:w-7 sm:h-7 md:w-8 md:h-8 rounded-lg bg-red-50 flex items-center justify-center flex-shrink-0">
-                <Ban className="h-3 w-3 sm:h-3.5 sm:w-3.5 md:h-4 md:w-4 text-red-600" />
-              </div>
-              <h3 className="text-sm sm:text-base md:text-lg font-semibold text-gray-900">Suspend User</h3>
-            </div>
-            <div className="space-y-2.5 sm:space-y-3 md:space-y-4">
-              <div className="w-full">
-                <label className="block text-xs sm:text-sm font-medium text-gray-700 mb-1 sm:mb-1.5 md:mb-2">
-                  Reason for Suspension <span className="text-red-500">*</span>
-                </label>
-                <textarea
-                  className="w-full min-h-[70px] sm:min-h-[80px] md:min-h-[100px] px-2.5 sm:px-3 md:px-4 py-2 sm:py-2.5 md:py-3 text-xs sm:text-sm md:text-base border-2 border-gray-300 rounded-lg focus:ring-2 focus:ring-red-500 focus:border-red-500 transition-all resize-none box-border"
-                  placeholder="Enter the reason for suspending this user. This will be logged in the audit history."
-                  value={suspendReason}
-                  onChange={(e) => setSuspendReason(e.target.value)}
-                />
-              </div>
-              <div className="flex flex-col sm:flex-row gap-2 sm:gap-2.5 md:gap-3">
-                <button
-                  onClick={handleSuspendSubmit}
-                  disabled={actionLoading || !suspendReason.trim()}
-                  className="w-full sm:w-auto sm:flex-initial px-3 sm:px-4 md:px-5 py-2 sm:py-2.5 bg-red-600 text-white rounded-lg hover:bg-red-700 transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-1.5 sm:gap-2 text-xs sm:text-sm md:text-base font-medium shadow-sm hover:shadow-md whitespace-nowrap"
-                >
-                  {actionLoading ? (
-                    <>
-                      <div className="animate-spin rounded-full h-3 w-3 sm:h-4 sm:w-4 border-2 border-white border-t-transparent flex-shrink-0"></div>
-                      <span>Suspending...</span>
-                    </>
-                  ) : (
-                    "Confirm Suspend"
-                  )}
-                </button>
-                <button
-                  onClick={cancelSuspend}
-                  disabled={actionLoading}
-                  className="w-full sm:w-auto sm:flex-initial px-3 sm:px-4 md:px-5 py-2 sm:py-2.5 bg-gray-200 text-gray-700 rounded-lg hover:bg-gray-300 transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed text-xs sm:text-sm md:text-base font-medium whitespace-nowrap"
-                >
-                  Cancel
-                </button>
-              </div>
-            </div>
+  return (
+    // The admin layout owns the gutter, width and border-box rule.
+    <div className="w-full min-w-0">
+      <div className="w-full min-w-0">
+        {/* Success Message Card */}
+        {successMessage && (
+          <div className="mb-4 flex items-start gap-3 rounded-2xl border border-solid border-emerald-200 bg-emerald-50/60 px-4 py-3 text-sm text-emerald-900">
+            <CheckCircle className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+            <span className="flex-1">{successMessage}</span>
+            <button type="button" onClick={() => setSuccessMessage(null)} className="border-0 bg-transparent p-0 text-xs font-semibold text-emerald-700 hover:underline" aria-label="Dismiss">
+              Dismiss
+            </button>
           </div>
         )}
 
-        {/* Unsuspend Form */}
-        {showUnsuspendForm && (
-          <div className="w-full bg-white rounded-xl border border-emerald-200 shadow-sm p-3 sm:p-4 md:p-6 mb-4 sm:mb-6 box-border">
-            <div className="flex items-center gap-2 sm:gap-3 mb-3 sm:mb-4">
-              <div className="w-6 h-6 sm:w-7 sm:h-7 md:w-8 md:h-8 rounded-lg bg-emerald-50 flex items-center justify-center flex-shrink-0">
-                <UserCheck className="h-3 w-3 sm:h-3.5 sm:w-3.5 md:h-4 md:w-4 text-emerald-600" />
-              </div>
-              <h3 className="text-sm sm:text-base md:text-lg font-semibold text-gray-900">Unsuspend User</h3>
-            </div>
-            <div className="space-y-2.5 sm:space-y-3 md:space-y-4">
-              <div className="w-full">
-                <label className="block text-xs sm:text-sm font-medium text-gray-700 mb-1 sm:mb-1.5 md:mb-2">
-                  Notification Message <span className="text-red-500">*</span>
-                </label>
-                <textarea
-                  className="w-full min-h-[70px] sm:min-h-[80px] md:min-h-[100px] px-2.5 sm:px-3 md:px-4 py-2 sm:py-2.5 md:py-3 text-xs sm:text-sm md:text-base border-2 border-gray-300 rounded-lg focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 transition-all resize-none box-border"
-                  placeholder="Enter a notification message for the user. This will be logged in the audit history."
-                  value={unsuspendNotification}
-                  onChange={(e) => setUnsuspendNotification(e.target.value)}
-                />
-              </div>
-              <div className="flex flex-col sm:flex-row gap-2 sm:gap-2.5 md:gap-3">
-                <button
-                  onClick={handleUnsuspendSubmit}
-                  disabled={actionLoading || !unsuspendNotification.trim()}
-                  className="w-full sm:w-auto sm:flex-initial px-3 sm:px-4 md:px-5 py-2 sm:py-2.5 bg-emerald-600 text-white rounded-lg hover:bg-emerald-700 transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-1.5 sm:gap-2 text-xs sm:text-sm md:text-base font-medium shadow-sm hover:shadow-md whitespace-nowrap"
-                >
-                  {actionLoading ? (
-                    <>
-                      <div className="animate-spin rounded-full h-3 w-3 sm:h-4 sm:w-4 border-2 border-white border-t-transparent flex-shrink-0"></div>
-                      <span>Unsuspending...</span>
-                    </>
-                  ) : (
-                    "Confirm Unsuspend"
-                  )}
-                </button>
-                <button
-                  onClick={cancelUnsuspend}
-                  disabled={actionLoading}
-                  className="w-full sm:w-auto sm:flex-initial px-3 sm:px-4 md:px-5 py-2 sm:py-2.5 bg-gray-200 text-gray-700 rounded-lg hover:bg-gray-300 transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed text-xs sm:text-sm md:text-base font-medium whitespace-nowrap"
-                >
-                  Cancel
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
+        <SuspendAccountDialog
+          mode={suspension}
+          userId={userId}
+          passkeyUntil={data?.passkeyUntil ?? null}
+          onClose={() => setSuspension(null)}
+          onDone={(done) => void handleSuspensionDone(done)}
+        />
 
-
-        {/* Tabs */}
-        <div className="min-w-0 overflow-hidden rounded-2xl border border-solid border-neutral-200 bg-white">
-          {/* One row of product tabs. Every customer-facing stream this profile
-              knows about gets its own tab, so there is no combined feed. */}
-          <div className="bg-white">
-            <div className="flex min-w-0 gap-1 overflow-x-auto border-0 border-b border-solid border-neutral-200 px-2" role="tablist" aria-label="Customer records">
-              {([
-                { key: "stays", label: "Stays", count: filteredBookings.filter((booking) => booking.status !== "NEW").length, total: allStayBookings.length, icon: Home },
-                { key: "attempts", label: "Payment attempts", count: filteredBookings.filter((booking) => booking.status === "NEW").length, total: allAttemptBookings.length, icon: Clock },
-                { key: "tours", label: "Tours", count: activityByTab.tours.length, total: allActivityByTab.tours, icon: MapIcon },
-                { key: "transport", label: "Transport", count: activityByTab.transport.length, total: allActivityByTab.transport, icon: Car },
-                { key: "groups", label: "Group Stays", count: activityByTab.groups.length, total: allActivityByTab.groups, icon: Users },
-                { key: "other", label: "Other Activities", count: activityByTab.other.length, total: allActivityByTab.other, icon: MoreHorizontal },
-                { key: "behaviour", label: "Behaviour", count: null, total: null, icon: Activity },
-                { key: "karibu", label: "Karibu and data", count: karibu ? karibu.welcomes.length : null, total: null, icon: Gift },
-                { key: "audit", label: "Audit", count: auditHistory.length, total: null, icon: History },
-              ] as { key: ProfileTabKey; label: string; count: number | null; total: number | null; icon: ComponentType<{ className?: string }> }[]).map((entry) => {
-                const active = tab === entry.key;
-                const TabIcon = entry.icon;
-                const accent = PROFILE_TAB_ACCENTS[entry.key];
-                return (
-                  <button
-                    key={entry.key}
-                    type="button"
-                    role="tab"
-                    onClick={() => setTab(entry.key)}
-                    aria-selected={active}
-                    aria-current={active ? "page" : undefined}
-                    // appearance-none, border-0, and an explicit background are
-                    // required, not redundant: Tailwind preflight is disabled, so
-                    // a <button> with no background class falls back to the UA
-                    // grey buttonface and renders as a solid block.
-                    className={`relative inline-flex h-12 flex-shrink-0 appearance-none items-center justify-center gap-2 whitespace-nowrap border-0 bg-transparent px-3 text-sm font-semibold transition-colors sm:px-4 ${
-                      active ? "text-neutral-900" : "text-neutral-500 hover:text-neutral-800"
-                    }`}
-                  >
-                    <TabIcon className={`h-4 w-4 ${active ? accent.activeIcon : "text-neutral-400"}`} />
-                    {entry.label}
-                    {active && <span className="absolute inset-x-2 bottom-0 h-0.5 rounded-full bg-[#02665e]" aria-hidden />}
-                    {entry.count !== null && (
-                      <span
-                        title={
-                          filtersActive && entry.total !== null
-                            ? `${entry.count} of ${entry.total} match the current filters`
-                            : undefined
-                        }
-                        className={`rounded-full px-1.5 py-0.5 text-[11px] font-bold tabular-nums ${
-                          active ? "bg-[#0b2420] text-emerald-300" : "bg-neutral-100 text-neutral-600"
-                        }`}
-                      >
-                        {entry.count}
-                        {filtersActive && entry.total !== null && entry.total !== entry.count && (
-                          <span className="font-medium opacity-60">/{entry.total}</span>
-                        )}
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
+        {/* Header, tabs and records are one card. */}
+        <div className="min-w-0 overflow-hidden rounded-lg border border-solid border-[#cfe2dc] bg-white">
+          <CustomerHeader
+            name={customerName}
+            roles={roleText}
+            email={user.email}
+            phone={user.phone}
+            emailConfirmed={Boolean(user.emailVerifiedAt)}
+            phoneConfirmed={Boolean(user.phoneVerifiedAt)}
+            canCall={phoneCallable}
+            suspended={Boolean(user.suspendedAt)}
+            story={story}
+            statementHref={recordHref("user", userId, { suffix: "/statement" })}
+            onAction={(action) => action === "restore" ? setSuspension("unsuspend") : action === "suspend" ? setSuspension("suspend") : setTab(action)}
+            open={detailsOpen}
+            onOpen={() => setDetailsOpen((open) => !open)}
+            details={customerDetails}
+            tab={tab}
+            onTab={(key) => setTab(key as ProfileTabKey)}
+            filtered={filtersActive}
+            tabs={[
+            { key: "stays", label: "Stays", count: filteredBookings.filter((booking) => booking.status !== "NEW").length, total: allStayBookings.length, icon: Home },
+            { key: "attempts", label: "Attempts", count: filteredBookings.filter((booking) => booking.status === "NEW").length, total: allAttemptBookings.length, icon: Clock, alert: allAttemptBookings.some((booking) => booking.attemptNeedsReview || booking.attemptState === "PAYMENT_REVIEW") },
+            { key: "tours", label: "Tours", count: activityByTab.tours.length, total: allActivityByTab.tours, icon: MapIcon },
+            { key: "transport", label: "Transport", count: activityByTab.transport.length, total: allActivityByTab.transport, icon: Car },
+            { key: "groups", label: "Group Stays", count: activityByTab.groups.length, total: allActivityByTab.groups, icon: Users },
+            { key: "other", label: "Other", count: activityByTab.other.length, total: allActivityByTab.other, icon: MoreHorizontal },
+            { key: "behaviour", label: "Behaviour", count: null, total: null, icon: Activity },
+            { key: "security", label: "Security", count: null, total: null, icon: Shield, alert: warnings.length > 0 },
+            { key: "karibu", label: "Karibu and data", count: karibu ? karibu.welcomes.length : null, total: null, icon: Gift, alert: Boolean(karibu?.dataExportLock?.locked) },
+            { key: "audit", label: "Admin actions", count: auditHistory.length, total: null, icon: History },
+          ]}
+          />
 
           {/* Page-wide advanced filters. These narrow the arrays every tab reads
               from, so Stays, Transports, Tours, Group Stays, and Other Activities
               all answer the same question at once. Behaviour receives the date
               range through its own endpoint. */}
-          <div className="bg-white px-2 pb-2">
+          <div className={tab === "security" ? "hidden" : "bg-white p-2"}>
             <div className="rounded-xl bg-slate-50 ring-1 ring-inset ring-slate-300">
               <div className="flex flex-wrap items-center justify-between gap-3 px-3 py-2.5">
                 <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -2266,6 +1959,8 @@ function AdminUserDetail({ userId }: { userId: number }) {
               );
             })()}
 
+            {tab === "security" && <CustomerSecurityPanel userId={userId} />}
+
             {tab === "karibu" && <CustomerKaribuPanel data={karibu} loading={karibuLoading} error={karibuError} userId={userId} onChanged={loadKaribu} />}
 
             {tab === "audit" && (() => {
@@ -2284,7 +1979,7 @@ function AdminUserDetail({ userId }: { userId: number }) {
                       <div className="mb-4 inline-flex h-16 w-16 items-center justify-center rounded-full bg-slate-100">
                         <History className="h-8 w-8 text-slate-400" />
                       </div>
-                      <p className="m-0 mb-1 text-base font-semibold text-slate-700">No audit history</p>
+                      <p className="m-0 mb-1 text-base font-semibold text-slate-700">No admin actions yet</p>
                       <p className="m-0 text-sm text-slate-500">
                         Suspensions, reinstatements, 2FA resets, and document decisions on this account will appear here.
                       </p>

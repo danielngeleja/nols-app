@@ -26,6 +26,7 @@ import {
   X,
 } from "lucide-react";
 import { useNrms } from "../_components/NrmsProvider";
+import { NrmsNoProperty } from "@/app/(owner)/owner/nrms/_components/NrmsPropertyGate";
 
 type HkTask = {
   id: number;
@@ -239,7 +240,7 @@ export default function NrmsHousekeepingPage() {
   }, [rooms]);
 
   if (!selectedPropertyId) {
-    return <p className="py-10 text-center text-sm text-neutral-500">Add a property first to use housekeeping.</p>;
+    return <NrmsNoProperty />;
   }
 
   return (

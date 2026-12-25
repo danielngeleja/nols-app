@@ -4,7 +4,7 @@ import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { readAgencyRef } from "@/lib/agencyRef";
-import { readSalesPortfolioToken } from "@/lib/salesPortfolioToken";
+import { readOwnEventVisit, readSalesPortfolioToken } from "@/lib/salesPortfolioToken";
 import { discountedNightlyNet, roomDiscountPercent } from "@/lib/roomDiscount";
 import {
   MapPin,
@@ -33,6 +33,10 @@ import {
 } from "lucide-react";
 import "@/styles/stay-edge.css";
 import LogoSpinner from "@/components/LogoSpinner";
+import TicketLoader, { ticketArrive } from "@/components/booking/TicketLoader";
+import AccountStep from "@/components/booking/AccountStep";
+import { fetchAccountSession } from "@/lib/accountSession";
+import { bookingReturnPath, keepBookingDetails, readBookingDetails, type RideDetails, stayInAddress } from "@/lib/bookingDetails";
 import ElectricityAgreement from "@/components/booking/ElectricityAgreement";
 import { guestPaysElectricity, readElectricityRule } from "@/lib/electricityRule";
 import DatePicker from "../../../../components/ui/DatePicker";
@@ -164,6 +168,28 @@ export default function BookingConfirmPage() {
   const specialRequests = "";
   /** Set when details were prefilled from the signed-in account */
   const [prefilledFromAccount, setPrefilledFromAccount] = useState(false);
+  /** Set when the guest came back from signing in: everything they typed is on the page again. */
+  const [detailsKept, setDetailsKept] = useState(false);
+  /** Where signing in must lead back to; while set, the account step is open. */
+  const [accountNext, setAccountNext] = useState<string | null>(null);
+  const [rideToRestore, setRideToRestore] = useState<RideDetails | null>(null);
+  const propertyKey = searchParams?.get("property") ?? "";
+
+  // What was typed before signing in comes first; the account only fills what is still empty.
+  useEffect(() => {
+    const kept = readBookingDetails(propertyKey || undefined);
+    if (!kept || !propertyKey) return;
+    const { guest } = kept;
+    setGuestName((v) => v || guest.name);
+    setGuestPhone((v) => v || guest.phone);
+    setGuestEmail((v) => v || guest.email);
+    setNationality((v) => v || guest.nationality);
+    setSex((v) => v || (["Male", "Female", "Other"].includes(guest.sex) ? (guest.sex as "Male" | "Female" | "Other") : ""));
+    setPhoneTouched(Boolean(guest.phone));
+    setEmailTouched(Boolean(guest.email));
+    setRideToRestore(guest.ride);
+    setDetailsKept(true);
+  }, [propertyKey]);
 
   // Signed-in guests: prefill name, phone, email (and nationality/gender when on file).
   // Only empty fields are filled, so nothing the guest typed is overwritten.
@@ -355,6 +381,14 @@ export default function BookingConfirmPage() {
   useEffect(() => {
     if (transportLocked) setIncludeTransport(false);
   }, [transportLocked]);
+
+  // A kept ride opens again once this area is known to have rides; its details follow below.
+  useEffect(() => {
+    if (!rideToRestore || transportGate === null) return;
+    if (!transportGate.enabled) { setRideToRestore(null); return; }
+    setIncludeTransport(true);
+    setPickupMode(rideToRestore.mode as typeof pickupMode);
+  }, [rideToRestore, transportGate]);
 
   useEffect(() => {
     // Get booking data from URL params
@@ -721,6 +755,23 @@ export default function BookingConfirmPage() {
       }
     }
 
+    // Paying needs an account, so it is asked for here, before a booking exists. The booking then
+    // belongs to the right person from the start and nothing is typed twice.
+    const session = await fetchAccountSession({ cache: "no-store" }).catch(() => null);
+    const signedOut = session?.status === 401;
+    keepBookingDetails(propertyKey, {
+      name: guestName.trim(), phone: phoneForApi, email: emailForApi, nationality, sex,
+      ride: includeTransport ? {
+        vehicle: transportVehicleType, mode: pickupMode, presetId: pickupPresetId, address: transportOriginAddress, lat: transportOriginLat, lng: transportOriginLng, confirmed: currentPickupConfirmed,
+        arrivalType, arrivalNumber, company: transportCompany, area: pickupLocation, date: arrivalDate, hour: arrivalTimeHour, minute: arrivalTimeMinute,
+      } : null,
+    }, signedOut);
+    if (signedOut) {
+      setAccountNext(bookingReturnPath(window.location.search, bookingData, { code: selectedRoomCode, index: selectedRoomIndex }));
+      setSubmitting(false);
+      return;
+    }
+
     try {
       // Prepare request body with proper formatting
       const requestBody = {
@@ -764,6 +815,7 @@ export default function BookingConfirmPage() {
         pickupLocation: requiresArrivalInfo && pickupLocation.trim() ? pickupLocation.trim() : null,
         agencyRef: readAgencyRef(),
         salesPortfolioToken: readSalesPortfolioToken(),
+        eventVisitToken: readOwnEventVisit(),
         // The guest ticked that they pay for electricity (only sent when they must).
         ...(guestPaysElectricity(electricityRule) ? { acceptElectricity: electricityAccepted } : {}),
       };
@@ -1195,6 +1247,28 @@ export default function BookingConfirmPage() {
       setArrivalTimeMinute("");
     }
   }, [pickupMode, includeTransport]);
+
+  // Runs after the reset above, so a kept ride is filled in rather than cleared by it.
+  useEffect(() => {
+    if (!rideToRestore || !includeTransport || pickupMode !== rideToRestore.mode) return;
+    const ride = rideToRestore;
+    setPickupMethodChosen(true);
+    setTransportVehicleType(ride.vehicle as TransportVehicleType);
+    setPickupPresetId(ride.presetId);
+    setTransportOriginAddress(ride.address);
+    setTransportOriginLat(ride.lat);
+    setTransportOriginLng(ride.lng);
+    setCurrentPickupConfirmed(ride.confirmed);
+    setCurrentPickupNeedsConfirm(ride.mode === "current" && !ride.confirmed && ride.lat !== null);
+    setArrivalType(ride.arrivalType as typeof arrivalType);
+    setArrivalNumber(ride.arrivalNumber);
+    setTransportCompany(ride.company);
+    setPickupLocation(ride.area);
+    setArrivalDate(ride.date);
+    setArrivalTimeHour(ride.hour);
+    setArrivalTimeMinute(ride.minute);
+    setRideToRestore(null);
+  }, [rideToRestore, includeTransport, pickupMode]);
   
   // Function to calculate transport fare manually (when user clicks calculate)
   // (manual fare calculation removed; fare is auto-calculated when location is available)
@@ -1370,67 +1444,7 @@ export default function BookingConfirmPage() {
     setArrivalType(preset.arrivalType);
   }
 
-  if (loading) {
-    return (
-      <div className="min-h-screen bg-slate-50" style={{boxSizing:"border-box"}}>
-        {/* Top accent bar */}
-        <div style={{height:3, background:"linear-gradient(90deg,#02665e,#028a7a,#45aa99)", width:"100%"}} />
-        <div className="max-w-2xl mx-auto px-4 py-10 space-y-5">
-
-          {/* Header skeleton */}
-          <div className="flex items-center gap-3">
-            <div style={{width:36,height:36,borderRadius:10,background:"#e2e8f0"}} className="skeleton-pulse" />
-            <div className="space-y-2">
-              <div style={{width:180,height:14,borderRadius:6,background:"#e2e8f0"}} className="skeleton-pulse" />
-              <div style={{width:120,height:11,borderRadius:6,background:"#f1f5f9"}} className="skeleton-pulse" />
-            </div>
-          </div>
-
-          {/* Property card skeleton */}
-          <div style={{background:"#fff",borderRadius:16,padding:20,boxShadow:"0 1px 8px rgba(0,0,0,0.07)",boxSizing:"border-box"}}>
-            <div className="flex gap-3">
-              <div style={{width:80,height:80,borderRadius:12,background:"#e2e8f0",flexShrink:0}} className="skeleton-pulse" />
-              <div className="space-y-2 flex-1" style={{minWidth:0}}>
-                <div style={{width:"70%",height:14,borderRadius:6,background:"#e2e8f0"}} className="skeleton-pulse" />
-                <div style={{width:"50%",height:11,borderRadius:6,background:"#f1f5f9"}} className="skeleton-pulse" />
-                <div style={{width:"40%",height:11,borderRadius:6,background:"#f1f5f9"}} className="skeleton-pulse" />
-              </div>
-            </div>
-            <div style={{marginTop:16,height:1,background:"#f1f5f9"}} />
-            <div className="flex gap-3 pt-4">
-              {["60%","40%"].map((w,i) => (
-                <div key={i} style={{width:w,height:12,borderRadius:6,background:"#e2e8f0"}} className="skeleton-pulse" />
-              ))}
-            </div>
-          </div>
-
-          {/* Form fields skeleton */}
-          {[1,2,3].map((i) => (
-            <div key={i} style={{background:"#fff",borderRadius:16,padding:20,boxShadow:"0 1px 8px rgba(0,0,0,0.07)",boxSizing:"border-box"}}>
-              <div style={{width:100,height:11,borderRadius:6,background:"#e2e8f0",marginBottom:12}} className="skeleton-pulse" />
-              <div style={{width:"100%",height:44,borderRadius:10,background:"#f8fafc",border:"2px solid #f1f5f9"}} className="skeleton-pulse" />
-              {i < 3 && <div style={{width:"100%",height:44,borderRadius:10,background:"#f8fafc",border:"2px solid #f1f5f9",marginTop:10}} className="skeleton-pulse" />}
-            </div>
-          ))}
-
-          {/* Spinner + label at bottom */}
-          <div className="flex flex-col items-center gap-3 pt-4">
-            <LogoSpinner size="md" ariaLabel="Loading booking details" />
-            <div style={{display:"flex",flexDirection:"column",alignItems:"center",gap:4}}>
-              <p style={{fontSize:13,fontWeight:600,color:"#475569"}}>Fetching your booking details</p>
-              <p style={{fontSize:11,color:"#94a3b8"}}>Just a moment…</p>
-            </div>
-          </div>
-        </div>
-
-        {/* Skeleton pulse keyframe — scoped */}
-        <style>{`
-          @keyframes _sk_pulse { 0%,100%{opacity:1} 50%{opacity:0.45} }
-          .skeleton-pulse { animation: _sk_pulse 1.6s ease-in-out infinite; }
-        `}</style>
-      </div>
-    );
-  }
+  if (loading) return <TicketLoader kind="stay" {...stayInAddress(searchParams)} />;
 
   if (error && !property) {
     return (
@@ -1500,7 +1514,7 @@ export default function BookingConfirmPage() {
         </div>
       </div>
 
-      <div className="public-container pb-8 pt-0 sm:pt-8 lg:py-12">
+      <div className={`public-container pb-8 pt-0 sm:pt-8 lg:py-12 ${ticketArrive}`}>
         <div className="grid grid-cols-1 gap-0 sm:gap-6 lg:grid-cols-3 lg:gap-8">
           {/* Main Content */}
           <div className="space-y-0 sm:space-y-6 lg:col-span-2">
@@ -1754,7 +1768,12 @@ export default function BookingConfirmPage() {
                   <h2 className="m-0 text-[20px] font-bold leading-tight text-slate-900">Who is checking in?</h2>
                   <p className="m-0 mt-0.5 text-[13px] text-slate-500">We use these details to confirm your booking.</p>
                 </div>
-                {prefilledFromAccount && (
+                {detailsKept ? (
+                  <span className="hidden flex-none items-center gap-1.5 rounded-md bg-emerald-50 px-2 py-1 text-[12px] font-semibold text-emerald-800 ring-1 ring-inset ring-emerald-200 sm:inline-flex">
+                    <CheckCircle2 className="h-3.5 w-3.5" aria-hidden />
+                    Your details are kept
+                  </span>
+                ) : prefilledFromAccount && (
                   <span
                     className="hidden flex-none items-center gap-1.5 rounded-md bg-emerald-50 px-2 py-1 text-[11.5px] font-semibold text-emerald-700 ring-1 ring-inset ring-emerald-200 sm:inline-flex"
                     title="Taken from your NoLSAF account. You can edit anything for this booking."
@@ -1764,10 +1783,10 @@ export default function BookingConfirmPage() {
                   </span>
                 )}
               </div>
-              {prefilledFromAccount && (
+              {(detailsKept || prefilledFromAccount) && (
                 <p className="m-0 flex items-center gap-1.5 border-0 border-b border-solid border-slate-100 bg-emerald-50/60 px-4 py-2 text-[12px] text-emerald-800 sm:hidden">
                   <CheckCircle2 className="h-3.5 w-3.5 flex-none" aria-hidden />
-                  Filled from your account. Edit anything if needed.
+                  {detailsKept ? "Your details are kept. Check them and continue." : "Filled from your account. Edit anything if needed."}
                 </p>
               )}
 
@@ -3188,6 +3207,7 @@ export default function BookingConfirmPage() {
           </div>
         </div>
       </div>
+      {accountNext ? <AccountStep next={accountNext} name={property?.title ?? ""} onClose={() => setAccountNext(null)} /> : null}
     </div>
   );
 }

@@ -26,10 +26,8 @@ export const metadata: Metadata = {
 
 export default function GroupStaysPage() {
   return (
-    <main className="min-h-screen bg-[#f3f7f6] pt-20">
-      <div className="public-container">
-        <GroupStaysCard />
-      </div>
+    <main className="min-h-screen bg-white pt-16 sm:bg-[#f3f7f6] sm:pt-20">
+      <GroupStaysCard />
     </main>
   );
 }

@@ -17,8 +17,8 @@
 // read a card over the phone and find the account, and hiding it would buy
 // nothing once the check segment is doing the real work.
 
-import { createHmac, timingSafeEqual } from "crypto";
-import { publicLinkSigningSecret } from "./publicLinkSecrets.js";
+import { createHmac } from "crypto";
+import { matchesAnyPublicLinkSecret, publicLinkSigningSecret } from "./publicLinkSecrets.js";
 
 // Crockford-style alphabet: no I, L, O, or U, so a code read aloud or copied
 // off a printed card does not turn into a different valid code.
@@ -71,17 +71,6 @@ export function resolveDriverVerificationCode(raw: string): number | null {
   const userId = Number(match[1]);
   if (!Number.isInteger(userId) || userId <= 0) return null;
 
-  let expected: string;
-  try {
-    expected = checkSegment(userId, secret());
-  } catch {
-    return null;
-  }
-
-  const submitted = Buffer.from(match[2], "utf8");
-  const reference = Buffer.from(expected, "utf8");
-  if (submitted.length !== reference.length) return null;
-  if (!timingSafeEqual(submitted, reference)) return null;
-
-  return userId;
+  // Any key still kept is accepted, so cards printed before a key change work.
+  return matchesAnyPublicLinkSecret(match[2], (key) => checkSegment(userId, key)) ? userId : null;
 }

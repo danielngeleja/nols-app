@@ -22,6 +22,8 @@ export type IncidentCandidate = {
   eventKeys?: string[];
   /** Audit row ids to show as evidence. */
   auditIds?: Array<string | number | bigint>;
+  /** Source addresses seen. Kept across updates, unlike the summary. */
+  ips?: string[];
   /** Latest summary, shown in the drawer. No secrets, no full identifiers. */
   summary?: Record<string, unknown>;
   /** Run only in ENFORCE, once per incident. Returns what was done. */
@@ -34,6 +36,7 @@ export type OpenResult = { ref: string; created: boolean; mode: RuleMode } | nul
 
 const MAX_KEYS = 200;
 const MAX_AUDIT_IDS = 50;
+export const MAX_IPS = 50;
 const throttleMem = new Map<string, number>();
 
 export const newIncidentRef = () => `si_${crypto.randomBytes(9).toString("base64url")}`;
@@ -81,7 +84,7 @@ export async function openIncident(c: IncidentCandidate): Promise<OpenResult> {
 
     const existing = await db.securityIncident.findUnique({ where: { openKey } });
     if (existing) {
-      const ev = (existing.evidence ?? {}) as { keys?: string[]; auditIds?: string[]; summary?: unknown };
+      const ev = (existing.evidence ?? {}) as { keys?: string[]; auditIds?: string[]; ips?: string[]; summary?: unknown };
       const known = new Set(ev.keys ?? []);
       const fresh = keys.filter((k) => !known.has(k));
       if (keys.length && !fresh.length) return { ref: existing.ref, created: false, mode };
@@ -95,6 +98,7 @@ export async function openIncident(c: IncidentCandidate): Promise<OpenResult> {
           evidence: {
             keys: union(ev.keys ?? [], fresh, MAX_KEYS),
             auditIds: union(ev.auditIds ?? [], auditIds, MAX_AUDIT_IDS),
+            ips: union(ev.ips ?? [], c.ips ?? [], MAX_IPS),
             summary: c.summary ?? ev.summary ?? null,
           },
           ...(autoResponse !== existing.autoResponse ? { autoResponse } : {}),
@@ -119,7 +123,7 @@ export async function openIncident(c: IncidentCandidate): Promise<OpenResult> {
           firstSeenAt: now,
           lastSeenAt: now,
           eventCount: Math.max(1, keys.length),
-          evidence: { keys: keys.slice(-MAX_KEYS), auditIds: auditIds.slice(-MAX_AUDIT_IDS), summary: c.summary ?? null },
+          evidence: { keys: keys.slice(-MAX_KEYS), auditIds: auditIds.slice(-MAX_AUDIT_IDS), ips: (c.ips ?? []).slice(-MAX_IPS), summary: c.summary ?? null },
           autoResponse: autoResponse ?? undefined,
         },
       });

@@ -1,303 +1,168 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import { ChevronLeft, ChevronRight, Download, Search, ShieldCheck } from "lucide-react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
+import Link from "next/link";
+import { ArrowRight, Check, Circle, Download, Eye, Headset, Loader2, RefreshCw, Search, ShieldCheck, TriangleAlert, X } from "lucide-react";
+import api from "@/lib/apiClient";
+import { activityHref, sayActivity } from "@/lib/adminActivity";
+import { Pager } from "@/components/admin/reports/NoLSAFReportsFrame";
+import PageProblem from "@/components/ui/PageProblem";
+import { AREAS, PERIODS, clock, dayKey, full, said, type Book, type Entry } from "./model";
+import css from "./audit-log.module.css";
 
-type Audit = {
-  id: number;
-  adminId?: number | null;
-  targetUserId?: number | null;
-  action: string;
-  details: any;
-  createdAt: string;
-};
-
-const pageSize = 12;
+type Asked = { period: string; area: string; who: string; day: string; q: string; page: number };
+const MARK = { good: Check, stop: X, print: Eye, plain: Circle };
+const params = ({ page, ...rest }: Asked) => ({ ...Object.fromEntries(Object.entries(rest).filter(([, value]) => value)), page });
 
 export default function AuditLogPage() {
-  const [data, setData] = useState<Audit[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [query, setQuery] = useState("");
-  const [page, setPage] = useState(1);
-  const [actor, setActor] = useState("all");
-  const [selectedAudit, setSelectedAudit] = useState<Audit | null>(null);
+  const [book, setBook] = useState<Book | null>(null);
+  const [asked, setAsked] = useState<Asked>({ period: "month", area: "", who: "", day: "", q: "", page: 1 });
+  const [typed, setTyped] = useState("");
+  const [busy, setBusy] = useState(true);
+  const [failed, setFailed] = useState<unknown>(null);
+  const [taking, setTaking] = useState(false);
+  const [wrong, setWrong] = useState<string | null>(null);
+  const [open, setOpen] = useState<Entry | null>(null);
+  const turn = useRef(0);
 
-  const exportUrl = "/api/admin/audits?format=csv";
-  const audits = useMemo(() => (Array.isArray(data) ? data : []), [data]);
-
-  const filteredAudits = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return audits.filter((audit) => {
-      if (actor === "system" && audit.adminId != null) return false;
-      if (actor === "admin" && audit.adminId == null) return false;
-      const haystack = [
-        audit.id,
-        audit.adminId,
-        audit.targetUserId,
-        audit.action,
-        audit.createdAt,
-        JSON.stringify(audit.details ?? {}),
-      ]
-        .filter((value) => value !== null && value !== undefined)
-        .join(" ")
-        .toLowerCase();
-      return haystack.includes(q);
-    });
-  }, [audits, query, actor]);
-
-  useEffect(() => {
-    setPage(1);
-  }, [query, actor]);
-
-  const totalPages = Math.max(1, Math.ceil(filteredAudits.length / pageSize));
-  const safePage = Math.min(page, totalPages);
-  const paginatedAudits = filteredAudits.slice((safePage - 1) * pageSize, safePage * pageSize);
-
-  function coerceAudits(json: any): Audit[] {
-    if (json && typeof json === "object") {
-      const dataNode = json.data;
-      if (Array.isArray(dataNode)) return dataNode as Audit[];
-      if (dataNode && typeof dataNode === "object") {
-        if (Array.isArray(dataNode.items)) return dataNode.items as Audit[];
-        if (Array.isArray(dataNode.audits)) return dataNode.audits as Audit[];
-      }
-      if (Array.isArray(json.items)) return json.items as Audit[];
-      if (Array.isArray(json.audits)) return json.audits as Audit[];
+  const load = useCallback(async () => {
+    const mine = ++turn.current;
+    setBusy(true);
+    try {
+      const answer = await api.get<Book>("/api/admin/audits", { params: params(asked) });
+      if (mine !== turn.current) return;
+      setBook(answer.data);
+      setFailed(null);
+    } catch (error) {
+      if (mine === turn.current) setFailed(error);
+    } finally {
+      if (mine === turn.current) setBusy(false);
     }
-    if (Array.isArray(json)) return json as Audit[];
-    return [];
-  }
-
+  }, [asked]);
+  useEffect(() => { void load(); }, [load]);
+  // Search runs after a short pause, not on every key.
   useEffect(() => {
-    let mounted = true;
-    (async () => {
-      try {
-        const res = await fetch("/api/admin/audits", { credentials: "include" });
-        if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
-        const contentType = res.headers.get("content-type");
-        if (!contentType?.includes("application/json")) throw new Error("Invalid response format");
-        const json = await res.json();
-        if (mounted) setData(coerceAudits(json));
-      } catch (err: any) {
-        if (mounted) setError(err?.message ?? String(err));
-      }
-    })();
-    return () => {
-      mounted = false;
-    };
-  }, []);
+    const wait = window.setTimeout(() => setAsked((now) => (now.q === typed.trim() ? now : { ...now, q: typed.trim(), page: 1 })), 350);
+    return () => window.clearTimeout(wait);
+  }, [typed]);
 
-  const header = (
-    <div className="relative overflow-hidden rounded-2xl border border-[#d8d1e4] bg-[#eee9f4] p-5">
-      <style>{`.audit-workspace, .audit-workspace * {box-sizing:border-box;} .audit-workspace [class~="border"] {border-style:solid;} .audit-workspace th {border-bottom:1px solid #dfe5ee;} .audit-workspace td {border-bottom:1px solid #edf0f5;vertical-align:top;} .audit-workspace .grid > * {min-width:0;}`}</style>
-      <div className="relative">
-        <div className="flex items-center gap-4">
-          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-indigo-600 text-white">
-            <ShieldCheck className="h-5 w-5" />
-          </div>
-          <div><p className="m-0 text-[10px] font-bold uppercase tracking-[0.14em] text-indigo-700">Governance / Activity records</p><h1 className="mb-0 mt-1 text-2xl font-bold tracking-tight text-slate-900">Audit Log</h1><p className="mb-0 mt-1 text-xs leading-5 text-slate-600">Trace admin and system actions, inspect evidence and export recorded history.</p></div>
-        </div>
-      </div>
-    </div>
-  );
+  const take = async () => {
+    setTaking(true);
+    setWrong(null);
+    try {
+      const answer = await api.get("/api/admin/audits/export.csv", { params: params(asked), responseType: "blob" }), url = URL.createObjectURL(answer.data as Blob), link = document.createElement("a");
+      link.href = url;
+      link.download = `nolsaf-audit-log-${dayKey(new Date())}.csv`;
+      link.click();
+      URL.revokeObjectURL(url);
+    } catch {
+      setWrong("The file was not made. Try again.");
+    } finally {
+      setTaking(false);
+    }
+  };
 
-  const controls = (
-    <div className="rounded-xl border border-slate-200 bg-white p-4">
-      <div className="space-y-3">
-        <div className="flex flex-wrap items-center gap-3">
-          <span className="rounded-lg bg-sky-50 px-3 py-2 text-xs text-sky-900"><b>{audits.length}</b> loaded records</span>
-          <span className="rounded-lg bg-emerald-50 px-3 py-2 text-xs text-emerald-900"><b>{filteredAudits.length}</b> matching records</span>
-          <a
-            href={exportUrl}
-            className="ml-auto inline-flex min-h-10 items-center justify-center gap-2 rounded-lg bg-indigo-600 px-4 text-xs font-bold text-white no-underline hover:bg-indigo-700"
-            download
-          >
-            <Download className="h-4 w-4" />
-            Export CSV
-          </a>
-        </div>
-
-        <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_180px]">
-        <div className="relative min-w-0">
-          <Search className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-          <input
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder="Search action, admin, details..."
-            aria-label="Search loaded audit records"
-            className="w-full rounded-2xl border border-slate-200/70 bg-white py-2.5 pl-10 pr-3 text-sm font-semibold text-slate-800 shadow-sm outline-none transition-all duration-300 placeholder:text-slate-400 hover:border-slate-300 focus:border-[#02665e] focus:ring-2 focus:ring-[#02665e]/20"
-          />
-        </div>
-        <select value={actor} onChange={(event) => setActor(event.target.value)} aria-label="Filter audit actor" className="min-h-10 rounded-lg border border-slate-200 bg-slate-50 px-3 text-xs font-bold text-slate-700"><option value="all">All actors</option><option value="admin">Admin actions</option><option value="system">System actions</option></select>
-        </div>
-        <p className="m-0 text-[10px] text-slate-500">Search and actor filters apply to loaded records. CSV exports use the server endpoint, not these local filters.</p>
-      </div>
-    </div>
-  );
-
-  if (error) {
-    return (
-      <div className="audit-workspace min-h-full w-full bg-slate-50">
-        <div className="space-y-4 px-3 py-4 sm:px-5 sm:py-5">
-          {header}
-          <div className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm font-medium text-rose-700 shadow-sm">
-            Failed to load audits: {error}
-          </div>
-        </div>
-      </div>
-    );
+  if (!book) {
+    if (failed) return <PageProblem what="audit log" cause={failed} onRetry={load} />;
+    return <div className={css.page}><section className={`${css.card} ${css.first}`} role="status"><i className={css.scan} aria-hidden /><p>Reading the audit log</p></section></div>;
   }
 
-  if (!data) {
-    return (
-      <div className="audit-workspace min-h-full w-full bg-slate-50">
-        <div className="space-y-4 px-3 py-4 sm:px-5 sm:py-5">
-          {header}
-          <div className="rounded-xl border border-slate-200 bg-white px-4 py-10 text-center text-sm font-medium text-slate-500 shadow-sm">
-            Loading audit logs...
-          </div>
-        </div>
-      </div>
-    );
-  }
-
+  const pick = (next: Partial<Asked>) => setAsked((now) => ({ ...now, page: 1, ...next }));
+  const total = Object.values(book.areas).reduce((sum, count) => sum + count, 0), today = dayKey(new Date());
   return (
-    <div className="audit-workspace min-h-full w-full max-w-full bg-slate-50">
-      <div className="min-w-0 space-y-4 px-3 py-4 sm:px-5 sm:py-5">
-        {header}
-        {controls}
+    <div className={css.page}>
+      <section className={css.card} aria-busy={busy}>
+        <header className={css.head}>
+          <h1>Audit log</h1>
+          <p><b>{total.toLocaleString("en-GB")}</b> {total === 1 ? "action" : "actions"} by <b>{book.people.length}</b> {book.people.length === 1 ? "person" : "people"} <span>EAT</span></p>
+          <div className={css.periods} role="group" aria-label="Period">{PERIODS.map(([key, label]) => <button key={key} type="button" aria-pressed={asked.period === key} onClick={() => pick({ period: key, day: "", who: "" })}>{label}</button>)}</div>
+          <button type="button" className={css.icon} onClick={() => void load()} disabled={busy} aria-label="Read again" title="Read again"><RefreshCw aria-hidden className={busy ? css.turning : undefined} /></button>
+        </header>
+        {(wrong || Boolean(failed)) && <p className={css.wrong} role="alert"><TriangleAlert aria-hidden />{wrong ?? "Could not read again. This is the last answer."}</p>}
+        {book.capped && <p className={css.wrong}><TriangleAlert aria-hidden />This period holds more than can be read at once. Older actions are left out, so choose a shorter one.</p>}
 
-        <div className="max-w-full overflow-hidden rounded-3xl border border-slate-200/60 bg-white/70 shadow-sm backdrop-blur">
-          <div className="flex flex-col gap-3 border-b border-slate-100 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
-            <div>
-              <h2 className="text-sm font-black uppercase tracking-wide text-slate-900">Audit entries</h2>
-              <p className="mt-1 text-sm text-slate-500">
-                Showing {filteredAudits.length ? (safePage - 1) * pageSize + 1 : 0}-{Math.min(safePage * pageSize, filteredAudits.length)} of {filteredAudits.length}
-              </p>
-            </div>
-            <PaginationControls page={safePage} totalPages={totalPages} onPageChange={setPage} />
+        <Days book={book} chosen={asked.day} onPick={(day) => pick({ day: day === asked.day ? "" : day })} />
+
+        <div className={css.desk}>
+          <nav aria-label="What was touched">
+            <ul className={css.rail}>
+              {AREAS.map(([key, label, Icon]) => (
+                <li key={key || "all"}><button type="button" aria-pressed={asked.area === key} onClick={() => pick({ area: key })}><i aria-hidden><Icon /></i><span>{label}</span><b>{(key ? book.areas[key] ?? 0 : total).toLocaleString("en-GB")}</b></button></li>
+              ))}
+            </ul>
+          </nav>
+
+          <div className={css.list}>
+            <header>
+              <select value={asked.who} onChange={(event) => pick({ who: event.target.value })} aria-label="Who did it"><option value="">Everyone</option>{book.people.map((one) => <option key={one.ref} value={one.ref}>{one.name} ({one.count})</option>)}</select>
+              <label><Search aria-hidden /><input type="search" value={typed} onChange={(event) => setTyped(event.target.value)} placeholder="Name, action or detail" aria-label="Search the log" /></label>
+              {asked.day && <button type="button" className={css.day} onClick={() => pick({ day: "" })} aria-label={`Stop showing only ${said(asked.day)}`}>{said(asked.day, true)}<X aria-hidden /></button>}
+              <button type="button" className={css.take} onClick={() => void take()} disabled={taking || !book.found}>{taking ? <Loader2 className={css.turning} aria-hidden /> : <Download aria-hidden />}Export {book.found.toLocaleString("en-GB")}</button>
+            </header>
+            {book.items.length === 0 ? <p className={css.empty}>{asked.q || asked.who || asked.area || asked.day ? "Nothing matches" : "Nothing was done in this period"}</p> : (
+              <ol className={css.thread}>{book.items.map((item, i) => <Line key={`${item.at}-${i}`} item={item} day={i === 0 || dayKey(book.items[i - 1].at) !== dayKey(item.at) ? (dayKey(item.at) === today ? "Today" : said(dayKey(item.at), true)) : ""} onOpen={() => setOpen(item)} />)}</ol>
+            )}
+            <Pager page={book.page} total={book.found} name="Audit log" onPage={(page) => pick({ page })} />
           </div>
-          <div className="w-full max-w-full overflow-x-auto">
-            <table className="w-full min-w-[1000px] table-fixed">
-              <colgroup>
-                <col className="w-[13rem]" />
-                <col className="w-[5rem]" />
-                <col className="w-[18rem]" />
-                <col className="w-[5rem]" />
-                <col />
-              </colgroup>
-              <thead className="bg-slate-50">
-                <tr>
-                  <th className="px-4 py-3 text-left text-[11px] font-black uppercase tracking-wide text-slate-500">Time (EAT)</th>
-                  <th className="px-4 py-3 text-left text-[11px] font-black uppercase tracking-wide text-slate-500">Admin</th>
-                  <th className="px-4 py-3 text-left text-[11px] font-black uppercase tracking-wide text-slate-500">Action</th>
-                  <th className="px-4 py-3 text-left text-[11px] font-black uppercase tracking-wide text-slate-500">Target</th>
-                  <th className="px-4 py-3 text-left text-[11px] font-black uppercase tracking-wide text-slate-500">Details</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 bg-white">
-                {filteredAudits.length === 0 ? (
-                  <tr>
-                    <td colSpan={5} className="px-4 py-10 text-center">
-                      <div className="mx-auto max-w-sm">
-                        <div className="mx-auto mb-2 flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 bg-slate-50">
-                          <ShieldCheck className="h-5 w-5 text-slate-500" />
-                        </div>
-                        <div className="text-sm font-bold text-slate-900">No audit logs found</div>
-                        <div className="mt-1 text-xs text-slate-600">Actions will appear here as admins make changes.</div>
-                      </div>
-                    </td>
-                  </tr>
-                ) : (
-                  paginatedAudits.map((audit) => (
-                    <tr key={audit.id} className="transition-colors hover:bg-slate-50">
-                      <td className="truncate px-4 py-3 text-xs font-normal text-slate-700">
-                        {new Date(audit.createdAt).toLocaleString('en-GB', {timeZone:'Africa/Dar_es_Salaam',day:'2-digit',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'})}
-                      </td>
-                      <td className="px-4 py-3 text-xs text-slate-700">{audit.adminId == null ? "System" : `#${audit.adminId}`}</td>
-                      <td className="px-4 py-3 text-sm text-slate-700">
-                        <button type="button" onClick={() => setSelectedAudit(audit)} className="mb-2 rounded-lg border border-indigo-200 bg-indigo-50 px-2 py-1 text-[11px] font-medium text-indigo-700">Inspect #{audit.id}</button>
-                        <span className="inline-flex max-w-full items-center truncate rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-xs font-medium text-slate-700">
-                          {formatAction(audit.action)}
-                        </span>
-                      </td>
-                      <td className="truncate px-4 py-3 text-sm text-slate-700">{audit.targetUserId ?? "-"}</td>
-                      <td className="px-4 py-3 text-sm text-slate-700">
-                        <div
-                          className="group/details relative w-full cursor-help truncate rounded-lg border border-slate-200 bg-slate-50 px-2 py-1.5 font-mono text-[11px] leading-5 text-slate-600 outline-none transition-colors hover:border-emerald-200 hover:bg-white focus:border-emerald-300 focus:bg-white"
-                          tabIndex={0}
-                          title={formatDetails(audit.details)}
-                        >
-                          {formatDetails(audit.details)}
-                          <div className="pointer-events-none absolute right-0 top-full z-20 mt-2 hidden w-[min(34rem,calc(100vw-3rem))] rounded-xl border border-slate-200 bg-white p-3 font-mono text-[11px] leading-5 text-slate-700 shadow-xl ring-1 ring-black/[0.03] group-hover/details:block group-focus/details:block">
-                            <div className="mb-1 font-sans text-[10px] font-black uppercase tracking-wide text-slate-400">Full details</div>
-                            <div className="max-h-56 overflow-auto whitespace-pre-wrap break-words">{formatDetails(audit.details)}</div>
-                          </div>
-                        </div>
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
-          {filteredAudits.length > pageSize ? (
-            <div className="border-t border-slate-100 px-4 py-3">
-              <PaginationControls page={safePage} totalPages={totalPages} onPageChange={setPage} align="end" />
-            </div>
-          ) : null}
         </div>
-      </div>
-      {selectedAudit && <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/40 p-4" onClick={() => setSelectedAudit(null)}><section role="dialog" aria-modal="true" aria-label={`Audit record ${selectedAudit.id}`} className="w-full max-w-2xl rounded-2xl border border-slate-200 bg-white p-5 shadow-xl" onClick={(event) => event.stopPropagation()} onKeyDown={(event) => {if (event.key === 'Escape') setSelectedAudit(null);}}><div className="flex items-center justify-between gap-3"><h2 className="m-0 text-base font-bold">Audit #{selectedAudit.id} · {formatAction(selectedAudit.action)}</h2><button autoFocus type="button" onClick={() => setSelectedAudit(null)} className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-bold">Close</button></div><pre className="mb-0 mt-4 max-h-[60vh] overflow-auto whitespace-pre-wrap break-words rounded-xl bg-slate-50 p-4 text-xs leading-5 text-slate-700">{formatDetails(selectedAudit.details)}</pre></section></div>}
+      </section>
+      {open && <EntryPopup item={open} onClose={() => setOpen(null)} />}
     </div>
   );
 }
 
-function PaginationControls({
-  page,
-  totalPages,
-  onPageChange,
-  align = "start",
-}: {
-  page: number;
-  totalPages: number;
-  onPageChange: (page: number) => void;
-  align?: "start" | "end";
-}) {
+/** Every day or month of the period on one line. A press shows only that one. */
+function Days({ book, chosen, onPick }: { book: Book; chosen: string; onPick: (key: string) => void }) {
+  const [over, setOver] = useState<string | null>(null), most = Math.max(1, ...book.bars.map((bar) => bar.count)), shown = book.bars.find((bar) => bar.key === (over ?? chosen)), busiest = book.bars.reduce((top, bar) => (bar.count > top.count ? bar : top), book.bars[0]);
+  if (!book.bars.length) return null;
+  const told = shown ?? busiest;
   return (
-    <div className={`flex items-center gap-2 ${align === "end" ? "justify-end" : ""}`}>
-      <button
-        type="button"
-        onClick={() => onPageChange(Math.max(1, page - 1))}
-        disabled={page <= 1}
-        className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 shadow-sm transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-45"
-        aria-label="Previous page"
-      >
-        <ChevronLeft className="h-4 w-4" />
-      </button>
-      <div className="min-w-24 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-center text-xs font-black uppercase tracking-wide text-slate-600">
-        {page} / {totalPages}
+    <div className={css.days}>
+      <p aria-live="polite">{!shown && told.count > 0 && <span>Busiest</span>}<b>{said(told.key)}</b> {told.count} {told.count === 1 ? "action" : "actions"}</p>
+      <div className={css.bars} role="group" aria-label={book.byMonth ? "Actions each month" : "Actions each day"} onMouseLeave={() => setOver(null)}>
+        {book.bars.map((bar) => (
+          <button key={bar.key} type="button" disabled={!bar.count} aria-pressed={chosen === bar.key} data-dim={(chosen && chosen !== bar.key) || undefined} aria-label={`${said(bar.key)}, ${bar.count}`} onMouseEnter={() => setOver(bar.key)} onFocus={() => setOver(bar.key)} onBlur={() => setOver(null)} onClick={() => onPick(bar.key)}>
+            <i style={{ "--tall": bar.count / most } as CSSProperties} />
+          </button>
+        ))}
       </div>
-      <button
-        type="button"
-        onClick={() => onPageChange(Math.min(totalPages, page + 1))}
-        disabled={page >= totalPages}
-        className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 shadow-sm transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-45"
-        aria-label="Next page"
-      >
-        <ChevronRight className="h-4 w-4" />
-      </button>
+      <p className={css.ends} aria-hidden><span>{said(book.bars[0].key, true)}</span><span>{said(book.bars[book.bars.length - 1].key, true)}</span></p>
     </div>
   );
 }
 
-function formatAction(action: string) {
-  return action.replace(/_/g, " ").replace(/\b\w/g, (char) => char.toUpperCase());
+function Line({ item, day, onOpen }: { item: Entry; day: string; onOpen: () => void }) {
+  const told = sayActivity(item), Icon = MARK[told.tone], first = item.facts.find((fact) => fact.was != null) ?? item.facts[0];
+  return (
+    <li>
+      <button type="button" onClick={onOpen}>
+        <span className={css.date}>{day}</span>
+        <i data-tone={told.tone}><Icon aria-hidden /></i>
+        <span className={css.said}>
+          <span>{told.who} {told.did}{told.name && <> <b>{told.name}</b></>}{item.support && <Headset aria-label="In a support session" />}</span>
+          {first && <small>{first.label}: {first.was != null && <>{first.was} <ArrowRight aria-label="to" /> </>}{first.now ?? "nothing"}{item.facts.length > 1 && ` and ${item.facts.length - 1} more`}</small>}
+        </span>
+        <time dateTime={item.at} title={full(item.at)}>{clock(item.at)}</time>
+      </button>
+    </li>
+  );
 }
 
-function formatDetails(details: any) {
-  if (details == null) return "-";
-  if (typeof details === "string") return details;
-  if (typeof details === "object") return JSON.stringify(details) || "-";
-  return String(details);
+function EntryPopup({ item, onClose }: { item: Entry; onClose: () => void }) {
+  const box = useRef<HTMLDialogElement>(null), told = sayActivity(item), Icon = MARK[told.tone], href = activityHref(item);
+  useEffect(() => { box.current?.showModal(); }, []);
+  const seal = item.held ? "Kept on legal hold" : item.keptUntil ? `Kept until ${new Date(item.keptUntil).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "Africa/Dar_es_Salaam" })}` : null;
+  return (
+    <dialog ref={box} className={css.popup} aria-labelledby="entry-title" onClose={onClose} onClick={(event) => { if (event.target === box.current) box.current?.close(); }}>
+      <header><i data-tone={told.tone}><Icon aria-hidden /></i><div><h2 id="entry-title">{told.who} {told.did} {told.name}</h2><p>{full(item.at)}</p></div><button type="button" onClick={() => box.current?.close()} aria-label="Close"><X aria-hidden /></button></header>
+      {item.support && <p className={css.support}><Headset aria-hidden />Done inside this account, in a support session</p>}
+      {item.facts.length ? (
+        <dl>{item.facts.map((fact) => <div key={fact.label} data-changed={fact.was != null || undefined}><dt>{fact.label}</dt><dd>{fact.was != null && <><s>{fact.was}</s><ArrowRight aria-label="became" /></>}<b>{fact.now ?? "Nothing"}</b></dd></div>)}</dl>
+      ) : <p className={css.quiet}>No more was written with this action.</p>}
+      <footer>
+        <p>{[item.device, item.ip, seal].filter(Boolean).join(" · ")}{item.sealed && <span title="Part of the chain that shows if a record is changed"><ShieldCheck aria-hidden />Sealed</span>}</p>
+        {href && <Link href={href}>Open record<ArrowRight aria-hidden /></Link>}
+      </footer>
+    </dialog>
+  );
 }

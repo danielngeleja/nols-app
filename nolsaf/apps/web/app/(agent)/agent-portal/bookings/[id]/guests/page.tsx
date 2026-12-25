@@ -7,6 +7,7 @@ import apiClient from "@/lib/apiClient";
 import DatePickerField from "@/components/DatePickerField";
 import PaymentDeclarationModal, { type PaymentDeclaration } from "../../../_components/PaymentDeclarationModal";
 import { ArrowLeft, BadgeCheck, BedDouble, CalendarDays, Check, CheckCircle2, Clock3, Download, FileCheck2, FileDown, FileText, Loader2, LockKeyhole, ReceiptText, Save, Search, ShieldCheck, Upload, UserRound, Users } from "lucide-react";
+import PageProblem from "@/components/ui/PageProblem";
 
 type Guest = {
   clientKey: string; id?: number; roomNumber: number; guestType: "ADULT" | "CHILD"; isLead: boolean;
@@ -86,6 +87,7 @@ export default function AgentGuestManifestPage() {
   const [declaring, setDeclaring] = useState(false);
   const [startingOnlinePayment, setStartingOnlinePayment] = useState(false);
 
+  const [loadCause, setLoadCause] = useState<unknown>(null);
   const load = useCallback(async () => {
     try {
       const response = await apiClient.get<Payload>(`/api/agent-portal/bookings/${bookingId}/manifest`);
@@ -102,7 +104,7 @@ export default function AgentGuestManifestPage() {
       const loaded = next.guests.map((guest, index) => ({ ...guest, clientKey: `saved-${guest.id ?? index}`, fullName: guest.fullName ?? "", phone: guest.phone ?? "", email: guest.email ?? "", nationality: guest.nationality ?? "", dateOfBirth: guest.dateOfBirth ?? "", documentNumber: guest.documentNumber ?? "", documentKey: guest.documentKey ?? "", documentExpiry: guest.documentExpiry ?? "", documentMimeType: guest.documentMimeType ?? "" }));
       while (loaded.length < next.manifest.requiredGuests) loaded.push(blankGuest(loaded.length, next.booking.adults, next.booking.rooms));
       setGuests(loaded); setError(null);
-    } catch (cause: any) { setError(cause?.response?.data?.error || "Traveller details could not be loaded"); }
+    } catch (cause: any) { setLoadCause(cause); setError(cause?.response?.data?.error || "Traveller details could not be loaded"); }
   }, [bookingId]);
   useEffect(() => { if (Number.isInteger(bookingId) && bookingId > 0) void load(); }, [bookingId, load]);
 
@@ -235,7 +237,7 @@ export default function AgentGuestManifestPage() {
   };
 
   if (!data && !error) return <div className="flex w-full items-center gap-2 rounded-2xl border border-solid border-neutral-200 bg-white p-8 text-sm text-neutral-500"><Loader2 className="h-4 w-4 animate-spin" /> Loading booking workspace…</div>;
-  if (!data) return <div className="w-full rounded-xl border border-solid border-red-200 bg-red-50 p-4 text-sm text-red-700">{error}</div>;
+  if (!data) return <PageProblem what="guest list" cause={loadCause} note={error} back={{ href: "/agent-portal/bookings", label: "Bookings" }} onRetry={load} />;
   const locked = !data.editable;
   const invoice = data.commercial.invoice;
   const manifestTone = data.manifest.status === "VERIFIED" ? "bg-emerald-50 text-emerald-700" : data.manifest.status === "CHANGES_REQUESTED" ? "bg-amber-50 text-amber-700" : "bg-neutral-100 text-neutral-600";

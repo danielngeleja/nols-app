@@ -6,17 +6,20 @@
 //   onFailedSignIn   R1 credential stuffing, R2 account targeted, R21 identifier tripwire
 //   beforeSmsCode    R10 OTP pumping, SMS pauses, R21 identifier tripwire
 //   securityGate     IP blocks, R21 secret/link tripwires, and on response:
-//                    R8 admin probing, R9 callback forgery, R16 signed link abuse
+//                    R8 admin probing, R9 callback forgery, R16 signed link abuse,
+//                    R24 suspicious account, R25 checkout abuse
 import { callbackFinding } from "./callbackEvidence.js";
 import crypto from "node:crypto";
 import type { NextFunction, Request, Response } from "express";
 import { prisma } from "@nolsaf/prisma";
-import { openIncident } from "./incidents.js";
+import { MAX_IPS, openIncident } from "./incidents.js";
 import { ruleConfig } from "./rules.js";
-import { countInWindow, distinctInWindow } from "./signals.js";
+import { collectInWindow, countInWindow, distinctInWindow } from "./signals.js";
 import { blockIp, ipBlock, isHomePrefix, normalizeIp, pauseSms, phonePrefix, smsPauseFor, type NetEntry } from "./network.js";
 import { checkTripwire, tripwiresArmed } from "./tripwires.js";
 import { setStepUp } from "./accountControls.js";
+import { audit } from "../audit.js";
+import { customerWarnings } from "../customerWarnings.js";
 import { OPEN_ROUTES, doorFor } from "../../routes/doors.js";
 
 const MIN = 60_000;
@@ -229,6 +232,79 @@ export function callbackProvider(method: string, path: string): string | null {
   return null;
 }
 
+// ---------------------------------------------------------------- checkouts
+
+/** What this request started, or null if it is not a checkout door. */
+export function checkoutKind(method: string, path: string): "booking" | "payment" | null {
+  if (method.toUpperCase() !== "POST") return null;
+  if (/^\/api\/public\/bookings\/?$/.test(path)) return "booking";
+  if (/^\/api\/payments\/(azampay(\/(bank|card))?|coralcommerce\/card(\/tenancy)?)\/initiate\/?$/.test(path)) return "payment";
+  if (/^\/api\/customer\/group-stays\/[^/]+\/deposit\/initiate-(mno|bank|card)\/?$/.test(path)) return "payment";
+  return null;
+}
+
+async function paidSince(userId: number, since: Date) {
+  return (await prisma.paymentEvent.count({
+    where: {
+      status: "SUCCESS",
+      updatedAt: { gte: since },
+      OR: [{ invoice: { booking: { userId } } }, { tourBooking: { customerId: userId } }, { groupBooking: { userId } }],
+    },
+  })) > 0;
+}
+
+async function checkoutRules(req: Request, kind: "booking" | "payment", ip: string) {
+  const user = (req as any).user as { id?: number; role?: string; imp?: boolean } | undefined;
+  if (user?.imp) return; // support acting for a customer
+  const [r24, r25] = await Promise.all([ruleConfig("R24"), ruleConfig("R25")]);
+
+  if (user?.id) {
+    const entity = `user:${user.id}`;
+    await audit(req, "CHECKOUT_STARTED", entity, null, { kind });
+    const account = await prisma.user.findUnique({
+      where: { id: user.id },
+      select: { email: true, phone: true, emailVerifiedAt: true, phoneVerifiedAt: true, createdAt: true },
+    });
+    const label = maskIdentifier(account?.email || account?.phone || "");
+
+    if (account && r24.mode !== "OFF") {
+      const warnings = customerWarnings({ ...account, attemptsAt: [new Date()] });
+      if (warnings.length) {
+        await openIncident({
+          ruleKey: "R24", subjectType: "user", subjectKey: entity, subjectLabel: label,
+          summary: { reasons: warnings.map((w) => w.label), started: kind, joinedAt: new Date(account.createdAt).toISOString(), lastIp: ip },
+          ips: ip ? [ip] : [],
+          throttleMs: MIN,
+        });
+      }
+    }
+
+    if (kind === "payment" && r25.mode !== "OFF") {
+      const window = r25.thresholds.windowMinutes * MIN;
+      const n = await countInWindow(`r25u:${user.id}`, window);
+      if (n >= r25.thresholds.perAccount && !(await paidSince(user.id, new Date(Date.now() - window)))) {
+        await openIncident({
+          ruleKey: "R25", subjectType: "user", subjectKey: entity, subjectLabel: label,
+          summary: { paymentsStarted: n, completed: 0, windowMinutes: r25.thresholds.windowMinutes, lastIp: ip },
+          ips: ip ? [ip] : [],
+          throttleMs: MIN,
+        });
+      }
+    }
+  }
+
+  if (kind === "payment" && ip && r25.mode !== "OFF") {
+    const n = await countInWindow(`r25ip:${ip}`, r25.thresholds.windowMinutes * MIN);
+    if (n >= r25.thresholds.perIp) {
+      await openIncident({
+        ruleKey: "R25", subjectType: "ip", subjectKey: ip, subjectLabel: ip,
+        summary: { ip, paymentsStarted: n, windowMinutes: r25.thresholds.windowMinutes, note: "Many people can share one mobile network address" },
+        throttleMs: MIN,
+      });
+    }
+  }
+}
+
 async function afterResponse(req: Request, path: string, status: number, ip: string) {
   // R8 admin probing
   if (status === 403 && (path.startsWith("/api/admin") || path.startsWith("/admin"))) {
@@ -274,6 +350,8 @@ async function afterResponse(req: Request, path: string, status: number, ip: str
         const linked = finding?.linkedRecord;
         const subject = finding ? [endpoint, channel, category, ...(linked ? [linked.kind, linked.id] : [])].join(":") : endpoint;
         const n = await countInWindow("r9:" + subject, r9.thresholds.windowMinutes * MIN);
+        // Every sender counts as evidence, not only the last one.
+        const senders = ip ? await collectInWindow("r9ip:" + subject, ip, r9.thresholds.windowMinutes * MIN, MAX_IPS) : { members: [], added: false };
         const immediate = category === "Reconciliation needed" || category === "Processing error" || category === "Integration error";
         if (immediate || n >= r9.thresholds.failures) {
           await openIncident({
@@ -286,7 +364,9 @@ async function afterResponse(req: Request, path: string, status: number, ip: str
               linkedRecord: linked ?? null, record: finding?.record ?? null, impact: finding?.impact ?? "Unknown — check financial records",
               observations: n, windowMinutes: r9.thresholds.windowMinutes, lastStatus: status, lastIp: ip,
             },
-            throttleMs: MIN,
+            ips: senders.members,
+            // A sender not seen before is written at once, or it would be lost.
+            throttleMs: senders.added ? undefined : MIN,
           });
         }
       }
@@ -352,6 +432,8 @@ export function securityGate(req: Request, res: Response, next: NextFunction) {
   const path = String(req.originalUrl || req.url || "").split("?")[0];
   res.on("finish", () => {
     const status = res.statusCode;
+    const checkout = status < 300 ? checkoutKind(req.method, path) : null;
+    if (checkout) quiet(checkoutRules(req, checkout, ip));
     if (status < 400 && !callbackFinding(req) && !path.startsWith("/api/public/")) return;
     quiet(afterResponse(req, path, status, ip));
   });

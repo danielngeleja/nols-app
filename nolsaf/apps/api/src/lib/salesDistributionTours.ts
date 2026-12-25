@@ -29,6 +29,8 @@ import {
 } from "./salesDistributionReferral.js";
 
 const DAY_MS = 86_400_000;
+/** Photos one tour card runs through. */
+export const CARD_PHOTOS = 4;
 /** Tours a partner may have in one collection. */
 export const MAX_TOURS = 30;
 
@@ -76,6 +78,8 @@ export type TourCard = {
   category: string | null;
   duration: string | null;
   photo: string | null;
+  /** What the card runs through: `photo` first, then the tour's own, then the operator's trip photos when it has only one. */
+  photos: string[];
   pricePerPerson: number;
   currency: string;
   minPax: number;
@@ -110,6 +114,14 @@ function operatorTripPhotos(profile: Record<string, any>): string[] {
   return [];
 }
 
+/** The tour's own photos; joined by the operator's trip photos only when there are fewer than two. */
+function cardPhotos(pkg: any, shared: readonly string[], photoTurn: number): string[] {
+  const own = [...new Set([ownPhoto(pkg), ...photoList(pkg?.images), ...photoList(pkg?.photos)])].filter((url): url is string => Boolean(url) && !isOperatorDocumentUrl(url!));
+  const from = shared.length ? photoTurn % shared.length : 0;
+  const all = own.length > 1 ? own : [...own, ...shared.slice(from), ...shared.slice(0, from)];
+  return [...new Set(all)].slice(0, CARD_PHOTOS);
+}
+
 /**
  * Cards for a list of tours. Tours of one operator that have no photo of their
  * own take that operator's trip photos in turn, so two cards only match when
@@ -126,7 +138,7 @@ export function tourCards(tours: ReadonlyArray<{ agent: { publicKey: string }; p
 
 /** A public card for one package. Public facts only: no operator contact or ids. */
 export function tourCard(agent: { publicKey: string }, profile: Record<string, any>, packageId: string, pkg: any, commissionPercent: number, photoTurn = 0): TourCard {
-  const shared = operatorTripPhotos(profile);
+  const photos = cardPhotos(pkg, operatorTripPhotos(profile), photoTurn);
   const minPax = Math.max(1, num(pkg?.minPax) || 1);
   return {
     key: tourKey(agent.publicKey, packageId),
@@ -135,7 +147,8 @@ export function tourCard(agent: { publicKey: string }, profile: Record<string, a
     destination: pkg?.destination ? String(pkg.destination) : null,
     category: pkg?.category ? String(pkg.category) : null,
     duration: pkg?.duration ? String(pkg.duration) : null,
-    photo: ownPhoto(pkg) ?? shared[photoTurn % Math.max(1, shared.length)] ?? null,
+    photo: photos[0] ?? null,
+    photos,
     pricePerPerson: clientPricePerPerson(num(pkg?.pricePerPerson || pkg?.price), commissionPercent),
     currency: String(pkg?.currency || "TZS").slice(0, 3).toUpperCase(),
     minPax,
@@ -220,7 +233,7 @@ export async function recordPortfolioTourBooking(db: any, token: unknown, tourBo
   if (typeof token !== "string" || !PORTFOLIO_TOKEN.test(token) || !Number.isSafeInteger(tourBookingId)) return false;
   try {
     const visit = await db.salesPortfolioVisit.findUnique({ where: { token } });
-    if (!visit || Date.now() - new Date(visit.firstOpenedAt).getTime() > PORTFOLIO_WINDOW_DAYS * DAY_MS) return false;
+    if (!(visit?.partnerId > 0) || Date.now() - new Date(visit.firstOpenedAt).getTime() > PORTFOLIO_WINDOW_DAYS * DAY_MS) return false;
     const tour = await db.tourBooking.findUnique({
       where: { id: tourBookingId },
       select: { id: true, operatorAgentId: true, packageId: true, customerId: true, guestPhone: true, guestEmail: true, payerPhone: true },

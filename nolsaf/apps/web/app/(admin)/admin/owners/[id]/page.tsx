@@ -14,6 +14,7 @@ import OwnerAccountActivity from "@/components/admin/owners/OwnerAccountActivity
 import OwnerPayoutPanel from "@/components/admin/owners/OwnerPayoutPanel";
 import OwnerNotes from "@/components/admin/owners/OwnerNotes";
 import TableRow from "@/components/TableRow";
+import PageProblem from "@/components/ui/PageProblem";
 
 // Use same-origin calls + secure httpOnly cookie session.
 const api = apiClient;
@@ -221,6 +222,7 @@ function OwnerDetail({ ownerId }: { ownerId: number }) {
   }, []);
 
 
+  const [loadCause, setLoadCause] = useState<unknown>(null);
   const load = useCallback(async () => {
     try {
       setLoading(true);
@@ -231,6 +233,7 @@ function OwnerDetail({ ownerId }: { ownerId: number }) {
       setPartners(r.data.partners ?? null);
     } catch (err: any) {
       console.error('Failed to load owner:', err);
+      setLoadCause(err);
       console.error('Error details:', {
         message: err?.message,
         response: err?.response?.data,
@@ -583,16 +586,7 @@ function OwnerDetail({ ownerId }: { ownerId: number }) {
   }
 
   if (!owner || !snap) {
-    return (
-      <div className="max-w-7xl mx-auto px-3 sm:px-4 lg:px-6 xl:px-8 py-4 sm:py-6">
-        <div className="text-center py-12">
-          <p className="text-gray-500 mb-4">Owner not found</p>
-          <Link href="/admin/owners" className="text-brand hover:text-brand/90 underline">
-            ← Back to owners
-          </Link>
-        </div>
-      </div>
-    );
+    return <PageProblem what="owner" cause={loadCause} back={{ href: "/admin/owners", label: "Owners" }} onRetry={load} />;
   }
 
   // Badge numbers for the tab bar. null means "not known yet", which stays

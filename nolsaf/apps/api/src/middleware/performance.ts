@@ -5,11 +5,11 @@
  */
 
 import type { Request, Response, NextFunction } from "express";
+import { normalizeRoute, storablePath, visitorMark } from "../lib/routeShape.js";
 import {
   getObservabilitySummary,
   recordObservedRequest,
   slowRequestThresholdMs,
-  normalizeRoute,
   clearObservedRequests,
   maskIpAddress,
 } from "../lib/observability.js";
@@ -26,15 +26,21 @@ export function performanceMiddleware(req: Request, res: Response, next: NextFun
     const statusCode = res.statusCode;
     if (path.startsWith("/api/admin/observability")) return;
 
+    // The matched route names the changing parts, so a private link is never kept.
+    const pattern = req.route?.path;
+    const route = normalizeRoute(path, pattern);
+    const safePath = storablePath(path, pattern);
+    const clientIp = req.headers["x-forwarded-for"]?.toString()?.split(",")[0]?.trim() || req.socket.remoteAddress || null;
     const metric = {
       requestId: String((req as any).requestId || ""),
       method,
-      path,
-      route: normalizeRoute(path),
+      path: safePath,
+      route,
       statusCode,
       durationMs: duration,
-      ip: maskIpAddress(req.headers["x-forwarded-for"]?.toString()?.split(",")[0]?.trim() || req.socket.remoteAddress || null),
+      ip: maskIpAddress(clientIp),
       userAgent: req.headers["user-agent"]?.toString() || null,
+      visitor: visitorMark(clientIp, req.headers["user-agent"]?.toString()),
       actorId: (req as any).user?.id ?? null,
       actorRole: (req as any).user?.role ?? null,
       exceptionCaptured: Boolean((req as any).exceptionCaptured),
@@ -50,7 +56,7 @@ export function performanceMiddleware(req: Request, res: Response, next: NextFun
         event: statusCode >= 500 ? "request_error" : "slow_request",
         requestId: metric.requestId,
         method,
-        path,
+        path: safePath,
         route: metric.route,
         statusCode,
         durationMs: Number(duration.toFixed(2)),

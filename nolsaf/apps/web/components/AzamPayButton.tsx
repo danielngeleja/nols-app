@@ -240,7 +240,7 @@ export default function AzamPayButton({
         ) : paymentStatus === "success" ? (
           <span className="flex items-center gap-2"><span>✓</span>Payment Successful!</span>
         ) : paymentStatus === "failed" ? (
-          <span className="flex items-center gap-2"><span>✗</span>Payment Failed — Click to Retry</span>
+          <span className="flex items-center gap-2"><span>✗</span>Payment Failed, Click to Retry</span>
         ) : (
           children || `Pay ${amount.toLocaleString()} ${currency}`
         )}

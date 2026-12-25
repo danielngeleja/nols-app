@@ -43,10 +43,11 @@ describe("shared service lifecycle mapper", () => {
     expect(lifecycle.paymentStage).not.toBe("PAID");
   });
 
-  it("flags a cancelled group stay that has no dedicated case record", () => {
-    const lifecycle = mapGroupStayLifecycle({ bookingStatus: "CANCELED", cancellationLoaded: true });
-    expect(lifecycle.consistency.status).toBe("REVIEW_REQUIRED");
-    expect(lifecycle.consistency.issues[0]?.code).toBe("CANCELLED_WITHOUT_CASE_RECORD");
+  it("reads a cancelled, expired or still processing group stay for what it is", () => {
+    // Group stays keep no separate case record, so a plain cancellation is nothing to review.
+    expect(mapGroupStayLifecycle({ bookingStatus: "CANCELED", cancellationLoaded: true }).consistency.status).toBe("CONSISTENT");
+    expect(mapGroupStayLifecycle({ bookingStatus: "EXPIRED" }).bookingStage).toBe("EXPIRED");
+    expect(mapGroupStayLifecycle({ bookingStatus: "PROCESSING" }).bookingStage).toBe("AWAITING_REVIEW");
   });
 
   it("maps an unpaid tour draft", () => {

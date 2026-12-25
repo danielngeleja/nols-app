@@ -1,0 +1,71 @@
+/* Leaders and recent activity on the admin home: connected lines, no boxes inside. */
+.card, .card * { box-sizing: border-box; }
+.card { min-width: 0; align-self: start; container-type: inline-size; padding: 12px 18px 14px; border: 1px solid #cfe2dc; border-radius: 8px; background: #fff; color: #10221f; font-size: 13px; }
+.card header { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
+.card h2 { margin: 0; font-size: 14px; font-weight: 600; line-height: 1.4; }
+.card h2 span { margin-left: 4px; color: #566b65; font-size: 12px; font-weight: 400; }
+.card a { color: inherit; text-decoration: none; }
+.card header a { display: inline-flex; align-items: center; gap: 4px; color: #02665e; font-size: 12px; font-weight: 600; white-space: nowrap; }
+.card header svg { width: 13px; height: 13px; transition: transform 0.2s; }
+.card header a:hover svg { transform: translateX(3px); }
+.card a:focus-visible, .card button:focus-visible { outline: 2px solid #02665e; outline-offset: 2px; border-radius: 6px; }
+.card b { font-weight: 600; }
+.quiet { margin: 0; padding: 6px 0 4px; color: #566b65; }
+.quiet button { padding: 0; border: 0; background: none; color: #02665e; font: inherit; font-weight: 600; cursor: pointer; }
+
+.leaders { display: flex; align-items: center; margin: 0; padding: 0; list-style: none; }
+.leaders li { display: flex; flex: 1 1 auto; align-items: center; min-width: 0; }
+.leaders li:last-child { flex: 0 1 auto; }
+.leaders li:not(:last-child)::after { content: ""; flex: 1 1 16px; min-width: 14px; height: 1.5px; margin: 0 14px; background: #cfe2dc; }
+.leader { display: flex; align-items: center; gap: 11px; min-width: 0; height: 58px; }
+.ring { position: relative; display: grid; flex: none; place-items: center; width: 46px; height: 46px; border-radius: 50%; color: #02665e; transition: background-color 0.35s, color 0.35s; }
+.ring > svg:first-child { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); }
+.ring > svg:last-child { width: 18px; height: 18px; }
+.ring > svg:first-child circle { fill: none; stroke: #e3f3ed; stroke-width: 3; transition: stroke 0.35s; }
+.ring > svg:first-child circle[data-share] { stroke: #02665e; transition: stroke 0.35s, stroke-dasharray 0.7s; }
+.leader[data-now] .ring { background: #063f3a; color: #bdf3e3; }
+.leader[data-now] .ring > svg:first-child circle { stroke: #2f7d70; }
+.leader[data-now] .ring > svg:first-child circle[data-share] { stroke: #7fe0c8; }
+.leader[data-empty] .ring { color: #8ba19a; }
+.leader[data-empty] .ring > svg:first-child circle { stroke: #bdd2cb; stroke-width: 1.5; stroke-dasharray: 3 4; }
+.words { display: block; min-width: 0; line-height: 1.35; }
+.words small { display: block; color: #566b65; font-size: 12px; white-space: nowrap; }
+.words b { display: block; overflow: hidden; font-size: 14px; text-overflow: ellipsis; white-space: nowrap; }
+.leader[data-empty] b { color: #566b65; font-size: 13px; font-weight: 400; }
+a.leader:hover b { color: #02665e; }
+/* Grows from nothing to its own height, so nothing below it jumps. */
+.more { display: grid; grid-template-rows: 0fr; opacity: 0; color: #40564f; font-size: 12px; transition: grid-template-rows 0.4s, opacity 0.4s; }
+.more > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.leader[data-now] .more { grid-template-rows: 1fr; opacity: 1; }
+
+.thread { margin: 0; padding: 0; list-style: none; }
+.thread li { position: relative; }
+.thread li:not(:last-child)::after { content: ""; position: absolute; top: 50%; left: 64px; width: 1.5px; height: 36px; background: #cfe2dc; }
+.thread li > * { display: grid; grid-template-columns: 44px 24px minmax(0, 1fr) auto; align-items: center; gap: 9px; height: 36px; padding-right: 6px; border-radius: 6px; transition: background-color 0.2s; }
+.thread li > a:hover { background: #f3faf7; }
+.day { color: #566b65; font-size: 12px; text-align: right; white-space: nowrap; }
+.thread i { position: relative; z-index: 1; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: #e3f3ed; color: #02665e; }
+.thread i svg { width: 13px; height: 13px; }
+.thread i[data-tone="stop"] { background: #fbe9df; color: #c2410c; }
+.thread i[data-tone="print"], .thread i[data-tone="plain"] { background: #edf2f0; color: #566b65; }
+.thread i[data-tone="plain"] svg { width: 8px; height: 8px; fill: currentColor; }
+.said { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.thread time { color: #566b65; font-size: 12px; font-variant-numeric: tabular-nums; }
+
+@container (max-width: 819px) {
+  .leaders { display: block; }
+  .leaders li { position: relative; }
+  .leaders li:not(:last-child)::after { position: absolute; top: 52px; left: 22px; width: 1.5px; min-width: 0; height: 12px; margin: 0; }
+}
+/* Narrow: the sentence takes the full line, its day and time go under it. */
+@container (max-width: 339px) {
+  .thread li > * { grid-template-columns: 24px auto minmax(0, 1fr); gap: 1px 10px; align-content: center; height: 48px; padding: 0; }
+  .thread i { grid-row: 1 / 3; }
+  .said { grid-row: 1; grid-column: 2 / 4; }
+  .day { grid-row: 2; grid-column: 2; margin-right: -4px; }
+  .day:empty { display: none; }
+  .day:empty ~ time { grid-column: 2 / 4; }
+  .thread time { grid-row: 2; }
+  .thread li:not(:last-child)::after { left: 11px; height: 48px; }
+}
+@media (prefers-reduced-motion: reduce) { .card * { transition: none !important; } }

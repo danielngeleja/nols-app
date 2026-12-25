@@ -1,10 +1,12 @@
 "use client"
 
 import React, { useCallback, useEffect, useState } from "react"
+import { useSearchParams } from "next/navigation"
 import { ShieldCheck, Smartphone } from "lucide-react"
 import SecurityPasskeys from "@/components/account-security/SecurityPasskeys"
 import SecurityTwoStep from "@/components/account-security/SecurityTwoStep"
 import { OWNER_SECURITY } from "@/components/account-security/securityData"
+import { accountHref, isBookingReturn } from "@/lib/bookingDetails"
 
 type Status = {
   applies: boolean
@@ -20,6 +22,10 @@ type Status = {
  * passkey or an authenticator app; afterwards the owner signs in again with it.
  */
 export default function SecureYourAccountPage() {
+  // An owner who was booking a stay goes back to it once the account is protected.
+  const asked = useSearchParams()?.get("next")
+  const booking = isBookingReturn(asked) ? asked : null
+  const loginHref = booking ? accountHref("login", booking) : "/login"
   const [status, setStatus] = useState<Status | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [showAuthenticator, setShowAuthenticator] = useState(false)
@@ -30,7 +36,7 @@ export default function SecureYourAccountPage() {
     try {
       const res = await fetch("/api/auth/owner-mfa/status", { credentials: "include" })
       if (res.status === 401) {
-        window.location.replace("/login")
+        window.location.replace(loginHref)
         return
       }
       const body = await res.json().catch(() => null)
@@ -42,7 +48,7 @@ export default function SecureYourAccountPage() {
     } catch {
       setError("We could not reach NoLSAF. Check your connection and try again.")
     }
-  }, [])
+  }, [loginHref])
 
   useEffect(() => { void load() }, [load])
 
@@ -53,7 +59,7 @@ export default function SecureYourAccountPage() {
     } catch {
       // Signing out locally is enough to continue.
     }
-    window.location.replace("/login")
+    window.location.replace(loginHref)
   }
 
   const done = Boolean(status?.satisfied)
@@ -80,15 +86,15 @@ export default function SecureYourAccountPage() {
             <p className="m-0 text-base font-bold text-slate-900">Your account is protected</p>
             <p className="m-0 mt-1 text-sm text-slate-600">
               {status?.setupOnly
-                ? `Sign in again${status.hasPasskey ? " with your passkey" : ", then enter the code from your authenticator app"} to open your workspace.`
-                : "You can go back to your workspace."}
+                ? `Sign in again${status.hasPasskey ? " with your passkey" : ", then enter the code from your authenticator app"} to ${booking ? "continue your booking" : "open your workspace"}.`
+                : booking ? "You can go back to your booking." : "You can go back to your workspace."}
             </p>
             {status?.setupOnly ? (
               <button type="button" onClick={() => void signInAgain()} disabled={leaving} className="btn mt-4 h-11 rounded-lg border-0 bg-[#02665e] px-5 text-sm font-semibold text-white hover:bg-[#014d47] disabled:opacity-60">
                 {leaving ? "Signing out..." : "Sign in again"}
               </button>
             ) : (
-              <a href="/owner" className="btn mt-4 inline-flex h-11 items-center rounded-lg border-0 bg-[#02665e] px-5 text-sm font-semibold text-white no-underline hover:bg-[#014d47]">Go to my workspace</a>
+              <a href={booking ?? "/owner"} className="btn mt-4 inline-flex h-11 items-center rounded-lg border-0 bg-[#02665e] px-5 text-sm font-semibold text-white no-underline hover:bg-[#014d47]">{booking ? "Back to my booking" : "Go to my workspace"}</a>
             )}
           </section>
         ) : (

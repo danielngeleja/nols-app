@@ -35,6 +35,8 @@ export const ADMIN_NOTIFICATION_KINDS: Record<string, AdminKind> = {
   payment_unmatched: act("critical", "money"),
   payment_amount_mismatch: act("critical", "money"),
   payment_stuck_unsettled: act("critical", "money"),
+  // A payment or payout job has not finished a good pass; closes itself once it does.
+  money_job_stopped: act("critical", "money"),
   payment_shortfall_absorbed: act("attention", "money"),
   coral_postback_unverified: act("critical", "money"),
   coral_postback_settlement: act("critical", "money"),
@@ -135,6 +137,10 @@ export const ADMIN_NOTIFICATION_KINDS: Record<string, AdminKind> = {
   sales_partner_payout_hold: act("critical", "sales"),
   sales_referral_held: act("attention", "sales"),
   sales_line_requested: act("attention", "sales"),
+  sales_event_suggested: act("attention", "sales"),
+  // The Events page itself keeps the list, so the alert may go once it is read.
+  sales_event_needs: info("sales"),
+  sales_event_result: info("sales"),
   sales_team_at_risk: act("attention", "sales"),
   sales_region_recommendation: info("sales"),
   sales_visit_request_new: act("attention", "sales"),

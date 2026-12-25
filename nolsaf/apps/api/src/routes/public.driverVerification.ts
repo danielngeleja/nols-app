@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { prisma } from "@nolsaf/prisma";
 import { rateLimitWithRedis as rateLimit } from "../lib/redisRateLimitStore.js";
+import { publicDriverStatus } from "../lib/driverPublicStatus.js";
 import { buildDriverVerificationCode, resolveDriverVerificationCode } from "../lib/driverVerificationCode.js";
 
 /**
@@ -85,18 +86,22 @@ router.get("/:driverId", lookupLimiter, async (req, res) => {
     const documents = await (prisma as any).userDocument?.findMany?.({
       where: { userId },
       orderBy: { id: "desc" },
-      select: { type: true, url: true, status: true, metadata: true, createdAt: true }
+      select: { type: true, url: true, status: true, metadata: true, createdAt: true, updatedAt: true }
     });
     const licenseDoc = Array.isArray(documents)
       ? documents.find((doc: any) => LICENSE_TYPES.has(String(doc?.type ?? "").toUpperCase()) && doc?.url)
       : null;
     const licenseExpiry = getExpiry(licenseDoc?.metadata);
-    const now = Date.now();
-    const active =
-      !(driver as any).suspendedAt &&
-      !(driver as any).isDisabled &&
-      (driver as any).kycStatus !== "REJECTED_KYC" &&
-      Boolean(licenseExpiry && licenseExpiry.getTime() >= now);
+    const approval = await prisma.kycAuditLog.findFirst({
+      where: { driverId: userId, action: "approve" },
+      orderBy: { createdAt: "desc" },
+      select: { createdAt: true },
+    });
+    const { status, reason } = publicDriverStatus({
+      driver: driver as any,
+      licence: licenseDoc ? { status: licenseDoc.status, expiresAt: licenseExpiry, updatedAt: licenseDoc.updatedAt } : null,
+      approvedAt: approval?.createdAt ?? null,
+    });
 
     // Never cached: the whole point of the check is that the status is live at
     // the moment the passenger looks at it.
@@ -111,7 +116,8 @@ router.get("/:driverId", lookupLimiter, async (req, res) => {
         name: (driver as any).fullName || (driver as any).name || "NoLSAF driver",
         avatarUrl: (driver as any).avatarUrl || null,
         certification: (driver as any).isVipDriver ? "Premium Driver" : "Certified Driver",
-        status: active ? "ACTIVE" : "NOT_ACTIVE",
+        status,
+        reason,
         vehiclePlate: (driver as any).plateNumber || (driver as any).vehiclePlate || null,
         vehicleType: (driver as any).vehicleType || null,
         vehicleMake: (driver as any).vehicleMake || null,

@@ -1,0 +1,69 @@
+/* One picture, edge to edge: the words stand in its sky and the land runs under them. */
+.box { container-type: inline-size; }
+.story { --glide: cubic-bezier(.22, 1, .36, 1); position: relative; display: flex; flex-direction: column; margin-top: 28px; overflow: hidden; border: 1px solid #d3e4de; border-radius: 10px; background: radial-gradient(50% 90% at 90% 20%, rgba(255,255,255,.6), transparent), linear-gradient(#d3ebe3, #f1faf7 80%); }
+.scene { order: 2; padding-top: 6px; }
+.scene svg { display: block; width: 100%; height: auto; max-height: 270px; overflow: visible; }
+.scene text { font-family: inherit; }
+.words { position: relative; display: flex; flex-direction: column; padding: 20px 18px 0; }
+.story h2 { margin: 0; font-size: 13px; font-weight: 650; line-height: 1.4; color: #02665e; }
+.lead { margin: 6px 0 0 !important; font-size: 20px; font-weight: 650; line-height: 1.32; letter-spacing: -.01em; color: #10221f; text-wrap: pretty; overflow-wrap: anywhere; }
+.rest { margin: 8px 0 0 !important; max-width: 62ch; font-size: 15px; line-height: 1.6; color: #334944; white-space: pre-line; text-wrap: pretty; overflow-wrap: anywhere; }
+.words a { display: inline-flex; align-items: center; align-self: start; gap: 6px; margin-top: 12px; font-size: 13.5px; font-weight: 650; color: #02665e; text-decoration: none; border-bottom: 1px solid #9fcabf; padding-bottom: 2px; transition: border-color .2s; }
+.words a:hover { border-color: #02665e; } .words a svg { width: 14px; height: 14px; }
+/* On the land, over the start of the road, so the road sets out from the name. */
+.place { position: absolute; left: 0; bottom: 8px; padding: 0 9px 0 18px; background: #063f3a; display: flex; align-items: center; gap: 6px; margin: 0; font-size: 13px; line-height: 1.3; color: #fff; }
+.place svg { flex: none; width: 15px; height: 15px; color: #7fe0c8; } .place b { font-weight: 650; } .place span { color: #bfe0d8; }
+
+/* As it comes into view the land settles, what people come for rises, and the sun climbs to where the event is today. */
+.story[data-seen] .far { animation: settle 1s var(--glide) backwards; }
+.story[data-seen] .mid { animation: settle 1s .12s var(--glide) backwards; }
+.story[data-seen] .near { animation: settle .9s .2s var(--glide) backwards; }
+.story[data-seen] .heart { animation: settle .9s .45s var(--glide) backwards; }
+.story[data-seen] .sunX { animation: across 2.2s .3s cubic-bezier(.5, 0, .2, 1) backwards; }
+.story[data-seen] .sunY { animation: up 2.2s .3s cubic-bezier(.2, .6, .2, 1) backwards; }
+.story[data-seen] .arc, .story[data-seen] .day { animation: fade .8s 1s backwards; }
+.story[data-seen] .words > * { animation: settle .7s calc(.1s + var(--n, 0) * .08s) var(--glide) backwards; }
+.words > :nth-child(2) { --n: 1; } .words > :nth-child(3) { --n: 2; } .words > :nth-child(4) { --n: 3; }
+.glow { opacity: 0; transform-box: fill-box; transform-origin: center; }
+/* The rim runs out from full to what is left. */
+.story[data-seen] .runs { animation: runs 1.6s 1.6s cubic-bezier(.4, 0, .2, 1) backwards; }
+@keyframes runs { from { stroke-dasharray: 100 100; } }
+.story[data-seen] .glow { animation: glow 3.6s 2.6s ease-out infinite; }
+.hand { animation: turn 60s linear infinite; }
+.road { stroke-dasharray: 100 100; } .story[data-seen] .road { animation: draw 1.4s .8s ease-in-out backwards; }
+.runner { stroke-dasharray: .1 200; stroke-dashoffset: 1; opacity: 0; } .story[data-seen] .runner { animation: walk 7s 2.4s ease-in-out infinite; }
+.story[data-seen] .lane { animation: lane 1.6s linear infinite; }
+/* Clouds only where the sky is open, never behind the words. */
+.clouds { display: none; opacity: .85; animation: drift 14s ease-in-out infinite alternate; }
+.waves { animation: drift 6s ease-in-out infinite alternate; }
+.flag { transform-box: fill-box; transform-origin: left center; animation: wave 2.6s ease-in-out infinite alternate; }
+.beam { opacity: .5; animation: lit 3s ease-in-out infinite alternate; }
+.beams > * { opacity: .55; transform-box: fill-box; transform-origin: top center; animation: sway 3.4s ease-in-out infinite alternate; }
+.beams > :nth-child(2) { animation-delay: -1.2s; } .beams > :nth-child(3) { animation-delay: -2.3s; }
+.crowd > * { animation: bob .9s ease-in-out infinite alternate; } .crowd > :nth-child(2n) { animation-delay: -.45s; } .crowd > :nth-child(3n) { animation-delay: -.7s; }
+.boat { transform-box: fill-box; transform-origin: bottom center; animation: rock 4s ease-in-out infinite alternate; }
+@keyframes turn { to { transform: rotate(360deg); } }
+@keyframes settle { from { opacity: 0; transform: translateY(16px); } }
+@keyframes fade { from { opacity: 0; } }
+@keyframes across { from { transform: translateX(var(--dx)); } }
+@keyframes up { from { transform: translateY(var(--dy)); } }
+@keyframes glow { from { opacity: .3; transform: scale(1); } 60%, to { opacity: 0; transform: scale(1.6); } }
+@keyframes draw { from { stroke-dashoffset: 100; } }
+@keyframes walk { 0% { opacity: 0; stroke-dashoffset: 0; } 6%, 55% { opacity: 1; } 62%, 100% { opacity: 0; stroke-dashoffset: -100; } }
+@keyframes lane { to { stroke-dashoffset: -22; } }
+@keyframes drift { to { transform: translateX(16px); } }
+@keyframes wave { to { transform: scaleX(.88) skewY(4deg); } }
+@keyframes lit { to { opacity: .22; } }
+@keyframes sway { from { transform: rotate(-9deg); } to { transform: rotate(9deg); } }
+@keyframes bob { to { transform: translateY(-4px); } }
+@keyframes rock { from { transform: rotate(-2.5deg); } to { transform: rotate(2.5deg) translateX(4px); } }
+@container (min-width: 700px) {
+  .story { flex-direction: row; align-items: flex-end; min-height: 262px; }
+  .scene { order: 2; flex: none; width: 460px; margin-left: auto; padding: 0; }
+  .words { flex: 1; min-width: 0; align-self: center; padding: 22px 20px 62px 26px; } .lead { font-size: 22px; }
+  .place { padding-left: 26px; bottom: 12px; }
+}
+@container (max-width: 699px) { .place span { display: none; } }
+@container (min-width: 1200px) { .clouds { display: var(--clouds, block); } }
+@container (min-width: 700px) and (max-width: 860px) { .scene { width: 380px; } .place { bottom: 8px; } }
+@media (prefers-reduced-motion: reduce) { .story *:not(.hand), .story { animation: none !important; } .hand { animation-play-state: paused; } }

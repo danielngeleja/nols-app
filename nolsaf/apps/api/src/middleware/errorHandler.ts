@@ -1,9 +1,11 @@
 // Centralized error handler middleware
 // Prevents stack trace leaks in production
+import { ownComputerMark } from "../lib/ownComputer.js";
 import { Request, Response, NextFunction } from 'express';
 import { prisma } from "@nolsaf/prisma";
 import { buildErrorDiagnostic } from "../lib/errorDiagnostics.js";
-import { maskIpAddress, normalizeRoute } from "../lib/observability.js";
+import { maskIpAddress } from "../lib/observability.js";
+import { normalizeRoute, storablePath, visitorMark } from "../lib/routeShape.js";
 import { getReleaseMetadata } from "../lib/releaseMetadata.js";
 import { redactSensitiveUrl } from "../lib/safeAccessLog.js";
 
@@ -67,11 +69,13 @@ export function errorHandler(
           code: err.code || null,
           stack: err.stack?.slice(0, 12_000) || null,
           method: req.method,
-          path: req.path,
-          route: normalizeRoute(req.path),
+          path: storablePath(req.path, req.route?.path),
+          route: normalizeRoute(req.path, req.route?.path),
+          visitor: visitorMark(req.headers["x-forwarded-for"]?.toString()?.split(",")[0]?.trim() || req.socket.remoteAddress, req.headers["user-agent"]?.toString()),
           statusCode,
           requestId,
           release,
+          ...ownComputerMark,
           diagnostic,
           timestamp: new Date().toISOString(),
         },

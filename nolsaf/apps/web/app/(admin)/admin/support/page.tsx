@@ -5,6 +5,7 @@
 // where each one is handled, and a way to escalate to engineering.
 // Data: GET /api/admin/support/overview (read-only).
 
+import { whileVisible } from "@/lib/whileVisible";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
@@ -149,11 +150,11 @@ const PLAYBOOK: Guide[] = [
     topic: "Technical",
     q: "Pages are failing or slow for customers",
     steps: [
-      "Technical impact shows which routes are failing right now and closes alerts once they recover.",
+      "Observability shows which part of the platform is failing, who met it, and closes a problem once it works again.",
       "If a failure keeps repeating, escalate to engineering with the time, the page and what the customer saw.",
     ],
-    href: "/admin/impact-center",
-    cta: "Technical impact",
+    href: "/admin/observability",
+    cta: "Observability",
   },
   {
     topic: "NRMS",
@@ -203,8 +204,7 @@ export default function SupportDeskPage() {
 
   useEffect(() => {
     void load();
-    const t = window.setInterval(() => void load(), 60_000);
-    return () => window.clearInterval(t);
+    return whileVisible(load, 60_000);
   }, [load]);
 
   const waiting = useMemo(() => (data?.queues ?? []).filter((q) => QUEUES[q.key]?.waiting), [data]);

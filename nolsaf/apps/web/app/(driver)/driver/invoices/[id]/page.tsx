@@ -6,11 +6,13 @@ import DriverPageHeader from "@/components/DriverPageHeader"
 import TableRow from "@/components/TableRow"
 import Image from "next/image"
 import QRCode from "@/components/QRCode"
+import PageProblem from "@/components/ui/PageProblem";
 
 export default function InvoiceDetailPage() {
   const params = useParams()
   const id = params?.id
   const [invoice, setInvoice] = useState<any | null>(null)
+  const [cause, setCause] = useState<unknown>(null)
   const [loading, setLoading] = useState<boolean>(true)
 
   useEffect(() => {
@@ -22,14 +24,15 @@ export default function InvoiceDetailPage() {
         const res = await fetch(`/api/driver/invoices/${id}`, { credentials: "include" })
         if (!res.ok) {
           // invoice not found on server
+          if (!cancelled) setCause({ response: { status: res.status } })
           setInvoice(null)
         } else {
           const data = await res.json()
           if (!cancelled) setInvoice(data)
         }
       } catch (e) {
-        // network error or CORS — show not found
         setInvoice(null)
+        if (!cancelled) setCause(e)
       } finally {
         if (!cancelled) setLoading(false)
       }
@@ -289,7 +292,7 @@ export default function InvoiceDetailPage() {
             </div>
           </div>
         ) : (
-          <div className="py-12 text-center text-slate-500">Invoice not found.</div>
+          <PageProblem what="invoice" cause={cause} back={{ href: "/driver/invoices", label: "Invoices" }} />
         )}
       </section>
       {/* Print footer */}

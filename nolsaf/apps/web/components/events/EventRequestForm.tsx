@@ -93,8 +93,8 @@ function scheduleLabel(start: string, end: string) {
   const startTime = eventClock.format(from);
   const endTime = eventClock.format(until);
   return startDay === endDay
-    ? `${startDay} · ${startTime}–${endTime} EAT`
-    : `${startDay}, ${startTime} – ${endDay}, ${endTime} EAT`;
+    ? `${startDay} · ${startTime} to ${endTime} EAT`
+    : `${startDay}, ${startTime} to ${endDay}, ${endTime} EAT`;
 }
 
 export default function EventRequestForm({ source, onCreated }: { source?: Source; onCreated?: () => Promise<void> }) {
@@ -149,7 +149,7 @@ function RequestEditor({ source, onCreated }: { source?: Source; onCreated?: () 
   const occasion = EVENT_TYPES.find(item => item.key === type)?.label;
   const guestSummary = guestCount > 0 ? `${guestCount} ${seating.toLowerCase()} ${guestCount === 1 ? "guest" : "guests"}` : "";
   const hours = terms?.earliestStart && terms.latestEnd
-    ? `${terms.earliestStart}–${endLabel(terms.earliestStart, terms.latestEnd)} EAT`
+    ? `${terms.earliestStart} to ${endLabel(terms.earliestStart, terms.latestEnd)} EAT`
     : "";
   const defaultStart = pack === "EVENING" && (!terms?.earliestStart || terms.earliestStart < "17:00") ? "17:00" : terms?.earliestStart ?? undefined;
   const startClock = startTime ?? defaultStart ?? "09:00";

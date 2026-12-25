@@ -1,7 +1,8 @@
 /**
  * Admin: owners' "Request a NoLSAF visit" queue (docs/SALES_VISIT_REQUESTS.md).
  *
- * GET  /api/admin/sales/visit-requests?status=&region=   the queue, newest first
+ * GET  /api/admin/sales/visit-requests?status=&region=   waiting ones oldest first, the rest newest first
+ * GET  /api/admin/sales/visit-requests/:ref/partners      who could take it, best first
  * POST /api/admin/sales/visit-requests/:ref/assign       { agentCode, product? }  creates the partner's lead
  * POST /api/admin/sales/visit-requests/:ref/close        { reason }               spam, duplicate, not reachable
  *
@@ -30,6 +31,11 @@ import {
   VisitRequestError,
 } from "../lib/salesVisitRequests.js";
 
+import { hoursSince, visitOrigins, visitPartners, visitProgress } from "../lib/salesVisitQueue.js";
+
+/** Owners are told a call comes within two days. */
+const PROMISED_HOURS = 48;
+
 const router = Router();
 const db = prisma as any;
 router.use(requireAuth as RequestHandler, requireRole("ADMIN") as RequestHandler, blockImpersonated as RequestHandler);
@@ -57,23 +63,42 @@ router.get("/visit-requests", limitSalesAdminRead as any, asyncHandler(async (re
     if (parsed.data.region === "NONE") where.regionId = null;
     else if (parsed.data.region) where.regionId = (regionByCode.get(parsed.data.region) as any)?.id ?? -1;
 
-    const [rows, counts] = await Promise.all([
-      db.salesVisitRequest.findMany({ where, orderBy: { id: "desc" }, take: 200 }),
+    const now = new Date();
+    const [rows, counts, late] = await Promise.all([
+      db.salesVisitRequest.findMany({ where, orderBy: { id: parsed.data.status === "NEW" ? "asc" : "desc" }, take: 200 }),
       db.salesVisitRequest.groupBy({ by: ["status"], _count: { _all: true } }),
+      db.salesVisitRequest.count({ where: { status: "NEW", createdAt: { lt: new Date(now.getTime() - PROMISED_HOURS * 3_600_000) } } }),
     ]);
-    const labels = await partnerLabels(db, rows.map((r: any) => r.assignedPartnerId));
+    const progress = await visitProgress(db, rows, now);
+    const origins = await visitOrigins(db, rows);
+    const labels = await partnerLabels(db, [...rows.map((r: any) => r.assignedPartnerId), ...[...origins.values()].map((o) => o.partnerId ?? 0)]);
     res.setHeader("Cache-Control", "no-store");
     return res.json({
       counts: Object.fromEntries(VISIT_STATUSES.map((s) => [s, Number(counts.find((c: any) => c.status === s)?._count?._all ?? 0)])),
+      late,
+      promisedHours: PROMISED_HOURS,
       regions: regions.map((r: any) => ({ code: r.code, name: r.name })),
       requests: rows.map((row: any) => ({
         ...adminVisitView(row, {
           regionName: row.regionId ? String(regionName.get(row.regionId) ?? "") || null : null,
           partner: row.assignedPartnerId ? labels.get(row.assignedPartnerId) ?? null : null,
         }),
-        leadRef: row.leadId ? leadRef(row.leadId) : null,
+        waitedHours: hoursSince(row.createdAt, now),
+        from: origins.has(row.id) ? { event: origins.get(row.id)!.event, partner: labels.get(origins.get(row.id)!.partnerId ?? 0)?.name ?? null } : null,
+        progress: row.leadId ? progress.get(row.leadId) ?? null : null,
       })),
     });
+  } catch (error) {
+    return sendError(res, error);
+  }
+}));
+
+router.get("/visit-requests/:ref/partners", limitSalesAdminRead as any, asyncHandler(async (req: AuthedRequest, res: Response) => {
+  try {
+    const request = await findVisitRequest(db, String(req.params.ref || ""));
+    if (!request) return res.status(404).json({ error: "Request not found" });
+    res.setHeader("Cache-Control", "no-store");
+    return res.json({ partners: request.status === "NEW" ? await visitPartners(db, request, new Date(), (await visitOrigins(db, [request])).get(request.id)?.partnerId ?? null) : [] });
   } catch (error) {
     return sendError(res, error);
   }

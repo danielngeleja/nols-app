@@ -12,6 +12,7 @@
 import { Router } from "express";
 import { prisma } from "@nolsaf/prisma";
 import { asyncHandler } from "../middleware/errorHandler.js";
+import { rateLimitWithRedis as rateLimit } from "../lib/redisRateLimitStore.js";
 import { publicCacheKey, withCache } from "../lib/performance.js";
 import { signOperatorVerificationToken, verifyOperatorVerificationToken } from "../lib/operatorVerificationToken.js";
 import { operatorCertificateChecks, operatorCertificateReference } from "../lib/propertyCertificate.js";
@@ -20,6 +21,14 @@ import { travellerOperatorProfile } from "../lib/operatorPublicProfile.js";
 import { nolsafTrustByPackage } from "../lib/nolsafTrust.js";
 
 const router = Router();
+
+const verifyLimiter = rateLimit({
+  windowMs: 60_000,
+  limit: 120,
+  standardHeaders: "draft-7",
+  legacyHeaders: false,
+  message: { ok: false, error: "Too many verification attempts. Please wait a moment and try again." },
+});
 
 const FALLBACK_TOURISM_CATEGORIES = [
   "Safari Tours",
@@ -378,6 +387,7 @@ router.get(
 // Resolves a signed public tour-operator certificate and revalidates its status.
 router.get(
   "/verification",
+  verifyLimiter,
   asyncHandler(async (req, res) => {
     const token = String(req.query.token || req.query.t || "").trim();
     const payload = verifyOperatorVerificationToken(token);

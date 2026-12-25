@@ -1,0 +1,42 @@
+.page { min-height: 70vh; padding-bottom: 40px; background: #f6f8f7; color: #10221f; }
+.page, .page * { box-sizing: border-box; }
+.page h1 { margin: 0; padding-top: 24px; font-size: clamp(24px, 3.4vw, 34px); line-height: 1.15; font-weight: 700; letter-spacing: -.02em; }
+.lead { margin: 6px 0 0; font-size: 14.5px; line-height: 1.5; color: #546663; }
+.none { margin: 22px 0 0; font-size: 14px; color: #546663; }
+.none a { color: #02665e; font-weight: 600; }
+/* One road through the year. Events stand on it two by two; a last one alone takes the whole width. */
+.road { display: grid; gap: 22px 0; margin: 22px 0 0; padding: 0; list-style: none; }
+.road li { position: relative; display: flex; flex-direction: column; min-width: 0; } .road li > div:last-child { flex: 1; }
+.stop { display: flex; align-items: center; height: 34px; margin-bottom: 12px; }
+.date { display: inline-flex; flex: none; align-items: center; gap: 7px; height: 34px; padding: 0 12px 0 10px; border-radius: 7px; background: #02665e; color: #fff; font-size: 13.5px; font-weight: 650; white-space: nowrap; }
+.date svg { width: 16px; height: 16px; color: #7fe0c8; }
+.way { position: relative; flex: 1; min-width: 12px; height: 2px; overflow: hidden; background: #b9ddd1; }
+.way::after { content: ""; position: absolute; inset: 0; width: 90px; background: linear-gradient(90deg, transparent, #02665e); transform: translateX(-90px); animation: along 6s calc(var(--n) * 1.2s) linear infinite; }
+.road li:last-child .way { background: linear-gradient(90deg, #b9ddd1, transparent); }
+.short { flex: 0 0 16px; } .short::after { display: none; }
+.next { flex: none; padding: 0 10px; font-size: 13px; font-weight: 600; color: #3f6b62; white-space: nowrap; }
+/* The road goes down to the next event when they stand under each other. */
+.road li + li::before { content: ""; position: absolute; top: -22px; left: 18px; width: 2px; height: 22px; background: #b9ddd1; }
+.page .card { --clouds: none; height: 100%; margin: 0; color: inherit; text-decoration: none; transition: border-color .2s, box-shadow .25s; }
+.page .card:hover { border-color: #7fbfae; box-shadow: 0 16px 34px -24px rgb(2 40 36 / .55); }
+.page .card:focus-visible { outline: 2px solid #02665e; outline-offset: 3px; }
+.page .card .words { padding-bottom: 0; }
+.page .card h2 { font-size: 21px; font-weight: 700; line-height: 1.25; letter-spacing: -.01em; color: #10221f; overflow-wrap: anywhere; }
+.words p { display: flex; align-items: center; gap: 6px; margin: 5px 0 0; font-size: 14.5px; line-height: 1.45; color: #334944; } .words p svg { flex: none; width: 16px; height: 16px; color: #02665e; }
+.page .card svg[data-kind] { max-height: 200px; } .page .card > :first-child { margin-top: auto; }
+/* On the dark land, where the road into the picture starts. */
+.go { position: absolute; left: 18px; bottom: 12px; display: inline-flex; align-items: center; gap: 7px; height: 32px; padding: 0 11px; border-radius: 6px; background: #fff; color: #02665e; font-size: 14px; font-weight: 650; transition: background .2s; }
+.go svg { width: 16px; height: 16px; transition: transform .2s; } .card:hover .go { background: #c9ecdf; } .card:hover .go svg { transform: translateX(3px); }
+.page .card[data-rest] *, .page .card[data-rest] *::before, .page .card[data-rest] *::after { animation-play-state: paused !important; }
+@keyframes along { 0% { transform: translateX(-90px); } 60%, 100% { transform: translateX(1900px); } }
+@media (min-width: 900px) {
+  .road { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 30px 0; }
+  /* The road runs on through the space between two cards. */
+  .road li:nth-child(odd):not(:last-child) { padding-right: 20px; } .road li:nth-child(odd):not(:last-child) .stop { margin-right: -20px; }
+  .road li:nth-child(odd):last-child { grid-column: 1 / -1; }
+  .road li:nth-child(even)::before { display: none; } .road li + li::before { top: -30px; height: 30px; }
+}
+@container (min-width: 700px) {
+  .page .card { min-height: 220px; } .page .card .words { align-self: flex-start; padding: 24px 12px 60px 24px; } .page .card h2 { font-size: 24px; } .page .card svg[data-kind] { max-height: 262px; } .go { left: 24px; bottom: 14px; }
+}
+@media (prefers-reduced-motion: reduce) { .page * { transition: none !important; } .way::after { display: none; } }

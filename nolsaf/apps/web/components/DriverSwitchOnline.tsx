@@ -10,7 +10,7 @@ export default function DriverSwitchOnline({ className = "" }: { className?: str
           <Power className="h-4 w-4" />
         </div>
         <div className="flex-1 text-left">
-          <div className="font-medium text-gray-900">You&apos;re now live — available to accept rides</div>
+          <div className="font-medium text-gray-900">You&apos;re now live, available to accept rides</div>
           <div className="mt-1 text-xs text-gray-700">Drive safely, keep your documents ready, and follow local traffic laws.</div>
         </div>
       </div>

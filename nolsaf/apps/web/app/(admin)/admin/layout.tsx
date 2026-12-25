@@ -11,11 +11,14 @@ import LayoutFrame from "@/components/LayoutFrame";
 import AdminNotificationListener from "@/components/AdminNotificationListener";
 import AdminReconcileAlertCard from "@/components/AdminReconcileAlertCard";
 import AdminOperationalFooter from "@/components/AdminOperationalFooter";
-import AdminNotificationDrawer from "@/components/AdminNotificationDrawer";
 import FinanceGrantPanel from "@/components/FinanceGrantPanel";
 export default function AdminLayout({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  // The slim menu opens over the page while the mouse rests on it.
+  const [floating, setFloating] = useState(false);
+  const restRef = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(restRef.current), []);
   const mainRef = useRef<HTMLDivElement | null>(null);
   const sidebarRef = useRef<HTMLDivElement | null>(null);
   const syncingRef = useRef(false);
@@ -26,6 +29,11 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
     window.addEventListener("toggle-admin-sidebar", handler as EventListener);
     return () => window.removeEventListener("toggle-admin-sidebar", handler as EventListener);
   }, []);
+
+  // On a phone the menu covers the page, so choosing a page closes it.
+  useEffect(() => {
+    if (window.matchMedia("(max-width: 767px)").matches) setSidebarOpen(false);
+  }, [pathname]);
 
   // One-way scroll sync: scrolling the main content should also scroll the sidebar.
   // Scrolling the sidebar should NOT affect the main content.
@@ -72,10 +80,7 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
       <WorkspaceTransition />
       <AdminNotificationListener />
       <AdminReconcileAlertCard />
-      <AdminNotificationDrawer />
-      {/* Full-width header. Fixed, and taller than the old bar because it carries
-          an identity row plus a primary tab row (see AdminSiteHeader). The
-          top-40 / pt-40 offsets below are measured against it. */}
+      {/* Fixed, one row. The 4.5rem offsets below are measured against it (see AdminSiteHeader). */}
       <AdminSiteHeader />
       {/* Keep the verification modal available globally without adding a banner to every admin page. */}
       <FinanceGrantPanel showTrigger={false} />
@@ -87,14 +92,9 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
           onClick={() => setSidebarOpen(false)}
         />
         <aside
-          className={`absolute left-3 top-3 bottom-3 w-[18.5rem] max-w-[85vw] bg-[#082f2a] text-white border border-emerald-950/70 rounded-lg overflow-hidden shadow-[0_14px_34px_rgba(8,47,42,0.18)] transition-transform duration-300 ease-out ${sidebarOpen ? "translate-x-0" : "-translate-x-[110%]"}`}
+          className={`absolute left-3 top-3 bottom-3 w-60 max-w-[85vw] bg-[#063f3a] text-white border border-solid border-[#1d5b53] rounded-lg overflow-hidden shadow-[0_14px_34px_rgba(8,47,42,0.18)] transition-transform duration-300 ease-out ${sidebarOpen ? "translate-x-0" : "-translate-x-[110%]"}`}
         >
-          <div className="min-h-[5rem] flex items-center px-4 border-0 border-b border-solid border-white/10">
-            <div className="text-base font-bold tracking-[-0.01em] text-white">Admin</div>
-          </div>
-          <div className="px-2.5 py-3 overflow-y-auto h-[calc(100%-5rem)]">
-            <AdminNav variant="dark" collapsed={false} />
-          </div>
+          <AdminNav />
         </aside>
       </div>
 
@@ -107,16 +107,21 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
           {/* Sidebar inside the frame container on md+; collapsed shows icons only */}
           <aside
             ref={sidebarRef}
-            className={`box-border absolute left-3 top-40 text-white border border-emerald-950/70 transition-all duration-300 ease-in-out hidden md:flex md:flex-col ${sidebarOpen ? "w-56 px-2.5 py-3" : "w-20 px-2 py-3"} bg-[#082f2a] h-[calc(100vh-10rem)] overflow-hidden rounded-lg shadow-[0_14px_34px_rgba(8,47,42,0.18)]`}
+            onPointerEnter={(e) => {
+              if (sidebarOpen || e.pointerType !== "mouse") return;
+              restRef.current = window.setTimeout(() => setFloating(true), 160);
+            }}
+            onPointerLeave={() => { window.clearTimeout(restRef.current); setFloating(false); }}
+            // No left value on purpose: the menu then starts at the container's own content edge, which is
+            // where the top bar starts, at every screen width.
+            className={`absolute top-[4.5rem] z-30 box-border hidden h-[calc(100vh-5.25rem)] overflow-hidden rounded-lg border border-solid border-[#1d5b53] bg-[#063f3a] text-white transition-[width,box-shadow] duration-300 ease-[cubic-bezier(.2,.8,.2,1)] md:block ${sidebarOpen || floating ? "w-[200px]" : "w-[52px]"} ${floating && !sidebarOpen ? "shadow-[0_18px_40px_rgba(4,34,30,0.35)]" : ""}`}
           >
-            <div className="flex min-h-0 flex-1 flex-col">
-              <AdminNav variant="dark" collapsed={!sidebarOpen} />
-            </div>
+            <AdminNav slim={!sidebarOpen && !floating} floating={floating && !sidebarOpen} />
           </aside>
 
           {/* Main content: match Owner spacing and styling (no extra border/bg) */}
-          <div className={`min-w-0 max-w-full overflow-x-hidden pt-40 transition-all duration-300 ease-in-out ${sidebarOpen ? 'owner-content-gap' : 'md:ml-20'}`}>
-            <div className="admin-workspace-surface box-border relative flex h-[calc(100vh-10rem)] w-full min-w-0 max-w-full flex-col overflow-hidden">
+          <div className={`min-w-0 max-w-full overflow-x-hidden pt-[4.5rem] transition-all duration-300 ease-in-out ${sidebarOpen ? 'md:ml-[212px]' : 'md:ml-16'}`}>
+            <div className="admin-workspace-surface box-border relative flex h-[calc(100vh-4.5rem)] w-full min-w-0 max-w-full flex-col overflow-hidden">
               <div ref={mainRef} className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden">
                 <main className="min-w-0 overflow-x-hidden">
                   <div className="w-full min-w-0 overflow-x-hidden">

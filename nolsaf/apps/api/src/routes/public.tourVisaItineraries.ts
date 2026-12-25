@@ -1,11 +1,20 @@
 import { Router } from "express";
 import { prisma } from "@nolsaf/prisma";
+import { rateLimitWithRedis as rateLimit } from "../lib/redisRateLimitStore.js";
 import { parseTourVisaVerificationToken } from "../lib/tourVisaVerification.js";
 import { buildVisaItineraryModel } from "../lib/tourVisaItinerary.js";
 
 const router = Router();
 
-router.get("/:token", async (req, res) => {
+const verifyLimiter = rateLimit({
+  windowMs: 60_000,
+  limit: 120,
+  standardHeaders: "draft-7",
+  legacyHeaders: false,
+  message: { ok: false, error: "Too many verification attempts. Please wait a moment and try again." },
+});
+
+router.get("/:token", verifyLimiter, async (req, res) => {
   try {
     const bookingId = parseTourVisaVerificationToken(req.params.token);
     if (!bookingId) return res.status(404).json({ verified: false, error: "Document not found" });
@@ -44,7 +53,7 @@ router.get("/:token", async (req, res) => {
       ? booking.operatorSnapshot as Record<string, any>
       : {};
 
-    res.setHeader("Cache-Control", "public, max-age=60, must-revalidate");
+    res.setHeader("Cache-Control", "no-store");
     return res.json({
       // An open case still means the booking exists; the page says it is under review.
       verified: documentStatus !== "CANCELLED",

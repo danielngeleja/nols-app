@@ -27,7 +27,10 @@ vi.mock("../lib/salesLeaderboard.js", () => ({ clearBoardCache: vi.fn() }));
 vi.mock("../lib/salesPartnerContract.js", () => ({
   finalizeAcceptedSalesContractFields: vi.fn(), generateSalesContractPdf: vi.fn(), renderSalesContract: vi.fn(), sha256: vi.fn(),
 }));
-vi.mock("../lib/publicLinkSecrets.js", () => ({ publicLinkSigningSecret: () => "test-secret" }));
+vi.mock("../lib/publicLinkSecrets.js", async (original) => {
+  process.env.PUBLIC_LINK_TOKEN_SECRET = "test-secret";
+  return original();
+});
 vi.mock("../middleware/auth.js", () => ({
   requireAuth: (req: any, _res: any, next: any) => { req.user = { id: 7, role: "ADMIN" }; next(); },
   requireRole: () => (_req: any, _res: any, next: any) => next(),

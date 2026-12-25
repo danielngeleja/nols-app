@@ -1,301 +1,100 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import apiClient from "@/lib/apiClient";
-import { Search, XCircle, X, FileX, Clock, CheckCircle, AlertCircle, TrendingUp, BedDouble, Map } from "lucide-react";
-import CancellationTableRow from "@/components/admin/CancellationTableRow";
-import TourCancellationPanel from "@/components/admin/TourCancellationPanel";
+import { useCallback, useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import { BedDouble, Check, ChevronRight, Mountain, RefreshCw, Search, TriangleAlert, X } from "lucide-react";
+import api from "@/lib/apiClient";
+import { Pager } from "@/components/admin/reports/NoLSAFReportsFrame";
+import PageProblem from "@/components/ui/PageProblem";
+import { ENDS, ROAD, cash, isLate, nameOf, since, type Desk, type Row, type Service, type Step } from "./model";
+import { Waiting } from "./parts";
+import css from "./cancellations.module.css";
 
-const api = apiClient;
+type Asked = { service: Service; step: Step | null; q: string; page: number };
+const SERVICES: Array<[Service, string]> = [["all", "All"], ["stays", "Stays"], ["tours", "Tours"]];
 
-type Row = {
-  id: number;
-  status: string;
-  bookingCode: string;
-  createdAt: string;
-  updatedAt: string;
-  policyEligible: boolean;
-  policyRefundPercent: number | null;
-  policyRule: string | null;
-  user: { id: number; name: string | null; email: string | null; phone: string | null };
-  booking: {
-    checkIn: string;
-    checkOut: string;
-    totalAmount: number;
-    status: string;
-    property: { title: string; regionName?: string | null; city?: string | null; district?: string | null };
-  };
-};
+export default function CancellationsPage() {
+  const [data, setData] = useState<Desk | null>(null);
+  const [asked, setAsked] = useState<Asked | null>(null);
+  const [typed, setTyped] = useState("");
+  const [busy, setBusy] = useState(true);
+  const [failed, setFailed] = useState<unknown>(null);
+  const turn = useRef(0);
 
-type CancellationService = "accommodations" | "tours";
-
-function ServiceTabs({ service, onChange }: { service: CancellationService; onChange: (service: CancellationService) => void }) {
-  return (
-    <div className="mx-auto mt-5 w-full max-w-3xl rounded-xl border border-slate-200 bg-slate-100 p-1.5">
-      <div className="grid gap-2 sm:grid-cols-2" role="tablist" aria-label="Cancellation service">
-        <button type="button" role="tab" aria-selected={service === "accommodations"} onClick={() => onChange("accommodations")} className={`flex items-center justify-center gap-2 rounded-lg border px-4 py-2.5 text-sm font-semibold transition ${service === "accommodations" ? "border-[#02665e] bg-[#02665e] text-white shadow-sm" : "border-transparent bg-transparent text-slate-600 hover:bg-white hover:text-slate-900"}`}><BedDouble className="h-4 w-4" />Accommodation</button>
-        <button type="button" role="tab" aria-selected={service === "tours"} onClick={() => onChange("tours")} className={`flex items-center justify-center gap-2 rounded-lg border px-4 py-2.5 text-sm font-semibold transition ${service === "tours" ? "border-[#02665e] bg-[#02665e] text-white shadow-sm" : "border-transparent bg-transparent text-slate-600 hover:bg-white hover:text-slate-900"}`}><Map className="h-4 w-4" />Tour packages</button>
-      </div>
-    </div>
-  );
-}
-
-export default function AdminCancellationsPage() {
-  const [service, setService] = useState<CancellationService>("accommodations");
-  const [items, setItems] = useState<Row[]>([]);
-  const [status, setStatus] = useState<string>("");
-  const [q, setQ] = useState("");
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-
-  const stats = useMemo(() => {
-    const submitted = items.filter((i) => i.status === "SUBMITTED").length;
-    const reviewing = items.filter((i) => i.status === "REVIEWING").length;
-    const processing = items.filter((i) => ["APPROVED", "REFUND_PENDING"].includes(i.status)).length;
-    const refunded = items.filter((i) => i.status === "REFUNDED").length;
-    const rejected = items.filter((i) => i.status === "REJECTED").length;
-    return { total: items.length, submitted, reviewing, processing, refunded, rejected };
-  }, [items]);
-
-  const filtered = useMemo(() => items, [items]);
-
-  async function load() {
-    setLoading(true);
-    setError(null);
-    try {
-      const res = await api.get("/api/admin/cancellations", { params: { status: status || undefined, q: q || undefined } });
-      setItems(res.data.items || []);
-    } catch (e: any) {
-      setError(e?.response?.data?.error || "Failed to load cancellations");
-    } finally {
-      setLoading(false);
-    }
-  }
-
+  // Older links open this page on tours.
   useEffect(() => {
-    if (new URLSearchParams(window.location.search).get("service") === "tours") setService("tours");
-    void load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    const service = new URLSearchParams(window.location.search).get("service");
+    setAsked({ service: service === "tours" || service === "stays" ? service : "all", step: null, q: "", page: 1 });
   }, []);
+  const load = useCallback(async () => {
+    if (!asked) return;
+    const mine = ++turn.current;
+    setBusy(true);
+    try {
+      const { service, step, q, page } = asked;
+      const answer = await api.get<Desk>("/api/admin/cancellations", { params: { service, step: step ?? undefined, q: q || undefined, page } });
+      if (mine !== turn.current) return;
+      setData(answer.data);
+      setFailed(null);
+    } catch (error) {
+      if (mine === turn.current) setFailed(error);
+    } finally {
+      if (mine === turn.current) setBusy(false);
+    }
+  }, [asked]);
+  useEffect(() => { void load(); }, [load]);
+  // Search runs after a short pause, not on every key.
+  useEffect(() => {
+    const wait = window.setTimeout(() => setAsked((now) => (!now || now.q === typed.trim() ? now : { ...now, q: typed.trim(), page: 1 })), 350);
+    return () => window.clearTimeout(wait);
+  }, [typed]);
 
-  const selectService = (nextService: CancellationService) => {
-    setService(nextService);
-    const url = nextService === "tours" ? "/admin/cancellations?service=tours" : "/admin/cancellations";
-    window.history.replaceState(null, "", url);
+  if (!data || !asked) return failed ? <PageProblem what="cancellations" cause={failed} onRetry={load} /> : <Waiting text="Reading the cancellations" />;
+
+  const pick = (next: Partial<Asked>) => setAsked((now) => now && { ...now, page: 1, ...next });
+  const service = (next: Service) => { pick({ service: next, step: null }); window.history.replaceState(null, "", next === "all" ? window.location.pathname : `?service=${next}`); };
+  const owed = Object.entries(data.owed).map(([currency, amount]) => cash(amount, currency)).join(" + ");
+  const node = ({ key, label, Icon }: (typeof ROAD)[number]) => {
+    const count = data.steps[key], on = asked.step === key;
+    return <li key={key} data-none={count ? undefined : ""} data-owed={key === "refund" && count ? "" : undefined}><button type="button" disabled={!count && !on} aria-pressed={on} onClick={() => pick({ step: on ? null : key })}><i aria-hidden><Icon /></i><b>{count}</b><span>{label}</span>{key === "refund" && owed && <small>{owed}</small>}</button></li>;
   };
-
-  const header = (
-    <div className="rounded-2xl border border-gray-200 bg-white p-4 shadow-sm sm:p-6">
-      <div className="flex flex-col items-center text-center">
-        <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-xl bg-gradient-to-br from-red-50 to-red-100"><FileX className="h-6 w-6 text-red-600" /></div>
-        <h1 className="text-2xl font-bold text-gray-900">Cancellation Management</h1>
-        <p className="mt-1 max-w-2xl text-sm text-gray-500">Select a service below, then review its requests, evidence, decisions, and refunds in one workspace.</p>
-      </div>
-      <ServiceTabs service={service} onChange={selectService} />
-    </div>
-  );
-
-  if (service === "tours") {
-    return <div className="space-y-5 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">{header}<TourCancellationPanel /></div>;
-  }
-
   return (
-    <div className="space-y-6 w-full min-w-0">
-      {header}
+    <div className={css.page}>
+      <section className={css.card} aria-busy={busy}>
+        <header className={css.head}>
+          <h1>Cancellations</h1>
+          <div className={css.pick} role="group" aria-label="Which bookings">{SERVICES.map(([key, label]) => <button key={key} type="button" aria-pressed={asked.service === key} onClick={() => service(key)}>{label}<em>{key === "all" ? data.services.stays + data.services.tours : data.services[key]}</em></button>)}</div>
+          <button type="button" onClick={() => void load()} disabled={busy} aria-label="Read again" title="Read again"><RefreshCw aria-hidden className={busy ? css.turning : undefined} /></button>
+        </header>
+        {Boolean(failed) && <p className={css.wrong} role="alert"><TriangleAlert aria-hidden />Could not read again. This is what we had before.</p>}
+        <div className={css.road}><ol>{ROAD.map(node)}</ol><ul>{ENDS.map(node)}</ul></div>
+      </section>
 
-      {/* Stats Cards */}
-      <div className="grid grid-cols-2 lg:grid-cols-6 gap-4">
-        <div className="bg-white rounded-lg border border-gray-200 p-4 shadow-sm transition-all duration-300 hover:shadow-lg hover:border-blue-300 hover:-translate-y-1 group">
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="text-xs font-medium text-gray-500 uppercase tracking-wider">Total</p>
-              <p className="text-2xl font-bold text-gray-900 mt-1">{stats.total}</p>
-            </div>
-            <div className="h-12 w-12 rounded-full bg-gradient-to-br from-gray-50 to-gray-100 flex items-center justify-center group-hover:scale-110 transition-transform">
-              <FileX className="h-6 w-6 text-gray-600" />
-            </div>
-          </div>
-        </div>
-        <div className="bg-white rounded-lg border border-gray-200 p-4 shadow-sm transition-all duration-300 hover:shadow-lg hover:border-slate-300 hover:-translate-y-1 group">
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="text-xs font-medium text-gray-500 uppercase tracking-wider">Submitted</p>
-              <p className="text-2xl font-bold text-slate-700 mt-1">{stats.submitted}</p>
-            </div>
-            <div className="h-12 w-12 rounded-full bg-gradient-to-br from-slate-50 to-slate-100 flex items-center justify-center group-hover:scale-110 transition-transform">
-              <Clock className="h-6 w-6 text-slate-600" />
-            </div>
-          </div>
-        </div>
-        <div className="bg-white rounded-lg border border-gray-200 p-4 shadow-sm transition-all duration-300 hover:shadow-lg hover:border-amber-300 hover:-translate-y-1 group">
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="text-xs font-medium text-gray-500 uppercase tracking-wider">Reviewing</p>
-              <p className="text-2xl font-bold text-amber-700 mt-1">{stats.reviewing}</p>
-            </div>
-            <div className="h-12 w-12 rounded-full bg-gradient-to-br from-amber-50 to-amber-100 flex items-center justify-center group-hover:scale-110 transition-transform">
-              <AlertCircle className="h-6 w-6 text-amber-600" />
-            </div>
-          </div>
-        </div>
-        <div className="bg-white rounded-lg border border-gray-200 p-4 shadow-sm transition-all duration-300 hover:shadow-lg hover:border-blue-300 hover:-translate-y-1 group">
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="text-xs font-medium text-gray-500 uppercase tracking-wider">Refund Queue</p>
-              <p className="text-2xl font-bold text-blue-700 mt-1">{stats.processing}</p>
-            </div>
-            <div className="h-12 w-12 rounded-full bg-gradient-to-br from-blue-50 to-blue-100 flex items-center justify-center group-hover:scale-110 transition-transform">
-              <TrendingUp className="h-6 w-6 text-blue-600" />
-            </div>
-          </div>
-        </div>
-        <div className="bg-white rounded-lg border border-gray-200 p-4 shadow-sm transition-all duration-300 hover:shadow-lg hover:border-emerald-300 hover:-translate-y-1 group">
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="text-xs font-medium text-gray-500 uppercase tracking-wider">Refunded</p>
-              <p className="text-2xl font-bold text-emerald-700 mt-1">{stats.refunded}</p>
-            </div>
-            <div className="h-12 w-12 rounded-full bg-gradient-to-br from-emerald-50 to-emerald-100 flex items-center justify-center group-hover:scale-110 transition-transform">
-              <CheckCircle className="h-6 w-6 text-emerald-600" />
-            </div>
-          </div>
-        </div>
-        <div className="bg-white rounded-lg border border-gray-200 p-4 shadow-sm transition-all duration-300 hover:shadow-lg hover:border-red-300 hover:-translate-y-1 group">
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="text-xs font-medium text-gray-500 uppercase tracking-wider">Rejected</p>
-              <p className="text-2xl font-bold text-red-700 mt-1">{stats.rejected}</p>
-            </div>
-            <div className="h-12 w-12 rounded-full bg-gradient-to-br from-red-50 to-red-100 flex items-center justify-center group-hover:scale-110 transition-transform">
-              <XCircle className="h-6 w-6 text-red-600" />
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Search and Filters */}
-      <div className="bg-white rounded-lg border border-gray-200 p-4 shadow-sm">
-        <div className="flex flex-col gap-4 w-full max-w-full">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 w-full max-w-full">
-            {/* Search Box */}
-            <div className="relative w-full min-w-0 sm:col-span-2 lg:col-span-2">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400" />
-              <input
-                type="text"
-                className="w-full pl-10 pr-10 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-[#02665e] focus:border-[#02665e] outline-none text-sm max-w-full box-border"
-                placeholder="Search by code or request id"
-                value={q}
-                onChange={(e) => setQ(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    e.preventDefault();
-                    load();
-                  }
-                }}
-              />
-              {q && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setQ("");
-                    load();
-                  }}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 transition-colors"
-                  aria-label="Clear search"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              )}
-            </div>
-
-            {/* Status Filter */}
-            <div className="w-full min-w-0">
-              <label htmlFor="status-filter" className="sr-only">
-                Filter by status
-              </label>
-              <select
-                id="status-filter"
-                aria-label="Filter by status"
-                value={status}
-                onChange={(e) => setStatus(e.target.value)}
-                className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-[#02665e] focus:border-[#02665e] outline-none text-sm bg-white max-w-full box-border"
-              >
-                <option value="">All statuses</option>
-                <option value="SUBMITTED">Submitted</option>
-                <option value="REVIEWING">Reviewing</option>
-                <option value="NEED_INFO">Need info</option>
-                <option value="APPROVED">Approved</option>
-                <option value="REFUND_PENDING">Refund pending</option>
-                <option value="REFUNDED">Refunded</option>
-                <option value="REJECTED">Rejected</option>
-              </select>
-            </div>
-
-            {/* Apply Button */}
-            <div className="w-full min-w-0">
-              <button
-                type="button"
-                onClick={() => load()}
-                className="w-full rounded-lg bg-[#02665e] px-4 py-2 text-sm font-semibold text-white hover:bg-[#014d47] transition-all shadow-sm hover:shadow-md active:scale-[0.98]"
-              >
-                Apply
-              </button>
-            </div>
-          </div>
-          <div className="text-xs text-gray-500 flex items-center gap-1">
-            <AlertCircle className="h-3 w-3" />
-            <span>Tip: Click a row to open details and message the customer.</span>
-          </div>
-        </div>
-
-        {error && (
-          <div className="mt-4 p-3 bg-red-50 border border-red-200 rounded-lg text-sm font-semibold text-red-700 flex items-center gap-2">
-            <XCircle className="h-4 w-4" />
-            {error}
-          </div>
-        )}
-      </div>
-
-      {/* Table */}
-      <div className="bg-white rounded-lg border border-gray-200 shadow-sm overflow-hidden">
-        {loading ? (
-          <div className="p-12 text-center">
-            <div className="inline-block animate-spin rounded-full h-8 w-8 border-b-2 border-[#02665e]"></div>
-            <p className="mt-4 text-sm text-gray-500">Loading cancellation requests...</p>
-          </div>
-        ) : filtered.length === 0 ? (
-          <div className="p-12 text-center">
-            <div className="mx-auto h-16 w-16 rounded-full bg-gray-100 flex items-center justify-center mb-4">
-              <FileX className="h-8 w-8 text-gray-400" />
-            </div>
-            <h3 className="text-lg font-semibold text-gray-900">No cancellation requests found</h3>
-            <p className="mt-2 text-sm text-gray-500">Try adjusting your filters or search terms.</p>
-          </div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full">
-              <thead className="bg-gray-50 border-b border-gray-200">
-                <tr>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Request</th>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Customer</th>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Booking</th>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Policy</th>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Status</th>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Submitted</th>
-                  <th className="px-6 py-3 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="bg-white divide-y divide-gray-200">
-                {filtered.map((r) => (
-                  <CancellationTableRow key={r.id} row={r} />
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
+      <section className={`${css.card} ${css.list}`} aria-busy={busy}>
+        <header>
+          <h2>{asked.step ? nameOf(asked.step) : "Every request"}</h2><p aria-live="polite">{data.found}</p>
+          {asked.step && <button type="button" onClick={() => pick({ step: null })}>Show all<X aria-hidden /></button>}
+          <label><Search aria-hidden /><input type="search" value={typed} onChange={(event) => setTyped(event.target.value)} placeholder="Code, guest or place" aria-label="Search cancellations" /></label>
+        </header>
+        {data.items.length === 0 ? <p className={css.empty}><Check aria-hidden />{asked.q ? "Nothing matches that search" : asked.step ? "Nothing here" : "Nobody has asked to cancel"}</p> : <ul>{data.items.map((row) => <Line key={row.href} row={row} />)}</ul>}
+        <Pager page={data.page} total={data.found} name="Cancellations" onPage={(page) => pick({ page })} />
+      </section>
     </div>
   );
 }
 
-
+function Line({ row }: { row: Row }) {
+  const over = !ROAD.slice(0, 4).some(({ key }) => key === row.step), late = isLate(row.step, row.movedAt), at = ROAD.findIndex(({ key }) => key === row.step), Icon = row.service === "tours" ? Mountain : BedDouble;
+  return (
+    <li>
+      <Link href={row.href} data-late={late || undefined} data-over={over || undefined}>
+        <i className={css.kind} title={row.service === "tours" ? "Tour" : "Stay"} aria-hidden><Icon /></i>
+        <span className={css.who}><b>{row.title}</b><span>{[row.who, row.code].filter(Boolean).join(" · ")}</span></span>
+        <span className={css.where}><span className={css.dots} data-stopped={at < 0 || undefined} aria-hidden>{ROAD.filter(({ key }) => key !== "guest").map(({ key }) => <i key={key} data-on={at >= ROAD.findIndex((one) => one.key === key) || undefined} />)}</span><b>{nameOf(row.step)}</b></span>
+        <span className={css.much}>{row.money != null ? <b>{cash(row.money, row.currency)}</b> : row.percent != null && <b>{row.percent}% back</b>}</span>
+        <span className={css.wait}><b>{since(row.movedAt)}</b>{over ? "ago" : late ? "late" : "waiting"}</span>
+        <ChevronRight aria-hidden />
+      </Link>
+    </li>
+  );
+}

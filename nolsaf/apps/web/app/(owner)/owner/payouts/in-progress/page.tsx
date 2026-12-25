@@ -5,6 +5,7 @@ import Link from "next/link";
 import { Loader2 } from "lucide-react";
 import { PayoutRow } from "@/components/owner-payouts/PayoutList";
 import { STAGES, formatTzs, sum, useNow, useOwnerPayouts, type PayoutStage } from "@/components/owner-payouts/shared";
+import PageProblem from "@/components/ui/PageProblem";
 
 const FILTERS: Array<{ key: string; label: string; stages: PayoutStage[] }> = [
   { key: "all", label: "All", stages: ["UNLOCKING", "WAITING", "READY", "ON_HOLD", "PROCESSING", "SENDING", "UNDER_REVIEW"] },
@@ -15,7 +16,7 @@ const FILTERS: Array<{ key: string; label: string; stages: PayoutStage[] }> = [
 ];
 
 export default function PayoutsInProgressPage() {
-  const { payouts, enabled, loading, error } = useOwnerPayouts();
+  const { payouts, enabled, loading, error, reload } = useOwnerPayouts();
   const now = useNow();
   const [filter, setFilter] = useState("all");
 
@@ -35,7 +36,7 @@ export default function PayoutsInProgressPage() {
       </div>
     );
   }
-  if (error) return <p className="m-0 rounded-lg border border-solid border-rose-200 bg-rose-50 px-5 py-4 text-sm text-rose-800">{error}</p>;
+  if (error) return <PageProblem what="page" title="Your payouts did not open" kind="offline" onRetry={reload} />;
   if (!enabled) {
     return (
       <p className="m-0 rounded-lg border border-solid border-slate-200 bg-white px-5 py-6 text-sm text-slate-600">

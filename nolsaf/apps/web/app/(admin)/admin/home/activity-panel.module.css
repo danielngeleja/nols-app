@@ -1,0 +1,84 @@
+/* Map, money and counts in one panel. Green is bookings and money; orange is work that waits. */
+.panel, .panel * { box-sizing: border-box; }
+.panel { container-type: inline-size; overflow: hidden; border: 1px solid #cfe2dc; border-radius: 8px; background: #fff; color: #10221f; font-size: 13px; }
+.panel ul { margin: 0; padding: 0; list-style: none; }
+.panel a { color: inherit; text-decoration: none; }
+.panel b { font-weight: 600; font-variant-numeric: tabular-nums; }
+.panel a:focus-visible, .panel button:focus-visible { outline: 2px solid #02665e; outline-offset: -2px; border-radius: 6px; }
+.panel h2 { margin: 0 0 10px; font-size: 14px; font-weight: 600; line-height: 1.4; }
+.panel h2 span { margin-left: 4px; color: #566b65; font-size: 12px; font-weight: 400; }
+.halves { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); }
+.half { display: flex; flex-direction: column; min-width: 0; padding: 14px 18px 12px; }
+.half + .half { border-left: 1px solid #d3e4de; }
+.quiet { margin: 0; color: #566b65; }
+
+.places { position: relative; display: grid; flex: 1; grid-template-columns: minmax(0, 262px) minmax(128px, 210px); align-items: center; justify-content: space-evenly; gap: 28px; }
+.map { display: block; width: 100%; height: auto; overflow: visible; }
+.map > path { fill: none; stroke: #c5ddd5; stroke-width: 4; stroke-linecap: round; }
+.map circle { fill: #02665e; fill-opacity: 0.72; stroke: #fff; stroke-width: 1; transition: fill-opacity 0.3s; }
+.map circle[data-waiting] { fill: #c2410c; }
+.map circle[data-now] { fill-opacity: 1; }
+.places li a { display: flex; align-items: center; justify-content: space-between; gap: 8px; height: 32px; padding: 0 10px; border-left: 2px solid transparent; border-radius: 0 6px 6px 0; transition: background-color 0.25s, border-color 0.25s; }
+.places li span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.places li svg { flex: none; width: 14px; height: 14px; }
+.places a[data-now] { border-left-color: #02665e; background: #f3faf7; }
+.places a[data-waiting] { color: #a8400f; font-weight: 600; }
+.places a[data-waiting][data-now] { border-left-color: #c2410c; background: #fdf5f0; }
+.wires { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.wires path { fill: none; stroke: #02665e; stroke-width: 1.5; stroke-dasharray: 1; animation: reach 0.6s ease-out; }
+.wires[data-waiting] path { stroke: #c2410c; }
+.note { display: flex; gap: 14px; min-height: 18px; margin: 8px 0 0; color: #40564f; font-size: 12px; line-height: 18px; white-space: nowrap; }
+.note span { overflow: hidden; color: #566b65; text-overflow: ellipsis; }
+
+.flow { display: grid; grid-template-columns: max-content minmax(40px, 1fr) max-content; margin: auto 0; }
+.flow li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-right: 10px; color: #40564f; white-space: nowrap; }
+.flow li b { color: #10221f; }
+.flow li[data-quiet] { color: #7d918b; }
+/* Its height is set in pixels by the page: a percentage here lets some browsers follow the drawing's own shape. */
+.flow > svg { display: block; align-self: start; width: 100%; min-width: 0; overflow: visible; }
+.flow > svg path { fill: none; stroke: #dfebe7; vector-effect: non-scaling-stroke; transition: stroke-width 0.7s cubic-bezier(0.2, 0.8, 0.2, 1), stroke 0.5s; }
+.flow > svg path[data-earned] { stroke: #02665e; }
+.flow > svg .light { stroke: #bdf3e3; stroke-width: 2; stroke-dasharray: 7 90; animation: run 3s linear infinite; }
+.end { display: flex; align-items: center; min-width: 0; padding-left: 12px; }
+.end a, .end button { display: flex; padding: 4px; border: 0; background: none; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+.end a { flex-direction: column; }
+.end a b { font-size: 19px; line-height: 1.3; }
+.end a span { display: inline-flex; align-items: center; gap: 4px; color: #02665e; font-size: 12px; }
+.end a svg { width: 13px; height: 13px; transition: transform 0.2s; }
+.end a:hover svg { transform: translateX(3px); }
+.end button { align-items: center; gap: 10px; color: #566b65; font-size: 12px; }
+.end button b { display: block; color: #10221f; font-size: 14px; }
+.end button i { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; background: #063f3a; color: #bdf3e3; transition: background-color 0.2s; }
+.end button:hover i { background: #0f5049; }
+.end button i svg { width: 18px; height: 18px; }
+
+.counts { display: flex; margin: 0; border-top: 1px solid #d3e4de; }
+.counts div { display: flex; flex: 1; align-items: baseline; gap: 7px; min-width: 0; padding: 9px 18px; }
+.counts dd { margin: 0; font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.counts dd[data-quiet] { color: #7d918b; }
+.counts dt { overflow: hidden; color: #566b65; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.counts i { display: inline-block; width: 7px; height: 7px; margin-left: 6px; border-radius: 50%; background: #5fd6b4; animation: glow 2.4s ease-in-out infinite; }
+
+@keyframes reach { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes run { to { stroke-dashoffset: -97; } }
+@keyframes glow { 50% { opacity: 0.35; } }
+
+@container (max-width: 819px) {
+  .halves { grid-template-columns: minmax(0, 1fr); }
+  .half + .half { border-top: 1px solid #d3e4de; border-left: 0; }
+  .counts { display: grid; grid-template-columns: 1fr 1fr; padding: 4px 0; }
+}
+@container (max-width: 479px) {
+  .half { padding: 12px 14px 10px; }
+  .places { grid-template-columns: minmax(0, 1fr) minmax(0, 132px); gap: 14px; }
+  .places li a { padding: 0 6px 0 8px; }
+  .note { flex-direction: column; gap: 0; }
+  .note, .note span { white-space: normal; }
+  .flow { font-size: 12px; }
+  .end { padding-left: 6px; }
+  .end a b { font-size: 16px; }
+  .end button { gap: 7px; }
+  .end button i { width: 36px; height: 36px; }
+  .counts div { gap: 5px; padding: 6px 0 6px 14px; }
+}
+@media (prefers-reduced-motion: reduce) { .wires path, .flow > svg .light, .counts i { animation: none; } .flow > svg .light { display: none; } }

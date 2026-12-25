@@ -9,6 +9,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { ChevronLeft, ChevronRight, Download, Loader2, Lock, RefreshCw, Trophy, Users } from "lucide-react";
 import apiClient from "@/lib/apiClient";
 import LeaderboardExclusionDialog from "@/components/admin/sales/LeaderboardExclusionDialog";
+import { plainCell } from "@/lib/csvText";
 
 type Breakdown = { confirmed: number; live: number; visits: number; flaggedVisits: number; revenuePoints: number; denials: number; reversalPoints: number };
 type Entry = {
@@ -112,7 +113,7 @@ export default function AdminSalesLeaderboardPage() {
       e.breakdown?.revenuePoints ?? "", e.breakdown?.denials ?? "", e.breakdown?.reversalPoints ?? "",
       e.target ?? "", (e.badges || []).map((b) => BADGE_TEXT[b] ?? b).join(" "), e.excludedReason ?? "",
     ]);
-    const csv = [head, ...rows].map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(",")).join("\n");
+    const csv = [head, ...rows].map((r) => r.map((v) => `"${plainCell(v).replace(/"/g, '""')}"`).join(",")).join("\n");
     const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
     const a = document.createElement("a");
     a.href = url;

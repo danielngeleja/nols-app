@@ -1,5 +1,6 @@
 import { prisma } from "@nolsaf/prisma";
 import { ask } from "./index";
+import { bigEventDetail } from "./bigEventAnswers";
 import { venueDetail } from "./venueAnswers";
 import { longStayDetail } from "./longStayAnswers";
 import { withoutTokens, type Lang } from "./placeAnswers";
@@ -43,6 +44,10 @@ export const JOURNEYS: Record<Journey, Step[]> = {
     ["How do I pay for a venue?", "Malipo ya ukumbi"], ["What if I cancel an event venue?", "Naweza kughairi ukumbi?"], ["Can I hire a venue for several days?", "Kukodi ukumbi siku kadhaa"],
     ["Is hiring a venue safe?", "Kukodi ukumbi ni salama?"], ["Group stay in {place}", "Malazi ya kikundi {place}"],
   ],
+  bigEvents: [
+    ["Which events are coming?", "Matukio gani yanakuja?"], ["Which nights should I book for the event?", "Nihifadhi usiku gani kwa tukio?"], ["Where do I get event tickets?", "Tiketi za tukio napata wapi?"],
+    STAYS_IN, PAY, CANCEL, RIDE_IN, ["Group stay in {place}", "Malazi ya kikundi {place}"], TOURS_IN,
+  ],
   tours: [TOURS_IN, ["How do I book a tour?", "Nawezaje kuhifadhi ziara?"], BEST_TIME, PAY, CANCEL, ["Do I need a visa?", "Nahitaji visa?"], STAYS_IN, RIDE_IN],
   transport: [RIDE_IN, ["How do I book a ride?", "Nawezaje kuhifadhi usafiri?"], PAY, STAYS_IN, TOURS_IN],
   group: [["Group stay in {place}", "Malazi ya kikundi {place}"], ["How much is a group stay?", "Bei ya malazi ya kikundi"], PAY, ["Event venues in {place}", "Ukumbi {place}"], RIDE_IN, TOURS_IN],
@@ -61,7 +66,7 @@ export const JOURNEYS: Record<Journey, Step[]> = {
 const PLACES = ["Dar es Salaam", "Zanzibar", "Arusha", "Dodoma"];
 
 const OF_ENTRY: Record<string, Journey> = {
-  tours: "tours", safari: "tours", transport: "transport", "group-stay": "group", "long-stay": "monthly", "event-hire": "events",
+  tours: "tours", safari: "tours", transport: "transport", "group-stay": "group", "long-stay": "monthly", "event-hire": "events", "event-stays": "bigEvents",
   "about-nolsaf": "company", "who-is-twiga": "company", "company-services": "company", "why-nolsaf": "company", "company-mission": "company", "company-values": "company", "company-story": "company", "company-where": "company", "company-work-with-us": "company",
   "booking-code": "account", "how-to-sign-in": "account", "account-login": "account", "forgot-password": "account", "booked-without-account": "account", "booking-status": "account",
 };
@@ -76,7 +81,7 @@ function keyOf(message: string, journey: Journey | null, audience: "customer" | 
   if (audience === "customer") {
     const words = readStayWords(message, places, now);
     const subject = subjectOf(text, words) ?? (journey === "account" || journey === "company" || journey === "owner" ? null : journey);
-    const detail = subject === "monthly" ? longStayDetail(text) : subject === "events" ? venueDetail(text) : -1;
+    const detail = subject === "monthly" ? longStayDetail(text) : subject === "events" ? venueDetail(text) : subject === "bigEvents" ? bigEventDetail(text) : -1;
     if (detail >= 0 && !words.place) return `${subject}:${detail}`;
     if (words.place) return `${subject ?? "stays"}:${words.place.name}`;
   }

@@ -15,6 +15,7 @@ import RouteChromeShell from "../components/RouteChromeShell";
 import RouteProgress from "../components/RouteProgress";
 import { OG_IMAGE, SITE_URL, buildRootJsonLd, seoKeywords } from "@/lib/seo";
 import { serializeJsonLd } from "@/lib/safeJsonLd";
+import { SPLASH_GLIDE } from "@/lib/splashGlide";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -86,6 +87,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
           suppressHydrationWarning
           dangerouslySetInnerHTML={{ __html: serializeJsonLd(jsonLd) }}
         />
+        <script nonce={nonce} suppressHydrationWarning dangerouslySetInnerHTML={{ __html: SPLASH_GLIDE }} />
         <GlobalAlertGuard />
         <PerformanceMeasureGuard />
         <Suspense fallback={null}>

@@ -17,6 +17,7 @@
  * rather than as a second payment.
  */
 
+import { moneyJobDone, moneyJobFailed } from "../lib/moneyJobs.js";
 import { findBatchesNeedingProcessing, processBatch } from "../services/payouts/batching.js";
 
 // Short, because this is the path money actually travels: an authorized batch
@@ -34,6 +35,7 @@ export function startDisbursementBatchWorker({ intervalMs = DEFAULT_INTERVAL_MS 
     if (running) return;
     running = true;
     try {
+      let broken = 0;
       const batchIds = await findBatchesNeedingProcessing(MAX_BATCHES_PER_PASS);
       for (const batchId of batchIds) {
         try {
@@ -52,10 +54,13 @@ export function startDisbursementBatchWorker({ intervalMs = DEFAULT_INTERVAL_MS 
         } catch (error) {
           // One bad batch must never stop the others from being processed.
           console.error(`[disbursement-batch] batch ${batchId} failed to process`, error);
+          broken += 1;
         }
       }
+      await moneyJobDone("payout-batches", broken ? `${broken} batch${broken === 1 ? "" : "es"} could not be sent` : null);
     } catch (error) {
       console.error("[disbursement-batch] worker failed", error);
+      await moneyJobFailed("payout-batches", error);
     } finally {
       running = false;
     }

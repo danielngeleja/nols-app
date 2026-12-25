@@ -20,7 +20,7 @@ type GroupStay = {
   checkIn: string | null;
   checkOut: string | null;
   status: string;
-  user: { id: number; name: string; email: string; phone: string | null } | null;
+  user: { id: number; name: string | null; email: string | null; phone: string | null } | null;
   confirmedProperty: { id: number; title: string; type: string; status: string } | null;
   createdAt: string;
   arrPickup?: boolean;

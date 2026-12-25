@@ -3,11 +3,13 @@
 import Link from "next/link";
 import Image from "next/image";
 import React, { useEffect, useState, useRef, useMemo } from "react";
-import { BarChart3, Building2, Calculator, ChevronDown, ChevronRight, Compass, Home, MapPin, Menu, PlusSquare, Users, X } from 'lucide-react';
+import { BarChart3, Building2, Calculator, CalendarDays, ChevronDown, ChevronRight, Compass, Home, MapPin, Menu, Users, X } from 'lucide-react';
 import { REGIONS } from '@/lib/tzRegions';
 import UserMenu from '@/components/UserMenu';
 import WorkspaceSwitcher from '@/components/WorkspaceSwitcher';
 
+import EventsMenu, { useUpcomingEvents } from "@/components/header/EventsMenu";
+import PhoneMenu from "@/components/header/PhoneMenu";
 import GlobalPicker from "@/components/GlobalPicker";
 import { usePathname } from "next/navigation";
 import { fetchAccountSession } from "@/lib/accountSession";
@@ -38,6 +40,7 @@ export default function PublicHeader({
     return () => window.removeEventListener('resize', check);
   }, []);
   const pathname = usePathname();
+  const events = useUpcomingEvents();
   const [isOverHero, setIsOverHero] = useState<boolean>(false);
   /** Viewport top of the homepage hero, so the resting header can sit inside it. */
   const [heroTop, setHeroTop] = useState<number | null>(null);
@@ -430,6 +433,13 @@ export default function PublicHeader({
               ))}
             </div>
             <div className="border-0 border-t border-solid border-[#02665e]/10 p-2">
+              {events.items.length ? (
+                <Link href="/public/events" onClick={() => setMobileMenuOpen(false)} className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-[13.5px] font-semibold text-slate-700 no-underline transition hover:bg-slate-50">
+                  <CalendarDays className="h-4 w-4 text-[#02665e]" />
+                  <span className="flex-1">Upcoming events</span>
+                  <ChevronRight className="h-4 w-4 text-slate-300" />
+                </Link>
+              ) : null}
               <button
                 type="button"
                 onClick={() => { setMobileMenuOpen(false); setMobileRegionsOpen(true); }}
@@ -618,6 +628,7 @@ export default function PublicHeader({
                 </NavLink>
               ))}
               <RegionsDropdown variant={headerVariant} />
+              <EventsMenu events={events} active={pathname === "/public/events"} />
             </nav>
           </div>
 
@@ -728,6 +739,12 @@ export default function PublicHeader({
               </Link>
             ))}
             <div className="mt-1.5 mb-1 border-t border-white/[0.07] pt-2 px-1">
+              {events.items.length ? (
+                <Link href="/public/events" onClick={() => setMobileMenuOpen(false)} className="mb-1.5 flex items-center justify-between rounded-2xl bg-white/[0.05] px-3 py-2.5 text-[13px] font-medium text-white/85 no-underline transition-all duration-150 hover:bg-white/[0.10]">
+                  <span className="flex items-center gap-2"><CalendarDays className="w-3.5 h-3.5 text-[#2dd4bf]" />Upcoming events</span>
+                  <ChevronRight className="w-3.5 h-3.5 text-white/35" />
+                </Link>
+              ) : null}
               <button
                 type="button"
                 onClick={() => { setMobileMenuOpen(false); setMobileRegionsOpen(true); }}
@@ -799,138 +816,20 @@ export default function PublicHeader({
         }}
       />
 
-      {/* ── Phone menu: solid bottom sheet above the bottom nav ── */}
+      {/* ── Phone menu: bottom sheet above the bottom nav ── */}
       {phoneMenuSheet && (
-        <div className="fixed inset-0 z-[90]" role="dialog" aria-modal="true" aria-label="Menu">
-          <button
-            type="button"
-            aria-label="Close menu"
-            onClick={() => setMobileMenuOpen(false)}
-            className="absolute inset-0 border-0 bg-black/50 backdrop-blur-[2px]"
-          />
-          <div
-            ref={phoneMenuRef}
-            className="absolute inset-x-0 bottom-0 max-h-[88dvh] overflow-y-auto rounded-t-3xl bg-[#f3faf8] shadow-[0_-20px_50px_rgba(0,0,0,0.35)]"
-            style={{ paddingBottom: "max(env(safe-area-inset-bottom, 0px), 12px)" }}
-          >
-            <div className="sticky top-0 z-10 mb-4 border-0 border-b border-solid border-[#02665e]/10 bg-[#f3faf8] px-4 pb-3 pt-2.5">
-              <span className="mx-auto block h-1 w-10 rounded-full bg-slate-300" aria-hidden="true" />
-              <div className="mt-3 flex items-center justify-between">
-                <div className="flex items-center gap-2.5">
-                  <span className="flex h-9 w-9 items-center justify-center rounded-xl" style={{ background: "linear-gradient(135deg, #011a18, #02665e)" }}>
-                    <Image src={logoSrc} alt="" width={22} height={22} className="h-[20px] w-[20px] object-contain" style={{ filter: "brightness(0) invert(1)" }} />
-                  </span>
-                  <span className="text-[16px] font-bold tracking-tight text-slate-900">Explore NoLSAF</span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setMobileMenuOpen(false)}
-                  aria-label="Close menu"
-                  className="flex h-9 w-9 items-center justify-center rounded-full border-0 bg-white text-slate-600 ring-1 ring-inset ring-slate-200"
-                >
-                  <X className="h-[18px] w-[18px]" />
-                </button>
-              </div>
-            </div>
-
-            {/* Section rhythm: label, then one card. Same inset, same gap, every time. */}
-            <div className="space-y-5 px-4 pb-2 pt-1">
-              <section aria-labelledby="phone-menu-explore">
-                <h2 id="phone-menu-explore" className="m-0 mb-2 px-1 text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-500">Explore</h2>
-                <nav className="grid grid-cols-3 overflow-hidden rounded-2xl bg-white ring-1 ring-inset ring-[#02665e]/10" aria-label="Explore NoLSAF">
-                  {navLinks.map((link, index) => {
-                    const Icon = menuIcons[link.href] ?? Home;
-                    const active = pathname === link.href;
-                    return (
-                      <Link
-                        key={link.href}
-                        href={link.href}
-                        onClick={() => setMobileMenuOpen(false)}
-                        className={[
-                          "flex flex-col items-center gap-2 px-1 py-3.5 text-center no-underline transition active:bg-[#02665e]/[0.06]",
-                          // Hairline grid inside one card instead of six separate boxes
-                          index % 3 !== 2 ? "border-0 border-r border-solid border-slate-100" : "",
-                          index < 3 ? "border-0 border-b border-solid border-slate-100" : "",
-                          active ? "bg-[#02665e]/[0.06]" : "",
-                        ].join(" ")}
-                        aria-current={active ? "page" : undefined}
-                      >
-                        <span
-                          className="flex h-9 w-9 items-center justify-center rounded-xl text-white"
-                          style={{ background: "linear-gradient(135deg, #014e47, #02665e)" }}
-                        >
-                          <Icon className="h-[17px] w-[17px]" />
-                        </span>
-                        <span className={`text-[12px] font-semibold leading-tight ${active ? "text-[#02665e]" : "text-slate-700"}`}>{link.label}</span>
-                      </Link>
-                    );
-                  })}
-                </nav>
-              </section>
-
-              <section aria-labelledby="phone-menu-shortcuts">
-                <h2 id="phone-menu-shortcuts" className="m-0 mb-2 px-1 text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-500">Shortcuts</h2>
-                <div className="overflow-hidden rounded-2xl bg-white ring-1 ring-inset ring-[#02665e]/10">
-                  <button
-                    type="button"
-                    onClick={() => { setMobileMenuOpen(false); setMobileRegionsOpen(true); }}
-                    className="flex w-full items-center gap-3 border-0 bg-transparent px-4 py-3 text-left text-[14px] font-semibold text-slate-800 active:bg-slate-50"
-                  >
-                    <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#02665e]/[0.08] text-[#02665e]">
-                      <MapPin className="h-4 w-4" />
-                    </span>
-                    <span className="flex-1">Browse by region</span>
-                    <ChevronRight className="h-4 w-4 text-slate-300" />
-                  </button>
-                  {/* Moved here from the bottom nav, which is now for travellers */}
-                  <Link
-                    href="/account/register?role=owner"
-                    onClick={() => setMobileMenuOpen(false)}
-                    className="flex w-full items-center gap-3 border-0 border-t border-solid border-slate-100 px-4 py-3 text-[14px] font-semibold text-slate-800 no-underline active:bg-slate-50"
-                  >
-                    <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#02665e]/[0.08] text-[#02665e]">
-                      <PlusSquare className="h-4 w-4" />
-                    </span>
-                    <span className="flex-1">List your property</span>
-                    <ChevronRight className="h-4 w-4 text-slate-300" />
-                  </Link>
-                  {authed && (
-                    <div className="border-0 border-t border-solid border-slate-100">
-                      <WorkspaceSwitcher currentWorkspace="NORMAL" onSwitchStart={() => setMobileMenuOpen(false)} />
-                    </div>
-                  )}
-                </div>
-              </section>
-
-              <section aria-labelledby="phone-menu-help">
-                <h2 id="phone-menu-help" className="m-0 mb-2 px-1 text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-500">Help &amp; policies</h2>
-                <div className="grid grid-cols-2 overflow-hidden rounded-2xl bg-white ring-1 ring-inset ring-[#02665e]/10">
-                  {footerEssentials.map((item, index) => (
-                    <Link
-                      key={item.href}
-                      href={item.href}
-                      onClick={() => setMobileMenuOpen(false)}
-                      className={[
-                        "flex items-center justify-between gap-2 px-4 py-3 text-[13px] font-medium text-slate-600 no-underline active:bg-slate-50",
-                        index % 2 === 0 ? "border-0 border-r border-solid border-slate-100" : "",
-                        index < footerEssentials.length - 2 ? "border-0 border-b border-solid border-slate-100" : "",
-                      ].join(" ")}
-                    >
-                      <span className="truncate">{item.label}</span>
-                      <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-300" aria-hidden="true" />
-                    </Link>
-                  ))}
-                </div>
-              </section>
-
-              {!authed && (
-                <div className="grid grid-cols-2 gap-2">
-                  <Link href="/account/login" onClick={() => setMobileMenuOpen(false)} className="inline-flex h-11 items-center justify-center rounded-xl bg-white text-[14px] font-semibold text-slate-800 no-underline ring-1 ring-inset ring-slate-200">Sign in</Link>
-                  <Link href="/account/register" onClick={() => setMobileMenuOpen(false)} className="inline-flex h-11 items-center justify-center rounded-xl text-[14px] font-semibold text-white no-underline" style={{ background: "linear-gradient(135deg, #011a18, #02665e)" }}>Register</Link>
-                </div>
-              )}
-            </div>          </div>
-        </div>
+        <PhoneMenu
+          box={phoneMenuRef}
+          places={navLinks}
+          icons={menuIcons}
+          pathname={pathname}
+          events={events}
+          links={footerEssentials}
+          authed={authed}
+          workspace={<WorkspaceSwitcher currentWorkspace="NORMAL" onSwitchStart={() => setMobileMenuOpen(false)} />}
+          onRegions={() => { setMobileMenuOpen(false); setMobileRegionsOpen(true); }}
+          onClose={() => setMobileMenuOpen(false)}
+        />
       )}
 
       {/* ── Mobile Regions Full-Screen Overlay ── */}

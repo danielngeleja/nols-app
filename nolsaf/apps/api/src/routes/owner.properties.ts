@@ -12,6 +12,7 @@ import { smartTitleCase } from "../lib/propertyTitle.js";
 import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { auditLog } from "../lib/audit.js";
+import { noteEventListing } from "../lib/salesEventOwners.js";
 
 // ✅ ADD THIS IMPORT NEAR THE TOP
 import { regenerateAndSaveLayout } from "../lib/autoLayout.js";
@@ -994,6 +995,8 @@ router.post("/", (async (req: AuthedRequest, res) => {
 
     // Invalidate cache for property lists (new property created)
     await invalidateCache('properties:list:*').catch(() => {});
+
+    await noteEventListing(req, req.body?.eventOwner, created.id);
 
     res.status(201).json({ id: created.id });
   } catch (e: any) {

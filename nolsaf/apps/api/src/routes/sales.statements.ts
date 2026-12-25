@@ -10,6 +10,7 @@ import { asyncHandler } from "../middleware/errorHandler.js";
 import { limitSalesAdminWrite, limitSalesPropertyRead } from "../middleware/rateLimit.js";
 import { partnerIdFor, requireWorkspaceAccess, type SalesAuthedRequest } from "../middleware/salesWorkspace.js";
 import { salesWithholdingTaxRate } from "../lib/salesFinance.js";
+import { salesStatementTicket } from "../lib/reportSealTicket.js";
 import { STATEMENT_MONTH, buildSalesStatement, listStatementMonths } from "../lib/salesStatement.js";
 
 const router = Router();
@@ -57,7 +58,7 @@ router.get("/statements/:month", limitSalesPropertyRead, asyncHandler(async (req
   if (!id) return;
   const statement = await buildSalesStatement(db, id, parsed.data.month);
   if (!statement) return res.status(400).json({ error: "Invalid month" });
-  res.json({ statement });
+  res.json({ statement, sealTicket: salesStatementTicket(req.user!.id, statement) });
 }));
 
 /** PUT /api/sales/statements/tax-id */

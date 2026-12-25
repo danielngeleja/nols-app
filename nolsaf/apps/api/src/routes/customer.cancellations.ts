@@ -394,6 +394,9 @@ router.post("/:id/messages", limitCancellationMessages, (async (req: AuthedReque
       select: { id: true, senderId: true, senderRole: true, body: true, createdAt: true },
     });
 
+    // The guest answered what was asked, so the request is back with the reviewer.
+    if (request.status === "NEED_INFO") await prisma.cancellationRequest.updateMany({ where: { id: request.id, status: "NEED_INFO" }, data: { status: "REVIEWING" } }).catch(() => {});
+
     void notifyAdmins("cancellation_message" as any, {
       requestId: request.id,
       bookingId: request.bookingId,

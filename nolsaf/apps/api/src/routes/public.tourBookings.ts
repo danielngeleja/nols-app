@@ -2,6 +2,7 @@ import { Router } from "express";
 import { z } from "zod";
 import crypto from "crypto";
 import jwt from "jsonwebtoken";
+import { publicLinkSigningSecret, verifyWithAnyPublicLinkSecret } from "../lib/publicLinkSecrets.js";
 import { prisma } from "@nolsaf/prisma";
 import { TOUR_CANCELLATION_POLICY_VERSION } from "../lib/tourCancellationPolicy.js";
 import { REFUND_CHANNEL_POLICY } from "../lib/refundChannelCharges.js";
@@ -187,31 +188,18 @@ router.get(
 );
 
 // ── JWT helpers ───────────────────────────────────────────────────────────────
-function getTokenSecret(): string {
-  const secret =
-    process.env.PUBLIC_LINK_TOKEN_SECRET ||
-    process.env.JWT_SECRET ||
-    (process.env.NODE_ENV !== "production" ? "dev_jwt_secret" : "");
-  if (!secret) throw new Error("tour_booking_secret_missing");
-  return secret;
-}
-
-function signTourBookingAccessToken(tourBookingId: number): string {
+export function signTourBookingAccessToken(tourBookingId: number): string {
   return jwt.sign(
     { typ: "TOUR_BOOKING_ACCESS", tourBookingId },
-    getTokenSecret(),
+    publicLinkSigningSecret("tour_booking_secret_missing"),
     { expiresIn: `${PAYMENT_ACCESS_TOKEN_HOURS}h`, issuer: "nolsaf-public", subject: String(tourBookingId) }
   );
 }
 
 function verifyTourBookingAccessToken(token: string | undefined, tourBookingId: number): boolean {
   if (!token) return false;
-  try {
-    const decoded = jwt.verify(token, getTokenSecret(), { issuer: "nolsaf-public" }) as any;
-    return decoded?.typ === "TOUR_BOOKING_ACCESS" && Number(decoded.tourBookingId) === tourBookingId;
-  } catch {
-    return false;
-  }
+  const decoded = verifyWithAnyPublicLinkSecret<any>(token, { issuer: "nolsaf-public", algorithms: ["HS256"] });
+  return decoded?.typ === "TOUR_BOOKING_ACCESS" && Number(decoded.tourBookingId) === tourBookingId;
 }
 
 // ── Phone normalisation ───────
@@ -571,6 +559,7 @@ router.get(
         paidAt: true,
         operatorSnapshot: true,
         createdAt: true,
+        customerId: true,
       },
     });
 
@@ -601,10 +590,18 @@ router.get(
         payerPhone: booking.payerPhone,
         paidAt: booking.paidAt,
         operatorSnapshot: booking.operatorSnapshot,
+        // Booked signed out: the page asks for the account, because the voucher opens only from one.
+        needsAccount: booking.customerId === null,
       },
     });
   }),
 );
+
+/** A tour booked signed out goes to the account that pays for it, like a stay. One that already has an owner is never moved. */
+async function giveTourToPayer(id: number, userId: unknown) {
+  if (typeof userId !== "number") return;
+  await prisma.tourBooking.updateMany({ where: { id, customerId: null, paidAt: null, paymentStatus: { not: "PAID" } }, data: { customerId: userId } });
+}
 
 // ── POST /:id/initiate-payment ────────────────────────────────────────────────
 
@@ -674,6 +671,7 @@ router.post(
     });
 
     if (!booking) return res.status(404).json({ ok: false, error: "not_found" });
+    await giveTourToPayer(id, req.user?.id);
 
     if (booking.paymentStatus === "PAID" || booking.paidAt) {
       return res.status(400).json({ ok: false, error: "already_paid", message: "This booking is already paid." });
@@ -865,6 +863,7 @@ router.post(
     });
 
     if (!booking) return res.status(404).json({ ok: false, error: "not_found" });
+    await giveTourToPayer(id, req.user?.id);
     if (booking.paymentStatus === "PAID" || booking.paidAt)
       return res.status(400).json({ ok: false, error: "already_paid", message: "This booking is already paid." });
     if (!isDraftPaymentAccessActive(booking.createdAt))
@@ -986,6 +985,7 @@ router.post(
     });
 
     if (!booking) return res.status(404).json({ ok: false, error: "not_found" });
+    await giveTourToPayer(id, req.user?.id);
     if (booking.paymentStatus === "PAID" || booking.paidAt)
       return res.status(400).json({ ok: false, error: "already_paid", message: "This booking is already paid." });
     if (!isDraftPaymentAccessActive(booking.createdAt))

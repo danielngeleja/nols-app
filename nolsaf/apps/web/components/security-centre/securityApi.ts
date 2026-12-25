@@ -5,6 +5,7 @@
  * /api/admin/security, which re-checks access on the server; this file only
  * shapes the data for the screens.
  */
+import { whileVisible } from "@/lib/whileVisible";
 import { createContext, useCallback, useContext, useEffect, useState } from "react";
 import apiClient from "@/lib/apiClient";
 
@@ -67,10 +68,10 @@ export function useSecurityPulse(): SecurityPulse {
     void load();
     const on = () => void load();
     window.addEventListener(REFRESH_EVENT, on);
-    const t = window.setInterval(() => void load(), 60_000);
+    const stop = whileVisible(load, 60_000);
     return () => {
       window.removeEventListener(REFRESH_EVENT, on);
-      window.clearInterval(t);
+      stop();
     };
   }, [load]);
   return { ...state, refresh: () => void load() };

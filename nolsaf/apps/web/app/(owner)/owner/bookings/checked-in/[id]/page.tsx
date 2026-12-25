@@ -6,9 +6,10 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import {
   ArrowLeft, ArrowRight, BedDouble, CalendarCheck2, CalendarClock, CalendarX2, CircleDollarSign,
-  Clock, FileText, Globe2, Lock, LogOut, Phone, ScanLine, ShieldAlert, UserRound, Wallet,
+  Clock, FileText, Globe2, Lock, LogOut, Phone, ScanLine, UserRound, Wallet,
   KeyRound,
 } from "lucide-react";
+import PageProblem from "@/components/ui/PageProblem";
 
 // Use same-origin calls + secure httpOnly cookie session.
 const api = apiClient;
@@ -77,6 +78,7 @@ export default function BookingDetail() {
   const router = useRouter();
   const [b, setB] = useState<any>(null);
   const [loading, setLoading] = useState(true);
+  const [loadCause, setLoadCause] = useState<unknown>(null);
   const [loadedAt, setLoadedAt] = useState(0);
   const [lostCodeOpen, setLostCodeOpen] = useState(false);
   const [invMeta, setInvMeta] = useState<{
@@ -107,6 +109,7 @@ export default function BookingDetail() {
       .catch((err: any) => {
         if (!mounted) return;
         console.warn("Failed to load booking or invoice meta", err);
+        setLoadCause(err);
         setLoading(false);
       });
 
@@ -123,23 +126,7 @@ export default function BookingDetail() {
   }
 
   if (!b) {
-    return (
-      <div className="flex min-h-[50vh] items-center justify-center px-4">
-        <div className="max-w-sm text-center">
-          <span className="mx-auto grid h-14 w-14 place-items-center rounded-lg bg-rose-50 text-rose-600">
-            <ShieldAlert className="h-7 w-7" aria-hidden />
-          </span>
-          <h2 className="m-0 mt-4 text-xl font-bold text-slate-900">Booking not found</h2>
-          <p className="m-0 mt-2 text-sm leading-relaxed text-slate-500">This booking does not exist or you do not have access to it.</p>
-          <Link
-            href="/owner/bookings"
-            className="mt-6 inline-flex h-11 items-center gap-2 rounded-md bg-[#012a26] px-5 text-sm font-semibold text-white no-underline hover:bg-[#02665e]"
-          >
-            <ArrowLeft className="h-4 w-4" aria-hidden /> Back to bookings
-          </Link>
-        </div>
-      </div>
-    );
+    return <PageProblem what="booking" cause={loadCause} back={{ href: "/owner/bookings", label: "Bookings" }} />;
   }
 
   const status = String(b.status || "").toUpperCase();

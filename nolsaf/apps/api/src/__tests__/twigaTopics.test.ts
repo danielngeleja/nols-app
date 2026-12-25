@@ -27,6 +27,8 @@ const PAGES: Array<[string, string]> = [
   ["/account/rides", "Transport"],
   ["/public/nrms", "Hosting"],
   ["/about/who", "NoLSAF"],
+  ["/public/events", "Events"],
+  ["/public/events/hill-run-2027", "This event"],
   ["/public/event-venues/garden-hall", "Venue"],
   ["/public/properties?rental=events", "Events"],
   ["/public/properties?rental=long-stay", "Monthly"],

@@ -3,6 +3,7 @@ import { z } from "zod";
 import { prisma } from "@nolsaf/prisma";
 import { type AuthedRequest, requireAuth, requireRole, blockImpersonated } from "../middleware/auth.js";
 import { requireFinanceGrant, requireNrmsFinanceApprover } from "../middleware/financeGrant.js";
+import { MONEY_JOB_PREFIX } from "../lib/moneyJobs.js";
 import { sanitizeText } from "../lib/sanitize.js";
 
 const router = Router();
@@ -24,7 +25,7 @@ const staleAfterMs: Record<string, number> = {
 router.get("/health", (async (_req, res) => {
   const [setting, workers] = await Promise.all([
     db.systemSetting.findUnique({ where: { id: 1 }, select: { nrmsQrOrderingEnabled: true, nrmsQrOrderingChangedAt: true, nrmsQrOrderingReason: true } }),
-    db.nrmsWorkerHealth.findMany({ orderBy: { worker: "asc" } }),
+    db.nrmsWorkerHealth.findMany({ where: { NOT: { worker: { startsWith: MONEY_JOB_PREFIX } } }, orderBy: { worker: "asc" } }),
   ]);
   const now = Date.now();
   const workerHealth = workers.map((worker: any) => {

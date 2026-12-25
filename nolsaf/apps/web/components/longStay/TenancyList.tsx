@@ -206,7 +206,7 @@ function TenantBookings({ detailBase }: { detailBase: string }) {
                         {step && <span className={`mt-1 block text-xs font-medium ${step.urgent ? "text-amber-900" : "text-slate-600"}`}>{step.text}</span>}
                       </span>
                       <span className="col-start-2 row-start-2 -mt-2 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-600 @2xl:col-start-3 @2xl:row-start-1 @2xl:mt-0">
-                        {item.moveInDate && <span><time dateTime={item.moveInDate}>{dayLabel(item.moveInDate)}</time>{item.endDate && <> – <time dateTime={item.endDate}>{dayLabel(item.endDate)}</time></>}</span>}
+                        {item.moveInDate && <span><time dateTime={item.moveInDate}>{dayLabel(item.moveInDate)}</time>{item.endDate && <> to <time dateTime={item.endDate}>{dayLabel(item.endDate)}</time></>}</span>}
                         {item.termMonths ? <span>{item.termMonths} {item.termMonths === 1 ? "month" : "months"}</span> : null}
                         {item.monthlyRent != null && item.currency && <span>{money(item.monthlyRent, item.currency)} / month</span>}
                       </span>

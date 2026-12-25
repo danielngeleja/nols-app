@@ -32,7 +32,7 @@ vi.mock("../lib/notifications.js", () => ({ notifyUser: h.notifyUser, notifyAdmi
 vi.mock("../lib/revenueRecognition.js", () => ({ reverseGroupStayRefund: h.reverse }));
 vi.mock("../middleware/rateLimit.js", () => {
   const pass = (_req: any, _res: any, next: any) => next();
-  return { limitSalesAdminRead: pass, limitSalesAdminWrite: pass };
+  return { limitSalesAdminRead: pass, limitSalesAdminWrite: pass, limitGroupStayRequests: pass };
 });
 vi.mock("../middleware/auth.js", () => ({
   requireAuth: (req: any, _res: any, next: any) => { req.user = h.user; next(); },

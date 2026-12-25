@@ -4,6 +4,7 @@ import apiClient from "@/lib/apiClient";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { ArrowLeft, FileText, Building2, Calendar, CheckCircle2, Clock, Receipt, AlertCircle, ShieldCheck, Send, Mail, MessageSquare } from "lucide-react";
+import PageProblem from "@/components/ui/PageProblem";
 
 // Use same-origin calls + secure httpOnly cookie session.
 const api = apiClient;
@@ -100,6 +101,7 @@ export default function Page(){
   
   const defaultVerificationMessage = "Invoice verified and approved for processing.";
 
+  const [loadCause, setLoadCause] = useState<unknown>(null);
   const load = useCallback(async (fresh = false) => {
     setLoading(true);
     try {
@@ -111,6 +113,7 @@ export default function Page(){
       setActionMessage(null);
     } catch (err: any) {
       console.error("Failed to load invoice:", err);
+      setLoadCause(err);
     } finally {
       setLoading(false);
     }
@@ -186,16 +189,7 @@ export default function Page(){
     );
   }
   if (!inv) {
-    return (
-      <div className="p-6">
-        <div className="text-center py-12">
-          <p className="text-gray-500 mb-4">Invoice not found</p>
-          <Link href="/admin/revenue" className="text-emerald-600 hover:text-emerald-700 underline">
-            ← Back to revenue
-          </Link>
-        </div>
-      </div>
-    );
+    return <PageProblem what="invoice" cause={loadCause} back={{ href: "/admin/revenue", label: "Revenue" }} onRetry={() => load(true)} />;
   }
 
   const fp = inv.financialPreview;

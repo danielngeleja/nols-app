@@ -119,7 +119,7 @@ export default function TripProposalReport({ request, label }: Props) {
         <div className="flex items-center gap-2 px-1">
           <Eye className="w-4 h-4 text-emerald-600 flex-shrink-0" />
           <span className="text-xs font-bold text-emerald-700 uppercase tracking-wider">
-            {label ?? `Trip Planning Report — sent ${sentDate}`}
+            {label ?? `Trip Planning Report, sent ${sentDate}`}
           </span>
           <span className="ml-auto text-[10px] text-gray-400">A4 Preview</span>
         </div>
@@ -243,10 +243,10 @@ export default function TripProposalReport({ request, label }: Props) {
               <span className="text-[10px] font-black text-teal-700">A Message from NoLSAF</span>
             </div>
             <p className="text-sm text-gray-800 leading-relaxed font-medium">
-              Every journey you take is a story waiting to be told. At <strong>NoLSAF</strong>, we don&apos;t just plan trips — we craft experiences that stay with you long after you return home.
+              Every journey you take is a story waiting to be told. At <strong>NoLSAF</strong>, we don&apos;t just plan trips, we craft experiences that stay with you long after you return home.
             </p>
             <p className="text-sm text-gray-600 leading-relaxed mt-2">
-              This proposal was built around <strong>you</strong>. Review it, dream about it — then let&apos;s make it real.
+              This proposal was built around <strong>you</strong>. Review it, dream about it, then let&apos;s make it real.
             </p>
           </div>
         </div>
@@ -315,7 +315,7 @@ export default function TripProposalReport({ request, label }: Props) {
                 <div className="min-w-0">
                   <div className="text-[9px] font-black uppercase tracking-widest text-gray-400">Travel Window</div>
                   <div className="text-[13px] font-black text-gray-900 mt-0.5 leading-tight">
-                    {fmtDate(request.dateFrom)} – {fmtDate(request.dateTo)}
+                    {fmtDate(request.dateFrom)} to {fmtDate(request.dateTo)}
                   </div>
                 </div>
               </div>

@@ -5,6 +5,10 @@ import type { ReactNode } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import DatePickerField from "@/components/DatePickerField";
+import TicketLoader, { ticketArrive } from "@/components/booking/TicketLoader";
+import AccountStep from "@/components/booking/AccountStep";
+import { fetchAccountSession } from "@/lib/accountSession";
+import { bookingKey, keepBookingDetails, readBookingDetails, tourReturnPath } from "@/lib/bookingDetails";
 import { readAgencyRef } from "@/lib/agencyRef";
 import { readSalesPortfolioToken } from "@/lib/salesPortfolioToken";
 import { TANZANIA_LOCATIONS } from "@/lib/tanzania-locations";
@@ -127,6 +131,24 @@ export default function TourConfirmPage() {
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [prefilledFromAccount, setPrefilledFromAccount] = useState(false);
+  /** Set when the guest came back from signing in: everything they typed is on the page again. */
+  const [detailsKept, setDetailsKept] = useState(false);
+  /** Where signing in must lead back to; while set, the account step is open. */
+  const [accountNext, setAccountNext] = useState<string | null>(null);
+  const tourKey = bookingKey({ get: (name) => ({ agentKey, packageId })[name] || null });
+
+  // What was typed before signing in comes first; the account only fills what is still empty.
+  useEffect(() => {
+    const guest = tourKey ? readBookingDetails(tourKey)?.guest : undefined;
+    if (!guest) return;
+    setGuestName((v) => v || guest.name);
+    setGuestPhone((v) => v || guest.phone);
+    setGuestEmail((v) => v || guest.email);
+    setNationality((v) => v || guest.nationality);
+    if (guest.tour && guest.tour.date.slice(0, 10) >= new Date().toISOString().slice(0, 10)) setStartDate((v) => v || guest.tour!.date);
+    setDepartureAirportId((v) => v || (guest.tour?.airport ?? ""));
+    setDetailsKept(true);
+  }, [tourKey]);
 
   // Signed-in guests: prefill name, phone, email and nationality, as the stay
   // booking does. Only empty fields are filled, so nothing typed is overwritten.
@@ -240,6 +262,17 @@ export default function TourConfirmPage() {
     }
 
     setSubmitting(true);
+    // The voucher and the plan live in the traveller's account, so it is asked for before a booking exists:
+    // a tour booked without one would belong to nobody.
+    const session = await fetchAccountSession({ cache: "no-store" }).catch(() => null);
+    const signedOut = session?.status === 401;
+    keepBookingDetails(tourKey, { name: guestName.trim(), phone: phoneForApi, email: guestEmail.trim(), nationality: nationality.trim(), sex: "", ride: null, tour: { date: startDate, airport: departureAirportId } }, signedOut);
+    if (signedOut) {
+      setAccountNext(tourReturnPath(window.location.search, travelers));
+      setSubmitting(false);
+      return;
+    }
+
     const departureAirport = TANZANIA_INTERNATIONAL_AIRPORTS.find((airport) => airport.id === departureAirportId);
     try {
       const res = await fetch("/api/public/tour-bookings", {
@@ -311,18 +344,8 @@ export default function TourConfirmPage() {
 
   // ── Render ────────────────────────────────────────────────────────────────
   if (loading) {
-    return (
-      <div className="min-h-screen flex flex-col items-center justify-center gap-4 bg-[#f5faf9]">
-        <div
-          className="w-14 h-14 rounded-lg flex items-center justify-center shadow-lg"
-          style={{ background: "#02665e" }}
-        >
-          <Tag className="w-7 h-7 text-white" />
-        </div>
-        <Loader2 className="w-5 h-5 animate-spin text-[#02665e]" />
-        <p className="text-sm text-gray-400">Loading package details…</p>
-      </div>
-    );
+    const people = /^[1-9]\d{0,2}$/.test(travelersParam) ? Number(travelersParam) : 0;
+    return <TicketLoader kind="tour" main={people ? `${people} ${people === 1 ? "traveller" : "travellers"}` : undefined} />;
   }
 
   if (loadError) {
@@ -476,7 +499,7 @@ export default function TourConfirmPage() {
         </div>
       </div>
 
-      <div className="mx-auto max-w-6xl px-4 py-6 sm:px-6 lg:py-8">
+      <div className={`mx-auto max-w-6xl px-4 py-6 sm:px-6 lg:py-8 ${ticketArrive}`}>
         <div className="lg:grid lg:grid-cols-[minmax(0,1fr)_380px] lg:items-start lg:gap-8 xl:gap-10">
 
           {/* ─── LEFT: Form ─── */}
@@ -544,10 +567,10 @@ export default function TourConfirmPage() {
                   2,
                   "Lead traveller",
                   "We send the booking and trip updates to these details.",
-                  prefilledFromAccount ? (
+                  detailsKept || prefilledFromAccount ? (
                     <span className="inline-flex flex-shrink-0 items-center gap-1 rounded-full bg-[#02665e]/[0.08] px-2.5 py-1 text-[11px] font-semibold text-[#02665e]">
                       <BadgeCheck className="h-3 w-3" aria-hidden />
-                      From your account
+                      {detailsKept ? "Your details are kept" : "From your account"}
                     </span>
                   ) : null,
                 )}
@@ -805,6 +828,7 @@ export default function TourConfirmPage() {
 
         </div>{/* end grid */}
       </div>
+      {accountNext ? <AccountStep next={accountNext} name={pkgName} onClose={() => setAccountNext(null)} /> : null}
     </div>
   );
 }

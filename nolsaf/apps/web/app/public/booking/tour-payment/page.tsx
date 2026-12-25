@@ -4,6 +4,9 @@ import { useState, useEffect, useRef, useCallback } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import Image from "next/image";
+import AccountStep from "@/components/booking/AccountStep";
+import { fetchAccountSession } from "@/lib/accountSession";
+import { forgetBookingDetails } from "@/lib/bookingDetails";
 import {
   ChevronLeft,
   CheckCircle2,
@@ -247,6 +250,20 @@ export default function TourPaymentPage() {
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [booking]);
+
+  // A tour that belongs to nobody yet: ask for the account before anything is typed, or its voucher could not be opened later.
+  const [accountNeeded, setAccountNeeded] = useState(false);
+  const unowned = Boolean(booking?.needsAccount) && booking?.paymentStatus !== "PAID";
+  useEffect(() => {
+    if (!unowned || paymentStatus !== "idle") return;
+    let alive = true;
+    fetchAccountSession({ cache: "no-store" }).then((session) => { if (alive && session.status === 401) setAccountNeeded(true); }).catch(() => {});
+    return () => { alive = false; };
+  }, [unowned, paymentStatus]);
+
+  useEffect(() => {
+    if (paymentStatus === "success") forgetBookingDetails();
+  }, [paymentStatus]);
 
   // ── Countdown timer ───────────────────────────────────────────────────────
   useEffect(() => {
@@ -904,7 +921,7 @@ export default function TourPaymentPage() {
             {paymentCooldownSeconds > 0 && paymentStatus !== "pending" && (
               <div className="rounded-xl bg-amber-50 border border-amber-200 px-4 py-3 flex items-center gap-2 text-sm text-amber-700">
                 <Clock3 className="w-4 h-4 flex-shrink-0" />
-                Too many attempts — retry in {paymentCooldownSeconds}s
+                Too many attempts, retry in {paymentCooldownSeconds}s
               </div>
             )}
 
@@ -1347,6 +1364,7 @@ export default function TourPaymentPage() {
 
         </div>
       </div>
+      {accountNeeded ? <AccountStep next={`/public/booking/tour-payment?${searchParams?.toString() ?? ""}`} name={booking?.title ?? ""} /> : null}
     </div>
   );
 }

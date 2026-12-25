@@ -1,16 +1,17 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+const db = vi.hoisted(() => ({ findMany: vi.fn(), createMany: vi.fn(), updateMany: vi.fn() }));
+vi.mock("@nolsaf/prisma", () => ({ prisma: { adminWorkItem: db } }));
 import {
   deadlineFrom,
   isActionableOwnerPayout,
   isActionOverdue,
   normalizeSeverity,
-  paginateActionItems,
   slaTargetFor,
   sortActionItems,
-  summarizeActionItems,
+  actionPage,
   type ActionCenterItem,
 } from "../lib/adminActionCenter";
-import { retryAdminWorkItemWrite } from "../lib/adminSlaWorkItems";
+import { retryAdminWorkItemWrite, synchronizeAdminWorkItems } from "../lib/adminSlaWorkItems";
 
 const now = new Date("2026-08-01T12:00:00.000Z");
 
@@ -37,19 +38,9 @@ function workflow(overrides: Partial<NonNullable<ActionCenterItem["workflow"]>> 
   return {
     id: 1,
     status: "OPEN",
-    assignedTeam: "Admin Operations",
     assignedTo: null,
-    openedAt: "2026-08-01T08:00:00.000Z",
-    responseDueAt: "2026-08-01T09:00:00.000Z",
-    resolutionDueAt: "2026-08-01T10:00:00.000Z",
-    acknowledgedAt: null,
     resolvedAt: null,
     resolutionNote: null,
-    responseBreached: true,
-    resolutionBreached: true,
-    responseTargetMinutes: 60,
-    resolutionTargetMinutes: 120,
-    policyVersion: "2026-08",
     ...overrides,
   };
 }
@@ -105,19 +96,26 @@ describe("admin action center helpers", () => {
     expect(sorted.map((entry) => entry.id)).toEqual(["critical", "high", "medium-overdue"]);
   });
 
-  it("summarizes categories, deadlines, and exposure by currency", () => {
-    const summary = summarizeActionItems([
-      item({ id: "a", severity: "CRITICAL", dueAt: "2026-08-01T10:00:00.000Z", exposure: { amount: 50_000, currency: "TZS" } }),
-      item({ id: "b", category: "TRANSPORT", severity: "HIGH", exposure: { amount: 25_000, currency: "TZS" } }),
-    ], now);
-    expect(summary).toMatchObject({
-      total: 2,
-      critical: 1,
-      high: 1,
-      overdue: 1,
-      exposureByCurrency: { TZS: 75_000 },
-      byCategory: { PAYMENTS: 1, TRANSPORT: 1 },
-    });
+  it("groups open work by what is wrong and counts money still owed only", () => {
+    const page = actionPage([
+      item({ id: "a", title: "Refund to send", severity: "HIGH", dueAt: "2026-08-01T10:00:00.000Z", exposure: { amount: 50_000, currency: "TZS" }, workflow: workflow({ assignedTo: { id: 8, name: "One" } }) }),
+      item({ id: "b", title: "Refund to send", severity: "HIGH", exposure: { amount: 25_000, currency: "TZS" } }),
+      item({ id: "c", title: "Refund to send", exposure: { amount: 1_400_000, currency: "TZS" }, workflow: workflow({ status: "RESOLVED", resolvedAt: now.toISOString() }) }),
+      item({ id: "d", title: "Property to approve" }),
+    ], { view: "", kind: "", q: "", page: 1, size: 10, me: 8 }, now);
+    expect(page).toMatchObject({ open: 3, late: 1, mine: 1, money: { TZS: 75_000 }, found: 3 });
+    expect(page.kinds).toEqual([{ title: "Refund to send", category: "PAYMENTS", count: 2, late: 1 }, { title: "Property to approve", category: "PAYMENTS", count: 1, late: 0 }]);
+  });
+
+  it("answers mine, closed, one kind, search and pages, and never sends a record number", () => {
+    const many = Array.from({ length: 27 }, (_, i) => item({ id: String(i), sourceId: `secret-${i}`, title: i % 2 ? "Odd" : "Even", subject: `Guest ${i}` }));
+    const ask = { view: "", kind: "", q: "", page: 1, size: 10, me: 8 };
+    expect(actionPage(many, { ...ask, page: 9 }, now)).toMatchObject({ page: 3, found: 27 });
+    expect(actionPage(many, { ...ask, kind: "Odd" }, now).found).toBe(13);
+    expect(actionPage(many, { ...ask, q: "guest 26" }, now).found).toBe(1);
+    expect(actionPage(many, { ...ask, view: "mine" }, now).found).toBe(0);
+    expect(actionPage([item({ workflow: workflow({ status: "RESOLVED", resolvedAt: now.toISOString() }) })], { ...ask, view: "closed" }, now).found).toBe(1);
+    expect(JSON.stringify(actionPage(many, ask, now))).not.toContain("secret-");
   });
 
   it("normalizes external severity labels", () => {
@@ -131,31 +129,6 @@ describe("admin action center helpers", () => {
     expect(slaTargetFor("HIGH")).toEqual({ responseMinutes: 60, resolutionMinutes: 240 });
     expect(slaTargetFor("MEDIUM")).toEqual({ responseMinutes: 240, resolutionMinutes: 1440 });
     expect(slaTargetFor("LOW")).toEqual({ responseMinutes: 1440, resolutionMinutes: 4320 });
-  });
-
-  it("summarizes durable SLA ownership and breach state", () => {
-    const summary = summarizeActionItems([
-      item({ id: "breached", workflow: workflow() }),
-      item({ id: "owned", workflow: workflow({ id: 2, status: "ACKNOWLEDGED", assignedTo: { id: 8, name: "Admin", email: null }, responseBreached: false }) }),
-      item({ id: "resolved", workflow: workflow({ id: 3, status: "RESOLVED", resolvedAt: "2026-08-01T11:00:00.000Z", responseBreached: false, resolutionBreached: false }) }),
-    ], now);
-
-    expect(summary).toMatchObject({
-      total: 2,
-      responseBreached: 1,
-      resolutionBreached: 2,
-      unassigned: 1,
-      acknowledged: 1,
-      resolved: 1,
-    });
-  });
-
-  it("excludes resolved amounts from active financial exposure", () => {
-    const summary = summarizeActionItems([
-      item({ id: "open", exposure: { amount: 80_000, currency: "TZS" }, workflow: workflow({ responseBreached: false, resolutionBreached: false }) }),
-      item({ id: "resolved", exposure: { amount: 1_400_000, currency: "TZS" }, workflow: workflow({ id: 2, status: "RESOLVED", resolvedAt: now.toISOString() }) }),
-    ], now);
-    expect(summary.exposureByCurrency).toEqual({ TZS: 80_000 });
   });
 
   it("retries Prisma write conflicts and then succeeds", async () => {
@@ -178,11 +151,32 @@ describe("admin action center helpers", () => {
     }, { maxAttempts: 4, baseDelayMs: 0 })).rejects.toThrow("invalid query");
     expect(attempts).toBe(1);
   });
+});
 
-  it("paginates a sorted queue with bounded page sizes", () => {
-    const values = Array.from({ length: 27 }, (_, index) => index + 1);
-    const result = paginateActionItems(values, 2, 10);
-    expect(result.items).toEqual([11, 12, 13, 14, 15, 16, 17, 18, 19, 20]);
-    expect(result.pagination).toEqual({ page: 2, perPage: 10, total: 27, totalPages: 3 });
+describe("work follows its record", () => {
+  const old = new Date(now.getTime() - 3_600_000);
+  const row = (over: any) => ({ id: 1, sourceType: "CANCELLATION_REQUEST", sourceId: "1", category: "CANCELLATIONS", status: "OPEN", resolvedById: null, lastObservedAt: old, openedAt: old, ...over });
+  const run = async (stored: any[], active: ActionCenterItem[], read = ["CANCELLATION_REQUEST", "BOOKING_HEALTH"]) => {
+    db.findMany.mockImplementation(async (ask: any) => (ask.select?.resolvedById ? stored : ask.select ? active : []));
+    await synchronizeAdminWorkItems(active, read, now);
+    return db.updateMany.mock.calls.map(([call]) => call).filter((call: any) => call.where.id);
+  };
+  beforeEach(() => { vi.clearAllMocks(); db.updateMany.mockResolvedValue({ count: 1 }); });
+
+  it("closes work whose record is finished", async () => {
+    const [call] = await run([row({})], []) as any[];
+    expect(call).toMatchObject({ where: { id: { in: [1] } }, data: { status: "RESOLVED", resolvedById: null, retentionClass: "FINANCIAL" } });
+  });
+  it("closes nothing that was added a moment ago", async () => {
+    expect(await run([row({ lastObservedAt: now })], [])).toEqual([]);
+  });
+  it("brings back a refund somebody closed before it was sent", async () => {
+    const [call] = await run([row({ status: "RESOLVED", resolvedById: 7 })], [item({ sourceType: "CANCELLATION_REQUEST", sourceId: "1" })]) as any[];
+    expect(call).toMatchObject({ where: { id: { in: [1] } }, data: { status: "OPEN", resolvedAt: null } });
+  });
+  it("keeps a booking check closed when a person reviewed it", async () => {
+    const check = { sourceType: "BOOKING_HEALTH", sourceId: "stays:1:PAID_NOT_CONFIRMED" };
+    expect(await run([row({ ...check, status: "RESOLVED", resolvedById: 7 })], [item(check)])).toEqual([]);
+    expect(await run([row({ ...check, status: "RESOLVED" })], [item(check)])).toHaveLength(1);
   });
 });

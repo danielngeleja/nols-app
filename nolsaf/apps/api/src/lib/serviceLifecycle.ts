@@ -147,9 +147,9 @@ export function mapGroupStayLifecycle(input: {
       ? "DECLINED"
       : booking === "COMPLETED"
         ? "COMPLETED"
-        : ["CHECKED_IN", "IN_PROGRESS", "PROCESSING"].includes(booking)
+        : ["CHECKED_IN", "IN_PROGRESS"].includes(booking)
           ? "IN_SERVICE"
-          : input.depositExpired
+          : booking === "EXPIRED" || input.depositExpired
             ? "EXPIRED"
             : depositPaid || ["CONFIRMED", "ACCEPTED", "BOOKED"].includes(booking)
               ? "CONFIRMED"
@@ -165,7 +165,6 @@ export function mapGroupStayLifecycle(input: {
   if (receiptStage === "AVAILABLE" && !depositPaid) issues.push({ code: "DEPOSIT_RECEIPT_WITHOUT_PAYMENT", severity: "ERROR", message: "Group-stay deposit receipt exists without a recorded deposit payment." });
   if (booking === "AWAITING_DEPOSIT" && depositAmount <= 0) issues.push({ code: "AWAITING_INVALID_DEPOSIT", severity: "ERROR", message: "Group stay is awaiting a deposit but has no positive deposit amount." });
   if (bookingStage === "CONFIRMED" && !input.confirmedPropertyId) issues.push({ code: "CONFIRMED_WITHOUT_PROPERTY", severity: "ERROR", message: "Group stay is confirmed without an assigned property." });
-  if (bookingStage === "CANCELLED" && caseStage === "NONE") issues.push({ code: "CANCELLED_WITHOUT_CASE_RECORD", severity: "WARNING", message: "Group stay is cancelled without a dedicated cancellation case record." });
   const requiredAction: LifecycleAction = issues.length
     ? "CONTACT_SUPPORT"
     : ["SUBMITTED", "REVIEWING", "APPROVED", "REFUND_PENDING"].includes(caseStage)

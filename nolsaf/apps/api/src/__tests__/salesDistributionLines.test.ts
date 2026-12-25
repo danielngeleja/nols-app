@@ -92,6 +92,11 @@ describe("tour cards", () => {
     const tour = (id: string, pkg: any = {}) => ({ agent, profile, packageId: id, pkg });
     expect(tourCards([tour("1"), tour("2", { images: ["own.jpg"] }), tour("3"), tour("4")], 10).map((c) => c.photo)).toEqual(["a.jpg", "own.jpg", "b.jpg", "a.jpg"]);
     expect(tourCard(agent, { gallery: ["o.jpg", "p.jpg"], classifiedPhotos: { office: ["o.jpg"], proof: ["p.jpg"] } }, "1", {}, 10).photo).toBeNull();
+    const trips = { gallery: ["o.jpg", "a.jpg", "b.jpg", "c.jpg", "d.jpg", "e.jpg"], classifiedPhotos: { office: ["o.jpg"] } };
+    const photos = (pkg: any, turn = 0) => tourCard(agent, trips, "1", pkg, 10, turn).photos;
+    expect(photos({ images: ["x.jpg", "y.jpg", "x.jpg"] })).toEqual(["x.jpg", "y.jpg"]);
+    expect(photos({ images: ["x.jpg"] })).toEqual(["x.jpg", "a.jpg", "b.jpg", "c.jpg"]);
+    expect(photos({}, 1)).toEqual(["b.jpg", "c.jpg", "d.jpg", "e.jpg"]);
   });
 });
 

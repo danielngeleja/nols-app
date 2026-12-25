@@ -42,6 +42,7 @@ import type { PlaceAnswer } from "../lib/twiga/placeAnswers";
 import type { Subject } from "../lib/twiga/subject";
 import { answerForTransport } from "../lib/twiga/rideAnswers";
 import { answerForTours } from "../lib/twiga/tourSearch";
+import { answerForBigEvents } from "../lib/twiga/bigEventAnswers";
 import { answerForVenues } from "../lib/twiga/venueAnswers";
 import { CHAT_COOKIE, chatCookie } from "../lib/twiga/chatSession";
 import { markVisitorRead, readReceipts } from "../lib/twiga/readReceipts";
@@ -65,7 +66,7 @@ const HISTORY_LIMIT = 200;
 
 // Validation schemas using Zod
 /** Which subject is asked first. A message goes to the first that takes it. */
-const SUBJECTS = [["tours", answerForTours], ["transport", answerForTransport], ["events", answerForVenues], ["monthly", answerForLongStay], ["group", answerForGroups]] as const;
+const SUBJECTS = [["bigEvents", answerForBigEvents], ["tours", answerForTours], ["transport", answerForTransport], ["events", answerForVenues], ["monthly", answerForLongStay], ["group", answerForGroups]] as const;
 
 const messageSchema = z.object({
   message: z
@@ -410,8 +411,9 @@ router.post("/message", limitChatbotMessagesPerAddress, limitChatbotMessages, as
     // Tagging one stay is always about that stay.
     const asked = { conversationId: conversation.id, messageId: userMessage.id, message: plainMessage, language: lang, page: page ?? null, found: registryResolution };
     let subjectAnswer: PlaceAnswer | null = null, subject: Subject | null = null;
-    if (!settled && authedReq.user?.role !== "OWNER" && !mentions.some((m) => m.kind === "property")) {
-      for (const [name, answerFor] of SUBJECTS) {
+    if (!settled && !mentions.some((m) => m.kind === "property")) {
+      // An owner asks about an event too: their place may be near it.
+      for (const [name, answerFor] of authedReq.user?.role === "OWNER" ? SUBJECTS.slice(0, 1) : SUBJECTS) {
         subjectAnswer = await answerFor(asked);
         if (subjectAnswer) { subject = name; break; }
       }

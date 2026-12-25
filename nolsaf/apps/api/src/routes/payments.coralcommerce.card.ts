@@ -9,9 +9,9 @@
 import { Router } from "express";
 import multer from "multer";
 import { z } from "zod";
-import jwt from "jsonwebtoken";
 import { prisma } from "@nolsaf/prisma";
 import { blockImpersonated, requireAuth } from "../middleware/auth.js";
+import { decodePublicInvoiceAccessToken } from "../lib/publicInvoiceAccess.js";
 import { checkTenancyPayable, isTenancyPaymentRef, newTenancyPaymentRef, settleTenancyPayment } from "../lib/longStay/payment.js";
 import { isTenancyRef, loadOwnTenancy, TenancyError } from "../lib/longStay/tenancyService.js";
 import { computeDraftBookingAvailability, unavailableDraftPaymentResponse } from "../lib/draftBookingAvailability.js";
@@ -61,39 +61,17 @@ export const coralCardInitiateSchema = z.object({
   client: z.enum(["app"]).optional(),
 });
 
-type PublicInvoiceAccessPayload = {
-  typ: "PUBLIC_INVOICE_ACCESS";
-  invoiceId: number;
-  bookingId: number;
-};
-
-function getPublicInvoiceAccessSecret(): string {
-  const secret =
-    process.env.PUBLIC_LINK_TOKEN_SECRET ||
-    process.env.JWT_SECRET ||
-    (process.env.NODE_ENV !== "production" ? process.env.DEV_JWT_SECRET || "dev_jwt_secret" : "");
-  if (!secret) throw new Error("public_invoice_access_secret_missing");
-  return secret;
-}
-
 function verifyPublicInvoiceAccessToken(
   token: string | undefined,
   invoiceId: number,
   bookingId: number
 ): boolean {
-  if (!token) return false;
-  try {
-    const decoded = jwt.verify(token, getPublicInvoiceAccessSecret(), {
-      issuer: "nolsaf-public",
-    }) as PublicInvoiceAccessPayload;
-    return (
-      decoded?.typ === "PUBLIC_INVOICE_ACCESS" &&
-      Number(decoded.invoiceId) === invoiceId &&
-      Number(decoded.bookingId) === bookingId
-    );
-  } catch {
-    return false;
-  }
+  const decoded = decodePublicInvoiceAccessToken(token || "");
+  return (
+    decoded?.typ === "PUBLIC_INVOICE_ACCESS" &&
+    Number(decoded.invoiceId) === invoiceId &&
+    Number(decoded.bookingId) === bookingId
+  );
 }
 
 function requiredCoralConfig(): { username: string; password: string; alias: string; callbackUrl: string; successUrl: string; failureUrl: string } | null {

@@ -46,6 +46,8 @@ export const SECURITY_EVENTS: Record<string, SecurityEventDef> = {
   // AUTH
   USER_LOGIN: ev("AUTH", "info"),
   USER_LOGOUT: ev("AUTH", "info"),
+  ACCOUNT_SIGNED_UP: ev("AUTH", "info"),
+  CHECKOUT_STARTED: ev("AUTH", "info"),
   LOGIN_ACCOUNT_LOCKED: ev("AUTH", "warning"),
   LOGIN_RATE_LIMITED: ev("AUTH", "notice"),
 
@@ -123,6 +125,7 @@ export const SECURITY_EVENTS: Record<string, SecurityEventDef> = {
   OWNER_PAYOUT_RECORD_EXPORTED: ev("DATA_ACCESS", "notice", "admin"),
   NRMS_DISPUTE_EXPORT: ev("DATA_ACCESS", "info"),
   AUDIT_LOG_ACCESSED: ev("DATA_ACCESS", "info", "admin"),
+  AUDIT_LOG_EXPORTED: ev("DATA_ACCESS", "notice", "admin"),
   COMPANY_PACK_PRINTED: ev("DATA_ACCESS", "info", "admin"),
   DOCUMENT_VIEWED: ev("DATA_ACCESS", "info", "admin"),
   LONG_STAY_TENANT_ID_VIEW: ev("DATA_ACCESS", "info", "admin"),

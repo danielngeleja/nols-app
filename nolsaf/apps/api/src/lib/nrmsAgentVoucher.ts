@@ -10,6 +10,7 @@ import { generateNrmsAgentVoucherPdf, type AgentVoucherData } from "./pdfDocumen
 import { sendMail } from "./mailer.js";
 import { proEmail, proDivider, BRAND_TEAL, TEXT_MAIN, TEXT_MUTED } from "./emailBase.js";
 import { agentAccountReference } from "./customerBookingReference.js";
+import { matchesAnyPublicLinkSecret, publicLinkSigningSecret } from "./publicLinkSecrets.js";
 
 const agentRef = agentAccountReference;
 
@@ -27,17 +28,8 @@ const VOUCHER_SERIAL_OFFSET = 1000;
 const VOUCHER_CHECK_LENGTH = 4;
 const CROCKFORD_BASE32 = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
-function voucherSecret(): string {
-  const secret =
-    process.env.PUBLIC_LINK_TOKEN_SECRET ||
-    process.env.JWT_SECRET ||
-    (process.env.NODE_ENV !== "production" ? process.env.DEV_JWT_SECRET || "dev_jwt_secret" : "");
-  if (!secret) throw new Error("nrms_agent_voucher_secret_missing");
-  return secret;
-}
-
-function voucherCheck(requestId: number): string {
-  const digest = crypto.createHmac("sha256", voucherSecret()).update(`NRMS_AGENT_VOUCHER:${requestId}`).digest();
+function voucherCheck(requestId: number, secret = publicLinkSigningSecret("nrms_agent_voucher_secret_missing")): string {
+  const digest = crypto.createHmac("sha256", secret).update(`NRMS_AGENT_VOUCHER:${requestId}`).digest();
   let out = "";
   for (let i = 0; i < VOUCHER_CHECK_LENGTH; i += 1) out += CROCKFORD_BASE32[digest[i] & 31];
   return out;
@@ -54,9 +46,8 @@ export function verifyAgentVoucherNumber(input: unknown): number | null {
   if (!match) return null;
   const requestId = Number(match[1]) - VOUCHER_SERIAL_OFFSET;
   if (!Number.isInteger(requestId) || requestId <= 0) return null;
-  const expected = Buffer.from(voucherCheck(requestId));
-  const supplied = Buffer.from(match[2]);
-  if (expected.length !== supplied.length || !crypto.timingSafeEqual(expected, supplied)) return null;
+  // Vouchers never expire, so one issued before a rotation must keep verifying.
+  if (!matchesAnyPublicLinkSecret(match[2], (secret) => voucherCheck(requestId, secret))) return null;
   return requestId;
 }
 

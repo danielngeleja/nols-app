@@ -1,5 +1,6 @@
 "use client";
 
+import { whileVisible } from "@/lib/whileVisible";
 import { Fragment, useCallback, useEffect, useState, type ElementType } from "react";
 import { Popover, Transition } from "@headlessui/react";
 import {
@@ -190,7 +191,7 @@ export default function SystemHealthPopover({
   useEffect(() => {
     const controller = new AbortController();
     void checkHealth(controller.signal);
-    const interval = window.setInterval(() => void checkHealth(), 60_000);
+    const stop = whileVisible(checkHealth, 60_000);
     const onOnline = () => {
       setHealth("checking");
       setApi("checking");
@@ -212,7 +213,7 @@ export default function SystemHealthPopover({
     window.addEventListener("offline", onOffline);
     return () => {
       controller.abort();
-      window.clearInterval(interval);
+      stop();
       window.removeEventListener("online", onOnline);
       window.removeEventListener("offline", onOffline);
     };

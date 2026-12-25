@@ -415,6 +415,23 @@ export const CUSTOMER_ENTRIES: TwigaEntry[] = [
     followUps: ["What does a long stay cost?", "What do I need to rent by the month?", "Is a long stay safe?"],
   },
   {
+    // Said when the live events cannot be read; otherwise bigEventAnswers.ts answers with the event itself.
+    id: "event-stays",
+    audience: "both",
+    priority: PRIORITY.SERVICE,
+    patterns: [
+      /\b(marathons?|festivals?|afcon|matamasha|tamasha|event tickets?|matukio|tukio)\b/,
+      /\b((upcoming|coming|next|which|what|any) events?|events? (coming|happening|calendar|stays?)|(for|to|near) the event)\b/,
+    ],
+    exclude: [/\b(cancel|refund|pay(ing|ment|ments)?|(my|our) booking|malipo|kulipa|venues?|ukumbi|kumbi|hire|host|harusi|wedding)\b/],
+    answer: {
+      en: "NoLSAF has a page for each big event, such as marathons, matches and festivals. It shows the days, the venue and the stays closest to it.\n\nArrive the day before and leave the day after, so you are rested and close. Entry and tickets come from the organiser, not from NoLSAF.\n\nWhich event are you going to?",
+      sw: "NoLSAF ina ukurasa wa kila tukio kubwa, kama marathon, mechi na matamasha. Unaonyesha siku, mahali na malazi ya karibu zaidi.\n\nFika siku moja kabla na uondoke siku inayofuata, ili uwe karibu na umepumzika. Kiingilio na tiketi hutolewa na waandaaji, si NoLSAF.\n\nUnaenda tukio gani?",
+    },
+    links: [{ label: "See all events", href: "/public/events" }],
+    followUps: ["Which nights should I book for the event?", "Where do I get event tickets?"],
+  },
+  {
     id: "event-hire",
     audience: "customer",
     priority: PRIORITY.SERVICE,

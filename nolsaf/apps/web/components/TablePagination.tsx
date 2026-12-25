@@ -25,7 +25,7 @@ export default function TablePagination({ page, pageSize, total, onPageChange, d
   return (
     <div className="flex flex-col gap-2 px-5 py-4 border-t border-slate-100 bg-white sm:flex-row sm:items-center sm:justify-between">
       <div className="flex items-center gap-3 text-xs text-slate-400 font-medium">
-        <span>Showing {start}–{end} of {total}</span>
+        <span>Showing {start} to {end} of {total}</span>
         {children}
       </div>
       <div className="flex items-center gap-2">

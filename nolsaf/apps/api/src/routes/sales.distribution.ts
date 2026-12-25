@@ -46,6 +46,7 @@ import { audit } from "../lib/audit.js";
 import {
   blockedPickIds, DISTRIBUTION_LONG_STAY_TYPE, DISTRIBUTION_REFERRAL_TYPE, DISTRIBUTION_TOUR_TYPE, lineEarns, livePickIds, lowRatedAmong, MAX_PICKS, pickPropertyWhere, referralSettings,
 } from "../lib/salesDistributionReferral.js";
+import { recordEventStayOpen } from "../lib/salesEvents.js";
 import { loadPartnerIdentity, partnerOwnsPropertyReason } from "../lib/salesSelfDealing.js";
 import { SALES_LINE_LABELS, hasLine, lineForRentalMode, missingLineMessage, partnerLines, rentalModesFor, type SalesLine } from "../lib/salesLines.js";
 import { MAX_TOURS, isTourBlocked, liveCollectionTours, resolveBookableTour, tourBlocks, tourCard, tourCards, tourCommissionPercent } from "../lib/salesDistributionTours.js";
@@ -62,11 +63,11 @@ const publicLimit = rateLimitWithRedis({ windowMs: 60_000, limit: 90, standardHe
 const writeLimit = rateLimitWithRedis({ windowMs: 60_000, limit: 35, standardHeaders: "draft-7", legacyHeaders: false });
 const settingsLimit = rateLimitWithRedis({ windowMs: 60_000, limit: 20, standardHeaders: "draft-7", legacyHeaders: false });
 
-function publicOrigin(): string {
+export function publicOrigin(): string {
   return String(process.env.WEB_ORIGIN || process.env.FRONTEND_URL || process.env.APP_ORIGIN || (process.env.NODE_ENV === "production" ? "https://www.nolsaf.com" : "http://localhost:3000")).replace(/\/+$/, "");
 }
 
-async function livePartner(code: string) {
+export async function livePartner(code: string) {
   if (!codePattern.test(code)) return null;
   const now = new Date();
   return db.salesPartnerProfile.findFirst({
@@ -142,7 +143,7 @@ publicRouter.get("/:code", publicLimit, asyncHandler(async (req, res) => {
     restTake ? db.property.findMany({ where: restWhere, orderBy: { id: "desc" }, skip: restSkip, take: restTake, select: propertySelect }) : [],
     db.systemSetting.findUnique({ where: { id: 1 }, select: { commissionPercent: true } }),
     currentLongStayRates(db),
-    db.salesPartnerCard.findFirst({ where: { salesPartnerId: partner.id, status: "ACTIVE" }, orderBy: { issuedAt: "desc" }, select: { id: true, salt: true } }),
+    db.salesPartnerCard.findFirst({ where: { salesPartnerId: partner.id, status: "ACTIVE" }, orderBy: { issuedAt: "desc" }, select: { id: true, salt: true, tokenHash: true } }),
   ]);
   const properties = [...pinnedOrdered.slice(start, end), ...restRows];
   const pinnedSet = new Set(pinnedOrdered.map((p: any) => p.id));
@@ -213,7 +214,8 @@ publicRouter.post("/:code/open", maybeAuth as RequestHandler, writeLimit, asyncH
   const now = Date.now();
   const old = parsed.data.token ? await db.salesPortfolioVisit.findUnique({ where: { token: parsed.data.token } }) : null;
   if (old && old.partnerId === partner.id && now - new Date(old.firstOpenedAt).getTime() <= WINDOW_MS) {
-    if (now - new Date(old.lastOpenedAt).getTime() < REPEAT_OPEN_WINDOW_MS) {
+    // openCount 0: the visit began on an event page, so this is its first look at the collection.
+    if (old.openCount !== 0 && now - new Date(old.lastOpenedAt).getTime() < REPEAT_OPEN_WINDOW_MS) {
       await db.salesPortfolioVisit.update({ where: { id: old.id }, data: { lastOpenedAt: new Date(now) } });
       return res.json({ token: old.token, counted: false });
     }
@@ -239,13 +241,16 @@ publicRouter.post("/property-open", maybeAuth as RequestHandler, writeLimit, asy
   const key = extractPublicKeyFromSlug(parsed.data.slug);
   if (!key) return res.json({ counted: false });
   const visit = await db.salesPortfolioVisit.findUnique({ where: { token: parsed.data.token } });
-  if (!visit || Date.now() - new Date(visit.firstOpenedAt).getTime() > WINDOW_MS) return res.json({ counted: false });
+  if (!(visit?.partnerId > 0) || Date.now() - new Date(visit.firstOpenedAt).getTime() > WINDOW_MS) return res.json({ counted: false });
   if (viewerId(req)) {
     const partner = await db.salesPartnerProfile.findUnique({ where: { id: visit.partnerId }, select: { userId: true } });
     if (partner?.userId === viewerId(req)) return res.json({ counted: false });
   }
-  const property = await db.property.findFirst({ where: { nrmsBookingKey: key, ...collectionProperty(visit.partnerId, await livePickIds(db, visit.partnerId), await partnerLines(db, visit.partnerId)) }, select: { id: true } });
-  if (!property) return res.json({ counted: false });
+  const listed = await db.property.findFirst({ where: { nrmsBookingKey: key, ...collectionProperty(visit.partnerId, await livePickIds(db, visit.partnerId), await partnerLines(db, visit.partnerId)) }, select: { id: true } });
+  // Not in the collection, but it may be on an event page this visit came through.
+  const property = listed ?? await db.property.findFirst({ where: { nrmsBookingKey: key, status: "APPROVED", rentalMode: "NIGHTLY" }, select: { id: true } });
+  const fromEvent = property ? await recordEventStayOpen(db, visit, property.id) : false;
+  if (!property || (!listed && !fromEvent)) return res.json({ counted: false });
   const recent = await db.salesPortfolioPropertyOpen.findFirst({
     where: { visitId: visit.id, propertyId: property.id, openedAt: { gte: new Date(Date.now() - REPEAT_OPEN_WINDOW_MS) } }, select: { id: true },
   });
@@ -263,7 +268,7 @@ publicRouter.post("/tour-open", maybeAuth as RequestHandler, writeLimit, asyncHa
   const tourRef = parseTourKey(parsed.data.key);
   if (!tourRef) return res.json({ counted: false });
   const visit = await db.salesPortfolioVisit.findUnique({ where: { token: parsed.data.token } });
-  if (!visit || Date.now() - new Date(visit.firstOpenedAt).getTime() > WINDOW_MS) return res.json({ counted: false });
+  if (!(visit?.partnerId > 0) || Date.now() - new Date(visit.firstOpenedAt).getTime() > WINDOW_MS) return res.json({ counted: false });
   if (viewerId(req)) {
     const partner = await db.salesPartnerProfile.findUnique({ where: { id: visit.partnerId }, select: { userId: true } });
     if (partner?.userId === viewerId(req)) return res.json({ counted: false });
@@ -282,7 +287,7 @@ publicRouter.post("/tour-open", maybeAuth as RequestHandler, writeLimit, asyncHa
 
 partnerRouter.use("/distribution", requireAuth as RequestHandler, requireWorkspaceAccess("SALES"), requireActivePartnerContract);
 
-async function ensureCode(partnerId: number) {
+export async function ensureCode(partnerId: number) {
   let partner = await db.salesPartnerProfile.findUnique({ where: { id: partnerId }, select: { distributionCode: true, distributionEnabled: true, distributionNameStyle: true, distributionNote: true, distributionPausedAt: true, distributionPauseReason: true, user: { select: { name: true, fullName: true } } } });
   if (partner && !partner.distributionCode) {
     await db.salesPartnerProfile.updateMany({ where: { id: partnerId, distributionCode: null }, data: { distributionCode: newDistributionCode() } });
@@ -332,7 +337,7 @@ partnerRouter.get("/distribution", asyncHandler(async (req: SalesAuthedRequest, 
   const tenancyDays = dailyMap(dailyTenancy);
   const trend = eatDayKeys(days, now).map((key) => ({ day: key, collectionOpens: collectionDays.get(key) || 0, propertyOpens: propertyDays.get(key) || 0, bookings: bookingDays.get(key) || 0, reservations: tenancyDays.get(key) || 0 }));
   const [visits, portfolioOpens, opens, referred, allBookings, referredTenancies, allTenancies] = await Promise.all([
-    db.salesPortfolioVisit.count({ where: { partnerId, firstOpenedAt: { gte: since } } }),
+    db.salesPortfolioVisit.count({ where: { partnerId, openCount: { gt: 0 }, firstOpenedAt: { gte: since } } }),
     db.salesPortfolioOpen.count({ where: { partnerId, openedAt: { gte: since } } }),
     db.salesPortfolioPropertyOpen.groupBy({ by: ["propertyId"], where: { partnerId, propertyId: { in: ids }, openedAt: { gte: since } }, _count: { id: true } }),
     db.salesPortfolioBooking.findMany({ where: { partnerId, propertyId: { in: ids }, createdAt: { gte: since } }, select: { bookingId: true, propertyId: true } }),

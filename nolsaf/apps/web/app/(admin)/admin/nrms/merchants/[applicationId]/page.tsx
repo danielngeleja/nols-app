@@ -10,6 +10,7 @@ import {
   RefreshCw, ShieldAlert, ShieldCheck, Undo2, UserRound, X,
 } from "lucide-react";
 import apiClient from "@/lib/apiClient";
+import PageProblem from "@/components/ui/PageProblem";
 
 type ApplicationDetail = {
   application: {
@@ -100,11 +101,12 @@ function MerchantApplicationDetail({ applicationId }: { applicationId: number })
     return () => window.removeEventListener("keydown", onKey);
   }, [pending, submitting]);
 
+  const [loadCause, setLoadCause] = useState<unknown>(null);
   const load = useCallback(async () => {
     if (!Number.isInteger(applicationId) || applicationId <= 0) { setError("Invalid merchant application ID."); setLoading(false); return; }
     setLoading(true); setError(null);
     try { const response = await apiClient.get<ApplicationDetail>(`/api/admin/payments/merchants/applications/${applicationId}`); setDetail(response.data); }
-    catch (cause) { setDetail(null); setError(requestMessage(cause, "This application could not be loaded.")); }
+    catch (cause) { setLoadCause(cause); setDetail(null); setError(requestMessage(cause, "This application could not be loaded.")); }
     finally { setLoading(false); }
   }, [applicationId]);
   useEffect(() => { void load(); }, [load]);
@@ -155,7 +157,7 @@ function MerchantApplicationDetail({ applicationId }: { applicationId: number })
   const warnings = useMemo(() => { if (!detail || !owner) return []; const values: string[] = []; if (!owner.emailVerifiedAt) values.push("Owner account email is not verified."); if (!owner.phoneVerifiedAt) values.push("Owner account phone is not verified."); if (owner.email && detail.application.merchant.contactEmail && owner.email.toLowerCase() !== detail.application.merchant.contactEmail.toLowerCase()) values.push("Application email differs from the owner account email."); return values; }, [detail, owner]);
 
   if (loading) return <div className="mx-auto max-w-7xl p-6"><div className="flex min-h-64 items-center justify-center rounded-xl ring-1 ring-slate-200 bg-white text-sm text-slate-500"><Loader2 className="mr-2 h-5 w-5 animate-spin text-[#02665e]" />Loading application #{applicationId}</div></div>;
-  if (!detail) return <div className="mx-auto max-w-7xl space-y-4 p-6"><div className="rounded-xl ring-1 ring-rose-200 bg-rose-50 p-4 text-sm text-rose-700">{error || "Application not found."}</div><Link href="/admin/nrms/merchants" className="inline-flex items-center gap-2 text-sm font-semibold text-[#02665e]"><ArrowLeft className="h-4 w-4" />Back to merchant applications</Link></div>;
+  if (!detail) return <PageProblem what="application" cause={loadCause} note={error} back={{ href: "/admin/nrms/merchants", label: "Applications" }} onRetry={load} />;
 
   const altered = detail.integrity.matches === false;
   const decidable = detail.application.status === "READY_FOR_ADMIN_REVIEW";

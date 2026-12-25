@@ -8,6 +8,7 @@ import { notifyAdmins, notifyUser, notifyOwner } from "../lib/notifications.js";
 import { limitOwnerGroupStayMessages } from "../middleware/rateLimit.js";
 import { z } from "zod";
 import type { RequestHandler } from "express";
+import { groupStayForOwner } from "../lib/groupStayContacts.js";
 import { customerRecordReference, isCustomerRecordReference, matchesCustomerRecordReference } from "../lib/customerBookingReference.js";
 
 const router = Router();
@@ -100,6 +101,7 @@ router.get("/", asyncHandler(async (req: Request, res: Response) => {
           checkOut: true,
           status: true,
           recommendedPropertyIds: true,
+          depositPaid: true,
           confirmedPropertyId: true,
           createdAt: true,
           // Arrangement fields
@@ -129,7 +131,7 @@ router.get("/", asyncHandler(async (req: Request, res: Response) => {
     ]);
 
     return res.json({
-      items: items.map((item) => ({ ...item, reference: customerRecordReference("group-stay", item.id) })),
+      items: items.map((item) => ({ ...groupStayForOwner(item), reference: customerRecordReference("group-stay", item.id) })),
       total,
       page,
       pageSize,
@@ -183,6 +185,7 @@ router.get("/:id", asyncHandler(async (req: Request, res: Response) => {
         createdAt: true,
         // Check-in milestone + earnings split (NoLSAF keeps the deposit; owner collects the balance)
         checkedInAt: true,
+        depositPaid: true,
         totalAmount: true,
         depositAmount: true,
         currency: true,
@@ -211,6 +214,7 @@ router.get("/:id", asyncHandler(async (req: Request, res: Response) => {
           orderBy: { sequenceNumber: "asc" },
         },
         messages: {
+          where: { isInternal: false },
           orderBy: { createdAt: "asc" },
           take: 50,
         },
@@ -221,7 +225,7 @@ router.get("/:id", asyncHandler(async (req: Request, res: Response) => {
       return res.status(404).json({ error: "Group stay not found or not assigned to you" });
     }
 
-    return res.json({ ...groupBooking, reference: customerRecordReference("group-stay", groupBooking.id) });
+    return res.json({ ...groupStayForOwner(groupBooking), reference: customerRecordReference("group-stay", groupBooking.id) });
   } catch (err: any) {
     console.error("Error fetching group stay details:", err);
     return res.status(500).json({ error: "Failed to fetch group stay details" });
@@ -256,6 +260,7 @@ router.get("/:id/roster", asyncHandler(async (req: Request, res: Response) => {
       select: {
         id: true,
         headcount: true,
+        depositPaid: true,
         roster: true,
         passengers: {
           orderBy: { sequenceNumber: "asc" },
@@ -276,6 +281,10 @@ router.get("/:id/roster", asyncHandler(async (req: Request, res: Response) => {
 
     if (!booking) {
       return res.status(404).json({ error: "Group stay not found or not assigned to you" });
+    }
+
+    if (!booking.depositPaid) {
+      return res.json({ members: [], total: 0, expectedTotal: booking.headcount, contactsOpen: false });
     }
 
     const structuredMembers = (booking.passengers || []).map((p) => ({

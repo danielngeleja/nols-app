@@ -442,6 +442,11 @@ export default function AdminDriversTripsPage() {
 
   // Search waits for a pause in typing instead of fetching on every key.
   const [qInput, setQInput] = useState("");
+  // A link from another page can open one trip by its code: ?q=CODE.
+  useEffect(() => {
+    const code = new URLSearchParams(window.location.search).get("q")?.trim();
+    if (code) { setQInput(code); setQ(code); }
+  }, []);
   useEffect(() => {
     const t = window.setTimeout(() => {
       const next = qInput.trim();

@@ -257,6 +257,7 @@ export default function VisitCheckIn({ leadRef: leadId, closed, onRecorded }: { 
         {!closed && !open && (
           <button
             type="button"
+            id="visit-check-in"
             onClick={() => void start()}
             className="inline-flex h-10 items-center gap-2 rounded-lg border border-solid border-[#02665e] bg-white px-4 text-sm font-semibold text-[#02665e] [font-family:inherit] transition hover:bg-[#02665e]/[0.07]"
           >

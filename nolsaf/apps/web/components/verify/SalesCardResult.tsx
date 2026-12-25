@@ -7,8 +7,8 @@
  * A card that is not valid carries a diagonal watermark and a grey photo.
  */
 import { useEffect, useState } from "react";
-import Link from "next/link";
-import { AlertTriangle, CheckCircle2, Clock, PhoneCall, ScanFace, ShieldCheck, Star, XCircle } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Clock, ScanFace, ShieldCheck, Star, XCircle } from "lucide-react";
+import { Unavailable, VerifyFrame } from "./VerifyFrame";
 
 type Result = {
   ok: boolean;
@@ -121,24 +121,28 @@ function Scanning() {
 }
 
 export default function SalesCardResult({ endpoint }: { endpoint: string }) {
-  const [result, setResult] = useState<Result | null>(null);
+  const [result, setResult] = useState<Result | "unavailable" | null>(null);
   const [scanDone, setScanDone] = useState(false);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let mounted = true;
     setScanDone(false);
+    setResult(null);
     const timer = setTimeout(() => mounted && setScanDone(true), SCAN_MS);
     fetch(endpoint, { cache: "no-store" })
       .then(async (res) => {
         const data = (await res.json().catch(() => null)) as Result | null;
-        if (mounted) setResult(data ?? { ok: false, error: "The check could not be completed." });
+        // The check did not run: that says nothing about the person.
+        const failed = !data || res.status >= 500 || res.status === 429;
+        if (mounted) setResult(failed ? "unavailable" : data);
       })
-      .catch(() => mounted && setResult({ ok: false, error: "The check could not be completed. Check your connection." }));
+      .catch(() => mounted && setResult("unavailable"));
     return () => {
       mounted = false;
       clearTimeout(timer);
     };
-  }, [endpoint]);
+  }, [endpoint, attempt]);
 
   const styles = (
     <style>{`
@@ -158,6 +162,10 @@ export default function SalesCardResult({ endpoint }: { endpoint: string }) {
 
   if (!result || !scanDone) {
     return <>{styles}<Scanning /></>;
+  }
+
+  if (result === "unavailable") {
+    return <Unavailable onRetry={() => setAttempt((n) => n + 1)} about="this person" />;
   }
 
   const card = result.card;
@@ -263,52 +271,9 @@ export default function SalesCardResult({ endpoint }: { endpoint: string }) {
  */
 export function VerifyShell({ children, footer, title = "Is this person really from NoLSAF?" }: { children: React.ReactNode; footer?: React.ReactNode; title?: string }) {
   return (
-    <main id="sales-verify" className="flex min-h-screen flex-col bg-slate-100" style={ID_FONT}>
-      <style>{`#sales-verify, #sales-verify * { box-sizing: border-box; }`}</style>
-
-      <header className="border-0 border-b border-solid border-slate-200 bg-white">
-        <div className="mx-auto flex h-14 w-full max-w-2xl items-center justify-between gap-3 px-4">
-          <Link href="/" className="flex min-w-0 items-center gap-2.5 no-underline">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src="/assets/NoLS2025-04.png" alt="" className="h-7 w-7 shrink-0 object-contain" />
-            <span className="text-[15px] font-bold text-slate-900">NoLSAF</span>
-            <span className="hidden h-4 w-px bg-slate-200 sm:block" aria-hidden />
-            <span className="hidden truncate text-[13px] text-slate-500 sm:block">Representative verification</span>
-          </Link>
-          <span className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-solid border-emerald-200 bg-emerald-50 px-2 py-1 text-[11px] font-semibold text-emerald-800">
-            <ShieldCheck className="h-3.5 w-3.5" aria-hidden /> Official check
-          </span>
-        </div>
-      </header>
-
-      <div className="bg-[#0b2420]">
-        <div className="mx-auto w-full max-w-2xl px-4 pb-24 pt-6 text-white">
-          <p className="m-0 text-[18px] font-bold sm:text-[20px]">{title}</p>
-          <p className="m-0 mt-1 text-[13px] text-white/65">NoLSAF answers live from its own records. A screenshot cannot show a moving clock.</p>
-        </div>
-      </div>
-
-      <div className="mx-auto -mt-20 w-full max-w-2xl flex-1 px-4 pb-8">
-        {children}
-        {footer ? <div className="mt-4 text-center text-[13px] text-slate-600">{footer}</div> : null}
-
-        <ul className="m-0 mt-6 grid list-none gap-px overflow-hidden rounded-lg border border-solid border-slate-200 bg-slate-200 p-0 text-[12px] text-slate-600 sm:grid-cols-3">
-          {[
-            { Icon: ShieldCheck, title: "Checked live", text: "Every scan asks NoLSAF directly." },
-            { Icon: AlertTriangle, title: "Never pay them", text: "Payments only go through NoLSAF." },
-            { Icon: PhoneCall, title: "Report a fake", text: SUPPORT_PHONE, href: `tel:${SUPPORT_PHONE.replace(/\s/g, "")}` },
-          ].map(({ Icon, title: itemTitle, text, href }) => (
-            <li key={itemTitle} className="flex items-start gap-2.5 bg-white px-4 py-3">
-              <Icon className="mt-0.5 h-4 w-4 shrink-0 text-[#02665e]" aria-hidden />
-              <span className="min-w-0">
-                <span className="block font-semibold text-slate-900">{itemTitle}</span>
-                {href ? <a href={href} className="font-semibold text-[#02665e] no-underline">{text}</a> : <span className="block">{text}</span>}
-              </span>
-            </li>
-          ))}
-        </ul>
-        <p className="m-0 mt-4 text-center text-[11px] text-slate-400">© {new Date().getFullYear()} NoLSAF. This page is never cached and is not indexed.</p>
-      </div>
-    </main>
+    <VerifyFrame wide label="Representative check" question={title} intro="NoLSAF answers live from its own records. A screenshot cannot show a moving clock. Never pay a representative directly.">
+      {children}
+      {footer ? <div className="mt-4 text-center text-[13px] text-slate-600">{footer}</div> : null}
+    </VerifyFrame>
   );
 }

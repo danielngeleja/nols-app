@@ -9,6 +9,7 @@ import ActionDialog from "./ActionDialog";
 import TransactionHistory, { type RecordLink } from "./TransactionHistory";
 import CallbackReview, { type ReviewEntry } from "./CallbackReview";
 import CenterModal from "./CenterModal";
+import IncidentTimeline, { type Timeline } from "./IncidentTimeline";
 import {
   SEVERITY_STYLE,
   STATUS_LABEL,
@@ -35,6 +36,7 @@ type Detail = {
     subjectKey: string | null;
   };
   rule: { key: string; title: string; watches: string; enforce: string | null; mode: string } | null;
+  timeline?: Timeline | null;
   audits: Array<{ id: string; action: string; actorId: number | null; actorRole: string | null; entity: string; ip: string | null; ua: string | null; createdAt: string }>;
 };
 
@@ -261,6 +263,7 @@ export default function SecurityIncidents() {
         ) : review ? (
           <>
             <CallbackReview incident={inc} openHistory={() => setQuery({ view: "transaction" })} />
+            {detail.timeline && <IncidentTimeline timeline={detail.timeline} />}
             {!closed && !access?.canAct && <p className="m-0 mt-3 text-xs text-amber-800">Read only. Sign in again with your passkey to update or resolve this incident.</p>}
           </>
         ) : (
@@ -315,6 +318,8 @@ export default function SecurityIncidents() {
                 </div>
               </div>
             )}
+
+            {detail.timeline && (userId || ip) && <IncidentTimeline timeline={detail.timeline} />}
 
             {(inc.ruleKey !== "R9" || detail.audits.length > 0) && <div>
               <p className="m-0 mb-2 text-[12px] font-semibold text-neutral-700">Evidence from the audit log</p>

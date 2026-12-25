@@ -1,0 +1,36 @@
+/* Back, a picture and the way on, joined by one line. Broken when a page did not load. */
+.problem, .problem * { box-sizing: border-box; }
+.problem { display: grid; align-content: center; justify-items: center; width: 100%; min-height: min(46vh, 380px); padding: 32px 14px; text-align: center; container-type: inline-size; animation: rise .35s ease-out both; }
+.compact { min-height: 0; padding: 26px 8px 24px; }
+.line { display: flex; align-items: center; justify-content: center; width: 100%; max-width: 460px; }
+.button { display: inline-flex; flex: none; align-items: center; gap: 6px; height: 34px; margin: 0; padding: 0 12px; border: 1px solid #b9d3cb; border-radius: 6px; background: #fff; color: #02665e; font-family: inherit; font-size: 12.5px; font-weight: 600; line-height: 1; white-space: nowrap; text-decoration: none; cursor: pointer; transition: background .2s, border-color .2s; }
+.button svg { width: 15px; height: 15px; flex: none; }
+.button:hover { border-color: #02665e; background: #f3faf7; }
+.button:focus-visible { outline: 2px solid #02665e; outline-offset: 2px; }
+.main { border-color: #02665e; background: #02665e; color: #fff; }
+.main:hover { background: #014e47; color: #fff; }
+.main:disabled { cursor: default; opacity: .75; }
+.wire { position: relative; flex: 1; min-width: 14px; max-width: 120px; height: 2px; overflow: hidden; background: #cfe2dc; }
+.wire::after { content: ""; position: absolute; inset: 0 auto 0 0; width: 34%; background: #02665e; transform: translateX(-110%); animation: run 2.8s ease-in-out infinite; }
+.cut { overflow: visible; background: linear-gradient(90deg, #cfe2dc 0 36%, transparent 36% 64%, #cfe2dc 64%); }
+.cut::after { inset: -2px auto auto 0; width: 6px; height: 6px; border-radius: 50%; background: #c2410c; transform: none; animation: reach 2.8s ease-in infinite; }
+.joined { background: #02665e; }
+.picture { display: grid; flex: none; place-items: center; width: 52px; height: 52px; border: 1px solid #cfe2dc; border-radius: 50%; background: #f3faf7; color: #02665e; }
+.picture svg { width: 22px; height: 22px; }
+.compact .picture { width: 44px; height: 44px; }
+.compact .picture svg { width: 19px; height: 19px; }
+.still svg { animation: none; }
+.look svg { animation: look 3.4s ease-in-out infinite; }
+.nudge svg { animation: nudge 2.8s ease-in-out infinite; }
+.busy svg { animation: spin .8s linear infinite; }
+.title { max-width: 420px; margin: 14px 0 0; color: #10221f; font-size: 14.5px; font-weight: 600; line-height: 1.4; }
+.note { max-width: 380px; margin: 3px 0 0; color: #566b65; font-size: 12.5px; line-height: 1.5; overflow-wrap: anywhere; }
+/* A small phone keeps the arrow and drops its word, so the line stays visible. */
+@container (max-width: 340px) { .side { padding: 0 9px; } .side span { display: none; } }
+@keyframes run { 60%, 100% { transform: translateX(310%); } }
+@keyframes reach { 0% { left: 0; opacity: 0; } 15% { opacity: 1; } 55% { left: calc(36% - 6px); opacity: 1; } 70%, 100% { left: calc(36% - 6px); opacity: 0; } }
+@keyframes nudge { 0%, 50%, 72%, 100% { transform: none; } 57% { transform: translateX(-3px); } 64% { transform: translateX(3px); } }
+@keyframes look { 0%, 100% { transform: translate(-4px, 2px); } 30% { transform: translate(4px, -3px); } 65% { transform: translate(3px, 4px); } }
+@keyframes spin { to { transform: rotate(360deg); } }
+@keyframes rise { from { opacity: 0; transform: translateY(6px); } }
+@media (prefers-reduced-motion: reduce) { .problem, .wire::after, .picture svg { animation: none; } .cut::after { left: calc(36% - 6px); } }

@@ -20,6 +20,7 @@
  * settlement helper it calls re-checks the amount itself.
  */
 
+import { moneyJobDone, moneyJobFailed } from "../lib/moneyJobs.js";
 import { prisma } from "@nolsaf/prisma";
 import { notifyAdmins } from "../lib/notifications.js";
 import {
@@ -231,8 +232,10 @@ export function startUnsettledPaymentReconciliationWorker(
           `still stuck ${r.stillStuck}, escalated ${r.escalated}, errors ${r.errors}`
         );
       }
+      await moneyJobDone("payment-reconciliation", r.errors ? `${r.errors} payment${r.errors === 1 ? "" : "s"} could not be settled` : null);
     } catch (error) {
       console.error("[payment-reconciliation] worker failed", error);
+      await moneyJobFailed("payment-reconciliation", error);
     } finally {
       running = false;
     }

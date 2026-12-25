@@ -7,6 +7,7 @@ import { z } from "zod";
 import { rateLimitWithRedis as rateLimit } from "../lib/redisRateLimitStore.js";
 import crypto from "crypto";
 import jwt from "jsonwebtoken";
+import { publicLinkSigningSecret } from "../lib/publicLinkSecrets.js";
 import { checkPropertyAvailability, checkGuestCapacity } from "../lib/bookingAvailability.js";
 import { applyStayCapacity, roomCount } from "../lib/stayCapacity.js";
 import { monthlyPriorityRefusal } from "../lib/longStay/leaseBlock.js";
@@ -27,6 +28,8 @@ import { recordAgencyAttribution } from "../lib/salesAgency.js";
 import { attachQuoteBooking, checkQuoteForBooking, quotePriceMatches, type QuoteBookingCheck } from "../lib/salesAgencyQuotes.js";
 import { recordAcquisitionSource } from "../lib/acquisitionSource.js";
 import { recordPortfolioBooking } from "../lib/salesDistribution.js";
+import { recordOwnEventBooking } from "../lib/salesEventCredit.js";
+import { CONTACT_PROOF_SELECT, isUnprovenSecondContact } from "../lib/contactProof.js";
 
 /**
  * Both booking transactions take a `SELECT ... FOR UPDATE` lock on the property
@@ -41,14 +44,9 @@ const BOOKING_TX_OPTIONS = { maxWait: 5_000, timeout: 20_000 } as const;
 
 /** Sign a short-lived token proving the caller created this booking. */
 function signBookingAccessToken(bookingId: number): string {
-  const secret =
-    process.env.PUBLIC_LINK_TOKEN_SECRET ||
-    process.env.JWT_SECRET ||
-    (process.env.NODE_ENV !== "production" ? "dev_jwt_secret" : "");
-  if (!secret) throw new Error("booking_access_secret_missing");
   return jwt.sign(
     { typ: "BOOKING_ACCESS", bookingId },
-    secret,
+    publicLinkSigningSecret("booking_access_secret_missing"),
     { expiresIn: "2h", issuer: "nolsaf-public", subject: String(bookingId) }
   );
 }
@@ -264,6 +262,7 @@ const createBookingSchema = z.object({
   // is created; it never changes price, availability or who pays.
   agencyRef: z.string().max(64).optional().nullable(),
   salesPortfolioToken: z.string().max(32).optional().nullable(),
+  eventVisitToken: z.string().max(32).optional().nullable(),
   // Agency Desk quote being paid by its client: the booking must be exactly the
   // chosen option (lib/salesAgencyQuotes.ts). Beats an agency link.
   agencyQuote: z.object({ token: z.string().max(64), position: z.number().int().min(1).max(3) }).optional().nullable(),
@@ -851,15 +850,20 @@ router.post("/", bookingLimiter, maybeAuth as any, async (req: Request, res: Res
     // - If authenticated, always link to the authenticated user.
     // - If not authenticated, try best-effort linking by guest contact (email/phone).
     // Security: never let guest-provided identifiers override an authenticated session.
+    // - A phone or email that an account only typed in, while another contact is
+    //   confirmed, does not link: the booking could land in a stranger's account.
     let userId: number | null = (req as any)?.user?.id ?? null;
+    let emailHeldUnproven = false;
+    let phoneHeldUnproven = false;
     if (!userId) {
       const lookupEmail = sanitizedGuestEmail || data.guestEmail;
       if (lookupEmail) {
         const user = await prisma.user.findUnique({
           where: { email: lookupEmail },
-          select: { id: true },
+          select: { id: true, ...CONTACT_PROOF_SELECT },
         });
-        if (user) userId = user.id;
+        if (user && isUnprovenSecondContact(user, "email")) emailHeldUnproven = true;
+        else if (user) userId = user.id;
       }
 
       // Fallback: link by phone when email is missing or doesn't match
@@ -870,10 +874,11 @@ router.post("/", bookingLimiter, maybeAuth as any, async (req: Request, res: Res
             where: {
               phone: { in: phoneVariants },
             },
-            select: { id: true },
+            select: { id: true, ...CONTACT_PROOF_SELECT },
           });
 
-          if (user) userId = user.id;
+          if (user && isUnprovenSecondContact(user, "phone")) phoneHeldUnproven = true;
+          else if (user) userId = user.id;
         }
       }
     }
@@ -1082,8 +1087,9 @@ router.post("/", bookingLimiter, maybeAuth as any, async (req: Request, res: Res
             role: "CUSTOMER",
             name: sanitizedGuestName,
             fullName: sanitizedGuestName,
-            email: sanitizedGuestEmail,
-            phone: sanitizedGuestPhone,
+            // Contacts are unique: one held by another account stays on the booking only.
+            email: emailHeldUnproven ? null : sanitizedGuestEmail,
+            phone: phoneHeldUnproven ? null : sanitizedGuestPhone,
             kycStatus: "PENDING_KYC",
           } as any,
           select: { id: true },
@@ -1252,6 +1258,7 @@ router.post("/", bookingLimiter, maybeAuth as any, async (req: Request, res: Res
     await recordAcquisitionSource(prisma, { type: "BOOKING", id: result.bookingId }, req.headers.cookie);
     // Anonymous portfolio reporting never changes booking or commission outcomes.
     if (data.salesPortfolioToken) await recordPortfolioBooking(prisma, data.salesPortfolioToken, result.bookingId);
+    if (data.eventVisitToken) await recordOwnEventBooking(prisma, data.eventVisitToken, result.bookingId);
 
     // NOTE: do not broadcast transport offers here.
     // The transport auto-dispatch worker issues targeted offers (top drivers) based on live locations.

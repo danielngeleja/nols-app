@@ -8,6 +8,7 @@
 
 import { z } from "zod";
 import { isCheckInBeforeToday } from "../lib/bookingDateRules.js";
+import { personText, phoneText } from "../lib/personText.js";
 
 /**
  * Valid group types for group bookings
@@ -59,13 +60,17 @@ export const BOOKING_STATUSES = [
  * Schema for individual passenger within a roster
  */
 export const PassengerSchema = z.object({
-  firstname: z.string().min(1, "First name is required").max(100),
-  lastname: z.string().min(1, "Last name is required").max(100),
-  phone: z.string().max(20).optional(),
-  age: z.string().max(3).optional(),
-  gender: z.string().max(20).optional(),
-  nationality: z.string().max(100).optional(),
+  // People paste these from their own spreadsheets, so they are cleaned here whatever the page sent.
+  firstname: z.string().max(100).transform((v) => personText(v, 100)).refine((v) => v.length > 0, "First name is required"),
+  lastname: z.string().min(1, "Last name is required").max(100).transform((v) => personText(v, 100) || "-"),
+  phone: z.string().max(20).transform(phoneText).optional(),
+  age: z.string().max(3).transform((v) => (/^\d{1,3}$/.test(v.trim()) && Number(v) <= 120 ? v.trim() : "")).optional(),
+  gender: z.string().max(20).transform((v) => personText(v, 20)).optional(),
+  nationality: z.string().max(100).transform((v) => personText(v, 100)).optional(),
 });
+
+/** The largest group we take, so the longest list too. */
+export const MAX_GROUP_PEOPLE = 1000;
 
 /**
  * Schema for arrangement details
@@ -103,6 +108,8 @@ export const CreateGroupBookingInput = z.object({
   toDistrict: z.string().max(100).optional().nullable(),
   toWard: z.string().max(100).optional().nullable(),
   toLocation: z.string().max(500).optional().nullable(),
+  /** A listed event instead of an area: owners are then matched by distance from its venue. */
+  event: z.object({ slug: z.string().min(1).max(90), city: z.string().min(1).max(60) }).optional().nullable(),
   
   // ==================== Accommodation ====================
   accommodationType: z.string().min(1, "Accommodation type is required").max(50),
@@ -112,7 +119,7 @@ export const CreateGroupBookingInput = z.object({
   femaleCount: z.number().int().min(0).max(1000).optional().nullable(),
   otherCount: z.number().int().min(0).max(1000).optional().nullable(),
   roomSize: z.number().int().min(1, "Room size must be at least 1").max(10, "Room size cannot exceed 10"),
-  roomsNeeded: z.number().int().min(1, "At least one room is required"),
+  roomsNeeded: z.number().int().min(1, "At least one room is required").max(MAX_GROUP_PEOPLE),
   needsPrivateRoom: z.boolean().default(false),
   privateRoomCount: z.number().int().min(0).max(100).default(0),
   
@@ -125,7 +132,7 @@ export const CreateGroupBookingInput = z.object({
   arrangements: ArrangementSchema,
   
   // ==================== Roster ====================
-  roster: z.array(PassengerSchema).default([]),
+  roster: z.array(PassengerSchema).max(MAX_GROUP_PEOPLE, "The passenger list is too long").default([]),
 })
   // Custom refinement: if accommodation is Hotel, minHotelStar is required
   .superRefine((data, ctx) => {

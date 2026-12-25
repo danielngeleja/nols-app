@@ -16,7 +16,10 @@ const h = vi.hoisted(() => {
 });
 
 vi.mock("@nolsaf/prisma", () => ({ prisma: h.db, typedPrisma: h.db }));
-vi.mock("../lib/publicLinkSecrets.js", () => ({ publicLinkSigningSecret: () => "test-secret" }));
+vi.mock("../lib/publicLinkSecrets.js", async (original) => {
+  process.env.PUBLIC_LINK_TOKEN_SECRET = "test-secret";
+  return original();
+});
 vi.mock("../lib/audit.js", () => ({ audit: h.audit }));
 vi.mock("../lib/notifications.js", () => ({ notifyAdmins: h.notifyAdmins }));
 vi.mock("../lib/redisRateLimitStore.js", () => ({ rateLimitWithRedis: () => (_req: any, _res: any, next: any) => next() }));
@@ -150,6 +153,14 @@ describe("public check", () => {
     const c = await request(app).get("/api/public/sales-cards/code/NSA-DAR-0001-C1-AAAAAAAA");
     expect([a.status, b.status, c.status]).toEqual([404, 404, 404]);
     expect(a.body).toEqual(c.body);
+  });
+
+  it("says the check failed, never that the card is fake, when our own lookup breaks", async () => {
+    vi.spyOn(console, "error").mockImplementationOnce(() => undefined);
+    h.db.salesPartnerCard.findUnique.mockRejectedValueOnce(new Error("database down"));
+    const res = await request(app).get(`/api/public/sales-cards/${"x".repeat(43)}`);
+    expect(res.status).toBe(503);
+    expect(res.body.error).not.toMatch(/fake/i);
   });
 
   it("a genuine card still verifies when the property count fails", async () => {

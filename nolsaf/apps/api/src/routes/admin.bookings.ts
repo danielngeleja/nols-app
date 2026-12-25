@@ -21,6 +21,7 @@ import { askGuestToReview } from "../lib/stayReviews.js";
 import { findUnitConflicts, getRoomTypeAvailability, lockPropertyInventory } from "../lib/nrmsAvailability.js";
 import { adminBookingReference, resolveAdminBookingReference } from "../lib/adminBookingReference.js";
 import { classifyBookingAttempt } from "../lib/bookingAttemptState.js";
+import { plainCell } from "../lib/csv.js";
 
 export const router = Router();
 router.use(requireAuth as unknown as RequestHandler, requireRole("ADMIN") as unknown as RequestHandler);
@@ -1127,7 +1128,7 @@ router.get("/export.csv", async (req, res) => {
 
     const csvContent = [
       headers.join(','),
-      ...rows.map((row: any[]) => row.map((cell: any) => `"${String(cell).replace(/"/g, '""')}"`).join(','))
+      ...rows.map((row: any[]) => row.map((cell: any) => `"${plainCell(cell).replace(/"/g, '""')}"`).join(','))
     ].join('\n');
 
     res.setHeader('Content-Type', 'text/csv');

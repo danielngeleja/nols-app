@@ -1,5 +1,6 @@
 "use client";
 
+import { whileVisible } from "@/lib/whileVisible";
 import { type ReactNode, useCallback, useEffect, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
@@ -86,8 +87,7 @@ export default function DisbursementWorkspaceLayout({ children }: { children: Re
   }, []);
   useEffect(() => {
     void loadPulse();
-    const timer = window.setInterval(() => void loadPulse(), 60_000);
-    return () => window.clearInterval(timer);
+    return whileVisible(loadPulse, 60_000);
   }, [loadPulse, pathname]);
 
   const toggleCollapsed = () => {

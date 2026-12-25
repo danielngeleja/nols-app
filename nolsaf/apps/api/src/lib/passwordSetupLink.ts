@@ -46,6 +46,33 @@ export function passwordSetupLink(origin: string, raw: string, opts: { onboardin
   return `${String(origin).replace(/\/+$/, "")}/account/reset-password?${params.toString()}`;
 }
 
+const BOOKING_PAGES: Record<string, { needs: string[]; allowed: string[] }> = {
+  "/public/booking/confirm": { needs: ["property"], allowed: ["property", "checkIn", "checkOut", "adults", "children", "pets", "rooms", "roomCode", "roomIndex"] },
+  "/public/booking/tour-confirm": { needs: ["agentKey", "packageId"], allowed: ["agentKey", "packageId", "travelers"] },
+};
+
+const GROUP_PAGE = "/public/group-stays";
+
+/**
+ * The stay or tour booking a guest was filling in when they asked for a new password. The request is public, so
+ * anyone can send any value: only the two booking pages of this site with plain booking answers, and the group
+ * request page with the event it came from, are accepted.
+ */
+export function bookingReturn(next: unknown): string | undefined {
+  if (typeof next !== "string" || next.length > 500) return undefined;
+  const [path, search = ""] = next.split(/\?(.*)/s);
+  if (path === GROUP_PAGE) {
+    const event = new URLSearchParams(search).get("returnTo");
+    return event && /^\/public\/events\/[a-z0-9-]+(\?[a-z0-9=&-]*)?$/.test(event) ? `${GROUP_PAGE}?${new URLSearchParams({ returnTo: event })}` : GROUP_PAGE;
+  }
+  const page = Object.keys(BOOKING_PAGES).find((path) => next.startsWith(`${path}?`));
+  if (!page) return undefined;
+  const { needs, allowed } = BOOKING_PAGES[page];
+  const params = new URLSearchParams();
+  for (const [key, value] of new URLSearchParams(next.slice(next.indexOf("?") + 1))) if (allowed.includes(key) && value) params.set(key, value);
+  return needs.every((key) => params.has(key)) ? `${page}?${params}` : undefined;
+}
+
 /** The user a token belongs to, found by its hash. */
 export async function findUserByResetToken(raw: string) {
   const hashed = hashResetToken(raw);

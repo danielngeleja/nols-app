@@ -25,6 +25,7 @@ import {
 import apiClient from "@/lib/apiClient";
 import TablePagination from "@/components/TablePagination";
 import { adminRefOrId, useAdminHref } from "@/lib/adminRecordRefs";
+import { plainCell } from "@/lib/csvText";
 
 type Owner = {
   id: number;
@@ -220,7 +221,7 @@ export default function OwnersPage() {
   const exportCsv = () => {
     const header = ["ID", "Name", "Email", "Properties", "Region", "District", "Status", "KYC"];
     const lines = filtered.map((o) => [o.id, displayName(o), o.email, o.propertiesCount ?? 0, tidy(o.region), tidy(o.district), humanize(o.status), humanize(o.kycStatus)]);
-    const csv = [header, ...lines].map((line) => line.map((cell) => `"${String(cell ?? "").replace(/"/g, '""')}"`).join(",")).join("\n");
+    const csv = [header, ...lines].map((line) => line.map((cell) => `"${plainCell(cell).replace(/"/g, '""')}"`).join(",")).join("\n");
     const url = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
     const link = document.createElement("a");
     link.href = url;

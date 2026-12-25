@@ -17,6 +17,7 @@ import { EmptyState, Pill, SectionCard, cardClass, checkboxClass, fieldClass, la
 import { formatDay, formatWhen } from "../operations/_components/shared";
 import { COUNT_STATUS, SCOPE_LABELS } from "./_components/countShared";
 import StockPageHeader, { type StockTile } from "../_components/StockPageHeader";
+import { plainCell } from "@/lib/csvText";
 
 type Tab = "counts" | "variance" | "settings";
 
@@ -343,7 +344,7 @@ function VarianceTab({ propertyId, overview }: { propertyId: number; overview: S
     if (!data) return;
     const header = ["Location", "Good", "Category", "Counts", "Counts short", "Variance quantity", "Unit", "Variance at cost", "Variance at selling price"];
     const lines = data.rows.map((row) => [row.locationName, row.name, STOCK_CATEGORY_LABELS[row.category] ?? row.category, row.counts, row.countsShort, row.varianceQuantity, row.baseUnit, row.varianceCost ?? "", row.varianceSales ?? ""]);
-    const csv = [header, ...lines].map((line) => line.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(",")).join("\n");
+    const csv = [header, ...lines].map((line) => line.map((cell) => `"${plainCell(cell).replace(/"/g, '""')}"`).join(",")).join("\n");
     const url = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
     const link = document.createElement("a");
     link.href = url;

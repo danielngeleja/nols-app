@@ -21,7 +21,10 @@ vi.mock("@nolsaf/prisma", () => ({ prisma: h.db, typedPrisma: h.db }));
 vi.mock("../lib/notifications.js", () => ({ notifyUser: h.notifyUser, notifyAdmins: h.notifyAdmins }));
 vi.mock("../lib/mailer.js", () => ({ sendMail: h.sendMail }));
 vi.mock("../lib/sms.js", () => ({ sendSms: h.sendSms }));
-vi.mock("../lib/publicLinkSecrets.js", () => ({ publicLinkSigningSecret: () => "test-secret" }));
+vi.mock("../lib/publicLinkSecrets.js", async (original) => {
+  process.env.PUBLIC_LINK_TOKEN_SECRET = "test-secret";
+  return original();
+});
 vi.mock("../middleware/auth.js", () => ({
   requireAuth: (req: any, res: any, next: any) => {
     const id = Number(req.get("x-test-user-id"));

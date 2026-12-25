@@ -1,3 +1,4 @@
+import { moneyJobDone, moneyJobFailed } from "../lib/moneyJobs.js";
 import { prisma } from "@nolsaf/prisma";
 import { COMMISSION_TRANSACTION_OPTIONS } from "../lib/nrmsTransaction.js";
 import {
@@ -373,7 +374,7 @@ async function alertHeldReferral(result: ReferralAccrualResult): Promise<void> {
     amount: result.heldAmount,
     currency: result.currency || "TZS",
     propertyTitle: result.propertyTitle || null,
-    href: "/admin/sales/distribution",
+    href: "/admin/sales/distribution/earnings",
   }).catch(() => undefined);
 }
 
@@ -689,10 +690,12 @@ export function startSalesCommissionLifecycleWorker(): void {
       if (result.nrmsAccrued || result.marketplaceAccrued || result.agencyAccrued || result.referralAccrued || result.longStayAccrued || result.madeEligible || result.autoReversed) {
         console.log("[sales-commission] lifecycle", result);
       }
+      await moneyJobDone("sales-commission");
     } catch (error: any) {
       // During the rolling migration window the new tables may not exist yet.
       // Payments continue; the next run backfills idempotently after migration.
       console.error("[sales-commission] lifecycle failed:", error?.message || error);
+      await moneyJobFailed("sales-commission", error);
     } finally {
       running = false;
     }

@@ -53,7 +53,8 @@ export const TRANSPORT_LABELS: Record<string, string> = {
   "shared-taxi": "Shared / public",
   "private-car": "Private vehicle",
   flight: "Charter / flight",
-  bus: "Bus / ferry",
+  bus: "Bus",
+  ferry: "Ferry",
 };
 
 /** Cost categories, in the order they appear, each with its own colour. */
@@ -65,6 +66,8 @@ export const ESTIMATE_CATEGORIES = [
   { key: "accommodation", label: "Accommodation", hex: "#ec4899" },
   { key: "tips", label: "Tips and gratuities", hex: "#f97316" },
   { key: "travelInsurance", label: "Travel insurance", hex: "#06b6d4" },
+  { key: "governmentCharges", label: "Government charges", hex: "#475569" },
+  // Only in estimates saved before 2026-12-25, so their total still adds up.
   { key: "serviceCharge", label: "Planning fee", hex: "#64748b" },
 ] as const;
 
@@ -80,7 +83,6 @@ export type ReportDestination = {
 
 /** The parts of an estimate the report reads; both the POST and the by-reference responses carry them. */
 export type ReportEstimate = {
-  estimateId?: number | null;
   reference?: string | null;
   travelers: { adults: number; children: number; total: number };
   totalDays: number;
@@ -164,7 +166,20 @@ export function confidenceText(c: number) {
 }
 
 export function nationalityLabel(code: string) {
-  return (NATIONALITIES.find((n) => n.code === code) ?? NATIONALITIES[0]).label;
+  const listed = NATIONALITIES.find((n) => n.code === code)?.label;
+  if (listed) return listed;
+  try {
+    return (/^[A-Z]{2}$/.test(code) && new Intl.DisplayNames(["en"], { type: "region" }).of(code)) || "Other";
+  } catch {
+    return "Other";
+  }
+}
+
+/** Every passport country: the most asked first, then the rest by name, then "Other". */
+export function passportCountries(all: Array<{ code: string; name: string }>) {
+  const [other, ...common] = NATIONALITIES, listed = new Set(NATIONALITIES.map((n) => n.code));
+  const rest = all.filter((c) => !listed.has(c.code)).map((c) => ({ code: c.code, label: c.name })).sort((a, b) => a.label.localeCompare(b.label));
+  return [...common, ...rest, other];
 }
 
 /** Category totals in display order. */
@@ -183,14 +198,15 @@ export function estimateInsights(result: Pick<ReportEstimate, "breakdown">, name
   transportLegs
     .filter((l) => l.status === "no-data")
     .forEach((l) => insights.push(l.note || `No fare on record between ${nameOf(l.from)} and ${nameOf(l.to)}. Confirm with an operator.`));
+  if (result.breakdown?.governmentCharges?.note) insights.push(result.breakdown.governmentCharges.note);
   if (result.breakdown?.parkFees?.note) insights.push(result.breakdown.parkFees.note);
   return insights;
 }
 
 /** The printable reference shown on the document: the shareable es_ reference when there is one. */
-export function estimateDisplayReference(result: Pick<ReportEstimate, "estimateId" | "reference">) {
+export function estimateDisplayReference(result: Pick<ReportEstimate, "reference">) {
   if (result.reference) return result.reference;
-  return result.estimateId ? `EST-${result.estimateId}` : "EST-DRAFT";
+  return "EST-DRAFT";
 }
 
 export function estimatePrintInput(args: {

@@ -156,46 +156,38 @@ beforeEach(() => {
   authState.strictAudit.mockClear();
 });
 
+/** An account that already exists; sign-up itself goes through the code routes. */
+async function seedAccount(email: string, name: string, phone: string, password: string) {
+  const { hashPassword } = await import("../lib/crypto.js");
+  const user = {
+    id: authState.nextUserId++, email, name, phone, role: "CUSTOMER", passwordHash: await hashPassword(password),
+    emailVerifiedAt: new Date(), phoneVerifiedAt: null, suspendedAt: null, isDisabled: false,
+    twoFactorEnabled: false, twoFactorMethod: null, totpSecretEnc: null, kycStatus: null, kycNote: null,
+    resetPasswordToken: null, resetPasswordExpires: null, tokensValidAfter: null,
+  };
+  authState.users.push(user);
+  return user;
+}
+
 describe("account authentication lifecycle", () => {
-  it("creates an account, logs in, resets its password, and rejects the old password", async () => {
+  it.each(["traveller", "OWNER", "DRIVER", undefined])("never creates an account without a code (role %s)", async (role) => {
+    const { prisma } = await import("@nolsaf/prisma");
+    vi.mocked(prisma.user.create).mockClear();
+    const body = { email: "probe@example.test", name: "Probe", phone: "+255700000009", password: "Start@2026Safe", role };
+    const refused = await request(app).post("/api/auth/register").send(body).expect(410);
+    expect(refused.body).toMatchObject({ ok: false, code: "SIGNUP_CODE_REQUIRED" });
+    expect(refused.body.message).toMatch(/code/i);
+    expect(prisma.user.create).not.toHaveBeenCalled();
+    expect(authState.users).toHaveLength(0);
+    await request(app).post("/api/auth/login-password").send({ email: body.email, password: body.password }).expect(401);
+  });
+
+  it("logs in, resets its password, and rejects the old password", async () => {
     const email = "auth.lifecycle@example.test";
     const originalPassword = "Start@2026Safe";
     const replacementPassword = "Changed@2026Safe";
 
-    const created = await request(app)
-      .post("/api/auth/register")
-      .send({
-        email,
-        name: "Auth Lifecycle Test",
-        phone: "+255700000001",
-        password: originalPassword,
-        role: "traveller",
-        registrationSource: "WEB",
-      })
-      .expect(201);
-
-    expect(created.body).toMatchObject({
-      ok: true,
-      id: 1,
-      email,
-      role: "CUSTOMER",
-      registrationStatus: "COMPLETE",
-      registrationSource: "WEB",
-    });
-    expect(authState.passwordHistory).toHaveBeenCalledTimes(1);
-
-    const duplicate = await request(app)
-      .post("/api/auth/register")
-      .send({
-        email,
-        name: "Duplicate Auth Lifecycle Test",
-        phone: "+255700000002",
-        password: originalPassword,
-        role: "traveller",
-      })
-      .expect(409);
-
-    expect(duplicate.body.error).toBe("email_already_in_use");
+    await seedAccount(email, "Auth Lifecycle Test", "+255700000001", originalPassword);
 
     await request(app)
       .post("/api/auth/login-password")
@@ -262,8 +254,7 @@ describe("account authentication lifecycle", () => {
 
   it("keeps an owner's reset link usable when the audit write fails", async () => {
     const email = "owner.reset@example.test";
-    await request(app).post("/api/auth/register")
-      .send({ email, name: "Owner Reset", phone: "+255700000004", password: "Start@2026Safe", role: "traveller" }).expect(201);
+    await seedAccount(email, "Owner Reset", "+255700000004", "Start@2026Safe");
     authState.users[0].role = "OWNER";
     const oldHash = authState.users[0].passwordHash;
     await request(app).post("/api/auth/forgot-password").send({ email }).expect(200);
@@ -281,10 +272,7 @@ describe("account authentication lifecycle", () => {
 
   it("checks a link before use, masks the login, and still accepts links that carry a user id", async () => {
     const email = "link.check@example.test";
-    await request(app)
-      .post("/api/auth/register")
-      .send({ email, name: "Link Check", phone: "+255700000003", password: "Start@2026Safe", role: "traveller" })
-      .expect(201);
+    await seedAccount(email, "Link Check", "+255700000003", "Start@2026Safe");
 
     await request(app).post("/api/auth/forgot-password").send({ email }).expect(200);
     const html = String([...authState.sentMail.mock.calls].reverse().find((call) => String(call[2]).includes("token="))?.[2] ?? "");

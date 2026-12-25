@@ -75,6 +75,11 @@ export function createFakeSecurityRedis() {
       e.expiresAt = Date.now() + Number(ms);
       return 1;
     },
+    async smembers(key: string) {
+      guard();
+      const v = live(key)?.value;
+      return v instanceof Set ? [...v] : [];
+    },
     async sadd(key: string, ...members: string[]) {
       guard();
       let e = live(key);

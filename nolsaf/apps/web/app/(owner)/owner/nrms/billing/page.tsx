@@ -32,6 +32,7 @@ import apiClient from "@/lib/apiClient";
 import DatePickerField from "@/components/DatePickerField";
 import PaymentMethodModal, { type SelectedPaymentMethod } from "@/components/PaymentMethodModal";
 import { useNrms } from "../_components/NrmsProvider";
+import { NrmsNoProperty } from "@/app/(owner)/owner/nrms/_components/NrmsPropertyGate";
 
 const titleCase = (value: unknown) => String(value ?? "").replaceAll("_", " ").toLowerCase().replace(/\b\w/g, (letter) => letter.toUpperCase());
 
@@ -423,7 +424,7 @@ export default function NrmsBillingPage() {
     });
   }, [account, load, paymentTarget, selectedPropertyId, smokeScenario]);
 
-  if (!selectedPropertyId) return <p className="py-10 text-center text-sm text-neutral-500">Select a property to view billing.</p>;
+  if (!selectedPropertyId) return <NrmsNoProperty />;
   if (!account) {
     return (
       <div className="space-y-4 py-6">

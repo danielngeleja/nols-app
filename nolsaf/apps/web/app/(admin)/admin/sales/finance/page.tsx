@@ -8,12 +8,12 @@ import {
   BadgeCheck,
   Building2,
   CheckCircle2,
-  ChevronRight,
   CircleDollarSign,
   LayoutDashboard,
   Loader2,
   Lock,
   Plus,
+  RefreshCw,
   RotateCcw,
   Search,
   Send,
@@ -21,10 +21,10 @@ import {
   X,
 } from "lucide-react";
 import apiClient from "@/lib/apiClient";
-import SalesAdminHeader from "@/components/admin/sales/SalesAdminHeader";
 import SalesPartnerPicker, { type PickedPartner } from "@/components/admin/sales/SalesPartnerPicker";
 import SalesFinanceOverview from "@/components/admin/sales/SalesFinanceOverview";
 import SalesEarningDrawer from "@/components/admin/sales/SalesEarningDrawer";
+import css from "@/components/admin/sales/sales-finance.module.css";
 
 type Commission = {
   id: number;
@@ -86,7 +86,7 @@ type HeldPartner = {
 };
 
 const fieldClass =
-  "min-h-10 w-full min-w-0 rounded-lg border border-solid border-neutral-200 bg-white px-3 text-sm text-neutral-900 outline-none transition placeholder:text-neutral-400 hover:border-neutral-300 focus:border-emerald-400 focus:ring-2 focus:ring-emerald-100";
+  "min-h-10 w-full min-w-0 rounded-lg border border-solid border-neutral-200 bg-white px-3 text-sm text-neutral-900 outline-none transition placeholder:text-neutral-500 hover:border-neutral-300 focus:border-emerald-400 focus:ring-2 focus:ring-emerald-100";
 const primaryButton =
   "inline-flex min-h-10 items-center justify-center gap-2 rounded-lg border border-solid border-emerald-700 bg-emerald-700 px-4 text-sm font-semibold text-white transition hover:border-emerald-800 hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-45";
 const secondaryButton =
@@ -383,48 +383,29 @@ export default function AdminSalesFinancePage() {
   const adjustAmount = Number(adjustment.amount);
 
   return (
-    <div className="space-y-5 w-full min-w-0">
+    <div className="space-y-3 w-full min-w-0">
       {/* Sales header (navigation between Sales pages is in the admin sidebar) */}
-      <SalesAdminHeader
-        title="Sales finance"
-        description="Approve ledger earnings and move partner payouts through auditable steps."
-        badge="Finance OTP protected"
-        metrics={[
-          {
-            label: "Commissions",
-            value: headerTotal(commissionTotals),
-            title: showTotal(commissionTotals),
-            sub: `${commissions.length} ${commissionStatus ? stageFor([...COMMISSION_FLOW, ...COMMISSION_OFF], commissionStatus).label.toLowerCase() : "in total"}`,
-          },
-          {
-            label: "Payouts",
-            value: headerTotal(payoutTotals),
-            title: showTotal(payoutTotals),
-            sub: `${payouts.length} ${payoutStatus ? stageFor([...PAYOUT_FLOW, ...PAYOUT_OFF], payoutStatus).label.toLowerCase() : "in total"}`,
-            tone: "good",
-          },
-        ]}
-        onRefresh={() => { setOverviewKey((k) => k + 1); void load(); }}
-        loading={loading}
-        refreshLabel="Refresh sales finance data"
-        tabs={[
-          { key: "overview", label: "Overview", Icon: LayoutDashboard },
-          { key: "commissions", label: "Commissions", Icon: CircleDollarSign, count: commissions.length },
-          { key: "payouts", label: "Payouts", Icon: Send, count: payouts.length },
-        ]}
-        activeTab={tab}
-        onTab={setTab}
-      />
+      <h1 className="sr-only">Sales finance</h1>
+      <div className={css.top}>
+        <ul className={css.figures} aria-label="Totals">
+          <li title={showTotal(commissionTotals)}><i aria-hidden><CircleDollarSign /></i><p><b>{headerTotal(commissionTotals)}</b><span>Commissions, {commissions.length} {commissionStatus ? stageFor([...COMMISSION_FLOW, ...COMMISSION_OFF], commissionStatus).label.toLowerCase() : "in total"}</span></p></li>
+          <li title={showTotal(payoutTotals)}><i aria-hidden><Send /></i><p><b>{headerTotal(payoutTotals)}</b><span>Payouts, {payouts.length} {payoutStatus ? stageFor([...PAYOUT_FLOW, ...PAYOUT_OFF], payoutStatus).label.toLowerCase() : "in total"}</span></p></li>
+        </ul>
+        <div className={css.tools}>
+          <div role="tablist" aria-label="Sales finance views">{([["overview", "Overview", LayoutDashboard, null], ["commissions", "Commissions", CircleDollarSign, commissions.length], ["payouts", "Payouts", Send, payouts.length]] as const).map(([key, label, Icon, count]) => <button key={key} type="button" role="tab" aria-selected={tab === key} onClick={() => setTab(key)}><Icon aria-hidden />{label}{count ? <b>{count}</b> : null}</button>)}</div>
+          <button type="button" onClick={() => { setOverviewKey((k) => k + 1); void load(); }} disabled={loading} aria-label="Refresh sales finance data" title="Refresh"><RefreshCw className={loading ? "animate-spin" : ""} aria-hidden /></button>
+        </div>
+      </div>
 
       {error && (
-        <div role="alert" className="flex items-start gap-2 rounded-xl border border-solid border-rose-200 bg-rose-50/60 px-4 py-3 text-sm text-rose-800">
+        <div role="alert" className="flex items-start gap-2 rounded-lg border border-solid border-rose-200 bg-rose-50/60 px-4 py-3 text-sm text-rose-800">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
           <span className="flex-1">{error}</span>
           <button type="button" onClick={() => setError("")} className="border-0 bg-transparent p-0 text-xs font-semibold text-rose-700 hover:underline">Dismiss</button>
         </div>
       )}
       {notice && (
-        <div role="status" className="flex items-start gap-2 rounded-xl border border-solid border-emerald-200 bg-emerald-50/60 px-4 py-3 text-sm text-emerald-900">
+        <div role="status" className="flex items-start gap-2 rounded-lg border border-solid border-emerald-200 bg-emerald-50/60 px-4 py-3 text-sm text-emerald-900">
           <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
           <span className="flex-1">{notice}</span>
           <button type="button" onClick={() => setNotice("")} className="border-0 bg-transparent p-0 text-xs font-semibold text-emerald-700 hover:underline">Dismiss</button>
@@ -437,8 +418,8 @@ export default function AdminSalesFinancePage() {
           <div className="flex items-center gap-2 border-0 border-b border-solid border-rose-100 bg-rose-50/60 px-4 py-2.5">
             <Lock className="h-4 w-4 text-rose-600" />
             <h2 className="m-0 text-sm font-semibold text-rose-900">Withdrawals paused</h2>
-            <span className="rounded bg-rose-100 px-1.5 text-[11px] font-semibold text-rose-700">{held.length}</span>
-            <span className="ml-auto text-[11px] text-rose-700/80">Clearing needs an audit reason and Finance OTP</span>
+            <span className="rounded bg-rose-100 px-1.5 text-xs font-semibold text-rose-700">{held.length}</span>
+            <span className="ml-auto text-xs text-rose-700/80">Clearing needs an audit reason and Finance OTP</span>
           </div>
           <ul className="m-0 list-none p-0">
             {held.map((p) => {
@@ -448,9 +429,9 @@ export default function AdminSalesFinancePage() {
                 <li key={p.id} className="grid gap-3 border-0 border-t border-solid border-neutral-100 px-4 py-3 first:border-t-0 lg:grid-cols-[minmax(0,1fr)_minmax(320px,0.9fr)] lg:items-center">
                   <div className="min-w-0">
                     <p className="m-0 text-sm font-semibold text-neutral-900">
-                      {tidyName(p.user.name) || "Partner"} <span className="font-mono text-xs font-normal text-neutral-400">{p.agentCode}</span>
+                      {tidyName(p.user.name) || "Partner"} <span className="font-mono text-xs font-normal text-neutral-500">{p.agentCode}</span>
                     </p>
-                    <p className="m-0 mt-0.5 text-[11px] text-neutral-500">
+                    <p className="m-0 mt-0.5 text-xs text-neutral-500">
                       Paused {when(p.payoutHoldAt || p.withdrawalOtpLockedAt)}{p.withdrawalOtpLockedAt ? " · locked after three wrong codes" : ""}
                     </p>
                     <ul className="m-0 mt-1.5 list-none space-y-0.5 p-0">
@@ -483,83 +464,45 @@ export default function AdminSalesFinancePage() {
       ) : (
       <>
       {/* Lifecycle track: pick a stage to work on */}
-      <section className="rounded-2xl border border-solid border-neutral-200 bg-white p-2">
-        <div className={`grid grid-cols-2 gap-2 ${flow.length === 5 ? "lg:grid-cols-5" : "lg:grid-cols-4"}`}>
-          {flow.map((stage, idx) => {
+      <section className={css.stages} aria-label="Stages">
+        <ol style={{ gridTemplateColumns: `repeat(${flow.length}, minmax(0, 1fr))` }}>
+          {flow.map((stage) => {
             const selected = currentStatus === stage.key;
-            return (
-              <button
-                key={stage.key}
-                type="button"
-                onClick={() => setCurrentStatus(stage.key)}
-                aria-pressed={selected}
-                className={`relative min-w-0 rounded-xl border border-solid p-3 text-left transition-all ${selected ? `border-neutral-900 ${stage.soft}` : "border-transparent bg-neutral-50/70 hover:border-neutral-200 hover:bg-white"}`}
-              >
-                <span className="flex items-center justify-between gap-2">
-                  <span className={`inline-flex items-center gap-1.5 text-xs font-semibold ${stage.text}`}>
-                    <span className={`h-1.5 w-1.5 rounded-full ${stage.dot}`} /> {stage.label}
-                  </span>
-                  <span className="text-[11px] tabular-nums text-neutral-400">Step {idx + 1}</span>
-                </span>
-                <span className="mt-1.5 block truncate text-[11px] text-neutral-500">{stage.hint}</span>
-                <span className="mt-1.5 block text-sm font-semibold tabular-nums text-neutral-900">
-                  {selected ? (loading ? "…" : `${visibleCount} shown`) : " "}
-                </span>
-                {idx < flow.length - 1 && (
-                  <ChevronRight className="absolute -right-3.5 top-1/2 z-10 hidden h-5 w-5 -translate-y-1/2 rounded-full bg-white p-0.5 text-neutral-300 ring-1 ring-neutral-200 lg:block" aria-hidden />
-                )}
-              </button>
-            );
+            return <li key={stage.key}><button type="button" onClick={() => setCurrentStatus(stage.key)} aria-pressed={selected} title={stage.hint}><i aria-hidden>{selected ? (loading ? "…" : visibleCount) : null}</i><strong>{stage.label}</strong><small>{stage.hint}</small></button></li>;
           })}
-        </div>
-        <div className="mt-2 flex flex-wrap items-center gap-1.5 px-1 pb-0.5">
-          <span className="text-[11px] text-neutral-400">Also:</span>
-          {[...off, { key: "", label: "All statuses", hint: "", text: "", dot: "bg-neutral-400", soft: "" }].map((stage) => {
-            const selected = currentStatus === stage.key;
-            return (
-              <button
-                key={stage.key || "all"}
-                type="button"
-                onClick={() => setCurrentStatus(stage.key)}
-                aria-pressed={selected}
-                className={`inline-flex h-7 items-center gap-1.5 rounded-full border border-solid px-2.5 text-xs font-medium transition-colors ${selected ? "border-neutral-900 bg-neutral-900 text-white" : "border-neutral-200 bg-white text-neutral-600 hover:border-neutral-300"}`}
-              >
-                <span className={`h-1.5 w-1.5 rounded-full ${stage.dot}`} /> {stage.label}
-              </button>
-            );
-          })}
-        </div>
+        </ol>
+        <p>{[...off, { key: "", label: "All" }].map((stage) => <button key={stage.key || "all"} type="button" onClick={() => setCurrentStatus(stage.key)} aria-pressed={currentStatus === stage.key}>{stage.label}</button>)}</p>
       </section>
 
       {/* Work area */}
-      <section className="rounded-2xl border border-solid border-neutral-200 bg-white">
+      <section className="rounded-lg border border-solid border-neutral-200 bg-white">
         <div className="flex flex-wrap items-center gap-3 px-4 py-3 sm:px-5">
           <div className="min-w-0">
             <h2 className="m-0 text-sm font-bold text-neutral-900">
               {currentStatus ? stageFor([...flow, ...off], currentStatus).label : "All"} {tab}
             </h2>
-            <p className="m-0 text-xs tabular-nums text-neutral-400">
+            <p className="m-0 text-xs tabular-nums text-neutral-500">
               {loading ? "Loading…" : `${visibleCount} shown · ${showTotal(tab === "commissions" ? commissionTotals : payoutTotals)}`}
             </p>
           </div>
           <div className="ml-auto flex w-full min-w-0 flex-wrap items-center gap-2 sm:w-auto">
             <div className="relative min-w-0 flex-1 sm:w-80 sm:flex-none">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-neutral-400" />
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-neutral-500" />
               <input
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
-                className="h-9 w-full min-w-0 rounded-lg border border-solid border-neutral-200 bg-white pl-9 pr-9 text-sm text-neutral-800 outline-none transition-colors placeholder:text-neutral-400 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/15"
+                className="h-9 w-full min-w-0 rounded-lg border border-solid border-neutral-200 bg-white pl-9 pr-9 text-sm text-neutral-800 outline-none transition-colors placeholder:text-neutral-500 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/15"
                 placeholder="Reference, agent code, partner or property"
                 aria-label="Search sales finance"
               />
               {query && (
-                <button type="button" onClick={() => setQuery("")} className="absolute right-2 top-1/2 inline-flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-md border-0 bg-transparent text-neutral-400 hover:bg-neutral-100 hover:text-neutral-700" aria-label="Clear search">
+                <button type="button" onClick={() => setQuery("")} className="absolute right-2 top-1/2 inline-flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-md border-0 bg-transparent text-neutral-500 hover:bg-neutral-100 hover:text-neutral-700" aria-label="Clear search">
                   <X className="h-3.5 w-3.5" />
                 </button>
               )}
             </div>
             {tab === "commissions" && (
-              <button type="button" onClick={() => setAdjustOpen((v) => !v)} aria-expanded={adjustOpen} className="inline-flex h-9 items-center gap-1.5 rounded-lg border-0 bg-[#0b2420] px-3 text-xs font-semibold text-white transition-colors hover:bg-[#12342f]">
+              <button type="button" onClick={() => setAdjustOpen((v) => !v)} aria-expanded={adjustOpen} className="inline-flex h-9 items-center gap-1.5 rounded-lg border-0 bg-[#02665e] px-3 text-xs font-semibold text-white transition-colors [font-family:inherit] hover:bg-[#01544d]">
                 {adjustOpen ? <X className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />} Manual adjustment
               </button>
             )}
@@ -576,16 +519,16 @@ export default function AdminSalesFinancePage() {
               </div>
             </div>
             <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-[repeat(2,minmax(0,1fr))_minmax(0,1.1fr)_6rem_minmax(0,1.6fr)]">
-              <div className="text-[11px] font-semibold text-neutral-600">Partner *<SalesPartnerPicker className="mt-1" value={adjustPartner} onChange={(p) => { setAdjustPartner(p); setAdjustment({ ...adjustment, propertyId: "" }); }} /></div>
-              <label className="text-[11px] font-semibold text-neutral-600">Property
+              <div className="text-xs font-semibold text-neutral-600">Partner *<SalesPartnerPicker className="mt-1" value={adjustPartner} onChange={(p) => { setAdjustPartner(p); setAdjustment({ ...adjustment, propertyId: "" }); }} /></div>
+              <label className="text-xs font-semibold text-neutral-600">Property
                 <select className={`${fieldClass} mt-1`} value={adjustment.propertyId} onChange={(e) => setAdjustment({ ...adjustment, propertyId: e.target.value })} disabled={!adjustPartner}>
                   <option value="">{adjustPartner ? (partnerProperties.length ? "Optional" : "No attributed properties") : "Choose a partner first"}</option>
                   {partnerProperties.map((p) => <option key={p.id} value={p.id}>{p.title}</option>)}
                 </select>
               </label>
-              <label className="text-[11px] font-semibold text-neutral-600">Amount *<input className={`${fieldClass} mt-1`} type="number" value={adjustment.amount} onChange={(e) => setAdjustment({ ...adjustment, amount: e.target.value })} placeholder="50000 or -50000" /></label>
-              <div className="text-[11px] font-semibold text-neutral-600">Currency<span className="mt-1 flex min-h-10 items-center rounded-lg border border-solid border-neutral-200 bg-neutral-50 px-3 text-sm font-normal text-neutral-600">TZS</span></div>
-              <label className="text-[11px] font-semibold text-neutral-600 sm:col-span-2 lg:col-span-1">Audit reason *<input className={`${fieldClass} mt-1`} value={adjustment.reason} onChange={(e) => setAdjustment({ ...adjustment, reason: e.target.value })} placeholder="Why this adjustment is needed" /></label>
+              <label className="text-xs font-semibold text-neutral-600">Amount *<input className={`${fieldClass} mt-1`} type="number" value={adjustment.amount} onChange={(e) => setAdjustment({ ...adjustment, amount: e.target.value })} placeholder="50000 or -50000" /></label>
+              <div className="text-xs font-semibold text-neutral-600">Currency<span className="mt-1 flex min-h-10 items-center rounded-lg border border-solid border-neutral-200 bg-neutral-50 px-3 text-sm font-normal text-neutral-600">TZS</span></div>
+              <label className="text-xs font-semibold text-neutral-600 sm:col-span-2 lg:col-span-1">Audit reason *<input className={`${fieldClass} mt-1`} value={adjustment.reason} onChange={(e) => setAdjustment({ ...adjustment, reason: e.target.value })} placeholder="Why this adjustment is needed" /></label>
             </div>
             <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
               <p className="m-0 text-xs text-neutral-500">
@@ -606,7 +549,7 @@ export default function AdminSalesFinancePage() {
           </div>
         ) : visibleCount === 0 ? (
           <div className="border-0 border-t border-solid border-neutral-100 px-6 py-14 text-center">
-            <span className="mx-auto inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-[#0b2420] text-emerald-300">
+            <span className="mx-auto inline-flex h-12 w-12 items-center justify-center rounded-lg bg-[#0b2420] text-emerald-300">
               {tab === "commissions" ? <CircleDollarSign className="h-5 w-5" /> : <Send className="h-5 w-5" />}
             </span>
             <p className="m-0 mt-3 text-sm font-semibold text-neutral-800">
@@ -621,7 +564,7 @@ export default function AdminSalesFinancePage() {
               <label className="inline-flex items-center gap-2 text-xs font-semibold text-neutral-700">
                 <input
                   type="checkbox"
-                  className="h-4 w-4 accent-emerald-700"
+                  className={`h-4 w-4 ${css.tick}`}
                   checked={selectedItems.length > 0 && selectedItems.length === eligibleShown.length}
                   ref={(el) => { if (el) el.indeterminate = selectedItems.length > 0 && selectedItems.length < eligibleShown.length; }}
                   onChange={() => setSelected(selectedItems.length === eligibleShown.length ? new Set() : new Set(eligibleShown.map((c) => c.id)))}
@@ -656,30 +599,30 @@ export default function AdminSalesFinancePage() {
                         checked={selected.has(item.id)}
                         onChange={() => toggle(item.id)}
                         aria-label={`Select the earning of ${name}${item.property?.title ? ` on ${item.property.title}` : ""} for approval`}
-                        className="mt-2.5 h-4 w-4 flex-shrink-0 accent-emerald-700"
+                        className={`mt-2.5 h-4 w-4 flex-shrink-0 ${css.tick}`}
                       />
                     ) : null}
-                    <span className="inline-flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full bg-neutral-900 text-[11px] font-semibold text-white">{initials(name)}</span>
+                    <span className="inline-flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full bg-[#02665e] text-xs font-semibold text-white">{initials(name)}</span>
                     <div className="min-w-0">
                       <p className="m-0 flex flex-wrap items-center gap-x-2 text-sm">
                         <button type="button" onClick={() => setDrawerId(item.id)} className="truncate border-0 bg-transparent p-0 text-left text-sm font-semibold text-neutral-900 underline-offset-2 hover:text-emerald-800 hover:underline [font-family:inherit]" title="Open the full calculation and history">{name}</button>
                         <span className="font-mono text-xs text-neutral-500">{item.salesPartner.agentCode}</span>
                       </p>
                       <p className="m-0 mt-0.5 flex items-center gap-1.5 truncate text-xs text-neutral-500">
-                        <Building2 className="h-3.5 w-3.5 flex-shrink-0 text-neutral-400" />
+                        <Building2 className="h-3.5 w-3.5 flex-shrink-0 text-neutral-500" />
                         {item.property?.title || "No property"} <span className="text-neutral-300">·</span> {humanize(item.type)}
                       </p>
-                      <p className="m-0 mt-1 flex items-center gap-2 text-[11px]">
+                      <p className="m-0 mt-1 flex items-center gap-2 text-xs">
                         <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-medium ${stage.soft} ${stage.text}`}><span className={`h-1.5 w-1.5 rounded-full ${stage.dot}`} />{stage.label}</span>
-                        <span className="truncate text-neutral-400">{String(item.sourceKey || "").startsWith("ADJUSTMENT") ? "Manual adjustment" : String(item.sourceKey || "").startsWith("INVOICE") ? "From a paid booking" : String(item.sourceKey || "").startsWith("NRMS") ? "From an NRMS statement" : "Ledger entry"}</span>
+                        <span className="truncate text-neutral-500">{String(item.sourceKey || "").startsWith("ADJUSTMENT") ? "Manual adjustment" : String(item.sourceKey || "").startsWith("INVOICE") ? "From a paid booking" : String(item.sourceKey || "").startsWith("NRMS") ? "From an NRMS statement" : "Ledger entry"}</span>
                       </p>
                     </div>
                   </div>
 
                   <div className="lg:text-right">
                     <p className={`m-0 text-lg font-bold tabular-nums ${negative ? "text-rose-600" : "text-neutral-900"}`}>{money(item.commissionAmount, item.currency)}</p>
-                    <p className="m-0 text-xs text-neutral-400">Earned {when(item.earnedAt)}</p>
-                    {item.payoutItem && <p className="m-0 text-[11px] text-neutral-500">In a payout request</p>}
+                    <p className="m-0 text-xs text-neutral-500">Earned {when(item.earnedAt)}</p>
+                    {item.payoutItem && <p className="m-0 text-xs text-neutral-500">In a payout request</p>}
                   </div>
 
                   {canApprove || canReverse ? (
@@ -699,7 +642,7 @@ export default function AdminSalesFinancePage() {
                       </div>
                     </div>
                   ) : (
-                    <p className="m-0 text-xs text-neutral-400 lg:text-right">No actions for {stage.label.toLowerCase()} entries</p>
+                    <p className="m-0 text-xs text-neutral-500 lg:text-right">No actions for {stage.label.toLowerCase()} entries</p>
                   )}
                 </li>
               );
@@ -727,15 +670,15 @@ export default function AdminSalesFinancePage() {
               return (
                 <li key={item.id} className="grid gap-4 border-0 border-t border-solid border-neutral-100 px-4 py-4 sm:px-5 xl:grid-cols-[minmax(0,1fr)_minmax(0,0.9fr)_minmax(300px,1fr)] xl:items-center">
                   <div className="flex min-w-0 items-start gap-3">
-                    <span className="inline-flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full bg-neutral-900 text-[11px] font-semibold text-white">{initials(name)}</span>
+                    <span className="inline-flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full bg-[#02665e] text-xs font-semibold text-white">{initials(name)}</span>
                     <div className="min-w-0">
                       <p className="m-0 flex flex-wrap items-center gap-x-2 text-sm">
                         <span className="font-mono font-semibold text-neutral-900">{item.referenceNumber}</span>
-                        <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${stage.soft} ${stage.text}`}><span className={`h-1.5 w-1.5 rounded-full ${stage.dot}`} />{stage.label}</span>
+                        <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium ${stage.soft} ${stage.text}`}><span className={`h-1.5 w-1.5 rounded-full ${stage.dot}`} />{stage.label}</span>
                       </p>
-                      <p className="m-0 mt-0.5 truncate text-xs text-neutral-600">{name} <span className="font-mono text-neutral-400">{item.salesPartner.agentCode}</span></p>
+                      <p className="m-0 mt-0.5 truncate text-xs text-neutral-600">{name} <span className="font-mono text-neutral-500">{item.salesPartner.agentCode}</span></p>
                       <p className="m-0 mt-0.5 truncate text-xs text-neutral-500">
-                        <Wallet className="mr-1 inline h-3.5 w-3.5 align-[-2px] text-neutral-400" />
+                        <Wallet className="mr-1 inline h-3.5 w-3.5 align-[-2px] text-neutral-500" />
                         {humanize(item.payoutMethod)} ending {item.payoutAccount || "unknown"} · {item._count.items} ledger {item._count.items === 1 ? "item" : "items"}
                       </p>
                       {reviewable && item.regionalRecommendation && (
@@ -744,13 +687,13 @@ export default function AdminSalesFinancePage() {
                           {item.regionalRecommendation.note ? <span className="font-normal text-emerald-800">: {item.regionalRecommendation.note}</span> : null}
                         </p>
                       )}
-                      <p className="m-0 mt-0.5 text-[11px] text-neutral-400">Requested {when(item.requestedAt)}{item.paymentReference ? ` · Ref ${item.paymentReference}` : ""}</p>
+                      <p className="m-0 mt-0.5 text-xs text-neutral-500">Requested {when(item.requestedAt)}{item.paymentReference ? ` · Ref ${item.paymentReference}` : ""}</p>
                       {item.lane ? (
                         <p className="m-0 mt-1.5 flex flex-wrap items-center gap-1.5">
-                          <span className={`rounded px-1.5 py-0.5 text-[11px] font-semibold ${item.lane === "AUTO" ? "bg-emerald-50 text-emerald-800" : "bg-amber-50 text-amber-800"}`}>
+                          <span className={`rounded px-1.5 py-0.5 text-xs font-semibold ${item.lane === "AUTO" ? "bg-emerald-50 text-emerald-800" : "bg-amber-50 text-amber-800"}`}>
                             {item.lane === "AUTO" ? "Automatic" : "Needs review"}
                           </span>
-                          {item.salesPartner.payoutHoldAt ? <span className="inline-flex items-center gap-1 rounded bg-rose-50 px-1.5 py-0.5 text-[11px] font-semibold text-rose-700"><Lock className="h-3 w-3" /> Partner paused</span> : null}
+                          {item.salesPartner.payoutHoldAt ? <span className="inline-flex items-center gap-1 rounded bg-rose-50 px-1.5 py-0.5 text-xs font-semibold text-rose-700"><Lock className="h-3 w-3" /> Partner paused</span> : null}
                         </p>
                       ) : null}
                       {item.reviewFlags?.length ? (
@@ -769,7 +712,7 @@ export default function AdminSalesFinancePage() {
                   <dl className="m-0 space-y-1 rounded-lg bg-neutral-50 px-3 py-2.5 text-sm">
                     <div className="flex justify-between gap-3"><dt className="text-neutral-500">Requested</dt><dd className="m-0 tabular-nums text-neutral-800">{money(item.requestedAmount, item.currency)}</dd></div>
                     {(deductionShown > 0 || reviewable) && (
-                      <div className="flex justify-between gap-3"><dt className="text-neutral-500">Deduction</dt><dd className={`m-0 tabular-nums ${deductionShown > 0 ? "text-rose-600" : "text-neutral-400"}`}>{deductionShown > 0 ? `- ${money(deductionShown, item.currency)}` : "None"}</dd></div>
+                      <div className="flex justify-between gap-3"><dt className="text-neutral-500">Deduction</dt><dd className={`m-0 tabular-nums ${deductionShown > 0 ? "text-rose-600" : "text-neutral-500"}`}>{deductionShown > 0 ? `- ${money(deductionShown, item.currency)}` : "None"}</dd></div>
                     )}
                     {taxShown > 0 && (
                       <div className="flex justify-between gap-3"><dt className="text-neutral-500">Withholding tax{taxRate ? ` (${taxRate}%)` : ""}</dt><dd className="m-0 tabular-nums text-rose-600">- {money(taxShown, item.currency)}</dd></div>
@@ -798,10 +741,10 @@ export default function AdminSalesFinancePage() {
                       >
                         <Send className="h-4 w-4 text-emerald-300" /> Send via AzamPay
                       </Link>
-                      <p className="m-0 text-[11px] text-neutral-400">Paid only through the disbursement queue</p>
+                      <p className="m-0 text-xs text-neutral-500">Paid only through the disbursement queue</p>
                     </div>
                   ) : (
-                    <p className="m-0 text-xs text-neutral-400 xl:text-right">No actions for {stage.label.toLowerCase()} payouts</p>
+                    <p className="m-0 text-xs text-neutral-500 xl:text-right">No actions for {stage.label.toLowerCase()} payouts</p>
                   )}
                 </li>
               );
@@ -809,7 +752,7 @@ export default function AdminSalesFinancePage() {
           </ul>
         )}
 
-        <p className="m-0 flex items-center gap-1.5 border-0 border-t border-solid border-neutral-100 px-4 py-2.5 text-[11px] text-neutral-400 sm:px-5">
+        <p className="m-0 flex items-center gap-1.5 border-0 border-t border-solid border-neutral-100 px-4 py-2.5 text-xs text-neutral-500 sm:px-5">
           <Lock className="h-3 w-3" /> Every action needs an audit reason and Finance OTP verification. No one can approve, credit or pay their own partner account.
         </p>
       </section>

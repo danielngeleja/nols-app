@@ -16,9 +16,8 @@ import { getOwnerDisbursementEmail } from "../lib/bookingEmailTemplates.js";
 import { proButton, proDivider, proEmail, proNoteCard } from "../lib/emailBase.js";
 import { AMBER, gap, mailLink, mutedPara, para, signOff } from "../lib/proEmailParts.js";
 import { accrueMarketplaceSalesCommission } from "../lib/salesCommission.js";
-import { BASE_CURRENCY, getFxRates } from "../lib/fx.js";
-import { moneyStageOf } from "../lib/invoiceMoneyStage.js";
-import { GUEST_MONEY_IN, loadOwnerInvoiceDisbursements } from "../lib/invoiceMoneyStageIndex.js";
+import { getIncomeByProperty, getIncomeSteps, getMoney } from "../services/adminMoney.js";
+import { loadOwnerInvoiceDisbursements } from "../lib/invoiceMoneyStageIndex.js";
 import { recognizeInvoiceRevenue, REVENUE_TX_OPTIONS } from "../lib/revenueRecognition.js";
 import {
   customerBookingReference,
@@ -1575,137 +1574,26 @@ router.get("/invoices/export.csv", async (req, res) => {
 });
 
 export default router;
-// apps/api/src/routes/admin.revenue.ts
-
-// GET /admin/properties
-// Returns aggregated revenue by property (top-N by total). Query: ?top=10
-function revenueAmountInTzs(amount: unknown, currency: unknown, rates: Record<string, number>): number {
-  const value = Number(amount ?? 0);
-  const code = String(currency || BASE_CURRENCY).toUpperCase();
-  if (code === BASE_CURRENCY) return value;
-  const rate = rates[code];
-  return Number.isFinite(rate) && rate > 0 ? value * rate : value;
-}
-
 /**
- * Accommodation commission NoLSAF has earned, one row per booking invoice, by
- * the same rule as lib/platformMargin.accommodationTake (Finance overview and
- * the admin dashboard): booking invoices only (an OINV- owner claim restates
- * one), counted once the guest has paid, dated by when they paid.
- *
- * Invoice status cannot stand in for this. A paid booking invoice moves on
- * through REQUESTED and VERIFIED as the owner claims it, and PAID also marks
- * owner payouts, so a status filter both drops earned commission and can
- * count a booking twice.
+ * NoLSAF income from all seven sources, for the admin home (services/adminMoney).
+ * GET /admin/revenue/properties?top=10 -> [{ label, income }], since the start
  */
-async function earnedCommissionRows(range?: { gte: Date; lte: Date }) {
-  const bookingInvoice = { OR: [{ invoiceNumber: null }, { NOT: { invoiceNumber: { startsWith: "OINV-" } } }] };
-  const rows = await prisma.invoice.findMany({
-    where: (range ? { AND: [bookingInvoice, { OR: [{ paidAt: range }, { paidAt: null, issuedAt: range }] }] } : bookingInvoice) as any,
-    select: {
-      id: true, status: true, invoiceNumber: true, commissionAmount: true, paidAt: true, issuedAt: true,
-      booking: { select: { property: { select: { id: true, title: true } } } },
-    },
-  });
-  const disbursements = await loadOwnerInvoiceDisbursements(range ? rows.map((r) => r.id) : undefined);
-  return rows
-    .filter((row) => GUEST_MONEY_IN.has(moneyStageOf(row as any, disbursements.get(row.id) ?? []).stage))
-    .map((row) => ({
-      commission: Number(row.commissionAmount ?? 0),
-      earnedAt: (row.paidAt ?? row.issuedAt) as Date,
-      propertyId: row.booking?.property?.id ?? null,
-      propertyTitle: row.booking?.property?.title ?? "",
-    }));
-}
-
-/** EAT bucket label matching the SQL DATE_FORMAT labels used for subscriptions. */
-function eatBucketLabel(at: Date, interval: string): string {
-  const iso = new Date(at.getTime() + 3 * 60 * 60 * 1000).toISOString();
-  if (interval === "hour") return `${iso.slice(0, 10)} ${iso.slice(11, 13)}:00`;
-  if (interval === "month") return iso.slice(0, 7);
-  return iso.slice(0, 10);
-}
-
 router.get('/properties', async (req, res) => {
   try {
-    const top = Math.max(1, Math.min(200, Number(req.query.top ?? 10)));
-    const [earned, subscriptionRows, fx] = await Promise.all([earnedCommissionRows(), prisma.$queryRaw<Array<any>>`
-      SELECT p.id AS id, p.title AS name, pay.currency AS currency,
-        COALESCE(SUM(pay.amount), 0) AS subscription_total
-      FROM nrms_service_payment pay
-      JOIN nrms_service_payment_token token ON token.id = pay.tokenId
-      JOIN nrms_billing_statement statement ON statement.id = token.statementId
-      JOIN owner_payg_account account ON account.id = statement.accountId
-      JOIN property p ON p.id = account.propertyId
-      WHERE pay.status IN ('VERIFIED', 'MANUALLY_VERIFIED')
-      GROUP BY p.id, p.title, pay.currency
-    `, getFxRates()]);
-
-    const byProperty = new Map<number, { id: number; name: string; total: number; commission: number; subscription: number }>();
-    for (const row of earned) {
-      if (row.propertyId == null) continue;
-      const current = byProperty.get(row.propertyId) ?? { id: row.propertyId, name: row.propertyTitle, total: 0, commission: 0, subscription: 0 };
-      current.commission += row.commission;
-      current.total = current.commission + current.subscription;
-      byProperty.set(row.propertyId, current);
-    }
-    for (const row of subscriptionRows) {
-      const id = Number(row.id);
-      const current = byProperty.get(id) ?? { id, name: String(row.name ?? ''), total: 0, commission: 0, subscription: 0 };
-      current.subscription += revenueAmountInTzs(row.subscription_total, row.currency, fx.tzsPerUnit);
-      current.total = current.commission + current.subscription;
-      byProperty.set(id, current);
-    }
-    const result = [...byProperty.values()].sort((a, b) => b.total - a.total).slice(0, top);
-    res.json(result);
+    res.json(await getIncomeByProperty(Math.max(1, Math.min(200, Number(req.query.top) || 10))));
   } catch (err: any) {
-    console.error('Error in GET /admin/properties', err);
+    console.error('Error in GET /admin/revenue/properties', err);
     res.status(500).json({ error: 'Internal server error' });
   }
 });
 
-/**
- * GET /admin/revenue/series?from=&to=&interval=hour|day|month
- * Returns rows with label, commission_total, subscription_total
- */
+/** GET /admin/revenue/series?from=&to=&interval=hour|day|month -> [{ label, income }] */
 router.get('/series', async (req, res) => {
   try {
-    const { from, to, interval = 'day' } = req.query as any;
-    const toDate = to ? new Date(String(to)) : new Date();
-    const fromDate = from ? new Date(String(from)) : new Date(Date.now() - 30 * 24 * 3600 * 1000);
-
-    const sqlFromIso = fromDate.toISOString();
-    const sqlToIso = toDate.toISOString();
-
-    let fmt = '%Y-%m-%d';
-    if (interval === 'hour') fmt = '%Y-%m-%d %H:00';
-    if (interval === 'month') fmt = '%Y-%m';
-
-    const [earned, subscriptionRows, fx] = await Promise.all([earnedCommissionRows({ gte: fromDate, lte: toDate }), prisma.$queryRaw<Array<any>>`
-      SELECT DATE_FORMAT(CONVERT_TZ(pay.verifiedAt, '+00:00', '+03:00'), ${fmt}) AS label,
-        pay.currency AS currency, COALESCE(SUM(pay.amount), 0) AS subscription_total
-      FROM nrms_service_payment pay
-      WHERE pay.status IN ('VERIFIED', 'MANUALLY_VERIFIED')
-        AND pay.verifiedAt BETWEEN ${sqlFromIso} AND ${sqlToIso}
-      GROUP BY label, pay.currency
-    `, getFxRates()]);
-
-    const byLabel = new Map<string, { label: string; commission: number; subscription: number }>();
-    for (const row of earned) {
-      const label = eatBucketLabel(row.earnedAt, String(interval));
-      const current = byLabel.get(label) ?? { label, commission: 0, subscription: 0 };
-      current.commission += row.commission;
-      byLabel.set(label, current);
-    }
-    for (const row of subscriptionRows) {
-      if (row.label == null) continue;
-      const label = String(row.label);
-      const current = byLabel.get(label) ?? { label, commission: 0, subscription: 0 };
-      current.subscription += revenueAmountInTzs(row.subscription_total, row.currency, fx.tzsPerUnit);
-      byLabel.set(label, current);
-    }
-    const result = [...byLabel.values()].sort((a, b) => a.label.localeCompare(b.label));
-    res.json(result);
+    const { from, to, interval } = req.query as Record<string, string | undefined>;
+    const end = to ? new Date(to) : new Date(), start = from ? new Date(from) : new Date(Date.now() - 30 * 24 * 3600 * 1000);
+    if (Number.isNaN(end.getTime()) || Number.isNaN(start.getTime())) return res.status(400).json({ error: 'Choose a valid range.' });
+    res.json(await getIncomeSteps(start, end, interval === 'hour' || interval === 'month' ? interval : 'day'));
   } catch (err: any) {
     console.error('Error in GET /admin/revenue/series', err);
     res.status(500).json({ error: 'Internal server error' });
@@ -1714,43 +1602,13 @@ router.get('/series', async (req, res) => {
 
 /**
  * GET /admin/revenue/summary
- * Lightweight summary for card display: returns today's and yesterday's combined totals and a delta label
+ * Today's and yesterday's income (EAT days, all sources) and how they compare
  */
 router.get('/summary', async (req, res) => {
   try {
-    const now = new Date();
-    const todayStart = new Date(now);
-    todayStart.setHours(0, 0, 0, 0);
-    const yesterdayStart = new Date(todayStart);
-    yesterdayStart.setDate(todayStart.getDate() - 1);
-    const todayEnd = new Date(todayStart);
-    todayEnd.setDate(todayStart.getDate() + 1);
-
-    const fromIso = yesterdayStart.toISOString();
-    const toIso = todayEnd.toISOString();
-
-    const [commissionRows, subscriptionRows, fx] = await Promise.all([prisma.$queryRaw<Array<any>>`
-      SELECT
-        COALESCE(SUM(CASE WHEN DATE(CONVERT_TZ(i.issuedAt, '+00:00', '+03:00')) = DATE(CONVERT_TZ(${todayStart.toISOString()}, '+00:00', '+03:00')) THEN COALESCE(i.commissionAmount,0) ELSE 0 END),0) AS today_total,
-        COALESCE(SUM(CASE WHEN DATE(CONVERT_TZ(i.issuedAt, '+00:00', '+03:00')) = DATE(CONVERT_TZ(${yesterdayStart.toISOString()}, '+00:00', '+03:00')) THEN COALESCE(i.commissionAmount,0) ELSE 0 END),0) AS yesterday_total
-      FROM invoice i
-      WHERE i.status IN ('APPROVED','PAID') AND i.issuedAt BETWEEN ${fromIso} AND ${toIso}
-    `, prisma.$queryRaw<Array<any>>`
-      SELECT pay.currency AS currency,
-        COALESCE(SUM(CASE WHEN DATE(CONVERT_TZ(pay.verifiedAt, '+00:00', '+03:00')) = DATE(CONVERT_TZ(${todayStart.toISOString()}, '+00:00', '+03:00')) THEN pay.amount ELSE 0 END), 0) AS today_total,
-        COALESCE(SUM(CASE WHEN DATE(CONVERT_TZ(pay.verifiedAt, '+00:00', '+03:00')) = DATE(CONVERT_TZ(${yesterdayStart.toISOString()}, '+00:00', '+03:00')) THEN pay.amount ELSE 0 END), 0) AS yesterday_total
-      FROM nrms_service_payment pay
-      WHERE pay.status IN ('VERIFIED', 'MANUALLY_VERIFIED')
-        AND pay.verifiedAt BETWEEN ${fromIso} AND ${toIso}
-      GROUP BY pay.currency
-    `, getFxRates()]);
-
-    const today = Number(commissionRows?.[0]?.today_total ?? 0) + subscriptionRows.reduce(
-      (sum, row) => sum + revenueAmountInTzs(row.today_total, row.currency, fx.tzsPerUnit), 0,
-    );
-    const yesterday = Number(commissionRows?.[0]?.yesterday_total ?? 0) + subscriptionRows.reduce(
-      (sum, row) => sum + revenueAmountInTzs(row.yesterday_total, row.currency, fx.tzsPerUnit), 0,
-    );
+    const day = (back: number) => new Date(Date.now() + 3 * 3_600_000 - back * 86_400_000).toISOString().slice(0, 10);
+    const { days } = await getMoney(day(1), day(0));
+    const [yesterday, today] = days.map(({ income }) => Object.values(income).reduce((sum, value) => sum + value, 0));
     let deltaLabel = '0%';
     if (yesterday > 0) {
       const pct = Math.round(((today - yesterday) / yesterday) * 100);

@@ -75,7 +75,7 @@ export default function CountryCard({ id, name, flag = '', imageSrc, subtitle, b
       onMouseLeave={() => onHoverAction?.(null)}
       onFocus={() => onHoverAction?.(id)}
       onBlur={() => onHoverAction?.(null)}
-      aria-label={`${name} — ${subtitle ?? ''}`}
+      aria-label={`${name}, ${subtitle ?? ''}`}
       className={[
         'block relative overflow-hidden rounded-2xl country-card-article no-underline',
         'bg-white group',

@@ -7204,6 +7204,16 @@ router.patch('/:id(\\d+)/kyc', limitAdminTripsWrite, async (req, res) => {
         where: { id: driverId },
         data: statusData as any,
       });
+      // Approval required every document to pass, so the documents say so too.
+      // The public driver check reads the licence's own status.
+      if (action === 'approve') {
+        await syncDriverDocumentStatusesFromFieldApprovals({
+          drivingLicense: 'approved',
+          nationalId: 'approved',
+          latra: 'approved',
+          insurance: 'approved',
+        });
+      }
     }
 
     // Write audit log entry — skip field_review (silent save, not a meaningful admin decision)

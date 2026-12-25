@@ -30,6 +30,7 @@ import {
 } from "lucide-react";
 import apiClient from "@/lib/apiClient";
 import { useNrms } from "../_components/NrmsProvider";
+import { NrmsNoProperty } from "@/app/(owner)/owner/nrms/_components/NrmsPropertyGate";
 
 type Person = {
   userId: number;
@@ -169,7 +170,7 @@ export default function NrmsSalesPerformancePage() {
     && headline.assigned === 0 && headline.repliesSent === 0 && headline.groupsAgreed === 0 && headline.agenciesIntroduced === 0);
 
   if (!selectedPropertyId) {
-    return <p className="py-10 text-center text-sm text-neutral-500">Select a property to see sales production.</p>;
+    return <NrmsNoProperty />;
   }
 
   return (

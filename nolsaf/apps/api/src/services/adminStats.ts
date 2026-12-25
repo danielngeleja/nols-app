@@ -9,10 +9,14 @@ const TZ_OFFSET_MS = 3 * 60 * 60 * 1000; // EAT UTC+3
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** Calendar day in Dar es Salaam (YYYY-MM-DD). API hosts run UTC, so never use the host date. */
-const eatDayKey = (d: Date) => new Date(d.getTime() + TZ_OFFSET_MS).toISOString().slice(0, 10);
+export const eatDayKey = (d: Date) => new Date(d.getTime() + TZ_OFFSET_MS).toISOString().slice(0, 10);
+
+/** A date with no time means that whole EAT day, so the last day of a period keeps its payments. */
+export const dayEdge = (value: string, edge: "start" | "end") =>
+  new Date(/^\d{4}-\d{2}-\d{2}$/.test(String(value)) ? `${value}T${edge === "start" ? "00:00:00.000" : "23:59:59.999"}+03:00` : String(value));
 
 /** Every EAT day from `from` to `to`, inclusive. */
-function eatDayLabels(fromDate: Date, toDate: Date): string[] {
+export function eatDayLabels(fromDate: Date, toDate: Date): string[] {
   const labels: string[] = [];
   const last = eatDayKey(toDate);
   let cursor = new Date(`${eatDayKey(fromDate)}T00:00:00Z`);
@@ -32,7 +36,7 @@ const BOOKING_INVOICE = { OR: [{ invoiceNumber: null }, { NOT: { invoiceNumber: 
  * older rows without paidAt). Owner claims are excluded so a booking is never
  * counted twice.
  */
-async function guestMoneyInvoices(fromDate: Date, toDate: Date, region?: string) {
+export async function guestMoneyInvoices(fromDate: Date, toDate: Date, region?: string) {
   const window = { gte: fromDate, lte: toDate };
   const rows = await prisma.invoice.findMany({
     where: {
@@ -47,18 +51,20 @@ async function guestMoneyInvoices(fromDate: Date, toDate: Date, region?: string)
       status: true,
       invoiceNumber: true,
       total: true,
+      commissionAmount: true,
       paidAt: true,
       issuedAt: true,
-      booking: { select: { property: { select: { type: true, regionName: true } } } },
+      booking: { select: { property: { select: { id: true, title: true, type: true, regionName: true } } } },
     },
   });
-  const disbursements = await loadOwnerInvoiceDisbursements(rows.map((r) => r.id));
+  // Since the start, every transfer is read at once instead of by a very long list of ids.
+  const disbursements = await loadOwnerInvoiceDisbursements(fromDate.getTime() > 0 ? rows.map((r) => r.id) : undefined);
   return rows.filter((row) => GUEST_MONEY_IN.has(moneyStageOf(row, disbursements.get(row.id) ?? []).stage));
 }
 
 export async function getRevenueSeries(from?: string, to?: string, region?: string): Promise<SeriesResponse> {
-  const toDate = to ? new Date(String(to)) : new Date();
-  const fromDate = from ? new Date(String(from)) : new Date(Date.now() - 30 * DAY_MS);
+  const toDate = to ? dayEdge(to, "end") : new Date();
+  const fromDate = from ? dayEdge(from, "start") : new Date(Date.now() - 30 * DAY_MS);
 
   const labels = eatDayLabels(fromDate, toDate);
   const dataMap: Record<string, number> = Object.fromEntries(labels.map((l) => [l, 0]));
@@ -101,8 +107,8 @@ export async function getRevenueSeries(from?: string, to?: string, region?: stri
  * when it went live. Better than the flat line this used to return.
  */
 export async function getActivePropertiesSeries(from?: string, to?: string, region?: string): Promise<SeriesResponse> {
-  const toDate = to ? new Date(String(to)) : new Date();
-  const fromDate = from ? new Date(String(from)) : new Date(Date.now() - 30 * DAY_MS);
+  const toDate = to ? dayEdge(to, "end") : new Date();
+  const fromDate = from ? dayEdge(from, "start") : new Date(Date.now() - 30 * DAY_MS);
 
   const where: any = { status: 'APPROVED' };
   if (region && region !== 'ALL') where.regionId = String(region);
@@ -120,8 +126,8 @@ export async function getActivePropertiesSeries(from?: string, to?: string, regi
 
 /** Guest money received in the window, grouped by property type or region. */
 export async function getRevenueByType(from?: string, to?: string, region?: string, groupBy: string = 'propertyType'): Promise<SeriesResponse> {
-  const toDate = to ? new Date(String(to)) : new Date();
-  const fromDate = from ? new Date(String(from)) : new Date(Date.now() - 365 * DAY_MS);
+  const toDate = to ? dayEdge(to, "end") : new Date();
+  const fromDate = from ? dayEdge(from, "start") : new Date(Date.now() - 365 * DAY_MS);
 
   const map: Record<string, number> = {};
   for (const inv of await guestMoneyInvoices(fromDate, toDate, region)) {
@@ -136,8 +142,8 @@ export async function getRevenueByType(from?: string, to?: string, region?: stri
 
 /** Invoices issued in the window, by money stage (see lib/invoiceMoneyStage.ts). */
 export async function getInvoiceStages(from?: string, to?: string) {
-  const toDate = to ? new Date(String(to)) : new Date();
-  const fromDate = from ? new Date(String(from)) : new Date(Date.now() - 365 * DAY_MS);
+  const toDate = to ? dayEdge(to, "end") : new Date();
+  const fromDate = from ? dayEdge(from, "start") : new Date(Date.now() - 365 * DAY_MS);
   const { totals } = await indexMoneyStages({ issuedAt: { gte: fromDate, lte: toDate } });
   return { stages: MONEY_STAGES.map((s) => s.key), totals };
 }
@@ -156,8 +162,8 @@ export async function getActivePropertiesBreakdown(groupBy = 'propertyType', reg
 }
 
 export async function getInvoiceStatus(from?: string, to?: string): Promise<Record<string, number>> {
-  const toDate = to ? new Date(String(to)) : new Date();
-  const fromDate = from ? new Date(String(from)) : new Date(Date.now() - 365 * 24 * 3600 * 1000);
+  const toDate = to ? dayEdge(to, "end") : new Date();
+  const fromDate = from ? dayEdge(from, "start") : new Date(Date.now() - 365 * 24 * 3600 * 1000);
   const rows = await prisma.invoice.groupBy({ by: ['status'], where: { issuedAt: { gte: fromDate, lte: toDate } }, _count: { _all: true } });
   const result: Record<string, number> = {};
   for (const r of rows) result[r.status] = r._count._all;

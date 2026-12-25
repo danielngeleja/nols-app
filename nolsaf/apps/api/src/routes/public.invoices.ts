@@ -3,7 +3,7 @@ import { Router, Request, Response } from "express";
 import { prisma } from "@nolsaf/prisma";
 import { z } from "zod";
 import { rateLimitWithRedis as rateLimit } from "../lib/redisRateLimitStore.js";
-import jwt from "jsonwebtoken";
+import { verifyWithAnyPublicLinkSecret } from "../lib/publicLinkSecrets.js";
 import { makeQR } from "../lib/qr.js";
 import { signPublicInvoiceAccessToken, verifyPublicInvoiceAccessToken } from "../lib/publicInvoiceAccess.js";
 import { computeDraftBookingAvailability, unavailableDraftPaymentResponse } from "../lib/draftBookingAvailability.js";
@@ -283,17 +283,8 @@ const createInvoiceSchema = z.object({
 });
 
 function verifyBookingAccessToken(token: string, bookingId: number): boolean {
-  try {
-    const secret =
-      process.env.PUBLIC_LINK_TOKEN_SECRET ||
-      process.env.JWT_SECRET ||
-      (process.env.NODE_ENV !== "production" ? "dev_jwt_secret" : "");
-    if (!secret) return false;
-    const decoded = jwt.verify(token, secret, { issuer: "nolsaf-public" }) as any;
-    return decoded?.typ === "BOOKING_ACCESS" && Number(decoded.bookingId) === bookingId;
-  } catch {
-    return false;
-  }
+  const decoded = verifyWithAnyPublicLinkSecret<any>(token, { issuer: "nolsaf-public", algorithms: ["HS256"] });
+  return decoded?.typ === "BOOKING_ACCESS" && Number(decoded.bookingId) === bookingId;
 }
 
 type InvoiceAccessActor = {

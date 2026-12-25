@@ -20,6 +20,7 @@ import {
 import { effectiveOperatorContractVersion } from "../lib/operatorContract.js";
 import { notifyUser } from "../lib/notifications.js";
 import { ONBOARDING_SETUP_HOURS, issuePasswordSetupToken, passwordSetupLink } from "../lib/passwordSetupLink.js";
+import { plainCell } from "../lib/csv.js";
 
 const router = Router();
 router.use(requireAuth as RequestHandler, requireAdmin as RequestHandler);
@@ -1393,7 +1394,7 @@ router.get("/export", async (req, res) => {
 
       const csvContent = [
         headers.join(","),
-        ...rows.map(row => row.map(cell => `"${String(cell).replace(/"/g, '""')}"`).join(","))
+        ...rows.map(row => row.map(cell => `"${plainCell(cell).replace(/"/g, '""')}"`).join(","))
       ].join("\n");
 
       res.setHeader("Content-Type", "text/csv");

@@ -25,7 +25,6 @@ type Claim = {
     toRegion: string;
     checkIn: string | null;
     checkOut: string | null;
-    user: { id: number; name: string; email: string; phone: string | null } | null;
   };
   property: { id: number; title: string; type: string; regionName: string };
 };

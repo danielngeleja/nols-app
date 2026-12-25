@@ -7,6 +7,7 @@ import { asyncHandler } from "../middleware/errorHandler.js";
 import { rateLimitWithRedis as rateLimit } from "../lib/redisRateLimitStore.js";
 import { safeJsonResponse } from "../lib/serializePrisma.js";
 import { maskOtpDestination, otpAuditSearchRefs, type OtpAuditDestinationType } from "../lib/otpAudit.js";
+import { plainCell } from "../lib/csv.js";
 
 const DEFAULT_PAGE_SIZE = 50;
 const MAX_PAGE_SIZE = 200;
@@ -117,7 +118,7 @@ function maxDate(a: Date, b: Date): Date {
 
 function csvCell(value: unknown): string {
   if (value == null) return "";
-  const raw = value instanceof Date ? value.toISOString() : String(value);
+  const raw = plainCell(value);
   return /[",\r\n]/.test(raw) ? `"${raw.replace(/"/g, '""')}"` : raw;
 }
 

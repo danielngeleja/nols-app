@@ -6,6 +6,7 @@ import { createPortal } from "react-dom";
 import apiClient from "@/lib/apiClient";
 import { ArrowDown, ArrowUp, CheckCircle2, ChevronLeft, ChevronRight, Clock3, Eye, Loader2, Megaphone, MessageSquareText, MousePointerClick, Repeat2, Search, ShieldCheck, Users, X } from "lucide-react";
 import { useNrms } from "../_components/NrmsProvider";
+import { NrmsNoProperty } from "@/app/(owner)/owner/nrms/_components/NrmsPropertyGate";
 
 type SmsOutreach = {
   eligible: boolean;
@@ -208,7 +209,7 @@ export default function NrmsGuestsPage() {
   const allPageSelected = selectableGuests.length > 0 && selectableGuests.every((guest) => selectedGuestIds.has(guest.id));
 
   if (!selectedPropertyId) {
-    return <p className="text-sm text-neutral-500 py-10 text-center">Add a property first to see guests.</p>;
+    return <NrmsNoProperty />;
   }
 
   return (

@@ -228,6 +228,45 @@ describe("Security Centre reading", () => {
     expect(audits("SECURITY_EVIDENCE_VIEW").map((r) => r.entity)).toEqual(["security_incident:si_testincident01", "user:9"]);
   });
 
+  describe("customer security tab", () => {
+    const at = new Date("2026-12-22T14:06:00Z");
+    const incident = (ref: string, extra: object) => ({ ref, ruleKey: "R9", severity: "P1", subjectType: "provider", subjectKey: "coral", subjectLabel: "Coral", status: "OPEN", firstSeenAt: at, lastSeenAt: at, eventCount: 1, evidence: { summary: {} }, ...extra });
+
+    it("links alerts from an IP this account used, and only those", async () => {
+      h.db.audits.push(
+        { id: 900n, actorId: 9, action: "USER_LOGIN", ip: "203.0.113.7", ua: "curl", afterJson: { success: true }, createdAt: at },
+        { id: 901n, actorId: 10, action: "USER_LOGIN", ip: "198.51.100.1", ua: "x", afterJson: { success: true }, createdAt: at },
+      );
+      h.db.incidents.push(
+        incident("si_callback0001", { evidence: { summary: { lastIp: "203.0.113.7" } } }),
+        incident("si_ipalert00001", { ruleKey: "R1", subjectType: "ip", subjectKey: "203.0.113.7" }),
+        incident("si_unrelated001", { evidence: { summary: { lastIp: "198.51.100.1" } } }),
+        incident("si_noaddress001", { evidence: null }),
+      );
+      const res = await request(app(stale())).get("/api/admin/security/customers/9").expect(200);
+      expect(res.body.incidents.about.map((i: any) => i.ref)).toEqual(["si_testincident01"]);
+      expect(res.body.incidents.sameIp.map((i: any) => i.ref).sort()).toEqual(["si_callback0001", "si_ipalert00001"]);
+      expect(res.body.addresses).toMatchObject([{ ip: "203.0.113.7", count: 1 }]);
+      expect(res.body.signIns).toHaveLength(1);
+      expect(res.body.sessions).toHaveLength(1);
+      expect(res.body.incidents.sameIp[0]).not.toHaveProperty("evidence");
+      expect(res.text).not.toContain("argon-9");
+    });
+
+    it("refuses admins without Security Centre access and unknown accounts", async () => {
+      await request(app({ id: 1, role: "ADMIN" })).get("/api/admin/security/customers/9").expect(403);
+      await request(app({ ...fresh(), role: "OWNER" })).get("/api/admin/security/customers/9").expect(403);
+      await request(app({ ...fresh(), imp: true })).get("/api/admin/security/customers/9").expect(403);
+      await request(app(fresh())).get("/api/admin/security/customers/99999").expect(404);
+      await request(app(fresh())).get("/api/admin/security/customers/abc").expect(400);
+    });
+
+    it("records who looked", async () => {
+      await request(app(fresh(77))).get("/api/admin/security/customers/9").expect(200);
+      expect(audits("SECURITY_EVIDENCE_VIEW").map((r) => r.entity)).toContain("user:9");
+    });
+  });
+
   it("shows each admin's access state without secrets, and records the view", async () => {
     h.db.users.push({ id: 1, email: "daniel@example.test", role: "ADMIN", name: "Daniel" });
     h.db.passkeys.push({ id: 5, userId: 1, createdAt: new Date() }, { id: 6, userId: 1, createdAt: new Date() });

@@ -68,6 +68,20 @@ describe("collection referral accrual", () => {
     expect(tx.created[0]).toMatchObject({ status: "REVERSED", reversalReason: expect.stringContaining("A partner signed") });
   });
 
+  it("pays the event's share, not the full referral, on a stay another partner signed", async () => {
+    const tx = makeTx({ attribution: { salesPartnerId: 9, status: "ACTIVE" } });
+    tx.salesEventBooking = { findUnique: vi.fn(async () => ({ partnerId: 3, sharerRatePercent: 4 })) };
+    await accrueDistributionReferral(tx, 7, NOW);
+    expect(tx.created[0]).toMatchObject({ status: "VALIDATING", commissionRate: 4, commissionAmount: 4_000, description: "Event stay shared, paid invoice #7" });
+  });
+
+  it("keeps the normal referral on an unsigned stay booked from an event page", async () => {
+    const tx = makeTx();
+    tx.salesEventBooking = { findUnique: vi.fn(async () => ({ partnerId: 3, sharerRatePercent: 4 })) };
+    await accrueDistributionReferral(tx, 7, NOW);
+    expect(tx.created[0].commissionAmount).toBe(15_000);
+  });
+
   it("gives no referral on top for the partner's own signed property", async () => {
     const tx = makeTx({ attribution: { salesPartnerId: 3, status: "ACTIVE" } });
     await accrueDistributionReferral(tx, 7, NOW);

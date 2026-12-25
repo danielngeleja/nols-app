@@ -1,5 +1,6 @@
 "use client";
 
+import { whileVisible } from "@/lib/whileVisible";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -149,10 +150,10 @@ function MenuAvailabilityBoard({ onOpenGoods, startWithAttention = false }: { on
     const refresh = () => {
       if (document.visibilityState === "visible") void load(true);
     };
-    const refreshTimer = window.setInterval(refresh, 60_000);
+    const stop = whileVisible(refresh, 60_000);
     window.addEventListener("nrms-attention-refresh", refresh);
     return () => {
-      window.clearInterval(refreshTimer);
+      stop();
       window.removeEventListener("nrms-attention-refresh", refresh);
     };
   }, [load]);

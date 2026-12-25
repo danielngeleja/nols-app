@@ -31,6 +31,7 @@ import { StepFooter } from "./StepFooter";
 import { listingStepOrder } from "./listingFlow";
 import { ListingSetupStep, NightlyOffering } from "./ListingSetupStep";
 import { restoreListingStep } from "./listingFlow";
+import { readEventOwner } from "@/lib/salesPortfolioToken";
 import { BasicsStep } from "./BasicsStep";
 import { ResumeDraftScreen } from "./ResumeDraftScreen";
 import "@/styles/add-property.css";
@@ -294,7 +295,9 @@ export const OWNER_LISTING_ADAPTER: ListingWizardAdapter = {
       await apiClient.put(`/api/owner/properties/${propertyId}`, body);
       return propertyId;
     }
-    const created = await apiClient.post("/api/owner/properties", body);
+    // An owner who came from an event's owner page is counted for it.
+    const eventOwner = readEventOwner();
+    const created = await apiClient.post("/api/owner/properties", eventOwner ? { ...(body as object), eventOwner } : body);
     const id = Number((created.data as { id?: number })?.id);
     return Number.isFinite(id) && id > 0 ? id : null;
   },

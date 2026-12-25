@@ -3,12 +3,14 @@
 import React, { useEffect, useState } from "react"
 import { useParams, useRouter } from "next/navigation"
 import DriverPageHeader from "@/components/DriverPageHeader"
+import PageProblem from "@/components/ui/PageProblem";
 
 export default function InvoiceSendPage() {
   const params = useParams()
   const id = params?.id
   const router = useRouter()
   const [invoice, setInvoice] = useState<any | null>(null)
+  const [cause, setCause] = useState<unknown>(null)
   const [loading, setLoading] = useState(true)
   const [sending, setSending] = useState(false)
   // tripCode removed — sending will use the existing invoice->trip association (or server-side logic)
@@ -22,6 +24,7 @@ export default function InvoiceSendPage() {
         const res = await fetch(`/api/driver/invoices/${id}`, { credentials: "include" })
         if (!res.ok) {
           setInvoice(null)
+          if (!cancelled) setCause({ response: { status: res.status } })
         } else {
           const data = await res.json()
           if (!cancelled) {
@@ -30,6 +33,7 @@ export default function InvoiceSendPage() {
         }
       } catch (e) {
         setInvoice(null)
+        if (!cancelled) setCause(e)
       } finally {
         if (!cancelled) setLoading(false)
       }
@@ -104,7 +108,7 @@ export default function InvoiceSendPage() {
             </div>
           </div>
         ) : (
-          <div className="py-12 text-center text-slate-500">Invoice not found.</div>
+          <PageProblem what="invoice" cause={cause} back={{ href: "/driver/invoices", label: "Invoices" }} />
         )}
       </section>
     </div>

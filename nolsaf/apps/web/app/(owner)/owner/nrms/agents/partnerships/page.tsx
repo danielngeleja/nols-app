@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { BadgeCheck, Ban, CheckCircle2, Clock3, Handshake, Loader2, ShieldCheck } from "lucide-react";
 import apiClient from "@/lib/apiClient";
 import { useNrms } from "../../_components/NrmsProvider";
+import { NrmsNoProperty } from "@/app/(owner)/owner/nrms/_components/NrmsPropertyGate";
 
 type Agency = {
   legalName: string;
@@ -84,7 +85,7 @@ export default function PartnershipRequestsPage() {
   }, [load]);
 
   if (!selectedPropertyId) {
-    return <div className="rounded-md border border-solid border-neutral-200 bg-white p-6 text-sm text-neutral-600">Select a property to review its partnership requests.</div>;
+    return <NrmsNoProperty />;
   }
 
   return (

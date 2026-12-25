@@ -1,9 +1,10 @@
 "use client";
 import React, { useCallback, useEffect, useState } from "react";
+import PageProblem from "@/components/ui/PageProblem";
 import apiClient from "@/lib/apiClient";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { ArrowLeft, BedDouble, Building2, Calendar, Check, ChevronRight, Copy, DollarSign, FileText, Home, Loader2, Mail, Phone, Star, XCircle } from "lucide-react";
+import { ArrowLeft, Building2, Calendar, Check, ChevronRight, Copy, DollarSign, FileText, Home, Loader2, Mail, Phone, Star, XCircle } from "lucide-react";
 import { adminRefOrId, useAdminHref } from "@/lib/adminRecordRefs";
 import DocumentViewer from "@/components/admin/DocumentViewer";
 
@@ -184,6 +185,7 @@ export default function ManagementBookingDetail() {
     setReceiptError(null);
   }, []);
 
+  const [loadCause, setLoadCause] = useState<unknown>(null);
   const load = React.useCallback(async () => {
     try {
       // IMPORTANT: Use API-prefixed route.
@@ -195,6 +197,7 @@ export default function ManagementBookingDetail() {
       if (/^\d+$/.test(routeRef) && (r.data as any)?.reference) router.replace(`/admin/management/bookings/${(r.data as any).reference}`);
     } catch (err: any) {
       console.error("Failed to load booking:", err);
+      setLoadCause(err);
     } finally {
       setLoading(false);
     }
@@ -213,18 +216,7 @@ export default function ManagementBookingDetail() {
   }
 
   if (!booking) {
-    return (
-      <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-solid border-neutral-300 bg-white px-5 py-6 shadow-sm">
-        <span className="grid h-10 w-10 place-items-center rounded-xl bg-[#0b2420] text-emerald-300"><BedDouble className="h-5 w-5" /></span>
-        <div className="min-w-0 flex-1">
-          <p className="m-0 text-sm font-semibold text-neutral-900">Booking not found</p>
-          <p className="m-0 mt-0.5 text-xs text-neutral-500">It may have been removed, or the link is wrong.</p>
-        </div>
-        <Link href="/admin/management/bookings" className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-solid border-neutral-300 bg-white px-3 text-xs font-semibold text-neutral-700 no-underline hover:bg-neutral-50">
-          <ArrowLeft className="h-3.5 w-3.5" /> All bookings
-        </Link>
-      </div>
-    );
+    return <PageProblem what="booking" cause={loadCause} back={{ href: "/admin/management/bookings", label: "Bookings" }} onRetry={load} />;
   }
 
   const nights = Math.max(0, Math.round((new Date(booking.checkOut).getTime() - new Date(booking.checkIn).getTime()) / 86_400_000));

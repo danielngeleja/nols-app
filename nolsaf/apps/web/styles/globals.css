@@ -8,6 +8,19 @@
 @config "../tailwind.config.js";
 @source inline("bg-white bg-white/70 rounded-2xl rounded-xl rounded-lg border border-gray-200 border-gray-300 shadow-card text-info bg-info/5 bg-success/5 bg-danger/5 bg-gray-50 hover:bg-gray-50 text-brand border-brand bg-brand text-white inline-flex items-center justify-center rounded-full h-6 w-6 px-3 py-2 text-sm font-medium");
 
+/* Tick boxes and radio buttons. The forms plugin removes the native box and sets a
+   border width and colour, but no style; preflight, which would add one, is off,
+   so an unticked box was invisible. In the base layer: any class or page style wins. */
+@layer base {
+  input[type="checkbox"],
+  input[type="radio"] { box-sizing: border-box; border-style: solid; color: #02665e; }
+  input[type="checkbox"] { border-radius: 4px; }
+  input[type="checkbox"]:not(:checked, :indeterminate),
+  input[type="radio"]:not(:checked) { border-color: #7a9a91; }
+  input[type="checkbox"]:focus-visible,
+  input[type="radio"]:focus-visible { --tw-ring-color: #02665e; }
+}
+
 /* Disable browser scroll anchoring on all scroll containers.
    Prevents the "Scroll anchoring disabled" console warning caused by
    polling updates / lazy-loaded content making repeated tiny height adjustments. */
@@ -329,7 +342,7 @@ html, body {
    `w-full` includes padding and borders instead of growing beyond its parent. */
 /* Preflight would also remove the browser's 8px body margin. Without this the
    sidebar and content sit 8px inside the fixed header, and the page scrolls. */
-body:has(.owner-workspace) { margin: 0; }
+body:has(.owner-workspace), body:has(.admin-soft-ui) { margin: 0; }
 .owner-workspace,
 .owner-workspace *,
 .owner-workspace *::before,
@@ -3318,47 +3331,39 @@ figure[aria-label="Testimonial"] {
   .nols-connector-flow { animation: none; }
 }
 /* Loading system: splash (first load), top route bar (page changes), shimmer skeletons. */
-@keyframes nls-load-appear { from { opacity: 0; } to { opacity: 1; } }
-@keyframes nls-load-draw { to { stroke-dashoffset: 0; } }
-@keyframes nls-load-breathe { 50% { transform: scale(0.94); opacity: 0.8; } }
-@keyframes nls-load-sweep { from { left: -40%; } to { left: 100%; } }
+@keyframes nls-load-appear { from { opacity: 0; visibility: visible; } to { opacity: 1; visibility: visible; } }
+@keyframes nls-run-frame { 0% { stroke-dashoffset: 0.17; } 60%, 100% { stroke-dashoffset: -1.05; } }
+@keyframes nls-run-letter { 0%, 50% { stroke-dashoffset: 0.17; } 92%, 100% { stroke-dashoffset: -1.05; } }
+@keyframes nls-run-stop {
+  0% { stroke-dashoffset: 0.17; opacity: 1; }
+  45% { stroke-dashoffset: -0.46; opacity: 1; }
+  50% { opacity: 0.25; } 55% { opacity: 1; } 61% { opacity: 0.15; } 67% { opacity: 0.9; }
+  80%, 100% { stroke-dashoffset: -0.46; opacity: 0; }
+}
 @keyframes nls-load-shimmer { to { transform: translateX(100%); } }
 
 /* Fades in after a short wait so fast loads never flash. */
 .nls-load-appear {
   opacity: 0;
+  visibility: hidden;
   animation: nls-load-appear 400ms ease-out forwards;
   animation-delay: var(--nls-load-delay, 300ms);
 }
-.nls-load-draw {
-  stroke-dasharray: 1;
-  stroke-dashoffset: 1;
-  animation: nls-load-draw 900ms cubic-bezier(0.65, 0, 0.35, 1) forwards;
-  animation-delay: var(--nls-load-delay, 300ms);
+/* The light that runs along the logo: round the frame, then up the N. */
+.nls-run path {
+  stroke: #bdf3e3;
+  stroke-width: 40;
+  stroke-linecap: round;
+  stroke-dasharray: 0.16 1.4;
+  stroke-dashoffset: 0.17;
+  animation: nls-run-frame var(--nls-run, 2.2s) linear infinite;
 }
-.nls-load-breathe {
-  animation: nls-load-breathe 2.4s ease-in-out infinite;
-  transform-origin: center;
-}
-.nls-load-track {
-  position: relative;
-  overflow: hidden;
-  width: 120px;
-  height: 2px;
-  border-radius: 2px;
-  background: rgba(2, 102, 94, 0.14);
-}
-.nls-load-track::after {
-  content: "";
-  position: absolute;
-  top: 0;
-  left: -40%;
-  width: 40%;
-  height: 100%;
-  border-radius: 2px;
-  background: #02665e;
-  animation: nls-load-sweep 1.4s ease-in-out infinite;
-}
+.nls-run path + path { animation-name: nls-run-letter; }
+.nls-run[data-net="slow"] { --nls-run: 4s; }
+/* No internet, like a power cut: it runs half way, flickers and goes out. */
+.nls-run[data-net="off"] path { stroke: #ffb072; animation: nls-run-stop 3s ease-out infinite; }
+.nls-run[data-net="off"] path + path { animation: none; opacity: 0; }
+.nls-load-still { display: none; }
 .nls-skeleton {
   position: relative;
   overflow: hidden;
@@ -3385,9 +3390,8 @@ figure[aria-label="Testimonial"] {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .nls-load-draw { animation: none; stroke-dashoffset: 0; }
-  .nls-load-breathe,
-  .nls-load-track::after,
+  .nls-run path { animation: none; opacity: 0; }
+  .nls-load-still { display: block; }
   .nls-skeleton::after { animation: none; }
   .nls-route-bar { transition: opacity 300ms ease; }
 }

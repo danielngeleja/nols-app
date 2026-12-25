@@ -82,7 +82,7 @@ const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 export const plainWords = (text: string) => text.toLowerCase().replace(/[’'`]/g, "").replace(/[_\s]+/g, " ").trim();
 
 /** One letter missing, added or changed. */
-function oneSlip(a: string, b: string): boolean {
+export function oneSlip(a: string, b: string): boolean {
   if (Math.abs(a.length - b.length) > 1) return false;
   let i = 0;
   while (i < a.length && a[i] === b[i]) i++;

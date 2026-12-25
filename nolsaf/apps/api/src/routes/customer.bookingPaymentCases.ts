@@ -85,6 +85,10 @@ router.post("/", (async (req: AuthedRequest, res) => {
       if (paidAt && (paidAt.getTime() > Date.now() + 5 * 60_000 || paidAt.getTime() < Date.now() - 365 * 24 * 60 * 60_000)) {
         return res.status(400).json({ error: "Check the approximate payment date and time." });
       }
+      // With no attempt on record, these digits are how the team finds a mobile money payment.
+      if (paymentMethod === "MOBILE_MONEY" && !payerPhoneLast4) {
+        return res.status(400).json({ error: "Enter the last 4 digits of the phone that paid." });
+      }
     }
 
     let created: any;

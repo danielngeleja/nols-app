@@ -13,6 +13,7 @@
  * 20261007090000 is applied.
  */
 
+import { moneyJobDone, moneyJobFailed } from "../lib/moneyJobs.js";
 import { prisma } from "@nolsaf/prisma";
 import { ensureGuestCheckInConfirmation } from "../lib/checkInConfirmationSms.js";
 import {
@@ -202,8 +203,10 @@ export function startPayoutReleaseWorker({ intervalMs = DEFAULT_INTERVAL_MS }: {
             (auto.skipped.length ? `, waiting: ${auto.skipped.join("; ")}` : "")
         );
       }
+      await moneyJobDone("payout-release", result.failed ? `${result.failed} payout${result.failed === 1 ? "" : "s"} could not be checked` : null);
     } catch (error) {
       console.error("[payout-release] worker failed", error);
+      await moneyJobFailed("payout-release", error);
     } finally {
       running = false;
     }

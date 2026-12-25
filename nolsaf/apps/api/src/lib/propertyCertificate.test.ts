@@ -1,6 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 
-vi.mock("./publicLinkSecrets.js", () => ({ publicLinkSigningSecret: () => "test-certificate-secret" }));
+vi.mock("./publicLinkSecrets.js", async (original) => {
+  process.env.PUBLIC_LINK_TOKEN_SECRET = "test-certificate-secret";
+  return original();
+});
 
 import {
   certificateChecklist,

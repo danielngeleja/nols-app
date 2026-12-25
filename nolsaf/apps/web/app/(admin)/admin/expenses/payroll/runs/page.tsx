@@ -46,6 +46,7 @@ import {
 } from "../../_shared";
 import { payslipsHtml, type PayslipLine } from "./payslipDocument";
 import CoverageCard, { coverageTone, type MonthCoverage } from "../../_coverage";
+import { plainCell } from "@/lib/csvText";
 
 /**
  * Monthly pay runs: build the month from the employee register, adjust
@@ -375,7 +376,7 @@ function RunWorkspace({ runId, onChanged }: { runId: number; onChanged: () => vo
     setMenuOpen(false);
     if (!run) return;
     const rows = [["Payslip", "Employee no.", "Name", "Paid to", "Net pay (TZS)"], ...payslips.map((p) => [p.payslipNumber, p.employee.employeeNo, p.employee.fullName, p.employee.payTo, String(Math.round(p.net))])];
-    const csv = rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(",")).join("\n");
+    const csv = rows.map((r) => r.map((c) => `"${plainCell(c).replace(/"/g, '""')}"`).join(",")).join("\n");
     const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8;" }));
     const a = document.createElement("a");
     a.href = url;

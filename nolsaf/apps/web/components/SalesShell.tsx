@@ -7,6 +7,7 @@
 // /api/sales/me, which is entitlement gated on the server.
 //
 // See docs/SALES_PARTNER_WORKSPACE.md sections 9.1 and 9.7.
+import { whileVisible } from "@/lib/whileVisible";
 import {
   Suspense,
   useCallback,
@@ -21,6 +22,7 @@ import Image from "next/image";
 import { usePathname } from "next/navigation";
 import {
   BarChart3,
+  CalendarHeart,
   ClipboardCheck,
   Bell,
   BookOpen,
@@ -79,6 +81,7 @@ const NAV: NavItem[] = [
   { href: "/sales/leads", label: "Leads", Icon: UsersRound, group: "Workspace" },
   { href: "/sales/properties", label: "Properties", Icon: Building2, group: "Workspace" },
   { href: "/sales/distribution", label: "Distribution", Icon: BarChart3, group: "Workspace" },
+  { href: "/sales/events", label: "Manage Events", Icon: CalendarHeart, group: "Workspace" },
   { href: "/sales/inspections", label: "Inspections", Icon: ClipboardCheck, group: "Workspace" },
   { href: "/sales/leaderboard", label: "Leaderboard", Icon: Trophy, group: "Workspace" },
   { href: "/sales/team", label: "My team", Icon: Users, group: "Workspace", teamLeadOnly: true },
@@ -367,11 +370,11 @@ export default function SalesShell({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!me) return;
-    const interval = window.setInterval(() => void refreshUnread(), 60_000);
+    const stop = whileVisible(refreshUnread, 60_000);
     const onChanged = () => void refreshUnread();
     window.addEventListener("sales-notifications-changed", onChanged);
     return () => {
-      window.clearInterval(interval);
+      stop();
       window.removeEventListener("sales-notifications-changed", onChanged);
     };
   }, [me, refreshUnread]);

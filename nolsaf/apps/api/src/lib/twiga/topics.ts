@@ -13,7 +13,7 @@ export const detailFor = <Facts>(details: Array<Detail<Facts>>, text: string) =>
 /** Answers that belong to the visitor's account or safety, never to a subject. */
 export const NEVER_TAKE = new Set(["emergency", "human-handoff", "payment-failed", "code-missing", "booking-code", "booking-status", "booked-without-account", "forgot-password", "how-to-sign-in", "account-login", "delete-account", "become-driver", "invoices-receipts", "goodbye"]);
 /** Entries whose question means something different inside a subject: "is it safe?" while renting a home. */
-const SHARED = new Set(["cancellation-refund", "payment-methods", "trust-safety", "which-id", "pricing", "how-to-book", "commission", "become-owner", "too-short", "check-in-out", "amenities", "connectivity", "food", "properties", "long-stay", "event-hire", "group-stay", "money"]);
+const SHARED = new Set(["cancellation-refund", "payment-methods", "trust-safety", "which-id", "pricing", "how-to-book", "commission", "become-owner", "too-short", "check-in-out", "amenities", "connectivity", "food", "properties", "long-stay", "event-hire", "event-stays", "group-stay", "money"]);
 const GENERAL = /^(so |and |ok(ay)? )?(how (do|does|can) (it|this|that|they|i (start|book|apply|rent|hire|reserve))|how it works|tell me more|(what are the )?(steps|process)|explain|inafanyaje|hatua|nawezaje)\b/;
 
 /** Does a question that names no subject still belong to the one being talked about? */

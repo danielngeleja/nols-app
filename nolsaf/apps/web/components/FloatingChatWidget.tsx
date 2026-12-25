@@ -1192,7 +1192,7 @@ export default function FloatingChatWidget({
       )}
       {/* A page with a sticky action bar (property booking bar) sets html[data-sticky-bar] and
           --sticky-bar-lift (viewport bottom to the bar's top); the launcher then sits above it. */}
-      <style>{`@media (max-width:1023px){html[data-sticky-bar] .twiga-launcher{bottom:calc(var(--sticky-bar-lift,0px) + 12px) !important}html[data-sticky-bar] .twiga-preview{bottom:calc(var(--sticky-bar-lift,0px) + 64px) !important}}`}</style>
+      <style>{`@media (max-width:1023px){html[data-sticky-bar] .twiga-launcher{bottom:calc(var(--sticky-bar-lift,0px) + 12px) !important}html[data-sticky-bar] .twiga-preview{bottom:calc(var(--sticky-bar-lift,0px) + 64px) !important}}html[data-sticky-bar="always"] .twiga-launcher{bottom:calc(var(--sticky-bar-lift,0px) + 12px) !important}html[data-sticky-bar="always"] .twiga-preview{bottom:calc(var(--sticky-bar-lift,0px) + 64px) !important}`}</style>
 
       {isOpen && (
         <div
@@ -1488,6 +1488,7 @@ export default function FloatingChatWidget({
                                   <a
                                     key={link.href}
                                     href={link.href}
+                                    {...(link.href.startsWith("https://") ? { target: "_blank", rel: "noopener noreferrer nofollow" } : {})}
                                     className="inline-flex items-center gap-1 rounded-md border border-solid border-[#02665e]/40 bg-white px-2.5 py-1.5 text-xs font-semibold text-[#02665e] no-underline transition hover:bg-[#02665e]/[0.07]"
                                   >
                                     {link.label}

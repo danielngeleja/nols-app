@@ -1,5 +1,6 @@
 "use client";
 
+import { whileVisible } from "@/lib/whileVisible";
 import { Fragment, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
@@ -552,12 +553,8 @@ function DisbursementsView() {
   );
   useEffect(() => {
     if (!hasInFlight && stats.stuck === 0) return;
-    const timer = setInterval(() => {
-      if (typeof document !== "undefined" && document.hidden) return;
-      if (busy) return;
-      void load(true);
-    }, 30_000);
-    return () => clearInterval(timer);
+    if (busy) return;
+    return whileVisible(() => load(true), 30_000);
   }, [hasInFlight, stats.stuck, busy, load]);
 
   const setFilterStatus = (value: string) => {

@@ -16,19 +16,21 @@ export function isActionableOwnerPayout(
 export type ActionWorkflow = {
   id: number;
   status: "OPEN" | "ACKNOWLEDGED" | "RESOLVED";
-  assignedTeam: string | null;
-  assignedTo: { id: number; name: string | null; email: string | null } | null;
-  openedAt: string;
-  responseDueAt: string;
-  resolutionDueAt: string;
-  acknowledgedAt: string | null;
+  assignedTo: { id: number; name: string | null } | null;
   resolvedAt: string | null;
   resolutionNote: string | null;
-  responseBreached: boolean;
-  resolutionBreached: boolean;
-  responseTargetMinutes: number;
-  resolutionTargetMinutes: number;
-  policyVersion: string;
+};
+
+/** Work that a written note may close. Everything else is finished on its own record. */
+export const CLOSED_BY_NOTE = new Set(["BOOKING_HEALTH"]);
+
+/** What each booking problem is called on the work list. */
+export const HEALTH_NAMES: Record<string, string> = {
+  RECEIPT_WITHOUT_PAYMENT: "Receipt without a payment", CODE_STILL_OPEN: "Cancelled, but the code works", REJECTED_BUT_CANCELLED: "Refused, but cancelled", PAID_CANCELLED_NO_CASE: "Paid and cancelled, no refund decision",
+  GOING_WITHOUT_PAYMENT: "Going ahead without payment", PAID_NOT_CONFIRMED: "Paid, never confirmed", PAID_OUT_BEFORE_ARRIVAL: "Paid out too early", STAY_OVER_NO_ARRIVAL: "Stay over, nobody arrived", STAY_OVER_NOT_LEFT: "Stay over, not checked out",
+  PAYMENT_NEVER_ANSWERED: "Payment never answered", PAID_WITHOUT_DATE: "Paid, but no date kept", PAID_DATE_NO_PAYMENT: "Payment date, but not paid", DEPOSIT_HAS_NO_AMOUNT: "Deposit without an amount", DEPOSIT_OVERDUE: "Deposit is late", GOING_WITHOUT_HOTEL: "Paid, but no hotel set",
+  TRIP_OVER_NOT_FINISHED: "Trip over, not finished", STAY_PAID_TRIP_NOT: "Stay paid, trip left off", TRIP_WITHOUT_DRIVER: "Trip without a driver", DRIVER_NOT_OWED: "Driver payout missing", NO_DRIVER_YET: "No driver yet",
+  LIVING_WITHOUT_MOVE_IN: "Living there, move-in not confirmed", RENT_AMOUNTS_DIFFER: "Rent amounts differ", MOVE_IN_OVERDUE: "Move-in is late", EVENT_OVER_NOT_FINISHED: "Event over, not finished",
 };
 
 export type ActionCenterItem = {
@@ -75,69 +77,37 @@ export function isActionOverdue(item: Pick<ActionCenterItem, "dueAt">, now = new
   return Boolean(item.dueAt && new Date(item.dueAt).getTime() < now.getTime());
 }
 
+const dueTime = (item: ActionCenterItem) => (item.dueAt ? new Date(item.dueAt).getTime() : Number.POSITIVE_INFINITY);
 export function sortActionItems(items: ActionCenterItem[], now = new Date()): ActionCenterItem[] {
-  return [...items].sort((left, right) => {
-    const resolvedDifference = Number(left.workflow?.status === "RESOLVED") - Number(right.workflow?.status === "RESOLVED");
-    if (resolvedDifference !== 0) return resolvedDifference;
-
-    const severityDifference = severityWeight[right.severity] - severityWeight[left.severity];
-    if (severityDifference !== 0) return severityDifference;
-
-    const resolutionBreachDifference = Number(right.workflow?.resolutionBreached) - Number(left.workflow?.resolutionBreached);
-    if (resolutionBreachDifference !== 0) return resolutionBreachDifference;
-
-    const responseBreachDifference = Number(right.workflow?.responseBreached) - Number(left.workflow?.responseBreached);
-    if (responseBreachDifference !== 0) return responseBreachDifference;
-
-    const overdueDifference = Number(isActionOverdue(right, now)) - Number(isActionOverdue(left, now));
-    if (overdueDifference !== 0) return overdueDifference;
-
-    const leftDue = left.dueAt ? new Date(left.dueAt).getTime() : Number.POSITIVE_INFINITY;
-    const rightDue = right.dueAt ? new Date(right.dueAt).getTime() : Number.POSITIVE_INFINITY;
-    if (leftDue !== rightDue) return leftDue - rightDue;
-
-    return new Date(left.createdAt).getTime() - new Date(right.createdAt).getTime();
-  });
+  return [...items].sort((left, right) => severityWeight[right.severity] - severityWeight[left.severity] || Number(isActionOverdue(right, now)) - Number(isActionOverdue(left, now)) || dueTime(left) - dueTime(right) || left.createdAt.localeCompare(right.createdAt));
 }
 
-export function paginateActionItems<T>(items: T[], requestedPage: number, requestedPerPage: number) {
-  const perPage = Math.min(50, Math.max(10, Number.isFinite(requestedPerPage) ? Math.floor(requestedPerPage) : 15));
-  const total = items.length;
-  const totalPages = Math.max(1, Math.ceil(total / perPage));
-  const page = Math.min(totalPages, Math.max(1, Number.isFinite(requestedPage) ? Math.floor(requestedPage) : 1));
-  const start = (page - 1) * perPage;
+const isClosed = (item: ActionCenterItem) => item.workflow?.status === "RESOLVED";
+export type ActionAsk = { view: string; kind: string; q: string; page: number; size: number; me: number };
+/** The counts are for all open work; the list is what was asked for. */
+export function actionPage(items: ActionCenterItem[], ask: ActionAsk, now = new Date()) {
+  const open = items.filter((item) => !isClosed(item)), isMine = (item: ActionCenterItem) => item.workflow?.assignedTo?.id === ask.me;
+  const kinds = new Map<string, { title: string; category: string; count: number; late: number; weight: number }>(), money: Record<string, number> = {};
+  for (const item of open) {
+    const kind = kinds.get(item.title) ?? { title: item.title, category: item.category, count: 0, late: 0, weight: 0 };
+    kind.count += 1;
+    if (isActionOverdue(item, now)) kind.late += 1;
+    kind.weight = Math.max(kind.weight, severityWeight[item.severity]);
+    kinds.set(item.title, kind);
+    if (item.exposure && item.exposure.amount > 0) money[item.exposure.currency] = (money[item.exposure.currency] ?? 0) + item.exposure.amount;
+  }
+  const closed = items.filter(isClosed).sort((a, b) => String(b.workflow?.resolvedAt).localeCompare(String(a.workflow?.resolvedAt)));
+  const q = ask.q.slice(0, 120).toLowerCase(), view = ask.view === "closed" ? closed : sortActionItems(ask.view === "mine" ? open.filter(isMine) : open, now);
+  const found = view.filter((item) => (!ask.kind || item.title === ask.kind) && (!q || [item.title, item.subject, item.summary].join(" ").toLowerCase().includes(q)));
+  const pages = Math.max(1, Math.ceil(found.length / ask.size)), page = Math.min(Math.max(1, Math.floor(ask.page) || 1), pages);
   return {
-    items: items.slice(start, start + perPage),
-    pagination: { page, perPage, total, totalPages },
-  };
-}
-
-export function summarizeActionItems(items: ActionCenterItem[], now = new Date()) {
-  const activeItems = items.filter((item) => item.workflow?.status !== "RESOLVED");
-  const exposureByCurrency = activeItems.reduce<Record<string, number>>((totals, item) => {
-    if (!item.exposure || item.exposure.amount <= 0) return totals;
-    const currency = item.exposure.currency || "TZS";
-    totals[currency] = (totals[currency] || 0) + item.exposure.amount;
-    return totals;
-  }, {});
-
-  const byCategory = activeItems.reduce<Record<string, number>>((totals, item) => {
-    totals[item.category] = (totals[item.category] || 0) + 1;
-    return totals;
-  }, {});
-
-  return {
-    total: activeItems.length,
-    critical: items.filter((item) => item.workflow?.status !== "RESOLVED" && item.severity === "CRITICAL").length,
-    high: items.filter((item) => item.workflow?.status !== "RESOLVED" && item.severity === "HIGH").length,
-    overdue: items.filter((item) => item.workflow?.status !== "RESOLVED" && (item.workflow?.resolutionBreached ?? isActionOverdue(item, now))).length,
-    responseBreached: items.filter((item) => item.workflow?.status !== "RESOLVED" && item.workflow?.responseBreached).length,
-    resolutionBreached: items.filter((item) => item.workflow?.status !== "RESOLVED" && item.workflow?.resolutionBreached).length,
-    unassigned: items.filter((item) => item.workflow?.status !== "RESOLVED" && !item.workflow?.assignedTo).length,
-    acknowledged: items.filter((item) => item.workflow?.status === "ACKNOWLEDGED").length,
-    resolved: items.filter((item) => item.workflow?.status === "RESOLVED").length,
-    exposureByCurrency,
-    byCategory,
+    checkedAt: now.toISOString(), open: open.length, late: open.filter((item) => isActionOverdue(item, now)).length, mine: open.filter(isMine).length, money,
+    kinds: [...kinds.values()].sort((a, b) => b.weight - a.weight || b.count - a.count).map(({ weight: _weight, ...kind }) => kind),
+    found: found.length, page,
+    items: found.slice((page - 1) * ask.size, page * ask.size).map((item) => ({
+      id: item.workflow?.id ?? null, title: item.title, category: item.category, subject: item.subject, says: item.summary, money: item.exposure, since: item.createdAt, dueAt: item.dueAt, late: !isClosed(item) && isActionOverdue(item, now),
+      href: item.detailHref, action: item.actionLabel, byNote: CLOSED_BY_NOTE.has(item.sourceType), mine: isMine(item), owner: item.workflow?.assignedTo ? item.workflow.assignedTo.name || "Administrator" : null, closedAt: item.workflow?.resolvedAt ?? null, note: item.workflow?.resolutionNote ?? null,
+    })),
   };
 }
 
