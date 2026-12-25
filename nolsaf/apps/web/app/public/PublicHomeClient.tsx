@@ -1352,14 +1352,7 @@ export default function Page() {
 
         <div className="public-container relative z-10">
 
-          {/* One line of heading: the tree below shows the connection, so no subtitle repeats it */}
-          <h2 className="m-0 mb-4 text-center text-[20px] font-bold leading-snug tracking-tight text-slate-900 sm:mb-5 sm:text-[24px]">
-            Everyone your trip depends on, <span className="text-[#02665e]">connected.</span>
-          </h2>
-
-          <div className="mb-6 sm:mb-8">
-            <TravelRolesConnected />
-          </div>
+          <TravelRolesConnected />
 
           {/* ── Explore heading — left-aligned editorial ── */}
           <ScrollReveal direction="up" className="relative z-10 mt-10 sm:mt-12">
