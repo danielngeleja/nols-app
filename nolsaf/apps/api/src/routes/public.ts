@@ -11,6 +11,7 @@ import publicDriverVerificationRouter from "./public.driverVerification";
 import publicSalesCardsRouter from "./public.salesCards.js";
 import { publicSalesDistributionRouter } from "./sales.distribution.js";
 import { publicSalesEventsRouter } from "./sales.events.js";
+import publicLongStayRouter from "./public.longStay.js";
 import publicVisitRequestsRouter from "./public.visitRequests.js";
 import { router as publicEmailVerify } from "./public.email.verify";
 import publicGroupStayReceiptRouter from "./public.groupStayReceipt";
@@ -97,6 +98,7 @@ export function registerPublicContentRoutes(app: Express): void {
   app.use("/api/public/event-stays", publicSalesEventsRouter);
   // Owners asking for a NoLSAF visit (docs/SALES_VISIT_REQUESTS.md).
   app.use("/api/public/visit-requests", publicVisitRequestsRouter);
+  app.use("/api/public/long-stay", publicLongStayRouter);
 }
 
 export function registerPublicAvailabilityRoute(app: Express): void {

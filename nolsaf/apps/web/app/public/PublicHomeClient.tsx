@@ -12,11 +12,6 @@ import {
   Car,
   Users,
   CreditCard,
-  Calculator,
-  Compass,
-  KeyRound,
-  ShieldCheck,
-  Smartphone,
   Search,
   CalendarDays,
   MapPin,
@@ -26,17 +21,17 @@ import { createPortal } from 'react-dom';
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import AttentionBlink from '../../components/AttentionBlink';
 import BookingFlowCard from '../../components/BookingFlowCard';
-import FounderStory from '../../components/FounderStory';
 import HomeUpdates from '../../components/home/HomeUpdates';
 import PodcastSection from '../../components/PodcastSection';
 import ScrollReveal from '../../components/ScrollReveal';
 import { SearchButton, SearchFootnote, WhereField, placeRegion, useSearchTotal } from '../../components/home/SearchPlaces';
 import PlacesToStay, { type HomePlace } from '../../components/home/PlacesToStay';
+import PartnerSpotlight, { type Partner } from "../../components/home/PartnerSpotlight";
+import ServicesWeRun from '../../components/home/ServicesWeRun';
 import TravelRolesConnected from '../../components/home/TravelRolesConnected';
 import AppDownloadPromotion from '../../components/app-distribution/AppDownloadPromotion';
 import DatePicker from '../../components/ui/DatePicker';
 
-type TrustPartnerBrand = { name: string; logoUrl?: string; href?: string };
 
 function _SectionHeading({
   title,
@@ -297,7 +292,7 @@ export default function Page() {
   const [typeSamples, setTypeSamples] = useState<Record<string, PublicPropertyCardLite | null>>({});
   const [countsLoading, setCountsLoading] = useState(true);
   const [blinkCounts, setBlinkCounts] = useState(false);
-  const [trustBrands, setTrustBrands] = useState<TrustPartnerBrand[]>([]);
+  const [trustBrands, setTrustBrands] = useState<Partner[]>([]);
   const [trustBrandsLoading, setTrustBrandsLoading] = useState(true);
 
   const [places, setPlaces] = useState<HomePlace[]>([]);
@@ -1338,7 +1333,7 @@ export default function Page() {
       </div>
 
       <div id="app-download"><AppDownloadPromotion placement="home" /></div>
-      <section id="public-audience" className="relative py-10 sm:py-12 lg:py-14 overflow-hidden">
+      <section id="public-audience" className="relative pt-6 sm:pt-7 pb-10 sm:pb-12 lg:pb-14 overflow-hidden">
         {/* Section background: soft brand tint only */}
         <div className="absolute inset-0" style={{ background: 'linear-gradient(135deg,#f0fdf8 0%,#ffffff 55%,#f0fdf4 100%)' }} />
         <div aria-hidden className="pointer-events-none absolute -top-32 -left-24 w-[500px] h-[500px] rounded-full opacity-[0.07] blur-[100px]"
@@ -1355,7 +1350,7 @@ export default function Page() {
           <TravelRolesConnected />
 
           {/* ── Explore heading — left-aligned editorial ── */}
-          <ScrollReveal direction="up" className="relative z-10 mt-10 sm:mt-12">
+          <ScrollReveal direction="up" className="relative z-10 mt-6">
             {/* Compact header: label, title and one line on the left, the next step on the right */}
             <div className="border-0 border-b border-solid border-slate-200/80 pb-3">
               <div className="flex items-baseline justify-between gap-4">
@@ -1460,80 +1455,9 @@ export default function Page() {
 
           <PlacesToStay places={places} loading={placesLoading} />
 
-          {/* ── Why NoLSAF: on phones only the promise, in one slim strip; the links repeat the menu there ── */}
+          {/* Three services and how NoLSAF runs them */}
           <ScrollReveal direction="up" distance={24} className="mt-10">
-            <section
-              aria-labelledby="why-nolsaf-heading"
-              className="relative box-border w-full max-w-full overflow-hidden rounded-xl text-white shadow-[0_18px_44px_-20px_rgba(0,0,0,0.75)] ring-1 ring-inset ring-white/[0.06]"
-              style={{ background: "linear-gradient(135deg, #07090c 0%, #0b1211 60%, #0d1714 100%)" }}
-            >
-              <div aria-hidden className="pointer-events-none absolute inset-0">
-                <div className="absolute inset-0" style={{ background: "radial-gradient(520px circle at 100% 0%, rgba(2,102,94,0.28), transparent 60%), radial-gradient(360px circle at 0% 100%, rgba(52,211,153,0.07), transparent 60%)" }} />
-                <div aria-hidden className="absolute inset-x-0 top-0 h-px" style={{ background: "linear-gradient(90deg, transparent, rgba(52,211,153,0.45), transparent)" }} />
-                <div
-                  className="absolute inset-0 opacity-[0.14]"
-                  style={{
-                    backgroundImage: "radial-gradient(rgba(255,255,255,0.55) 1px, transparent 1px)",
-                    backgroundSize: "18px 18px",
-                    WebkitMaskImage: "linear-gradient(90deg, transparent 0%, #000 65%)",
-                    maskImage: "linear-gradient(90deg, transparent 0%, #000 65%)",
-                  }}
-                />
-              </div>
-
-              <div className="relative box-border grid w-full grid-cols-[minmax(0,1fr)] gap-5 px-3 py-4 sm:p-6 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)] lg:items-center lg:gap-8 lg:p-8">
-                {/* Left: the promise, in one breath */}
-                <div className="min-w-0">
-                  <p className="m-0 hidden items-center gap-1.5 rounded-md bg-emerald-300/10 px-2 py-1 text-[11px] font-semibold tracking-[0.04em] text-emerald-200 ring-1 ring-inset ring-emerald-300/20 sm:inline-flex">Why NoLSAF</p>
-                  <h2 id="why-nolsaf-heading" className="m-0 text-center text-[17px] font-bold leading-snug tracking-tight sm:mt-3 sm:text-left sm:text-[24px] lg:text-[26px]">
-                    Protected from search to arrival
-                  </h2>
-
-                  <ul className="m-0 mt-3 grid list-none grid-cols-3 p-0 sm:flex sm:flex-wrap sm:gap-2">
-                    {[
-                      { Icon: ShieldCheck, text: "Verified listings" },
-                      { Icon: Smartphone, text: "Mobile money, bank & card" },
-                      { Icon: KeyRound, text: "Code on arrival" },
-                    ].map(({ Icon, text }) => (
-                      <li key={text} className="flex min-w-0 flex-col items-center gap-1.5 border-0 border-l border-solid border-white/10 px-1.5 text-center text-[12px] font-medium leading-4 text-white/85 first:border-l-0 sm:inline-flex sm:max-w-full sm:flex-row sm:rounded-lg sm:border-l-0 sm:bg-white/[0.06] sm:py-1 sm:pl-1.5 sm:pr-2.5 sm:ring-1 sm:ring-inset sm:ring-white/10">
-                        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-emerald-300/15 text-emerald-300 sm:h-5 sm:w-5">
-                          <Icon className="h-4 w-4 sm:h-3 sm:w-3" aria-hidden />
-                        </span>
-                        {text}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-
-                {/* Right: where to go next, as real links */}
-                <nav aria-label="NoLSAF services" className="hidden min-w-0 sm:block">
-                  <ul className="m-0 grid list-none grid-cols-2 gap-2 p-0">
-                    {[
-                      { title: "Verified stays", desc: "Checked properties, instant booking code", Icon: Home, href: "/public/properties" },
-                      { title: "Tour packages", desc: "Trusted operators with a clear itinerary", Icon: Compass, href: "/public/tour-packages" },
-                      { title: "Group stays", desc: "One request, compare real owner offers", Icon: Users, href: "/public/group-stays" },
-                      { title: "Cost estimator", desc: "See trip costs before you commit", Icon: Calculator, href: "/public/nolscope" },
-                    ].map(({ title, desc, Icon, href }) => (
-                      <li key={title} className="min-w-0">
-                        <Link
-                          href={href}
-                          className="group box-border flex h-full min-w-0 items-center gap-3 px-3 py-3 no-underline transition active:bg-white/[0.06] hover:no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-300/50 sm:rounded-lg sm:bg-white/[0.045] sm:ring-1 sm:ring-inset sm:ring-white/[0.08] sm:hover:bg-white/[0.08] sm:hover:ring-emerald-300/30"
-                        >
-                          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-white text-[#02665e] shadow-[0_6px_14px_-8px_rgba(0,0,0,0.6)]">
-                            <Icon className="h-[18px] w-[18px]" aria-hidden />
-                          </span>
-                          <span className="min-w-0 flex-1">
-                            <span className="block text-[13.5px] font-semibold text-white">{title}</span>
-                            <span className="mt-0.5 block truncate text-[12px] text-white/55 sm:whitespace-normal sm:leading-snug">{desc}</span>
-                          </span>
-                          <ChevronRight className="h-4 w-4 shrink-0 text-white/35 transition group-hover:translate-x-0.5 group-hover:text-white" aria-hidden />
-                        </Link>
-                      </li>
-                    ))}
-                  </ul>
-                </nav>
-              </div>
-            </section>
+            <ServicesWeRun />
           </ScrollReveal>
 
           {/* Booking flow card: explain booking steps and allow driver options */}
@@ -1543,74 +1467,10 @@ export default function Page() {
             </div>
           </ScrollReveal>
 
-          <ScrollReveal direction="up" delay={0.1}>
-            <FounderStory />
-          </ScrollReveal>
-
-          {/* ── Trusted by: admin-managed partner logos. Hidden entirely when there are none. ── */}
+          {/* Partners switched on in admin. Hidden entirely when there are none. */}
           {trustBrands.length > 0 && (
             <ScrollReveal direction="up" distance={20} className="mt-10">
-              <section
-                aria-labelledby="trusted-by-heading"
-                className="relative box-border w-full max-w-full overflow-hidden rounded-xl text-white ring-1 ring-inset ring-white/[0.06] shadow-[0_18px_44px_-22px_rgba(0,0,0,0.7)]"
-                style={{ background: "linear-gradient(135deg, #07090c 0%, #0b1211 60%, #0d1714 100%)" }}
-              >
-                <div aria-hidden className="pointer-events-none absolute inset-0" style={{ background: "radial-gradient(420px circle at 0% 0%, rgba(2,102,94,0.3), transparent 60%)" }} />
-
-                <div className="relative box-border flex flex-col gap-4 p-4 sm:p-5 md:flex-row md:items-center md:gap-6">
-                  {/* Label */}
-                  <div className="flex shrink-0 items-center gap-3 md:w-[220px]">
-                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-emerald-300/10 text-emerald-300 ring-1 ring-inset ring-emerald-300/20">
-                      <ShieldCheck className="h-5 w-5" aria-hidden />
-                    </span>
-                    <div className="min-w-0">
-                      <h2 id="trusted-by-heading" className="m-0 text-[16px] font-bold leading-tight tracking-tight text-white">
-                        Trusted by
-                      </h2>
-                      <p className="m-0 mt-0.5 text-[12px] text-white/55">
-                        {trustBrands.length} {trustBrands.length === 1 ? "partner" : "partners"} and growing
-                      </p>
-                    </div>
-                  </div>
-
-                  {/* Logo strip: scrolls on its own, pauses on hover, sits still for reduced-motion users */}
-                  <div
-                    className="nols-marquee-wrap relative min-w-0 flex-1 overflow-hidden"
-                    style={{
-                      WebkitMaskImage: "linear-gradient(90deg, transparent 0, #000 40px, #000 calc(100% - 40px), transparent 100%)",
-                      maskImage: "linear-gradient(90deg, transparent 0, #000 40px, #000 calc(100% - 40px), transparent 100%)",
-                    }}
-                  >
-                    <ul className="nols-marquee m-0 flex w-max list-none p-0">
-                      {[...trustBrands, ...trustBrands, ...(trustBrands.length < 4 ? [...trustBrands, ...trustBrands] : [])].map((brand, index) => {
-                        const duplicate = index >= trustBrands.length;
-                        const chip = (
-                          <span className="box-border flex h-14 w-[148px] items-center justify-center rounded-lg bg-white px-4 shadow-[0_8px_20px_-12px_rgba(0,0,0,0.6)] transition-transform duration-300 hover:-translate-y-0.5">
-                            {brand.logoUrl ? (
-                              // eslint-disable-next-line @next/next/no-img-element
-                              <img src={brand.logoUrl} alt={duplicate ? "" : brand.name} loading="lazy" className="max-h-9 max-w-full object-contain" />
-                            ) : (
-                              <span className="truncate text-[13px] font-semibold text-slate-700">{brand.name}</span>
-                            )}
-                          </span>
-                        );
-                        return (
-                          // Copies exist only to make the loop seamless; hide them from assistive tech.
-                          <li key={`${brand.name}-${index}`} className="shrink-0 pr-3" aria-hidden={duplicate || undefined}>
-                            {brand.href && !duplicate ? (
-                              <a href={brand.href} target="_blank" rel="noopener noreferrer" aria-label={`${brand.name} (opens in a new tab)`} className="block no-underline">
-                                {chip}
-                              </a>
-                            ) : (
-                              chip
-                            )}
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  </div>
-                </div>
-              </section>
+              <PartnerSpotlight partners={trustBrands} />
             </ScrollReveal>
           )}
 

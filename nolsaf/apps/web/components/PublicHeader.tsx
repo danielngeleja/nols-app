@@ -9,6 +9,7 @@ import UserMenu from '@/components/UserMenu';
 import WorkspaceSwitcher from '@/components/WorkspaceSwitcher';
 
 import EventsMenu, { useUpcomingEvents } from "@/components/header/EventsMenu";
+import PhoneBar from "@/components/header/PhoneBar";
 import PhoneMenu from "@/components/header/PhoneMenu";
 import GlobalPicker from "@/components/GlobalPicker";
 import { usePathname } from "next/navigation";
@@ -252,11 +253,11 @@ export default function PublicHeader({
   // Menu and tools sit in one hairline group in every state: no dark pill.
   const chromePillClass = atRest ? "bg-white/[0.06] ring-1 ring-white/25" : "bg-white/[0.07] ring-1 ring-white/15";
 
-  const useOwnerLikeMobileHeader = isMobile && isPublicPath;
-
   // Phones inside the account area get an app-style bar instead of the marketing header:
   // where you are and the tools, in the brand colours, without the marketing chrome.
   const mobileAccountBar = isMobile && (useFlowHeader || pathname === "/account");
+  // Everywhere else phones get one slim bar; the wide header below is for larger screens.
+  const phoneBar = isMobile && !mobileAccountBar;
   // Phones have no footer (the bottom nav covers navigation), so its essentials live in the menu.
   const footerEssentials = [
     { href: "/help", label: "Help Center" },
@@ -295,7 +296,7 @@ export default function PublicHeader({
   }, [mobileMenuOpen]);
 
 
-  const phoneMenuSheet = isMobile && !mobileAccountBar && mobileMenuOpen;
+  const phoneMenuSheet = phoneBar && mobileMenuOpen;
   useEffect(() => {
     if (!phoneMenuSheet) return;
     const previous = document.body.style.overflow;
@@ -460,11 +461,13 @@ export default function PublicHeader({
             </div>
           </div>
         </header>
+      ) : phoneBar ? (
+        <PhoneBar box={headerRef} open={mobileMenuOpen} onMenu={() => setMobileMenuOpen(!mobileMenuOpen)} />
       ) : (
       <header 
         ref={headerRef}
         className={`${useFlowHeader ? "sticky top-0" : "fixed"} z-50 text-white ${
-          (isMobile || headerVisible)
+          headerVisible
             ? 'translate-y-0 opacity-100' 
             : '-translate-y-full opacity-0 pointer-events-none'
         } w-full`}
@@ -482,38 +485,28 @@ export default function PublicHeader({
             style={{
               // On /public, the header overlays the hero. Keep a small inset from the top
               // so the header + hero read as a single, intentional composition.
-              marginTop: isMobile
-                ? (useOwnerLikeMobileHeader ? '8px' : '0')
-                : (isPublicHome
+              marginTop: (isPublicHome
                   // Over the hero, ride 12px inside its top edge so nothing straddles
                   // the light page above it; settle at the usual inset once it scrolls up.
                   // Fallback before the hero is measured: its 32px frame plus the same 8px.
                   ? (overHero || !scrolled ? (heroTop != null ? `${Math.max(14, heroTop + 8)}px` : '40px') : 'clamp(10px, 1.5vw, 14px)')
                   : (scrolled ? '10px' : '0')),
-              borderRadius: isMobile
-                ? (useOwnerLikeMobileHeader ? '14px' : '0 0 10px 10px')
-                : (compact ? '12px' : '14px'),
-              width: isMobile && useOwnerLikeMobileHeader ? 'calc(100% - 12px)' : '100%',
+              borderRadius: compact ? '12px' : '14px',
+              width: '100%',
               // Always constrain width so logo and icons never get clipped to screen edges.
-              maxWidth: isMobile ? '100%' : ((overHero || scrolled) ? '1200px' : '100%'),
-              marginLeft: isMobile ? (useOwnerLikeMobileHeader ? 'auto' : 0) : ((overHero || scrolled) ? 'auto' : undefined),
-              marginRight: isMobile ? (useOwnerLikeMobileHeader ? 'auto' : 0) : ((overHero || scrolled) ? 'auto' : undefined),
+              maxWidth: (overHero || scrolled) ? '1200px' : '100%',
+              marginLeft: (overHero || scrolled) ? 'auto' : undefined,
+              marginRight: (overHero || scrolled) ? 'auto' : undefined,
               // One frosted brand-teal glass for every desktop state. On the homepage
               // it starts fully transparent over the hero and fills in with heroBlend;
               // over plain pages it is more opaque so white text stays readable.
-              background: useOwnerLikeMobileHeader
-                ? 'linear-gradient(135deg, rgba(2,91,83,0.96) 0%, rgba(2,102,94,0.98) 55%, rgba(3,120,103,0.96) 100%)'
-                : `rgba(1,52,47,${glassAlpha})`,
-              backdropFilter: useOwnerLikeMobileHeader ? 'blur(20px) saturate(180%)' : glassBlur,
-              WebkitBackdropFilter: useOwnerLikeMobileHeader ? 'blur(20px) saturate(180%)' : glassBlur,
-              boxShadow: useOwnerLikeMobileHeader
-                ? '0 18px 52px rgba(0,0,0,0.30), 0 0 0 1px rgba(255,255,255,0.10), inset 0 1px 0 rgba(255,255,255,0.10), 0 0 40px rgba(2,102,94,0.16)'
-                : glassAlpha < 0.2
+              background: `rgba(1,52,47,${glassAlpha})`,
+              backdropFilter: glassBlur,
+              WebkitBackdropFilter: glassBlur,
+              boxShadow: glassAlpha < 0.2
                 ? 'none'
                 : `0 8px 24px rgba(1,30,27,${(glassAlpha * 0.28).toFixed(3)}), inset 0 1px 0 rgba(255,255,255,0.08)`,
-              border: useOwnerLikeMobileHeader
-                ? '1px solid rgba(255,255,255,0.12)'
-                : `1px solid rgba(255,255,255,${(Math.min(glassAlpha, 0.8) * 0.15).toFixed(3)})`,
+              border: `1px solid rgba(255,255,255,${(Math.min(glassAlpha, 0.8) * 0.15).toFixed(3)})`,
               // margin-top is left out on purpose: it follows the hero while scrolling
               // and must track it frame by frame, not lag half a second behind.
               transition: ['background', 'backdrop-filter', '-webkit-backdrop-filter', 'box-shadow', 'border', 'border-radius', 'max-width', 'width']
@@ -521,51 +514,6 @@ export default function PublicHeader({
               willChange: 'border-radius, background, backdrop-filter, box-shadow',
             }}
           >
-            {useOwnerLikeMobileHeader && (
-              <>
-                <div
-                  className="pointer-events-none absolute inset-0"
-                  aria-hidden
-                  style={{
-                    backgroundImage: 'radial-gradient(circle, rgba(255,255,255,0.07) 1px, transparent 1px)',
-                    backgroundSize: '20px 20px',
-                    opacity: 0.26,
-                  }}
-                />
-                <div
-                  className="pointer-events-none absolute inset-y-0 left-[22%] w-28"
-                  aria-hidden
-                  style={{
-                    background: 'radial-gradient(circle at 50% 50%, rgba(56,189,248,0.15) 0%, transparent 72%)',
-                    filter: 'blur(18px)',
-                  }}
-                />
-                <div
-                  className="pointer-events-none absolute inset-y-0 right-0 w-36"
-                  aria-hidden
-                  style={{
-                    background: 'radial-gradient(circle at 40% 50%, rgba(45,212,191,0.18) 0%, transparent 74%)',
-                    filter: 'blur(18px)',
-                  }}
-                />
-                <div
-                  className="pointer-events-none absolute inset-x-6 top-0 h-px"
-                  aria-hidden
-                  style={{
-                    background: 'linear-gradient(90deg, transparent 0%, rgba(255,255,255,0.14) 24%, rgba(255,255,255,0.38) 50%, rgba(255,255,255,0.14) 76%, transparent 100%)',
-                  }}
-                />
-                <div
-                  className="pointer-events-none absolute left-12 top-0 bottom-0 w-px"
-                  aria-hidden
-                  style={{
-                    background: 'linear-gradient(180deg, rgba(255,255,255,0.16) 0%, rgba(45,212,191,0.18) 36%, rgba(255,255,255,0.04) 100%)',
-                    opacity: 0.55,
-                  }}
-                />
-              </>
-            )}
-
             <div 
               className={`flex items-center justify-between px-4 sm:px-5 ${
                 compact ? 'h-14' : scrolled ? 'h-16' : 'h-14'
@@ -579,7 +527,7 @@ export default function PublicHeader({
           <div 
             className="flex items-center z-30 flex-shrink-0"
             style={{
-              gap: useOwnerLikeMobileHeader ? '12px' : (scrolled ? '10px' : '14px'),
+              gap: scrolled ? '10px' : '14px',
               transition: 'gap 0.4s cubic-bezier(0.4, 0, 0.2, 1)',
             }}
           >
@@ -639,7 +587,7 @@ export default function PublicHeader({
           <div 
             className="flex items-center z-30 flex-shrink-0"
             style={{
-              gap: useOwnerLikeMobileHeader ? '10px' : (scrolled ? '8px' : '12px'),
+              gap: scrolled ? '8px' : '12px',
               transition: 'gap 0.4s cubic-bezier(0.4, 0, 0.2, 1)',
             }}
           >
@@ -675,7 +623,7 @@ export default function PublicHeader({
                   </>
                 )}
 
-                <div className={`flex items-center rounded-lg px-1.5 py-1 ${isMobile ? '' : `backdrop-blur-md ${chromePillClass}`}`} style={{ gap: scrolled ? '4px' : '6px' }}>
+                <div className={`flex items-center rounded-lg px-1.5 py-1 backdrop-blur-md ${chromePillClass}`} style={{ gap: scrolled ? '4px' : '6px' }}>
                   <GlobalPicker variant={headerVariant} />
 
                   {authed && <span className="hidden xl:inline-flex"><UserMenu variant={headerVariant} /></span>}
@@ -702,7 +650,7 @@ export default function PublicHeader({
 
         {/* Mobile Menu — compact left-anchored panel */}
         <div
-          className={`${isMobile ? "hidden" : "xl:hidden"} absolute top-full left-2 sm:left-3 z-50 transition-all duration-300 ease-out overflow-hidden ${
+          className={`xl:hidden absolute top-full left-2 sm:left-3 z-50 transition-all duration-300 ease-out overflow-hidden ${
             mobileMenuOpen
               ? 'max-h-[90vh] opacity-100 translate-y-0 pointer-events-auto overflow-y-auto'
               : 'max-h-0 opacity-0 -translate-y-2 pointer-events-none'
@@ -805,12 +753,14 @@ export default function PublicHeader({
       {/* Spacer to prevent content from going under fixed header */}
       <div 
         style={{
-          // On /public we want the hero image to be treated as the header background,
-          // but on mobile keep a small owner-like gap so the fixed header feels separate.
+          // On /public the hero image is the header's background on wide screens. The phone
+          // bar ends 54px down and always keeps the same room below it.
           height: useFlowHeader
             ? 0
+            : phoneBar
+            ? '62px'
             : isPublicHome
-            ? (useOwnerLikeMobileHeader ? '76px' : 0)
+            ? 0
             : (scrolled ? 'calc(64px + 24px)' : (compact ? '56px' : '80px')),
           transition: 'height 0.4s cubic-bezier(0.4, 0, 0.2, 1)',
         }}

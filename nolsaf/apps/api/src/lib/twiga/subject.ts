@@ -64,7 +64,7 @@ export function pageSubject(page: string | null): Subject | null {
   if (/^\/(public|account)\/group-stays/.test(path)) return "group";
   if (/^\/public\/events(\/|\?|$)/.test(path)) return "bigEvents";
   if (/^\/(public\/event-venues|account\/event-requests)|^\/public\/properties\/?\?(.*&)?rental=events\b/.test(path)) return "events";
-  if (/^\/account\/(long-stays?|bookings\/long-stays)|^\/public\/properties\/?\?(.*&)?rental=long-stay\b/.test(path)) return "monthly";
+  if (/^\/public\/long-stays|^\/account\/(long-stays?|bookings\/long-stays)|^\/public\/properties\/?\?(.*&)?rental=long-stay\b/.test(path)) return "monthly";
   return null;
 }
 

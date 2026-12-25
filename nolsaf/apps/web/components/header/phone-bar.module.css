@@ -1,0 +1,16 @@
+.holder { box-sizing: border-box; position: fixed; inset: 0 0 auto; z-index: 50; padding: 8px 8px 0; }
+.bar { box-sizing: border-box; display: flex; align-items: center; height: 46px; padding: 0 2px 0 4px; border-radius: 10px; background: #02665e; color: #fff; }
+.mark { display: grid; place-items: center; width: 44px; height: 44px; margin-right: auto; }
+.mark svg { stroke: #fff; }
+.menu { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 8px; background: transparent; cursor: pointer; }
+.mark:focus-visible, .menu:focus-visible { outline: 2px solid #fff; outline-offset: -4px; border-radius: 8px; }
+.menu span { position: relative; width: 21px; height: 14px; }
+.menu i { position: absolute; right: 0; top: 0; width: 21px; height: 2px; border-radius: 2px; background: #fff; transition: transform .35s cubic-bezier(.4, 0, .2, 1), opacity .2s; }
+.menu i:nth-child(2) { top: 6px; width: 15px; }
+.menu i:nth-child(3) { top: 12px; }
+/* The three lines fold into a cross while the menu is open. */
+.menu[aria-expanded="true"] i:nth-child(1) { transform: translateY(6px) rotate(45deg); }
+.menu[aria-expanded="true"] i:nth-child(2) { opacity: 0; }
+.menu[aria-expanded="true"] i:nth-child(3) { transform: translateY(-6px) rotate(-45deg); }
+
+@media (prefers-reduced-motion: reduce) { .menu i { transition: none; } }

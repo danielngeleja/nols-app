@@ -1,0 +1,58 @@
+/* The booking as a key. Phones: the key stands beside its steps. Laptops: it lies above them. */
+.card { --paper: #edf7f3; --key: #02665e; box-sizing: border-box; width: 100%; padding: 18px 16px 16px; border-radius: 10px; background: var(--paper); color: #40564f; }
+.top { display: contents; }
+.top h2 { margin: 0 0 14px; color: #10221f; font-size: 20px; line-height: 1.3; font-weight: 700; letter-spacing: -.01em; text-wrap: balance; }
+.top h2 span { display: inline-block; color: var(--key); }
+.start { box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 40px; padding: 0 16px; border-radius: 8px; background: var(--key); color: #fff; font-size: 14px; font-weight: 600; text-decoration: none; transition: background .2s; }
+.start:hover { background: #014f49; color: #fff; text-decoration: none; }
+.start:focus-visible { outline: 2px solid var(--key); outline-offset: 3px; }
+
+.key svg { display: block; max-width: none; overflow: visible; }
+.key .lying { display: none; }
+.key .standing { flex: none; width: 108px; height: 380px; }
+/* A part that is not chosen goes pale but stays solid, so the shaft never shows through it. */
+.key svg [data-lit="false"] { --key: #b3d6cc; }
+.metal { fill: var(--key); transition: fill .25s; }
+.hole { fill: var(--paper); }
+.plate { fill: #fff; stroke: var(--key); stroke-width: 3px; transition: stroke .25s; }
+.code { fill: var(--key); font: 700 23px ui-monospace, Consolas, monospace; text-anchor: middle; }
+.code[data-small] { font-size: 13px; }
+.icon { color: #fff; }
+.hole + .icon { color: var(--key); }
+
+.key { display: flex; gap: 10px; }
+.steps { flex: 1; min-width: 0; display: grid; grid-auto-rows: 76px; align-items: center; margin: 0; padding: 0; list-style: none; }
+.steps button { box-sizing: border-box; width: 100%; margin: 0; padding: 7px 10px; border: 0; border-radius: 8px; background: transparent; color: inherit; font: inherit; font-size: 13px; line-height: 1.4; text-align: left; text-wrap: balance; cursor: pointer; transition: background .2s; }
+.steps button b { display: block; color: #10221f; font-size: 15px; font-weight: 600; }
+.steps button[aria-pressed="true"] { background: #d3ebe2; }
+.steps button:focus-visible { outline: 2px solid var(--key); outline-offset: 1px; }
+
+.pay { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 20px; margin: 12px 0 16px; font-size: 12.5px; }
+.pay b { width: 100%; color: #10221f; font-weight: 600; }
+.group { display: flex; align-items: center; gap: 6px; }
+.logo { box-sizing: border-box; display: grid; place-items: center; width: 40px; height: 30px; border: 1px solid #cfe2dc; border-radius: 6px; background: #fff; }
+.logo span { position: relative; display: block; width: 28px; height: 20px; }
+
+/* On phones the button closes the card. */
+@media (max-width: 859px) {
+  .card { display: flex; flex-direction: column; }
+  .start { order: 1; height: 44px; }
+}
+
+@media (min-width: 860px) {
+  .card { padding: 18px 0 16px; }
+  .top { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 0 28px; margin-bottom: 4px; }
+  .top h2 { margin: 0; font-size: 24px; }
+  .key { display: block; }
+  .key .lying { display: block; width: 100%; }
+  .key .standing { display: none; }
+  .steps { grid-template-columns: repeat(5, minmax(0, 1fr)); grid-auto-rows: auto; align-items: start; margin-top: 2px; text-align: center; }
+  .steps li { padding: 0 8px; }
+  .steps button { text-align: center; }
+  .pay { margin: 6px 28px 0; }
+  .pay b { width: auto; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .metal, .plate, .start, .steps button { transition: none; }
+}

@@ -47,7 +47,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
 
   // One page for each region and kind of stay that has something to show.
   for (const [kind, rows] of [["stays", stays], ["monthly", monthly]] as const) {
-    if (kind === "monthly" && rows.length) add(browsePath({ kind }), 0.95);
+    if (kind === "monthly" && rows.length) { add(browsePath({ kind }), 0.95); add("/public/long-stays", 0.9); }
     for (const row of rows) {
       const region = regionName(row.regionName), type = row.type?.toUpperCase() ?? null;
       if (region) add(browsePath({ kind, region }), 0.9);
