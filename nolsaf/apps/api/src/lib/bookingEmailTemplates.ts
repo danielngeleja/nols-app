@@ -15,9 +15,15 @@ import {
   proNoteCard,
   proDetailRows,
 } from "./emailBase.js";
+import { esc } from "./proEmailParts.js";
 import { stayCountRow, staySpaceWord, type StayBookingStyle } from "./stayBookingStyle.js";
 
 // ─── Shared helpers ───────────────────────────────────────────────────────────
+
+/** Names, titles and notes were typed by people, so every text field is escaped before it meets the page. Subjects are plain text and use the originals. */
+function safeFields<T extends object>(data: T): T {
+  return Object.fromEntries(Object.entries(data).map(([key, value]) => [key, typeof value === "string" ? esc(value) : value])) as T;
+}
 
 function fmtDate(d: Date | string): string {
   return new Date(d).toLocaleDateString("en-GB", {
@@ -65,7 +71,8 @@ export interface BookingEmailData {
  * Sent immediately when a new booking is created and payment is accepted.
  * Celebrates the booking and shows the booking reference code prominently.
  */
-export function getBookingReceivedEmail(data: BookingEmailData): { subject: string; html: string } {
+export function getBookingReceivedEmail(raw: BookingEmailData): { subject: string; html: string } {
+  const data = safeFields(raw);
   const nights = nightCount(data.checkIn, data.checkOut);
   const refCode = data.bookingCode ?? `BK${data.bookingId}`;
 
@@ -95,7 +102,7 @@ export function getBookingReceivedEmail(data: BookingEmailData): { subject: stri
   `;
 
   return {
-    subject: `Your booking at ${data.propertyName} is confirmed (${refCode})`,
+    subject: `Your booking at ${raw.propertyName} is confirmed (${refCode})`,
     html: proEmail("Your booking is confirmed", body),
   };
 }
@@ -111,7 +118,8 @@ export interface BookingConfirmedEmailData extends BookingEmailData {
   checkinCode?: string;
 }
 
-export function getBookingConfirmedEmail(data: BookingConfirmedEmailData): { subject: string; html: string } {
+export function getBookingConfirmedEmail(raw: BookingConfirmedEmailData): { subject: string; html: string } {
+  const data = safeFields(raw);
   const nights = nightCount(data.checkIn, data.checkOut);
 
   const codeBlock = data.checkinCode
@@ -147,7 +155,7 @@ export function getBookingConfirmedEmail(data: BookingConfirmedEmailData): { sub
   `;
 
   return {
-    subject: `Your booking at ${data.propertyName} is confirmed`,
+    subject: `Your booking at ${raw.propertyName} is confirmed`,
     html: proEmail("Your booking is confirmed", body),
   };
 }
@@ -164,7 +172,8 @@ export interface BookingCancelledEmailData extends BookingEmailData {
   refundNote?: string;
 }
 
-export function getBookingCancelledEmail(data: BookingCancelledEmailData): { subject: string; html: string } {
+export function getBookingCancelledEmail(raw: BookingCancelledEmailData): { subject: string; html: string } {
+  const data = safeFields(raw);
   const RED = "#b42318";
   const RED_BG = "#fdf3f2";
   const AMBER = "#b54708";
@@ -205,7 +214,7 @@ export function getBookingCancelledEmail(data: BookingCancelledEmailData): { sub
   `;
 
   return {
-    subject: `Your booking at ${data.propertyName} has been cancelled`,
+    subject: `Your booking at ${raw.propertyName} has been cancelled`,
     html: proEmail("Your booking has been cancelled", body),
   };
 }
@@ -229,7 +238,8 @@ export interface OwnerDisbursementEmailData {
   paidAt: Date | string | null;
 }
 
-export function getOwnerDisbursementEmail(data: OwnerDisbursementEmailData): { subject: string; html: string } {
+export function getOwnerDisbursementEmail(raw: OwnerDisbursementEmailData): { subject: string; html: string } {
+  const data = safeFields(raw);
   const nights = nightCount(data.checkIn, data.checkOut);
   const method = (data.paymentMethod || "").replace(/_/g, " ").trim() || "Not specified";
 
@@ -258,7 +268,7 @@ export function getOwnerDisbursementEmail(data: OwnerDisbursementEmailData): { s
   `;
 
   return {
-    subject: `Payout disbursed for ${data.propertyName}`,
+    subject: `Payout disbursed for ${raw.propertyName}`,
     html: proEmail("Your payout has been sent", body),
   };
 }
@@ -281,7 +291,8 @@ export interface TourBookingEmailData {
   bookingCode?: string;
 }
 
-export function getTourBookingConfirmedEmail(data: TourBookingEmailData): { subject: string; html: string } {
+export function getTourBookingConfirmedEmail(raw: TourBookingEmailData): { subject: string; html: string } {
+  const data = safeFields(raw);
   const currency = data.currency || "TZS";
   const refCode = data.bookingCode ?? `TR${data.bookingId}`;
 
@@ -309,7 +320,7 @@ export function getTourBookingConfirmedEmail(data: TourBookingEmailData): { subj
   `;
 
   return {
-    subject: `Your tour ${data.tourTitle} is confirmed (${refCode})`,
+    subject: `Your tour ${raw.tourTitle} is confirmed (${refCode})`,
     html: proEmail("Your tour is confirmed", body),
   };
 }
@@ -335,7 +346,8 @@ export interface GroupStayEmailData {
   bookingCode?: string;
 }
 
-export function getGroupStayConfirmedEmail(data: GroupStayEmailData): { subject: string; html: string } {
+export function getGroupStayConfirmedEmail(raw: GroupStayEmailData): { subject: string; html: string } {
+  const data = safeFields(raw);
   const currency = data.currency || "TZS";
   const nights = nightCount(data.checkIn, data.checkOut);
   const refCode = data.bookingCode ?? `GS${data.bookingId}`;
@@ -394,7 +406,8 @@ export interface OwnerNewBookingEmailData {
   currency?: string;
 }
 
-export function getOwnerNewBookingEmail(data: OwnerNewBookingEmailData): { subject: string; html: string } {
+export function getOwnerNewBookingEmail(raw: OwnerNewBookingEmailData): { subject: string; html: string } {
+  const data = safeFields(raw);
   const currency = data.currency || "TZS";
   const nights = nightCount(data.checkIn, data.checkOut);
 
@@ -424,7 +437,7 @@ export function getOwnerNewBookingEmail(data: OwnerNewBookingEmailData): { subje
   `;
 
   return {
-    subject: `New booking at ${data.propertyName}`,
+    subject: `New booking at ${raw.propertyName}`,
     html: proEmail("You have a new booking", body),
   };
 }
@@ -449,7 +462,8 @@ export interface OperatorTourBookedEmailData {
   currency?: string;
 }
 
-export function getOperatorTourBookedEmail(data: OperatorTourBookedEmailData): { subject: string; html: string } {
+export function getOperatorTourBookedEmail(raw: OperatorTourBookedEmailData): { subject: string; html: string } {
+  const data = safeFields(raw);
   const currency = data.currency || "TZS";
 
   const RED = "#b42318";
@@ -480,7 +494,7 @@ export function getOperatorTourBookedEmail(data: OperatorTourBookedEmailData): {
   `;
 
   return {
-    subject: `New tour booking: ${data.tourTitle}`,
+    subject: `New tour booking: ${raw.tourTitle}`,
     html: proEmail("You have a new tour booking", body),
   };
 }

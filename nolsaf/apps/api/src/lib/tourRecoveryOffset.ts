@@ -21,6 +21,7 @@
 // =============================================================================
 
 import { Prisma } from "@prisma/client";
+import { guestPaymentProblem } from "./tourGuestPayment.js";
 import { prisma } from "@nolsaf/prisma";
 import { ADVANCE_PAID_STATUSES, balanceAfterAdvances } from "./tourPayoutPolicy.js";
 import { isAdvanceRow } from "./tourPayouts.js";
@@ -192,9 +193,10 @@ export async function settleBalanceByRecoveryOffset(
   return prisma.$transaction(async (tx) => {
     const booking = await tx.tourBooking.findUnique({
       where: { id: bookingId },
-      select: { id: true, bookingCode: true, payoutStatus: true, operatorAgentId: true, operatorPayoutAmount: true, currency: true },
+      select: { id: true, bookingCode: true, payoutStatus: true, status: true, paymentStatus: true, paidAt: true, operatorAgentId: true, operatorPayoutAmount: true, currency: true },
     });
-    if (!booking || booking.payoutStatus !== "APPROVED") return null;
+    // An unpaid booking holds no money, so it cannot settle a debt either.
+    if (!booking || booking.payoutStatus !== "APPROVED" || guestPaymentProblem(booking)) return null;
     const grossBalance = await grossBalanceOf(tx, booking.id, Number(booking.operatorPayoutAmount));
     if (grossBalance <= CENT) return null;
     const quote = await quoteBalanceWithRecovery(tx, { bookingId: booking.id, operatorAgentId: booking.operatorAgentId, currency: booking.currency, grossBalance });

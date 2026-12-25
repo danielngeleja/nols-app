@@ -1,10 +1,12 @@
 // apps/api/src/routes/public.careers.apply.ts
-import { Router } from "express";
+import { Router, type RequestHandler } from "express";
 import { prisma } from "@nolsaf/prisma";
 import multer from "multer";
 import { S3Client, PutObjectCommand } from "@aws-sdk/client-s3";
 import { notifyAdmins } from "../lib/notifications.js";
 import { limitPublicCareerApply } from "../middleware/rateLimit.js";
+import { resumeFault, resumeName } from "../lib/resumeFile.js";
+import { sanitizeText } from "../lib/sanitize.js";
 // Inlined from @nolsaf/shared to avoid workspace dependency on EB
 const AFRICA_NATIONALITY_VALUES = new Set(["Tanzania","Kenya","Uganda","Rwanda","Burundi","Democratic Republic of the Congo","Djibouti","Eritrea","Ethiopia","Somalia","South Sudan","Angola","Botswana","Eswatini","Lesotho","Madagascar","Malawi","Mauritius","Mozambique","Namibia","South Africa","Zambia","Zimbabwe"]);
 const AGENT_SPECIALIZATION_VALUES = new Set(["Safari Tours","Beach Holidays","Cultural Tours","Mountain Trekking","City Tours","Group Travel","Honeymoon","Family Travel","Luxury Travel","Budget Travel","Corporate Travel","Adventure Travel"]);
@@ -24,6 +26,38 @@ const RESUME_MIME_EXTENSIONS: Record<string, string> = {
 export function isCareerResumeFileTypeAllowed(mimetype: string): boolean {
   return Object.prototype.hasOwnProperty.call(RESUME_MIME_EXTENSIONS, mimetype);
 }
+
+/** The longest each typed answer may be: the size of its column, or less. */
+const TEXT_LIMITS = { jobId: 12, fullName: 160, email: 190, phone: 20, region: 100, district: 100, nationality: 80, yearsOfExperience: 8, coverLetter: 3000, portfolio: 500, linkedIn: 500, referredBy: 160 } as const;
+
+/** What an applicant may tell us about their agency work. Account settings such as status or limits are ours to set, never theirs. */
+const AGENT_FIELDS = ["nationality", "region", "district", "yearsOfExperience", "bio", "areasOfOperation", "languages", "specializations", "certifications", "partnershipProfile"] as const;
+
+/** Every piece of text inside, without tags or hidden characters. */
+function cleanDeep(value: unknown, depth = 0): unknown {
+  if (typeof value === "string") return sanitizeText(value).slice(0, 2000);
+  if (value === null || typeof value === "number" || typeof value === "boolean") return value;
+  if (depth > 5) return null;
+  if (Array.isArray(value)) return value.slice(0, 200).map((item) => cleanDeep(item, depth + 1));
+  if (typeof value === "object") return Object.fromEntries(Object.entries(value).slice(0, 100).map(([key, item]) => [sanitizeText(key).slice(0, 120), cleanDeep(item, depth + 1)]));
+  return null;
+}
+
+function agentAnswers(raw: unknown): Record<string, unknown> | null {
+  const value = typeof raw === "string" ? JSON.parse(raw) : raw;
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const given = value as Record<string, unknown>;
+  return Object.fromEntries(AGENT_FIELDS.filter((key) => Object.prototype.hasOwnProperty.call(given, key)).map((key) => [key, cleanDeep(given[key])]));
+}
+
+/** One CV at most. A file we refuse is the applicant's to fix, so it gets a plain answer, not a server error. */
+const readForm: RequestHandler = (req, res, next) => {
+  upload.single("resume")(req, res, (error: any) => {
+    if (!error) return next();
+    const tooBig = error?.code === "LIMIT_FILE_SIZE";
+    return res.status(tooBig ? 413 : 400).json({ error: tooBig ? "Your CV is larger than 5 MB. Save a smaller file and try again." : error?.message === "Resume must be a PDF or Word document" ? error.message : "The form could not be read. Please check it and try again." });
+  });
+};
 
 function countWords(text: unknown): number {
   const trimmed = String(text ?? "").trim();
@@ -67,25 +101,20 @@ const s3Client = process.env.AWS_ACCESS_KEY_ID && process.env.AWS_SECRET_ACCESS_
  * POST /api/careers/apply
  * Submit a job application
  */
-router.post("/", limitPublicCareerApply as any, upload.single('resume'), async (req, res) => {
+router.post("/", limitPublicCareerApply as any, readForm, async (req, res) => {
   try {
-    const {
-      jobId,
-      fullName,
-      email,
-      phone,
-      region,
-      district,
-      nationality,
-      languages,
-      yearsOfExperience,
-      coverLetter,
-      portfolio,
-      linkedIn,
-      referredBy,
-      // Agent-specific fields (for Travel Agent positions)
-      agentApplicationData
-    } = req.body;
+    const body: Record<string, unknown> = req.body ?? {};
+    // A field sent twice, or as a list, is not something this form ever sends.
+    for (const [field, max] of Object.entries(TEXT_LIMITS)) {
+      const value = body[field];
+      if (value === undefined || value === null) continue;
+      if (typeof value !== "string" || value.length > max) return res.status(400).json({ error: `Please check ${field}: it is too long or not text.` });
+    }
+    const typed = (field: keyof typeof TEXT_LIMITS) => sanitizeText(body[field] as string | undefined).trim();
+    const [jobId, fullName, email, phone, region, district, nationality, yearsOfExperience, coverLetter, portfolio, linkedIn, referredBy] =
+      (["jobId", "fullName", "email", "phone", "region", "district", "nationality", "yearsOfExperience", "coverLetter", "portfolio", "linkedIn", "referredBy"] as const).map(typed);
+    // Agent-specific fields (for Travel Agent positions)
+    const { languages, agentApplicationData } = body;
 
     const resume = req.file;
 
@@ -118,6 +147,13 @@ router.post("/", limitPublicCareerApply as any, upload.single('resume'), async (
       return res.status(400).json({
         error: "Invalid phone number format. Use digits only, optionally starting with +",
       });
+    }
+
+    if (!/^[1-9]\d*$/.test(jobId)) return res.status(404).json({ error: "Job not found" });
+
+    if (resume) {
+      const fault = resumeFault(resume.mimetype, resume.buffer);
+      if (fault) return res.status(400).json({ error: fault });
     }
 
     // Check if job exists
@@ -176,9 +212,7 @@ router.post("/", limitPublicCareerApply as any, upload.single('resume'), async (
     let parsedAgentData: any = null;
     if (agentApplicationData) {
       try {
-        parsedAgentData = typeof agentApplicationData === 'string'
-          ? JSON.parse(agentApplicationData)
-          : agentApplicationData;
+        parsedAgentData = agentAnswers(agentApplicationData);
       } catch (parseError) {
         console.warn("Failed to parse agentApplicationData:", parseError);
         // Continue without agent data rather than failing
@@ -302,6 +336,7 @@ router.post("/", limitPublicCareerApply as any, upload.single('resume'), async (
     }
 
     // Normalize top-level nationality / languages
+    const tidyLanguages = (list: unknown[]) => list.map((x) => sanitizeText(String(x)).trim().slice(0, 60)).filter(Boolean).slice(0, 20);
     const normalizedNationality = String(nationality ?? "").trim();
 
     const normalizedYearsOfExperience = (() => {
@@ -319,9 +354,9 @@ router.post("/", limitPublicCareerApply as any, upload.single('resume'), async (
       const raw = languages;
       if (typeof raw === "string" && raw.trim()) {
         const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) normalizedLanguages = parsed.map((x) => String(x).trim()).filter(Boolean);
+        if (Array.isArray(parsed)) normalizedLanguages = tidyLanguages(parsed);
       } else if (Array.isArray(raw)) {
-        normalizedLanguages = raw.map((x) => String(x).trim()).filter(Boolean);
+        normalizedLanguages = tidyLanguages(raw);
       }
     } catch {
       // Ignore malformed languages payload
@@ -423,7 +458,7 @@ router.post("/", limitPublicCareerApply as any, upload.single('resume'), async (
         portfolio: portfolio || null,
         linkedIn: linkedIn || null,
         referredBy: referredBy || null,
-        resumeFileName: resume?.originalname || null,
+        resumeFileName: resume ? resumeName(resume.originalname) : null,
         resumeStorageKey,
         resumeUrl,
         resumeSize: resume?.size || null,
@@ -473,22 +508,13 @@ router.post("/", limitPublicCareerApply as any, upload.single('resume'), async (
       stack: error.stack
     });
     
-    if (error.message && error.message.includes("Resume must be")) {
-      return res.status(400).json({ error: error.message });
-    }
-    
     // Check if it's a Prisma error (model not found, etc.)
     if (error.code === 'P2021' || error.code === 'P2022' || error.message?.includes('jobApplication') || error.message?.includes('JobApplication')) {
       console.error("Prisma schema mismatch - JobApplication model may not be generated");
-      return res.status(500).json({ 
-        error: "Database schema not updated. Please restart the server after running 'npx prisma generate'." 
-      });
     }
-    
-    return res.status(500).json({ 
-      error: error.message || "Failed to submit application. Please try again or email careers@nolsaf.com directly.",
-      details: process.env.NODE_ENV === 'development' ? error.message : undefined
-    });
+
+    // The real reason stays in our logs: database messages are not for strangers.
+    return res.status(500).json({ error: "Failed to submit application. Please try again or email careers@nolsaf.com directly." });
   }
 });
 

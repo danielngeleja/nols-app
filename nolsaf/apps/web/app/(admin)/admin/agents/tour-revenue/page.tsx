@@ -1,6 +1,6 @@
 "use client";
 
-// Tour payouts: the conveyor that moves an operator's share from a paid booking to
+// Tour payouts: the road that moves an operator's share from a paid booking to
 // money in their account. Each stage says who acts next (operator or admin), what is
 // sitting there and how long it has waited; the stages double as the list filter.
 // Data: /api/admin/tour-revenue/overview (one row per tour booking).
@@ -9,17 +9,21 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
-  ArrowRight,
   ChevronDown,
-  ChevronRight,
   ChevronUp,
   ChevronsUpDown,
   Eye,
-  RefreshCw,
+  Hand,
+  Hourglass,
   Search,
+  SearchCheck,
   Send,
+  ThumbsUp,
   X,
+  type LucideIcon,
 } from "lucide-react";
+import DeskHeader, { DeskNext, DeskTabs } from "@/components/admin/DeskHeader";
+import PayoutRoad from "@/components/admin/PayoutRoad";
 import apiClient from "@/lib/apiClient";
 import { useAdminHref } from "@/lib/adminRecordRefs";
 
@@ -42,6 +46,8 @@ interface TourRevenueRecord {
   netAmount: number;
   currency: string;
   status: RevenueStatus;
+  /** False when no payment from the guest is recorded. */
+  guestPaid?: boolean;
   paymentAccess?: { status?: string; expiresAt?: string | null } | null;
   paymentRef: string | null;
   rejectionReason: string | null;
@@ -69,12 +75,12 @@ type Filter = RevenueStatus | "ALL";
 type SortKey = "createdAt" | "bookingCode" | "operatorName" | "tourTitle" | "grossAmount" | "commissionAmount" | "netAmount" | "waiting";
 
 // The conveyor. `actor` is who must move the record forward; `staleDays` is when waiting turns amber.
-const STAGES: Array<{ key: RevenueStatus; label: string; actor: "operator" | "admin" | "done"; next: string; staleDays: number; dot: string }> = [
-  { key: "NEW", label: "Paid, not claimed", actor: "operator", next: "Operator claims the payout", staleDays: 14, dot: "bg-sky-400" },
-  { key: "CLAIMED", label: "Claimed", actor: "admin", next: "You verify the claim", staleDays: 2, dot: "bg-amber-400" },
-  { key: "VERIFIED", label: "Verified", actor: "admin", next: "You approve the payout", staleDays: 2, dot: "bg-amber-300" },
-  { key: "APPROVED", label: "Approved", actor: "admin", next: "You send it in Disbursements", staleDays: 3, dot: "bg-emerald-300" },
-  { key: "DISBURSED", label: "Paid out", actor: "done", next: "Money is with the operator", staleDays: Infinity, dot: "bg-emerald-500" },
+const STAGES: Array<{ key: RevenueStatus; label: string; actor: "operator" | "admin" | "done"; next: string; staleDays: number; Icon: LucideIcon }> = [
+  { key: "NEW", label: "Paid, not claimed", actor: "operator", next: "operator claims it", staleDays: 14, Icon: Hourglass },
+  { key: "CLAIMED", label: "Claimed", actor: "admin", next: "you check the claim", staleDays: 2, Icon: Hand },
+  { key: "VERIFIED", label: "Verified", actor: "admin", next: "you approve it", staleDays: 2, Icon: SearchCheck },
+  { key: "APPROVED", label: "Approved", actor: "admin", next: "you send it", staleDays: 3, Icon: ThumbsUp },
+  { key: "DISBURSED", label: "Paid out", actor: "done", next: "with the operator", staleDays: Infinity, Icon: Send },
 ];
 
 const STATE_PILL: Record<RevenueStatus, { label: string; pill: string }> = {
@@ -122,8 +128,6 @@ function tokenLeft(expiresAt: string | null | undefined, nowMs: number) {
   return `${Math.floor(s / 3600)}h ${String(Math.floor((s % 3600) / 60)).padStart(2, "0")}m`;
 }
 
-const HERO_BUTTON =
-  "inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border border-solid border-white/15 bg-white/[0.06] px-3 text-xs font-semibold text-white/85 no-underline transition-colors hover:bg-white/[0.12] hover:text-white hover:no-underline";
 
 export default function AdminTourRevenueOverview() {
   const recordHref = useAdminHref();
@@ -171,7 +175,7 @@ export default function AdminTourRevenueOverview() {
     return () => window.clearInterval(id);
   }, [filter]);
 
-  // ── Conveyor numbers ──
+  // ── Road numbers ──
   const stageStats = useMemo(() => {
     const out = {} as Record<RevenueStatus, { count: number; amount: number; oldest: number | null; stale: number }>;
     (Object.keys(STATE_PILL) as RevenueStatus[]).forEach((k) => { out[k] = { count: 0, amount: 0, oldest: null, stale: 0 }; });
@@ -190,14 +194,15 @@ export default function AdminTourRevenueOverview() {
     return out;
   }, [revenues]);
 
-  const yourQueue = STAGES.filter((s) => s.actor === "admin").map((s) => ({ ...s, ...stageStats[s.key] }));
-  const queueCount = yourQueue.reduce((n, s) => n + s.count, 0);
-  const owedTotal = ["NEW", "CLAIMED", "VERIFIED", "APPROVED"].reduce((n, k) => n + stageStats[k as RevenueStatus].amount, 0);
   const cancelledLive = revenues.filter((r) => r.status === "CANCELLED").length;
+
+  // Approved to pay the operator, though the guest's own payment was never recorded.
+  const noGuestMoney = revenues.filter((r) => r.status === "APPROVED" && r.guestPaid === false);
 
   // The single most useful next move for an admin.
   const nextMove = (() => {
     const approved = stageStats.APPROVED;
+    if (noGuestMoney.length) return { text: `Held: ${noGuestMoney.length} approved ${noGuestMoney.length === 1 ? "payout has" : "payouts have"} no guest payment on record.`, filter: "APPROVED" as Filter, cta: "Check them" };
     if (approved.count) return { text: `Send ${approved.count} approved ${approved.count === 1 ? "payout" : "payouts"} worth ${money(approved.amount, currency)}.`, href: "/admin/disbursements", cta: "Open Disbursements" };
     const verified = stageStats.VERIFIED;
     if (verified.count) return { text: `Approve ${verified.count} verified ${verified.count === 1 ? "claim" : "claims"}${verified.oldest ? `, oldest waiting ${ageLabel(verified.oldest)}` : ""}.`, filter: "VERIFIED" as Filter, cta: "Show them" };
@@ -276,97 +281,16 @@ export default function AdminTourRevenueOverview() {
     <div id="tour-payouts" className="w-full min-w-0 space-y-4">
       <style>{`#tour-payouts, #tour-payouts * { box-sizing: border-box; }`}</style>
 
-      {/* Header: the payout conveyor */}
-      <section className="relative overflow-hidden rounded-2xl bg-[#0b2420] text-white">
-        <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(120%_140%_at_100%_0%,rgba(16,185,129,0.18)_0%,rgba(11,36,32,0)_55%)]" aria-hidden />
-        <div className="relative px-5 pt-5 sm:px-6 sm:pt-6">
-          <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-            <div className="min-w-0">
-              <p className="m-0 text-[11px] font-semibold uppercase tracking-[0.18em] text-emerald-300/80">Agents module</p>
-              <h1 className="m-0 mt-1 text-xl font-bold tracking-tight text-white sm:text-2xl">Tour payouts</h1>
-              <p className="m-0 mt-1 max-w-2xl text-sm text-white/60">
-                {loading && !summary ? "Reading the pipeline" : <>{money(owedTotal, currency)} owed to operators across {stageStats.NEW.count + queueCount} bookings. {queueCount ? <span className="font-semibold text-amber-200">{queueCount} {queueCount === 1 ? "waits" : "wait"} on you.</span> : "Nothing waits on you."}</>}
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <Link href="/admin/disbursements" className={HERO_BUTTON}><Send className="h-3.5 w-3.5" aria-hidden /> Disbursements</Link>
-              <Link href="/admin/agents/tour-bookings" className={HERO_BUTTON}>Tour commerce</Link>
-              <button type="button" onClick={() => void load()} aria-disabled={loading} aria-label="Refresh tour payouts" title="Refresh" className={`${HERO_BUTTON} w-9 px-0`}>
-                <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} aria-hidden />
-              </button>
-            </div>
-          </div>
-
-          {/* Stages: each one filters the list below */}
-          <ol className="m-0 mt-6 grid list-none grid-cols-2 gap-2 p-0 md:grid-cols-5">
-            {STAGES.map((stage, i) => {
-              const s = stageStats[stage.key];
-              const on = filter === stage.key;
-              const yours = stage.actor === "admin" && s.count > 0;
-              return (
-                <li key={stage.key} className="relative min-w-0">
-                  <button
-                    type="button"
-                    onClick={() => pickStage(stage.key)}
-                    aria-pressed={on}
-                    className={`flex h-full w-full cursor-pointer flex-col rounded-xl border border-solid p-3 text-left transition ${on ? "border-white/50 bg-white/[0.12]" : yours ? "border-amber-300/40 bg-amber-300/[0.07] hover:bg-amber-300/[0.12]" : "border-white/10 bg-white/[0.04] hover:bg-white/[0.08]"}`}
-                  >
-                    <span className="flex items-center justify-between gap-2">
-                      <span className="flex min-w-0 items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.12em] text-white/55">
-                        <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${stage.dot}`} aria-hidden />
-                        <span className="truncate">{stage.label}</span>
-                      </span>
-                      <span className={`shrink-0 rounded-full px-1.5 py-px text-[9px] font-bold uppercase tracking-wide ${stage.actor === "admin" ? "bg-amber-300/20 text-amber-200" : stage.actor === "operator" ? "bg-sky-300/15 text-sky-200" : "bg-emerald-300/15 text-emerald-200"}`}>
-                        {stage.actor === "admin" ? "You" : stage.actor === "operator" ? "Operator" : "Done"}
-                      </span>
-                    </span>
-                    <span className={`mt-2 text-2xl font-bold tabular-nums leading-none ${s.count ? "text-white" : "text-white/30"}`}>{loading && !summary ? "..." : s.count}</span>
-                    <span className={`mt-1 text-xs tabular-nums ${s.count ? "text-white/75" : "text-white/30"}`}>{money(s.amount, currency)}</span>
-                    <span className={`mt-1.5 text-[11px] ${s.stale ? "font-semibold text-amber-200" : "text-white/40"}`}>
-                      {s.count === 0 ? stage.next : s.stale ? `${s.stale} waiting too long, oldest ${ageLabel(s.oldest)}` : s.oldest != null && stage.actor !== "done" ? `Oldest ${ageLabel(s.oldest)}` : stage.next}
-                    </span>
-                  </button>
-                  {i < STAGES.length - 1 ? (
-                    <ChevronRight className="absolute -right-2.5 top-1/2 z-10 hidden h-5 w-5 -translate-y-1/2 rounded-full bg-[#0b2420] p-0.5 text-white/40 ring-1 ring-white/15 md:block" aria-hidden />
-                  ) : null}
-                </li>
-              );
-            })}
-          </ol>
-
-          {/* Off the conveyor */}
-          <div className="mt-3 flex flex-wrap items-center gap-2 text-[11px]">
-            <span className="text-white/40">Off the line</span>
-            {([
-              ["DRAFT", "Unpaid checkouts", stageStats.DRAFT.count, "bg-white/10 text-white/70"],
-              ["REJECTED", "Rejected claims", stageStats.REJECTED.count, "bg-rose-400/15 text-rose-200"],
-              ["CANCELLED", "Cancelled bookings", cancelledLive, "bg-rose-400/15 text-rose-200"],
-            ] as const).map(([key, label, count, tone]) => (
-              <button
-                key={key}
-                type="button"
-                onClick={() => pickStage(key)}
-                aria-pressed={filter === key}
-                className={`inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border-0 px-2.5 font-semibold transition ${filter === key ? "bg-white text-neutral-900" : `${tone} hover:bg-white/20`}`}
-              >
-                {label} <span className="tabular-nums">{count}</span>
-              </button>
-            ))}
-          </div>
-
-          {/* Next move */}
-          <div className="mt-5 flex flex-col gap-3 border-0 border-t border-solid border-white/10 py-3.5 sm:flex-row sm:items-center sm:justify-between">
-            <p className="m-0 text-sm text-white/75"><span className="mr-1.5 font-semibold text-emerald-300">Next:</span>{nextMove.text}</p>
-            {nextMove.cta ? (
-              "href" in nextMove && nextMove.href ? (
-                <Link href={nextMove.href} className={`${HERO_BUTTON} shrink-0`}>{nextMove.cta} <ArrowRight className="h-3.5 w-3.5" aria-hidden /></Link>
-              ) : (
-                <button type="button" onClick={() => "filter" in nextMove && nextMove.filter && setFilter(nextMove.filter)} className={`${HERO_BUTTON} shrink-0`}>{nextMove.cta} <ArrowRight className="h-3.5 w-3.5" aria-hidden /></button>
-              )
-            ) : null}
-          </div>
-        </div>
-      </section>
+      <DeskHeader title="Tour payouts" busy={loading} onRefresh={() => void load()} links={[{ href: "/admin/disbursements", label: "Disbursements" }, { href: "/admin/agents/tour-bookings", label: "Tour commerce" }]}
+        scene={<PayoutRoad barred={noGuestMoney.length > 0} arrived={stageStats.DISBURSED.count > 0} stops={STAGES.map((stage) => {
+          const s = stageStats[stage.key];
+          return { load: s.count ? money(s.amount, currency) : undefined, Icon: stage.Icon, name: stage.label, need: stage.actor === "admin" && s.count > 0, on: filter === stage.key, onPick: () => pickStage(stage.key),
+            value: summary ? String(s.count) : loading ? "..." : "Not read", detail: s.count ? `${stage.actor === "done" ? money(s.amount, currency) : s.oldest != null ? `oldest ${ageLabel(s.oldest)}` : "waiting"}` : stage.next };
+        })} />}
+        foot={<>
+          <DeskTabs label="Off the line" tabs={([["DRAFT", "Unpaid checkouts", stageStats.DRAFT.count], ["REJECTED", "Rejected claims", stageStats.REJECTED.count], ["CANCELLED", "Cancelled bookings", cancelledLive]] as const).map(([key, name, count]) => ({ name, count: summary ? String(count) : "...", on: filter === key, onPick: () => pickStage(key) }))} />
+          {summary && nextMove.cta ? <><p data-need={noGuestMoney.length > 0 || undefined} style={{ marginLeft: "auto" }}>{noGuestMoney.length ? <AlertTriangle aria-hidden /> : null}{nextMove.text}</p><span><DeskNext href={"href" in nextMove ? nextMove.href : undefined} onPick={() => { if ("filter" in nextMove && nextMove.filter) setFilter(nextMove.filter); }}>{nextMove.cta}</DeskNext></span></> : summary ? <p style={{ marginLeft: "auto" }}>{nextMove.text}</p> : null}
+        </>} />
 
       {error ? (
         <div role="alert" className="flex items-start gap-2 rounded-xl border border-solid border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">
@@ -379,7 +303,7 @@ export default function AdminTourRevenueOverview() {
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" aria-hidden />
           <span className="flex-1">
             <span className="font-semibold">{cancelledLive} cancelled or refunded {cancelledLive === 1 ? "booking still has" : "bookings still have"} a payout on record.</span>{" "}
-            They are kept off the conveyor so nobody pays them by mistake.
+            They are kept off the road so nobody pays them by mistake.
           </span>
           <button type="button" onClick={() => setFilter("CANCELLED")} className="shrink-0 border-0 bg-transparent p-0 text-xs font-semibold text-rose-700 hover:underline">Review</button>
         </div>
@@ -461,7 +385,7 @@ export default function AdminTourRevenueOverview() {
           ))}
         </dl>
 
-        <div className="overflow-x-auto">
+        <div className="relative overflow-x-auto">
           <table className="w-full min-w-[1050px] border-collapse text-left text-xs">
             <thead>
               <tr className="border-0 border-b border-solid border-neutral-100">
@@ -515,13 +439,13 @@ export default function AdminTourRevenueOverview() {
                       <td className="whitespace-nowrap px-3 py-3 text-right font-semibold tabular-nums text-emerald-700">{isDraft ? <span className="font-normal text-neutral-300">None</span> : money(r.netAmount, r.currency)}</td>
                       <td className="px-3 py-3">
                         <span className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-bold ${pill.pill}`}>{pill.label}</span>
-                        <div className={`mt-1 text-[11px] ${stale ? "font-semibold text-amber-700" : "text-neutral-500"}`}>
+                        <div className={`mt-1 text-[11px] ${stale || (r.guestPaid === false && !isDraft) ? "font-semibold text-[#a8400f]" : "text-neutral-500"}`}>
                           {isDraft
                             ? left ? `Link open, ${left} left` : "Payment link expired"
                             : r.status === "REJECTED" ? (r.rejectionReason || "No reason recorded")
                               : r.status === "CANCELLED" ? "Do not pay"
                                 : r.status === "DISBURSED" ? (age != null ? `Paid ${ageLabel(age)} ago`.replace("today ago", "today") : "Paid")
-                                  : stage ? `${stage.next}${age != null ? `, ${ageLabel(age)}` : ""}` : ""}
+                                  : r.guestPaid === false ? "No guest payment on record" : stage ? `${stage.next.charAt(0).toUpperCase()}${stage.next.slice(1)}${age != null ? `, ${ageLabel(age)}` : ""}` : ""}
                         </div>
                       </td>
                       <td className="px-3 py-3 pr-5 text-right">

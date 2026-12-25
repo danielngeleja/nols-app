@@ -7,6 +7,7 @@
  *   - Welcome (new account)
  */
 import { BRAND_TEAL, TEXT_MAIN, TEXT_MUTED, proEmail, proDivider, proButton, proReferenceCard, proDetailRows, proNoteCard } from "./emailBase.js";
+import { esc } from "./proEmailParts.js";
 
 // ─── 1. Email verification ────────────────────────────────────────────────────
 export function getEmailVerificationEmail(
@@ -15,7 +16,7 @@ export function getEmailVerificationEmail(
   expiryMinutes = 30
 ): { subject: string; html: string } {
   const body = `
-    <p style="margin:0;color:#4b5563;">Hi ${name}, please confirm your email address to finish securing your NoLSAF account. Tap the button below.</p>
+    <p style="margin:0;color:#4b5563;">Hi ${esc(name)}, please confirm your email address to finish securing your NoLSAF account. Tap the button below.</p>
     ${proDivider()}
     ${proButton(verificationUrl, "Verify email", BRAND_TEAL)}
     <p style="margin:14px 0 0;font-size:13px;color:#6b7280;">This link is valid for ${expiryMinutes} minutes. If the button does not work, copy and paste this link into your browser:<br><a href="${verificationUrl}" style="color:${BRAND_TEAL};word-break:break-all;text-decoration:none;">${verificationUrl}</a></p>
@@ -116,7 +117,7 @@ export function getEmailChangeConfirmationEmail(
   const AMBER_BG = "#fdf6ec";
 
   const body = `
-    <p style="margin:0;color:#4b5563;">Hi ${name}, we received a request to change your NoLSAF email address to <strong style="color:#1a1a1a;">${newEmail}</strong>. Confirm it below to make the change.</p>
+    <p style="margin:0;color:#4b5563;">Hi ${esc(name)}, we received a request to change your NoLSAF email address to <strong style="color:#1a1a1a;">${esc(newEmail)}</strong>. Confirm it below to make the change.</p>
     ${proDivider()}
     ${proButton(confirmUrl, "Confirm new email", BRAND_TEAL)}
     <p style="margin:14px 0 0;font-size:13px;color:#6b7280;">This link expires in ${expiryMinutes} minutes. If the button does not work, copy and paste this link into your browser:<br><a href="${confirmUrl}" style="color:${BRAND_TEAL};word-break:break-all;text-decoration:none;">${confirmUrl}</a></p>
@@ -142,7 +143,7 @@ export function getPasswordResetEmail(
   const AMBER_BG = "#fdf6ec";
 
   const body = `
-    <p style="margin:0;color:#4b5563;">Hi ${name}, we received a request to reset the password for your NoLSAF account. If this was you, set a new password below.</p>
+    <p style="margin:0;color:#4b5563;">Hi ${esc(name)}, we received a request to reset the password for your NoLSAF account. If this was you, set a new password below.</p>
     ${proDivider()}
     ${proButton(resetUrl, "Reset password", BRAND_TEAL)}
     <p style="margin:14px 0 0;font-size:13px;color:#6b7280;">This link is valid for ${expiryMinutes} minutes and can be used once. If the button does not work, copy and paste this link into your browser:<br><a href="${resetUrl}" style="color:${BRAND_TEAL};word-break:break-all;text-decoration:none;">${resetUrl}</a></p>
@@ -178,15 +179,15 @@ export function getPasswordChangedConfirmationEmail(
     d.toUTCString().replace(" GMT", " UTC");
 
   const body = `
-    <p style="margin:0;color:#4b5563;">Hi ${data.name}, the password for your NoLSAF account was just changed. Here are the details of that change.</p>
+    <p style="margin:0;color:#4b5563;">Hi ${esc(data.name)}, the password for your NoLSAF account was just changed. Here are the details of that change.</p>
     ${proDivider()}
     ${proDetailRows(
       "Change details",
       [
-        ["Account",    data.email],
+        ["Account",    esc(data.email)],
         ["Changed at", fmtDateTime(data.changedAt)],
-        ["Device",     data.device    || "Unknown"],
-        ["IP address", data.ipAddress || "Unknown"],
+        ["Device",     esc(data.device || "Unknown")],
+        ["IP address", esc(data.ipAddress || "Unknown")],
       ]
     )}
     ${proDivider()}

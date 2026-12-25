@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useState, useCallback, useMemo, Fragment, type ComponentType, type ReactNode } from "react";
-import { useRouter, useParams, useSearchParams } from "next/navigation";
+import { useParams, useSearchParams } from "next/navigation";
 import AdminRecordGate from "@/components/admin/AdminRecordGate";
 import { adminRecordRef, useAdminHref } from "@/lib/adminRecordRefs";
 import apiClient from "@/lib/apiClient";
@@ -12,7 +12,7 @@ import {
   Mail, Phone, Calendar, Lock, CheckCircle, XCircle,
   ShoppingCart, UserCheck, 
   CreditCard, Eye, History, Activity, Clock, X, Coins, Home, Tag, MoreHorizontal,
-  ChevronUp, ChevronDown, ChevronsUpDown, ChevronRight,
+  ChevronUp, ChevronDown, ChevronRight,
   Map as MapIcon, Car, Users, Star, Bookmark, Filter, Search, Copy, Check, IdCard, Gift, Bell, Download, Shield
 } from "lucide-react";
 import SuspendAccountDialog from "./SuspendAccountDialog";
@@ -20,6 +20,7 @@ import CustomerSecurityPanel from "./CustomerSecurityPanel";
 import CustomerKaribuPanel, { eatStamp, type CustomerKaribu } from "./CustomerKaribuPanel";
 import PageProblem from "@/components/ui/PageProblem";
 import CustomerHeader from "./CustomerHeader";
+import CustomerStays from "./CustomerStays";
 import { customerStory, landingTab } from "@/lib/customerStory";
 import { useNameThisRecord } from "@/lib/adminRecordName";
 
@@ -598,15 +599,6 @@ function transportRouteLabel(item: CustomerActivity): string {
   return title;
 }
 
-function propertyTypeTone(type?: string | null): string {
-  const value = String(type || "").toUpperCase();
-  if (value.includes("HOTEL")) return "bg-blue-50 text-blue-700 ring-blue-100";
-  if (value.includes("APARTMENT")) return "bg-violet-50 text-violet-700 ring-violet-100";
-  if (value.includes("LODGE") || value.includes("CAMP")) return "bg-emerald-50 text-emerald-700 ring-emerald-100";
-  if (value.includes("VILLA") || value.includes("RESORT")) return "bg-amber-50 text-amber-700 ring-amber-100";
-  if (value.includes("HOSTEL") || value.includes("GUEST")) return "bg-cyan-50 text-cyan-700 ring-cyan-100";
-  return "bg-slate-100 text-slate-700 ring-slate-200";
-}
 
 function activityAmountCell(item: CustomerActivity): ReactNode {
   if (typeof item.amount !== "number" || item.amount <= 0) {
@@ -834,14 +826,6 @@ type Booking = {
   } | null;
 };
 
-function bookingRecordLabel(booking: Booking): string {
-  if (booking.status !== "NEW") return booking.status.replace(/_/g, " ");
-  if (booking.attemptState === "PAYMENT_REVIEW") return "Payment needs review";
-  if (booking.attemptState === "PAYMENT_PROCESSING") return booking.attemptNeedsReview ? "Processing overdue" : "Payment processing";
-  if (booking.attemptState === "EXPIRED_UNPAID") return "Expired unpaid";
-  if (booking.attemptState === "ABANDONED") return "No payment started";
-  return "Awaiting payment";
-}
 
 /** Every hat this account wears. User.role is one column and cannot say that
  *  a customer also tends a bar at one property and sells as a partner. */
@@ -912,7 +896,6 @@ type UserDetailResponse = {
   };
 };
 
-type BookingSortKey = "property" | "propertyType" | "region" | "district" | "checkInOut" | "amount" | "status" | "code";
 
 
 export default function AdminUserDetailPage() {
@@ -927,7 +910,6 @@ export default function AdminUserDetailPage() {
 function AdminUserDetail({ userId }: { userId: number }) {
   const recordHref = useAdminHref();
   const isValidUserId = Number.isFinite(userId) && userId > 0;
-  const router = useRouter();
   const [data, setData] = useState<UserDetailResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadCause, setLoadCause] = useState<unknown>(null);
@@ -941,10 +923,6 @@ function AdminUserDetail({ userId }: { userId: number }) {
   const [auditPage, setAuditPage] = useState(1);
   const [suspension, setSuspension] = useState<"suspend" | "unsuspend" | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
-  const [bookingPage, setBookingPage] = useState(1);
-  const bookingPageSize = 6;
-  const [bookingSortBy, setBookingSortBy] = useState<BookingSortKey>("checkInOut");
-  const [bookingSortDir, setBookingSortDir] = useState<"asc" | "desc">("desc");
   const [activityPage, setActivityPage] = useState(1);
   const [activityDetail, setActivityDetail] = useState<CustomerActivity | null>(null);
   const [behaviour, setBehaviour] = useState<BehaviourResponse | null>(null);
@@ -1098,7 +1076,6 @@ function AdminUserDetail({ userId }: { userId: number }) {
   // longer exists.
   useEffect(() => {
     setActivityPage(1);
-    setBookingPage(1);
   }, [profileFilters]);
 
   // Behaviour aggregates server-side, so the page date range has to travel to
@@ -1109,69 +1086,6 @@ function AdminUserDetail({ userId }: { userId: number }) {
     loadBehaviour({ ...behaviourApplied, from: profileFilters.from, to: profileFilters.to });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab, profileFilters.from, profileFilters.to]);
-
-  const sortedBookings = useMemo(() => {
-    const next = [...bookings];
-    const readValue = (booking: Booking): string | number => {
-      switch (bookingSortBy) {
-        case "property":
-          return String(booking.property?.title || "").toLowerCase();
-        case "propertyType":
-          return String(booking.property?.type || "").toLowerCase();
-        case "region":
-          return String(booking.property?.regionName || "").toLowerCase();
-        case "district":
-          return String(booking.property?.district || "").toLowerCase();
-        case "checkInOut":
-          return booking.checkIn ? new Date(booking.checkIn).getTime() : 0;
-        case "amount":
-          return Number(booking.totalAmount || 0);
-        case "status":
-          return String(booking.status || "").toLowerCase();
-        case "code":
-          return String(booking.code?.codeVisible || booking.code?.status || "").toLowerCase();
-        default:
-          return "";
-      }
-    };
-
-    next.sort((a, b) => {
-      const av = readValue(a);
-      const bv = readValue(b);
-      if (typeof av === "number" && typeof bv === "number") {
-        return bookingSortDir === "asc" ? av - bv : bv - av;
-      }
-      const cmp = String(av).localeCompare(String(bv));
-      return bookingSortDir === "asc" ? cmp : -cmp;
-    });
-
-    return next;
-  }, [bookings, bookingSortBy, bookingSortDir]);
-
-  const bookingTotalPages = Math.max(1, Math.ceil(sortedBookings.length / bookingPageSize));
-  const safeBookingPage = Math.min(bookingPage, bookingTotalPages);
-  const bookingStartIndex = (safeBookingPage - 1) * bookingPageSize;
-  const pagedBookings = sortedBookings.slice(bookingStartIndex, bookingStartIndex + bookingPageSize);
-
-  function handleBookingSort(field: BookingSortKey) {
-    if (bookingSortBy === field) {
-      setBookingSortDir((prev) => (prev === "asc" ? "desc" : "asc"));
-      return;
-    }
-    setBookingSortBy(field);
-    setBookingSortDir(field === "checkInOut" || field === "amount" ? "desc" : "asc");
-  }
-
-  function renderBookingSortIcon(field: BookingSortKey) {
-    if (bookingSortBy !== field) return <ChevronsUpDown className="h-3.5 w-3.5 text-gray-400" />;
-    return bookingSortDir === "asc"
-      ? <ChevronUp className="h-3.5 w-3.5 text-emerald-600" />
-      : <ChevronDown className="h-3.5 w-3.5 text-emerald-600" />;
-  }
-
-  useEffect(() => {
-    setBookingPage(1);
-  }, [tab, bookingSortBy, bookingSortDir, data?.bookings?.length]);
 
   const load = useCallback(async () => {
     if (!isValidUserId) return;
@@ -1195,7 +1109,7 @@ function AdminUserDetail({ userId }: { userId: number }) {
       setLoading(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [userId]); // router is stable, don't include in deps
+  }, [userId]);
 
   // The behaviour aggregate is heavier than the profile payload, so it loads
   // once, the first time the tab is opened.
@@ -3090,301 +3004,7 @@ function AdminUserDetail({ userId }: { userId: number }) {
                     )}
                   </div>
                 ) : (
-                  <>
-                    {/* Mobile: card list */}
-                    <div className="md:hidden space-y-3">
-                      {pagedBookings.map((booking) => (
-                        <div key={booking.id} className="rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
-                          <div className="flex items-start justify-between gap-3">
-                            <div className="min-w-0">
-                              <div className="text-sm font-semibold text-gray-900 truncate">
-                                {booking.property?.title || "Property not found"}
-                              </div>
-                              <div className="mt-1 font-mono text-xs font-bold text-slate-500">ID {booking.id}</div>
-                            </div>
-                            <Link
-                              href={`/admin/bookings/${booking.reference ?? booking.id}`}
-                              aria-label="View booking"
-                              title="View"
-                              className="inline-flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-lg bg-emerald-600 text-white shadow-sm transition-colors hover:bg-emerald-700 no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2"
-                            >
-                              <Eye className="h-4 w-4" />
-                            </Link>
-                          </div>
-
-                          <div className="mt-4 grid grid-cols-2 gap-3">
-                            <div className="rounded-lg bg-gray-50 p-3">
-                              <div className="text-[11px] font-semibold text-gray-600">Property type</div>
-                              <div className="mt-1">
-                                {booking.property?.type ? <span className={`inline-flex rounded-full px-2 py-0.5 text-[11px] font-bold ring-1 ${propertyTypeTone(booking.property.type)}`}>{booking.property.type}</span> : <span className="text-xs italic text-gray-400">Not provided</span>}
-                              </div>
-                            </div>
-                            <div className="rounded-lg bg-gray-50 p-3">
-                              <div className="text-[11px] font-semibold text-gray-600">Region</div>
-                              <div className="mt-1">{booking.property?.regionName ? <span className="inline-flex rounded-full bg-sky-50 px-2 py-0.5 text-[11px] font-bold text-sky-700 ring-1 ring-sky-100">{booking.property.regionName}</span> : <span className="text-xs italic text-gray-400">Not provided</span>}</div>
-                            </div>
-                            <div className="rounded-lg bg-gray-50 p-3">
-                              <div className="text-[11px] font-semibold text-gray-600">District</div>
-                              <div className="mt-1">{booking.property?.district ? <span className="inline-flex rounded-full bg-violet-50 px-2 py-0.5 text-[11px] font-bold text-violet-700 ring-1 ring-violet-100">{booking.property.district}</span> : <span className="text-xs italic text-gray-400">Not provided</span>}</div>
-                            </div>
-                            <div className="rounded-lg bg-gray-50 p-3">
-                              <div className="flex items-center gap-2 text-[11px] font-semibold text-gray-600">
-                                <Calendar className="h-3.5 w-3.5" />
-                                Check In/Out
-                              </div>
-                              <div className="mt-1 text-xs font-semibold text-gray-900">
-                                {new Date(booking.checkIn).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
-                              </div>
-                              <div className="text-xs text-gray-600">
-                                to {new Date(booking.checkOut).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
-                              </div>
-                            </div>
-                            <div className="rounded-lg bg-gray-50 p-3 text-right">
-                              <div className="flex items-center justify-end gap-2 text-[11px] font-semibold text-gray-600">
-                                <Coins className="h-3.5 w-3.5" />
-                                Amount
-                              </div>
-                              <div className="mt-1 text-xs font-bold text-gray-900">
-                                {Number(booking.totalAmount).toLocaleString()} TZS
-                              </div>
-                            </div>
-                            <div className="rounded-lg bg-gray-50 p-3">
-                              <div className="flex items-center gap-2 text-[11px] font-semibold text-gray-600">
-                                <Tag className="h-3.5 w-3.5" />
-                                Status
-                              </div>
-                              <div className="mt-2">
-                                <span
-                                  className={`inline-flex px-3 py-1 text-[11px] font-bold rounded-full ${
-                                    booking.status === "CONFIRMED"
-                                      ? "bg-blue-100 text-blue-800"
-                                      : booking.status === "CHECKED_IN"
-                                      ? "bg-emerald-100 text-emerald-800"
-                                      : booking.status === "CHECKED_OUT"
-                                      ? "bg-purple-100 text-purple-800"
-                                      : booking.status === "CANCELED"
-                                      ? "bg-red-100 text-red-800"
-                                      : "bg-gray-100 text-gray-800"
-                                  }`}
-                                >
-                                  {bookingRecordLabel(booking)}
-                                </span>
-                              </div>
-                            </div>
-                            <div className="rounded-lg bg-gray-50 p-3">
-                              <div className="flex items-center gap-2 text-[11px] font-semibold text-gray-600">
-                                <Home className="h-3.5 w-3.5" />
-                                Booking code
-                              </div>
-                              <div className="mt-1">
-                                {booking.code ? (
-                                  <>
-                                    <div className="inline-flex rounded-md bg-white px-2 py-1 text-xs font-mono font-semibold text-gray-900 ring-1 ring-gray-200">
-                                      {booking.code.codeVisible || "N/A"}
-                                    </div>
-                                    <div className="mt-1 text-[11px] text-gray-500">{booking.code.status}</div>
-                                  </>
-                                ) : (
-                                  <span className="text-xs text-gray-400 italic">No code</span>
-                                )}
-                              </div>
-                            </div>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-
-                    {/* Desktop: table */}
-                    <div className="hidden min-w-0 overflow-x-auto md:block">
-                      <div className="min-w-[1320px] overflow-hidden rounded-lg border-y border-r border-slate-200 bg-white">
-                        <table className="w-full text-sm">
-                          <thead className="sticky top-0 z-10 bg-gray-50/90 backdrop-blur">
-                            <tr>
-                              <th className="whitespace-nowrap border-b border-gray-200 px-4 py-2.5 text-left text-[11px] font-semibold tracking-wide text-gray-600">
-                                <span className="inline-flex items-center gap-2"><Tag className="h-3.5 w-3.5" />ID</span>
-                              </th>
-                              <th className="border-b border-gray-200 px-4 py-2.5 text-left text-[11px] font-semibold tracking-wide text-gray-600">
-                                <button type="button" onClick={() => handleBookingSort("property")} className="inline-flex items-center gap-2 bg-transparent border-0 p-0 m-0 appearance-none hover:text-gray-800">
-                                  <Home className="h-3.5 w-3.5 text-emerald-600" />
-                                  Property name
-                                  {renderBookingSortIcon("property")}
-                                </button>
-                              </th>
-                              <th className="whitespace-nowrap border-b border-gray-200 px-4 py-2.5 text-left text-[11px] font-semibold tracking-wide text-gray-600">
-                                <button type="button" onClick={() => handleBookingSort("propertyType")} className="m-0 inline-flex appearance-none items-center gap-2 border-0 bg-transparent p-0 hover:text-gray-800">
-                                  <Tag className="h-3.5 w-3.5 text-blue-600" />Property type {renderBookingSortIcon("propertyType")}
-                                </button>
-                              </th>
-                              <th className="whitespace-nowrap border-b border-gray-200 px-4 py-2.5 text-left text-[11px] font-semibold tracking-wide text-gray-600">
-                                <button type="button" onClick={() => handleBookingSort("region")} className="m-0 inline-flex appearance-none items-center gap-2 border-0 bg-transparent p-0 hover:text-gray-800">
-                                  <MapIcon className="h-3.5 w-3.5 text-sky-600" />Region {renderBookingSortIcon("region")}
-                                </button>
-                              </th>
-                              <th className="whitespace-nowrap border-b border-gray-200 px-4 py-2.5 text-left text-[11px] font-semibold tracking-wide text-gray-600">
-                                <button type="button" onClick={() => handleBookingSort("district")} className="m-0 inline-flex appearance-none items-center gap-2 border-0 bg-transparent p-0 hover:text-gray-800">
-                                  <MapIcon className="h-3.5 w-3.5 text-violet-600" />District {renderBookingSortIcon("district")}
-                                </button>
-                              </th>
-                              <th className="whitespace-nowrap border-b border-gray-200 px-4 py-2.5 text-left text-[11px] font-semibold tracking-wide text-gray-600">
-                                <button type="button" onClick={() => handleBookingSort("checkInOut")} className="inline-flex items-center gap-2 bg-transparent border-0 p-0 m-0 appearance-none hover:text-gray-800">
-                                  <Calendar className="h-3.5 w-3.5" />
-                                  Check In/Out
-                                  {renderBookingSortIcon("checkInOut")}
-                                </button>
-                              </th>
-                              <th className="whitespace-nowrap border-b border-gray-200 px-4 py-2.5 text-right text-[11px] font-semibold tracking-wide text-gray-600">
-                                <button type="button" onClick={() => handleBookingSort("amount")} className="inline-flex items-center justify-end gap-2 bg-transparent border-0 p-0 m-0 appearance-none hover:text-gray-800 ml-auto">
-                                  <Coins className="h-3.5 w-3.5" />
-                                  Amount
-                                  {renderBookingSortIcon("amount")}
-                                </button>
-                              </th>
-                              <th className="whitespace-nowrap border-b border-gray-200 px-4 py-2.5 text-left text-[11px] font-semibold tracking-wide text-gray-600">
-                                <button type="button" onClick={() => handleBookingSort("status")} className="inline-flex items-center gap-2 bg-transparent border-0 p-0 m-0 appearance-none hover:text-gray-800">
-                                  <Tag className="h-3.5 w-3.5" />
-                                  Status
-                                  {renderBookingSortIcon("status")}
-                                </button>
-                              </th>
-                              <th className="whitespace-nowrap border-b border-gray-200 px-4 py-2.5 text-left text-[11px] font-semibold tracking-wide text-gray-600">
-                                <button type="button" onClick={() => handleBookingSort("code")} className="inline-flex items-center gap-2 bg-transparent border-0 p-0 m-0 appearance-none hover:text-gray-800">
-                                  <Home className="h-3.5 w-3.5" />
-                                  Booking code
-                                  {renderBookingSortIcon("code")}
-                                </button>
-                              </th>
-                              <th className="whitespace-nowrap border-b border-gray-200 px-4 py-2.5 text-right text-[11px] font-semibold tracking-wide text-gray-600">
-                                <span className="inline-flex items-center justify-end gap-2">
-                                  <MoreHorizontal className="h-3.5 w-3.5" />
-                                  Actions
-                                </span>
-                              </th>
-                            </tr>
-                          </thead>
-                          <tbody className="bg-white divide-y divide-gray-100">
-                            {pagedBookings.map((booking) => (
-                              <TableRow
-                                key={booking.id}
-                                hover={false}
-                                onDoubleClick={() => router.push(`/admin/bookings/${booking.reference ?? booking.id}`)}
-                                onKeyDown={(event) => {
-                                  if (event.key === "Enter") router.push(`/admin/bookings/${booking.reference ?? booking.id}`);
-                                }}
-                                tabIndex={0}
-                                title="Double-click to open booking"
-                                className="group cursor-pointer outline-none transition-colors duration-150 even:bg-slate-50/40 hover:bg-emerald-50/80 focus-visible:bg-emerald-50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-500"
-                              >
-                                <td className="px-4 py-3">
-                                  <span className="inline-flex rounded-md bg-slate-100 px-2.5 py-1 font-mono text-xs font-bold tracking-wide text-slate-800">{booking.id}</span>
-                                </td>
-                                <td className="px-4 py-3">
-                                  <div className="flex items-center gap-2 font-semibold text-gray-900"><span className="h-2 w-2 flex-shrink-0 rounded-full bg-emerald-500" />{booking.property?.title || "Property not found"}</div>
-                                </td>
-                                <td className="px-4 py-3 text-sm text-gray-700">
-                                  {booking.property?.type ? <span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-bold ring-1 ${propertyTypeTone(booking.property.type)}`}>{booking.property.type}</span> : <span className="italic text-gray-400">Not provided</span>}
-                                </td>
-                                <td className="px-4 py-3 text-sm text-gray-700">
-                                  {booking.property?.regionName ? <span className="inline-flex rounded-full bg-sky-50 px-2.5 py-1 text-xs font-bold text-sky-700 ring-1 ring-sky-100">{booking.property.regionName}</span> : <span className="italic text-gray-400">Not provided</span>}
-                                </td>
-                                <td className="px-4 py-3 text-sm text-gray-700">
-                                  {booking.property?.district ? <span className="inline-flex rounded-full bg-violet-50 px-2.5 py-1 text-xs font-bold text-violet-700 ring-1 ring-violet-100">{booking.property.district}</span> : <span className="italic text-gray-400">Not provided</span>}
-                                </td>
-                                <td className="px-4 py-3">
-                                  <div className="text-sm font-semibold text-gray-900">
-                                    {new Date(booking.checkIn).toLocaleDateString('en-US', { 
-                                      month: 'short', 
-                                      day: 'numeric',
-                                      year: 'numeric'
-                                    })}
-                                  </div>
-                                  <div className="text-sm text-gray-600 mt-1">
-                                    to {new Date(booking.checkOut).toLocaleDateString('en-US', { 
-                                      month: 'short', 
-                                      day: 'numeric',
-                                      year: 'numeric'
-                                    })}
-                                  </div>
-                                </td>
-                                <td className="px-4 py-3 text-right">
-                                  <div className="font-bold text-gray-900">
-                                    {Number(booking.totalAmount).toLocaleString()} TZS
-                                  </div>
-                                </td>
-                                <td className="px-4 py-3">
-                                  <span
-                                    className={`inline-flex px-3 py-1.5 text-xs font-bold rounded-full ${
-                                      booking.status === "CONFIRMED"
-                                        ? "bg-blue-100 text-blue-800"
-                                        : booking.status === "CHECKED_IN"
-                                        ? "bg-emerald-100 text-emerald-800"
-                                        : booking.status === "CHECKED_OUT"
-                                        ? "bg-purple-100 text-purple-800"
-                                        : booking.status === "CANCELED"
-                                        ? "bg-red-100 text-red-800"
-                                        : "bg-gray-100 text-gray-800"
-                                    }`}
-                                  >
-                                    {bookingRecordLabel(booking)}
-                                  </span>
-                                </td>
-                                <td className="px-4 py-3">
-                                  {booking.code ? (
-                                    <div>
-                                      <div className="text-sm font-mono font-semibold text-gray-900 bg-gray-50 px-2 py-1 rounded">
-                                        {booking.code.codeVisible || "N/A"}
-                                      </div>
-                                      <div className="text-xs text-gray-500 mt-1">{booking.code.status}</div>
-                                    </div>
-                                  ) : (
-                                    <span className="text-sm text-gray-400 italic">No code</span>
-                                  )}
-                                </td>
-                                <td className="px-4 py-3 text-right">
-                                  <Link
-                                    href={`/admin/bookings/${booking.reference ?? booking.id}`}
-                                    aria-label="View booking"
-                                    title="View"
-                                    className="group relative inline-flex h-9 w-9 items-center justify-center rounded-lg border-0 bg-emerald-600 text-white no-underline shadow-sm transition duration-150 hover:-translate-y-0.5 hover:bg-emerald-700 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2"
-                                  >
-                                    <Eye className="h-4 w-4" />
-                                    <span className="sr-only">View</span>
-                                    <span className="pointer-events-none absolute -top-9 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-md bg-gray-900 px-2 py-1 text-xs font-semibold text-white opacity-0 shadow-sm transition-opacity duration-150 group-hover:opacity-100">
-                                      View
-                                    </span>
-                                  </Link>
-                                </td>
-                              </TableRow>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                    </div>
-
-                    <div className="mt-4 flex items-center justify-between rounded-xl border border-gray-200 bg-white px-4 py-3">
-                      <div className="text-xs text-gray-500">
-                        Showing {sortedBookings.length === 0 ? 0 : bookingStartIndex + 1}-{Math.min(bookingStartIndex + bookingPageSize, sortedBookings.length)} of {sortedBookings.length}
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => setBookingPage((p) => Math.max(1, p - 1))}
-                          disabled={safeBookingPage <= 1}
-                          className="px-3 py-1 text-sm border border-gray-300 rounded-lg disabled:opacity-50 disabled:cursor-not-allowed hover:bg-gray-100"
-                        >
-                          Previous
-                        </button>
-                        <span className="text-xs font-semibold text-gray-600">Page {safeBookingPage} of {bookingTotalPages}</span>
-                        <button
-                          type="button"
-                          onClick={() => setBookingPage((p) => Math.min(bookingTotalPages, p + 1))}
-                          disabled={safeBookingPage >= bookingTotalPages}
-                          className="px-3 py-1 text-sm border border-gray-300 rounded-lg disabled:opacity-50 disabled:cursor-not-allowed hover:bg-gray-100"
-                        >
-                          Next
-                        </button>
-                      </div>
-                    </div>
-                  </>
+                  <CustomerStays key={tab} stays={bookings} />
                 )}
               </div>
             )}

@@ -28,7 +28,7 @@ import { otpAuditDestinationFields, otpAuditEntity } from '../lib/otpAudit.js';
 import { OTP_MAX_ATTEMPTS, registerOtpAttempt, resetOtpAttempts } from '../lib/otpAttempts.js';
 import { maybeAuth, requireAuth, blockImpersonated } from '../middleware/auth.js';
 import { invalidateAuthSessionCacheForUser } from '../lib/authSessionCache.js';
-import { limitAccountCheck, limitOtpSend, limitOtpVerify, limitLoginAttempts, limitPasswordResetRequest, limitPasswordResetRequestPerIp, limitPasswordResetSubmit } from '../middleware/rateLimit.js';
+import { limitAccountCheck, limitPasskeyLogin, limitOtpSend, limitOtpVerify, limitLoginAttempts, limitPasswordResetRequest, limitPasswordResetRequestPerIp, limitPasswordResetSubmit } from '../middleware/rateLimit.js';
 import { bookingReturn, findUserByResetToken, maskLogin, passwordSetupLink, sameTokenHash } from '../lib/passwordSetupLink.js';
 import { maskEmail, pendingOwnerEmailFor, preparePendingEmailCode, rejectPendingEmail, verifyPendingEmailCode } from '../lib/ownerPendingEmail.js';
 import { isEmailLocked, recordFailedAttempt, clearFailedAttempts } from '../lib/loginAttemptTracker.js';
@@ -2495,7 +2495,7 @@ function normalizeBase64Url(input: unknown): string {
 }
 
 /** POST /api/auth/passkeys/options — returns WebAuthn authentication options (discoverable) */
-router.post('/passkeys/options', async (req, res) => {
+router.post('/passkeys/options', limitPasskeyLogin, async (req, res) => {
   try {
     const { rpID } = getWebAuthnRp();
 
@@ -2516,7 +2516,7 @@ router.post('/passkeys/options', async (req, res) => {
 });
 
 /** POST /api/auth/passkeys/verify — verifies assertion and issues session cookie */
-router.post('/passkeys/verify', async (req, res) => {
+router.post('/passkeys/verify', limitPasskeyLogin, async (req, res) => {
   try {
     const { sessionId, response, loginApp } = (req.body ?? {}) as any;
     if (!sessionId || !response) return res.status(400).json({ error: 'invalid payload' });

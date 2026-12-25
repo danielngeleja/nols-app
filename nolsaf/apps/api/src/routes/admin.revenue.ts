@@ -1,4 +1,5 @@
 // apps/api/src/routes/admin.revenue.ts
+import { claimsWithTransfer } from "../lib/paymentDesk.js";
 import { Router } from "express";
 import { prisma } from "@nolsaf/prisma";
 import { Prisma } from "@prisma/client";
@@ -1105,6 +1106,10 @@ router.post("/invoices/:id/mark-paid", async (req, res) => {
       });
     }
     if (inv.status === "PAID") return res.status(400).json({ error: "Already PAID" });
+    // Money may already be on its way through Disbursements: never pay the owner twice.
+    if ((await claimsWithTransfer(prisma, [id])).has(id)) {
+      return res.status(409).json({ error: "This payout is already going through Disbursements. Finish it there." });
+    }
 
     // paymentRef is UNIQUE and primarily used as a gateway/merchant reference.
     // Do not blindly overwrite it with admin-entered refs.

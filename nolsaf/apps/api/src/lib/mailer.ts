@@ -114,6 +114,8 @@ export async function sendMail(
   }
   }
 
+  // One line always: a line break typed into a name must not start a new email header.
+  subject = subject.replace(/[\r\n\u2028\u2029]+/g, " ").trim();
   const from = options?.from || DEFAULT_EMAIL_FROM;
   const replyTo = options?.replyTo;
 

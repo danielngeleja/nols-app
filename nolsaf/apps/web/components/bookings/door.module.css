@@ -1,0 +1,27 @@
+.keys { display: inline-flex; gap: 5px; }
+.keys i { display: grid; place-items: center; box-sizing: border-box; width: 24px; height: 24px; border: 1px solid #02665e; border-radius: 7px; background: #02665e; color: #fff; } .keys i[data-key="bad"] { border-color: #e0926a; background: #fbe9df; color: #a8400f; } .keys i[data-key="none"] { border: 1px dashed #b4c9c2; background: none; }
+.keys svg { width: 14px; height: 14px; stroke-width: 2.6; }
+
+.story { display: grid; grid-template-columns: minmax(0, 1fr) 118px; gap: 14px 0; font-size: 13px; color: #40564f; } .story svg { flex: none; } .story :is(a, button):focus-visible { outline: 2px solid #02665e; outline-offset: 2px; }
+.lanes { display: grid; gap: 14px; min-width: 0; } .lane { min-width: 0; }
+.name { display: flex; align-items: center; gap: 7px; margin: 0 0 7px; overflow: hidden; font-size: 12.5px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; color: #566b65; } .name svg { width: 14px; height: 14px; color: #02665e; }
+.lane ol { display: flex; margin: 0; padding: 0; list-style: none; } .lane li { position: relative; display: flex; flex: 0 1 168px; gap: 8px; min-width: 0; padding-right: 10px; } .lane li:last-child { flex: 1 1 168px; padding-right: 0; }
+.lane li::before { content: ""; position: absolute; top: 10px; right: 0; left: 0; border-top: 2px solid #cfe2dc; } .lane li:last-child::before { right: -4px; } .lane li[data-none]::before { border-top-style: dashed; }
+.lane li { flex-direction: column; } .lane li > i { position: relative; z-index: 1; display: grid; place-items: center; box-sizing: border-box; width: 22px; height: 22px; border: 1px solid #02665e; border-radius: 7px; background: #e3f3ed; box-shadow: 0 0 0 4px var(--ground, #f3faf7); color: #02665e; } .lane li[data-bad] > i { border-color: #e0926a; background: #fbe9df; color: #a8400f; } .lane li[data-none] > i { border: 1px dashed #b4c9c2; background: var(--ground, #f3faf7); } .lane li svg { width: 13px; height: 13px; stroke-width: 2.6; }
+.lane b { display: block; font-size: 13px; font-weight: 650; line-height: 1.3; color: #10221f; } .lane li[data-bad] b { color: #a8400f; } .lane time { font-size: 12px; color: #566b65; }
+.lane li > button { position: relative; z-index: 1; align-self: flex-start; height: 22px; padding: 0 8px; border: 1px solid #9fc9bd; border-radius: 7px; background: #fff; font: 600 12px/1 inherit; font-family: inherit; color: #02665e; cursor: pointer; }
+
+.door { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; margin: 0; text-align: center; } .door figcaption { font-size: 12.5px; font-weight: 650; line-height: 1.3; color: #02665e; } .door[data-need] figcaption { color: #a8400f; }
+.door > span { position: relative; box-sizing: border-box; width: 54px; height: 82px; border: 3px solid #063f3a; border-bottom-width: 4px; border-radius: 5px 5px 0 0; background: #bdf3e3; perspective: 220px; } .door[data-need] > span { border-color: #a8400f; }
+.door > span i { position: absolute; inset: 0; background: #02665e; transform-origin: left; } .door[data-need] > span i { background: #e0926a; } .door > span i::before { content: ""; position: absolute; inset: 8px 9px 40px; border: 1px solid #7fcfb9; border-radius: 2px; } .door[data-need] > span i::before { border-color: #fbe9df; }
+.door > span b { position: absolute; top: 40px; right: 6px; width: 5px; height: 9px; border-radius: 2px; background: #fff; } .door[data-open] > span i { transform: rotateY(-58deg); animation: open 1s cubic-bezier(.3, .8, .3, 1) .25s backwards; }
+
+.next { display: flex; flex-wrap: wrap; grid-column: 1 / -1; align-items: center; justify-content: space-between; gap: 10px 18px; } .next p { flex: 1 1 260px; margin: 0; font-size: 13.5px; line-height: 1.45; color: #10221f; }
+.reach { display: inline-flex; flex-wrap: wrap; gap: 7px; } .none { font-size: 13px; color: #566b65; }
+.go, .quiet { display: inline-flex; align-items: center; gap: 7px; box-sizing: border-box; height: 34px; padding: 0 12px; border: 1px solid #02665e; border-radius: 7px; background: #02665e; font-size: 13px; font-weight: 600; text-decoration: none; white-space: nowrap; color: #fff; } .go:hover { background: #01534c; color: #fff; } .quiet { border-color: #9fc9bd; background: #fff; color: #02665e; } .quiet:hover { background: #e3f3ed; color: #02665e; } .go svg, .quiet svg { width: 15px; height: 15px; }
+
+@keyframes open { from { transform: rotateY(0); } }
+@media (max-width: 900px) {
+  .story { grid-template-columns: minmax(0, 1fr) 84px; } .lane ol { flex-direction: column; gap: 9px; } .lane li, .lane li:last-child { flex: none; flex-direction: row; padding: 0; } .lane li::before, .lane li:last-child::before { top: 20px; right: auto; bottom: -11px; left: 10px; border-top: 0; border-left: 2px solid #cfe2dc; } .lane li:last-child::before { display: none; } .lane li > i { box-shadow: none; }
+}
+@media (prefers-reduced-motion: reduce) { .door[data-open] > span i { animation: none; } }

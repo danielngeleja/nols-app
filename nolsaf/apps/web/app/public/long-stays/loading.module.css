@@ -1,0 +1,24 @@
+.opening { box-sizing: border-box; display: grid; place-items: center; min-height: 86vh; min-height: 86svh; background: #fbfffd; }
+.inside { display: grid; justify-items: center; padding: 24px 16px; text-align: center; }
+.ring { position: relative; width: min(260px, 70vw); }
+.ring svg:first-child { display: block; width: 100%; height: auto; }
+
+.ring g path { stroke: #dff2ec; stroke-width: 24px; animation: month 2.4s linear infinite; }
+.ring text { fill: #40564f; font-size: 12px; font-weight: 600; text-anchor: middle; animation: name 2.4s linear infinite; }
+.ring .mark { position: absolute; inset: 0; margin: auto; }
+.title { margin: 20px 0 0; color: #063f3a; font-size: 17px; font-weight: 600; }
+.says { position: relative; width: 260px; height: 24px; margin: 4px 0 0; color: #566b65; font-size: 14.5px; line-height: 24px; }
+.says span { position: absolute; inset: 0; opacity: 0; animation: says 7.2s infinite; }
+.again { display: inline-flex; align-items: center; height: 40px; margin-top: 10px; padding: 0 16px; border: 1px solid #b9d3cb; border-radius: 7px; background: #fff; color: #02665e; font-size: 14.5px; font-weight: 600; text-decoration: none; }
+
+/* No internet: the wave stands still. */
+.opening[data-net="off"] .ring g path, .opening[data-net="off"] .ring text { animation: none; }
+
+@keyframes month { 0%, 55%, 100% { stroke: #dff2ec; } 6% { stroke: #02665e; } 22% { stroke: #2f8573; } }
+@keyframes name { 0%, 42%, 100% { fill: #40564f; } 6%, 24% { fill: #fff; } }
+@keyframes says { 0%, 2% { opacity: 0; transform: translateY(5px); } 6%, 30% { opacity: 1; transform: none; } 34%, 100% { opacity: 0; transform: translateY(-5px); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .ring g path, .ring text, .says span { animation: none; }
+  .says span:first-child { opacity: 1; }
+}

@@ -232,7 +232,7 @@ router.get("/", async (req, res) => {
         sourceId: String(invoice.id),
         createdAt: iso(openedAt),
         dueAt: iso(dueAt),
-        detailHref: "/admin/payments",
+        detailHref: "/admin/payments?view=send",
         actionLabel: "Review payout",
         exposure: { amount: number(invoice.netPayable), currency: "TZS" },
         metadata: { status: invoice.status, bookingId: invoice.booking.id, payoutVerified: true },
@@ -418,7 +418,7 @@ router.get("/", async (req, res) => {
         sourceId: String(request.id),
         createdAt: iso(new Date(request.createdAt)),
         dueAt: iso(dueAt),
-        detailHref: "/admin/bookings/code-requests",
+        detailHref: "/admin/payment-cases",
         actionLabel: "Handle request",
         exposure: null,
       });

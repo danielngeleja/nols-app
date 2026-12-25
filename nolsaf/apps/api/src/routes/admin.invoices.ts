@@ -4,6 +4,7 @@ import { requireAdminFinanceGrant } from "../middleware/financeGrant.js";
 import { Prisma } from "@prisma/client";
 import { blockImpersonated, requireAuth, requireRole } from "../middleware/auth.js";
 import { confirmedCustomerPaymentForBooking } from "../services/payouts/eligibility.js";
+import { claimsWithTransfer } from "../lib/paymentDesk.js";
 import { invalidateOwnerReports } from "../lib/cache.js";
 import { makeQR } from "../lib/qr.js";
 import { allocateReceiptNumber } from "../lib/documentSequence.js";
@@ -789,6 +790,10 @@ router.post("/:id/mark-paid", blockImpersonated as RequestHandler, requireAdminF
     });
     if (!inv) return res.status(404).json({ error: "Invoice not found" });
     if (inv.status === "PAID") return res.status(400).json({ error: "Already PAID" });
+    // Money may already be on its way through Disbursements: never pay the owner twice.
+    if ((await claimsWithTransfer(prisma, [id])).has(id)) {
+      return res.status(409).json({ error: "This payout is already going through Disbursements. Finish it there." });
+    }
 
     // Claim the invoice atomically. The status check above is a read, not a
     // lock: this route and the AzamPay webhook (webhooks.payments.markInvoicePaid)

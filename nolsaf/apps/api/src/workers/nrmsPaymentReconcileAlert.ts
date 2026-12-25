@@ -3,6 +3,7 @@ import { notifyAdmins, notifyOwner } from "../lib/notifications.js";
 import { evaluateNrmsDunning } from "../lib/nrmsDunning.js";
 import { sendMail } from "../lib/mailer.js";
 import { proEmail } from "../lib/emailBase.js";
+import { esc } from "../lib/proEmailParts.js";
 import { runNrmsWorker } from "../lib/nrmsWorkerHealth.js";
 
 const db = prisma as any;
@@ -95,7 +96,7 @@ export async function runNrmsPaymentReconcileAlert(now = new Date()): Promise<{ 
           `Your NRMS payment for ${propertyTitle} is being verified`,
           proEmail(
             "We are checking your payment",
-            `<p>A payment of <b>${amountText}</b> for <b>${propertyTitle}</b> has not been confirmed by the provider yet.</p>
+            `<p>A payment of <b>${amountText}</b> for <b>${esc(propertyTitle)}</b> has not been confirmed by the provider yet.</p>
              <p>If you completed it, you do not need to do anything. NoLSAF has been alerted and your account will update as soon as it is verified. Do not pay again.</p>
              <p>If you did not complete the prompt, your account will reopen for payment shortly and you can pay again from the NRMS billing page.</p>`,
           ),

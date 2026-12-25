@@ -19,6 +19,7 @@
 
 import { prisma } from "@nolsaf/prisma";
 import { Prisma } from "@prisma/client";
+import { plainCell } from "../../lib/csv.js";
 
 export const REPORT_SOURCE_TYPES = ["OWNER_INVOICE", "TOUR_BOOKING", "TOUR_ADVANCE", "DRIVER_TRIP", "SALES_PAYOUT", "EVENT_HIRE"] as const;
 export type ReportSourceType = (typeof REPORT_SOURCE_TYPES)[number];
@@ -345,10 +346,11 @@ export async function loadReportRecipients(
  * Every cell is quoted, matching the provider's own export. Beyond escaping,
  * this keeps a long account number from being re-read as a number and losing
  * its leading digits when the file is opened in a spreadsheet.
+ * Text someone typed opens as text, never as a formula.
  */
 function cell(value: unknown): string {
   if (value === null || value === undefined) return '""';
-  return `"${String(value).replace(/"/g, '""')}"`;
+  return `"${plainCell(value).replace(/"/g, '""')}"`;
 }
 
 const reportTimeZone = () => process.env.REPORT_TIMEZONE || "Africa/Dar_es_Salaam";

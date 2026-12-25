@@ -3,7 +3,8 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import PropertyPreview from "@/components/PropertyPreview";
 import LongStayReview, { type ReviewCheck } from "@/components/admin/properties/LongStayReview";
-import { CalendarRange, Handshake, Loader2, ScanEye, MapPin, Star, Search, X, ChevronDown, Users } from "lucide-react";
+import { BadgeCheck, CalendarRange, Handshake, Hourglass, Loader2, MapPin, PencilLine, ScanEye, Search, Star, Users, Wrench, X, type LucideIcon } from "lucide-react";
+import PageProblem from "@/components/ui/PageProblem";
 import apiClient from "@/lib/apiClient";
 import { useAdminQueryId } from "@/lib/adminRecordRefs";
 import Image from "next/image";
@@ -13,6 +14,7 @@ import {
 } from "@/lib/priceUtils";
 import { REGIONS } from "@/lib/tzRegions";
 import { formatMoney } from "@/lib/money";
+import css from "./previews.module.css";
 
 // Use same-origin calls + secure httpOnly cookie session.
 const api = apiClient;
@@ -116,24 +118,10 @@ const PROPERTY_TYPES = [
   { value: "OTHER", label: "Other" },
 ];
 
-const STATUS_TABS = [
-  { label: "All", value: "ALL" },
-  { label: "Pending", value: "PENDING" },
-  { label: "Approved", value: "APPROVED" },
-  { label: "Needs fixes", value: "NEEDS_FIXES" },
-  { label: "Draft", value: "DRAFT" },
-  { label: "Rejected", value: "REJECTED" },
-  { label: "Suspended", value: "SUSPENDED" },
-];
-
-const STATUS_META: Record<string, { label: string; cls: string; dot: string }> = {
-  APPROVED: { label: "Live", cls: "bg-emerald-50 text-emerald-700", dot: "bg-emerald-500" },
-  PENDING: { label: "Pending", cls: "bg-amber-50 text-amber-800", dot: "bg-amber-500" },
-  NEEDS_FIXES: { label: "Needs fixes", cls: "bg-orange-50 text-orange-700", dot: "bg-orange-500" },
-  REJECTED: { label: "Rejected", cls: "bg-rose-50 text-rose-700", dot: "bg-rose-500" },
-  SUSPENDED: { label: "Suspended", cls: "bg-violet-50 text-violet-700", dot: "bg-violet-500" },
-  DRAFT: { label: "Draft", cls: "bg-slate-100 text-slate-600", dot: "bg-slate-400" },
-};
+/** The road a listing takes to the public page, and the two ways it leaves it. */
+const ROAD: Array<[string, string, LucideIcon]> = [["DRAFT", "Being written", PencilLine], ["PENDING", "To review", Hourglass], ["NEEDS_FIXES", "Back for fixes", Wrench], ["APPROVED", "Approved", BadgeCheck]];
+const ASIDE: Array<[string, string]> = [["ALL", "All"], ["REJECTED", "Rejected"], ["SUSPENDED", "Suspended"]];
+const STATUS: Record<string, string> = { DRAFT: "Draft", PENDING: "Waiting", APPROVED: "Approved", NEEDS_FIXES: "Needs fixes", REJECTED: "Rejected", SUSPENDED: "Suspended" };
 
 const PAGE_SIZE = 24;
 
@@ -155,15 +143,9 @@ export default function PropertyPreviewsPage() {
   }, [selectedPropertyId]);
   const [statusFilter, setStatusFilter] = useState<string>("PENDING");
   const [systemCommission, setSystemCommission] = useState<number>(0);
-  const [counts, setCounts] = useState<Record<string, number>>({
-    DRAFT: 0,
-    PENDING: 0,
-    APPROVED: 0,
-    NEEDS_FIXES: 0,
-    REJECTED: 0,
-    SUSPENDED: 0,
-    ALL: 0,
-  });
+  /** Null until counted: a count that failed is unknown, never zero. */
+  const [counts, setCounts] = useState<Record<string, number> | null>(null);
+  const [failed, setFailed] = useState<unknown>(null);
 
   const [searchInput, setSearchInput] = useState<string>("");
   const [searchQuery, setSearchQuery] = useState<string>("");
@@ -280,12 +262,14 @@ export default function PropertyPreviewsPage() {
       const response = await api.get("/api/admin/properties", { params, signal: controller.signal });
       if (controller.signal.aborted) return;
       const items: Property[] = response.data.items || [];
+      setFailed(null);
       setTotal(Number(response.data.total) || items.length);
       // Page 1 replaces the list; later pages append ("Show more")
       setProperties((prev) => (page === 1 ? items : [...prev, ...items.filter((it) => !prev.some((p) => p.id === it.id))]));
     } catch (err: any) {
       if (controller.signal.aborted) return;
       console.error("Failed to load properties:", err);
+      setFailed(err ?? new Error("failed"));
       if (page === 1) {
         setProperties([]);
         setTotal(0);
@@ -307,7 +291,8 @@ export default function PropertyPreviewsPage() {
         setCounts(next);
       }
     } catch {
-      // Counts are informational; the list still works
+      // The list still works without them
+      if (!controller.signal.aborted) setCounts(null);
     }
   }, [filterParams]);
 
@@ -339,22 +324,8 @@ export default function PropertyPreviewsPage() {
 
   const hasActiveFilters = Boolean(searchQuery || regionFilter || districtFilter || typeFilter || rentalModeFilter || ownerFilter);
 
-  const badgeClasses = (v: string) => {
-    switch (v) {
-      case "APPROVED":
-        return "bg-emerald-100 text-emerald-700";
-      case "PENDING":
-        return "bg-amber-100 text-amber-700";
-      case "NEEDS_FIXES":
-        return "bg-orange-100 text-orange-700";
-      case "REJECTED":
-        return "bg-rose-100 text-rose-700";
-      case "SUSPENDED":
-        return "bg-violet-100 text-violet-700";
-      default:
-        return "bg-slate-100 text-slate-700";
-    }
-  };
+  const districts: string[] = (REGIONS.find((r) => r.id === regionFilter) as { districts?: string[] } | undefined)?.districts ?? [];
+  const readAgain = () => { void loadProperties(); void loadCounts(); };
 
   if (selectedPropertyId) {
     return (
@@ -394,261 +365,52 @@ export default function PropertyPreviewsPage() {
 
   return (
     <div className="space-y-4">
-      {/* Header: compact, left aligned */}
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div className="flex min-w-0 items-center gap-3">
-          <span className="flex h-11 w-11 flex-none items-center justify-center rounded-xl bg-[#02665e] text-white">
-            <ScanEye className="h-5 w-5" aria-hidden />
-          </span>
-          <div className="min-w-0">
-            <h1 className="m-0 text-[20px] font-bold leading-tight text-slate-900">Property previews</h1>
-            <p className="m-0 mt-0.5 text-[13px] text-slate-500">Review listings as guests will see them, then approve or act.</p>
+      <div className={css.desk}>
+        <header className={css.head}>
+          <h1>Property previews</h1>
+          <p aria-live="polite">{loading ? "Reading" : failed ? "" : `${total.toLocaleString("en-US")} ${total === 1 ? "property" : "properties"} here`}</p>
+          <div className={css.side} role="group" aria-label="Other lists">
+            {ASIDE.map(([value, name]) => <button key={value} type="button" aria-pressed={statusFilter === value} onClick={() => setStatusFilter(value)}>{counts ? <b>{counts[value] ?? 0}</b> : null}{name}</button>)}
           </div>
-        </div>
-        <p className="m-0 text-[13px] text-slate-500">
-          {loading ? "Loading" : `${total.toLocaleString()} ${total === 1 ? "property" : "properties"}`}
-          {hasActiveFilters ? " match your filters" : ""}
-        </p>
-      </div>
+        </header>
 
-      {/* Toolbar */}
-      <div className="box-border rounded-xl border border-solid border-slate-200 bg-white">
-        <div className="flex flex-wrap items-center gap-2 p-3">
-          <label className="relative block min-w-[220px] flex-1">
-            <span className="sr-only">Search properties</span>
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" aria-hidden />
-            <input
-              type="text"
-              value={searchInput}
-              onChange={(e) => setSearchInput(e.target.value)}
-              placeholder="Search name, area, owner or #ID"
-              className="box-border h-10 w-full rounded-lg border border-solid border-slate-300 bg-white pl-9 pr-9 text-[13.5px] text-slate-900 outline-none focus:border-[#02665e] focus:ring-4 focus:ring-[#02665e]/10"
-            />
-            {searchInput && (
-              <button
-                type="button"
-                onClick={() => setSearchInput("")}
-                aria-label="Clear search"
-                className="absolute right-2 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-md border-0 bg-transparent text-slate-400 hover:bg-slate-100 hover:text-slate-700"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            )}
-          </label>
-          {(() => {
-            const field =
-              "box-border h-10 appearance-none rounded-lg border border-solid bg-white pl-3 pr-9 text-[13.5px] outline-none transition focus:border-[#02665e] focus:ring-4 focus:ring-[#02665e]/10";
-            const on = (v: string) => (v ? "border-[#02665e]/50 text-[#02665e] font-semibold" : "border-slate-300 text-slate-700");
-            const chevron = <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" aria-hidden />;
-            const region = REGIONS.find((r) => r.id === regionFilter);
-            const districts: string[] = Array.isArray((region as any)?.districts) ? ((region as any).districts as string[]) : [];
-            const ownerMatches = owners;
-            return (
-              <>
-                <span className="relative block">
-                  <select
-                    value={regionFilter}
-                    onChange={(e) => {
-                      setRegionFilter(e.target.value);
-                      setDistrictFilter("");
-                    }}
-                    aria-label="Region"
-                    className={`${field} ${on(regionFilter)} min-w-[150px]`}
-                  >
-                    <option value="">All regions</option>
-                    {REGIONS.map((r) => (
-                      <option key={r.id} value={r.id}>
-                        {r.name}
-                      </option>
-                    ))}
-                  </select>
-                  {chevron}
-                </span>
-
-                {regionFilter && districts.length > 0 && (
-                  <span className="relative block">
-                    <select
-                      value={districtFilter}
-                      onChange={(e) => setDistrictFilter(e.target.value)}
-                      aria-label="District"
-                      className={`${field} ${on(districtFilter)} min-w-[150px]`}
-                    >
-                      <option value="">All districts</option>
-                      {districts.map((d) => (
-                        <option key={d} value={d}>
-                          {d}
-                        </option>
-                      ))}
-                    </select>
-                    {chevron}
-                  </span>
-                )}
-
-                <span className="relative block">
-                  <select value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)} aria-label="Property type" className={`${field} ${on(typeFilter)} min-w-[130px]`}>
-                    <option value="">All types</option>
-                    {PROPERTY_TYPES.map((t) => (
-                      <option key={t.value} value={t.value}>
-                        {t.label}
-                      </option>
-                    ))}
-                  </select>
-                  {chevron}
-                </span>
-
-                <span className="relative block">
-                  <select value={rentalModeFilter} onChange={(e) => { setPage(1); setRentalModeFilter(e.target.value); }} aria-label="Rental mode" className={`${field} ${on(rentalModeFilter)} min-w-[148px]`}>
-                    <option value="">All rental modes</option>
-                    <option value="LONG_STAY">Long stay</option>
-                    <option value="NIGHTLY">Nightly stays</option>
-                  </select>
-                  {chevron}
-                </span>
-
-                {/* Owner: type to search instead of scrolling a long dropdown */}
-                <span className="relative block w-[220px]">
-                  <Users className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" aria-hidden />
-                  <input
-                    type="text"
-                    role="combobox"
-                    aria-expanded={ownerMenuOpen}
-                    aria-label="Owner"
-                    value={ownerMenuOpen ? ownerQuery : ownerFilter && selectedOwner ? String(selectedOwner.name || selectedOwner.email) : ""}
-                    placeholder={ownerMenuOpen ? "Search name or email" : "Any owner"}
-                    onFocus={() => {
-                      setOwnerMenuOpen(true);
-                      setOwnerQuery("");
-                    }}
-                    onBlur={() => window.setTimeout(() => setOwnerMenuOpen(false), 120)}
-                    onChange={(e) => setOwnerQuery(e.target.value)}
-                    className={`${field} ${on(ownerFilter)} w-full pl-9 ${ownerFilter ? "pr-9" : ""}`}
-                  />
-                  {ownerFilter ? (
-                    <button
-                      type="button"
-                      aria-label="Clear owner"
-                      onMouseDown={(e) => e.preventDefault()}
-                      onClick={() => {
-                        setOwnerFilter("");
-                        setOwnerQuery("");
-                      }}
-                      className="absolute right-2 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-md border-0 bg-transparent text-slate-400 hover:bg-slate-100 hover:text-slate-700"
-                    >
-                      <X className="h-3.5 w-3.5" />
-                    </button>
-                  ) : (
-                    chevron
-                  )}
-                  {ownerMenuOpen && (
-                    <ul className="absolute left-0 right-0 top-full z-30 m-0 mt-1 max-h-64 list-none overflow-y-auto rounded-lg border border-solid border-slate-200 bg-white p-1 shadow-lg">
-                      {loadingOwners ? (
-                        <li className="flex items-center gap-2 px-3 py-2 text-[13px] text-slate-500">
-                          <Loader2 className="h-4 w-4 animate-spin" /> Loading owners
-                        </li>
-                      ) : ownerMatches.length === 0 ? (
-                        <li className="px-3 py-2 text-[13px] text-slate-500">No owner matches</li>
-                      ) : (
-                        ownerMatches.map((o) => (
-                          <li
-                            key={o.id}
-                            role="option"
-                            aria-selected={String(o.id) === ownerFilter}
-                            onMouseDown={(e) => {
-                              e.preventDefault();
-                              setOwnerFilter(String(o.id));
-                              setSelectedOwner(o);
-                              setOwnerMenuOpen(false);
-                            }}
-                            className={`cursor-pointer rounded-md px-3 py-2 ${String(o.id) === ownerFilter ? "bg-[#02665e]/10" : "hover:bg-slate-50"}`}
-                          >
-                            <span className="block truncate text-[13px] font-semibold text-slate-900">{o.name || `Owner #${o.id}`}</span>
-                            {o.email && <span className="block truncate text-[11.5px] text-slate-500">{o.email}</span>}
-                          </li>
-                        ))
-                      )}
-                    </ul>
-                  )}
-                </span>
-              </>
-            );
-          })()}
-          {hasActiveFilters && (
-            <button
-              type="button"
-              onClick={clearFilters}
-              className="inline-flex h-10 items-center gap-1.5 rounded-lg border-0 bg-transparent px-2.5 text-[13px] font-semibold text-[#02665e] hover:bg-[#02665e]/5"
-            >
-              <X className="h-4 w-4" /> Clear
+        <div className={css.road} role="group" aria-label="Status">
+          {ROAD.map(([value, name, Icon]) => (
+            <button key={value} type="button" data-step={value} data-need={(value === "PENDING" && counts?.PENDING) || undefined} aria-pressed={statusFilter === value} onClick={() => setStatusFilter(value)}>
+              <i aria-hidden><Icon /></i><span>{counts ? <b>{counts[value] ?? 0}</b> : null}<small>{name}</small></span>
             </button>
-          )}
+          ))}
         </div>
 
-        {/* Active filters, each removable on its own */}
-        {hasActiveFilters && (
-          <div className="flex flex-wrap items-center gap-1.5 border-0 border-t border-solid border-slate-100 px-3 py-2">
-            <span className="mr-1 text-[12px] font-medium text-slate-500">Filtered by</span>
-            {[
-              searchQuery ? { key: "q", label: `"${searchQuery}"`, clear: () => { setSearchInput(""); setSearchQuery(""); } } : null,
-              regionFilter
-                ? { key: "region", label: REGIONS.find((r) => r.id === regionFilter)?.name || regionFilter, clear: () => { setRegionFilter(""); setDistrictFilter(""); } }
-                : null,
-              districtFilter ? { key: "district", label: districtFilter, clear: () => setDistrictFilter("") } : null,
-              typeFilter ? { key: "type", label: PROPERTY_TYPES.find((t) => t.value === typeFilter)?.label || typeFilter, clear: () => setTypeFilter("") } : null,
-              rentalModeFilter ? { key: "rentalMode", label: rentalModeFilter === "LONG_STAY" ? "Long stay" : "Nightly stays", clear: () => setRentalModeFilter("") } : null,
-              ownerFilter
-                ? {
-                    key: "owner",
-                    label: (() => {
-                      const o = selectedOwner && String(selectedOwner.id) === ownerFilter ? selectedOwner : null;
-                      return o ? String(o.name || o.email) : `Owner #${ownerFilter}`;
-                    })(),
-                    clear: () => setOwnerFilter(""),
-                  }
-                : null,
-            ]
-              .filter(Boolean)
-              .map((chip: any) => (
-                <span key={chip.key} className="inline-flex h-7 items-center gap-1 rounded-md bg-[#02665e]/10 pl-2 pr-1 text-[12.5px] font-semibold text-[#02665e]">
-                  {chip.label}
-                  <button
-                    type="button"
-                    onClick={chip.clear}
-                    aria-label={`Remove ${chip.label}`}
-                    className="flex h-5 w-5 items-center justify-center rounded border-0 bg-transparent text-[#02665e]/70 hover:bg-[#02665e]/15 hover:text-[#02665e]"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                </span>
-              ))}
-          </div>
-        )}
-
-        {/* Status tabs: counts follow the search and filters above */}
-        <div className="border-0 border-t border-solid border-slate-100 px-2 sm:px-4">
-        <div className="flex gap-1 overflow-x-auto [scrollbar-width:none]" role="tablist" aria-label="Status">
-          {STATUS_TABS.map((s) => {
-            const on = statusFilter === s.value;
-            return (
-              <button
-                key={s.value}
-                type="button"
-                role="tab"
-                aria-selected={on}
-                onClick={() => setStatusFilter(s.value)}
-                className={`relative -mb-px inline-flex h-11 flex-none items-center gap-2 whitespace-nowrap border-0 bg-transparent px-3 text-[13px] font-semibold transition-colors ${
-                  on ? "text-[#02665e]" : "text-slate-500 hover:text-slate-900"
-                }`}
-              >
-                {s.label}
-                {on && <span aria-hidden className="absolute inset-x-2 bottom-0 h-[2px] rounded-full bg-[#02665e]" />}
-                <span className={`rounded-md px-1.5 text-[11px] font-bold tabular-nums ${on ? "bg-[#02665e] text-white" : badgeClasses(s.value)}`}>
-                  {counts[s.value] ?? 0}
-                </span>
-              </button>
-            );
-          })}
+        <div className={css.tools}>
+          <label className={css.search}><Search aria-hidden /><input value={searchInput} onChange={(e) => setSearchInput(e.target.value)} placeholder="Name, area or owner" aria-label="Search properties" />{searchInput ? <button type="button" aria-label="Clear search" onClick={() => setSearchInput("")}><X aria-hidden /></button> : null}</label>
+          <select value={regionFilter} data-on={regionFilter || undefined} aria-label="Region" onChange={(e) => { setRegionFilter(e.target.value); setDistrictFilter(""); }}><option value="">All regions</option>{REGIONS.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</select>
+          {districts.length ? <select value={districtFilter} data-on={districtFilter || undefined} aria-label="District" onChange={(e) => setDistrictFilter(e.target.value)}><option value="">All districts</option>{districts.map((d) => <option key={d} value={d}>{d}</option>)}</select> : null}
+          <select value={typeFilter} data-on={typeFilter || undefined} aria-label="Property type" onChange={(e) => setTypeFilter(e.target.value)}><option value="">All types</option>{PROPERTY_TYPES.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}</select>
+          <select value={rentalModeFilter} data-on={rentalModeFilter || undefined} aria-label="Nightly or long stay" onChange={(e) => setRentalModeFilter(e.target.value)}><option value="">Nightly and long stay</option><option value="NIGHTLY">Nightly only</option><option value="LONG_STAY">Long stay only</option></select>
+          {/* Owner: type to search instead of scrolling a long list */}
+          <span className={css.owner} data-on={ownerFilter || undefined}>
+            <Users aria-hidden />
+            <input
+              role="combobox" aria-expanded={ownerMenuOpen} aria-controls="preview-owners" aria-label="Owner" placeholder={ownerMenuOpen ? "Name or email" : "Any owner"}
+              value={ownerMenuOpen ? ownerQuery : ownerFilter ? (selectedOwner ? selectedOwner.name || selectedOwner.email : "One owner") : ""}
+              onFocus={() => { setOwnerMenuOpen(true); setOwnerQuery(""); }} onBlur={() => window.setTimeout(() => setOwnerMenuOpen(false), 120)} onChange={(e) => setOwnerQuery(e.target.value)}
+            />
+            {ownerFilter ? <button type="button" aria-label="Clear owner" onMouseDown={(e) => e.preventDefault()} onClick={() => { setOwnerFilter(""); setOwnerQuery(""); }}><X aria-hidden /></button> : null}
+            {ownerMenuOpen ? (
+              <ul id="preview-owners" role="listbox">
+                {loadingOwners ? <li>Reading owners</li> : !owners.length ? <li>No owner matches</li> : owners.map((o) => (
+                  <li key={o.id} role="option" aria-selected={String(o.id) === ownerFilter} onMouseDown={(e) => { e.preventDefault(); setOwnerFilter(String(o.id)); setSelectedOwner(o); setOwnerMenuOpen(false); }}>
+                    <b>{o.name || o.email || "Name not set"}</b>{o.name && o.email ? <small>{o.email}</small> : null}
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+          </span>
+          {hasActiveFilters ? <button type="button" className={css.clear} onClick={clearFilters}>Clear</button> : null}
+          {loading && properties.length ? <Loader2 className={css.spin} aria-label="Reading" /> : null}
         </div>
-        </div>
+        {failed && properties.length ? <p className={css.told} role="alert">The next properties could not be read. <button type="button" className={css.clear} onClick={readAgain}>Try again</button></p> : null}
       </div>
 
       {/* Results */}
@@ -656,6 +418,8 @@ export default function PropertyPreviewsPage() {
         <div className="flex items-center justify-center gap-3 rounded-xl border border-solid border-slate-200 bg-white py-14 text-slate-500">
           <Loader2 className="h-5 w-5 animate-spin text-[#02665e]" /> Loading properties
         </div>
+      ) : failed && properties.length === 0 ? (
+        <PageProblem what="properties" title="The properties did not open" cause={failed} onRetry={readAgain} />
       ) : properties.length === 0 ? (
         <div className="rounded-xl border border-solid border-slate-200 bg-white px-6 py-14 text-center">
           <p className="m-0 text-[15px] font-semibold text-slate-900">No properties found</p>
@@ -681,7 +445,7 @@ export default function PropertyPreviewsPage() {
                 property.location?.district || property.district,
                 property.location?.regionName || property.regionName,
               ].filter(Boolean);
-              const location = locationParts.join(", ") || "—";
+              const location = locationParts.join(", ") || "Area not set";
 
               const primaryPhoto = (() => {
                 if (Array.isArray(property.photos)) {
@@ -779,27 +543,9 @@ export default function PropertyPreviewsPage() {
                             ))}
                           </div>
                         ) : (
-                          <span className="text-xs font-medium text-slate-500 uppercase">{property.type || "Property"}</span>
+                          <span className="text-xs font-medium text-slate-500">{PROPERTY_TYPES.find((t) => t.value === property.type)?.label ?? "Property"}</span>
                         )}
-                        <span
-                          className={`text-xs px-2 py-1 rounded-full flex-shrink-0 ${
-                            property.status === "PENDING"
-                              ? "bg-amber-100 text-amber-800"
-                              : property.status === "APPROVED"
-                                ? "bg-emerald-100 text-emerald-800"
-                                : property.status === "REJECTED"
-                                  ? "bg-red-100 text-red-800"
-                                  : property.status === "DRAFT"
-                                    ? "bg-gray-100 text-gray-800"
-                                    : property.status === "NEEDS_FIXES"
-                                      ? "bg-orange-100 text-orange-800"
-                                      : property.status === "SUSPENDED"
-                                        ? "bg-indigo-100 text-indigo-800"
-                                        : "bg-gray-100 text-gray-800"
-                          }`}
-                        >
-                          {property.status}
-                        </span>
+                        <span className={css.state} data-status={property.status}>{STATUS[property.status] ?? property.status}</span>
                       </div>
 
                       {isLongStay ? (

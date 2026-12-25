@@ -4,6 +4,7 @@ import QRCode from "qrcode";
 import {
   CHANNEL_TYPES,
   findPublishedChannelMatch,
+  readSubmittedContact,
   loadPublicVerificationPayload,
 } from "../lib/trustVerification.js";
 import { limitPublicTrustChannelVerify } from "../middleware/rateLimit.js";
@@ -71,13 +72,14 @@ router.post("/channel", limitPublicTrustChannelVerify as RequestHandler, (async 
     return res.status(404).json({ ok: false, error: "Not found" });
   }
 
-  const channelType = String(req.body?.channelType || "").trim().toUpperCase();
-  const value = String(req.body?.value || "").trim();
+  const asked = req.body?.channelType;
+  const channelType = typeof asked === "string" ? asked.trim().toUpperCase() : "";
   if (!(CHANNEL_TYPES as readonly string[]).includes(channelType)) {
     return res.status(400).json({ ok: false, error: "Choose a valid channel type." });
   }
-  if (!value || value.length > 500) {
-    return res.status(400).json({ ok: false, error: "Enter a valid channel value." });
+  const value = readSubmittedContact(channelType, req.body?.value);
+  if (!value) {
+    return res.status(400).json({ ok: false, code: "NOT_CHECKABLE", error: "Enter a valid channel value." });
   }
 
   try {

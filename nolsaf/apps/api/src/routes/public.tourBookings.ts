@@ -34,6 +34,7 @@ import { recordAgencyTourAttribution } from "../lib/salesAgencyTours.js";
 import { recordPortfolioTourBooking } from "../lib/salesDistributionTours.js";
 import { recordAcquisitionSource } from "../lib/acquisitionSource.js";
 import { publicOperatorProfile } from "../lib/operatorPackages.js";
+import { tourGuestExtras } from "../lib/tourGuestExtras.js";
 
 const router = Router();
 
@@ -415,7 +416,7 @@ router.post(
     const paymentAccessIssuedAt = new Date();
     const paymentAccessExpiresAt = new Date(paymentAccessIssuedAt.getTime() + PAYMENT_ACCESS_TOKEN_HOURS * 60 * 60 * 1000);
     const initialMetadata = {
-      ...safeObject(data.metadata),
+      ...tourGuestExtras(data.metadata),
       tourCancellationPolicy: {
         version: TOUR_CANCELLATION_POLICY_VERSION,
         graceHours: 24,

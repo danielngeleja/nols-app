@@ -6,6 +6,7 @@ import { notifyUser } from "../lib/notifications.js";
 import { isAdvanceRow, loadAdvanceTotalsFor, loadOperatorStanding } from "../lib/tourPayouts.js";
 import { checkAdvanceExposure, loadTourPayoutControls } from "../lib/tourPayoutControls.js";
 import { balanceAfterAdvances } from "../lib/tourPayoutPolicy.js";
+import { guestPaid, guestPaymentProblem } from "../lib/tourGuestPayment.js";
 import { BalanceFullyOffsetError, loadEligiblePayoutSource } from "../services/payouts/eligibility.js";
 import { settleBalanceByRecoveryOffset } from "../lib/tourRecoveryOffset.js";
 
@@ -210,6 +211,8 @@ router.get("/overview", async (req: any, res) => {
         netAmount,
         currency: booking.currency || "TZS",
         status,
+        // A payout can only come out of money the guest paid, so the desk says when none is recorded.
+        guestPaid: guestPaid(booking),
         paymentAccess: paymentAccessSnapshot(booking.metadata, booking.createdAt),
         paymentRef,
         rejectionReason,
@@ -289,6 +292,12 @@ router.post("/action", async (req: any, res) => {
       (booking as any).paidAt,
     );
     const actionReason = String(reason || "").trim();
+
+    // The operator is paid out of the traveller's money, so nothing moves forward without it.
+    const unpaid = action === "reject" ? null : guestPaymentProblem(booking);
+    if (unpaid) {
+      return res.status(409).json({ ok: false, error: `This payout is held: ${unpaid}.`, code: "GUEST_PAYMENT_MISSING" });
+    }
 
     if (action === "verify" && currentStatus !== "CLAIMED") {
       return res.status(400).json({ ok: false, error: "Only CLAIMED records can be verified" });
@@ -462,7 +471,7 @@ router.post("/advances/:advanceId/action", async (req: any, res) => {
 
     const row = await prisma.tourFinancialTransaction.findUnique({
       where: { id: advanceId },
-      select: { id: true, kind: true, status: true, amount: true, currency: true, metadata: true, booking: { select: { id: true, bookingCode: true, status: true, operatorAgentId: true } } },
+      select: { id: true, kind: true, status: true, amount: true, currency: true, metadata: true, booking: { select: { id: true, bookingCode: true, status: true, paymentStatus: true, paidAt: true, operatorAgentId: true } } },
     });
     if (!row || row.kind !== "PAYOUT" || !isAdvanceRow(row.metadata)) {
       return res.status(404).json({ ok: false, error: "Advance not found" });
@@ -477,6 +486,8 @@ router.post("/advances/:advanceId/action", async (req: any, res) => {
     if (action === "approve" && ["CANCELED", "CANCELLED", "REFUNDED"].includes(String(row.booking.status || "").toUpperCase())) {
       return res.status(409).json({ ok: false, error: "The booking is cancelled; reject this advance instead" });
     }
+    const unpaid = action === "reject" ? null : guestPaymentProblem(row.booking);
+    if (unpaid) return res.status(409).json({ ok: false, error: `This advance is held: ${unpaid}.`, code: "GUEST_PAYMENT_MISSING" });
     if (action === "approve") {
       const controls = await loadTourPayoutControls();
       const priorHistory = Array.isArray((row.metadata as any)?.history) ? (row.metadata as any).history : [];

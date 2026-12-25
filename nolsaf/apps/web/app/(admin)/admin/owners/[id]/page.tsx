@@ -7,8 +7,9 @@ import Image from "next/image";
 import { useParams, useSearchParams } from "next/navigation";
 import AdminRecordGate from "@/components/admin/AdminRecordGate";
 import { adminRefOrId, useAdminHref } from "@/lib/adminRecordRefs";
-import { BadgeCheck as BadgeCheckIcon, AlertTriangle, ArrowLeft, User, Building2, FileText, DollarSign, Mail, Phone, Calendar, CheckCircle2, XCircle, Clock, Eye, Shield, Ban, Copy, MapPin, ImageIcon, Bell, Send, X, History, Activity, Home, Search, ChevronLeft, ChevronRight, ArrowUpDown, ArrowUp, ArrowDown, FileX, RefreshCw, Check, ExternalLink, Radar, Wallet, Handshake, Briefcase, Users, Printer } from "lucide-react";
+import { BadgeCheck as BadgeCheckIcon, AlertTriangle, User, Building2, FileText, DollarSign, Calendar, CheckCircle2, XCircle, Clock, Eye, Shield, Ban, Copy, MapPin, ImageIcon, Bell, Send, X, History, Activity, Home, Search, ChevronLeft, ChevronRight, ArrowUpDown, ArrowUp, ArrowDown, FileX, RefreshCw, Check, ExternalLink, Radar, Handshake, Briefcase, Users } from "lucide-react";
 import VerifiedIcon from "@/components/VerifiedIcon";
+import OwnerHeader from "@/components/admin/owners/OwnerHeader";
 import OwnerLongStayCard from "@/components/admin/owners/OwnerLongStayCard";
 import OwnerAccountActivity from "@/components/admin/owners/OwnerAccountActivity";
 import OwnerPayoutPanel from "@/components/admin/owners/OwnerPayoutPanel";
@@ -814,64 +815,15 @@ function OwnerDetail({ ownerId }: { ownerId: number }) {
         </div>
       ) : null}
 
-      {/* Header: who this is, their standing, and what they have switched on */}
-      <header className="rounded-lg border border-solid border-[#12342f] bg-[#0b2420] text-white">
-        <div className="flex flex-col gap-4 p-4 sm:p-5 xl:flex-row xl:items-start xl:justify-between">
-          <div className="flex min-w-0 items-start gap-3">
-            <Link href="/admin/owners" title="Back to owners" aria-label="Back to owners"
-              className="grid h-9 w-9 shrink-0 place-items-center rounded-md border border-solid border-white/15 bg-white/[0.04] text-white/80 no-underline hover:bg-white/10 hover:text-white">
-              <ArrowLeft className="h-4 w-4" />
-            </Link>
-            <span className="grid h-12 w-12 shrink-0 place-items-center rounded-md bg-white/10 text-base font-bold text-white">
-              {String(owner.name || owner.email || "?").trim().split(/[\s@.]+/).filter(Boolean).slice(0, 2).map((w) => w[0]?.toUpperCase()).join("") || "?"}
-            </span>
-            <div className="min-w-0">
-              <p className="m-0 text-[11px] font-semibold uppercase tracking-[0.16em] text-emerald-300/80">Owner</p>
-              <h1 className="m-0 mt-0.5 truncate text-xl font-bold tracking-tight text-white sm:text-2xl">{owner.name ?? "Name not set"}</h1>
-              <p className="m-0 mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-white/60">
-                {owner.email ? <span className="inline-flex min-w-0 items-center gap-1.5"><Mail className="h-3.5 w-3.5 shrink-0" /><span className="truncate">{owner.email}</span></span> : null}
-                {owner.phone ? <span className="inline-flex items-center gap-1.5"><Phone className="h-3.5 w-3.5" />{owner.phone}</span> : null}
-                <span className="inline-flex items-center gap-1.5"><Calendar className="h-3.5 w-3.5" />Joined {fmtDay(owner.createdAt)}</span>
-              </p>
-              <div className="mt-2.5 flex flex-wrap items-center gap-2">
-                <span className={`inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-[12px] font-semibold ${owner.kycStatus === "APPROVED_KYC" ? "bg-emerald-400/15 text-emerald-200" : owner.kycStatus === "REJECTED_KYC" ? "bg-red-400/15 text-red-200" : owner.kycStatus === "PENDING_KYC" ? "bg-amber-400/15 text-amber-200" : "bg-white/10 text-white/70"}`}>
-                  <Shield className="h-3.5 w-3.5" />
-                  {owner.kycStatus === "APPROVED_KYC" ? "KYC approved" : owner.kycStatus === "REJECTED_KYC" ? "KYC rejected" : owner.kycStatus === "PENDING_KYC" ? "KYC pending" : "KYC not submitted"}
-                </span>
-                <span className={`inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-[12px] font-semibold ${owner.suspendedAt ? "bg-red-400/15 text-red-200" : "bg-emerald-400/15 text-emerald-200"}`}>
-                  {owner.suspendedAt ? <Ban className="h-3.5 w-3.5" /> : <CheckCircle2 className="h-3.5 w-3.5" />}
-                  {owner.suspendedAt ? "Suspended" : "Active"}
-                </span>
-                {/* A printable record of everything this owner did, for the
-                    case where they come back disputing a payment. */}
-                <Link href={recordHref("owner", ownerId, { suffix: "/statement" })} title="Open a printable statement for this owner"
-                  className="inline-flex items-center gap-1.5 rounded-md border border-solid border-white/15 bg-white/[0.04] px-2 py-1 text-[12px] font-semibold text-white/85 no-underline hover:bg-white/10 hover:text-white">
-                  <Printer className="h-3.5 w-3.5" /> Statement
-                </Link>
-              </div>
-            </div>
-          </div>
-
-          {/* What this owner actually has switched on, and since when */}
-          <dl className="m-0 grid min-w-0 grid-cols-1 overflow-hidden rounded-md border border-solid border-white/15 bg-white/[0.04] sm:grid-cols-2 xl:w-[30rem] xl:shrink-0">
-            <BandCapability
-              icon={<Radar className="h-3.5 w-3.5" aria-hidden />}
-              title="NRMS"
-              active={caps?.nrms.active ?? false}
-              headline={caps?.nrms.active ? (caps.nrms.activatedAt ? `Since ${fmtDay(caps.nrms.activatedAt)}` : "Date not recorded") : "Not activated"}
-              meta={caps ? `${caps.nrms.activeProperties} of ${caps.nrms.totalProperties} ${caps.nrms.totalProperties === 1 ? "property" : "properties"}` : null}
-            />
-            <BandCapability
-              icon={<Wallet className="h-3.5 w-3.5" aria-hidden />}
-              title="Payments"
-              active={caps?.payments.active ?? false}
-              headline={caps?.payments.active ? (caps.payments.activatedAt ? `Since ${fmtDay(caps.payments.activatedAt)}` : "Date not recorded") : caps?.payments.stage ? `In setup: ${prettyStage(caps.payments.stage)}` : "No payment method"}
-              meta={caps?.payments.merchantName ? [caps.payments.merchantName, caps.payments.providerName].filter(Boolean).join(" · ") : null}
-              divided
-            />
-          </dl>
-        </div>
-      </header>
+      {/* Who this is, and how far they have come */}
+      <OwnerHeader
+        statement={recordHref("owner", ownerId, { suffix: "/statement" })}
+        owner={{
+          name: owner.name, email: owner.email, phone: owner.phone, joined: fmtDay(owner.createdAt), suspended: Boolean(owner.suspendedAt), kyc: owner.kycStatus, places: owner._count?.properties ?? caps?.nrms.totalProperties ?? 0,
+          nrms: caps ? { active: caps.nrms.active, since: caps.nrms.activatedAt ? fmtDay(caps.nrms.activatedAt) : null, count: caps.nrms.activeProperties } : null,
+          payments: caps ? { active: caps.payments.active, since: caps.payments.activatedAt ? fmtDay(caps.payments.activatedAt) : null, stage: caps.payments.stage ? prettyStage(caps.payments.stage) : null, merchant: caps.payments.merchantName } : null,
+        }}
+      />
 
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_340px]">
         {/* Main Content */}
@@ -1621,25 +1573,6 @@ function MoneyCell({ label, value, sub, strong }: { label: string; value: string
       <dt className="truncate text-[11px] font-semibold text-slate-500">{label}</dt>
       <dd className={`m-0 mt-0.5 truncate text-base font-bold tabular-nums ${strong ? "text-[#02665e]" : "text-slate-900"}`} title={value}>{value}</dd>
       {sub ? <dd className="m-0 truncate text-[11px] text-slate-400">{sub}</dd> : null}
-    </div>
-  );
-}
-
-/** A capability on the dark header: on/off, since when, and a short detail. */
-function BandCapability({ icon, title, active, headline, meta, divided }: {
-  icon: React.ReactNode; title: string; active: boolean; headline: string; meta: string | null; divided?: boolean;
-}) {
-  return (
-    <div className={`min-w-0 px-4 py-3 ${divided ? "border-0 border-t border-solid border-white/10 sm:border-l sm:border-t-0" : ""}`}>
-      <dt className="flex items-center justify-between gap-2">
-        <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-white/55">{icon}{title}</span>
-        <span className={`inline-flex items-center gap-1.5 rounded px-1.5 py-0.5 text-[11px] font-semibold ${active ? "bg-emerald-400/15 text-emerald-200" : "bg-white/10 text-white/50"}`}>
-          <span className={`h-1.5 w-1.5 rounded-full ${active ? "bg-emerald-400" : "bg-white/30"}`} aria-hidden />
-          {active ? "Active" : "Off"}
-        </span>
-      </dt>
-      <dd className={`m-0 mt-1 truncate text-sm font-semibold ${active ? "text-white" : "text-white/75"}`}>{headline}</dd>
-      {meta ? <dd className="m-0 mt-0.5 truncate text-xs text-white/45" title={meta}>{meta}</dd> : null}
     </div>
   );
 }

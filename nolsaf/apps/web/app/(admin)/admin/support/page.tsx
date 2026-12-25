@@ -43,7 +43,7 @@ const QUEUES: Record<QueueKey, { label: string; who: string; href: string; Icon:
   twiga_active: { label: "Chats with an agent", who: "Conversations an admin is answering", href: "/admin/agents/ai", Icon: Headphones, waiting: false },
   cancellations: { label: "Cancellation requests", who: "Travellers waiting on a decision", href: "/admin/cancellations", Icon: Ban, waiting: true },
   tour_cases: { label: "Tour cases", who: "Open tour cancellations and disputes", href: "/admin/action-center", Icon: Route, waiting: true },
-  guest_codes: { label: "Check-in code requests", who: "Guests who could not get their code", href: "/admin/bookings/code-requests", Icon: KeyRound, waiting: true },
+  guest_codes: { label: "Waiting for a code", who: "Guests who could not get their code", href: "/admin/payment-cases", Icon: KeyRound, waiting: true },
   group_requests: { label: "Group stay requests", who: "New group requests not picked up", href: "/admin/group-stays/requests", Icon: Users, waiting: true },
 };
 
@@ -53,12 +53,12 @@ const PLAYBOOK: Guide[] = [
     topic: "Bookings",
     q: "A guest cannot find or use their check-in code",
     steps: [
-      "Open Check-in code requests. Requests that need review or where the guest was unreachable are listed first.",
+      "Open Waiting for a code. The guest who has waited longest is listed first, and the line breaks where they are stuck.",
       "Confirm the booking is paid and not cancelled before resending anything.",
       "If the code was voided by a cancellation, the guest needs a new booking, not a new code.",
     ],
-    href: "/admin/bookings/code-requests",
-    cta: "Code requests",
+    href: "/admin/payment-cases",
+    cta: "Waiting for a code",
   },
   {
     topic: "Cancellations",

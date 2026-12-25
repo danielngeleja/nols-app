@@ -204,7 +204,7 @@ export async function reconcileUnsettledPayments(now = new Date()): Promise<Unse
         target,
         amount,
         stuckMinutes: Math.round(stuckForMs / 60_000),
-        actionUrl: "/admin/payments",
+        actionUrl: "/admin/payments?view=lost",
       }).catch(() => { /* alerting must never break the loop */ });
       result.escalated++;
       console.error(

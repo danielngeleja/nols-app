@@ -11,6 +11,7 @@ import { invalidateOwnerReports } from "../lib/cache.js";
 import { getEffectiveCommissionPercent, resolveOwnerPayoutAmount, extractOwnerPayoutFromAccommodationGross } from "../lib/accommodationPayout.js";
 import { notifyAdmins } from "../lib/notifications.js";
 import { validateBookingCode, markBookingCodeAsUsed } from "../lib/bookingCodeService.js";
+import { saveCodeTry, windowTry } from "../lib/bookingDoor.js";
 import { getBookingValidationWindowStatus } from "../lib/bookingValidationWindow.js";
 import { claimRequiresWithdrawal, USE_WITHDRAW_RESPONSE } from "../services/payouts/release.js";
 import {
@@ -247,6 +248,7 @@ const validateBooking: RequestHandler = async (req, res) => {
   // the guest-held check-in code. A code-bearing QR is equivalent to entry.
   let booking: any | null = null;
   let validationError: string | null = null;
+  let closedBookingId: number | null = null;
   let mode: "CODE" | "QR" = "CODE";
 
   if (raw.startsWith("{")) {
@@ -255,6 +257,7 @@ const validateBooking: RequestHandler = async (req, res) => {
       const parsed = JSON.parse(raw);
       const presented = presentedCheckinCode(raw);
       const validation = presented ? await validateBookingCode(presented, ownerId, true) : null;
+      closedBookingId = validation?.closedBookingId ?? null;
       if (validation?.valid && validation.booking &&
           (!parsed?.bookingId || Number(parsed.bookingId) === validation.booking.id)) booking = validation.booking;
       else validationError = "This QR does not contain a valid guest check-in code. Ask the guest to present their code.";
@@ -267,6 +270,7 @@ const validateBooking: RequestHandler = async (req, res) => {
     // Use the booking code service to validate
     // Allow USED codes so owners can still preview details (button will be disabled).
     const validation = normalizedCode ? await validateBookingCode(normalizedCode, ownerId, true) : { valid: false, error: "Invalid booking code" };
+    closedBookingId = validation.closedBookingId ?? null;
     if (!validation.valid || !validation.booking) {
       validationError = validation.error || "Invalid or expired code";
     } else {
@@ -276,6 +280,7 @@ const validateBooking: RequestHandler = async (req, res) => {
 
   if (!booking) {
     const attempt = await recordBookingCodeFailure(ownerId);
+    saveCodeTry(req, closedBookingId ? "CLOSED" : attempt.locked ? "LOCKED" : "WRONG", closedBookingId);
     if (attempt.locked) {
       const retryAfterSeconds = Math.max(1, Math.ceil((attempt.remainingMs ?? 0) / 1000));
       return (res as Response).status(429).json({
@@ -368,6 +373,8 @@ const validateBooking: RequestHandler = async (req, res) => {
     }
   }
 
+  saveCodeTry(req, windowTry(booking.checkIn, booking.checkOut) ?? (codeStatus === "USED" ? "USED" : nrms?.roomAssignmentRequired ? "NO_ROOM" : "READY"), booking.id);
+
   return (res as Response).json({ ok: true, details, eligibility, nrms });
 };
 router.post("/validate", validateBooking);
@@ -427,6 +434,7 @@ const confirmCheckin: RequestHandler = async (req, res) => {
   const proof = await validateBookingCode(presentedCode, r.user!.id, true);
   if (!proof.valid || proof.booking?.id !== booking.id) {
     const attempt = await recordBookingCodeFailure(r.user!.id);
+    saveCodeTry(req, attempt.locked ? "LOCKED" : "WRONG", booking.id);
     return (res as Response).status(attempt.locked ? 429 : 400).json({
       error: attempt.locked
         ? "Too many invalid booking code attempts. Validation is locked for 5 minutes."
@@ -438,6 +446,8 @@ const confirmCheckin: RequestHandler = async (req, res) => {
   // Enforce policy: validation only allowed within check-in/check-out date window.
   const windowStatus = getBookingValidationWindowStatus(new Date(booking.checkIn), new Date(booking.checkOut), new Date());
   if (!windowStatus.canValidate) {
+    const refused = windowTry(booking.checkIn, booking.checkOut);
+    if (refused) saveCodeTry(req, refused, booking.id);
     return (res as Response).status(400).json({ error: windowStatus.reason });
   }
 
@@ -453,6 +463,7 @@ const confirmCheckin: RequestHandler = async (req, res) => {
   if (booking.property.nrmsActivatedAt) {
     const room = await nrmsRoomAssignment(booking.id);
     if (room.required) {
+      saveCodeTry(req, "NO_ROOM", booking.id);
       return (res as Response).status(409).json({
         error: "Assign a specific room to every booked room before validating check-in.",
         code: "ROOM_ASSIGNMENT_REQUIRED",

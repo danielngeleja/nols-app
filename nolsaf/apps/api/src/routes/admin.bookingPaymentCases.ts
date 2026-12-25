@@ -9,6 +9,7 @@ import { bookingPaymentCaseReference, resolveBookingPaymentCaseReference } from 
 import { maskPhone } from "../lib/guestCodeRequests.js";
 import { deliverBookingCaseConfirmation } from "../lib/bookingPaymentCaseDelivery.js";
 import { paidInvoiceForRepair, paymentCaseEvidenceState, verifiedSuccessForRepair } from "../lib/bookingPaymentCase.js";
+import { placeCase } from "../lib/codeQueue.js";
 import { expectedInvoicePaymentAmount, isPaymentAmountWithinTolerance } from "../lib/paymentAmount.js";
 import { confirmNoLsafBooking, MARKETPLACE_CONNECT_TX_OPTIONS, NoLsafInventoryConflictError } from "../lib/nolsafMarketplaceNrms.js";
 import { generateBookingCodeForBooking } from "../lib/bookingCodeService.js";
@@ -21,7 +22,7 @@ const router = Router();
 router.use(requireAuth as RequestHandler, requireRole("ADMIN") as RequestHandler);
 const db = prisma as any;
 
-const bookingInclude = {
+export const bookingInclude = {
   property: { select: { title: true, owner: { select: { phone: true } } } },
   user: { select: { id: true, name: true, email: true } },
   code: { select: { status: true, generatedAt: true, issuedAt: true, usedAt: true } },
@@ -38,7 +39,7 @@ const bookingInclude = {
   },
 } as const;
 
-function describeCase(row: any, detail = false) {
+export function describeCase(row: any, detail = false) {
   const booking = row.booking;
   const evidenceState = paymentCaseEvidenceState(booking);
   return {
@@ -50,6 +51,7 @@ function describeCase(row: any, detail = false) {
     updatedAt: row.updatedAt,
     resolvedAt: row.resolvedAt,
     evidenceState,
+    ...placeCase({ status: row.status, resolution: row.resolution, updatedAt: row.updatedAt, checkOut: booking.checkOut }, evidenceState),
     booking: {
       adminReference: adminBookingReference(booking.id),
       customerReference: customerBookingReference(booking.id),

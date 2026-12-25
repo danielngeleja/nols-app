@@ -409,6 +409,16 @@ export const limitOtpSend = rateLimit({
   },
 });
 
+/** Passkey sign-in: each start is remembered for a few minutes, so starts are capped. Wide, as many phones share one address. */
+export const limitPasskeyLogin = rateLimit({
+  windowMs: 5 * 60_000,
+  limit: 100,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: "Too many attempts. Please wait before trying again." },
+  keyGenerator: (req) => `passkey-login:${req.ip || req.socket.remoteAddress || "unknown"}`,
+});
+
 // Rate limiter for the forgot-password account existence check. Keyed by IP
 // (not destination) so a caller cannot enumerate accounts by rotating
 // phone numbers or emails.

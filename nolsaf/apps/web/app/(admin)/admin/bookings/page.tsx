@@ -1,860 +1,171 @@
 "use client";
-import { FileClock as IcDraft, BadgeCheck as IcPaid, BedDouble as IcIn, DoorOpen as IcOut, Ban as IcCancel, ChevronRight as IcNext } from "lucide-react";
-import { useEffect, useRef, useState, type ReactElement } from "react";
-import Link from "next/link";
-import { Calendar, CheckCircle2, ChevronDown, ChevronUp, ChevronsUpDown, Clock, CreditCard, Eye, Landmark, LogIn, LogOut, Search, Smartphone, X, XCircle } from "lucide-react";
-import { StatusBadge } from "@/components/ui/StatusBadge";
-import TableRow from "@/components/TableRow";
-import DatePicker from "@/components/ui/DatePicker";
-import axios from "axios";
-import type { Socket } from "socket.io-client";
-import { io } from "socket.io-client";
 
-// Use same-origin for HTTP calls so Next.js rewrites proxy to the API
-const api = axios.create({ baseURL: "" });
-function authify() {}
+// Bookings: who needs an admin comes first. A row opens in place and shows how
+// the guest and the owner met at the door.
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import { Ban, BedDouble, Calendar, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, CircleCheck, Clock, DoorOpen, Search, Wallet, X, type LucideIcon } from "lucide-react";
+import DatePicker from "@/components/ui/DatePicker";
+import PageProblem from "@/components/ui/PageProblem";
+import Door, { Keys, type DoorPerson } from "@/components/bookings/Door";
+import apiClient from "@/lib/apiClient";
+import Pulse, { type Moment } from "@/components/bookings/Pulse";
+import { useSocket } from "@/hooks/useSocket";
+import { dayWords, doorInWords, type Door as DoorFacts } from "@/lib/bookingDoor";
+import css from "./bookings.module.css";
 
 type Row = {
-  id: number;
-  /** Opaque id for the booking URL. */
-  reference?: string;
-  status: string;
-  checkIn: string;
-  checkOut: string;
-  guestName?: string | null;
-  guestPhone?: string | null;
-  roomCode?: string | null;
-  totalAmount: number;
-  property: { id: number; title: string; ownerId: number; regionName?: string | null; city?: string | null };
-  code?: { id: number; code: string; status: string; generatedAt?: string | null; usedAt?: string | null; usedByOwner?: boolean | null } | null;
-  user?: { id: number; name?: string | null; email?: string | null; phone?: string | null } | null;
-  payment?: { amount?: number | null; paidAt?: string | null; method?: string | null } | null;
-  invoice?: { id: number; status?: string | null; total?: number | null; paidAt?: string | null; createdAt?: string | null } | null;
-  createdAt?: string | null;
-  draftExpiresAt?: string | null;
-  draftExpiryStatus?: "ACTIVE" | "EXPIRED" | null;
-  attemptState?: "ABANDONED" | "AWAITING_PAYMENT" | "EXPIRED_UNPAID" | "PAYMENT_PROCESSING" | "PAYMENT_REVIEW" | null;
-  attemptNeedsReview?: boolean;
+  id: number; reference: string; status: string; checkIn: string; checkOut: string; totalAmount: number | string;
+  guestName?: string | null; guestPhone?: string | null; attemptState?: string | null; door?: DoorFacts;
+  property?: { title: string; city?: string | null; regionName?: string | null; owner?: DoorPerson | null } | null;
+  user?: DoorPerson | null;
 };
+type Tab = "NEEDS" | "CHECKED_IN" | "CONFIRMED" | "CHECKED_OUT" | "DRAFT" | "CANCELED" | "ANY";
+type Sort = "new" | "arrival" | "leaving";
+const TABS: Array<[Tab, string]> = [["NEEDS", "Needs you"], ["CHECKED_IN", "In the room"], ["CONFIRMED", "Waiting"], ["CHECKED_OUT", "Left"], ["DRAFT", "Not paid"], ["CANCELED", "Cancelled"], ["ANY", "All"]];
+const EMPTY: Record<Tab, string> = { NEEDS: "Nothing needs you now", CHECKED_IN: "Nobody is in a room now", CONFIRMED: "Nobody is waiting to arrive", CHECKED_OUT: "Nobody has left yet", DRAFT: "Everyone paid", CANCELED: "Nothing was cancelled", ANY: "No bookings yet" };
+const SIZE = 15;
+/** What matters first in each tab, until the admin picks an order. */
+const usual = (tab: Tab): Sort => (tab === "CONFIRMED" ? "arrival" : tab === "CHECKED_IN" ? "leaving" : "new");
+const countOf = (counts: Record<string, number>, tab: Tab) => { const n = (key: string) => Number(counts[key]) || 0; return tab === "CHECKED_IN" ? n("CHECKED_IN") + n("PENDING_CHECKIN") : tab === "ANY" ? ["CONFIRMED", "CHECKED_IN", "PENDING_CHECKIN", "CHECKED_OUT", "CANCELED", "DRAFT"].reduce((sum, key) => sum + n(key), 0) : n(tab); };
+const iconOf = (row: Row): LucideIcon => (row.door?.need ? CircleAlert : row.status === "CHECKED_IN" ? BedDouble : row.status === "CHECKED_OUT" ? DoorOpen : row.status === "NEW" ? Wallet : row.status.startsWith("CANCEL") ? Ban : Clock);
+const tsh = (value: number | string) => `TSh ${Math.round(Number(value) || 0).toLocaleString("en-US")}`;
 
-function attemptLabel(row: Row, now: number): string {
-  if (row.attemptState === "PAYMENT_REVIEW") return "Payment needs review";
-  if (row.attemptState === "PAYMENT_PROCESSING") return row.attemptNeedsReview ? "Processing overdue" : "Payment processing";
-  if (row.attemptState === "EXPIRED_UNPAID") return "Expired unpaid";
-  if (row.attemptState === "ABANDONED") return "No payment started";
-  const remaining = row.draftExpiresAt ? new Date(row.draftExpiresAt).getTime() - now : null;
-  return remaining != null && remaining > 0 ? `Awaiting · ${formatCountdown(remaining)}` : "Awaiting payment";
+function BookingRow({ row, open, onToggle }: { row: Row; open: boolean; onToggle: () => void }) {
+  const Icon = iconOf(row), name = row.guestName || row.user?.name || "Guest not named", place = row.property?.title ?? "Property removed";
+  const guest = { name: row.guestName || row.user?.name || null, phone: row.guestPhone || row.user?.phone || null, email: row.user?.email || null };
+  const off = row.status === "NEW" || row.status.startsWith("CANCEL");
+  return (
+    <li data-open={open || undefined}>
+      <button type="button" className={css.row} aria-expanded={open} onClick={onToggle}>
+        <i className={css.icon} data-look={row.door?.need ? "need" : off ? "off" : undefined} aria-hidden><Icon /></i>
+        <b className={css.guest}>{name}</b>
+        <span className={css.place}>{place}</span>
+        <span className={css.stay}>{dayWords(row.checkIn)} to {dayWords(row.checkOut)}</span>
+        <span className={css.money}>{tsh(row.totalAmount)}</span>
+        <b className={css.now} data-look={row.door?.need ? "need" : undefined}>{doorInWords(row)}</b>
+        <span className={css.tries}><Keys door={row.door} /></span>
+        <ChevronDown className={css.turn} aria-hidden />
+      </button>
+      {open ? (
+        <div className={css.opened}>
+          <Door stay={row} guest={guest} owner={row.property?.owner ?? { name: null, phone: null, email: null }} place={place} />
+          <Link href={`/admin/bookings/${encodeURIComponent(row.reference)}`} className={css.full}>Full record<ChevronRight aria-hidden /></Link>
+        </div>
+      ) : null}
+    </li>
+  );
 }
-
-function attemptColors(row: Row): [string, string] {
-  if (row.attemptState === "PAYMENT_REVIEW" || row.attemptNeedsReview) return ["#fff7ed", "#c2410c"];
-  if (row.attemptState === "EXPIRED_UNPAID") return ["#fef2f2", "#dc2626"];
-  if (row.attemptState === "PAYMENT_PROCESSING") return ["#eef2ff", "#4f46e5"];
-  return ["#faf5ff", "#9333ea"];
-}
-
-/** Format remaining ms as a compact countdown, e.g. "11h 04m" or "07m 12s". */
-function formatCountdown(ms: number): string {
-  const total = Math.max(0, Math.floor(ms / 1000));
-  const h = Math.floor(total / 3600);
-  const m = Math.floor((total % 3600) / 60);
-  const s = total % 60;
-  if (h > 0) return `${h}h ${String(m).padStart(2, "0")}m`;
-  return `${m}m ${String(s).padStart(2, "0")}s`;
-}
-
-// Column presets for each filter button. Keys correspond to the status value used
-// in the status buttons ('' means All). These are the column keys used by
-// the table renderer below.
-const COLUMN_PRESETS: Record<string, string[]> = {
-    "": [
-      "bookingCode",
-      "guestName",
-      "owner",
-      "region",
-      "propertyRoom",
-      "amountPaid",
-      "status",
-      "checkIn",
-      "checkOut",
-      "nights",
-      "actions",
-    ],
-    DRAFT: [
-      "bookingCode",
-      "guestName",
-      "contact",
-      "propertyRoom",
-      "amountPaid",
-      "draftStatus",
-      "invoiceCreated",
-      "actions",
-    ],
-    CONFIRMED: [
-      "bookingCode",
-      "guestName",
-      "owner",
-      "propertyRoom",
-      "amountPaid",
-      "status",
-      "checkIn",
-      "checkOut",
-      "nights",
-      "actions",
-    ],
-    CHECKED_IN: [
-      "bookingCode",
-      "guestName",
-      "owner",
-      "propertyRoom",
-      "roomNumber",
-      "codeUsed",
-      "checkIn",
-      "checkOut",
-      "nights",
-      "status",
-      "actions",
-    ],
-    CHECKED_OUT: [
-      "bookingCode",
-      "guestName",
-      "owner",
-      "propertyRoom",
-      "checkIn",
-      "checkOut",
-      "nights",
-      "amountPaid",
-      "actions",
-    ],
-    CANCELED: [
-      "bookingCode",
-      "guestName",
-      "owner",
-      "propertyRoom",
-      "cancelledAt",
-      "cancelReason",
-      "amountRefunded",
-      "actions",
-    ],
-};
 
 export default function AdminBookingsPage() {
-  const [status, setStatus] = useState<string>("");
-  const [visibleColumns, setVisibleColumns] = useState<string[]>([]);
-  const [date, setDate] = useState<string | string[]>("");
-  const [q, setQ] = useState("");
-  const [list, setList] = useState<Row[]>([]);
-  const [loading, setLoading] = useState(true);
-  const socketRef = useRef<Socket | null>(null);
-  const searchRef = useRef<HTMLInputElement | null>(null);
-  const [pickerAnim, setPickerAnim] = useState(false);
-  const [pickerOpen, setPickerOpen] = useState(false);
+  const [tab, setTab] = useState<Tab | null>(null);
   const [counts, setCounts] = useState<Record<string, number>>({});
-  const [openIds, setOpenIds] = useState<Record<number, boolean>>({});
-  const [sortCol, setSortCol] = useState<string>('');
-  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
-  const [currentPage, setCurrentPage] = useState(1);
-  const [nowTick, setNowTick] = useState(() => Date.now());
-  const pageSize = 10;
+  const [typed, setTyped] = useState("");
+  const [q, setQ] = useState("");
+  const [dates, setDates] = useState<string[]>([]);
+  const [picking, setPicking] = useState(false);
+  const [moment, setMoment] = useState<Moment | null>(null);
+  const [beat, setBeat] = useState(0);
+  const [chosen, setChosen] = useState<Sort | null>(null);
+  const [page, setPage] = useState(1);
+  const [data, setData] = useState<{ rows: Row[]; total: number } | null>(null);
+  const [failed, setFailed] = useState<unknown>(null);
+  const [busy, setBusy] = useState(true);
+  const [open, setOpen] = useState<number | null>(null);
+  const asked = useRef(0);
+  const { socket } = useSocket("admin-bookings", { enabled: true, joinDriverRoom: false });
+  const sort = chosen ?? (tab ? usual(tab) : "new");
+  const [from, to] = [dates[0], dates[dates.length - 1]];
 
-  // Live countdown clock — only ticks while the Draft tab is open.
-  useEffect(() => {
-    if (status !== 'DRAFT') return;
-    setNowTick(Date.now());
-    const t = window.setInterval(() => setNowTick(Date.now()), 1000);
-    return () => window.clearInterval(t);
-  }, [status]);
-
-  function sortToggle(col: string) {
-    if (sortCol === col) setSortDir(d => d === 'asc' ? 'desc' : 'asc');
-    else { setSortCol(col); setSortDir('asc'); }
-  }
-
-  function toggleMobile(id: number) {
-    setOpenIds((p) => ({ ...(p || {}), [id]: !p[id] }));
-  }
-
-  // initialize visible columns from the 'all' preset
-  useEffect(() => {
-    // try to restore from URL params (deep-linking). If not present, fall back
-    // to the default 'all' preset.
-    try {
-      const url = new URL(window.location.href);
-      const filterParam = url.searchParams.get("filter");
-      const colsParam = url.searchParams.get("cols");
-      if (filterParam) {
-        const mapped = filterParam === "all" ? "" : filterParam;
-        setStatus(mapped);
-      }
-      if (colsParam) {
-        const parts = colsParam.split(",").map((s) => s.trim()).filter(Boolean);
-        if (parts.length > 0) setVisibleColumns(parts);
-        else setVisibleColumns(COLUMN_PRESETS[""]);
-      } else {
-        setVisibleColumns(COLUMN_PRESETS[""]);
-      }
-    } catch (e) {
-      setVisibleColumns(COLUMN_PRESETS[""]);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+  const loadCounts = useCallback(async () => {
+    try { const { data: got } = await apiClient.get("/api/admin/bookings/counts"); setCounts(got ?? {}); return (got ?? {}) as Record<string, number>; } catch { return null; }
   }, []);
-
-  // try to fetch counts for bookings per status (best-effort)
-  useEffect(() => {
-    (async () => {
-      try {
-        const r = await api.get('/api/admin/bookings/counts');
-        if (r?.data) setCounts(r.data as Record<string, number>);
-      } catch (e) {
-        // ignore if not available
-      }
-    })();
-  }, []);
-
-  async function load() {
-    setLoading(true);
+  const load = useCallback(async () => {
+    if (!tab) return;
+    const mine = ++asked.current;
+    setBusy(true);
     try {
-      const r = await api.get("/api/admin/bookings", {
-        params: { status, date: Array.isArray(date) ? date.join(',') : date, q, page: 1, pageSize: 40 },
-      });
-      const items = (r.data as { items: Row[] })?.items ?? [];
-      setList(items);
-    } catch (err) {
-      console.error('Failed to load bookings', err);
-      setList([]);
-    } finally {
-      setLoading(false);
-    }
-  }
+      const { data: got } = await apiClient.get("/api/admin/bookings", { params: { status: tab, q: q || undefined, start: from, end: to, when: moment ?? undefined, sort, page, pageSize: SIZE, door: 1 } });
+      if (mine !== asked.current) return;
+      setData({ rows: got?.items ?? [], total: Number(got?.total) || 0 }); setFailed(null);
+      // The last one on this page was settled: step back instead of showing an empty page.
+      if (page > 1 && !got?.items?.length) setPage(page - 1);
+    } catch (cause) { if (mine === asked.current) setFailed(cause); }
+    finally { if (mine === asked.current) setBusy(false); }
+  }, [tab, q, from, to, moment, sort, page]);
 
-  async function fetchCounts() {
-    try {
-      const r = await api.get('/api/admin/bookings/counts');
-      if (r?.data) setCounts(r.data as Record<string, number>);
-    } catch (e) {
-      // ignore failures
-    }
-  }
-
-  // initial load + socket attach
+  // The address bar keeps the tab. Without one, the page opens on whoever needs help.
   useEffect(() => {
-    authify();
-    load();
-
-    // Use direct API URL for Socket.IO in browser to ensure WebSocket works in dev
-    const url = typeof window !== 'undefined'
-      ? (process.env.NEXT_PUBLIC_SOCKET_URL || "http://127.0.0.1:4000")
-      : (process.env.NEXT_PUBLIC_SOCKET_URL || process.env.NEXT_PUBLIC_API_URL || "");
-
-    const s = io(url, {
-      transports: ["websocket"],
-      autoConnect: true,
-      reconnection: true,
-      reconnectionAttempts: 10,
-      withCredentials: true,
-    });
-
-    socketRef.current = s;
-
-    // Live refresh on important events (reload list + counts)
-    const refresh = () => {
-      // fire-and-forget
-      load().catch(() => {});
-      fetchCounts().catch(() => {});
-    };
-    s.on("connect", () => {
-      // console.debug("socket connected", s.id);
-    });
-    s.on("disconnect", () => {
-      // console.debug("socket disconnected");
-    });
-
-    // Emitted by backend in admin.bookings.ts
-    s.on("admin:code:generated", refresh);
-    s.on("admin:code:voided", refresh);
-
-    // If your API emits general booking changes, react to them too
-    s.on("booking.changed", refresh);
-
-    return () => {
-      s.off("admin:code:generated", refresh);
-      s.off("admin:code:voided", refresh);
-      s.off("booking.changed", refresh);
-      s.disconnect();
-      socketRef.current = null;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  // reload when filters change
+    const kept = new URLSearchParams(window.location.search).get("filter"), known = kept === "all" ? "ANY" : TABS.find(([key]) => key === kept)?.[0];
+    if (known) setTab(known);
+    void loadCounts().then((got) => { if (!known) setTab(got && countOf(got, "NEEDS") > 0 ? "NEEDS" : "ANY"); });
+  }, [loadCounts]);
+  useEffect(() => { void load(); }, [load]);
+  useEffect(() => { const wait = setTimeout(() => { setQ(typed.trim()); setPage(1); }, 300); return () => clearTimeout(wait); }, [typed]);
   useEffect(() => {
-    setCurrentPage(1);
-    load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [status, date, q]);
+    if (!socket) return;
+    const refresh = () => { void load(); void loadCounts(); setBeat((n) => n + 1); }, events = ["admin:code:generated", "admin:code:voided", "booking.changed"];
+    events.forEach((name) => socket.on(name, refresh));
+    return () => events.forEach((name) => socket.off(name, refresh));
+  }, [socket, load, loadCounts]);
 
-  useEffect(() => {
-    setCurrentPage(1);
-  }, [sortCol, sortDir]);
-
-  // when status changes, pick the corresponding column preset and update URL
-  useEffect(() => {
-    const preset = COLUMN_PRESETS[status ?? ""] ?? COLUMN_PRESETS[""];
-    setVisibleColumns(preset);
-
-    try {
-      const url = new URL(window.location.href);
-      url.searchParams.set("filter", status || "all");
-      url.searchParams.set("cols", preset.join(","));
-      window.history.replaceState({}, "", url.toString());
-    } catch (e) {
-      // ignore on SSR or if URL APIs are not available
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [status]);
-
-  const sortedList = !sortCol ? list : [...list].sort((a, b) => {
-    let av: string | number = 0, bv: string | number = 0;
-    if (sortCol === 'bookingCode') { av = a.id; bv = b.id; }
-    else if (sortCol === 'guestName') { av = (a.guestName ?? '').toLowerCase(); bv = (b.guestName ?? '').toLowerCase(); }
-    else if (sortCol === 'amountPaid') { av = a.totalAmount; bv = b.totalAmount; }
-    else if (sortCol === 'checkIn') { av = a.checkIn; bv = b.checkIn; }
-    else if (sortCol === 'checkOut') { av = a.checkOut; bv = b.checkOut; }
-    else if (sortCol === 'nights') { av = +new Date(a.checkOut) - +new Date(a.checkIn); bv = +new Date(b.checkOut) - +new Date(b.checkIn); }
-    return av < bv ? (sortDir === 'asc' ? -1 : 1) : av > bv ? (sortDir === 'asc' ? 1 : -1) : 0;
-  });
-
-  const totalPages = Math.max(1, Math.ceil(sortedList.length / pageSize));
-  const safePage = Math.min(currentPage, totalPages);
-  const startIndex = (safePage - 1) * pageSize;
-  const endIndex = startIndex + pageSize;
-  const pagedList = sortedList.slice(startIndex, endIndex);
+  const go = (next: Tab) => {
+    setTab(next); setPage(1); setOpen(null); setChosen(null); setMoment(null); setData(null);
+    const url = new URL(window.location.href); url.searchParams.set("filter", next === "ANY" ? "all" : next); url.searchParams.delete("cols"); window.history.replaceState({}, "", url.toString());
+  };
+  const see = (next: Moment) => { if (moment === next) { go("ANY"); return; } go(next === "leaving" ? "CHECKED_IN" : "CONFIRMED"); setTyped(""); setQ(""); setDates([]); setMoment(next); };
+  const pages = Math.max(1, Math.ceil((data?.total ?? 0) / SIZE)), narrowed = Boolean(q || from || moment);
+  const clear = () => { setTyped(""); setQ(""); setDates([]); setMoment(null); setPage(1); };
 
   return (
-    <>
-      {/* ── Lifecycle band: the booking journey, each stage filters the list ── */}
-      {(() => {
-        const c = (k: string) => counts[k] ?? 0;
-        const inHouse = c("CHECKED_IN") + c("PENDING_CHECKIN");
-        const paid = c("CONFIRMED") + inHouse + c("CHECKED_OUT") + c("CANCELED");
-        const stages: Array<{ value: string; label: string; hint: string; n: number; Icon: typeof IcPaid; dot: string; dashed?: boolean }> = [
-          { value: "DRAFT", label: "Payment attempts", hint: "Unpaid and unresolved", n: c("DRAFT"), Icon: IcDraft, dot: "bg-violet-300", dashed: true },
-          { value: "CONFIRMED", label: "Validated", hint: "Paid, waiting to arrive", n: c("CONFIRMED"), Icon: IcPaid, dot: "bg-emerald-300" },
-          { value: "CHECKED_IN", label: "In house", hint: "Checked in or arriving", n: inHouse, Icon: IcIn, dot: "bg-amber-300" },
-          { value: "CHECKED_OUT", label: "Checked out", hint: "Stay completed", n: c("CHECKED_OUT"), Icon: IcOut, dot: "bg-sky-300" },
-        ];
-        const verdict = !Object.keys(counts).length
-          ? "Reading bookings…"
-          : `${paid} stay ${paid === 1 ? "record" : "records"}: ${inHouse} in house now, ${c("CONFIRMED")} waiting to arrive, ${c("CHECKED_OUT")} completed and ${c("CANCELED")} cancelled.`;
-        return (
-          <section className="relative overflow-hidden rounded-2xl border border-solid border-emerald-950/60 bg-[#0b2420] px-5 py-5 text-white sm:px-6" aria-label="Bookings overview">
-            <div className="pointer-events-none absolute inset-0" aria-hidden style={{ background: "radial-gradient(680px circle at 6% -30%, rgba(52,211,153,0.16), transparent 60%)" }} />
-            <div className="relative">
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div className="min-w-0">
-                  <p className="m-0 text-[11px] font-semibold uppercase tracking-[0.14em] text-emerald-200/70">Owners · Bookings</p>
-                  <h1 className="m-0 mt-2 text-2xl font-bold tracking-tight">Bookings</h1>
-                  <p className="m-0 mt-1.5 max-w-2xl text-sm leading-6 text-emerald-50/75">
-                    {verdict}
-                    {c("DRAFT") > 0 ? <span className="text-violet-200"> {c("DRAFT")} payment {c("DRAFT") === 1 ? "attempt is" : "attempts are"} tracked separately.</span> : null}
-                  </p>
-                </div>
-                <div className="flex flex-wrap gap-2">
-                <Link href="/admin/payment-cases" className="inline-flex h-9 items-center rounded-lg border border-solid border-amber-300/30 bg-amber-300/10 px-3 text-xs font-semibold text-amber-100 no-underline hover:bg-amber-300/20">Payment and code cases</Link>
-                <button
-                  type="button"
-                  onClick={() => setStatus("")}
-                  aria-pressed={status === ""}
-                  className={`inline-flex h-9 cursor-pointer items-center gap-2 rounded-lg border border-solid px-3 text-xs font-semibold transition ${status === "" ? "border-emerald-300/50 bg-emerald-300/15 text-white" : "border-white/10 bg-white/[0.06] text-emerald-50/75 hover:bg-white/[0.12] hover:text-white"}`}
-                >
-                  All stays <span className="rounded-md bg-white/10 px-1.5 py-px tabular-nums">{paid}</span>
-                </button>
-                </div>
-              </div>
+    <div className={css.page}>
+      <header className={css.head}>
+        <h1>Bookings</h1>
+        <Pulse chosen={moment} onChoose={see} beat={beat} />
+        <Link href="/admin/payment-cases">Waiting for a code<ChevronRight aria-hidden /></Link>
+      </header>
 
-              {/* The journey: draft, paid, in house, done. Cancelled sits apart. */}
-              <div className="mt-5 flex flex-col gap-2 lg:flex-row lg:items-stretch">
-                <ol className="m-0 grid flex-1 list-none grid-cols-2 gap-2 p-0 md:grid-cols-4">
-                  {stages.map((st, i) => {
-                    const on = status === st.value;
-                    const share = paid > 0 && !st.dashed ? Math.round((st.n / paid) * 100) : null;
-                    return (
-                      <li key={st.value} className="relative min-w-0">
-                        <button
-                          type="button"
-                          onClick={() => setStatus(on ? "" : st.value)}
-                          aria-pressed={on}
-                          title={on ? "Show all bookings" : `Show ${st.label.toLowerCase()} bookings`}
-                          className={`flex h-full w-full cursor-pointer flex-col rounded-xl border-0 px-3.5 py-3 text-left transition ${
-                            on
-                              ? "bg-emerald-300/[0.16] shadow-[inset_0_0_0_1px_rgba(110,231,183,0.5)]"
-                              : st.dashed
-                                ? "bg-transparent shadow-[inset_0_0_0_1px_rgba(196,181,253,0.25)] hover:bg-white/[0.05]"
-                                : "bg-white/[0.05] shadow-[inset_0_0_0_1px_rgba(255,255,255,0.07)] hover:bg-white/[0.09]"
-                          }`}
-                        >
-                          <span className="flex items-center justify-between gap-2">
-                            <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-emerald-50/70">
-                              <st.Icon className="h-3.5 w-3.5" aria-hidden />
-                              {st.label}
-                            </span>
-                            <span className={`h-1.5 w-1.5 rounded-full ${st.dot}`} aria-hidden />
-                          </span>
-                          <span className="mt-1.5 text-2xl font-bold tabular-nums leading-none text-white">{st.n}</span>
-                          <span className="mt-1.5 text-[11px] leading-snug text-emerald-100/50">{st.hint}{share != null ? ` · ${share}% of paid` : ""}</span>
-                        </button>
-                        {i < stages.length - 1 ? (
-                          <IcNext className="pointer-events-none absolute -right-[9px] top-1/2 z-10 hidden h-4 w-4 -translate-y-1/2 text-emerald-200/40 md:block" aria-hidden />
-                        ) : null}
-                      </li>
-                    );
-                  })}
-                </ol>
-                <button
-                  type="button"
-                  onClick={() => setStatus(status === "CANCELED" ? "" : "CANCELED")}
-                  aria-pressed={status === "CANCELED"}
-                  className={`flex cursor-pointer flex-col rounded-xl border-0 px-3.5 py-3 text-left transition lg:w-44 ${status === "CANCELED" ? "bg-rose-400/[0.16] shadow-[inset_0_0_0_1px_rgba(251,113,133,0.5)]" : "bg-white/[0.03] shadow-[inset_0_0_0_1px_rgba(255,255,255,0.07)] hover:bg-white/[0.07]"}`}
-                >
-                  <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-emerald-50/70"><IcCancel className="h-3.5 w-3.5" aria-hidden /> Cancelled</span>
-                  <span className="mt-1.5 text-2xl font-bold tabular-nums leading-none text-white">{c("CANCELED")}</span>
-                  <span className="mt-1.5 text-[11px] text-emerald-100/50">Left the journey</span>
-                </button>
-              </div>
-            </div>
-          </section>
-        );
-      })()}
-
-      {/* ── Search + Filters ── */}
-      <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-4 space-y-3">
-        {/* Search box — unchanged */}
-        <div className="relative w-full">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400" />
-          <input
-            ref={searchRef}
-            className="w-full pl-10 pr-10 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-[#02665e] focus:border-[#02665e] outline-none text-sm box-border"
-            placeholder="Search (guest, code, property)"
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            aria-label="Search bookings"
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') { e.preventDefault(); load(); }
-            }}
-          />
-          {q && (
-            <button
-              type="button"
-              onClick={() => { setQ(''); load(); }}
-              className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-gray-400 hover:text-gray-600 transition-colors cursor-pointer"
-              aria-label="Clear search"
-              title="Clear search"
-            >
-              <X className="h-4 w-4" />
-            </button>
+      <section className={css.card} aria-label="Bookings">
+        <div className={css.bar}>
+        <div className={css.tabs} role="group" aria-label="Show">
+          {TABS.map(([key, name]) => { const count = countOf(counts, key); return <button key={key} type="button" aria-pressed={tab === key} data-need={key === "NEEDS" && count ? "" : undefined} onClick={() => go(key)}>{name}<small>{count.toLocaleString("en-US")}</small></button>; })}
+        </div>
+        <div className={css.tools}>
+        <label className={css.search}><Search aria-hidden /><input value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="Guest, place, phone or code" aria-label="Search bookings" />{typed ? <button type="button" aria-label="Clear search" onClick={() => setTyped("")}><X aria-hidden /></button> : null}</label>
+        <span className={css.date} data-on={from ? "" : undefined}>
+          <button type="button" onClick={() => setPicking(true)}><Calendar aria-hidden />{from ? (from === to ? dayWords(from) : `${dayWords(from)} to ${dayWords(to)}`) : "Any date"}</button>
+          {from ? <button type="button" aria-label="Clear dates" onClick={() => { setDates([]); setPage(1); }}><X aria-hidden /></button> : null}
+        </span>
+        <select value={sort} aria-label="Order" onChange={(e) => { setChosen(e.target.value as Sort); setPage(1); }}><option value="new">Newest first</option><option value="arrival">Arriving first</option><option value="leaving">Leaving first</option></select>
+        </div>
+        </div>
+        {failed && !data ? <PageProblem what="bookings" title="The bookings did not open" cause={failed} onRetry={load} compact />
+          : !data ? <ul className={css.rows} aria-busy="true" aria-label="Loading bookings">{[0, 1, 2, 3, 4].map((n) => <li key={n} className={css.wait}><i /><span /><span /></li>)}</ul>
+          : data.rows.length ? (
+            <>
+            <div className={css.names} aria-hidden><span className={css.first}>Guest</span><span>Place</span><span>Stay</span><span className={css.money}>Amount</span><span>Now</span><span>Code tries</span></div>
+            <ul className={css.rows} aria-busy={busy} data-busy={busy || undefined}>
+              {data.rows.map((row) => <BookingRow key={row.id} row={row} open={open === row.id} onToggle={() => setOpen(open === row.id ? null : row.id)} />)}
+            </ul>
+            </>
+          ) : (
+            <div className={css.empty}><CircleCheck aria-hidden /><b>{narrowed ? "No booking matches" : EMPTY[tab ?? "ANY"]}</b>{narrowed ? <button type="button" onClick={clear}>Clear the search</button> : tab === "NEEDS" ? <button type="button" onClick={() => go("ANY")}>See all bookings</button> : null}</div>
           )}
+        {data && pages > 1 ? (
+          <nav className={css.pager} aria-label="Pages">
+            <span>{(page - 1) * SIZE + 1} to {Math.min(page * SIZE, data.total)} of {data.total.toLocaleString("en-US")}</span>
+            <button type="button" aria-label="Previous page" disabled={page === 1} onClick={() => { setPage(page - 1); setOpen(null); }}><ChevronLeft aria-hidden /></button><b>{page} / {pages}</b><button type="button" aria-label="Next page" disabled={page >= pages} onClick={() => { setPage(page + 1); setOpen(null); }}><ChevronRight aria-hidden /></button>
+          </nav>
+        ) : null}
+      </section>
+
+      {picking ? (
+        <div className={css.picker} role="dialog" aria-modal="true" aria-label="Choose dates" onKeyDown={(e) => { if (e.key === "Escape") setPicking(false); }}>
+          <button type="button" aria-label="Close" onClick={() => setPicking(false)} />
+          <div><DatePicker selected={dates.length > 1 ? dates : dates[0]} onSelectAction={(picked) => { setDates((Array.isArray(picked) ? [...picked].sort() : [picked]).filter(Boolean)); setPage(1); }} onCloseAction={() => setPicking(false)} allowPast showBookingCounts /></div>
         </div>
-
-        {/* Status tabs + date */}
-        <div className="flex items-center justify-between gap-3 flex-wrap">
-          <p className="m-0 text-xs text-gray-500">
-            Showing <span className="font-semibold text-gray-800">{({ "": "all stay records", DRAFT: "payment attempts", CONFIRMED: "validated bookings", CHECKED_IN: "guests in house", CHECKED_OUT: "checked-out stays", CANCELED: "cancelled bookings" } as Record<string, string>)[status] ?? "bookings"}</span>
-            {status ? <button type="button" onClick={() => setStatus("")} className="ml-2 cursor-pointer border-0 bg-transparent p-0 text-xs font-semibold text-[#02665e] hover:underline">Show all</button> : null}
-          </p>
-
-          {/* Date picker button — shows active state when date is selected */}
-          <div className="relative flex-shrink-0">
-            <button
-              type="button"
-              aria-label="Open date picker"
-              onClick={() => {
-                setPickerAnim(true);
-                window.setTimeout(() => setPickerAnim(false), 350);
-                setPickerOpen((v) => !v);
-              }}
-              className={`flex items-center gap-2 px-3 py-1.5 rounded-lg border text-xs font-semibold transition-all ${
-                date
-                  ? 'border-[#02665e] bg-[#02665e]/8 text-[#02665e]'
-                  : 'border-gray-300 bg-white text-gray-600 hover:border-gray-400 hover:bg-gray-50'
-              } ${pickerAnim ? 'ring-2 ring-[#02665e]/20' : ''}`}
-            >
-              <Calendar className="h-3.5 w-3.5 flex-shrink-0" />
-              <span>{date ? (Array.isArray(date) ? `${date[0]} – ${date[date.length - 1]}` : String(date)) : 'Date filter'}</span>
-              {date && (
-                <span
-                  role="button"
-                  aria-label="Clear date filter"
-                  onClick={(e) => { e.stopPropagation(); setDate(''); }}
-                  className="ml-0.5 hover:text-red-500 transition-colors cursor-pointer"
-                >
-                  <X className="h-3 w-3" />
-                </span>
-              )}
-            </button>
-            {pickerOpen && (
-              <>
-                <div className="fixed inset-0 z-40" onClick={() => setPickerOpen(false)} />
-                <div className="fixed z-50 top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2">
-                  <DatePicker
-                    selected={date || undefined}
-                    onSelectAction={(s) => { setDate(s as string | string[]); }}
-                    onCloseAction={() => setPickerOpen(false)}
-                    showBookingCounts
-                  />
-                </div>
-              </>
-            )}
-          </div>
-        </div>
-      </div>
-
-      {/* ── Table / Content ── */}
-      <div className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden">
-
-        {/* Skeleton loader */}
-        {loading && (
-          <div>
-            <div className="flex items-center gap-3 px-6 py-3 border-b border-gray-100 bg-gray-50/80">
-              {[40, 60, 80, 60, 40, 50].map((w, i) => (
-                <div key={i} className={`h-3 rounded bg-gray-200 animate-pulse`} style={{ width: `${w}px` }} />
-              ))}
-            </div>
-            {Array.from({ length: 7 }).map((_, i) => (
-              <div key={i} className="flex items-center gap-3 px-6 py-4 border-b border-gray-50" style={{ animationDelay: `${i * 60}ms` }}>
-                <div className="h-2.5 w-[3px] rounded-full bg-gray-200 animate-pulse mr-1" />
-                <div className="h-3 bg-gray-100 rounded animate-pulse" style={{ width: '52px' }} />
-                <div className="h-3 bg-gray-100 rounded animate-pulse" style={{ width: '110px' }} />
-                <div className="h-3 bg-gray-100 rounded animate-pulse" style={{ width: '80px' }} />
-                <div className="h-3 bg-gray-100 rounded animate-pulse flex-1" />
-                <div className="h-6 bg-gray-100 rounded-full animate-pulse" style={{ width: '72px' }} />
-                <div className="h-7 bg-gray-100 rounded-lg animate-pulse" style={{ width: '52px' }} />
-              </div>
-            ))}
-          </div>
-        )}
-
-        {/* Empty state */}
-        {!loading && (!list || list.length === 0) && (
-          <div className="flex flex-col items-center justify-center py-20 px-6 text-center">
-            <div className="h-14 w-14 rounded-2xl bg-gray-100 flex items-center justify-center mb-4">
-              <Calendar className="h-6 w-6 text-gray-400" />
-            </div>
-            <p className="text-base font-semibold text-gray-800">No bookings found</p>
-            <p className="text-sm text-gray-400 mt-1.5 max-w-xs leading-relaxed">
-              {q
-                ? `No results matching "${q}". Try a different search term.`
-                : status === 'DRAFT'
-                ? 'No draft bookings. Created-but-unpaid invoices appear here.'
-                : status
-                ? `No bookings with the selected status.`
-                : 'There are no bookings to display yet.'}
-            </p>
-            {(q || status || date) && (
-              <button
-                type="button"
-                onClick={() => { setQ(''); setStatus(''); setDate(''); }}
-                className="mt-5 px-4 py-2 text-sm font-semibold text-[#02665e] border border-[#02665e]/30 rounded-lg hover:bg-[#02665e]/6 transition"
-              >
-                Clear all filters
-              </button>
-            )}
-          </div>
-        )}
-
-        {/* Content */}
-        {!loading && list && list.length > 0 && (
-          <>
-            {/* ── Mobile cards ── */}
-            <div className="sm:hidden divide-y divide-gray-100">
-              {pagedList.map((b) => {
-                const stripe: Record<string, string> = {
-                  NEW: 'border-l-purple-400',
-                  CONFIRMED: 'border-l-emerald-400',
-                  PENDING_CHECKIN: 'border-l-emerald-400',
-                  CHECKED_IN: 'border-l-emerald-500',
-                  CHECKED_OUT: 'border-l-sky-400',
-                  CANCELED: 'border-l-red-400',
-                };
-                const mStripe = status === 'DRAFT' ? 'border-l-purple-400' : (stripe[b.status] ?? 'border-l-gray-300');
-                return (
-                  <div key={`m-${b.id}`} className={`border-l-4 ${mStripe} pl-4 pr-4 py-4`}>
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="flex-1 min-w-0">
-                        <div className="font-semibold text-gray-900 text-sm leading-tight">#{b.id} · {b.property.title}</div>
-                        <div className="text-xs text-gray-500 mt-0.5">{b.guestName ?? '—'}</div>
-                        <div className="text-xs text-gray-400 mt-0.5 tabular-nums">
-                          {new Date(b.checkIn).toLocaleDateString()} → {new Date(b.checkOut).toLocaleDateString()}
-                        </div>
-                      </div>
-                      <div className="flex flex-col items-end gap-1.5 flex-shrink-0">
-                        <span className="text-sm font-bold text-gray-900 tabular-nums">{new Intl.NumberFormat().format(b.totalAmount)} <span className="text-xs font-normal text-gray-400">TZS</span></span>
-                        {status === 'DRAFT' ? (
-                          <span className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold" style={{ background: attemptColors(b)[0], color: attemptColors(b)[1] }}><Clock className="h-2.5 w-2.5" /> {attemptLabel(b, nowTick)}</span>
-                        ) : (
-                          <StatusBadge s={b.status} />
-                        )}
-                        <button
-                          onClick={() => toggleMobile(b.id)}
-                          aria-expanded={!!openIds[b.id] ? 'true' : 'false'}
-                          aria-controls={`booking-${b.id}-details`}
-                          className="text-xs font-semibold text-[#02665e] hover:underline"
-                        >
-                          {openIds[b.id] ? 'Hide' : 'Details'}
-                        </button>
-                      </div>
-                    </div>
-                    {openIds[b.id] && (
-                      <div id={`booking-${b.id}-details`} className="mt-3 pt-3 border-t border-gray-100 flex items-center justify-between text-xs">
-                        <span className="text-gray-400">Room: <span className="font-medium text-gray-700">{b.roomCode ?? '—'}</span></span>
-                        <a
-                          href={`/admin/bookings/${b.reference ?? b.id}`}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#02665e] border border-[#02665e]/40 rounded-lg hover:bg-[#02665e] hover:text-white transition"
-                        >
-                          <Eye className="h-3.5 w-3.5" /> View
-                        </a>
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-
-            {/* ── Desktop table ── */}
-            <div className="hidden sm:block overflow-x-auto">
-              <table className="min-w-full">
-                <thead>
-                  <tr className="border-b border-gray-200 bg-gray-50/80">
-                    {/* Status stripe column */}
-                    <th className="w-[3px] p-0" />
-                    {visibleColumns.map((c) => {
-                      const SORTABLE = new Set(['bookingCode','guestName','amountPaid','checkIn','checkOut','nights']);
-                      const label = c === 'bookingCode' ? 'Booking' : c === 'guestName' ? 'Guest' : c === 'owner' ? 'Owner' : c === 'region' ? 'Region' : c === 'propertyRoom' ? 'Property / Room' : c === 'amountPaid' ? 'Amount' : c === 'status' ? 'Status' : c === 'checkIn' ? 'Check\u2011in' : c === 'checkOut' ? 'Check\u2011out' : c === 'nights' ? 'Nights' : c === 'actions' ? '' : c === 'contact' ? 'Contact' : c === 'paymentDate' ? 'Payment' : c === 'roomNumber' ? 'Room' : c === 'cancelledAt' ? 'Cancelled' : c === 'cancelReason' ? 'Reason' : c === 'amountRefunded' ? 'Refunded' : c === 'draftStatus' ? 'Status' : c === 'invoiceCreated' ? 'Invoice created' : c === 'codeUsed' ? 'Code used' : c;
-                      const canSort = SORTABLE.has(c);
-                      const isSorted = sortCol === c;
-                      return (
-                        <th
-                          key={c}
-                          onClick={canSort ? () => sortToggle(c) : undefined}
-                          className={`px-4 py-3 text-left text-[11px] font-semibold text-gray-500 uppercase tracking-wider whitespace-nowrap ${canSort ? 'cursor-pointer select-none hover:text-[#02665e] hover:bg-[#02665e]/4 transition-colors' : ''}`}
-                        >
-                          <div className="flex items-center gap-1">
-                            {label}
-                            {canSort && (
-                              <span className={`transition-colors flex-shrink-0 ${isSorted ? 'text-[#02665e]' : 'text-gray-300'}`}>
-                                {isSorted
-                                  ? sortDir === 'asc'
-                                    ? <ChevronUp className="h-3 w-3" />
-                                    : <ChevronDown className="h-3 w-3" />
-                                  : <ChevronsUpDown className="h-3 w-3" />}
-                              </span>
-                            )}
-                          </div>
-                        </th>
-                      );
-                    })}
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-gray-100">
-                  {pagedList.map((b) => {
-                    const stripeColor: Record<string, string> = {
-                      NEW: 'bg-purple-400',
-                      CONFIRMED: 'bg-emerald-400',
-                      PENDING_CHECKIN: 'bg-emerald-400',
-                      CHECKED_IN: 'bg-emerald-500',
-                      CHECKED_OUT: 'bg-sky-400',
-                      CANCELED: 'bg-red-400',
-                    };
-                    return (
-                      <TableRow key={b.id} className="group">
-                        {/* Status stripe */}
-                        <td className="p-0 w-[3px]">
-                          <div className={`w-[3px] h-full min-h-[52px] ${status === 'DRAFT' ? 'bg-purple-400' : (stripeColor[b.status] ?? 'bg-gray-300')} opacity-60`} />
-                        </td>
-                        {visibleColumns.map((c) => (
-                          <td key={c} className="px-4 py-3.5 text-sm text-gray-700">
-                            {(() => {
-                              switch (c) {
-                                case 'bookingCode':
-                                  return (
-                                    <div className="flex items-center gap-2">
-                                      <span className="font-semibold text-gray-900">#{b.id}</span>
-                                      {b.code?.code && <span className="text-xs font-mono text-gray-400 bg-gray-100 px-1.5 py-0.5 rounded">{b.code.code}</span>}
-                                    </div>
-                                  );
-                                case 'guestName':
-                                  return <span className="font-medium text-gray-900 whitespace-nowrap">{b.guestName ?? '—'}</span>;
-                                case 'owner':
-                                  return <span className="text-gray-500">{b.property?.ownerId ?? '—'}</span>;
-                                case 'region': {
-                                  const parts = [b.property?.regionName, b.property?.city].filter(Boolean);
-                                  return parts.length > 0 ? (
-                                    <div>
-                                      <div className="font-medium text-gray-800 leading-tight whitespace-nowrap">{parts[0]}</div>
-                                      {parts[1] && <div className="text-xs text-gray-400 mt-0.5 whitespace-nowrap">{parts[1]}</div>}
-                                    </div>
-                                  ) : <span className="text-gray-300">—</span>;
-                                }
-                                case 'propertyRoom':
-                                  return (
-                                    <div>
-                                      <div className="font-medium text-gray-900 leading-tight whitespace-nowrap">{b.property.title}</div>
-                                      {b.roomCode && <div className="text-xs text-gray-400 mt-0.5">{b.roomCode}</div>}
-                                    </div>
-                                  );
-                                case 'amountPaid':
-                                  return (
-                                    <span className="font-semibold text-gray-900 tabular-nums">
-                                      {new Intl.NumberFormat().format(b.totalAmount)}{' '}
-                                      <span className="text-xs font-normal text-gray-400">TZS</span>
-                                    </span>
-                                  );
-                                case 'status': {
-                                  // NEW records are payment attempts, not stay bookings.
-                                  const _icons: Record<string, ReactElement | null> = {
-                                    NEW: <Clock className="h-3 w-3" />,
-                                    CONFIRMED: <CheckCircle2 className="h-3 w-3" />,
-                                    PENDING_CHECKIN: <Clock className="h-3 w-3" />,
-                                    CHECKED_IN: <LogIn className="h-3 w-3" />,
-                                    CHECKED_OUT: <LogOut className="h-3 w-3" />,
-                                    CANCELED: <XCircle className="h-3 w-3" />,
-                                  };
-                                  const _labels: Record<string, string> = { NEW: attemptLabel(b, nowTick), CONFIRMED: 'Validated', PENDING_CHECKIN: 'Pending', CHECKED_IN: 'Checked in', CHECKED_OUT: 'Checked out', CANCELED: 'Cancelled' };
-                                  const _palette: Record<string, [string, string]> = {
-                                    NEW: ['#faf5ff','#a855f7'], CONFIRMED: ['#ecfdf5','#10b981'], PENDING_CHECKIN: ['#fffbeb','#f59e0b'],
-                                    CHECKED_IN: ['#f0fdf4','#22c55e'], CHECKED_OUT: ['#f0f9ff','#0ea5e9'], CANCELED: ['#fef2f2','#ef4444'],
-                                  };
-                                  const [_bg, _col] = b.status === 'NEW' ? attemptColors(b) : (_palette[b.status] ?? ['#f9fafb','#6b7280']);
-                                  return (
-                                    <span className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap" style={{ background: _bg, color: _col }}>
-                                      {_icons[b.status] ?? null}
-                                      {_labels[b.status] ?? b.status}
-                                    </span>
-                                  );
-                                }
-                                case 'checkIn':
-                                  return <span className="tabular-nums text-gray-700">{new Date(b.checkIn).toLocaleDateString()}</span>;
-                                case 'checkOut':
-                                  return <span className="tabular-nums text-gray-700">{new Date(b.checkOut).toLocaleDateString()}</span>;
-                                case 'nights': {
-                                  const d1 = new Date(b.checkIn), d2 = new Date(b.checkOut);
-                                  return <span className="tabular-nums">{Math.max(0, Math.round((+d2 - +d1) / 86400000))}</span>;
-                                }
-                                case 'actions':
-                                  return (
-                                    <a
-                                      href={`/admin/bookings/${b.reference ?? b.id}`}
-                                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#02665e] border border-[#02665e]/40 rounded-lg hover:bg-[#02665e] hover:text-white transition group-hover:border-[#02665e]/70"
-                                    >
-                                      <Eye className="h-3.5 w-3.5" /> View
-                                    </a>
-                                  );
-                                case 'contact': {
-                                  const phone = b.guestPhone || b.user?.phone;
-                                  return phone ? (
-                                    <span className="inline-flex items-center gap-1.5 text-gray-700 font-medium tabular-nums">
-                                      <Smartphone className="h-3.5 w-3.5 text-[#02665e] flex-shrink-0" />
-                                      {phone}
-                                    </span>
-                                  ) : <span className="text-gray-300">—</span>;
-                                }
-                                case 'paymentDate': {
-                                  const method = b.payment?.method?.toUpperCase() ?? '';
-                                  const isMobile = ['MPESA','TIGOPESA','AZAMPAY','AIRTEL','HALOPESA','TTCL','VODACOM'].some(m => method.includes(m));
-                                  const isVisa = method.includes('VISA');
-                                  const isMaster = method.includes('MASTER');
-                                  const isBank = method.includes('BANK') || method.includes('TRANSFER');
-                                  const Icon = isMobile ? Smartphone : (isVisa || isMaster) ? CreditCard : isBank ? Landmark : method ? CreditCard : null;
-                                  const label = isMobile
-                                    ? method.replace('AZAMPAY','Mobile Pay')
-                                    : isVisa ? 'Visa' : isMaster ? 'Mastercard' : isBank ? 'Bank Transfer' : method || null;
-                                  if (!label && !Icon) return <span className="text-gray-300">—</span>;
-                                  return (
-                                    <div className="inline-flex items-center gap-1.5">
-                                      <span className={`flex items-center justify-center h-6 w-6 rounded-lg flex-shrink-0 ${
-                                        isMobile ? 'bg-emerald-50 text-emerald-600' : (isVisa||isMaster) ? 'bg-blue-50 text-blue-600' : isBank ? 'bg-amber-50 text-amber-600' : 'bg-gray-100 text-gray-500'
-                                      }`}>
-                                        {Icon && <Icon className="h-3.5 w-3.5" />}
-                                      </span>
-                                      <span className="text-xs font-semibold text-gray-700 leading-tight">{label}</span>
-                                    </div>
-                                  );
-                                }
-                                case 'roomNumber':
-                                  return <span className="text-gray-700">{b.roomCode ?? '—'}</span>;
-                                case 'codeUsed': {
-                                  // When the owner validated the check-in code (code → USED) — i.e. the
-                                  // moment the guest was granted access to the service.
-                                  const usedAt = b.code?.usedAt ?? null;
-                                  if (!usedAt) {
-                                    return <span className="text-gray-400">Not yet</span>;
-                                  }
-                                  return (
-                                    <span className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap" style={{ background: '#ecfdf5', color: '#10b981' }}>
-                                      <CheckCircle2 className="h-3 w-3" />
-                                      {new Date(usedAt).toLocaleString()}
-                                    </span>
-                                  );
-                                }
-                                case 'draftStatus': {
-                                  return (
-                                    <span className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap" style={{ background: attemptColors(b)[0], color: attemptColors(b)[1] }}>
-                                      <Clock className="h-3 w-3" />
-                                      {attemptLabel(b, nowTick)}
-                                    </span>
-                                  );
-                                }
-                                case 'invoiceCreated': {
-                                  const at = b.invoice?.createdAt ?? b.createdAt ?? null;
-                                  return at ? (
-                                    <span className="tabular-nums text-gray-600">{new Date(at).toLocaleString()}</span>
-                                  ) : <span className="text-gray-300">—</span>;
-                                }
-                                case 'cancelledAt':
-                                  return <span className="text-gray-400">—</span>;
-                                case 'cancelReason':
-                                  return <span className="text-gray-400">—</span>;
-                                case 'amountRefunded':
-                                  return <span className="text-gray-400">—</span>;
-                                default:
-                                  return null;
-                              }
-                            })()}
-                          </td>
-                        ))}
-                      </TableRow>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-
-            <div className="flex flex-col gap-2 border-t border-gray-200 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
-              <div className="text-xs text-gray-500">
-                Showing {sortedList.length === 0 ? 0 : startIndex + 1}-{Math.min(endIndex, sortedList.length)} of {sortedList.length}
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                  disabled={safePage <= 1}
-                  className="rounded-md border border-gray-300 px-3 py-1.5 text-xs font-semibold text-gray-700 disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  Previous
-                </button>
-                <span className="text-xs font-semibold text-gray-600">Page {safePage} of {totalPages}</span>
-                <button
-                  type="button"
-                  onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-                  disabled={safePage >= totalPages}
-                  className="rounded-md border border-gray-300 px-3 py-1.5 text-xs font-semibold text-gray-700 disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  Next
-                </button>
-              </div>
-            </div>
-          </>
-        )}
-      </div>
-    </>
+      ) : null}
+    </div>
   );
 }

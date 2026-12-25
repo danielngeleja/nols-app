@@ -553,7 +553,10 @@ function handlePayoutServiceError(err: unknown, res: Response) {
   if (err instanceof SeparationOfDutiesError) {
     return res.status(403).json({ error: err.message, separationOfDuties: true });
   }
-  if (err instanceof PayoutIneligibleError || err instanceof PayoutStateError || err instanceof NoPayoutProfileError || err instanceof BatchStateError) {
+  if (err instanceof PayoutIneligibleError) {
+    return res.status(409).json({ error: `This payout is held: ${err.reason}.` });
+  }
+  if (err instanceof PayoutStateError || err instanceof NoPayoutProfileError || err instanceof BatchStateError) {
     return res.status(409).json({ error: err.message });
   }
   if (err instanceof AzamPayDisburseError) {

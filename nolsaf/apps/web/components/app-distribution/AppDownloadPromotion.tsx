@@ -64,10 +64,8 @@ function AppDownloadPromotionView({ settings, placement }: {
   </div>;
 
   return placement === "footer"
-    ? <section aria-label="Download the NoLSAF app" className="col-span-full mt-2 flex min-w-0 flex-wrap items-center justify-end gap-x-6 gap-y-3 border-0 border-t border-solid border-white/[0.08] pt-5">
-        <div className="flex flex-wrap gap-2.5">
-          {links.map((item) => <StoreBadge key={item.store} item={item} compact dark />)}
-        </div>
+    ? <section aria-label="Download the NoLSAF app" className="flex flex-wrap gap-2">
+        {links.map((item) => <StoreBadge key={item.store} item={item} compact dark />)}
       </section>
     : <section aria-label="Download the NoLSAF app" className="public-container py-5 sm:py-8">
         <div className="overflow-hidden rounded-[28px] bg-[linear-gradient(110deg,#073b37_0%,#0b2420_65%,#10201e_100%)] shadow-lg shadow-emerald-950/10">{body}</div>
