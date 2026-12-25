@@ -1,7 +1,15 @@
+import type { CSSProperties } from "react";
+
 /** The ring of twelve months, shared by the home page and the Long stays page. It fills a 160 by 160 square whose corner is at 15, 0. */
 export const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 export const CENTRE = { x: 95, y: 80 };
 const RADIUS = 65;
+
+/** A slight change of colour with the length of the stay: a little bluer, the house green, a little leafier. The first month is the darker one. */
+export const shades = (months: number) => {
+  const [stay, first] = months < 6 ? ["#2a7a82", "#0b4f58"] : months < 12 ? ["#2f8573", "#02544d"] : ["#3b7f55", "#1b5434"];
+  return { "--stay": stay, "--first": first } as CSSProperties;
+};
 
 const point = (degrees: number) => {
   const angle = ((degrees - 90) * Math.PI) / 180;

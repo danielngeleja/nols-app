@@ -19,11 +19,11 @@
 .plan { display: grid; gap: 22px; padding-top: 30px; }
 .plan svg[role] { display: block; width: 100%; max-width: 300px; height: auto; margin: 0 auto; }
 .plan g path { stroke: #dff2ec; stroke-width: 24px; transition: stroke .3s; transition-delay: inherit; }
-.plan g[data-stay="in"] path { stroke: #2f8573; }
-.plan g[data-stay="first"] path { stroke: #02544d; }
+.plan g[data-stay="in"] path { stroke: var(--stay); }
+.plan g[data-stay="first"] path { stroke: var(--first); }
 .plan svg text { fill: #40564f; font-size: 12px; font-weight: 600; text-anchor: middle; transition: fill .3s; transition-delay: inherit; }
 .plan g:not([data-stay="out"]) text { fill: #fff; }
-.plan svg .count { fill: #02665e; font-size: 34px; font-weight: 700; }
+.plan svg .count { fill: var(--first); font-size: 34px; font-weight: 700; }
 .plan svg .unit { font-size: 12px; font-weight: 500; }
 .choose { min-width: 0; }
 .terms { position: relative; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); border-bottom: 1px solid #cfe2dc; }

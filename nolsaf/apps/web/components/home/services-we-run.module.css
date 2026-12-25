@@ -33,11 +33,11 @@
 
 .picture text { fill: #02665e; font-size: 12px; font-weight: 600; text-anchor: middle; }
 .month path { stroke: #dff2ec; stroke-width: 24px; transition: stroke .3s; transition-delay: inherit; }
-.month[data-stay="in"] path { stroke: #2f8573; }
-.month[data-stay="first"] path { stroke: #02544d; }
+.month[data-stay="in"] path { stroke: var(--stay); }
+.month[data-stay="first"] path { stroke: var(--first); }
 .picture .month text { fill: #40564f; transition: fill .3s; transition-delay: inherit; }
 .picture .month:not([data-stay="out"]) text { fill: #fff; }
-.picture .stayLength { fill: #02665e; font-size: 32px; font-weight: 700; }
+.picture .stayLength { fill: var(--first); font-size: 32px; font-weight: 700; }
 .reach { stroke: #a9dcca; stroke-width: 2px; transition: stroke .35s; }
 .picture [data-part="dawn"] { --part: #c4703f; }
 .picture [data-part="morning"] { --part: #6d8f3f; }

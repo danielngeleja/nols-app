@@ -1,11 +1,11 @@
 "use client";
 
-import { useEffect, useState, type CSSProperties } from "react";
+import { useState, type CSSProperties } from "react";
 import BrandMark from "@/components/BrandMark";
 import { hasClientNavigated } from "@/components/RouteProgress";
+import useConnection, { SLOW_AFTER } from "@/components/useConnection";
 import { SPLASH_ID } from "@/lib/splashGlide";
 
-const SLOW_AFTER = 6000;
 const delay = (ms: number) => ({ "--nls-load-delay": `${ms}ms` }) as CSSProperties;
 
 /**
@@ -18,27 +18,14 @@ const delay = (ms: number) => ({ "--nls-load-delay": `${ms}ms` }) as CSSProperti
  */
 export default function LoadingScreen({ label = "Loading" }: { label?: string }) {
   const [inline] = useState(hasClientNavigated);
-  const [offline, setOffline] = useState(false);
-  const [slow, setSlow] = useState(false);
-
-  useEffect(() => {
-    const sync = () => setOffline(!navigator.onLine);
-    sync();
-    const timer = window.setTimeout(() => setSlow(true), SLOW_AFTER);
-    window.addEventListener("online", sync);
-    window.addEventListener("offline", sync);
-    return () => {
-      window.clearTimeout(timer);
-      window.removeEventListener("online", sync);
-      window.removeEventListener("offline", sync);
-    };
-  }, []);
+  const net = useConnection();
+  const offline = net === "off";
 
   return (
     <div id={inline ? undefined : SPLASH_ID} className={inline ? "flex min-h-[60vh] w-full items-center justify-center" : "fixed inset-0 z-[9999] flex items-center justify-center bg-white px-4"}>
       {/* The logo is exactly in the middle; words hang below it and never push it. */}
       <div className="nls-load-appear relative" style={delay(inline ? 400 : 300)}>
-        <BrandMark size={inline ? 34 : 42} light={offline ? "off" : slow ? "slow" : "on"} />
+        <BrandMark size={inline ? 34 : 42} light={net} />
         <div className="absolute left-1/2 top-full mt-4 w-64 -translate-x-1/2 text-center text-[12.5px] leading-snug text-[#566b65]">
           <div role="status" aria-live="polite">
             {offline ? <p className="m-0">No internet. We go on when it is back.</p> : <p className="sr-only">{label}</p>}

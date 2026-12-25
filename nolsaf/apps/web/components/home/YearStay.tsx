@@ -9,7 +9,7 @@
 import { useState } from "react";
 import css from "./services-we-run.module.css";
 import useGentleTurn from "./useGentleTurn";
-import { CENTRE, RING } from "./yearRing";
+import { CENTRE, RING, shades } from "./yearRing";
 
 const PLANS = [{ from: 0, months: 6 }, { from: 0, months: 12 }, { from: 5, months: 3 }];
 
@@ -19,7 +19,7 @@ export default function YearStay() {
   const { from, months } = chosen === null ? PLANS[step] : { from: chosen, months: 6 };
 
   return (
-    <g ref={root} onPointerLeave={() => { setHeld(false); setChosen(null); }}>
+    <g ref={root} style={shades(months)} onPointerLeave={() => { setHeld(false); setChosen(null); }}>
       {RING.map(({ name, d, x, y }, i) => {
         const place = (i - from + 12) % 12;
         return (
