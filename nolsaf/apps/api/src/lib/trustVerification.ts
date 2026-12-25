@@ -41,7 +41,9 @@ export function normalizePublicChannelValue(channelType: string, rawValue: strin
   }
 
   if (type === "PHONE") {
-    let digits = raw.replace(/\D/g, "");
+    // A WhatsApp link carries the number, and often a message with digits of its own.
+    const chat = raw.match(/^(?:https?:\/\/)?(?:wa\.me\/|api\.whatsapp\.com\/send\/?\?(?:[^#]*&)?phone=)(?:\+|%2B)?(\d+)/i);
+    let digits = (chat ? chat[1] : raw).replace(/\D/g, "");
     if (digits.startsWith("00")) digits = digits.slice(2);
     // Tanzania local mobile/landline notation. International numbers that are
     // already prefixed remain untouched.
@@ -57,11 +59,60 @@ export function normalizePublicChannelValue(channelType: string, rawValue: strin
   return raw.replace(/\s+/g, " ").toLowerCase();
 }
 
+/** Characters that take no space or turn text around: they hide what an address really is. */
+const HIDDEN = /[\p{Cc}\p{Cf}\p{Co}\p{Cn}\u2028\u2029]/u;
+const HIDDEN_ENDS = /^[\s\p{Cc}\p{Cf}]+|[\s\p{Cc}\p{Cf}]+$/gu;
+
+/**
+ * What a stranger typed, before anything else looks at it. Only plain text in the
+ * shape of its type gets through; everything else is refused, not cleaned up and
+ * guessed at. Null means "not a value we can check", never "not ours".
+ */
+export function readSubmittedContact(channelType: string, input: unknown): string | null {
+  if (typeof input !== "string" || input.length > 500) return null;
+  // Phones copy a number with invisible direction marks around and inside it.
+  const value = (channelType === "PHONE" ? input.replace(/\p{Cf}/gu, "") : input).replace(HIDDEN_ENDS, "");
+  if (!value || HIDDEN.test(value)) return null;
+  if (channelType === "PHONE") {
+    const digits = normalizePublicChannelValue("PHONE", value);
+    return /^[1-9]\d{6,14}$/.test(digits) && (!digits.startsWith("255") || digits.length === 12) ? value : null;
+  }
+  if (channelType === "ADDRESS") return value.length <= 200 && !/[<>]/.test(value) ? value : null;
+  if (/[\s<>"'`{}|\\^]/.test(value)) return null;
+  if (channelType === "EMAIL") return value.length <= 254 && /^(?:mailto:)?[^@/]{1,64}@[^@/]+\.[^@/.]{2,}$/i.test(value) ? value : null;
+  // Any other scheme (javascript:, data:, file:) is not a site or an account.
+  return /^(?:https?:\/\/|@)?[^:/?#@]+(?:[:/?#@]|$)/i.test(value) && !/^(?!https?:)[a-z][a-z0-9+.-]*:(?!\d)/i.test(value) ? value : null;
+}
+
+/**
+ * The site a pasted link really opens, or null when it is not a plain web link.
+ * Parsed, never searched: `nolsaf.com.fake.example` and `nolsaf.com@fake.example`
+ * both contain our name and neither one opens our site.
+ */
+export function websiteHost(rawValue: string): string | null {
+  const raw = String(rawValue || "").trim();
+  if (!raw || /[\s\\]/.test(raw)) return null;
+  try {
+    const url = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : `https://${raw}`);
+    if (!/^https?:$/.test(url.protocol) || url.username || url.password || url.port) return null;
+    return url.hostname.replace(/^www\./, "").replace(/\.$/, "") || null;
+  } catch {
+    return null;
+  }
+}
+
+/** A published site covers its own pages; a published page covers only itself. */
+export function sameChannel(channelType: string, published: string, rawValue: string): boolean {
+  const known = normalizePublicChannelValue(channelType, published);
+  if (!known) return false;
+  if (known === normalizePublicChannelValue(channelType, rawValue)) return true;
+  return channelType === "WEBSITE" && !known.includes("/") && websiteHost(rawValue) === known;
+}
+
 export async function findPublishedChannelMatch(channelType: string, rawValue: string) {
   const type = String(channelType || "").trim().toUpperCase() as PublicChannelType;
   if (!CHANNEL_TYPES.includes(type)) return null;
-  const needle = normalizePublicChannelValue(type, rawValue);
-  if (!needle) return null;
+  if (!normalizePublicChannelValue(type, rawValue)) return null;
 
   const channels = await prisma.officialCompanyChannel.findMany({
     where: {
@@ -83,12 +134,7 @@ export async function findPublishedChannelMatch(channelType: string, rawValue: s
   });
 
   return (
-    channels.find((channel) => {
-      const candidates = [channel.value, channel.href || ""]
-        .map((value) => normalizePublicChannelValue(type, value))
-        .filter(Boolean);
-      return candidates.includes(needle);
-    }) || null
+    channels.find((channel) => [channel.value, channel.href || ""].some((value) => sameChannel(type, value, rawValue))) || null
   );
 }
 

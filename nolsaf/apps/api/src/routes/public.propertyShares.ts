@@ -1,6 +1,7 @@
 import { Router } from "express";
 import type { RequestHandler } from "express";
 import { prisma } from "@nolsaf/prisma";
+import { rateLimitWithRedis as rateLimit } from "../lib/redisRateLimitStore.js";
 
 /**
  * Public endpoints for attributable property shares.
@@ -17,7 +18,10 @@ const router = Router();
 
 const TOKEN_PATTERN = /^[a-z2-9]{16}$/;
 
-router.post("/:token/open", (async (req, res) => {
+/** Many phones can share one address on a mobile network, so this only stops a flood. */
+const openLimiter = rateLimit({ redisPrefix: "rl:share-open:", windowMs: 60_000, limit: 60, standardHeaders: "draft-7", legacyHeaders: false, message: { ok: false, error: "Too many requests. Please wait a moment." } });
+
+router.post("/:token/open", openLimiter, (async (req, res) => {
   const token = String(req.params.token || "");
   if (!TOKEN_PATTERN.test(token)) {
     return res.status(400).json({ ok: false, error: "Invalid share token" });

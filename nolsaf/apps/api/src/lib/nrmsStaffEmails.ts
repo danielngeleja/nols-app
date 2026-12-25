@@ -1,4 +1,5 @@
 import { proEmail, proDetailRows, proButton, proNoteCard, proDivider, BRAND_TEAL } from "./emailBase.js";
+import { esc } from "./proEmailParts.js";
 import type { NrmsStaffRole } from "./nrmsStaffRoles.js";
 
 /**
@@ -29,18 +30,18 @@ export function nrmsStaffInviteEmail(params: {
   const subject = `You have been assigned to the team at ${params.propertyTitle}`;
 
   const body = `
-    <p style="margin:0 0 16px;">Hello <strong>${params.staffName}</strong>,</p>
+    <p style="margin:0 0 16px;">Hello <strong>${esc(params.staffName)}</strong>,</p>
     <p style="margin:0 0 20px;">
-      <strong>${params.assignedByName}</strong> has assigned you a staff role at
-      <strong>${params.propertyTitle}</strong> on NoLSAF. Review the assignment below and
+      <strong>${esc(params.assignedByName)}</strong> has assigned you a staff role at
+      <strong>${esc(params.propertyTitle)}</strong> on NoLSAF. Review the assignment below and
       confirm it to activate your access.
     </p>
 
     ${proDetailRows("Assignment details", [
-      ["Property", params.propertyTitle],
-      ["Role", roleLabel],
-      ["Work area", scope],
-      ["Assigned by", params.assignedByName],
+      ["Property", esc(params.propertyTitle)],
+      ["Role", esc(roleLabel)],
+      ["Work area", esc(scope)],
+      ["Assigned by", esc(params.assignedByName)],
       ["Status", "Awaiting your confirmation"],
     ])}
 

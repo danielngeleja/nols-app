@@ -8,6 +8,7 @@ import { auditOrThrow } from "../lib/audit.js";
 import { DEFAULT_PAYROLL_RATES, computePayslip, daysPaidIn, normalizeRates, remittances, sumPayslips, type PayrollRates } from "../lib/payroll.js";
 import { sendMail } from "../lib/mailer.js";
 import { proEmail, proNoteCard } from "../lib/emailBase.js";
+import { esc } from "../lib/proEmailParts.js";
 import { eligibleEmployeesWhere, monthBounds, monthCoverage, yearCoverage } from "../lib/payrollCoverage.js";
 import { SALES_COMMISSION_COST_WHERE } from "../lib/platformMargin.js";
 import { payslipVerificationToken } from "../lib/payslipSeal.js";
@@ -359,9 +360,9 @@ async function notifyPayAccountChanged(e: any, from: string, to: string) {
   if (!e.email) return;
   try {
     const body = `
-      <p style="margin:0 0 16px;font-size:15px;color:#374151;line-height:1.7;">Hello ${String(e.fullName).split(/\s+/)[0]},</p>
+      <p style="margin:0 0 16px;font-size:15px;color:#374151;line-height:1.7;">Hello ${esc(String(e.fullName).split(/\s+/)[0])},</p>
       <p style="margin:0 0 18px;font-size:15px;color:#374151;line-height:1.7;">The account NoLSAF pays your salary into was changed in payroll.</p>
-      ${proNoteCard("#02665e", "Pay account", `From: ${from}<br/>To: ${to}`)}
+      ${proNoteCard("#02665e", "Pay account", `From: ${esc(from)}<br/>To: ${esc(to)}`)}
       <p style="margin:18px 0 0;font-size:14px;color:#6b7280;line-height:1.7;">If you asked for this, there is nothing to do. If you did not, contact NoLSAF finance straight away. Your pay will not go to the new account until a second person in finance confirms it.</p>`;
     await sendMail(e.email, "Your NoLSAF pay account was changed", proEmail("Your pay account was changed", body));
   } catch (err: any) {

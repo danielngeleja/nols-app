@@ -43,7 +43,7 @@ const verificationInput = z.object({
   registrationNumber: z.string().trim().max(120).nullish(),
   publicSummary: z.string().trim().max(4000).nullish(),
   status: z.enum(VERIFICATION_STATUSES).optional(),
-  externalVerificationUrl: z.string().trim().url().max(500).nullish(),
+  externalVerificationUrl: z.string().trim().url().max(500).regex(/^https:\/\//i, "Use a link that starts with https://").nullish(),
   issuedAt: z.string().datetime().nullish(),
   expiresAt: z.string().datetime().nullish(),
   sortOrder: z.number().int().min(0).max(9999).optional(),

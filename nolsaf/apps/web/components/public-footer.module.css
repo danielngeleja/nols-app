@@ -1,0 +1,119 @@
+/* The public footer as a line map: five lines leave NoLSAF, every link is a stop.
+   --bg is the header's brand green, taken darker; dots and inputs use it too, so they sit in the card. */
+.card { --bg: #073b36; box-sizing: border-box; overflow: hidden; border: 1px solid #14564e; border-radius: 10px; background: var(--bg); color: #fff; font-size: 13px; line-height: 1.25; }
+.card a { color: #cfe3dc; text-decoration: none; }
+
+.top { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 20px; padding: 18px 28px 14px; }
+.slogan { margin: 0 auto 0 0; color: #a5ecd7; font-size: 16px; font-style: italic; }
+.news { display: flex; align-items: center; margin: 0; }
+.said:not(:empty) { margin-right: 10px; }
+.said { max-width: 230px; color: #a5ecd7; font-size: 12px; text-align: right; }
+.said[data-ok="false"] { color: #fbc7a4; }
+.field { display: flex; flex: none; overflow: hidden; border: 1px solid #3a7a70; border-radius: 8px; }
+.field:focus-within { border-color: #7fe0c8; }
+.field input { box-sizing: border-box; width: 210px; height: 36px; padding: 0 12px; border: 0; outline: none; background: #0b4640; color: #fff; font-size: 13px; box-shadow: none; }
+.field input::placeholder { color: #a9c8bf; }
+.field button { display: grid; place-items: center; width: 40px; height: 36px; padding: 0; border: 0; background: #7fe0c8; color: #063f3a; cursor: pointer; }
+.field button:hover { background: #a5ecd7; }
+.field button:disabled { opacity: .6; cursor: wait; }
+
+/* --row is one line's height, --at is where its rail runs inside the row. */
+.map { --beat: 6.5s; --row: 52px; --at: 14px; display: flex; padding: 6px 28px 10px; }
+.start { position: relative; display: flex; align-items: center; flex: none; width: 210px; height: calc(var(--row) * 4); margin-top: var(--at); }
+.home { display: flex; align-items: center; gap: 9px; font-size: 17px; font-weight: 700; }
+.card .home { color: #fff; }
+.home svg { stroke: #fff; }
+/* The hub powers all five lines: it beats, and one wave of light leaves it. Touch it to stop or start the flow. */
+.hub { box-sizing: border-box; position: relative; z-index: 2; flex: none; width: 18px; height: 18px; margin: 0 0 0 10px; padding: 0; border: 2.5px solid #a5ecd7; border-radius: 50%; background: radial-gradient(circle, #a5ecd7 0 3.5px, var(--bg) 4.5px); cursor: pointer; transition: border-color .3s; }
+.hub::before { content: ""; position: absolute; inset: -13px -11px; }
+.hub::after { content: ""; box-sizing: border-box; position: absolute; inset: -2.5px; border: 2px solid #a5ecd7; border-radius: 50%; opacity: 0; animation: beat var(--beat) ease-out infinite; pointer-events: none; }
+.hub:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
+.branches { position: relative; flex: 1; align-self: stretch; min-width: 0; margin-left: -2px; container-type: inline-size; }
+.branches svg { display: block; width: 100%; overflow: visible; }
+.window { position: absolute; inset: -4px auto -4px 0; box-sizing: border-box; width: 34px; padding: 4px 0; overflow: hidden; mask-image: linear-gradient(90deg, transparent, #000 70%); transform: translateX(-34px); animation: leave var(--beat) linear infinite; }
+.card .window svg { width: 100cqw; max-width: none; transform: translateX(34px); animation: stay var(--beat) linear infinite; }
+.window .branch { stroke: var(--deep); stroke-width: 4px; }
+
+.card [data-tone="green"] { --soft: #0d4f47; --edge: #3f9684; --deep: #a5ecd7; }
+.card [data-tone="blue"] { --soft: #0e4a54; --edge: #4a93a0; --deep: #b0e3ec; }
+.card [data-tone="olive"] { --soft: #2b4a30; --edge: #7f9d63; --deep: #d2e8b4; }
+.card [data-tone="clay"] { --soft: #463f37; --edge: #a98774; --deep: #f0d3c3; }
+.card [data-tone="peach"] { --soft: #54432f; --edge: #c0916f; --deep: #fad5b8; }
+.branch { stroke: var(--edge); stroke-width: 2.5px; transition: opacity .4s; }
+
+.lines { flex: 1; min-width: 0; }
+.line { display: flex; height: var(--row); }
+.name { position: relative; box-sizing: border-box; display: grid; place-items: center; flex: none; width: 86px; height: 28px; border: 1.5px solid var(--edge); border-radius: 6px; background: var(--soft); color: var(--deep); font-weight: 600; }
+.name::after { content: ""; position: absolute; inset: 0; border-radius: 5px; box-shadow: 0 0 0 1.5px var(--deep); opacity: 0; animation: pass var(--beat) linear infinite; pointer-events: none; }
+.stops { position: relative; display: flex; flex: 1; min-width: 0; gap: 14px; margin: 0; padding: 0 0 0 22px; overflow: hidden; list-style: none; }
+.stops::before { content: ""; position: absolute; inset: calc(var(--at) - 1.25px) 0 auto 0; height: 2.5px; border-radius: 0 2px 2px 0; background: var(--edge); transition: opacity .4s; }
+/* The wave goes on along the line: a strip as wide as the line that slides across, so only the compositor works. */
+.stops::after { content: ""; position: absolute; inset: calc(var(--at) - 2px) 0 auto 0; height: 4px; background: linear-gradient(90deg, transparent, var(--deep) 85%) 0 0 / 64px 100% no-repeat; transform: translateX(-64px); animation: ride var(--beat) linear infinite; pointer-events: none; }
+.stops li { position: relative; z-index: 1; flex: 1 1 0; min-width: min-content; }
+.card .stop { display: block; padding-top: calc(var(--at) + 11px); border-radius: 4px; }
+.stop::before { content: ""; box-sizing: border-box; position: absolute; top: calc(var(--at) - 5px); left: 0; width: 10px; height: 10px; border: 2px solid var(--deep); border-radius: 50%; background: var(--bg); transition: background .2s, transform .2s; }
+.card .strong { color: #fff; font-weight: 600; white-space: nowrap; }
+.card .stop:hover, .card .stop:focus-visible { color: var(--deep); }
+.stop:hover::before, .stop:focus-visible::before { background: var(--deep); transform: scale(1.25); }
+
+.foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; padding: 10px 28px; border-top: 1px solid #14564e; background: #052f2b; color: #a9c8bf; font-size: 12.5px; }
+.foot a:hover { color: #fff; }
+.version { color: #a9c8bf; font-size: 12px; }
+.social { display: flex; gap: 2px; margin-left: auto; }
+.social a { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 6px; }
+.social a:hover { background: #0f4a43; }
+
+/* Pointing at a link holds the light still, so the words are easy to read. */
+.map:has(.stop:hover, .stop:focus-visible) .window,
+.map:has(.stop:hover, .stop:focus-visible) .window svg,
+.map:has(.stop:hover, .stop:focus-visible) .hub::after,
+.map:has(.stop:hover, .stop:focus-visible) .name::after,
+.map:has(.stop:hover, .stop:focus-visible) .stops::after { animation-play-state: paused; }
+/* Switched off: the hub goes hollow, the lines dim, and the next start leaves the hub again. */
+.map[data-flow="off"] .hub { border-color: #6fa99b; background: var(--bg); }
+.map[data-flow="off"] .window,
+.map[data-flow="off"] .window svg,
+.map[data-flow="off"] .hub::after,
+.map[data-flow="off"] .name::after,
+.map[data-flow="off"] .stops::after { animation: none; }
+.map[data-flow="off"] .branch,
+.map[data-flow="off"] .stops::before { opacity: .5; }
+
+/* One beat: the hub, the branches, the names, then the lines. */
+@keyframes beat {
+  0% { opacity: .9; transform: scale(1); }
+  14%, 100% { opacity: 0; transform: scale(2.1); }
+}
+@keyframes leave {
+  0%, 2% { transform: translateX(-34px); }
+  11%, 100% { transform: translateX(100cqw); }
+}
+@keyframes stay {
+  0%, 2% { transform: translateX(34px); }
+  11%, 100% { transform: translateX(-100cqw); }
+}
+@keyframes pass {
+  0%, 8% { opacity: 0; }
+  11%, 14% { opacity: 1; }
+  24%, 100% { opacity: 0; }
+}
+@keyframes ride {
+  0%, 12% { transform: translateX(-64px); }
+  78%, 100% { transform: translateX(100%); }
+}
+
+@media (max-width: 1100px) {
+  .top, .map, .foot { padding-left: 18px; padding-right: 18px; }
+  .map { --row: 58px; }
+  .start { width: 136px; }
+  .home { flex-direction: column; gap: 5px; font-size: 14px; }
+  .hub { margin-left: 6px; }
+  .name { width: 78px; font-size: 12.5px; }
+  .stops { gap: 10px; padding-left: 14px; font-size: 12.5px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stops::after, .window { display: none; }
+  .hub::after, .name::after { animation: none; }
+  .stop::before { transition: none; }
+}
