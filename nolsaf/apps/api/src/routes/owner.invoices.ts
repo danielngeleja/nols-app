@@ -8,16 +8,16 @@ import { invalidateOwnerReports } from "../lib/cache.js";
 import { getEffectiveCommissionPercent, resolveOwnerPayoutAmount } from "../lib/accommodationPayout.js";
 import { notifyAdmins } from "../lib/notifications.js";
 import { claimRequiresWithdrawal, USE_WITHDRAW_RESPONSE } from "../services/payouts/release.js";
+import { ownerClaimTime, recordOwnerClaimSent } from "../lib/ownerClaimTime.js";
 import { NOLSAF_BILLING_CONTACT } from "../lib/companyBillingContact.js";
 import { generateOwnerClaimInvoicePdf } from "../lib/pdfDocuments.js";
 import {
   customerBookingReference,
   isCustomerBookingReference,
-  isOwnerInvoiceReference,
   matchesCustomerBookingReference,
-  matchesOwnerInvoiceReference,
   ownerInvoiceReference,
 } from "../lib/customerBookingReference.js";
+import { resolveOwnedInvoiceId as findOwnedInvoiceId } from "../lib/ownerInvoiceLookup.js";
 export const router = Router();
 router.use(requireAuth as unknown as RequestHandler, requireRole("OWNER") as unknown as RequestHandler, hideOwnerCheckinCode);
 
@@ -36,18 +36,7 @@ async function resolveOwnedBookingId(ownerId: number, identifier: unknown): Prom
   return candidates.find((candidate) => matchesCustomerBookingReference(raw, candidate.id))?.id ?? null;
 }
 
-async function resolveOwnedInvoiceId(ownerId: number, identifier: unknown): Promise<number | null> {
-  const raw = String(identifier ?? "").trim();
-  const numericId = Number(raw);
-  if (/^\d+$/.test(raw) && Number.isSafeInteger(numericId) && numericId > 0) return numericId;
-  if (!isOwnerInvoiceReference(raw)) return null;
-
-  const candidates = await prisma.invoice.findMany({
-    where: { ownerId, invoiceNumber: { startsWith: OWNER_INVOICE_PREFIX } } as any,
-    select: { id: true },
-  });
-  return candidates.find((candidate) => matchesOwnerInvoiceReference(raw, candidate.id))?.id ?? null;
-}
+const resolveOwnedInvoiceId = (ownerId: number, identifier: unknown) => findOwnedInvoiceId(ownerId, identifier, OWNER_INVOICE_PREFIX);
 
 /** GET /owner/invoices/for-booking/:bookingId — check if invoice already exists (used to lock Generate Invoice UI) */
 router.get("/for-booking/:bookingId", async (req, res) => {
@@ -278,8 +267,12 @@ router.get("/:id", async (req: Request, res: Response) => {
   const taxAmount = Number((inv as any).taxAmount ?? 0) || 0;
   const subtotal = Number((inv as any).subtotal ?? (total - taxAmount)) || total;
 
+  // The time is a help, never a reason not to open the invoice.
+  const claimTime = await ownerClaimTime(inv.id, inv.status).catch(() => ({ sentAt: null, late: false, nolsafAlerted: false }));
+
   return res.json({
     ...inv,
+    ...claimTime,
     invoiceReference: ownerInvoiceReference(inv.id),
     title: `${propertyTitle} | Accommodation Invoice`,
     currency: "TZS",
@@ -393,10 +386,14 @@ router.post("/:id/submit", async (req, res) => {
     return res.status(409).json(USE_WITHDRAW_RESPONSE);
   }
 
-  const claimed = await prisma.invoice.updateMany({
-    where: { id: inv.id, status: "DRAFT" },
-    // Align to schema statuses: REQUESTED → (admin) VERIFIED → APPROVED → PROCESSING → PAID / REJECTED
-    data: { status: "REQUESTED" },
+  const claimed = await prisma.$transaction(async (tx: Prisma.TransactionClient) => {
+    const moved = await tx.invoice.updateMany({
+      where: { id: inv.id, status: "DRAFT" },
+      // Align to schema statuses: REQUESTED → (admin) VERIFIED → APPROVED → PROCESSING → PAID / REJECTED
+      data: { status: "REQUESTED" },
+    });
+    if (moved.count === 1) await recordOwnerClaimSent(tx, ownerId, inv.id);
+    return moved;
   });
   if (claimed.count !== 1) {
     const current = await prisma.invoice.findUniqueOrThrow({ where: { id: inv.id } });

@@ -4,6 +4,7 @@ import { filterPayableAvailabilityBlocks } from "./groupStayAvailabilityBlocks.j
 import { getNrmsMarketplaceHolds } from "./nrmsAvailability.js";
 import { findRestrictionBlocks, resolveRoomTypeIdForCode } from "./nrmsRestrictions.js";
 import { matchingRoomSelectionCodes } from "./roomSelectionCode.js";
+import { applyStayCapacity, roomCount } from "./stayCapacity.js";
 
 export type DraftBookingAvailability = {
   available: boolean;
@@ -68,42 +69,18 @@ function roomTypeKeyFromSpec(roomType: any): string {
   return roomCodeToTypeKey(raw);
 }
 
-function buildBuckets(property: any, requestedRoomCode: string | null) {
-  const roomTypes = extractRoomTypes(property?.roomsSpec);
-  const buckets: Record<string, { totalRooms: number; bookedRooms: number; blockedRooms: number }> = {};
-  const requestedType = requestedRoomCode ? roomCodeToTypeKey(requestedRoomCode) : null;
+type Bucket = { totalRooms: number; totalBeds: number; bookedRooms: number; bookedBeds: number; blockedRooms: number; blockedBeds: number; availableRooms: number; availableBeds: number };
 
-  if (roomTypes.length) {
-    for (const roomType of roomTypes) {
-      const key = roomTypeKeyFromSpec(roomType);
-      const rooms = Math.max(
-        1,
-        toFiniteInt(roomType?.rooms ?? roomType?.roomsCount ?? roomType?.count ?? property?.totalBedrooms ?? 1, 1),
-      );
-      if (!buckets[key]) buckets[key] = { totalRooms: 0, bookedRooms: 0, blockedRooms: 0 };
-      buckets[key].totalRooms += rooms;
-    }
-  }
-
-  if (!Object.keys(buckets).length) {
-    buckets.default = {
-      totalRooms: Math.max(1, toFiniteInt(property?.totalBedrooms ?? 1, 1)),
-      bookedRooms: 0,
-      blockedRooms: 0,
-    };
-  }
-
-  if (requestedRoomCode && requestedType) {
-    if (isSpecificRoom(requestedRoomCode)) {
-      for (const key of Object.keys(buckets)) delete buckets[key];
-      buckets[requestedRoomCode] = { totalRooms: 1, bookedRooms: 0, blockedRooms: 0 };
-    } else {
-      const selected = buckets[requestedType] ?? { totalRooms: 0, bookedRooms: 0, blockedRooms: 0 };
-      for (const key of Object.keys(buckets)) delete buckets[key];
-      buckets[requestedType] = selected;
-    }
-  }
-
+/** Rooms of each option, keyed as the stay page keys them. */
+function buildBuckets(property: any): Record<string, Bucket> {
+  const buckets: Record<string, Bucket> = {};
+  const add = (key: string, rooms: number) => {
+    buckets[key] ??= { totalRooms: 0, totalBeds: 0, bookedRooms: 0, bookedBeds: 0, blockedRooms: 0, blockedBeds: 0, availableRooms: 0, availableBeds: 0 };
+    buckets[key].totalRooms += rooms;
+    buckets[key].totalBeds += rooms;
+  };
+  for (const roomType of extractRoomTypes(property?.roomsSpec)) add(roomTypeKeyFromSpec(roomType), roomCount(roomType));
+  if (!Object.keys(buckets).length) add("default", Math.max(1, toFiniteInt(property?.totalBedrooms ?? 1, 1)));
   return buckets;
 }
 
@@ -162,7 +139,7 @@ export async function computeDraftBookingAvailability(
 
   const checkIn = new Date(booking.checkIn);
   const checkOut = new Date(booking.checkOut);
-  const buckets = buildBuckets(booking.property, roomCode);
+  const buckets = buildBuckets(booking.property);
   const keys = Object.keys(buckets);
 
   // An NRMS rate restriction closes the marketplace too. This is the chokepoint
@@ -186,63 +163,46 @@ export async function computeDraftBookingAvailability(
         id: { not: options.excludeBookingId ?? bookingId },
         AND: [{ checkIn: { lt: checkOut } }, { checkOut: { gt: checkIn } }],
       },
-      select: { id: true, roomCode: true, roomsQty: true },
+      select: { id: true, roomCode: true, roomsQty: true, checkIn: true, checkOut: true },
     }),
     db.propertyAvailabilityBlock.findMany({
       where: {
         propertyId,
+        // A block that became an NRMS reservation is counted as that reservation.
+        migratedReservationId: null,
         AND: [{ startDate: { lt: checkOut } }, { endDate: { gt: checkIn } }],
       },
-      select: { id: true, roomCode: true, bedsBlocked: true, source: true, notes: true },
+      select: { id: true, startDate: true, endDate: true, roomCode: true, bedsBlocked: true, source: true, notes: true },
     }),
     getNrmsMarketplaceHolds(db, propertyId, checkIn, checkOut),
   ]);
   const conflictingBlocks = await filterPayableAvailabilityBlocks(rawConflictingBlocks, db);
 
-  const applyToBucket = (sourceRoomCode: string | null | undefined, count: number, kind: "bookedRooms" | "blockedRooms") => {
-    if (roomCode && isSpecificRoom(roomCode) && sourceRoomCode !== roomCode) return;
-
-    const mapped = matchingRoomSelectionCodes(
-      sourceRoomCode,
-      keys,
-      booking.property.roomsSpec,
-    );
-    const legacyMapped = mapped.length ? mapped : (() => {
-      const oldBucket = findBucketKey(sourceRoomCode, keys);
-      return oldBucket ? [oldBucket] : [];
-    })();
-    const bucketKeys = legacyMapped.length
-      ? legacyMapped
-      : sourceRoomCode
-        ? []
-        : keys.slice(0, 1);
-    for (const bucketKey of bucketKeys) {
-      if (buckets[bucketKey]) buckets[bucketKey][kind] += Math.max(1, count);
-    }
+  // The same count as the stay page and booking creation: rooms taken at once on
+  // the fullest night, NRMS rooms under their type, a leased home held whole.
+  // Anything else lets a guest pay for a closed room, or refuses a free one.
+  const holds = [...conflictingBlocks, ...nrmsHolds] as any[];
+  const bucketsFor = (code: string) => {
+    const mapped = matchingRoomSelectionCodes(code, keys, booking.property.roomsSpec);
+    if (mapped.length) return mapped;
+    const legacy = findBucketKey(code, keys);
+    return legacy ? [legacy] : [];
   };
-
-  for (const row of conflictingBookings) {
-    applyToBucket(row.roomCode, toFiniteInt(row.roomsQty ?? 1, 1), "bookedRooms");
-  }
-
-  for (const row of conflictingBlocks) {
-    applyToBucket(row.roomCode, toFiniteInt(row.bedsBlocked ?? 1, 1), "blockedRooms");
-  }
-  for (const row of nrmsHolds) {
-    applyToBucket(row.roomCode, row.bedsBlocked, "blockedRooms");
-  }
+  applyStayCapacity(buckets, conflictingBookings, holds, checkIn, checkOut, bucketsFor);
 
   const selectedRoomType = roomCode ? roomCodeToTypeKey(roomCode) : null;
-  const selectedKey = roomCode
-    ? (isSpecificRoom(roomCode) ? roomCode : selectedRoomType)
-    : null;
-  const selectedBucket = selectedKey ? buckets[selectedKey] : null;
-  const summaryBuckets = selectedBucket ? [selectedBucket] : Object.values(buckets);
+  let summaryBuckets = roomCode ? bucketsFor(roomCode).map((key) => buckets[key]) : Object.values(buckets);
+  if (roomCode && isSpecificRoom(roomCode) && summaryBuckets.length) {
+    // One physical room: it must be free itself, and its kind must have a room left.
+    const booked = conflictingBookings.some((row: any) => row.roomCode === roomCode);
+    const free = summaryBuckets[0].availableRooms > 0 && !booked && !holds.some((row) => (row.roomUnitCode ?? row.roomCode) === roomCode);
+    summaryBuckets = [{ ...summaryBuckets[0], totalRooms: 1, bookedRooms: +booked, blockedRooms: +(!free && !booked), availableRooms: +free }];
+  }
 
   const totalRooms = summaryBuckets.reduce((sum, bucket) => sum + bucket.totalRooms, 0);
   const bookedRooms = summaryBuckets.reduce((sum, bucket) => sum + bucket.bookedRooms, 0);
   const blockedRooms = summaryBuckets.reduce((sum, bucket) => sum + bucket.blockedRooms, 0);
-  const availableRooms = Math.max(0, totalRooms - bookedRooms - blockedRooms);
+  const availableRooms = summaryBuckets.reduce((sum, bucket) => sum + bucket.availableRooms, 0);
   // A restriction wins over free inventory: the rooms may be empty, but the
   // owner has closed the dates.
   const restricted = restrictionBlocks[0] ?? null;

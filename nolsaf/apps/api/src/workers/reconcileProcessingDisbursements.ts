@@ -1,4 +1,5 @@
 import { moneyJobDone, moneyJobFailed } from "../lib/moneyJobs.js";
+import { alertOverdueOwnerClaims } from "../lib/ownerClaimTime.js";
 import { reconcileStalePayouts } from "../services/payouts/reconciliation.js";
 
 const DEFAULT_INTERVAL_MS = 5 * 60_000; // 5 minutes — reconciliation is a fallback, not the primary path (callbacks are)
@@ -8,6 +9,13 @@ export function startDisbursementReconciliationWorker({ intervalMs = DEFAULT_INT
   const run = async () => {
     if (running) return;
     running = true;
+    // Its own try: a missed reminder must not stop the money check.
+    try {
+      const told = await alertOverdueOwnerClaims();
+      if (told) console.log(`[owner-claims] claims past the target: alerted ${told}`);
+    } catch (error) {
+      console.error("[owner-claims] overdue alert failed", error);
+    }
     try {
       const result = await reconcileStalePayouts();
       if (result.checked > 0) {

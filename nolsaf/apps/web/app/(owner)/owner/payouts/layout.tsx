@@ -3,67 +3,40 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Archive, Clock, LayoutDashboard, Receipt, Wallet } from "lucide-react";
+import { Archive, Clock3, History, Wallet, Waypoints } from "lucide-react";
+import css from "@/components/owner-payouts/owner-payouts.module.css";
 
 /**
- * Owner Payouts workspace. One place for the owner's money, in one
- * vocabulary (Unlocking, Ready, On hold, Paid...). The previous invoice-based
- * claims live only under "Older claims", so the two flows never share a screen.
+ * Owner Payouts workspace: one card for the owner's money, in one vocabulary
+ * (Being checked, Ready, On hold, On its way, Paid). Claims paid by invoice
+ * live only under "Claims", so the two ways never share a list.
  */
-
 const TABS = [
-  { href: "/owner/payouts", label: "Overview", Icon: LayoutDashboard, exact: true },
-  { href: "/owner/payouts/in-progress", label: "In progress", Icon: Clock },
-  { href: "/owner/payouts/history", label: "History", Icon: Receipt },
-  { href: "/owner/payouts/account", label: "Payout account", Icon: Wallet },
-  { href: "/owner/payouts/older-claims", label: "Older claims", Icon: Archive },
+  { href: "/owner/payouts", label: "Overview", Icon: Waypoints, says: "From the guest's code to your account." },
+  { href: "/owner/payouts/in-progress", label: "By stay", Icon: Clock3, says: "Every stay that still has money to bring you." },
+  { href: "/owner/payouts/history", label: "History", Icon: History, says: "Everything that is finished, with its receipt." },
+  { href: "/owner/payouts/account", label: "Payout account", Icon: Wallet, says: "Where your money is sent, and how it is protected." },
+  { href: "/owner/payouts/older-claims", label: "Claims", Icon: Archive, says: "Stays that are paid by invoice." },
 ];
 
-const SUBTITLES: Record<string, string> = {
-  "/owner/payouts": "What you can withdraw now, and what is on its way.",
-  "/owner/payouts/in-progress": "Every stay from check-in to payment, step by step.",
-  "/owner/payouts/history": "Payouts that are finished, with statements and receipts.",
-  "/owner/payouts/account": "Where your payouts are sent, and how that account is protected.",
-  "/owner/payouts/older-claims": "Claims made before the new payout flow, handled the previous way.",
-};
-
 export default function OwnerPayoutsLayout({ children }: { children: ReactNode }) {
-  const path = usePathname() || "/owner/payouts";
-  const active = (tab: (typeof TABS)[number]) => (tab.exact ? path === tab.href : path.startsWith(tab.href));
-  const current = TABS.find(active) ?? TABS[0];
+  const path = usePathname() || TABS[0].href;
+  const current = TABS.slice(1).find((tab) => path.startsWith(tab.href)) ?? TABS[0];
 
   return (
-    <div id="owner-payouts" className="w-full min-w-0 max-w-none space-y-5 px-3 pb-12 sm:px-5 lg:px-6 xl:px-8">
-      <style>{`#owner-payouts, #owner-payouts * { box-sizing: border-box; }`}</style>
-
-      <header className="overflow-hidden rounded-lg bg-[#012a26] text-white">
-        <div className="px-5 pb-0 pt-5 sm:px-7 sm:pt-6">
-          <p className="m-0 text-[12px] font-semibold text-[#9fd8cc]">Property owner</p>
-          <h1 className="m-0 mt-1 text-2xl font-bold tracking-tight text-white sm:text-[28px]">Payouts</h1>
-          <p className="m-0 mt-1.5 max-w-2xl text-sm text-white/65">{SUBTITLES[current.href]}</p>
-
-          <nav className="-mx-1 mt-5 flex gap-1 overflow-x-auto" aria-label="Payouts sections">
-            {TABS.map((tab) => {
-              const on = active(tab);
-              return (
-                <Link
-                  key={tab.href}
-                  href={tab.href}
-                  aria-current={on ? "page" : undefined}
-                  className={`inline-flex shrink-0 items-center gap-1.5 border-0 border-b-2 border-solid px-3 pb-3 pt-1 text-sm font-semibold no-underline transition-colors hover:no-underline ${
-                    on ? "border-[#5eead4] text-white" : "border-transparent text-white/55 hover:text-white"
-                  } ${tab.href.endsWith("older-claims") ? "ml-auto" : ""}`}
-                >
-                  <tab.Icon className="h-4 w-4" aria-hidden />
-                  {tab.label}
-                </Link>
-              );
-            })}
+    <div className="w-full pb-6">
+      <div className={css.card}>
+        <header className={css.top}>
+          <h1>Payouts</h1>
+          <p>{current.says}</p>
+          <nav className={css.tabs} aria-label="Payouts sections">
+            {TABS.map((tab) => (
+              <Link key={tab.href} href={tab.href} aria-current={tab === current ? "page" : undefined}><tab.Icon aria-hidden /> {tab.label}</Link>
+            ))}
           </nav>
-        </div>
-      </header>
-
-      {children}
+        </header>
+        {children}
+      </div>
     </div>
   );
 }

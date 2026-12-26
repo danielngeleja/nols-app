@@ -30,6 +30,20 @@ import { destinationChangeAnchor, loadPayoutSafeguards } from "../services/payou
 import { customerBookingReference, ownerInvoiceReference } from "../lib/customerBookingReference.js";
 import { requireOwnerStrongSession } from "../lib/ownerMfaPolicy.js";
 
+/**
+ * What an owner may see of a transfer. Risk flags, the security review reason
+ * and the raw provider messages stay with finance.
+ */
+const ownerDisbursementSelect = {
+  id: true, externalReferenceId: true, sourceType: true, sourceId: true, amount: true, currency: true, status: true,
+  approvedAt: true, submittedAt: true, paidAt: true, failedAt: true, remarks: true, createdAt: true,
+} as const;
+
+/** Money that has not finished moving. All of it is loaded, however old, so the totals are never short. */
+const OPEN_RELEASES = ["LOCKED", "HELD", "AVAILABLE", "WITHDRAWING"];
+const MAX_OPEN_RELEASES = 2000;
+const MAX_FINISHED_RELEASES = 200;
+
 export const router = Router();
 router.use(requireAuth as RequestHandler, requireRole("OWNER") as RequestHandler, blockImpersonated as RequestHandler);
 
@@ -85,7 +99,7 @@ router.get(
   asyncHandler(async (req: AuthedRequest, res: Response) => {
     const disbursements = await prisma.disbursement.findMany({
       where: { payoutAccount: { userId: req.user!.id } },
-      include: { payoutAccount: { select: { provider: true, accountNumber: true, accountName: true } } },
+      select: { ...ownerDisbursementSelect, payoutAccount: { select: { provider: true, accountNumber: true, accountName: true } } },
       orderBy: { createdAt: "desc" },
       take: 100,
     });
@@ -199,22 +213,31 @@ router.get(
       res.json({ ok: true, enabled: false, releases: [] });
       return;
     }
-    let dailyAllowance;
+    // A missing limit pauses withdrawing (nothing can be taken out), but the
+    // owner still sees every shilling that is theirs.
+    let dailyAllowance: { limit: number; used: number; remaining: number; end: Date | null } = { limit: 0, used: 0, remaining: 0, end: null };
+    let withdrawalsPaused: string | null = null;
     try {
       dailyAllowance = await ownerWithdrawalAllowance(req.user!.id, new Date());
     } catch (error) {
-      if (!sendWithdrawalError(res, error)) throw error;
-      return;
+      if (!(error instanceof OwnerWithdrawalLimitError)) throw error;
+      withdrawalsPaused = error.message;
     }
-    const rows = await prisma.payoutRelease.findMany({
-      where: { ownerId: req.user!.id },
-      orderBy: { releaseAt: "desc" },
-      take: 200,
-      include: {
-        booking: { select: { checkIn: true, checkOut: true, guestName: true, property: { select: { title: true } } } },
-        withdrawalJobs: { orderBy: { id: "desc" }, take: 1, select: { status: true } },
-      },
-    });
+    const include = {
+      booking: { select: { checkIn: true, checkOut: true, guestName: true, property: { select: { title: true } } } },
+      withdrawalJobs: { orderBy: { id: "desc" as const }, take: 1, select: { status: true } },
+    };
+    const [open, finished] = await Promise.all([
+      prisma.payoutRelease.findMany({
+        where: { ownerId: req.user!.id, status: { in: OPEN_RELEASES } },
+        orderBy: { releaseAt: "desc" }, take: MAX_OPEN_RELEASES, include,
+      }),
+      prisma.payoutRelease.findMany({
+        where: { ownerId: req.user!.id, status: { notIn: OPEN_RELEASES } },
+        orderBy: { releaseAt: "desc" }, take: MAX_FINISHED_RELEASES, include,
+      }),
+    ]);
+    const rows = [...open, ...finished].sort((a, b) => b.releaseAt.getTime() - a.releaseAt.getTime());
     const claims = await prisma.invoice.findMany({
       where: { id: { in: rows.map((r) => r.sourceId) }, ownerId: req.user!.id },
       select: { id: true, netPayable: true, status: true, paidAt: true },
@@ -249,6 +272,7 @@ router.get(
       dailyUsed: dailyAllowance.used,
       dailyRemaining: dailyAllowance.remaining,
       dailyResetAt: dailyAllowance.end,
+      withdrawalsPaused,
       // Each confirmed withdrawal as one tracked item (Requested, Checked, Sending, Paid or Returned).
       withdrawals: await recentOwnerWithdrawals(req.user!.id),
       releases: rows.map((r) => {
@@ -328,7 +352,10 @@ router.post(
         requestedById: req.user!.id,
         remarks: body.remarks,
       });
-      return res.status(201).json({ ok: true, disbursement });
+      return res.status(201).json({
+        ok: true,
+        disbursement: await prisma.disbursement.findUnique({ where: { id: disbursement.id }, select: ownerDisbursementSelect }),
+      });
     } catch (err) {
       if (err instanceof PayoutIneligibleError || err instanceof PayoutStateError) {
         return res.status(409).json({ error: err.message });

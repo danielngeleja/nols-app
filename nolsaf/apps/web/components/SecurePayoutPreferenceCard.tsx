@@ -54,7 +54,7 @@ type Props = {
 const inputClass =
   "box-border h-10 w-full min-w-0 max-w-full rounded-md border border-slate-300 bg-white px-3 text-sm font-medium text-slate-800 outline-none transition placeholder:text-slate-400 focus:border-[#02665e] focus:ring-2 focus:ring-[#02665e]/10 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500";
 
-const payoutProviders = [
+export const payoutProviders = [
   { value: "azampesa", label: "AzamPesa", supported: true, logo: "/assets/azam-pesa-logo-png.png" },
   { value: "airtel", label: "Airtel Money", supported: true, logo: "/assets/airtel_money.png" },
   { value: "yas", label: "Mixx by Yas", supported: true, logo: "/assets/mix%20by%20yas.png" },
@@ -72,7 +72,7 @@ type WalletPrefixCheck = {
   message: string;
 };
 
-function canonicalPayoutProvider(value: unknown): string {
+export function canonicalPayoutProvider(value: unknown): string {
   const key = clean(value).toLowerCase().replace(/[^a-z0-9]/g, "");
   if (["tigo", "mixx", "mixxbyyas", "yas"].includes(key)) return "yas";
   if (["mpesa", "vodacom"].includes(key)) return "vodacom";
@@ -153,14 +153,14 @@ function maskDestination(value: unknown): string {
   return `${"•".repeat(Math.max(4, Math.min(8, raw.length - visible.length)))} ${visible}`;
 }
 
-function tanzaniaWalletSubscriberDigits(value: unknown): string {
+export function tanzaniaWalletSubscriberDigits(value: unknown): string {
   let digits = clean(value).replace(/\D/g, "");
   if (digits.startsWith("255")) digits = digits.slice(3);
   else if (digits.startsWith("0")) digits = digits.slice(1);
   return digits.slice(0, 9);
 }
 
-function toTanzaniaWalletNumber(value: unknown): string {
+export function toTanzaniaWalletNumber(value: unknown): string {
   const subscriber = tanzaniaWalletSubscriberDigits(value);
   return subscriber ? `255${subscriber}` : "";
 }
@@ -441,7 +441,7 @@ export default function SecurePayoutPreferenceCard({
                 <div
                   id="wallet-provider-check"
                   aria-live="polite"
-                  className={`flex items-start gap-1.5 text-[10px] leading-4 sm:col-span-2 ${
+                  className={`flex items-start gap-1.5 text-xs leading-4 sm:col-span-2 ${
                     walletNetworkCheck?.kind === "mismatch"
                       ? "font-medium text-rose-700"
                       : walletNetworkCheck?.kind === "match"
@@ -619,6 +619,12 @@ function ProviderPicker({ value, disabled, onChange }: { value: string; disabled
       )}
     </div>
   );
+}
+
+/** The company's own logo for a saved wallet, or a bank mark. */
+export function PayoutLogo({ provider }: { provider: string }) {
+  const known = payoutProviders.find((item) => item.value === canonicalPayoutProvider(provider));
+  return known ? <ProviderLogo label={known.label} logo={known.logo} /> : <Building2 aria-hidden />;
 }
 
 function ProviderLogo({ label, logo }: { label: string; logo: string }) {

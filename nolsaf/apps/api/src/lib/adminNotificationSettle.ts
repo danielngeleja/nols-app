@@ -154,6 +154,13 @@ export const SETTLE_RULES: Record<string, Rule> = {
       (s) => (["PAID", "REJECTED"].includes(s) ? `The payout claim was ${lower(s)}.` : null), "The invoice no longer exists.",
     ),
   },
+  owner_payout_claim_overdue: {
+    field: "invoiceId",
+    check: async (client, ids) => byStatus(
+      await client.invoice.findMany({ where: { id: { in: ids } }, select: { id: true, status: true } }), ids,
+      (s) => (["PAID", "REJECTED"].includes(s) ? `The payout claim was ${lower(s)}.` : null), "The invoice no longer exists.",
+    ),
+  },
   transport_payout_claim_submitted: {
     field: "transportBookingId",
     check: async (client, ids) => {

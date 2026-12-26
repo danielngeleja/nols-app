@@ -1,10 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { Check } from "lucide-react";
-import { STAGES, formatEat, formatTzs, ruleLabel, stayDates, timeLeft, type OwnerPayout, type PayoutStage } from "./shared";
+import { FileText } from "lucide-react";
+import { STAGES, formatEat, formatTzs, stayDates, timeLeft, type OwnerPayout, type PayoutStage } from "./shared";
+import css from "./owner-payouts.module.css";
 
-const STEPS = ["Checked in", "Unlocks", "Ready", "Withdrawn", "Paid"] as const;
+const STEPS = ["Code checked", "Checks", "Ready", "Withdrawn", "Paid"] as const;
 
 function stepIndex(stage: PayoutStage): number {
   switch (stage) {
@@ -23,97 +24,69 @@ function stepIndex(stage: PayoutStage): number {
   }
 }
 
-/** Five fixed steps, the same for every stay, so owners always know where a payout is. */
+/** The same five steps for every stay, as dots on a short line. */
 export function StageTracker({ stage }: { stage: PayoutStage }) {
-  const current = stepIndex(stage);
-  const held = stage === "ON_HOLD";
-  const finished = stage === "PAID" || stage === "SETTLED";
+  const at = stepIndex(stage);
+  const { label, tone } = STAGES[stage];
   return (
-    <ol className="m-0 flex list-none flex-wrap items-center gap-x-1.5 gap-y-1 p-0 text-[11px]" aria-label={`Progress: ${STAGES[stage].label}`}>
-      {STEPS.map((step, i) => {
-        const done = i < current || (finished && i === current);
-        const isCurrent = i === current && !finished;
-        return (
-          <li key={step} className="flex items-center gap-1.5">
-            <span
-              className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-semibold ${
-                done
-                  ? "text-emerald-700"
-                  : isCurrent
-                    ? held
-                      ? "bg-amber-50 text-amber-800"
-                      : "bg-[#02665e] text-white"
-                    : "text-slate-400"
-              }`}
-              aria-current={isCurrent ? "step" : undefined}
-            >
-              {done && <Check className="h-3 w-3" aria-hidden />}
-              {isCurrent && held ? "On hold" : step}
-            </span>
-            {i < STEPS.length - 1 && <span className="text-slate-300" aria-hidden>›</span>}
-          </li>
-        );
-      })}
-    </ol>
+    <div className={css.track} data-tone={tone}>
+      <span className={css.dots} role="img" aria-label={`Step ${at + 1} of ${STEPS.length}, ${label}`}>
+        {STEPS.map((step, i) => <i key={step} title={step} data-done={i < at || tone === "done" || undefined} data-now={(i === at && tone !== "done") || undefined} />)}
+      </span>
+      <b>{label}</b>
+    </div>
   );
 }
+
+const plain = (reason: string | null, fallback: string) => (reason?.trim() || fallback).replace(/\.+$/, "");
 
 /** One plain sentence explaining the current stage. */
 export function stageSentence(p: OwnerPayout, now: number): string {
   switch (p.stage) {
     case "UNLOCKING":
       return p.rule === "CHECKIN_CONFIRMED"
-        ? "Validated check-in recorded. Payout checks are running."
-        : `Unlocks ${formatEat(p.releaseAt)}, ${timeLeft(p.releaseAt, now)}. ${ruleLabel(p.rule)}.`;
+        ? "The code was checked. We are confirming the guest's payment."
+        : `Ready ${formatEat(p.releaseAt)}, ${timeLeft(p.releaseAt, now)}.`;
     case "WAITING":
-      return `Waiting: ${p.reason ?? "a final check"}.`;
+      return `${plain(p.reason, "One last check is running")}.`;
     case "ON_HOLD":
-      return `On hold: ${p.reason ?? "under review"}. No money moves while a payout is on hold.`;
+      return `${plain(p.reason, "Our team is checking this stay")}. Nothing moves until this is settled.`;
     case "READY":
-      return `Ready to withdraw since ${formatEat(p.availableAt ?? p.releaseAt)}.`;
+      return `Ready since ${formatEat(p.availableAt ?? p.releaseAt)}.`;
     case "PROCESSING":
-      return "Withdrawal request received. We are preparing the payout; delivery is not yet confirmed.";
+      return "Your withdrawal was received. The transfer is being prepared.";
     case "SENDING":
-      return "Withdrawal is queued for payout. Provider delivery is not yet confirmed.";
+      return "The transfer was sent. We are waiting for your bank or mobile company to confirm it.";
     case "UNDER_REVIEW":
-      return `Withdrawal is with our payments team. Delivery is not yet confirmed.${p.reason ? ` ${p.reason}.` : ""}`;
+      return "Our payments team is checking this withdrawal before it is sent.";
     case "PAID":
       return `Paid ${formatEat(p.paidAt ?? p.releasedAt)}.`;
     case "SETTLED":
-      return "Used in full to settle an earlier refund. Nothing more is owed from it.";
+      return "Used in full to settle an earlier refund.";
     case "CANCELLED":
-      return "Cancelled: the booking was cancelled or the claim rejected.";
+      return "The booking was cancelled, or the claim was not accepted.";
   }
 }
 
-export function PayoutRow({ payout, now, showReceipt = false }: { payout: OwnerPayout; now: number; showReceipt?: boolean }) {
-  const meta = STAGES[payout.stage];
+/** `part` shows only the withdrawn or the paid part of a stay that is part-paid. */
+export function PayoutRow({ payout: p, now, part }: { payout: OwnerPayout; now: number; part?: { of: "moving" | "paid"; amount: number } }) {
+  const inside = p.stage === "READY" || (part?.of === "moving" && p.stage === "PAID") || (part?.of === "paid" && p.stage !== "PAID");
+  const only = part && inside ? part.of : null;
   return (
-    <li className="flex flex-col gap-3 px-4 py-4 sm:px-5 lg:flex-row lg:items-start lg:justify-between">
-      <div className="min-w-0 space-y-2">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-0.5 text-[11px] font-semibold ${meta.chip}`}>
-            <span className={`h-1.5 w-1.5 rounded-full ${meta.dot}`} aria-hidden />
-            {meta.label}
-          </span>
-          <span className="truncate text-sm font-semibold text-slate-900">{payout.propertyTitle || "Your property"}</span>
-          <span className="text-xs text-slate-500">
-            {payout.guestName ? `${payout.guestName}, ` : ""}
-            {stayDates(payout.checkIn, payout.checkOut)}
-          </span>
-        </div>
-        <StageTracker stage={payout.stage} />
-        <p className="m-0 text-xs leading-5 text-slate-600">{stageSentence(payout, now)}</p>
+    <li className={css.row}>
+      <div className={css.what}>
+        <b>{p.propertyTitle || "Your property"}</b>
+        <span>{p.guestName ? `${p.guestName}, ` : ""}{stayDates(p.checkIn, p.checkOut)}</span>
       </div>
-      <div className="flex flex-shrink-0 flex-col items-start gap-1 lg:items-end">
-        <span className="text-base font-bold tabular-nums text-slate-900">{formatTzs(payout.amount)}</span>
-        {payout.recoveryDeducted > 0 && (
-          <span className="text-[11px] text-slate-500">less {formatTzs(payout.recoveryDeducted)} for an earlier refund</span>
-        )}
-        {showReceipt && payout.stage === "PAID" && (
-          <Link href={`/owner/invoices/${encodeURIComponent(payout.invoiceReference)}`} className="text-xs font-semibold text-[#02665e] no-underline hover:underline">
-            View statement
-          </Link>
+      <div className={css.where}>
+        <StageTracker stage={only === "moving" ? "PROCESSING" : only === "paid" ? "PAID" : p.stage} />
+        <p>{only === "moving" ? "This part is in your withdrawal." : only === "paid" ? `This part was paid ${formatEat(p.paidAt)}.` : stageSentence(p, now)}</p>
+      </div>
+      <div className={css.much}>
+        <b>{formatTzs(part?.amount ?? p.amount)}</b>
+        {p.recoveryDeducted > 0 && <span>{formatTzs(p.recoveryDeducted)} went to an earlier refund</span>}
+        {(p.stage === "PAID" || p.stage === "SETTLED") && (
+          <Link href={`/owner/invoices/${encodeURIComponent(p.invoiceReference)}`}><FileText aria-hidden /> Statement</Link>
         )}
       </div>
     </li>

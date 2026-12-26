@@ -20,7 +20,7 @@
  *    CANCELLED removes the block; ENDED keeps it to the move-out day + turnover;
  *  - a renewal by the same tenant follows straight on, with no turnover gap.
  */
-import { assignedUnit, peakUse, roomCount, type StayUse } from "../stayCapacity.js";
+import { assignedUnit, eatDay, peakUse, roomCount, type StayUse } from "../stayCapacity.js";
 import { addMonths } from "./lease.js";
 import { AVAILABILITY_BLOCKING_BOOKING_STATUSES } from "../bookingStatus.js";
 import { filterPayableAvailabilityBlocks } from "../groupStayAvailabilityBlocks.js";
@@ -43,7 +43,7 @@ export function addDays(day: string, days: number): string {
   d.setUTCDate(d.getUTCDate() + days);
   return d.toISOString().slice(0, 10);
 }
-const isoDay = (value: Date | string | null | undefined): string | null => (value ? new Date(value).toISOString().slice(0, 10) : null);
+const isoDay = (value: Date | string | null | undefined): string | null => (value ? eatDay(value) : null);
 const atMidnight = (day: string) => new Date(`${day}T00:00:00Z`);
 const laterOf = (a: string, b: string) => (a > b ? a : b);
 

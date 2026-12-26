@@ -2,10 +2,15 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { AlertTriangle, ArrowRight, Clock, KeyRound, Loader2, ShieldCheck, UserCheck, Wallet } from "lucide-react";
+import { BadgeCheck, Clock3, History, KeyRound, PenLine, UserCheck, Wallet } from "lucide-react";
 import apiClient from "@/lib/apiClient";
-import SecurePayoutPreferenceCard, { canVerifyPayoutDestination } from "@/components/SecurePayoutPreferenceCard";
-import { formatEat, useNow } from "./shared";
+import { PayoutLogo, canVerifyPayoutDestination } from "@/components/SecurePayoutPreferenceCard";
+import PageProblem from "@/components/ui/PageProblem";
+import AccountForm from "./AccountForm";
+import { Wait } from "./parts";
+import { PROVIDER_NAMES, formatEat, useNow } from "./shared";
+import look from "./owner-payouts.module.css";
+import css from "./payout-account.module.css";
 
 /**
  * The owner's payout account, moved here from Profile so it sits with the
@@ -36,11 +41,6 @@ type PayoutAccountRow = {
 
 const PAYOUT_KEYS = ["payoutPreferred", "bankName", "bankAccountName", "bankAccountNumber", "bankBranch", "mobileMoneyProvider", "mobileMoneyNumber"] as const;
 
-const PROVIDER_NAMES: Record<string, string> = {
-  azampesa: "AzamPesa", airtel: "Airtel Money", tigo: "Mixx by Yas", yas: "Mixx by Yas",
-  mpesa: "M-Pesa", vodacom: "M-Pesa", halopesa: "HaloPesa", halotel: "HaloPesa",
-};
-
 function clean(value: unknown): string {
   return String(value ?? "").trim();
 }
@@ -54,8 +54,10 @@ export default function OwnerPayoutAccountManager() {
   const [saved, setSaved] = useState<Record<string, any>>({});
   const [form, setForm] = useState<Record<string, any>>({});
   const [accounts, setAccounts] = useState<PayoutAccountRow[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loaded, setLoaded] = useState(false);
+  const [changing, setChanging] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [preview, setPreview] = useState<Verification | null>(null);
@@ -69,7 +71,7 @@ export default function OwnerPayoutAccountManager() {
     try {
       const [me, rows] = await Promise.all([
         apiClient.get("/api/account/me"),
-        apiClient.get<{ accounts: PayoutAccountRow[]; securityWaitingHours?: number }>("/api/owner/payouts/accounts").catch(() => ({ data: { accounts: [] } })),
+        apiClient.get<{ accounts: PayoutAccountRow[]; securityWaitingHours?: number }>("/api/owner/payouts/accounts"),
       ]);
       const user = (me as any)?.data?.data ?? (me as any)?.data ?? {};
       const payout = user?.payout && typeof user.payout === "object" ? user.payout : {};
@@ -77,16 +79,17 @@ export default function OwnerPayoutAccountManager() {
       for (const key of PAYOUT_KEYS) values[key] = clean(user[key] || payout[key]) || null;
       values.mobileMoneyAccountName = clean(payout.mobileMoneyAccountName) || null;
       setSaved(values);
-      setForm(values);
-      setAccounts((rows as any)?.data?.accounts ?? []);
+      const list: PayoutAccountRow[] = (rows as any)?.data?.accounts ?? [];
+      setForm(list.some((a) => a.isActive && a.isVerified) ? values : { ...values, bankAccountNumber: "", mobileMoneyNumber: "" });
+      setAccounts(list);
       const waitingHours = Number((rows as any)?.data?.securityWaitingHours);
       if (Number.isFinite(waitingHours) && waitingHours >= 24 && waitingHours <= 336) setSecurityWaitingHours(waitingHours);
       const usable = (rows as any)?.data?.activeUsableFrom;
       setActiveUsableFrom(usable === undefined ? undefined : typeof usable === "string" ? usable : null);
+      setLoaded(true);
+      setFailed(false);
     } catch {
-      setError("Your payout account could not be loaded. Refresh to try again.");
-    } finally {
-      setLoading(false);
+      setFailed(true);
     }
   }, []);
 
@@ -120,7 +123,7 @@ export default function OwnerPayoutAccountManager() {
       setError("Complete your payout account details.");
       return;
     }
-    if (!changed) {
+    if (active && !changed) {
       setSuccess("This payout account is already saved.");
       return;
     }
@@ -167,7 +170,8 @@ export default function OwnerPayoutAccountManager() {
       setSaved(savedDestination);
       setForm(savedDestination);
       setPreview(null);
-      setSuccess("Payout account verified and saved. A security wait applies before it can be used for eligible payouts. Saving it did not approve or send a payout.");
+      setChanging(false);
+      setSuccess("Saved. The provider confirmed the name on this account.");
       await load();
     } catch (err: any) {
       const data = err?.response?.data;
@@ -182,117 +186,115 @@ export default function OwnerPayoutAccountManager() {
     }
   };
 
-  if (loading) {
-    return (
-      <div className="flex min-h-[20vh] items-center justify-center text-sm text-slate-500">
-        <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden /> Loading your payout account...
-      </div>
-    );
-  }
+  // Without this, a failed read would look like "no account" and an empty form.
+  if (!loaded) return failed
+    ? <PageProblem what="page" title="Your payout account did not open" kind="offline" onRetry={load} />
+    : <Wait />;
+
+  const name = (account: PayoutAccountRow) => PROVIDER_NAMES[account.provider.toLowerCase()] ?? account.provider;
+  const openForm = () => {
+    setError(null);
+    setSuccess(null);
+    setPreview(null);
+    // The saved number is never put back into a box that can be edited.
+    setForm({ ...saved, bankAccountNumber: "", mobileMoneyNumber: "" });
+    setChanging(true);
+  };
+  const keep = () => {
+    setError(null);
+    setPreview(null);
+    setForm(saved);
+    setChanging(false);
+  };
+  const showForm = changing || !active;
 
   return (
-    <div className="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,1fr)_340px]">
-      <div className="min-w-0 space-y-4">
-        <SecurePayoutPreferenceCard
-          value={form}
-          bankTransfersEnabled
-          securityWaitingHours={securityWaitingHours}
-          disabled={busy}
-          saving={busy}
-          saveDisabled={!detailsOk || !changed}
-          saveError={error}
-          saveSuccess={success}
-          verifiedAccountName={preview?.destination.accountName}
-          onSave={preview ? confirm : verify}
-          onChange={(patch) => {
-            setError(null);
-            setSuccess(null);
-            setPreview(null);
-            setForm((current) => ({ ...current, ...patch }));
-          }}
-        />
-      </div>
-
-      <aside className="space-y-4">
-        <section className="overflow-hidden rounded-lg border border-solid border-slate-200 bg-white">
-          <div className="flex items-center justify-between gap-3 border-0 border-b border-solid border-slate-100 px-5 py-4">
-            <h2 className="m-0 text-sm font-bold text-slate-900">Account status</h2>
-            {active && (
-              <span className={`shrink-0 rounded-full px-2.5 py-1 text-[10px] font-bold ${inWaitingPeriod ? "bg-amber-50 text-amber-800" : "bg-emerald-50 text-emerald-800"}`}>
-                {inWaitingPeriod ? "Waiting" : "Ready"}
-              </span>
-            )}
-          </div>
-          {active ? (
-            <div className="p-5">
-              <div className="flex min-w-0 items-center gap-3">
-                <span className="grid h-10 w-10 shrink-0 place-items-center rounded-md bg-[#e8f5f1] text-[#02665e]"><Wallet className="h-5 w-5" aria-hidden /></span>
-                <div className="min-w-0">
-                  <p className="m-0 break-words text-base font-bold text-slate-900">{PROVIDER_NAMES[active.provider.toLowerCase()] ?? active.provider}</p>
-                  <p className="m-0 mt-0.5 text-xs font-medium text-slate-500">{maskedWallet(active.accountNumber)}</p>
-                </div>
-              </div>
-              <dl className="m-0 mt-4 grid grid-cols-2 gap-3 border-0 border-t border-solid border-slate-100 pt-4">
-                <div className="min-w-0">
-                  <dt className="text-[11px] font-medium text-slate-500">Account holder</dt>
-                  <dd className="m-0 mt-1 break-words text-xs font-semibold text-slate-800">{active.accountName}</dd>
-                </div>
-                <div className="min-w-0">
-                  <dt className="text-[11px] font-medium text-slate-500">Last verified</dt>
-                  <dd className="m-0 mt-1 text-xs font-semibold text-slate-800">{formatEat(active.lastVerifiedAt ?? active.verifiedAt ?? active.createdAt, false)}</dd>
-                </div>
-              </dl>
-              {inWaitingPeriod && (
-                <p className="m-0 mt-4 flex items-center gap-2 rounded-lg bg-amber-50 px-3 py-2 text-xs font-medium text-amber-900">
-                  <Clock className="h-3.5 w-3.5 shrink-0" aria-hidden /> Available {formatEat(usableFrom)}
-                </p>
-              )}
+    <>
+      {active ? (
+        <section className={css.lead} data-form={showForm || undefined}>
+          <div className={css.pass}>
+            <div>
+              <span className={css.logo}><PayoutLogo provider={active.type === "BANK" ? "" : active.provider} /></span>
+              <p data-wait={inWaitingPeriod || undefined}>{inWaitingPeriod ? "Waiting" : "In use"}</p>
             </div>
-          ) : (
-            <div className="p-5"><p className="m-0 text-sm font-semibold text-slate-800">No verified payout account</p><p className="m-0 mt-1 text-xs text-slate-500">Add one to receive payouts.</p></div>
+            <h2><span>You are paid to {name(active)}</span>{maskedWallet(active.accountNumber)}</h2>
+            <p><b>{active.accountName}</b><span><BadgeCheck aria-hidden /> Name confirmed {formatEat(active.lastVerifiedAt ?? active.verifiedAt ?? active.createdAt, false)}</span></p>
+          </div>
+          {!showForm && (
+            <ol className={css.road} aria-label="How each payout reaches this account safely">
+              <li>
+                <i aria-hidden><KeyRound /></i>
+                <b>You confirm</b>
+                <span>With your passkey or a one-time code</span>
+              </li>
+              <li>
+                <i aria-hidden><UserCheck /></i>
+                <b>Name checked again</b>
+                <span>It must still match the name you confirmed</span>
+              </li>
+              <li data-wait={inWaitingPeriod || undefined}>
+                <i aria-hidden><Clock3 /></i>
+                <b>{inWaitingPeriod ? `Opens ${formatEat(usableFrom)}` : "No wait now"}</b>
+                <span>{inWaitingPeriod ? "Because this account was changed" : "Starts if you change the account, phone or email"}</span>
+              </li>
+            </ol>
           )}
-          <Link href={active ? "/owner/payouts#withdraw" : "/owner/payouts"} className={`flex items-center justify-between gap-2 border-0 border-t border-solid px-5 py-3 text-xs font-semibold no-underline hover:no-underline ${active ? "border-[#02665e] bg-[#02665e] text-white hover:bg-[#014d47]" : "border-slate-100 bg-slate-50 text-[#02665e] hover:bg-slate-100"}`}>
-            {active ? "Go to Withdraw" : "View payouts"} <ArrowRight className="h-3.5 w-3.5 shrink-0" aria-hidden />
-          </Link>
+          <div className={css.acts}>
+            {showForm
+              ? <button type="button" className={look.ghost} onClick={keep} disabled={busy}>Keep this account</button>
+              : <>
+                <button type="button" className={look.ghost} onClick={openForm}><PenLine aria-hidden /> Change account</button>
+                <Link href="/owner/payouts#withdraw" className={look.go}><Wallet aria-hidden /> Withdraw</Link>
+              </>}
+          </div>
         </section>
-
-        <section className="rounded-lg border border-solid border-slate-200 bg-white p-5">
-          <h2 className="m-0 text-sm font-bold text-slate-900">Previous payout accounts</h2>
-          {history.length > 0 ? (
-            <ul className="m-0 mt-3 list-none divide-y divide-slate-100 p-0">
-              {history.slice(0, showAllHistory ? undefined : 3).map((account) => (
-                <li key={account.id} className="py-3 first:pt-0 last:pb-0">
-                  <div className="flex items-start justify-between gap-2">
-                    <p className="m-0 break-words text-xs font-semibold text-slate-800">
-                      {PROVIDER_NAMES[account.provider.toLowerCase()] ?? account.provider} {maskedWallet(account.accountNumber)}
-                    </p>
-                    <span className="shrink-0 rounded-md bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-600">Replaced</span>
-                  </div>
-                  <p className="m-0 mt-1 break-words text-[11px] text-slate-500">{account.accountName} · Saved {formatEat(account.destinationChangedAt ?? account.createdAt, false)}</p>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="m-0 mt-2 text-xs leading-5 text-slate-500">When you replace this account, the previous destination will appear here with its number masked.</p>
-          )}
-          {history.length > 3 && (
-            <button type="button" onClick={() => setShowAllHistory((current) => !current)} className="mt-3 cursor-pointer border-0 bg-transparent p-0 text-xs font-semibold text-[#02665e] hover:underline">
-              {showAllHistory ? "Show fewer" : `Show all ${history.length} accounts`}
-            </button>
-          )}
+      ) : (
+        <section className={css.ask}>
+          <h2>Where should we pay you?</h2>
+          <p>Choose your mobile money or bank. We check the name on it before saving.</p>
         </section>
+      )}
 
-        <section className="rounded-lg border border-solid border-slate-200 bg-white p-5">
-          <h2 className="m-0 text-sm font-bold text-slate-900">How your account is protected</h2>
-          <ul className="m-0 mt-3 list-none space-y-3 p-0 text-[13px] leading-5 text-slate-600">
-            <li className="flex gap-2.5"><UserCheck className="mt-0.5 h-4 w-4 shrink-0 text-[#02665e]" aria-hidden />The provider confirms the account holder name before it is saved, and again before every payout.</li>
-            <li className="flex gap-2.5"><Clock className="mt-0.5 h-4 w-4 shrink-0 text-[#02665e]" aria-hidden />A new or changed account has a {securityWaitingHours}-hour security wait before eligible payouts.</li>
-            <li className="flex gap-2.5"><KeyRound className="mt-0.5 h-4 w-4 shrink-0 text-[#02665e]" aria-hidden />Every withdrawal is confirmed with your passkey, or a one-time code sent to you if you have no passkey.</li>
-            <li className="flex gap-2.5"><ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-[#02665e]" aria-hidden />Withdrawals pause for 72 hours after your phone or email changes.</li>
+      {success && <p className={css.saved} role="status">{success}</p>}
+
+      {showForm && (
+        <section className={css.form}>
+          {active && (
+            <p className={css.note}>
+              Nothing changes until you save. A new account then waits {securityWaitingHours} hours before its first payout, to protect your money.
+            </p>
+          )}
+          <AccountForm
+            value={form}
+            busy={busy}
+            ready={detailsOk}
+            same={Boolean(active) && detailsOk && !changed}
+            error={error}
+            holder={preview?.destination.accountName}
+            onCheck={verify}
+            onSave={confirm}
+            onChange={(patch) => {
+              setError(null);
+              setPreview(null);
+              setForm((current) => ({ ...current, ...patch }));
+            }}
+          />
+        </section>
+      )}
+
+      {history.length > 0 && (
+        <section className={css.before}>
+          <h3><History aria-hidden /> Used before</h3>
+          <ul>
+            {history.slice(0, showAllHistory ? undefined : 3).map((account) => (
+              <li key={account.id}><b>{name(account)} {maskedWallet(account.accountNumber)}</b> since {formatEat(account.destinationChangedAt ?? account.createdAt, false)}</li>
+            ))}
           </ul>
+          {history.length > 3 && (
+            <button type="button" onClick={() => setShowAllHistory((current) => !current)}>{showAllHistory ? "Show fewer" : `Show all ${history.length}`}</button>
+          )}
         </section>
-      </aside>
-
-    </div>
+      )}
+    </>
   );
 }

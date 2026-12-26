@@ -33,7 +33,7 @@ type Faq = { topic: Topic; q: string; a: string; steps?: string[]; href?: string
 
 const TOPICS: { key: Topic; label: string; Icon: typeof LogIn; blurb: string; href: string; cta: string }[] = [
   { key: "frontdesk", label: "Front desk", Icon: LogIn, blurb: "Check guests in with their booking code, follow who is in house and confirm departures.", href: "/owner/bookings/validate", cta: "Check in a guest" },
-  { key: "payouts", label: "My Payouts", Icon: Wallet, blurb: "When money unlocks, how to withdraw with a one-time code, and where receipts live.", href: "/owner/payouts", cta: "Open My Payouts" },
+  { key: "payouts", label: "My Payouts", Icon: Wallet, blurb: "When money is ready, how to withdraw with a one-time code, and where receipts live.", href: "/owner/payouts", cta: "Open My Payouts" },
   { key: "availability", label: "Room availability", Icon: CalendarDays, blurb: "See rooms by floor, block rooms booked outside NoLSAF and keep NRMS in sync.", href: "/owner/properties/availability", cta: "Open Room availability" },
   { key: "properties", label: "Properties", Icon: Building2, blurb: "Add a property, get it approved, and keep rooms, prices and the floor plan right.", href: "/owner/properties/approved", cta: "My properties" },
   { key: "account", label: "Account and safety", Icon: ShieldCheck, blurb: "Your payout account, policies you agree to, and what to send us when you need help.", href: "/owner/payouts/account", cta: "Payout account" },
@@ -67,7 +67,7 @@ const FAQS: Faq[] = [
   {
     topic: "frontdesk",
     q: "How do I check a guest out?",
-    a: "Guests appear under Departures 7 hours before their check-out time, or once they are past it. Confirm the check-out after the guest has left and rate the stay. If your property uses NRMS, check the guest out in NRMS instead.",
+    a: "Guests appear under Departures on the day they leave, and stay there until you confirm. Confirm the check-out after the guest has left and rate the stay. If your property uses NRMS, check the guest out in NRMS instead.",
     href: "/owner/bookings/check-out",
     linkLabel: "Open Departures",
   },
@@ -80,12 +80,12 @@ const FAQS: Faq[] = [
   {
     topic: "payouts",
     q: "When do I get paid for a stay?",
-    a: "From 28 October 2026 a stay's payout is ready as soon as you validate the guest's check-in code and NoLSAF has confirmed the guest's payment. When it shows Ready, tap Withdraw and confirm with your passkey, or with the one-time code if you have no passkey.",
+    a: "A stay's payout is ready as soon as you validate the guest's check-in code and NoLSAF has confirmed the guest's payment. When it shows Ready, tap Withdraw and confirm with your passkey, or with the one-time code if you have no passkey.",
     steps: [
       "Check-in: validate the guest's code at arrival",
       "Ready: tap Withdraw on My Payouts",
       "Confirm with your passkey, or enter the one-time code sent to you",
-      "Sending: NoLSAF pays your verified payout account",
+      "On its way: NoLSAF pays your verified payout account",
       "Paid: the receipt appears under History",
     ],
     href: "/owner/payouts/in-progress",
@@ -124,15 +124,15 @@ const FAQS: Faq[] = [
   {
     topic: "payouts",
     q: "Where are my older invoice claims?",
-    a: "Stays checked in before the new payout flow are claimed with an invoice. Find them under My Payouts, Older claims. They move through Create invoice, Send to NoLSAF, Verified, Approved and Paid.",
+    a: "Stays checked in before the new payout flow are claimed with an invoice. Find them under My Payouts, Claims. They move through Create invoice, Send to NoLSAF, Verified, Approved and Paid.",
     href: "/owner/payouts/older-claims",
-    linkLabel: "Older claims",
+    linkLabel: "Claims",
   },
   // Availability
   {
     topic: "availability",
     q: "How do I block a room booked outside NoLSAF?",
-    a: "Open Room availability, choose the property, then tap the room on the rooms by floor board and press Block this room. Add the guest, dates and source, such as walk-in, Airbnb or Booking.com. The room stops selling on NoLSAF for those nights.",
+    a: "Open Room availability and choose the home. On the room's line, touch the first night, then the last night they sleep. Choose where the guest is from, such as walk-in, Airbnb or Booking.com, and press Hold. The room stops selling on NoLSAF for those nights.",
     href: "/owner/properties/availability",
     linkLabel: "Open Room availability",
   },

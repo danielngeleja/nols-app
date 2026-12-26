@@ -129,7 +129,7 @@ type Sellable = { rooms: number; closed: boolean } | null;
 
 async function sellable(propertyId: number, stay: StayRequest): Promise<Sellable> {
   try {
-    const result = await calculateAvailability(propertyId, fromDay(stay.checkIn!), fromDay(stay.checkOut!));
+    const result = await calculateAvailability(propertyId, fromDay(stay.checkIn!), fromDay(stay.checkOut!), null, undefined, { marketplace: true });
     return { rooms: result.summary.totalSellableRooms, closed: result.restrictions.length > 0 };
   } catch {
     return null;

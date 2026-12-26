@@ -122,6 +122,10 @@ export async function notifyAdmins(template: string, data: any) {
         title: "Owner Payout Invoice Submitted",
         body: `${data.ownerName ? `${data.ownerName} ` : "A property owner "}submitted invoice ${data.invoiceNumber || `#${data.invoiceId}`} for a payout claim${data.propertyTitle ? ` for "${data.propertyTitle}"` : data.bookingId ? ` on booking #${data.bookingId}` : ""}. Review it in the admin revenue dashboard.`
       },
+      owner_payout_claim_overdue: {
+        title: "Owner payout claim waiting too long",
+        body: `${data.ownerName ? `${data.ownerName}'s ` : "An owner's "}claim ${data.invoiceNumber || ""} for ${data.amountText || "an amount"} has waited ${data.hoursWaiting || "several"} hours and is still waiting for ${data.waitingFor || "NoLSAF"}. Owners are told 5 hours at most.`
+      },
       owner_payout_withdrawal_review: {
         title: "Owner withdrawal needs finance review",
         body: `Withdrawal release #${data.releaseId} for owner #${data.ownerId}, invoice #${data.invoiceId} could not finish safely. ${data.reason || "Check its recovery deductions and disbursement before taking action."} Do not submit another payout until reconciled.`
@@ -763,6 +767,10 @@ export async function notifyOwner(ownerId: number, template: string, data: any) 
       owner_payout_withdrawal_review: {
         title: "Withdrawal request under review",
         body: `Your withdrawal request #${data.releaseId} needs a check by our payments team. Please do not submit it again. We will update its status after review.`
+      },
+      owner_payout_withdrawal_paid: {
+        title: "Your money has been sent",
+        body: `${data.amountText || "Your withdrawal"} was sent to ${data.destination || "your payout account"}${data.paidAt ? `, ${data.paidAt}` : ""}.`
       },
       owner_payout_withdrawal_failed: {
         title: "Withdrawal could not be sent",

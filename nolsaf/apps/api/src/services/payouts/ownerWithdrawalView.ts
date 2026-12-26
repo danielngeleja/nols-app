@@ -19,6 +19,8 @@ export type OwnerWithdrawalView = {
   currency: string;
   destination: string;
   state: OwnerWithdrawalState;
+  /** Approved and released by the system, with no person in between. */
+  automatic: boolean;
   requestedAt: Date | null;
   checkedAt: Date | null;
   sendingAt: Date | null;
@@ -32,7 +34,7 @@ type ChallengeRow = {
 };
 type TransferRow = {
   sourceId: number; status: string; approvedAt: Date | null; submittedAt: Date | null;
-  paidAt: Date | null; failedAt: Date | null;
+  paidAt: Date | null; failedAt: Date | null; releaseLane?: string | null;
 };
 
 const SENDING = new Set(["APPROVED", "BATCHED", "AUTHORIZED", "SUBMITTED", "PROCESSING"]);
@@ -57,6 +59,7 @@ export function toOwnerWithdrawalView(challenge: ChallengeRow, transfer: Transfe
     currency: challenge.currency,
     destination: challenge.destinationMasked,
     state,
+    automatic: transfer?.releaseLane === "AUTO",
     requestedAt: challenge.usedAt,
     checkedAt: transfer?.approvedAt ?? null,
     sendingAt: transfer?.submittedAt ?? null,
@@ -65,22 +68,48 @@ export function toOwnerWithdrawalView(challenge: ChallengeRow, transfer: Transfe
   };
 }
 
-/** The owner's most recent confirmed amount withdrawals, newest first. */
+/** Statuses a transfer keeps once it needs nothing more. */
+const FINISHED_TRANSFER = ["PAID", "FAILED", "RECOVERED"];
+const CHALLENGE_SELECT = {
+  id: true, reference: true, totalAmount: true, currency: true, destinationMasked: true, usedAt: true, handoffStatus: true,
+} as const;
+
+/**
+ * The owner's most recent confirmed amount withdrawals, newest first. One that
+ * is still moving is always included, however many came after it.
+ */
 export async function recentOwnerWithdrawals(ownerId: number, take = 5): Promise<OwnerWithdrawalView[]> {
-  const challenges: ChallengeRow[] = await prisma.payoutWithdrawalChallenge.findMany({
+  const recent: ChallengeRow[] = await prisma.payoutWithdrawalChallenge.findMany({
     where: { userId: ownerId, planVersion: 2, usedAt: { not: null } },
     orderBy: { usedAt: "desc" },
     take,
-    select: { id: true, reference: true, totalAmount: true, currency: true, destinationMasked: true, usedAt: true, handoffStatus: true },
+    select: CHALLENGE_SELECT,
   });
-  if (!challenges.length) return [];
+  if (!recent.length) return [];
+  const older: ChallengeRow[] = recent.length < take ? [] : await olderActiveWithdrawals(ownerId, recent.map((row) => row.id));
+  const challenges = [...recent, ...older];
   const transfers: TransferRow[] = await prisma.disbursement.findMany({
     where: { sourceType: "OWNER_WITHDRAWAL", sourceId: { in: challenges.map((row) => row.id) } },
     orderBy: { id: "desc" },
-    select: { sourceId: true, status: true, approvedAt: true, submittedAt: true, paidAt: true, failedAt: true },
+    select: { sourceId: true, status: true, approvedAt: true, submittedAt: true, paidAt: true, failedAt: true, releaseLane: true },
   });
   // Newest transfer per withdrawal (ordered by id desc, first one wins).
   const latest = new Map<number, TransferRow>();
   for (const row of transfers) if (!latest.has(row.sourceId)) latest.set(row.sourceId, row);
   return challenges.map((row) => toOwnerWithdrawalView(row, latest.get(row.id) ?? null));
+}
+
+async function olderActiveWithdrawals(ownerId: number, shown: number[]): Promise<ChallengeRow[]> {
+  const moving = await prisma.disbursement.findMany({
+    where: { sourceType: "OWNER_WITHDRAWAL", status: { notIn: FINISHED_TRANSFER }, payoutAccount: { userId: ownerId } },
+    orderBy: { id: "desc" }, take: 50, select: { sourceId: true },
+  });
+  return prisma.payoutWithdrawalChallenge.findMany({
+    where: {
+      userId: ownerId, planVersion: 2, usedAt: { not: null }, id: { notIn: shown },
+      // Either its transfer is moving, or the transfer has not been created yet.
+      OR: [{ id: { in: moving.map((row) => row.sourceId) } }, { handoffStatus: { in: ["PENDING", "PROCESSING", "REVIEW_REQUIRED"] } }],
+    },
+    orderBy: { usedAt: "desc" }, take: 50, select: CHALLENGE_SELECT,
+  });
 }

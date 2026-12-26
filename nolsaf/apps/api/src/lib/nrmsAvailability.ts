@@ -265,7 +265,7 @@ export async function getRoomTypesAvailability(
         ...(opts?.excludeBlockId ? { id: { not: opts.excludeBlockId } } : {}),
         ...overlapWhere(start, end, "startDate", "endDate"),
       },
-      select: { roomCode: true, roomUnitId: true, bedsBlocked: true, roomUnit: { select: { roomTypeId: true } } },
+      select: { roomCode: true, roomUnitId: true, bedsBlocked: true, source: true, roomUnit: { select: { roomTypeId: true } } },
     }),
     // Group blocks hold rooms before any guest name exists. Only the rooms not
     // yet picked up count here: a picked-up room is already consumed by the
@@ -296,8 +296,8 @@ export async function getRoomTypesAvailability(
       .filter((row: any) => matchesType(row.roomCode))
       .reduce((sum: number, row: any) => sum + Math.max(1, Number(row.roomsQty ?? 1)), 0);
     const blockCount = blocks
-      .filter((row: any) => row.roomUnit?.roomTypeId === roomType.id || matchesType(row.roomCode))
-      .reduce((sum: number, row: any) => sum + Math.max(1, Number(row.bedsBlocked ?? 1)), 0);
+      .filter((row: any) => row.roomUnit?.roomTypeId === roomType.id || matchesType(row.roomCode) || holdsEveryType(row))
+      .reduce((sum: number, row: any) => sum + blockWeight(row, roomType._count.units), 0);
     const groupBlockCount = groupBlocks.reduce((sum: number, block: any) => sum + block.rooms
       .filter((room: any) => room.roomTypeId === roomType.id)
       .reduce((held: number, room: any) => held + Math.max(0, Number(room.quantity ?? 0) - Number(room.pickedUp ?? 0)), 0), 0);
@@ -311,6 +311,10 @@ export async function getRoomTypesAvailability(
   }
   return result;
 }
+
+/** A block that names no room takes from every type, as it does on the stay page. A lease of the whole home takes them all. */
+const holdsEveryType = (row: any) => !row.roomCode && !row.roomUnit;
+const blockWeight = (row: any, units: number) => (holdsEveryType(row) && row.source === "LONG_STAY" ? Math.max(1, units) : Math.max(1, Number(row.bedsBlocked ?? 1)));
 
 export type DailyAvailability = { day: Date; capacity: number; consumed: number; available: number };
 
@@ -355,7 +359,7 @@ export async function getRoomTypeDailyAvailability(
         migratedReservationId: null,
         ...overlapWhere(from, to, "startDate", "endDate"),
       },
-      select: { roomCode: true, bedsBlocked: true, startDate: true, endDate: true, roomUnit: { select: { roomTypeId: true } } },
+      select: { roomCode: true, bedsBlocked: true, source: true, startDate: true, endDate: true, roomUnit: { select: { roomTypeId: true } } },
     }),
     db.nrmsGroupBlock.findMany({
       where: {
@@ -393,8 +397,8 @@ export async function getRoomTypeDailyAvailability(
     if (matchesType(booking.roomCode)) addSpan(booking.checkIn, booking.checkOut, Math.max(1, Number(booking.roomsQty ?? 1)));
   }
   for (const block of blocks as any[]) {
-    if (block.roomUnit?.roomTypeId === roomTypeId || matchesType(block.roomCode)) {
-      addSpan(block.startDate, block.endDate, Math.max(1, Number(block.bedsBlocked ?? 1)));
+    if (block.roomUnit?.roomTypeId === roomTypeId || matchesType(block.roomCode) || holdsEveryType(block)) {
+      addSpan(block.startDate, block.endDate, blockWeight(block, roomType._count.units));
     }
   }
   for (const group of groupBlocks as any[]) {

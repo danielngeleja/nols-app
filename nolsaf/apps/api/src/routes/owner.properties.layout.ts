@@ -5,6 +5,7 @@ import { AuthedRequest, requireAuth, requireRole } from "../middleware/auth.js";
 import { Layout } from "../lib/layoutTypes.js";
 import { regenerateAndSaveLayout } from "../lib/autoLayout.js";
 import { getNrmsMarketplaceHolds } from "../lib/nrmsAvailability.js";
+import { boardUnits } from "../lib/ownerRoomBoard.js";
 
 export const router = Router();
 router.use(requireAuth, requireRole("OWNER"));
@@ -184,7 +185,9 @@ router.get("/:id/availability", async (req, res) => {
   }
 
   // Index blocks by room (null roomCode = all rooms; a type code = that many rooms of the type)
-  for (const bl of exactFirst(blocks as any[])) {
+  // A hold on one room is saved under the option it sells as, so give it back its floor plan name.
+  const oneRoom = new Map(boardUnits(prop.roomsSpec).units.map((u) => [u.holdCode, u.code]));
+  for (const bl of exactFirst((blocks as any[]).map((b) => ({ ...b, roomCode: oneRoom.get(b.roomCode ?? "") ?? b.roomCode })))) {
     const n = overlapNights(clipStart, clipEnd, bl.startDate, bl.endDate);
     if (n <= 0) continue;
     const codes = bl.roomCode

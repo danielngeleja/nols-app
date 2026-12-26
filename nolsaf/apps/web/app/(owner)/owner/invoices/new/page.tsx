@@ -1,241 +1,114 @@
 "use client";
-import { useEffect, useMemo, useState } from "react";
-import apiClient from "@/lib/apiClient";
-import { useRouter, useSearchParams } from "next/navigation";
+
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { ArrowLeft, ArrowRight, BedDouble, Loader2, Check } from "lucide-react";
-import { ClaimSteps } from "@/components/owner-payouts/ClaimSteps";
+import { useRouter, useSearchParams } from "next/navigation";
+import { ArrowLeft, Loader2, Send } from "lucide-react";
+import apiClient from "@/lib/apiClient";
+import PageProblem from "@/components/ui/PageProblem";
+import { Agree, CLAIM_TIME, ClaimLine, ClaimStay } from "@/components/owner-payouts/ClaimParts";
+import { formatTzs } from "@/components/owner-payouts/shared";
+import stay from "@/components/owner/owner-stay.module.css";
+import css from "@/components/owner-payouts/claim.module.css";
 
-// Use same-origin calls + secure httpOnly cookie session.
-const api = apiClient;
-const TZ = "Africa/Dar_es_Salaam";
+type Booking = {
+  bookingReference: string; status: string; guestName: string | null; guestPhone: string | null;
+  checkIn: string; checkOut: string; ownerBaseAmount: number | null; property: { title: string } | null;
+};
+const invoiceHref = (reference: string) => `/owner/invoices/${encodeURIComponent(reference)}`;
 
-const fmtDay = (v?: string | null) =>
-  v ? new Date(v).toLocaleDateString("en-GB", { timeZone: TZ, weekday: "short", day: "2-digit", month: "short", year: "numeric" }) : "";
-const fmtTzs = (n: number) => `TZS ${Math.round(n).toLocaleString("en-US")}`;
-
-export default function NewInvoice() {
-  const sp = useSearchParams();
-  const bookingReference = String(sp?.get("booking") ?? sp?.get("bookingId") ?? "").trim();
+export default function NewInvoicePage() {
+  const params = useSearchParams();
+  const reference = String(params?.get("booking") ?? params?.get("bookingId") ?? "").trim();
   const router = useRouter();
-  const [preview, setPreview] = useState<any>(null);
-  const [creating, setCreating] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
-  const [agreeDisbursement, setAgreeDisbursement] = useState(false);
+  const [booking, setBooking] = useState<Booking | null>(null);
+  const [problem, setProblem] = useState<unknown>(null);
+  const [trouble, setTrouble] = useState<string | null>(null);
+  const [agreed, setAgreed] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
 
-  useEffect(() => {
-    if (!bookingReference) return;
-    api.get(`/api/owner/bookings/${encodeURIComponent(bookingReference)}`)
-      .then((r) => setPreview(r.data))
-      .catch(() => setErr("This booking could not be loaded."));
-  }, [bookingReference]);
-
-  // Guard: if invoice already exists, redirect and prevent duplicates even via direct URL.
-  useEffect(() => {
-    if (!bookingReference) return;
-    api.get(`/api/owner/invoices/for-booking/${encodeURIComponent(bookingReference)}`).then((r) => {
-      if (r.data?.exists && r.data?.invoiceReference) {
-        router.replace(`/owner/invoices/${encodeURIComponent(r.data.invoiceReference)}`);
-      }
-    }).catch(() => {});
-  }, [bookingReference, router]);
-
-  const doCreate = async () => {
-    if (!agreeDisbursement) return;
-    setCreating(true);
-    setErr(null);
+  const load = useCallback(async (alive: () => boolean = () => true) => {
+    if (!reference) return;
+    setProblem(null);
     try {
-      // Idempotent: API returns ok + invoiceReference whether created or already existed.
-      const r = await api.post<{ ok: boolean; invoiceReference: string; existed?: boolean }>(`/api/owner/invoices/from-booking`, { bookingReference });
-      const invoiceReference = r.data?.invoiceReference;
-      if (!invoiceReference) throw new Error("No invoice reference returned");
-      router.push(`/owner/invoices/${encodeURIComponent(invoiceReference)}`);
-    } catch (e: any) {
-      const data = e?.response?.data ?? {};
-      // Stays on the new payout flow are claimed with Withdraw, not an invoice.
-      if (data.code === "USE_WITHDRAW") { router.push("/owner/payouts"); return; }
-      // Back-compat: older API returned 409 with the existing invoice.
-      if (e?.response?.status === 409 && data.invoiceReference) { router.push(`/owner/invoices/${encodeURIComponent(data.invoiceReference)}`); return; }
-      setErr(String(data.error || e?.message || "Could not create the invoice"));
-    } finally {
-      setCreating(false);
+      const [{ data }, claim] = await Promise.all([
+        apiClient.get<Booking>(`/api/owner/bookings/${encodeURIComponent(reference)}`),
+        apiClient.get<{ exists: boolean; invoiceReference: string | null }>(`/api/owner/invoices/for-booking/${encodeURIComponent(reference)}`).catch(() => null),
+      ]);
+      if (!alive()) return;
+      // One invoice for each stay: an existing one opens instead.
+      if (claim?.data.exists && claim.data.invoiceReference) { router.replace(invoiceHref(claim.data.invoiceReference)); return; }
+      setNow(Date.now());
+      setBooking(data);
+    } catch (err) {
+      if (alive()) setProblem(err ?? true);
+    }
+  }, [reference, router]);
+  useEffect(() => {
+    let here = true;
+    void load(() => here);
+    return () => { here = false; };
+  }, [load]);
+
+  // One press makes the invoice and sends it. Both calls are safe to repeat.
+  const send = async () => {
+    if (!agreed || sending) return;
+    setSending(true);
+    setTrouble(null);
+    let made: string | null = null;
+    try {
+      const { data } = await apiClient.post<{ invoiceReference?: string }>("/api/owner/invoices/from-booking", { bookingReference: reference });
+      if (!data?.invoiceReference) throw new Error();
+      made = data.invoiceReference;
+      await apiClient.post(`/api/owner/invoices/${encodeURIComponent(made)}/submit`);
+      router.replace(`${invoiceHref(made)}?sent=1`);
+    } catch (err: any) {
+      const said = err?.response?.data;
+      // Stays on the withdrawal flow are taken out on Payouts, not claimed by invoice.
+      if (said?.code === "USE_WITHDRAW") { router.push("/owner/payouts"); return; }
+      // Made but not sent: the invoice page has its own Send button.
+      if (made) { router.replace(`${invoiceHref(made)}?unsent=1`); return; }
+      if (said?.invoiceReference) { router.replace(invoiceHref(said.invoiceReference)); return; }
+      setTrouble("Nothing was sent. Check your connection and try again.");
+      setSending(false);
     }
   };
 
-  const nights = useMemo(() => {
-    if (!preview?.checkIn || !preview?.checkOut) return 0;
-    const n = Math.round((new Date(preview.checkOut).getTime() - new Date(preview.checkIn).getTime()) / 86_400_000);
-    return Number.isFinite(n) ? Math.max(1, n) : 0;
-  }, [preview?.checkIn, preview?.checkOut]);
+  if (!reference) return <PageProblem what="stay" title="Choose a stay first" note="Open a guest who is in the house, then create the invoice from there." kind="missing" back={{ href: "/owner/bookings/checked-in", label: "Guests in the house" }} />;
+  if (problem) return <PageProblem what="booking" cause={problem} back={{ href: "/owner/bookings", label: "Bookings" }} onRetry={() => void load()} />;
+  if (!booking) return <div className="w-full pb-6"><div className={stay.card} role="status" aria-label="Loading the stay"><div className={stay.wait}><i /><i /><i /></div></div></div>;
 
-  const baseAmount = useMemo(() => {
-    const total = Number(preview?.totalAmount ?? 0);
-    const transportFare = Number(preview?.transportFare ?? 0);
-    const serverBase = Number(preview?.ownerBaseAmount ?? NaN);
-    const value = Number.isFinite(serverBase) ? serverBase : Math.max(0, total - transportFare);
-    return Number.isFinite(value) ? value : 0;
-  }, [preview?.ownerBaseAmount, preview?.totalAmount, preview?.transportFare]);
-
-  const shell = "w-full min-w-0 space-y-5 px-3 pb-12 sm:px-5 lg:px-6";
-  const styles = `
-    #owner-invoice-new, #owner-invoice-new * { box-sizing: border-box; }
-    @keyframes oi-shimmer { 0% { background-position: -400px 0 } 100% { background-position: 400px 0 } }
-    #owner-invoice-new .oi-sk { background: linear-gradient(90deg, #eef2f1 0%, #f8faf9 40%, #eef2f1 80%); background-size: 800px 100%; animation: oi-shimmer 1.3s linear infinite; }
-  `;
-
-  if (!bookingReference) {
-    return (
-      <div id="owner-invoice-new" className={shell}>
-        <style>{styles}</style>
-        <div className="rounded-lg border border-solid border-slate-300/80 bg-white p-7">
-          <p className="m-0 text-lg font-bold text-slate-900">No booking selected</p>
-          <p className="m-0 mt-1 text-sm text-slate-500">Open this page from a checked-in stay to create its invoice.</p>
-          <Link href="/owner/bookings/checked-in" className="mt-4 inline-flex h-10 items-center gap-1.5 rounded-md border border-solid border-slate-300 bg-white px-4 text-sm font-semibold text-slate-700 no-underline hover:bg-slate-50">
-            <ArrowLeft className="h-4 w-4" aria-hidden /> Guests in house
-          </Link>
-        </div>
-      </div>
-    );
-  }
-
-  const guestName: string = preview?.guestName ?? preview?.user?.name ?? "Guest";
-
+  const back = `/owner/bookings/checked-in/${encodeURIComponent(booking.bookingReference)}`;
+  const ready = booking.status === "CHECKED_IN";
   return (
-    <div id="owner-invoice-new" className={shell}>
-      <style>{styles}</style>
-
-      {/* ── Header band with the claim steps ── */}
-      <header className="relative overflow-hidden rounded-lg bg-[#012a26] text-white">
-        <div className="relative px-5 pb-6 pt-6 sm:px-8 sm:pt-7">
-          <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-            <div className="min-w-0">
-              <p className="m-0 text-[11px] font-semibold text-[#9fd8cc]">Claim your payout</p>
-              <h1 className="m-0 mt-1 text-[28px] font-bold leading-tight tracking-tight text-white sm:text-[32px]">Create the invoice</h1>
-              <p className="m-0 mt-1.5 max-w-xl text-sm text-white/60">
-                Check the stay below, then create the invoice. You send it to NoLSAF on the next screen.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => router.back()}
-              className="inline-flex h-10 shrink-0 items-center gap-1.5 self-start rounded-md border border-solid border-white/15 bg-white/[0.06] px-3.5 text-sm font-semibold text-white transition hover:bg-white/10 sm:self-auto"
-            >
-              <ArrowLeft className="h-4 w-4" aria-hidden /> Back
+    <div className="w-full pb-6">
+      <article className={stay.card}>
+        <div className={stay.lineTop}><Link href={back} className={stay.back}><ArrowLeft aria-hidden /> Back to the stay</Link></div>
+        <header className={css.head}>
+          <div>
+            <h1>Claim this payout</h1>
+            <p>Check the stay below. One press creates your invoice and sends it to our team. {CLAIM_TIME}</p>
+          </div>
+          <div className={css.sum}><span>You receive</span><b>{formatTzs(booking.ownerBaseAmount)}</b></div>
+        </header>
+        <ClaimLine at={0} now={now} />
+        <ClaimStay
+          guest={booking.guestName} home={booking.property?.title} checkIn={booking.checkIn} checkOut={booking.checkOut} now={now}
+          from={{ name: "You" }} to={{ name: "NoLSAF", note: "Dar es Salaam, Tanzania" }}
+        />
+        {!ready && <p className={css.note}>An invoice can only be created while the guest is checked in. <Link href={back}>Open the stay</Link></p>}
+        {trouble && <p className={css.note} role="alert">{trouble}</p>}
+        <footer className={stay.end}>
+          <Agree on={agreed} onChange={setAgreed} disabled={!ready || sending} />
+          <div className={stay.buttons}>
+            <Link href={back} className={stay.ghost}>Cancel</Link>
+            <button type="button" className={`${stay.go} ${css.off}`} disabled={!ready || !agreed || sending} onClick={() => void send()}>
+              {sending ? <><Loader2 className={css.spin} aria-hidden /> Sending</> : <><Send aria-hidden /> Create and send to NoLSAF</>}
             </button>
           </div>
-          <ClaimSteps current={0} className="mt-6" />
-        </div>
-      </header>
-
-      {err ? <div className="rounded-lg border border-solid border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">{err}</div> : null}
-
-      {!preview ? (
-        <div className="space-y-3 rounded-lg border border-solid border-slate-300/80 bg-white p-6">
-          <div className="oi-sk h-5 w-56 rounded-full" />
-          <div className="oi-sk h-24 rounded-md" />
-          <div className="oi-sk h-14 rounded-md" />
-        </div>
-      ) : (
-        <article className="overflow-hidden rounded-lg bg-white shadow-[0_30px_70px_-42px_rgba(1,42,38,0.6)] ring-1 ring-slate-200">
-          {/* Document head */}
-          <div className="flex flex-wrap items-start justify-between gap-4 border-0 border-b border-solid border-slate-200 px-6 py-5">
-            <div className="min-w-0">
-              <p className="m-0 text-[11px] font-semibold text-slate-400">Accommodation invoice · Preview</p>
-              <p className="m-0 mt-1 flex items-center gap-2 truncate text-xl font-bold tracking-tight text-slate-900">
-                <BedDouble className="h-5 w-5 shrink-0 text-slate-400" aria-hidden />
-                {preview.property?.title ?? "Your property"}
-              </p>
-              {preview.property?.address ? <p className="m-0 mt-0.5 truncate text-sm text-slate-500">{preview.property.address}</p> : null}
-            </div>
-            <span className="rounded-md bg-slate-100 px-3 py-1 text-[11px] font-semibold text-slate-600 ring-1 ring-inset ring-slate-200">Not created yet</span>
-          </div>
-
-          {/* From / To */}
-          <div className="grid grid-cols-1 border-0 border-b border-solid border-slate-200 sm:grid-cols-2">
-            <div className="px-6 py-4">
-              <p className="m-0 text-[11px] font-semibold text-slate-400">From</p>
-              <p className="m-0 mt-1 text-sm font-semibold text-slate-900">{preview.property?.owner?.name ?? "You"}</p>
-              {preview.property?.owner?.phone ? <p className="m-0 text-xs text-slate-500">{preview.property.owner.phone}</p> : null}
-            </div>
-            <div className="border-0 border-t border-solid border-slate-200 px-6 py-4 sm:border-l sm:border-t-0">
-              <p className="m-0 text-[11px] font-semibold text-slate-400">To</p>
-              <p className="m-0 mt-1 text-sm font-semibold text-slate-900">NoLSAF</p>
-              <p className="m-0 text-xs text-slate-500">Dar es Salaam, Tanzania</p>
-            </div>
-          </div>
-
-          {/* The one line this invoice claims */}
-          <div className="px-6 py-5">
-            <div className="flex flex-wrap items-start justify-between gap-4 rounded-lg bg-slate-50 p-4 ring-1 ring-inset ring-slate-200">
-              <div className="min-w-0">
-                <p className="m-0 text-sm font-semibold text-slate-900">Accommodation for {guestName}</p>
-                <p className="m-0 mt-1 text-xs text-slate-500">
-                  {fmtDay(preview.checkIn)} to {fmtDay(preview.checkOut)} · {nights} {nights === 1 ? "night" : "nights"}
-                </p>
-                <p className="m-0 mt-1 text-xs text-slate-500">
-                  {[preview.guestPhone, preview.nationality].filter(Boolean).join(" · ")}
-                  {preview.bookingReference ? <span className="ml-1 font-mono text-[11px] text-slate-400">{preview.bookingReference}</span> : null}
-                </p>
-              </div>
-              <div className="text-right">
-                <p className="m-0 text-[11px] font-semibold text-slate-400">Your amount</p>
-                <p className="m-0 mt-0.5 text-2xl font-bold tabular-nums text-[#02665e]">{fmtTzs(baseAmount)}</p>
-              </div>
-            </div>
-
-            {/* Agreement and action, same pattern as the check-in pass */}
-            <label
-              className={`mt-5 flex cursor-pointer items-center gap-3 rounded-md px-4 py-3 ring-inset transition ${
-                agreeDisbursement ? "bg-[#02665e]/[0.06] ring-2 ring-[#02665e]" : "bg-white ring-1 ring-slate-300 hover:ring-[#02665e]/60"
-              }`}
-            >
-              <input type="checkbox" checked={agreeDisbursement} onChange={(e) => setAgreeDisbursement(e.target.checked)} className="peer sr-only" />
-              <span
-                aria-hidden
-                className={`grid h-[22px] w-[22px] shrink-0 place-items-center rounded-md border-2 border-solid transition peer-focus-visible:ring-2 peer-focus-visible:ring-[#02665e]/40 peer-focus-visible:ring-offset-2 ${
-                  agreeDisbursement ? "border-[#02665e] bg-[#02665e] text-white" : "border-slate-400 bg-white text-transparent"
-                }`}
-              >
-                <Check className="h-3.5 w-3.5" strokeWidth={3.5} />
-              </span>
-              <span className="text-sm text-slate-700">
-                I agree to the NoLSAF{" "}
-                <a
-                  href={process.env.NEXT_PUBLIC_DISBURSEMENT_POLICY_URL ?? "/owner/property-owner-disbursement-policy"}
-                  target="_blank"
-                  rel="noreferrer"
-                  onClick={(e) => e.stopPropagation()}
-                  className="font-semibold text-[#02665e] underline underline-offset-2"
-                >
-                  Disbursement Policy
-                </a>
-              </span>
-            </label>
-
-            <div className="mt-3 flex flex-col-reverse gap-2 sm:flex-row">
-              <button
-                type="button"
-                onClick={() => router.back()}
-                disabled={creating}
-                className="inline-flex h-12 items-center justify-center rounded-md border border-solid border-slate-200 bg-white px-5 text-sm font-semibold text-slate-600 transition hover:bg-slate-50 disabled:opacity-50"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={doCreate}
-                disabled={!agreeDisbursement || creating}
-                className="group inline-flex h-12 flex-1 items-center justify-between gap-2 rounded-md border border-solid border-[#012a26] bg-[#012a26] pl-5 pr-2 text-sm font-bold text-white shadow-[0_14px_30px_-18px_rgba(1,42,38,0.9)] transition hover:bg-[#02665e] disabled:cursor-not-allowed disabled:border-slate-200 disabled:bg-slate-100 disabled:text-slate-400 disabled:shadow-none"
-              >
-                {creating ? "Creating..." : "Create the invoice"}
-                <span className={`grid h-8 w-8 place-items-center rounded-lg transition group-hover:translate-x-0.5 ${agreeDisbursement ? "bg-[#5eead4] text-[#012a26]" : "bg-slate-200 text-slate-400"}`}>
-                  {creating ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <ArrowRight className="h-4 w-4" aria-hidden />}
-                </span>
-              </button>
-            </div>
-          </div>
-        </article>
-      )}
+        </footer>
+      </article>
     </div>
   );
 }
