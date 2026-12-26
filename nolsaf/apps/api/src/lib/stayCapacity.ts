@@ -1,6 +1,8 @@
 // Half-open ranges. Count simultaneous demand, keeping named units
 // unavailable across the complete stay even when dates differ.
 export type StayUse = { start: string; end: string; weight: number; lease: boolean; unit?: string; block?: boolean };
+/** The hotel day in Tanzania. Holds saved from a phone or laptop here start at midnight EAT, which is still the day before in UTC. */
+export const eatDay = (value: Date | string) => new Date(new Date(value).getTime() + 3 * 60 * 60 * 1000).toISOString().slice(0, 10);
 export function roomCount(entry: any): number {
   const n = Math.trunc(Number(entry?.rooms ?? entry?.roomsCount ?? entry?.count ?? 1));
   return Number.isFinite(n) && n > 0 ? n : 1;
@@ -40,7 +42,7 @@ type Capacity = { totalBeds: number; totalRooms: number; bookedRooms: number; bo
   blockedRooms: number; blockedBeds: number; availableRooms: number; availableBeds: number };
 export function applyStayCapacity(buckets: Record<string, Capacity>, bookings: any[], blocks: any[],
   from: Date, to: Date, resolve: (code: string) => string[]) {
-  const day = (value: Date | string) => new Date(value).toISOString().slice(0, 10);
+  const day = eatDay;
   const byType = new Map(Object.keys(buckets).map(key => [key, [] as StayUse[]]));
   function add(row: any, block: boolean) {
     // NRMS unit identifiers can be arbitrary (e.g. "101"). Its type identifies the pool.

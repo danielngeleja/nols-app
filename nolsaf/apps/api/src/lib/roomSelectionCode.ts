@@ -133,7 +133,21 @@ export function matchingRoomSelectionCodes(
 
   const legacyType = canonicalCode(withoutUnitSuffix);
   const matches: string[] = [];
-  for (const entry of roomsSpecEntries(roomsSpec)) {
+  const entries = roomsSpecEntries(roomsSpec);
+
+  // Homes saved before options had codes are counted by room type ("Single"),
+  // while the owner's board names the option ("Single 1 Queen-2"). An old
+  // booking can also hold the option's number in the list. Both mean one entry.
+  const named = /^\d+$/.test(raw)
+    ? entries.slice(Number(raw), Number(raw) + 1)
+    : entries.filter((entry) => canonicalCode(effectiveRoomSelectionCode(entry)) === legacyType);
+  for (const entry of named) {
+    const bucket = keyByCanonical.get(canonicalCode(effectiveRoomSelectionCode(entry))) ?? keyByCanonical.get(canonicalCode(roomTypeNameFor(entry)));
+    if (bucket && !matches.includes(bucket)) matches.push(bucket);
+  }
+  if (matches.length) return matches;
+
+  for (const entry of entries) {
     if (canonicalCode(roomTypeNameFor(entry)) !== legacyType) continue;
     const currentCode = effectiveRoomSelectionCode(entry);
     const bucket = keyByCanonical.get(canonicalCode(currentCode));

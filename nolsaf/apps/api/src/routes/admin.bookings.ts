@@ -946,7 +946,7 @@ router.post("/codes/search", async (req, res) => {
 
   const c = await prisma.checkinCode.findFirst({
     where: { codeVisible: code },
-    include: { booking: { include: { property: true, user: true } } },
+    include: { booking: { include: { property: true, user: { select: { id: true, name: true, fullName: true, email: true, phone: true } } } } },
   });
   if (!c) return res.status(404).json({ error: "Not found" });
   res.json(c);
@@ -985,7 +985,7 @@ router.get("/codes", async (req, res) => {
       booking: {
         include: {
           property: true,
-          user: true,
+          user: { select: { id: true, name: true, fullName: true, email: true, phone: true } },
         },
       },
     },

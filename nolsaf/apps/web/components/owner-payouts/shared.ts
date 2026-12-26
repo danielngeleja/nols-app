@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import apiClient from "@/lib/apiClient";
 
 /**
@@ -80,17 +80,20 @@ export function readableDestination(destination: string): string {
   return [name, ...rest].join(" ");
 }
 
-export const STAGES: Record<PayoutStage, { label: string; chip: string; dot: string; active: boolean }> = {
-  UNLOCKING: { label: "Unlocking", chip: "bg-slate-100 text-slate-700", dot: "bg-slate-400", active: true },
-  WAITING: { label: "Waiting", chip: "bg-slate-100 text-slate-700", dot: "bg-slate-400", active: true },
-  ON_HOLD: { label: "On hold", chip: "bg-amber-50 text-amber-800", dot: "bg-amber-500", active: true },
-  READY: { label: "Ready", chip: "bg-emerald-50 text-emerald-800", dot: "bg-emerald-500", active: true },
-  PROCESSING: { label: "Processing request", chip: "bg-sky-50 text-sky-800", dot: "bg-sky-500", active: true },
-  SENDING: { label: "Queued for payout", chip: "bg-sky-50 text-sky-800", dot: "bg-sky-500", active: true },
-  UNDER_REVIEW: { label: "Under review", chip: "bg-sky-50 text-sky-800", dot: "bg-sky-500", active: true },
-  PAID: { label: "Paid", chip: "bg-emerald-50 text-emerald-800", dot: "bg-emerald-600", active: false },
-  SETTLED: { label: "Settled against a refund", chip: "bg-slate-100 text-slate-700", dot: "bg-slate-500", active: false },
-  CANCELLED: { label: "Cancelled", chip: "bg-rose-50 text-rose-700", dot: "bg-rose-500", active: false },
+/** wait: grey-green, held: orange, ready: green, moving: blue, done: quiet green, off: grey. */
+export type StageTone = "wait" | "held" | "ready" | "moving" | "done" | "off";
+
+export const STAGES: Record<PayoutStage, { label: string; tone: StageTone }> = {
+  UNLOCKING: { label: "Being checked", tone: "wait" },
+  WAITING: { label: "Waiting", tone: "wait" },
+  ON_HOLD: { label: "On hold", tone: "held" },
+  READY: { label: "Ready", tone: "ready" },
+  PROCESSING: { label: "On its way", tone: "moving" },
+  SENDING: { label: "On its way", tone: "moving" },
+  UNDER_REVIEW: { label: "Under review", tone: "moving" },
+  PAID: { label: "Paid", tone: "done" },
+  SETTLED: { label: "Settled", tone: "off" },
+  CANCELLED: { label: "Cancelled", tone: "off" },
 };
 
 export function formatTzs(value: number | string | null | undefined): string {
@@ -135,45 +138,106 @@ export function ruleLabel(rule: string): string {
   return "24h after check-in";
 }
 
-export function sum(payouts: OwnerPayout[], stages: PayoutStage[]): number {
-  return payouts.filter((p) => stages.includes(p.stage)).reduce((total, p) => total + (Number(p.amount) || 0), 0);
-}
+type ReleasesReply = {
+  enabled: boolean; releases: OwnerPayout[]; withdrawals?: OwnerWithdrawal[]; recoveryDue?: number;
+  dailyLimit?: number; dailyRemaining?: number; dailyResetAt?: string | null; withdrawalsPaused?: string | null;
+};
 
-/** Loads the owner's payouts. `enabled` is false until the new flow is switched on. */
+/** How often an open page looks again while money is still moving. */
+const LOOK_AGAIN_MS = 45_000;
+
+/**
+ * Loads the owner's payouts and keeps them fresh: again when the owner comes
+ * back to the page, and quietly while money is moving. A failed refresh keeps
+ * the last good figures, so a half-typed code is never thrown away.
+ * `enabled` is false while payouts still go by invoice claim.
+ */
 export function useOwnerPayouts() {
-  const [payouts, setPayouts] = useState<OwnerPayout[]>([]);
-  const [withdrawals, setWithdrawals] = useState<OwnerWithdrawal[]>([]);
-  const [enabled, setEnabled] = useState(false);
-  const [recoveryDue, setRecoveryDue] = useState(0);
-  const [dailyLimit, setDailyLimit] = useState(0);
-  const [dailyRemaining, setDailyRemaining] = useState(0);
-  const [dailyResetAt, setDailyResetAt] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [reply, setReply] = useState<ReleasesReply | null>(null);
+  const [error, setError] = useState(false);
 
   const reload = useCallback(async () => {
     try {
-      const res = await apiClient.get<{ enabled: boolean; releases: OwnerPayout[]; withdrawals?: OwnerWithdrawal[]; recoveryDue?: number; dailyLimit?: number; dailyRemaining?: number; dailyResetAt?: string }>("/api/owner/payouts/releases");
-      setEnabled(Boolean(res.data?.enabled));
-      setPayouts(res.data?.enabled ? res.data.releases ?? [] : []);
-      setWithdrawals(res.data?.enabled ? res.data.withdrawals ?? [] : []);
-      setRecoveryDue(res.data?.enabled ? Number(res.data.recoveryDue ?? 0) : 0);
-      setDailyLimit(res.data?.enabled ? Number(res.data.dailyLimit ?? 0) : 0);
-      setDailyRemaining(res.data?.enabled ? Number(res.data.dailyRemaining ?? 0) : 0);
-      setDailyResetAt(res.data?.enabled ? res.data.dailyResetAt ?? null : null);
-      setError(null);
+      const { data } = await apiClient.get<ReleasesReply>("/api/owner/payouts/releases");
+      setReply(data);
+      setError(false);
     } catch {
-      setError("Your payouts could not be loaded. Refresh to try again.");
-    } finally {
-      setLoading(false);
+      setError(true);
     }
   }, []);
 
+  const on = Boolean(reply?.enabled);
+  const moving = on && Boolean(
+    reply?.withdrawals?.some((w) => ["PREPARING", "CHECKING", "SENDING"].includes(w.state)) ||
+    reply?.releases?.some((p) => ["UNLOCKING", "WAITING"].includes(p.stage)));
+
   useEffect(() => {
     void reload();
+    const back = () => { if (document.visibilityState === "visible") void reload(); };
+    document.addEventListener("visibilitychange", back);
+    return () => document.removeEventListener("visibilitychange", back);
   }, [reload]);
 
-  return { payouts, withdrawals, enabled, recoveryDue, dailyLimit, dailyRemaining, dailyResetAt, loading, error, reload };
+  useEffect(() => {
+    if (!moving) return;
+    const timer = setInterval(() => { if (document.visibilityState === "visible") void reload(); }, LOOK_AGAIN_MS);
+    return () => clearInterval(timer);
+  }, [moving, reload]);
+
+  return {
+    payouts: useMemo(() => (on ? reply?.releases ?? [] : []), [on, reply]),
+    withdrawals: useMemo(() => (on ? reply?.withdrawals ?? [] : []), [on, reply]),
+    enabled: on,
+    recoveryDue: on ? Number(reply?.recoveryDue ?? 0) : 0,
+    dailyLimit: on ? Number(reply?.dailyLimit ?? 0) : 0,
+    dailyRemaining: on ? Number(reply?.dailyRemaining ?? 0) : 0,
+    dailyResetAt: on ? reply?.dailyResetAt ?? null : null,
+    /** Set when withdrawing is paused for everyone; the balance is still true. */
+    paused: on ? reply?.withdrawalsPaused ?? null : null,
+    loading: !reply && !error,
+    error: !reply && error,
+    /** The last refresh failed; what is on screen may be a little old. */
+    stale: Boolean(reply) && error,
+    reload,
+  };
+}
+
+/** One claim of the invoice flow, which pays stays that are not in the withdrawal flow. */
+export type OwnerClaim = {
+  id: number;
+  invoiceReference?: string | null;
+  invoiceNumber: string;
+  status: string;
+  issuedAt: string;
+  paidAt?: string | null;
+  netPayable: number | string;
+  receiptNumber?: string | null;
+  booking?: { property?: { title: string } };
+};
+
+/** Every claim in these states, page after page, or null when one page failed. */
+export function useOwnerClaims(status: string) {
+  const [claims, setClaims] = useState<OwnerClaim[] | null>(null);
+  const [error, setError] = useState(false);
+  const reload = useCallback(async () => {
+    try {
+      const all: OwnerClaim[] = [];
+      let beforeId: number | undefined;
+      for (let page = 0; page < 10; page += 1) {
+        const { data } = await apiClient.get<{ items: OwnerClaim[]; hasMore?: boolean; nextBeforeId?: number | null }>(
+          "/api/owner/revenue/invoices", { params: { status, scope: "legacy", take: 200, ...(beforeId ? { beforeId } : {}) } });
+        all.push(...(data.items ?? []));
+        if (!data.hasMore || !data.nextBeforeId) break;
+        beforeId = data.nextBeforeId;
+      }
+      setClaims(all.filter((claim) => String(claim.invoiceNumber || "").startsWith("OINV-")));
+      setError(false);
+    } catch {
+      setError(true);
+    }
+  }, [status]);
+  useEffect(() => { void reload(); }, [reload]);
+  return { claims: claims ?? [], loading: !claims && !error, error: !claims && error, reload };
 }
 
 /** Re-renders every minute so countdowns stay current. */

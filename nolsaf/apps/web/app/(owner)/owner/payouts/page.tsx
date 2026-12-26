@@ -1,62 +1,50 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
-import { ArrowUpRight, Clock3, Loader2, RotateCcw, ShieldCheck } from "lucide-react";
+import { ArrowUpRight, Banknote, CircleCheck, Clock3, KeyRound, PauseCircle, RotateCcw, Scale, ShieldCheck, Wallet, type LucideIcon } from "lucide-react";
 import apiClient from "@/lib/apiClient";
+import ClaimsBoard from "@/components/owner-payouts/ClaimsBoard";
+import MoneyLine, { type Stop } from "@/components/owner-payouts/MoneyLine";
+import OwnerActivity, { Feed, withdrawalItems } from "@/components/owner-payouts/OwnerActivity";
+import { PayoutRow } from "@/components/owner-payouts/PayoutList";
 import WithdrawPanel from "@/components/owner-payouts/WithdrawPanel";
-import OwnerActivity, { isWithdrawalActive } from "@/components/owner-payouts/OwnerActivity";
-import UpcomingFlowNotice from "@/components/owner-payouts/UpcomingFlowNotice";
-import { PROVIDER_NAMES, formatEat, formatTzs, readableDestination, sum, timeLeft, useNow, useOwnerPayouts } from "@/components/owner-payouts/shared";
+import { isMoving, moneyFigures, movingAmount, staysAt, type StopKey } from "@/components/owner-payouts/figures";
+import { Wait } from "@/components/owner-payouts/parts";
+import { PROVIDER_NAMES, formatEat, formatTzs, readableDestination, timeLeft, useNow, useOwnerPayouts } from "@/components/owner-payouts/shared";
 import PageProblem from "@/components/ui/PageProblem";
+import css from "@/components/owner-payouts/owner-payouts.module.css";
 
-type PayoutAccount = { id: number; type: string; provider: string; accountNumber: string; isVerified: boolean; isActive: boolean; isDefault: boolean };
+type PayoutAccount = { type: string; provider: string; accountNumber: string; isVerified: boolean; isActive: boolean; isDefault: boolean };
+type Account = { state: "loading" | "none" | "unknown" } | { state: "set"; label: string; usableFrom: string | null };
 
-function destinationLabel(account: PayoutAccount | undefined): string | null {
-  if (!account) return null;
-  const name = PROVIDER_NAMES[account.provider.toLowerCase()] ?? account.provider;
-  return `${name} ***${account.accountNumber.slice(-3)}`;
+const SHOWN = 8;
+const TITLES: Record<StopKey, string> = {
+  checking: "Being checked", held: "On hold", ready: "Ready to withdraw", moving: "On its way to you", paid: "Paid this month",
+};
+
+function useAccount(): Account {
+  const [account, setAccount] = useState<Account>({ state: "loading" });
+  useEffect(() => {
+    apiClient.get<{ accounts: PayoutAccount[]; activeUsableFrom?: string | null }>("/api/owner/payouts/accounts")
+      .then(({ data }) => {
+        const usable = (data?.accounts ?? []).filter((a) => a.isActive && a.isVerified && ["BANK", "MOBILE_MONEY"].includes(a.type));
+        const it = usable.find((a) => a.isDefault) ?? usable[0];
+        setAccount(it
+          ? { state: "set", label: `${PROVIDER_NAMES[it.provider.toLowerCase()] ?? it.provider} ***${it.accountNumber.slice(-3)}`, usableFrom: data.activeUsableFrom ?? null }
+          : { state: "none" });
+      })
+      .catch(() => setAccount({ state: "unknown" }));
+  }, []);
+  return account;
 }
 
-const amountText = (value: number) => Math.round(value).toLocaleString("en-US");
-
 export default function PayoutsOverviewPage() {
-  const { payouts, withdrawals, enabled, recoveryDue, dailyLimit, dailyRemaining, dailyResetAt, loading, error, reload } = useOwnerPayouts();
+  const flow = useOwnerPayouts();
+  const { payouts, withdrawals, enabled, loading, recoveryDue, reload } = flow;
   const now = useNow();
-  const [account, setAccount] = useState<PayoutAccount | undefined>();
-  const [accountLoaded, setAccountLoaded] = useState(false);
-
-  useEffect(() => {
-    apiClient
-      .get<{ accounts: PayoutAccount[] }>("/api/owner/payouts/accounts")
-      .then((res) => {
-        const usable = (res.data?.accounts ?? []).filter((a) => a.isActive && a.isVerified && ["BANK", "MOBILE_MONEY"].includes(a.type));
-        setAccount(usable.find((a) => a.isDefault) ?? usable[0]);
-      })
-      .catch(() => setAccount(undefined))
-      .finally(() => setAccountLoaded(true));
-  }, []);
-
-  const figures = useMemo(() => {
-    const ready = payouts.filter((p) => p.stage === "READY");
-    const unlocking = payouts.filter((p) => p.stage === "UNLOCKING" || p.stage === "WAITING");
-    const nextUnlock = unlocking
-      .filter((p) => p.stage === "UNLOCKING" && p.rule !== "CHECKIN_CONFIRMED")
-      .sort((a, b) => new Date(a.releaseAt).getTime() - new Date(b.releaseAt).getTime())[0];
-    const monthStart = new Date();
-    monthStart.setDate(1);
-    monthStart.setHours(0, 0, 0, 0);
-    const paidThisMonth = payouts.filter((p) => Number(p.paidAmount ?? 0) > 0 && p.paidAt && new Date(p.paidAt) >= monthStart);
-    return {
-      readyTotal: sum(payouts, ["READY"]),
-      readyCount: ready.length,
-      unlockingTotal: sum(payouts, ["UNLOCKING", "WAITING"]),
-      nextUnlock,
-      heldTotal: sum(payouts, ["ON_HOLD"]),
-      inProgressTotal: payouts.reduce((t, p) => t + (Number(p.inProgressAmount) || 0), 0),
-      paidMonthTotal: paidThisMonth.reduce((t, p) => t + Number(p.paidAmount ?? 0), 0),
-    };
-  }, [payouts]);
+  const account = useAccount();
+  const [open, setOpen] = useState<StopKey | null>(null);
 
   useEffect(() => {
     if (loading || !enabled || window.location.hash !== "#withdraw") return;
@@ -64,119 +52,81 @@ export default function PayoutsOverviewPage() {
     return () => window.cancelAnimationFrame(frame);
   }, [loading, enabled]);
 
-  if (loading) {
-    return (
-      <div className="flex min-h-[30vh] items-center justify-center text-sm text-slate-500">
-        <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden /> Loading your payouts...
-      </div>
-    );
-  }
+  if (loading) return <Wait />;
+  if (flow.error) return <PageProblem what="page" title="Your payouts did not open" kind="offline" onRetry={reload} />;
+  if (!enabled) return <ClaimsBoard main />;
 
-  if (error) {
-    return <PageProblem what="page" title="Your payouts did not open" kind="offline" onRetry={reload} />;
-  }
-
-  if (!enabled) return <UpcomingFlowNotice />;
-
-  const destination = destinationLabel(account);
-  const active = withdrawals.filter(isWithdrawalActive);
-  const onTheWay = active.length ? active.reduce((t, w) => t + Number(w.amount || 0), 0) : figures.inProgressTotal;
+  const at = moneyFigures(payouts, now);
+  const moving = withdrawals.filter(isMoving);
   const latest = withdrawals[0];
+  const nextUnlock = payouts.filter((p) => p.stage === "UNLOCKING" && p.rule !== "CHECKIN_CONFIRMED")
+    .sort((a, b) => new Date(a.releaseAt).getTime() - new Date(b.releaseAt).getTime())[0];
 
-  // One short line under the balance: the single most useful fact right now.
-  const status = (() => {
-    if (active.length) {
-      return { icon: ArrowUpRight, text: `${amountText(active[0].amount)} on its way to ${readableDestination(active[0].destination)}` };
-    }
-    if (latest?.state === "RETURNED" && figures.readyTotal > 0) {
-      return { icon: RotateCcw, text: `Returned${latest.returnedAt ? ` ${formatEat(latest.returnedAt)}` : ""} · ready again` };
-    }
-    if (figures.nextUnlock) {
-      return { icon: Clock3, text: `Next ${amountText(Number(figures.nextUnlock.amount ?? 0))} ${timeLeft(figures.nextUnlock.releaseAt, now)}` };
-    }
-    if (figures.readyTotal <= 0 && figures.unlockingTotal <= 0) {
-      return { icon: Clock3, text: "Earnings arrive after a validated check-in" };
-    }
-    return null;
-  })();
+  // At most two short lines under the balance: the most useful facts right now.
+  const says: Array<{ Icon: LucideIcon; text: string; warm?: boolean }> = [];
+  if (account.state === "set" && account.usableFrom) says.push({ Icon: ShieldCheck, warm: true, text: `Your new account opens for payouts ${formatEat(account.usableFrom)}.` });
+  if (recoveryDue > 0) says.push({ Icon: Scale, warm: true, text: `${formatTzs(recoveryDue)} from an earlier refund comes off your next withdrawal.` });
+  if (moving.length) says.push({ Icon: ArrowUpRight, text: `${formatTzs(moving[0].amount)} is on its way to ${readableDestination(moving[0].destination)}.` });
+  else if (latest?.state === "RETURNED" && at.ready.amount > 0) says.push({ Icon: RotateCcw, warm: true, text: `Your last transfer was not delivered${latest.returnedAt ? ` (${formatEat(latest.returnedAt)})` : ""}. The money is ready again.` });
+  if (nextUnlock) says.push({ Icon: Clock3, text: `Next, ${formatTzs(nextUnlock.amount)} ${timeLeft(nextUnlock.releaseAt, now)}.` });
+  if (!says.length && !at.ready.count) says.push(at.checking.count
+    ? { Icon: Clock3, text: "We are confirming the payment of the guests you checked in." }
+    : { Icon: KeyRound, text: "Check in a guest with their code, and their money starts moving here." });
 
-  // Where the money sits, as one bar. Only stages holding money take space.
-  const segments = [
-    { label: "Ready", value: figures.readyTotal, bar: "bg-[#02665e]" },
-    { label: "Unlocking", value: figures.unlockingTotal, bar: "bg-emerald-200",
-      note: figures.nextUnlock ? formatEat(figures.nextUnlock.releaseAt).replace(/,.*$/, "") : undefined },
-    { label: "On its way", value: onTheWay, bar: "bg-sky-300" },
-    { label: "On hold", value: figures.heldTotal, bar: "bg-amber-300" },
+  const stops: Stop<StopKey>[] = [
+    { key: "checking", label: "Being checked", Icon: ShieldCheck, ...at.checking },
+    ...(at.held.count ? [{ key: "held" as const, label: "On hold", Icon: PauseCircle, held: true, ...at.held }] : []),
+    { key: "ready", label: "Ready", Icon: Wallet, strong: true, ...at.ready },
+    { key: "moving", label: "On its way", Icon: Banknote, ...at.moving },
+    { key: "paid", label: "Paid this month", Icon: CircleCheck, ...at.paid },
   ];
-  const barTotal = segments.reduce((t, s) => t + s.value, 0);
+  const shown = open && at[open].count ? open : null;
+  const stays = shown ? staysAt(shown, payouts, now) : [];
+  const transfers = shown === "moving" ? moving.flatMap(withdrawalItems) : [];
 
   return (
-    <div className="space-y-3">
-      <section id="withdraw" className="scroll-mt-6 rounded-lg border border-solid border-slate-200 bg-white px-5 pb-6 pt-7 sm:px-8">
-        <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_17rem] lg:items-end">
-          <div className="min-w-0">
-            <p className="m-0 text-xs font-medium text-slate-500">Available</p>
-            <p className="m-0 mt-1.5 flex items-baseline gap-2 leading-none">
-              <span className="text-5xl font-bold tracking-tight tabular-nums text-slate-900">{amountText(figures.readyTotal)}</span>
-              <span className="text-base font-medium text-slate-400">TZS</span>
-            </p>
-            {status && (
-              <p className="m-0 mt-3 inline-flex items-center gap-1.5 text-xs text-slate-500">
-                <status.icon className="h-3.5 w-3.5 text-[#02665e]" aria-hidden /> {status.text}
-              </p>
-            )}
-          </div>
-
-          {destination || !accountLoaded ? (
-            <WithdrawPanel
-              readyTotal={figures.readyTotal}
-              readyCount={figures.readyCount}
-              recoveryDue={recoveryDue}
-              dailyLimit={dailyLimit}
-              dailyRemaining={dailyRemaining}
-              dailyResetAt={dailyResetAt}
-              destination={destination}
-              onDone={() => void reload()}
-            />
-          ) : (
-            <Link
-              href="/owner/payouts/account"
-              className="inline-flex h-11 items-center justify-center gap-2 rounded-md bg-[#02665e] px-4 text-sm font-semibold text-white no-underline hover:bg-[#014d47]"
-            >
-              <ShieldCheck className="h-4 w-4" aria-hidden /> Add a payout account
-            </Link>
-          )}
+    <>
+      {flow.stale && <p className={css.stale} role="status">These figures may be a little old.<button type="button" onClick={() => void reload()}>Refresh</button></p>}
+      <section id="withdraw" className={css.lead}>
+        <div>
+          <p className={css.soft}>Ready to withdraw</p>
+          <p className={css.big}>{formatTzs(at.ready.amount)}</p>
+          {says.slice(0, 2).map(({ Icon, text, warm }) => <p key={text} className={css.say} data-warm={warm || undefined}><Icon aria-hidden /> {text}</p>)}
         </div>
-
-        <div className="mt-8">
-          <div className="flex h-1.5 overflow-hidden rounded-full bg-slate-100" aria-hidden>
-            {barTotal > 0 && segments.filter((s) => s.value > 0).map((s) => (
-              <div key={s.label} className={s.bar} style={{ width: `${(s.value / barTotal) * 100}%` }} />
-            ))}
-          </div>
-          <dl className="m-0 mt-3 flex flex-wrap gap-x-6 gap-y-1.5 text-xs">
-            {segments.map((s) => (
-              <div key={s.label} className={`flex items-center gap-1.5 ${s.value > 0 ? "text-slate-500" : "text-slate-300"}`}>
-                <span className={`h-2 w-2 rounded-sm ${s.value > 0 ? s.bar : "bg-slate-200"}`} aria-hidden />
-                <dt>{s.label}</dt>
-                <dd className={`m-0 tabular-nums ${s.value > 0 ? "font-semibold text-slate-900" : ""}`}>{amountText(s.value)}</dd>
-                {s.value > 0 && s.note ? <dd className="m-0 text-slate-400">· {s.note}</dd> : null}
-              </div>
-            ))}
-            <div className="flex items-center gap-1.5 text-slate-400">
-              <dt>Paid this month</dt>
-              <dd className="m-0 tabular-nums">{amountText(figures.paidMonthTotal)}</dd>
-            </div>
-          </dl>
-          {recoveryDue > 0 && (
-            <p className="m-0 mt-3 text-xs text-amber-800">
-              {formatTzs(recoveryDue)} from an earlier refund is taken from your next withdrawal.
-            </p>
-          )}
-        </div>
+        {account.state === "none" ? (
+          <Link href="/owner/payouts/account" className={css.go}><ShieldCheck aria-hidden /> Add where to be paid</Link>
+        ) : (
+          <WithdrawPanel
+            readyTotal={at.ready.amount}
+            readyCount={at.ready.count}
+            recoveryDue={recoveryDue}
+            dailyLimit={flow.dailyLimit}
+            dailyRemaining={flow.dailyRemaining}
+            dailyResetAt={flow.dailyResetAt}
+            paused={flow.paused}
+            destination={account.state === "set" ? account.label : null}
+            onDone={() => void reload()}
+          />
+        )}
       </section>
-
-      <OwnerActivity payouts={payouts} withdrawals={withdrawals} now={now} />
-    </div>
+      <MoneyLine stops={stops} open={shown} onOpen={setOpen} label="Your money, step by step" />
+      {shown ? (
+        <section className={css.part}>
+          <div className={css.partTop}>
+            <h2>{TITLES[shown]}</h2>
+            <Link href={shown === "paid" ? "/owner/payouts/history" : "/owner/payouts/in-progress"}>{shown === "paid" ? "All finished payouts" : "All stays"}</Link>
+          </div>
+          {transfers.length > 0 && <Feed items={transfers} />}
+          <ul className={css.rows}>
+            {stays.slice(0, SHOWN).map((p) => (
+              <PayoutRow key={p.bookingReference} payout={p} now={now}
+                part={shown === "moving" ? { of: shown, amount: movingAmount(p) } : shown === "paid" ? { of: shown, amount: Number(p.paidAmount) } : undefined} />
+            ))}
+          </ul>
+        </section>
+      ) : (
+        <OwnerActivity payouts={payouts} withdrawals={withdrawals} now={now} />
+      )}
+    </>
   );
 }

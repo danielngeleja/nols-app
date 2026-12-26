@@ -159,7 +159,7 @@ async function bestSelection(property: any, people: number, checkIn: Date, check
     const code = effectiveRoomSelectionCode(entry);
     let sellable = 0;
     try {
-      const availability = await calculateAvailability(property.id, checkIn, checkOut, code);
+      const availability = await calculateAvailability(property.id, checkIn, checkOut, code, undefined, { marketplace: true });
       sellable = Math.max(0, Number(availability.summary.totalSellableRooms) || 0);
     } catch {
       sellable = 0;
@@ -347,7 +347,7 @@ export async function quoteOption(db: any, input: QuoteOptionInput, now = new Da
   const roomCode = entry ? effectiveRoomSelectionCode(entry) : null;
   let sellable = 0;
   try {
-    sellable = Number((await calculateAvailability(property.id, checkIn, checkOut, roomCode)).summary.totalSellableRooms) || 0;
+    sellable = Number((await calculateAvailability(property.id, checkIn, checkOut, roomCode, undefined, { marketplace: true })).summary.totalSellableRooms) || 0;
   } catch {
     sellable = 0;
   }

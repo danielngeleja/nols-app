@@ -173,7 +173,7 @@ const GUIDES: Guide[] = [
     summary: "Close the stay once the guest has left.",
     minutes: 1,
     steps: [
-      "Open Departures. Guests appear as their check-out time gets close",
+      "Open Departures. Guests appear there on the day they leave",
       "Confirm check-out after the guest has left and rate the stay",
       "Past stays move to Check-out history",
     ],
@@ -186,13 +186,13 @@ const GUIDES: Guide[] = [
     id: "availability",
     chapter: "rooms",
     title: "Read the room availability board",
-    summary: "Every room by floor, with who is in it and what is free.",
+    summary: "Every room and night, with who is in it and what is free.",
     minutes: 3,
     steps: [
-      "Open Room availability and pick a property",
-      "Choose the dates at the top. The board shows each floor and each room",
-      "Colours show the room type; the pill on each room shows free, booked or blocked",
-      "The calendar below lists NoLSAF bookings, NRMS stays and outside bookings by day",
+      "Open Room availability and touch a home at the top",
+      "Each room is a line and each night is a square",
+      "Green is booked on NoLSAF, orange is held by you, white is free to sell",
+      "Touch a guest to see their dates. Use the arrows to see later nights",
     ],
     href: "/owner/properties/availability",
     cta: "Room availability",
@@ -204,10 +204,10 @@ const GUIDES: Guide[] = [
     summary: "Stop double bookings from walk-ins, Airbnb or Booking.com.",
     minutes: 2,
     steps: [
-      "On the rooms by floor board, tap the room",
-      "Press Block this room",
-      "Add the guest name, dates and where the booking came from",
-      "Save. The room stops selling on NoLSAF for those nights",
+      "Open Room availability and find the room",
+      "Touch the first night, then the last night they sleep",
+      "Choose where the guest is from. Their name and phone are optional",
+      "Press Hold. The room stops selling on NoLSAF for those nights",
     ],
     href: "/owner/properties/availability",
     cta: "Block a room",
@@ -235,9 +235,9 @@ const GUIDES: Guide[] = [
     minutes: 4,
     steps: [
       "Check the guest in with their code. This starts the payout for that stay",
-      "The payout unlocks once the check-in and the guest's payment are both confirmed",
+      "The payout is ready once the check-in and the guest's payment are both confirmed",
       "When it shows Ready, tap Withdraw on My Payouts and confirm with your passkey, or the one-time code sent to your phone if you have no passkey",
-      "Sending: NoLSAF pays your verified payout account",
+      "On its way: NoLSAF pays your verified payout account",
       "Paid: the receipt is under History, with a code anyone can scan to verify it",
     ],
     tip: "Forgot to withdraw? You get a reminder, and an unclaimed payout is sent to your verified account for you after 14 days.",
@@ -294,12 +294,12 @@ const GUIDES: Guide[] = [
     summary: "Stays from before the new payout flow are claimed with an invoice.",
     minutes: 2,
     steps: [
-      "Open My Payouts, Older claims",
+      "Open My Payouts, Claims",
       "Create the invoice for the stay and send it to NoLSAF",
       "It moves through Verified, Approved and Paid. Download the invoice or receipt as a PDF at any time",
     ],
     href: "/owner/payouts/older-claims",
-    cta: "Older claims",
+    cta: "Claims",
   },
   // Account
   {
@@ -340,10 +340,10 @@ const BOOKING_STATUSES = [
 ];
 
 const PAYOUT_STATUSES = [
-  { label: "Unlocking", body: "Waiting for the stay to unlock." },
+  { label: "Being checked", body: "The code was checked, and the guest's payment is being confirmed." },
   { label: "Waiting", body: "Waiting on the guest payment, the guest check-in alert or your payout account." },
   { label: "Ready", body: "Tap Withdraw." },
-  { label: "Sending", body: "Withdrawn and on its way to your account." },
+  { label: "On its way", body: "Withdrawn and on its way to your account." },
   { label: "Under review", body: "With the NoLSAF payments team for a quick check." },
   { label: "On hold", body: "Paused while something is checked. The reason is shown." },
   { label: "Paid", body: "Sent. Your receipt is ready." },

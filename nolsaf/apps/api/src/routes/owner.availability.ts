@@ -9,7 +9,10 @@ import { sanitizeText } from "../lib/sanitize.js";
 import { calculateAvailability } from "../lib/availabilityCalculator.js";
 import { AVAILABILITY_BLOCKING_BOOKING_STATUSES } from "../lib/bookingStatus.js";
 import { matchingRoomSelectionCodes } from "../lib/roomSelectionCode.js";
-import { getNrmsMarketplaceHolds } from "../lib/nrmsAvailability.js";
+import { addNights, BOARD_NIGHTS, buildBoard, dayDate, freeOn, holdKeeper, holdRefusal, loadBoardEntries } from "../lib/ownerRoomBoard.js";
+import { customerRecordReference } from "../lib/customerBookingReference.js";
+import { eatDay } from "../lib/stayCapacity.js";
+import { getNrmsMarketplaceHolds, lockPropertyInventory } from "../lib/nrmsAvailability.js";
 
 function roomReferencesOverlap(
   requested: string | null | undefined,
@@ -24,7 +27,7 @@ function roomReferencesOverlap(
 }
 
 // Helper to emit availability updates via Socket.IO
-function emitAvailabilityUpdate(req: Request, propertyId: number, event: 'block_created' | 'block_updated' | 'block_deleted' | 'bulk_updated', data: any) {
+function emitAvailabilityUpdate(req: Request, propertyId: number, event: 'block_created' | 'block_updated' | 'block_deleted', data: any) {
   const io = (req as any).app?.get('io');
   if (!io) return;
   
@@ -146,6 +149,19 @@ function formatAvailabilityBlock(block: any) {
   };
 }
 
+/** The nights of a hold, as Tanzanian hotel days, whichever way a browser or phone wrote them. */
+const holdDays = (start: string, end: string) => ({ start: eatDay(start), end: eatDay(end) });
+
+/** Names only NoLSAF writes. A hold carrying one would be read as a lease or a paid group. */
+const reservedSource = (source: string | null | undefined) => ["GROUP_STAY", "LONG_STAY", "NRMS"].includes(String(source ?? "").trim().toUpperCase());
+
+/** Rooms kept for a NoLSAF group are released by the group request, never by hand. */
+function refuseGroupHold(block: any, res: Response): boolean {
+  if (holdKeeper(block) !== "group") return false;
+  res.status(409).json({ error: "GROUP_HOLD", message: "These rooms are kept for a NoLSAF group. Open Group stays to change them." });
+  return true;
+}
+
 function cleanExternalBookingFields(data: z.infer<typeof createBlockSchema> | z.infer<typeof updateBlockSchema>) {
   return {
     guestName: data.guestName ? sanitizeText(data.guestName) : null,
@@ -244,125 +260,47 @@ router.post("/blocks", (async (req: AuthedRequest, res: Response) => {
       return;
     }
 
-    // Validate dates
-    const startDate = new Date(data.startDate);
-    const endDate = new Date(data.endDate);
-
-    if (isNaN(startDate.getTime()) || isNaN(endDate.getTime())) {
-      res.status(400).json({ error: "Invalid date format" });
+    const days = holdDays(data.startDate, data.endDate);
+    if (days.end <= days.start) {
+      res.status(400).json({ error: "The guest must leave on a later day than they arrive." });
+      return;
+    }
+    if (days.start < eatDay(new Date())) {
+      res.status(400).json({ error: "Those nights have passed. Choose today or later." });
+      return;
+    }
+    if (reservedSource(data.source)) {
+      res.status(400).json({ error: "Choose where the guest is from." });
       return;
     }
 
-    if (endDate <= startDate) {
-      res.status(400).json({ error: "End date must be after start date" });
-      return;
-    }
-
-    // Reject past start dates
-    const todayStart = new Date();
-    todayStart.setHours(0, 0, 0, 0);
-    if (startDate < todayStart) {
-      res.status(400).json({ error: "Cannot block past dates. Start date must be today or in the future." });
-      return;
-    }
-
-    // Reject same-day blocks
-    const startDay = new Date(startDate); startDay.setHours(0, 0, 0, 0);
-    const endDay   = new Date(endDate);   endDay.setHours(0, 0, 0, 0);
-    if (startDay.getTime() >= endDay.getTime()) {
-      res.status(400).json({ error: "End date must be on a different day from start date. Same-day blocks are not allowed." });
-      return;
-    }
-
-    // Conflict check: reject if active bookings overlap with the requested date range.
-    const overlappingBookings = await prisma.booking.findMany({
-      where: {
-        propertyId: data.propertyId,
-        status: { in: [...AVAILABILITY_BLOCKING_BOOKING_STATUSES] },
-        AND: [{ checkIn: { lt: endDate } }, { checkOut: { gt: startDate } }],
-      },
-      select: { id: true, checkIn: true, checkOut: true, status: true, guestName: true, roomCode: true },
-    });
-    const conflictingBookings = data.roomCode
-      ? overlappingBookings.filter((booking) =>
-          roomReferencesOverlap(data.roomCode, booking.roomCode, property.roomsSpec),
-        )
-      : overlappingBookings;
-
-    if (conflictingBookings.length > 0) {
-      res.status(409).json({
-        error: "CONFLICT_BOOKINGS",
-        message: "There are active bookings overlapping with this date range. Cancel or modify those bookings before blocking.",
-        conflictingBookings: conflictingBookings.map((b) => ({
-          id: b.id,
-          checkIn: b.checkIn.toISOString(),
-          checkOut: b.checkOut.toISOString(),
-          status: b.status,
-          guestName: b.guestName,
-          roomCode: b.roomCode,
-        })),
-      });
-      return;
-    }
-
-    // Duplicate block check: warn but allow — overlapping blocks are redundant, not harmful.
-    // (Frontend surfaces this as a warning via check-conflicts before the user reaches this POST.)
-
-    // Capacity check: do not allow booked+blocked to exceed total registered rooms for this type.
-    // Single calculateAvailability call (no roomType filter) returns all room types at once,
-    // avoiding a second sequential DB call when we need to list alternatives.
-    if (data.roomCode) {
-      const roomType = (data.roomCode || "").replace(/-\d+$/, "") || data.roomCode || "";
-      const all = await calculateAvailability(data.propertyId, startDate, endDate, data.roomCode, undefined, {});
-      const rt =
-        all.byRoomType[roomType] ??
-        Object.entries(all.byRoomType).find(([k]) => k.toLowerCase() === (roomType || "").toLowerCase())?.[1] ??
-        Object.values(all.byRoomType)[0];
-      const beds = data.bedsBlocked ?? 1;
-      const roomsLeft = rt?.availableRooms ?? 0;
-      if (rt && beds > roomsLeft) {
-        const otherRoomTypes = Object.entries(all.byRoomType)
-          .filter(([k, v]) => v.availableRooms > 0 && k.toLowerCase() !== (roomType || "").toLowerCase())
-          .map(([k, v]) => ({ type: k, roomsLeft: v.availableRooms }));
-        res.status(400).json({
-          error: "ROOMS_AT_CAPACITY",
-          message: "The room(s) you intend to assign are occupied on the selected dates.",
-          roomType,
-          roomsLeft,
-          totalRooms: rt.totalRooms,
-          bookedRooms: rt.bookedRooms,
-          blockedRooms: rt.blockedRooms,
-          bedsRequested: beds,
-          otherRoomTypes,
-        });
-        return;
-      }
-    }
-
-    const externalBookingFields = cleanExternalBookingFields(data);
-
-    // Create block
-    const block = await prisma.propertyAvailabilityBlock.create({
-      data: {
-        propertyId: data.propertyId,
-        ownerId,
-        startDate,
-        endDate,
-        roomCode: data.roomCode ? sanitizeText(data.roomCode) : null,
-        source: data.source ? sanitizeText(data.source) : null,
-        ...externalBookingFields,
-        bedsBlocked: data.bedsBlocked || 1,
-        notes: data.notes ? sanitizeText(data.notes) : null,
-      } as any,
-      include: {
-        property: {
-          select: {
-            id: true,
-            title: true,
-          },
+    const roomCode = data.roomCode ? sanitizeText(data.roomCode) : null;
+    // The room is checked and held under one lock, so a guest paying at the same moment cannot take it too.
+    const made = await prisma.$transaction(async (tx: any) => {
+      await lockPropertyInventory(tx, data.propertyId);
+      const taken = (await loadBoardEntries(tx, [property], days.start, days.end)).get(property.id) ?? [];
+      const refusal = holdRefusal(property.roomsSpec, taken, { ref: roomCode, ...days, rooms: data.bedsBlocked || 1 });
+      if (refusal) return { refusal };
+      return { block: await tx.propertyAvailabilityBlock.create({
+        data: {
+          propertyId: data.propertyId,
+          ownerId,
+          startDate: dayDate(days.start),
+          endDate: dayDate(days.end),
+          roomCode,
+          source: data.source ? sanitizeText(data.source) : null,
+          ...cleanExternalBookingFields(data),
+          bedsBlocked: data.bedsBlocked || 1,
+          notes: data.notes ? sanitizeText(data.notes) : null,
         },
-      },
-    });
+        include: { property: { select: { id: true, title: true } } },
+      }) };
+    }, { timeout: 15_000 });
+    if ("refusal" in made && made.refusal) {
+      res.status(made.refusal.status).json(made.refusal.body);
+      return;
+    }
+    const block = (made as { block: any }).block;
 
     const blockData = formatAvailabilityBlock(block);
 
@@ -423,44 +361,25 @@ router.put("/blocks/:id", (async (req: AuthedRequest, res: Response) => {
       return;
     }
 
+    if (refuseGroupHold(existingBlock, res)) return;
+
     // Prepare update data
     const updateData: any = {};
 
-    if (data.startDate !== undefined) {
-      const startDate = new Date(data.startDate);
-      if (isNaN(startDate.getTime())) {
-        res.status(400).json({ error: "Invalid start date format" });
-        return;
-      }
-      updateData.startDate = startDate;
+    const days = {
+      start: eatDay(data.startDate ?? existingBlock.startDate),
+      end: eatDay(data.endDate ?? existingBlock.endDate),
+    };
+    if (days.end <= days.start) {
+      res.status(400).json({ error: "The guest must leave on a later day than they arrive." });
+      return;
     }
-
-    if (data.endDate !== undefined) {
-      const endDate = new Date(data.endDate);
-      if (isNaN(endDate.getTime())) {
-        res.status(400).json({ error: "Invalid end date format" });
-        return;
-      }
-      updateData.endDate = endDate;
+    if (reservedSource(data.source)) {
+      res.status(400).json({ error: "Choose where the guest is from." });
+      return;
     }
-
-    // Validate date range if both are being updated
-    if (updateData.startDate && updateData.endDate) {
-      if (updateData.endDate <= updateData.startDate) {
-        res.status(400).json({ error: "End date must be after start date" });
-        return;
-      }
-    } else if (updateData.startDate && existingBlock.endDate) {
-      if (existingBlock.endDate <= updateData.startDate) {
-        res.status(400).json({ error: "End date must be after start date" });
-        return;
-      }
-    } else if (updateData.endDate && existingBlock.startDate) {
-      if (updateData.endDate <= existingBlock.startDate) {
-        res.status(400).json({ error: "End date must be after start date" });
-        return;
-      }
-    }
+    updateData.startDate = dayDate(days.start);
+    updateData.endDate = dayDate(days.end);
 
     if (data.roomCode !== undefined) {
       updateData.roomCode = data.roomCode ? sanitizeText(data.roomCode) : null;
@@ -483,58 +402,33 @@ router.put("/blocks/:id", (async (req: AuthedRequest, res: Response) => {
       updateData.notes = data.notes ? sanitizeText(data.notes) : null;
     }
 
-    // Capacity check when block has roomCode: do not exceed total registered rooms
-    const effectiveRoomCode = data.roomCode !== undefined ? (data.roomCode ? sanitizeText(data.roomCode) : null) : existingBlock.roomCode;
-    const effectiveBeds = data.bedsBlocked ?? existingBlock.bedsBlocked ?? 1;
-    const effectiveStart = updateData.startDate ?? existingBlock.startDate;
-    const effectiveEnd = updateData.endDate ?? existingBlock.endDate;
-    if (effectiveRoomCode && effectiveEnd > effectiveStart) {
-      const roomType = (effectiveRoomCode || "").replace(/-\d+$/, "") || effectiveRoomCode || "";
-      const all = await calculateAvailability(
-        existingBlock.propertyId,
-        effectiveStart,
-        effectiveEnd,
-        effectiveRoomCode,
-        undefined,
-        { excludeBlockId: blockId }
-      );
-      const rt =
-        all.byRoomType[roomType] ??
-        Object.entries(all.byRoomType).find(([k]) => k.toLowerCase() === (roomType || "").toLowerCase())?.[1] ??
-        Object.values(all.byRoomType)[0];
-      const roomsLeft = rt?.availableRooms ?? 0;
-      if (rt && effectiveBeds > roomsLeft) {
-        const otherRoomTypes = Object.entries(all.byRoomType)
-          .filter(([k, v]) => v.availableRooms > 0 && k.toLowerCase() !== (roomType || "").toLowerCase())
-          .map(([k, v]) => ({ type: k, roomsLeft: v.availableRooms }));
-        res.status(400).json({
-          error: "ROOMS_AT_CAPACITY",
-          message: "The room(s) you intend to assign are occupied on the selected dates.",
-          roomType,
-          roomsLeft,
-          totalRooms: rt.totalRooms,
-          bookedRooms: rt.bookedRooms,
-          blockedRooms: rt.blockedRooms,
-          bedsRequested: effectiveBeds,
-          otherRoomTypes,
-        });
-        return;
-      }
+    const property = await prisma.property.findFirst({ where: { id: existingBlock.propertyId, ownerId }, select: { id: true, roomsSpec: true } });
+    if (!property) {
+      res.status(404).json({ error: "Property not found or access denied" });
+      return;
     }
-
-    // Update block
-    const block = await prisma.propertyAvailabilityBlock.update({
-      where: { id: blockId },
-      data: updateData as any,
-      include: {
-        property: {
-          select: {
-            id: true,
-            title: true,
-          },
-        },
-      },
-    });
+    const roomCode = data.roomCode !== undefined ? updateData.roomCode : existingBlock.roomCode;
+    const rooms = data.bedsBlocked ?? existingBlock.bedsBlocked ?? 1;
+    // Changing a name or a note must always work, so only a hold that takes more is checked.
+    const more = days.start < eatDay(existingBlock.startDate) || days.end > eatDay(existingBlock.endDate) || roomCode !== existingBlock.roomCode || rooms > (existingBlock.bedsBlocked ?? 1);
+    const saved = await prisma.$transaction(async (tx: any) => {
+      await lockPropertyInventory(tx, property.id);
+      if (more) {
+        const taken = (await loadBoardEntries(tx, [property], days.start, days.end, blockId)).get(property.id) ?? [];
+        const refusal = holdRefusal(property.roomsSpec, taken, { ref: roomCode, ...days, rooms });
+        if (refusal) return { refusal };
+      }
+      return { block: await tx.propertyAvailabilityBlock.update({
+        where: { id: blockId },
+        data: updateData,
+        include: { property: { select: { id: true, title: true } } },
+      }) };
+    }, { timeout: 15_000 });
+    if ("refusal" in saved && saved.refusal) {
+      res.status(saved.refusal.status).json(saved.refusal.body);
+      return;
+    }
+    const block = (saved as { block: any }).block;
 
     const blockData = formatAvailabilityBlock(block);
 
@@ -581,6 +475,7 @@ router.delete("/blocks/:id", (async (req: AuthedRequest, res: Response) => {
       res.status(409).json({ error: "LEASE_HOLD", message: "These dates are held by a monthly lease. They change only through the lease (notice, renewal or move-out)." });
       return;
     }
+    if (refuseGroupHold(block, res)) return;
 
     // Delete block
     await prisma.propertyAvailabilityBlock.delete({
@@ -597,6 +492,53 @@ router.delete("/blocks/:id", (async (req: AuthedRequest, res: Response) => {
   } catch (error: any) {
     console.error("DELETE /api/owner/availability/blocks/:id error:", error);
     res.status(500).json({ error: "Failed to delete availability block" });
+  }
+}) as RequestHandler);
+
+/**
+ * GET /api/owner/availability/board?home=<pp_ reference or id>&from=YYYY-MM-DD
+ * Every home with its free rooms tonight, and one home's rooms for 14 nights.
+ */
+router.get("/board", (async (req: AuthedRequest, res: Response) => {
+  try {
+    const ownerId = req.user!.id;
+    const all = await prisma.property.findMany({
+      where: { ownerId, status: { not: "DRAFT" } },
+      select: { id: true, title: true, status: true, roomsSpec: true, currency: true, district: true, regionName: true },
+      orderBy: { id: "asc" },
+      take: 300,
+    });
+    const refOf = (id: number) => customerRecordReference("property", id);
+    const asked = String(req.query.home ?? "").trim();
+    const live = all.filter((p) => p.status === "APPROVED");
+    const home = asked ? all.find((p) => refOf(p.id) === asked || String(p.id) === asked) : live[0];
+    if (asked && !home) {
+      res.status(404).json({ error: "Property not found or access denied" });
+      return;
+    }
+
+    const today = eatDay(new Date());
+    const wanted = String(req.query.from ?? "");
+    const furthest = addNights(today, 730);
+    const from = /^\d{4}-\d{2}-\d{2}$/.test(wanted) && !Number.isNaN(dayDate(wanted).getTime()) && wanted > today ? (wanted > furthest ? furthest : wanted) : today;
+    const shown = home && !live.includes(home) ? [...live, home] : live;
+    const [tonight, stays] = await Promise.all([
+      loadBoardEntries(prisma, shown, today, addNights(today, 1)),
+      // From today, not from the first night shown, so a stay keeps its line when the owner moves along.
+      home ? loadBoardEntries(prisma, [home], today, addNights(from, BOARD_NIGHTS)) : null,
+    ]);
+
+    res.setHeader("Cache-Control", "private, no-store");
+    res.json({
+      today,
+      from,
+      nights: BOARD_NIGHTS,
+      homes: shown.map((p) => ({ ref: refOf(p.id), title: p.title, place: [...new Set([p.district, p.regionName].filter(Boolean))].join(", "), ...freeOn(p.roomsSpec, tonight.get(p.id) ?? [], today) })),
+      home: home ? { id: home.id, ref: refOf(home.id), title: home.title, currency: home.currency || "TZS", ...buildBoard(home.roomsSpec, stays!.get(home.id) ?? [], from, BOARD_NIGHTS) } : null,
+    });
+  } catch (error: any) {
+    console.error("GET /api/owner/availability/board error:", error);
+    res.status(500).json({ error: "Your rooms did not load" });
   }
 }) as RequestHandler);
 
@@ -781,104 +723,6 @@ router.get("/calendar", (async (req: AuthedRequest, res: Response) => {
   } catch (error: any) {
     console.error("GET /api/owner/availability/calendar error:", error);
     res.status(500).json({ error: "Failed to fetch availability calendar" });
-  }
-}) as RequestHandler);
-
-/**
- * POST /api/owner/availability/blocks/bulk
- * Create multiple availability blocks at once
- */
-router.post("/blocks/bulk", (async (req: AuthedRequest, res: Response) => {
-  try {
-    const ownerId = req.user!.id;
-    const bulkSchema = z.object({
-      propertyId: z.number().int().positive(),
-      blocks: z.array(createBlockSchema.omit({ propertyId: true })),
-    });
-
-    const validationResult = bulkSchema.safeParse(req.body);
-
-    if (!validationResult.success) {
-      res.status(400).json({
-        error: "Invalid request data",
-        details: validationResult.error.issues,
-      });
-      return;
-    }
-
-    const { propertyId, blocks } = validationResult.data;
-
-    // Verify property belongs to owner
-    const property = await prisma.property.findFirst({
-      where: {
-        id: propertyId,
-        ownerId,
-      },
-    });
-
-    if (!property) {
-      res.status(404).json({ error: "Property not found or access denied" });
-      return;
-    }
-
-    // Validate all blocks
-    const validatedBlocks = blocks.map((block) => {
-      const startDate = new Date(block.startDate);
-      const endDate = new Date(block.endDate);
-
-      if (isNaN(startDate.getTime()) || isNaN(endDate.getTime())) {
-        throw new Error(`Invalid date format in block`);
-      }
-
-      if (endDate <= startDate) {
-        throw new Error(`End date must be after start date in block`);
-      }
-
-      return {
-        propertyId,
-        ownerId,
-        startDate,
-        endDate,
-        roomCode: block.roomCode ? sanitizeText(block.roomCode) : null,
-        source: block.source ? sanitizeText(block.source) : null,
-        ...cleanExternalBookingFields(block),
-        bedsBlocked: block.bedsBlocked || 1,
-        notes: block.notes ? sanitizeText(block.notes) : null,
-      };
-    });
-
-    // Create all blocks in a transaction
-    const createdBlocks = await prisma.$transaction(
-      validatedBlocks.map((data) =>
-        prisma.propertyAvailabilityBlock.create({
-          data: data as any,
-          include: {
-            property: {
-              select: {
-                id: true,
-                title: true,
-              },
-            },
-          },
-        })
-      )
-    );
-
-    const blocksData = createdBlocks.map((block) => ({
-      ...formatAvailabilityBlock(block),
-    }));
-
-    // Emit Socket.IO event for real-time updates
-    emitAvailabilityUpdate(req, propertyId, 'bulk_updated', { blocks: blocksData });
-
-    res.status(201).json({
-      ok: true,
-      created: createdBlocks.length,
-      blocks: blocksData,
-    });
-  } catch (error: any) {
-    console.error("POST /api/owner/availability/blocks/bulk error:", error);
-    res.status(500).json({ error: error.message || "Failed to create availability blocks" });
   }
 }) as RequestHandler);
 
@@ -1133,7 +977,7 @@ router.get("/calculate", (async (req: AuthedRequest, res: Response) => {
       end,
       roomCode ? String(roomCode) : null,
       roomType ? String(roomType) : undefined,
-      excludeBlockIdNum ? { excludeBlockId: excludeBlockIdNum } : undefined
+      { marketplace: true, ...(excludeBlockIdNum ? { excludeBlockId: excludeBlockIdNum } : {}) }
     );
 
     // Convert dates to ISO strings for JSON response

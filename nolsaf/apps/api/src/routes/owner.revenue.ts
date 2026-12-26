@@ -16,6 +16,7 @@ import {
   type OwnerPayoutReceiptSnapshot,
 } from "../lib/ownerPayoutReceiptSeal.js";
 import { customerBookingReference, ownerInvoiceReference } from "../lib/customerBookingReference.js";
+import { resolveOwnedInvoiceId } from "../lib/ownerInvoiceLookup.js";
 import { payoutReleaseEnabled } from "../services/payouts/release.js";
 import { plainCell } from "../lib/csv.js";
 export const router = Router();
@@ -385,14 +386,16 @@ router.get("/invoices.csv", (async (req: AuthedRequest, res) => {
 }) as RequestHandler);
 
 router.get("/invoices/:id", (async (req: AuthedRequest, res) => {
-  const id = Number(req.params.id);
+  const id = await resolveOwnedInvoiceId(req.user!.id, req.params.id);
+  if (!id) return res.status(404).json({ error: "Not found" });
   const inv = await prisma.invoice.findFirst({
     where: applyRevenueVisibility({ id, ownerId: req.user!.id }),
     include: {
       booking: {
         include: {
           property: { select: { id: true, title: true, services: true } },
-          user: true,
+          // Only what the claim shows. Never the guest's whole account.
+          user: { select: { id: true, name: true, fullName: true, phone: true } },
           code: true,
         },
       },
@@ -423,7 +426,8 @@ router.get("/invoices/:id", (async (req: AuthedRequest, res) => {
 
 
 router.get("/invoices/:id/receipt", (async (req: AuthedRequest, res) => {
-  const id = Number(req.params.id);
+  const id = await resolveOwnedInvoiceId(req.user!.id, req.params.id);
+  if (!id) return res.status(404).json({ error: "Not found" });
   const inv = await prisma.invoice.findFirst({
     where: { id, ownerId: req.user!.id, status: "PAID" },
     include: {
@@ -506,7 +510,8 @@ router.get("/invoices/:id/receipt", (async (req: AuthedRequest, res) => {
  */
 router.get("/invoices/:id/receipt.pdf", (async (req: AuthedRequest, res) => {
   try {
-    const id = Number(req.params.id);
+    const id = await resolveOwnedInvoiceId(req.user!.id, req.params.id);
+    if (!id) return res.status(404).json({ error: "Not found" });
     const inv = await prisma.invoice.findFirst({
       where: { id, ownerId: req.user!.id, status: "PAID" },
       include: {
@@ -564,7 +569,8 @@ router.get("/invoices/:id/receipt.pdf", (async (req: AuthedRequest, res) => {
 }) as RequestHandler);
 
 router.get("/invoices/:id/receipt/qr.png", (async (req: AuthedRequest, res) => {
-  const id = Number(req.params.id);
+  const id = await resolveOwnedInvoiceId(req.user!.id, req.params.id);
+  if (!id) return res.status(404).json({ error: "Not found" });
   const inv = await prisma.invoice.findFirst({
     where: { id, ownerId: req.user!.id, status: "PAID" },
     include: {

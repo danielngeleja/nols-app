@@ -20,6 +20,9 @@ import {
   recordBookingCodeFailure,
 } from "../lib/bookingCodeAttemptTracker.js";
 import { syncNoLsafBookingToNrms, updateNoLsafBookingStatus } from "../lib/nolsafMarketplaceNrms.js";
+import { buildStayLine, LINE_BLOCK_SELECT, LINE_BOOKING_SELECT, LINE_LIMIT, lineWindow } from "../lib/ownerStayLine.js";
+import { BOOKING_STAGES, bookingSegments, CANCELLED, pageOver, payoutStep, SHOWN, type BookingStage } from "../lib/ownerBookingList.js";
+import { checkoutRecords, departuresUntil, lastMonths, monthBounds, monthOf } from "../lib/ownerCheckouts.js";
 import { askGuestToReview } from "../lib/stayReviews.js";
 import { deliverGuestCheckinCode, recordGuestCodeRequest } from "../lib/guestCodeRequests.js";
 import {
@@ -528,7 +531,7 @@ const getSidebarBookingCounts: RequestHandler = async (req, res) => {
     const ownerId = r.user?.id;
     if (!ownerId) return res.status(401).json({ error: "Unauthorized" });
 
-    const cutoff = new Date(Date.now() + 7 * 60 * 60 * 1000);
+    const cutoff = departuresUntil();
     const ownerCheckedInWhere = {
       property: { ownerId },
       status: "CHECKED_IN",
@@ -629,6 +632,236 @@ const getOwnerToday: RequestHandler = async (req, res) => {
 };
 router.get("/today", getOwnerToday);
 
+/**
+ * GET /owner/bookings/line - the owner's calendar line: 13 days back, today and
+ * 14 days ahead, for each of their homes. Guests, dates they blocked, and their
+ * share of each stay on the day it began. Only this owner's own properties.
+ */
+const getOwnerStayLine: RequestHandler = async (req, res) => {
+  const ownerId = (req as AuthedRequest).user?.id;
+  if (!ownerId) return res.status(401).json({ error: "Unauthorized" });
+  try {
+    const todayStart = eatDayBounds().start;
+    const { start, end } = lineWindow(todayStart);
+    const [properties, bookings, blocks, defaultCommissionPercent] = await Promise.all([
+      prisma.property.findMany({
+        where: {
+          ownerId,
+          OR: [{ status: "APPROVED" }, { bookings: { some: { status: { in: ["CONFIRMED", "CHECKED_IN", "CHECKED_OUT"] }, checkIn: { lt: end }, checkOut: { gte: start } } } }],
+        },
+        select: { id: true, title: true }, take: 200,
+      }),
+      prisma.booking.findMany({
+        where: { property: { ownerId }, status: { in: ["CONFIRMED", "CHECKED_IN", "CHECKED_OUT"] }, checkIn: { lt: end }, checkOut: { gte: start } },
+        select: LINE_BOOKING_SELECT, orderBy: { checkIn: "desc" }, take: LINE_LIMIT,
+      }),
+      prisma.propertyAvailabilityBlock.findMany({
+        // A block turned into a reception reservation is kept only as a record.
+        where: { property: { ownerId }, migratedReservationId: null, startDate: { lt: end }, endDate: { gte: start } },
+        select: LINE_BLOCK_SELECT, orderBy: { startDate: "desc" }, take: LINE_LIMIT,
+      }),
+      getEffectiveCommissionPercent(null),
+    ]);
+    return res.json({
+      ...buildStayLine({ todayStart, properties, bookings, blocks, defaultCommissionPercent }),
+      cut: bookings.length === LINE_LIMIT || blocks.length === LINE_LIMIT,
+    });
+  } catch (err: any) {
+    console.error("GET /owner/bookings/line error:", err);
+    return res.status(500).json({ error: "Failed to load the calendar" });
+  }
+};
+router.get("/line", getOwnerStayLine);
+
+const LIST_SIZES = [12, 24, 48];
+
+/**
+ * GET /owner/bookings/list - all of this owner's bookings, a page at a time, in
+ * the order the day needs them. Finds by guest, home or booking reference and
+ * says how far each stay and its money have come. No limit on how far back.
+ */
+const getOwnerBookingList: RequestHandler = async (req, res) => {
+  const ownerId = (req as AuthedRequest).user?.id;
+  if (!ownerId) return res.status(401).json({ error: "Unauthorized" });
+  try {
+    const text = (value: unknown, most: number) => (typeof value === "string" ? value.trim().slice(0, most) : "");
+    const asked = text(req.query.stage, 20) as BookingStage;
+    const stage: BookingStage = BOOKING_STAGES.includes(asked) ? asked : "all";
+    const q = text(req.query.q, 80);
+    const home = text(req.query.home, 200);
+    const month = monthBounds(text(req.query.month, 10));
+    const size = LIST_SIZES.includes(Number(req.query.size)) ? Number(req.query.size) : LIST_SIZES[0];
+    const page = Math.min(100_000, Math.max(1, Math.floor(Number(req.query.page)) || 1));
+
+    const mine: Prisma.BookingWhereInput = { property: { ownerId }, status: { in: SHOWN } };
+    const narrow: Prisma.BookingWhereInput[] = [mine];
+    if (home) narrow.push({ property: { title: home } });
+    // The month a stay ended, in Tanzania.
+    if (month) narrow.push({ checkOut: { gte: month.start, lt: month.end } });
+    if (isCustomerBookingReference(q)) narrow.push({ id: (await resolveOwnerBookingId(ownerId, q)) ?? -1 });
+    else if (q) narrow.push({ OR: [
+      { guestName: { contains: q } },
+      { user: { name: { contains: q } } },
+      { property: { title: { contains: q } } },
+    ] });
+
+    const segments = bookingSegments(eatDayBounds());
+    const countAll = (base: Prisma.BookingWhereInput[]) =>
+      Promise.all(segments.map((s) => prisma.booking.count({ where: { AND: [...base, s.where] } })));
+    const inStage = segments.map((s) => stage === "all" || s.stage === stage);
+
+    const [counts, homes, sums, defaultCommissionPercent] = await Promise.all([
+      countAll(narrow),
+      prisma.property.findMany({
+        where: { ownerId, bookings: { some: { status: { in: SHOWN } } } },
+        select: { title: true }, orderBy: { title: "asc" }, take: 500,
+      }),
+      // The owner's share depends on each home's commission, so it is added up home by home.
+      stage === "cancelled" ? [] : prisma.booking.groupBy({
+        by: ["propertyId"],
+        where: { AND: [...narrow, { status: { notIn: CANCELLED } }, { OR: segments.filter((_, i) => inStage[i]).map((s) => s.where) }] },
+        _sum: { totalAmount: true, transportFare: true },
+      }),
+      getEffectiveCommissionPercent(null),
+    ]);
+    // The day itself, whatever the owner is searching for.
+    const day = narrow.length === 1 ? counts : await countAll([mine]);
+
+    const total = counts.reduce((sum, n, i) => sum + (inStage[i] ? n : 0), 0);
+    const pages = Math.max(1, Math.ceil(total / size));
+    const at = Math.min(page, pages);
+    const parts = pageOver(counts.map((n, i) => (inStage[i] ? n : 0)), (at - 1) * size, size);
+
+    const [found, commissions] = await Promise.all([
+      Promise.all(parts.map(async (part) => {
+        const segment = segments[part.index];
+        const rows = await prisma.booking.findMany({
+          where: { AND: [...narrow, segment.where] },
+          orderBy: segment.orderBy, skip: part.skip, take: part.take,
+          select: {
+            id: true, guestName: true, checkIn: true, checkOut: true, createdAt: true, roomCode: true, roomsQty: true,
+            totalAmount: true, transportFare: true,
+            property: { select: { title: true, services: true } },
+            user: { select: { name: true } },
+            code: { select: { usedAt: true } },
+            invoices: { select: { id: true, invoiceNumber: true, status: true, netPayable: true, paidAt: true } },
+            payoutReleases: {
+              orderBy: { id: "desc" }, take: 1,
+              select: { id: true, sourceId: true, status: true, lane: true, holdReason: true, releaseAt: true, withdrawalJobs: { orderBy: { id: "desc" }, take: 1, select: { status: true } } },
+            },
+          },
+        });
+        return rows.map((row) => ({ ...row, group: segment.group }));
+      })).then((all) => all.flat()),
+      sums.length ? prisma.property.findMany({ where: { id: { in: sums.map((s) => s.propertyId) } }, select: { id: true, services: true } }) : [],
+    ]);
+
+    const left = await checkoutRecords(found.filter((b) => b.group === "left").map((b) => b.id));
+    const releaseIds = found.flatMap((b) => b.payoutReleases.map((r) => r.id));
+    const portions = releaseIds.length ? await prisma.payoutWithdrawalAllocation.findMany({
+      where: { releaseId: { in: releaseIds }, cancelledAt: null },
+      select: { releaseId: true, grossAmount: true, challengeId: true },
+    }) : [];
+    const transfers = portions.length ? await prisma.disbursement.findMany({
+      where: { sourceType: "OWNER_WITHDRAWAL", sourceId: { in: [...new Set(portions.map((p) => p.challengeId))] } },
+      select: { sourceId: true, status: true, paidAt: true },
+    }) : [];
+
+    const percentOf = (services: unknown) => {
+      const own = Number((services as { commissionPercent?: unknown } | null)?.commissionPercent ?? NaN);
+      return Number.isFinite(own) && own >= 0 ? Math.min(100, own) : defaultCommissionPercent;
+    };
+    const share = (gross: number, services: unknown) =>
+      Math.round(extractOwnerPayoutFromAccommodationGross(Math.max(0, gross), percentOf(services)).ownerPayout);
+    const byStage = (key: BookingStage) => counts.reduce((sum, n, i) => sum + (key === "all" || segments[i].stage === key ? n : 0), 0);
+    const today = (group: string) => day[segments.findIndex((s) => s.group === group)];
+
+    return res.json({
+      counts: Object.fromEntries(BOOKING_STAGES.map((key) => [key, byStage(key)])),
+      today: { leaving: today("leaving"), arriving: today("arriving"), missed: today("missed") },
+      homes: [...new Set(homes.map((h) => h.title))],
+      total, page: at, pages, size,
+      share: sums.reduce((sum, s) => sum + share(
+        Number(s._sum.totalAmount ?? 0) - Number(s._sum.transportFare ?? 0),
+        commissions.find((c) => c.id === s.propertyId)?.services,
+      ), 0),
+      items: found.map((b) => {
+        const release = b.payoutReleases[0] ?? null;
+        const claims = b.invoices.filter((i) => String(i.invoiceNumber ?? "").startsWith("OINV-"));
+        const claim = claims.find((i) => i.id === release?.sourceId) ?? claims[claims.length - 1] ?? null;
+        const guestPaid = b.invoices.find((i) => i.paidAt && !String(i.invoiceNumber ?? "").startsWith("OINV-"));
+        return {
+          bookingReference: customerBookingReference(b.id),
+          group: b.group,
+          guestName: b.guestName ?? b.user?.name ?? null,
+          home: b.property?.title ?? null,
+          room: b.roomCode ?? null,
+          rooms: b.roomsQty,
+          checkIn: b.checkIn,
+          checkOut: b.checkOut,
+          share: share(Number(b.totalAmount ?? 0) - Number(b.transportFare ?? 0), b.property?.services),
+          bookedAt: b.createdAt,
+          // A shown booking that is not cancelled was paid, also when no receipt date is on record.
+          paid: b.group !== "cancelled" || Boolean(guestPaid),
+          paidAt: guestPaid?.paidAt ?? null,
+          codeAt: b.code?.usedAt ?? null,
+          left: left.get(b.id) ?? null,
+          payout: payoutStep({
+            claim,
+            release: release && { ...release, handoffStatus: release.withdrawalJobs[0]?.status ?? null },
+            portions: portions.filter((p) => p.releaseId === release?.id).map((p) => {
+              const transfer = transfers.find((t) => t.sourceId === p.challengeId);
+              return { grossAmount: p.grossAmount, transferStatus: transfer?.status ?? null, transferPaidAt: transfer?.paidAt ?? null };
+            }),
+          }),
+        };
+      }),
+    });
+  } catch (err: any) {
+    console.error("GET /owner/bookings/list error:", err);
+    return res.status(500).json({ error: "Failed to load bookings" });
+  }
+};
+router.get("/list", getOwnerBookingList);
+
+/**
+ * GET /owner/bookings/months - finished stays and the owner's share of them in
+ * each of the last six months, by the day the stay ended.
+ */
+const getOwnerFinishedMonths: RequestHandler = async (req, res) => {
+  const ownerId = (req as AuthedRequest).user?.id;
+  if (!ownerId) return res.status(401).json({ error: "Unauthorized" });
+  try {
+    const months = lastMonths(6);
+    const [total, stays, homes, defaultCommissionPercent] = await Promise.all([
+      prisma.booking.count({ where: { property: { ownerId }, status: "CHECKED_OUT" } }),
+      prisma.booking.findMany({
+        where: { property: { ownerId }, status: "CHECKED_OUT", checkOut: { gte: monthBounds(months[0])!.start, lt: monthBounds(months[5])!.end } },
+        select: { propertyId: true, checkOut: true, totalAmount: true, transportFare: true },
+      }),
+      prisma.property.findMany({ where: { ownerId }, select: { id: true, services: true } }),
+      getEffectiveCommissionPercent(null),
+    ]);
+    const percent = new Map<number, number>(homes.map((h) => {
+      const own = Number((h.services as { commissionPercent?: unknown } | null)?.commissionPercent ?? NaN);
+      return [h.id, Number.isFinite(own) && own >= 0 ? Math.min(100, own) : defaultCommissionPercent];
+    }));
+    const sums = new Map(months.map((month) => [month, { stays: 0, share: 0 }]));
+    for (const stay of stays) {
+      const sum = sums.get(monthOf(stay.checkOut));
+      if (!sum) continue;
+      sum.stays += 1;
+      const gross = Math.max(0, Number(stay.totalAmount ?? 0) - Number(stay.transportFare ?? 0));
+      sum.share += extractOwnerPayoutFromAccommodationGross(gross, percent.get(stay.propertyId) ?? defaultCommissionPercent).ownerPayout;
+    }
+    return res.json({ total, months: months.map((month) => ({ month, stays: sums.get(month)!.stays, share: Math.round(sums.get(month)!.share) })) });
+  } catch (err: any) {
+    console.error("GET /owner/bookings/months error:", err);
+    return res.status(500).json({ error: "Failed to load finished stays" });
+  }
+};
+router.get("/months", getOwnerFinishedMonths);
+
 /** GET /owner/bookings/checked-in - Get checked-in bookings for the owner */
 const getCheckedInBookings: RequestHandler = async (req, res) => {
   const r = req as AuthedRequest;
@@ -715,16 +948,14 @@ const getCheckedInBookings: RequestHandler = async (req, res) => {
 };
 router.get("/checked-in", getCheckedInBookings);
 
-/** GET /owner/bookings/for-checkout - bookings that are within 7 hours of checkout (or overdue) */
+/** GET /owner/bookings/for-checkout - guests due to leave today or already late (see departuresUntil) */
 const getForCheckoutBookings: RequestHandler = async (req, res) => {
   const r = req as AuthedRequest;
   try {
     const ownerId = r.user?.id;
     if (!ownerId) return res.status(401).json({ error: "Unauthorized" });
 
-    const nowMs = Date.now();
-    const windowMs = 7 * 60 * 60 * 1000;
-    const cutoff = new Date(nowMs + windowMs);
+    const cutoff = departuresUntil();
 
     const t0 = Date.now();
     const defaultCommissionPercent = await getEffectiveCommissionPercent(null);
@@ -756,6 +987,7 @@ const getForCheckoutBookings: RequestHandler = async (req, res) => {
       guestName: b.guestName ?? b.user?.name ?? null,
       guestPhone: b.guestPhone ?? b.user?.phone ?? null,
       guestEmail: b.guestEmail ?? b.user?.email ?? null,
+      roomCode: b.roomCode,
       checkIn: b.checkIn,
       checkOut: b.checkOut,
       status: b.status,
@@ -839,10 +1071,10 @@ const getCheckedOutBookings: RequestHandler = async (req, res) => {
       return Math.ceil(diff / 86400000);
     };
 
+    const left = await checkoutRecords(bookings.map((b) => b.id));
     const mapped = bookings.map((b: any) => {
-      // NOTE: booking_checkin_confirmations table was removed in migrations.
-      // Use booking.updatedAt as the best-available "confirmed" timestamp.
-      const confirmedAt = b.updatedAt ?? null;
+      // Never the booking's last change: a later refund or edit is not a late guest.
+      const confirmedAt = left.get(b.id)?.at ?? null;
       const overdueHours = confirmedAt ? calcOverdueHours(b.checkOut, confirmedAt) : null;
       const overdueDays = confirmedAt ? calcOverdueDays(b.checkOut, confirmedAt) : null;
       const timing = confirmedAt ? ((overdueHours ?? 0) > 0 ? 'OVERDUE' : 'NORMAL') : 'UNKNOWN';
@@ -917,138 +1149,6 @@ const getBooking: RequestHandler = async (req, res) => {
     ownerBaseAmount,
   });
 };
-
-/** GET /owner/bookings/:id/audit - audit history (check-in + check-out confirmations) */
-const getBookingAudit: RequestHandler = async (req, res) => {
-  const r = req as AuthedRequest;
-  const id = Number(req.params.id);
-  if (!Number.isFinite(id)) return (res as Response).status(400).json({ error: "booking id required" });
-
-  // ensure booking belongs to this owner
-  const booking = await prisma.booking.findFirst({ where: { id, property: { ownerId: r.user!.id } }, select: { id: true, status: true, checkOut: true, updatedAt: true } });
-  if (!booking) return (res as Response).status(404).json({ error: "Not found" });
-
-  const items: any[] = [];
-
-  // Preferred: AuditLog
-  try {
-    const rows = await prisma.auditLog.findMany({
-      where: {
-        entity: 'BOOKING',
-        entityId: id,
-        action: { in: ['BOOKING_CHECKIN_CONFIRMED', 'BOOKING_CHECKOUT_CONFIRMED'] },
-      },
-      include: {
-        actor: { select: { id: true, name: true, email: true } },
-      },
-      orderBy: { id: 'desc' },
-      take: 100,
-    });
-
-    for (const row of rows) {
-      let after: any = (row as any).afterJson ?? null;
-      try {
-        if (typeof after === 'string') after = JSON.parse(after);
-      } catch {
-        // ignore
-      }
-      const action = String((row as any).action ?? '');
-      const isCheckout = action === 'BOOKING_CHECKOUT_CONFIRMED';
-      const rating = isCheckout ? Number(after?.rating ?? after?.checkoutRating ?? NaN) : NaN;
-
-      const actorId = (row as any).actorId ?? null;
-      const actorName = (row as any)?.actor?.name || (row as any)?.actor?.email || (actorId ? `User #${actorId}` : null);
-      const actorRole = (row as any)?.actorRole ?? null;
-      items.push({
-        bookingId: id,
-        ownerId: r.user!.id,
-        confirmedAt: (row as any).createdAt,
-        note: isCheckout ? 'checkout' : 'checkin',
-        rating: Number.isFinite(rating) ? rating : null,
-        feedback: isCheckout && typeof after?.feedback === 'string' ? after.feedback : null,
-        clientIp: (row as any).ip ?? null,
-        clientUa: (row as any).ua ?? null,
-        actorId,
-        actorName,
-        actorRole,
-      });
-    }
-  } catch (err) {
-    // ignore
-  }
-
-  // Backward-compat: legacy booking_checkin_confirmations table (may not exist)
-  if (items.length === 0) {
-    try {
-      const rows: any[] = await prisma.$queryRaw`
-        SELECT booking_id as bookingId,
-               owner_id as ownerId,
-               confirmed_at as confirmedAt,
-               consent_accepted as consentAccepted,
-               consent_method as consentMethod,
-               terms_version as termsVersion,
-               client_snapshot as clientSnapshot,
-               client_ip as clientIp,
-               client_ua as clientUa,
-               note as note
-        FROM booking_checkin_confirmations
-        WHERE booking_id = ${id} AND owner_id = ${r.user!.id}
-        ORDER BY confirmed_at DESC
-        LIMIT 100
-      `;
-
-      for (const x of rows ?? []) {
-        let snap: any = null;
-        try {
-          if (typeof x?.clientSnapshot === "string") snap = JSON.parse(x.clientSnapshot);
-          else snap = x?.clientSnapshot ?? null;
-        } catch {
-          snap = null;
-        }
-        const rating = Number(snap?.rating ?? snap?.checkoutRating ?? NaN);
-        items.push({
-          bookingId: x.bookingId,
-          ownerId: x.ownerId,
-          confirmedAt: x.confirmedAt,
-          note: x.note,
-          rating: Number.isFinite(rating) ? rating : null,
-          feedback: typeof snap?.feedback === "string" ? snap.feedback : null,
-          clientIp: x.clientIp ?? null,
-          clientUa: x.clientUa ?? null,
-        });
-      }
-    } catch {
-      // ignore
-    }
-  }
-
-  // Final fallback: synthesize a checkout event from Booking.updatedAt if checked-out.
-  if (items.length === 0 && booking.status === 'CHECKED_OUT') {
-    let actorName: string | null = null;
-    try {
-      const u = await prisma.user.findUnique({ where: { id: r.user!.id }, select: { name: true, email: true } });
-      actorName = u?.name ?? u?.email ?? null;
-    } catch {
-      actorName = null;
-    }
-    items.push({
-      bookingId: id,
-      ownerId: r.user!.id,
-      confirmedAt: booking.updatedAt,
-      note: 'checkout',
-      rating: null,
-      feedback: null,
-      clientIp: null,
-      clientUa: null,
-      actorId: r.user!.id,
-      actorName,
-      actorRole: 'OWNER',
-    });
-  }
-
-  return (res as Response).json({ ok: true, items });
-};
-router.get("/:id/audit", getBookingAudit);
 
 /** GET /owner/bookings/recent - Get recent bookings for the owner */
 const getRecentBookings: RequestHandler = async (req, res) => {
@@ -1125,7 +1225,7 @@ router.get("/:id", getBooking);
 /** OWNER: confirm check-out (owner completes the process) */
 const confirmCheckout: RequestHandler = async (req, res) => {
   const r = req as AuthedRequest;
-  const id = Number(req.params.id);
+  const id = await resolveOwnerBookingId(r.user!.id, req.params.id);
   if (!id) return (res as Response).status(400).json({ error: "booking id required" });
 
   const body = (req as any).body ?? {};
@@ -1155,35 +1255,36 @@ const confirmCheckout: RequestHandler = async (req, res) => {
     return (res as Response).json({ ok: true, bookingId: booking.id, status: booking.status, alreadyConfirmed: true });
   }
   if (booking.status !== "CHECKED_IN") return (res as Response).status(400).json({ error: "Booking must be CHECKED_IN to confirm check-out" });
-  if (!Number.isFinite(rating) || rating < 1 || rating > 5) return (res as Response).status(400).json({ error: "Please rate the guest (1–5) before confirming check-out" });
+  if (!Number.isInteger(rating) || rating < 1 || rating > 5) return (res as Response).status(400).json({ error: "Please rate the guest (1–5) before confirming check-out" });
 
-  const updated = await prisma.$transaction((tx: any) => updateNoLsafBookingStatus(tx, booking.id, "CHECKED_OUT"));
-
-  // AuditLog (preferred)
-  try {
-    const ip = (req as any).ip || req.headers['x-forwarded-for'] || null;
-    const ua = req.get('user-agent') || null;
-    await prisma.auditLog.create({
+  const ip = req.ip || req.headers["x-forwarded-for"] || null;
+  const ua = req.get("user-agent") || null;
+  // The rating lives only in this record, so the check-out and its record are
+  // saved together or not at all. A second press, or a cancellation that got
+  // there first, finds the stay no longer checked in and changes nothing.
+  const updated = await prisma.$transaction(async (tx: any) => {
+    const mine = await tx.booking.updateMany({ where: { id: booking.id, status: "CHECKED_IN" }, data: { status: "CHECKED_OUT" } });
+    if (mine.count !== 1) return null;
+    const done = await updateNoLsafBookingStatus(tx, booking.id, "CHECKED_OUT");
+    await tx.auditLog.create({
       data: {
         actorId: r.user!.id,
-        actorRole: 'OWNER',
-        action: 'BOOKING_CHECKOUT_CONFIRMED',
-        entity: 'BOOKING',
+        actorRole: "OWNER",
+        action: "BOOKING_CHECKOUT_CONFIRMED",
+        entity: "BOOKING",
         entityId: booking.id,
         beforeJson: { status: booking.status, checkOut: booking.checkOut },
-        afterJson: {
-          status: updated.status,
-          rating,
-          feedback,
-          ui: 'owner-checkout',
-          at: new Date().toISOString(),
-        },
+        afterJson: { status: done.status, rating, feedback, ui: "owner-checkout", at: new Date().toISOString() },
         ip: ip ? String(ip).slice(0, 64) : null,
         ua: ua ? String(ua).slice(0, 255) : null,
-      } as any,
+      },
     });
-  } catch (err) {
-    console.warn('Could not persist AuditLog for checkout', err);
+    return done;
+  });
+  if (!updated) {
+    const fresh = await prisma.booking.findUnique({ where: { id: booking.id }, select: { status: true } });
+    if (fresh?.status === "CHECKED_OUT") return (res as Response).json({ ok: true, bookingId: booking.id, status: fresh.status, alreadyConfirmed: true });
+    return (res as Response).status(409).json({ error: "This booking changed a moment ago. Refresh and look again.", code: "BOOKING_CHANGED" });
   }
 
   // notify admins in real-time
@@ -1198,7 +1299,14 @@ const confirmCheckout: RequestHandler = async (req, res) => {
   void askGuestToReview(updated.id).catch((err) => console.warn("[checkout] review request failed", err?.message || err));
   return (res as Response).json({ ok: true, bookingId: updated.id, status: updated.status });
 };
-router.post("/:id/confirm-checkout", confirmCheckout);
+router.post("/:id/confirm-checkout", (async (req, res, next) => {
+  try {
+    await confirmCheckout(req, res, next);
+  } catch (err) {
+    console.error("POST /owner/bookings/:id/confirm-checkout error:", err);
+    if (!res.headersSent) res.status(500).json({ error: "The check-out was not saved. Please try again." });
+  }
+}) as RequestHandler);
 
 /** OWNER: one-click create + send invoice for a booking (creates invoice and auto-submits) */
 const sendInvoiceFromBooking: RequestHandler = async (req, res) => {

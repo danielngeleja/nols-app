@@ -13,11 +13,10 @@ import { generateOwnerClaimInvoicePdf } from "../lib/pdfDocuments.js";
 import {
   customerBookingReference,
   isCustomerBookingReference,
-  isOwnerInvoiceReference,
   matchesCustomerBookingReference,
-  matchesOwnerInvoiceReference,
   ownerInvoiceReference,
 } from "../lib/customerBookingReference.js";
+import { resolveOwnedInvoiceId as findOwnedInvoiceId } from "../lib/ownerInvoiceLookup.js";
 export const router = Router();
 router.use(requireAuth as unknown as RequestHandler, requireRole("OWNER") as unknown as RequestHandler, hideOwnerCheckinCode);
 
@@ -36,18 +35,7 @@ async function resolveOwnedBookingId(ownerId: number, identifier: unknown): Prom
   return candidates.find((candidate) => matchesCustomerBookingReference(raw, candidate.id))?.id ?? null;
 }
 
-async function resolveOwnedInvoiceId(ownerId: number, identifier: unknown): Promise<number | null> {
-  const raw = String(identifier ?? "").trim();
-  const numericId = Number(raw);
-  if (/^\d+$/.test(raw) && Number.isSafeInteger(numericId) && numericId > 0) return numericId;
-  if (!isOwnerInvoiceReference(raw)) return null;
-
-  const candidates = await prisma.invoice.findMany({
-    where: { ownerId, invoiceNumber: { startsWith: OWNER_INVOICE_PREFIX } } as any,
-    select: { id: true },
-  });
-  return candidates.find((candidate) => matchesOwnerInvoiceReference(raw, candidate.id))?.id ?? null;
-}
+const resolveOwnedInvoiceId = (ownerId: number, identifier: unknown) => findOwnedInvoiceId(ownerId, identifier, OWNER_INVOICE_PREFIX);
 
 /** GET /owner/invoices/for-booking/:bookingId — check if invoice already exists (used to lock Generate Invoice UI) */
 router.get("/for-booking/:bookingId", async (req, res) => {

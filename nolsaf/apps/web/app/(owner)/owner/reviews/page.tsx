@@ -11,6 +11,7 @@ import {
   MessageSquareReply, Pencil, Send, Star, Trash2, X,
 } from "lucide-react";
 import apiClient from "@/lib/apiClient";
+import { resolveOwnerPropertyRef } from "@/lib/ownerPropertyRefs";
 
 const REPLY_MAX = 2000;
 const CLAMP_AT = 320;
@@ -399,6 +400,8 @@ function SkeletonCard() {
 export default function OwnerReviewsPage() {
   const [filter, setFilter] = useState<Filter>("all");
   const [property, setProperty] = useState<number | null>(null);
+  // Opened from one home's card (?home=pp_...): wait for that home before reading.
+  const [ready, setReady] = useState(false);
   const [rating, setRating] = useState<number | null>(null);
   const [reviews, setReviews] = useState<Review[]>([]);
   const [page, setPage] = useState(1);
@@ -436,8 +439,18 @@ export default function OwnerReviewsPage() {
   }, [fetchPage]);
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    let current = true;
+    void resolveOwnerPropertyRef(new URLSearchParams(window.location.search).get("home") ?? "").then((id) => {
+      if (!current) return;
+      if (id) setProperty(id);
+      setReady(true);
+    });
+    return () => { current = false; };
+  }, []);
+
+  useEffect(() => {
+    if (ready) void load();
+  }, [ready, load]);
 
   const loadMore = async () => {
     setLoadingMore(true);
