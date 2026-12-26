@@ -55,6 +55,8 @@ export type OwnerWithdrawal = {
   /** "vodacom ***846": provider key plus the last three digits. */
   destination: string;
   state: OwnerWithdrawalState;
+  /** Released by the system, with no person in between. */
+  automatic?: boolean;
   requestedAt: string | null;
   checkedAt: string | null;
   sendingAt: string | null;
@@ -145,6 +147,8 @@ type ReleasesReply = {
 
 /** How often an open page looks again while money is still moving. */
 const LOOK_AGAIN_MS = 45_000;
+/** And while a withdrawal is on its way, which the owner is likely watching. */
+const WATCH_MS = 15_000;
 
 /**
  * Loads the owner's payouts and keeps them fresh: again when the owner comes
@@ -167,6 +171,7 @@ export function useOwnerPayouts() {
   }, []);
 
   const on = Boolean(reply?.enabled);
+  const watching = on && Boolean(reply?.withdrawals?.some((w) => w.state === "PREPARING" || w.state === "SENDING"));
   const moving = on && Boolean(
     reply?.withdrawals?.some((w) => ["PREPARING", "CHECKING", "SENDING"].includes(w.state)) ||
     reply?.releases?.some((p) => ["UNLOCKING", "WAITING"].includes(p.stage)));
@@ -180,9 +185,9 @@ export function useOwnerPayouts() {
 
   useEffect(() => {
     if (!moving) return;
-    const timer = setInterval(() => { if (document.visibilityState === "visible") void reload(); }, LOOK_AGAIN_MS);
+    const timer = setInterval(() => { if (document.visibilityState === "visible") void reload(); }, watching ? WATCH_MS : LOOK_AGAIN_MS);
     return () => clearInterval(timer);
-  }, [moving, reload]);
+  }, [moving, watching, reload]);
 
   return {
     payouts: useMemo(() => (on ? reply?.releases ?? [] : []), [on, reply]),

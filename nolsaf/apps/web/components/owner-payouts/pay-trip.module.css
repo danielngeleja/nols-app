@@ -1,0 +1,25 @@
+/* One withdrawal, from the owner's yes to their account. Sits under the balance, inside the payouts card. */
+.trip { display: grid; justify-items: center; padding: 18px 16px 16px; border-top: 1px solid #dfebe7; background: #f7fbf9; text-align: center; }
+.line { position: relative; display: grid; width: min(400px, 100%); grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 0 0 10px; padding: 0; list-style: none; }
+.line::before, .line::after { position: absolute; top: 21px; right: 16.66%; left: 16.66%; height: 2px; background: #cfe2dc; content: ""; }
+.line::after { background: #2f8573; transform: scaleX(.5); transform-origin: left; transition: transform .9s cubic-bezier(.2, .8, .3, 1); }
+.line[data-paid]::after { transform: none; }
+.line li { position: relative; z-index: 1; display: grid; justify-items: center; color: #566b65; font-size: 12px; }
+.line i { position: relative; display: grid; width: 44px; height: 44px; place-items: center; margin-bottom: 4px; border: 2px solid #cfe2dc; border-radius: 50%; background: #fff; color: #8fa29c; transition: background .4s, border-color .4s, color .4s; }
+.line svg { width: 19px; height: 19px; }
+.line [data-done] i { border-color: #02665e; background: #02665e; color: #fff; }
+.line [data-now] { color: #02665e; font-weight: 600; }
+.line [data-now] i { border-color: #02665e; color: #02665e; }
+.line[data-go] [data-now] i::after { position: absolute; inset: -6px; border: 2px solid #7fb8a8; border-radius: 50%; content: ""; animation: ring 2.2s ease-out infinite; }
+.line [data-back] { color: #8a4526; font-weight: 600; }
+.line [data-back] i { border-color: #c4703f; background: #fbe3d3; color: #8a4526; }
+.words h2 { margin: 0; color: #063f3a; font-size: 18px; font-weight: 600; line-height: 1.4; }
+.words b { display: block; color: #02665e; font-size: 24px; font-weight: 600; line-height: 1.35; font-variant-numeric: tabular-nums; }
+.words p { margin: 0; color: #566b65; }
+.words p[data-late] { color: #8a4526; }
+.words a { color: inherit; font-weight: 600; }
+.end { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 12px; }
+.end a, .end button { min-height: 38px; padding: 8px 16px; border: 1px solid #a9cfc3; border-radius: 7px; background: #fff; color: #02665e; font: inherit; font-weight: 600; text-decoration: none; cursor: pointer; }
+.end :is(a, button):hover { border-color: #02665e; background: #f1f8f5; }
+@keyframes ring { from { opacity: .9; transform: scale(.88); } to { opacity: 0; transform: scale(1.16); } }
+@media (prefers-reduced-motion: reduce) { .line::after { transition: none; } .line[data-go] [data-now] i::after { animation: none; } }

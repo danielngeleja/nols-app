@@ -8,10 +8,11 @@ import ClaimsBoard from "@/components/owner-payouts/ClaimsBoard";
 import MoneyLine, { type Stop } from "@/components/owner-payouts/MoneyLine";
 import OwnerActivity, { Feed, withdrawalItems } from "@/components/owner-payouts/OwnerActivity";
 import { PayoutRow } from "@/components/owner-payouts/PayoutList";
+import PayTrip from "@/components/owner-payouts/PayTrip";
 import WithdrawPanel from "@/components/owner-payouts/WithdrawPanel";
 import { isMoving, moneyFigures, movingAmount, staysAt, type StopKey } from "@/components/owner-payouts/figures";
 import { Wait } from "@/components/owner-payouts/parts";
-import { PROVIDER_NAMES, formatEat, formatTzs, readableDestination, timeLeft, useNow, useOwnerPayouts } from "@/components/owner-payouts/shared";
+import { PROVIDER_NAMES, formatEat, formatTzs, readableDestination, timeLeft, useNow, useOwnerPayouts, type OwnerWithdrawal } from "@/components/owner-payouts/shared";
 import PageProblem from "@/components/ui/PageProblem";
 import css from "@/components/owner-payouts/owner-payouts.module.css";
 
@@ -45,6 +46,8 @@ export default function PayoutsOverviewPage() {
   const now = useNow();
   const account = useAccount();
   const [open, setOpen] = useState<StopKey | null>(null);
+  /** The withdrawal confirmed on this visit, followed to the end. */
+  const [confirmed, setConfirmed] = useState<OwnerWithdrawal | null>(null);
 
   useEffect(() => {
     if (loading || !enabled || window.location.hash !== "#withdraw") return;
@@ -59,6 +62,7 @@ export default function PayoutsOverviewPage() {
   const at = moneyFigures(payouts, now);
   const moving = withdrawals.filter(isMoving);
   const latest = withdrawals[0];
+  const trip = confirmed ? withdrawals.find((w) => w.reference === confirmed.reference) ?? confirmed : moving[0];
   const nextUnlock = payouts.filter((p) => p.stage === "UNLOCKING" && p.rule !== "CHECKIN_CONFIRMED")
     .sort((a, b) => new Date(a.releaseAt).getTime() - new Date(b.releaseAt).getTime())[0];
 
@@ -66,8 +70,9 @@ export default function PayoutsOverviewPage() {
   const says: Array<{ Icon: LucideIcon; text: string; warm?: boolean }> = [];
   if (account.state === "set" && account.usableFrom) says.push({ Icon: ShieldCheck, warm: true, text: `Your new account opens for payouts ${formatEat(account.usableFrom)}.` });
   if (recoveryDue > 0) says.push({ Icon: Scale, warm: true, text: `${formatTzs(recoveryDue)} from an earlier refund comes off your next withdrawal.` });
-  if (moving.length) says.push({ Icon: ArrowUpRight, text: `${formatTzs(moving[0].amount)} is on its way to ${readableDestination(moving[0].destination)}.` });
-  else if (latest?.state === "RETURNED" && at.ready.amount > 0) says.push({ Icon: RotateCcw, warm: true, text: `Your last transfer was not delivered${latest.returnedAt ? ` (${formatEat(latest.returnedAt)})` : ""}. The money is ready again.` });
+  const others = moving.filter((w) => w.reference !== trip?.reference);
+  if (others.length) says.push({ Icon: ArrowUpRight, text: `${formatTzs(others[0].amount)} is also moving to ${readableDestination(others[0].destination)}.` });
+  if (!trip && latest?.state === "RETURNED" && at.ready.amount > 0) says.push({ Icon: RotateCcw, warm: true, text: `Your last transfer was not delivered${latest.returnedAt ? ` (${formatEat(latest.returnedAt)})` : ""}. The money is ready again.` });
   if (nextUnlock) says.push({ Icon: Clock3, text: `Next, ${formatTzs(nextUnlock.amount)} ${timeLeft(nextUnlock.releaseAt, now)}.` });
   if (!says.length && !at.ready.count) says.push(at.checking.count
     ? { Icon: Clock3, text: "We are confirming the payment of the guests you checked in." }
@@ -105,10 +110,11 @@ export default function PayoutsOverviewPage() {
             dailyResetAt={flow.dailyResetAt}
             paused={flow.paused}
             destination={account.state === "set" ? account.label : null}
-            onDone={() => void reload()}
+            onDone={(made) => { if (made) setConfirmed(made); void reload(); }}
           />
         )}
       </section>
+      {trip && <PayTrip withdrawal={trip} now={now} onClose={confirmed && !isMoving(trip) ? () => setConfirmed(null) : undefined} />}
       <MoneyLine stops={stops} open={shown} onOpen={setOpen} label="Your money, step by step" />
       {shown ? (
         <section className={css.part}>

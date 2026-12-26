@@ -13,6 +13,7 @@ import { notifyAdmins } from "../lib/notifications.js";
 import { validateBookingCode, markBookingCodeAsUsed } from "../lib/bookingCodeService.js";
 import { saveCodeTry, windowTry } from "../lib/bookingDoor.js";
 import { getBookingValidationWindowStatus } from "../lib/bookingValidationWindow.js";
+import { recordOwnerClaimSent } from "../lib/ownerClaimTime.js";
 import { claimRequiresWithdrawal, USE_WITHDRAW_RESPONSE } from "../services/payouts/release.js";
 import {
   clearBookingCodeFailures,
@@ -1388,6 +1389,7 @@ const sendInvoiceFromBooking: RequestHandler = async (req, res) => {
     let submitted = false;
     if (invoice.status === "DRAFT") {
       invoice = await tx.invoice.update({ where: { id: invoice.id }, data: { status: "REQUESTED" } });
+      await recordOwnerClaimSent(tx, r.user!.id, invoice.id);
       submitted = true;
     }
 

@@ -59,6 +59,7 @@ export const ADMIN_NOTIFICATION_KINDS: Record<string, AdminKind> = {
   owner_payout_withdrawal_requested: act("attention", "money"),
   owner_payout_withdrawal_overdue: act("critical", "money"),
   owner_payout_claim_submitted: act("attention", "money"),
+  owner_payout_claim_overdue: act("critical", "money"),
   owner_account_payout: info("money"),
   owner_payout_recovery_overdue: act("attention", "money"),
   payout_claim_submitted: act("attention", "money"),

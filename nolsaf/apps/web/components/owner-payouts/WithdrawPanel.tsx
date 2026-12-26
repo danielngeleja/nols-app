@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { Fingerprint, Home, Loader2, LockKeyhole, Wallet } from "lucide-react";
 import apiClient from "@/lib/apiClient";
 import { passkeyErrorMessage, signWithPasskey } from "@/lib/passkeyConfirm";
-import { formatEat, formatTzs, readableDestination } from "./shared";
+import { formatEat, formatTzs, readableDestination, type OwnerWithdrawal } from "./shared";
 import css from "./owner-payouts.module.css";
 
 /**
@@ -48,7 +48,8 @@ function confirmationText(res: ConfirmResult): string {
   const recovered = Number(res.recoveryDeduction ?? 0);
   const recoveredNote = recovered > 0 ? ` ${formatTzs(recovered)} is planned to settle an earlier refund.` : "";
   if (res.total <= 0) return `Received. The ready amount is being applied to an earlier refund.${recoveredNote}`;
-  return `Received. ${formatTzs(res.total)} to ${readableDestination(res.destination)} is being prepared, and this page tells you when it is delivered.${recoveredNote}`;
+  // The trip under the balance says the rest.
+  return recoveredNote.trim();
 }
 
 export default function WithdrawPanel({
@@ -72,7 +73,8 @@ export default function WithdrawPanel({
   paused?: string | null;
   /** "M-Pesa ***846", named on the button so the owner sees where money goes. */
   destination?: string | null;
-  onDone: () => void;
+  /** With the withdrawal when one was just confirmed, so the page can follow it. */
+  onDone: (confirmed?: OwnerWithdrawal) => void;
 }) {
   const [challenge, setChallenge] = useState<Challenge | null>(null);
   const [sentAt, setSentAt] = useState(0);
@@ -137,8 +139,11 @@ export default function WithdrawPanel({
       });
       setChallenge(null);
       setCode("");
-      setDone(confirmationText(res.data));
-      onDone();
+      setDone(confirmationText(res.data) || null);
+      onDone(res.data.total > 0 ? {
+        reference: challenge.challengeRef, amount: res.data.total, currency: "TZS", destination: res.data.destination, state: "PREPARING",
+        requestedAt: new Date().toISOString(), checkedAt: null, sendingAt: null, paidAt: null, returnedAt: null,
+      } : undefined);
     } catch (err: any) {
       // Cancelling the passkey prompt is not a failed attempt; nothing reached the server.
       const browserError = passkeyErrorMessage(err);

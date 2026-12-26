@@ -35,6 +35,7 @@ import { azamPayBankNames } from "../azampay/disbursement/client.js";
 import { canonicalAzamPayProvider } from "../azampay/disbursement/providers.js";
 import { azamPayOperatorMatchesPayout } from "../azampay/disbursement/contract.js";
 import type { AzamPayDisburseCallback } from "../azampay/disbursement/types.js";
+import { notifyOwnerWithdrawalPaid } from "./ownerWithdrawalPaid.js";
 import { notifyAdmins, notifyOwner, notifyUser } from "../../lib/notifications.js";
 import { retentionFields } from "../../lib/auditRetention.js";
 import { markEventTransferPaid } from "../../lib/eventHireBookings.js";
@@ -1734,6 +1735,13 @@ export async function applyProviderEvent(
 
   if (result.disbursement.sourceType === "TENANCY" && (result.transitionedToPaid || transitionedToFailed)) {
     await notifyTenancyTransfer(result.disbursement, result.transitionedToPaid);
+  }
+
+  if (result.transitionedToPaid && result.disbursement.sourceType === "OWNER_WITHDRAWAL") {
+    // The money is already sent; a missed message must not fail settlement.
+    await notifyOwnerWithdrawalPaid(result.disbursement).catch((err) => {
+      console.error(`[payout-ledger] owner withdrawal paid notice failed for disbursement ${disbursementId}`, err);
+    });
   }
 
   if (result.transitionedToPaid && result.disbursement.sourceType === "OWNER_INVOICE") {

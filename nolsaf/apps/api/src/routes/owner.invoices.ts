@@ -8,6 +8,7 @@ import { invalidateOwnerReports } from "../lib/cache.js";
 import { getEffectiveCommissionPercent, resolveOwnerPayoutAmount } from "../lib/accommodationPayout.js";
 import { notifyAdmins } from "../lib/notifications.js";
 import { claimRequiresWithdrawal, USE_WITHDRAW_RESPONSE } from "../services/payouts/release.js";
+import { ownerClaimTime, recordOwnerClaimSent } from "../lib/ownerClaimTime.js";
 import { NOLSAF_BILLING_CONTACT } from "../lib/companyBillingContact.js";
 import { generateOwnerClaimInvoicePdf } from "../lib/pdfDocuments.js";
 import {
@@ -266,8 +267,12 @@ router.get("/:id", async (req: Request, res: Response) => {
   const taxAmount = Number((inv as any).taxAmount ?? 0) || 0;
   const subtotal = Number((inv as any).subtotal ?? (total - taxAmount)) || total;
 
+  // The time is a help, never a reason not to open the invoice.
+  const claimTime = await ownerClaimTime(inv.id, inv.status).catch(() => ({ sentAt: null, late: false, nolsafAlerted: false }));
+
   return res.json({
     ...inv,
+    ...claimTime,
     invoiceReference: ownerInvoiceReference(inv.id),
     title: `${propertyTitle} | Accommodation Invoice`,
     currency: "TZS",
@@ -381,10 +386,14 @@ router.post("/:id/submit", async (req, res) => {
     return res.status(409).json(USE_WITHDRAW_RESPONSE);
   }
 
-  const claimed = await prisma.invoice.updateMany({
-    where: { id: inv.id, status: "DRAFT" },
-    // Align to schema statuses: REQUESTED → (admin) VERIFIED → APPROVED → PROCESSING → PAID / REJECTED
-    data: { status: "REQUESTED" },
+  const claimed = await prisma.$transaction(async (tx: Prisma.TransactionClient) => {
+    const moved = await tx.invoice.updateMany({
+      where: { id: inv.id, status: "DRAFT" },
+      // Align to schema statuses: REQUESTED → (admin) VERIFIED → APPROVED → PROCESSING → PAID / REJECTED
+      data: { status: "REQUESTED" },
+    });
+    if (moved.count === 1) await recordOwnerClaimSent(tx, ownerId, inv.id);
+    return moved;
   });
   if (claimed.count !== 1) {
     const current = await prisma.invoice.findUniqueOrThrow({ where: { id: inv.id } });

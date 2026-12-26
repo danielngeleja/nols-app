@@ -29,6 +29,13 @@ describe("ownerWithdrawalState", () => {
 });
 
 describe("toOwnerWithdrawalView", () => {
+  it("says when the system releases it without a person", () => {
+    const row = { id: 3, reference: "wd_abc", totalAmount: "80000.00", currency: "TZS", destinationMasked: "vodacom ***846", usedAt: null, handoffStatus: "DONE" };
+    expect(toOwnerWithdrawalView(row, transfer("APPROVED", { releaseLane: "AUTO" })).automatic).toBe(true);
+    expect(toOwnerWithdrawalView(row, transfer("APPROVED", { releaseLane: "MANUAL" })).automatic).toBe(false);
+    expect(toOwnerWithdrawalView(row, null).automatic).toBe(false);
+  });
+
   it("shows the first production withdrawal as returned, without internal wording", () => {
     const failedAt = new Date("2026-11-25T20:13:18Z");
     const view = toOwnerWithdrawalView(

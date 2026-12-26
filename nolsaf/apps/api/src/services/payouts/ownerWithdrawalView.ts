@@ -19,6 +19,8 @@ export type OwnerWithdrawalView = {
   currency: string;
   destination: string;
   state: OwnerWithdrawalState;
+  /** Approved and released by the system, with no person in between. */
+  automatic: boolean;
   requestedAt: Date | null;
   checkedAt: Date | null;
   sendingAt: Date | null;
@@ -32,7 +34,7 @@ type ChallengeRow = {
 };
 type TransferRow = {
   sourceId: number; status: string; approvedAt: Date | null; submittedAt: Date | null;
-  paidAt: Date | null; failedAt: Date | null;
+  paidAt: Date | null; failedAt: Date | null; releaseLane?: string | null;
 };
 
 const SENDING = new Set(["APPROVED", "BATCHED", "AUTHORIZED", "SUBMITTED", "PROCESSING"]);
@@ -57,6 +59,7 @@ export function toOwnerWithdrawalView(challenge: ChallengeRow, transfer: Transfe
     currency: challenge.currency,
     destination: challenge.destinationMasked,
     state,
+    automatic: transfer?.releaseLane === "AUTO",
     requestedAt: challenge.usedAt,
     checkedAt: transfer?.approvedAt ?? null,
     sendingAt: transfer?.submittedAt ?? null,
@@ -88,7 +91,7 @@ export async function recentOwnerWithdrawals(ownerId: number, take = 5): Promise
   const transfers: TransferRow[] = await prisma.disbursement.findMany({
     where: { sourceType: "OWNER_WITHDRAWAL", sourceId: { in: challenges.map((row) => row.id) } },
     orderBy: { id: "desc" },
-    select: { sourceId: true, status: true, approvedAt: true, submittedAt: true, paidAt: true, failedAt: true },
+    select: { sourceId: true, status: true, approvedAt: true, submittedAt: true, paidAt: true, failedAt: true, releaseLane: true },
   });
   // Newest transfer per withdrawal (ordered by id desc, first one wins).
   const latest = new Map<number, TransferRow>();
