@@ -2,6 +2,7 @@
  * Long-stay timing (docs/LONG_STAY_RENTALS.md, milestone 6), every 15 minutes:
  *  - a signed lease whose first month was not paid within 48 hours is closed,
  *    and both sides are told (a checkout opened in time gets 30 more minutes);
+ *  - a card payment that Coral confirmed but that never reached the lease is settled;
  *  - a reserved tenancy whose move-in day has come opens its move-in step.
  * Runs only on the leader instance, like the other workers.
  */
@@ -9,7 +10,7 @@ import { moneyJobDone, moneyJobFailed } from "../lib/moneyJobs.js";
 import { prisma } from "@nolsaf/prisma";
 import { notifyOwner, notifyUser } from "../lib/notifications.js";
 import { lapseUnansweredReservations } from "../lib/longStay/offerService.js";
-import { expireUnpaidTenancies, openMoveInDay } from "../lib/longStay/payment.js";
+import { expireUnpaidTenancies, openMoveInDay, settleConfirmedPayments } from "../lib/longStay/payment.js";
 import { autoConfirmMoveIns } from "../lib/longStay/moveIn.js";
 import { sweepTenancyEndings } from "../lib/longStay/lifecycle.js";
 import { escalateOverdueClaims } from "../lib/longStay/claims.js";
@@ -33,6 +34,12 @@ export async function runLongStayPayments(now = new Date()) {
     await notifyUser(lapsed.tenantId, "long_stay_reservation_lapsed", { propertyTitle: property?.title ?? null }).catch(() => undefined);
     await notifyOwner(lapsed.landlordId, "long_stay_reservation_lapsed_owner", { tenancyRef: lapsed.publicRef, propertyTitle: property?.title ?? null }).catch(() => undefined);
   }
+  // Confirmed card payments first, so nobody who paid is closed as unpaid.
+  await settleConfirmedPayments(prisma, (kind, data) => notifyAdmins(kind, { ...data, href: "/admin/payments" }), now, async (tenancy) => {
+    const title = await propertyTitle(tenancy.propertyId);
+    await notifyUser(tenancy.tenantId, "long_stay_reserved", { propertyTitle: title }).catch(() => undefined);
+    await notifyOwner(tenancy.landlordId, "long_stay_reserved_owner", { tenancyRef: tenancy.publicRef, propertyTitle: title }).catch(() => undefined);
+  });
   const expired = await expireUnpaidTenancies(prisma, now, async (tenancy) => {
     const title = await propertyTitle(tenancy.propertyId);
     await notifyUser(tenancy.tenantId, "long_stay_payment_expired", { propertyTitle: title }).catch(() => undefined);

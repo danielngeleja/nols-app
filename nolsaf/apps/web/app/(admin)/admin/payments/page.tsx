@@ -17,9 +17,9 @@ import css from "./payments.module.css";
 const STOPS: Array<[View, string, LucideIcon]> = [["IN", "Came in", ArrowDownToLine], ["SEND", "To send", Hourglass], ["SENT", "Sent", SendHorizontal], ["LOST", "Needs you", Unlink]];
 const PERIODS: Array<[Period, string]> = [["all", "All time"], ["30", "Last 30 days"], ["7", "Last 7 days"], ["today", "Today"]];
 const EMPTY: Record<View, string> = { IN: "No money came in", SEND: "Nothing waits to be sent", SENT: "No money was sent", LOST: "All money is in its place" };
-const ICONS: Record<string, LucideIcon> = { STAY: KeyRound, TOUR: MapIcon, GROUP: Users, LONG_STAY: Building2, EVENT: CalendarDays, PLAN: Layers, OWNER_INVOICE: UserRound, OWNER_WITHDRAWAL: UserRound, TOUR_BOOKING: MapIcon, TOUR_ADVANCE: MapIcon, DRIVER_TRIP: Bus, SALES_PAYOUT: Handshake, TENANCY: Building2, EVENT_HIRE: CalendarDays };
+const ICONS: Record<string, LucideIcon> = { STAY: KeyRound, TOUR: MapIcon, GROUP: Users, LONG_STAY: Building2, EVENT: CalendarDays, RIDE: Bus, PLAN: Layers, OWNER_INVOICE: UserRound, OWNER_WITHDRAWAL: UserRound, TOUR_BOOKING: MapIcon, TOUR_ADVANCE: MapIcon, DRIVER_TRIP: Bus, SALES_PAYOUT: Handshake, TENANCY: Building2, EVENT_HIRE: CalendarDays };
 /** Each service keeps one colour, in the header and in the rows. */
-const COLOURS: Record<string, string> = { STAY: "green", TOUR: "olive", GROUP: "blue", LONG_STAY: "clay", EVENT: "peach", PLAN: "stone", OWNER_INVOICE: "green", OWNER_WITHDRAWAL: "green", TOUR_BOOKING: "olive", TOUR_ADVANCE: "olive", DRIVER_TRIP: "blue", TENANCY: "clay", EVENT_HIRE: "peach", SALES_PAYOUT: "stone" };
+const COLOURS: Record<string, string> = { STAY: "green", TOUR: "olive", GROUP: "blue", LONG_STAY: "clay", EVENT: "peach", RIDE: "blue", PLAN: "stone", OWNER_INVOICE: "green", OWNER_WITHDRAWAL: "green", TOUR_BOOKING: "olive", TOUR_ADVANCE: "olive", DRIVER_TRIP: "blue", TENANCY: "clay", EVENT_HIRE: "peach", SALES_PAYOUT: "stone" };
 const year = (iso: string) => new Date(iso).toLocaleDateString("en-GB", { year: "numeric", timeZone: "Africa/Dar_es_Salaam" });
 const askFinance = () => window.dispatchEvent(new CustomEvent("finance-grant-required"));
 

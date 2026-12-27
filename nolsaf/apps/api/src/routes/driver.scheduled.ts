@@ -1,5 +1,6 @@
 import { Router, type Response } from "express";
 import type { RequestHandler } from "express";
+import { tellGuestDriver } from "../lib/rideNotices.js";
 import { prisma } from "@nolsaf/prisma";
 import { AuthedRequest, requireAuth, requireRole } from "../middleware/auth.js";
 import { audit } from "../lib/audit.js";
@@ -1324,20 +1325,7 @@ router.post("/:id/accept", limitDriverTripAction, (async (req: AuthedRequest, re
     }
 
     // Inbox notifications (customer + driver).
-    try {
-      await prisma.notification.create({
-        data: {
-          userId: result.userId,
-          title: "Driver accepted your ride",
-          body: "Your driver is on the way to your pickup location.",
-          unread: true,
-          type: "ride",
-          meta: { transportBookingId: result.id, status: result.status, driverId: user.id },
-        },
-      });
-    } catch {
-      // ignore
-    }
+    await tellGuestDriver(result.id, "found");
     try {
       await prisma.notification.create({
         data: {

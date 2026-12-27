@@ -12,6 +12,7 @@ import { getDriverApprovedEmail, getDriverRejectedEmail, getDriverRestoredEmail,
 import { buildDriverCaseRef } from "../lib/driverCaseRef.js";
 import { isTrustedUserDocumentUrl, sanitizeUserDocument } from "../lib/userDocumentSecurity.js";
 import { revokeUserAuthorization } from "../lib/authorizationInvalidation.js";
+import { tellGuestDriver } from "../lib/rideNotices.js";
 import { recognizeTransportRevenue } from "../lib/revenueRecognition.js";
 
 export const router = Router();
@@ -1091,6 +1092,7 @@ router.post("/trips/:id(\\d+)/assign", limitAdminTripsWrite, async (req, res) =>
       return updated;
     });
 
+    await tellGuestDriver(bookingId, "found");
     return res.json({ success: true, booking: result });
   } catch (error: any) {
     const status =
@@ -1189,6 +1191,7 @@ router.post("/trips/:id(\\d+)/unassign", limitAdminTripsWrite, async (req, res) 
       return updated;
     });
 
+    await tellGuestDriver(bookingId, "lost");
     return res.json({ success: true, booking: result });
   } catch (error: any) {
     const status =
@@ -2430,6 +2433,7 @@ router.post("/trips/scheduled/:id/award", async (req, res) => {
       console.warn("[award] SMS dispatch error:", smsErr);
     }
 
+    await tellGuestDriver(bookingId, "found");
     return res.json({ success: true, booking: (result as any).updatedBooking });
   } catch (error: any) {
     const status =
@@ -2581,6 +2585,7 @@ router.post("/trips/scheduled/:id/reassign", async (req, res) => {
       return updatedBooking;
     });
 
+    await tellGuestDriver(bookingId, "changed");
     return res.json({ success: true, booking: result });
   } catch (error: any) {
     const status =
@@ -2691,6 +2696,7 @@ router.post("/trips/scheduled/:id/unassign", async (req, res) => {
       return updatedBooking;
     });
 
+    await tellGuestDriver(bookingId, "lost");
     return res.json({ success: true, booking: result });
   } catch (error: any) {
     const status =

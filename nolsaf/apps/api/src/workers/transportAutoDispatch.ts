@@ -2,6 +2,7 @@ import type { Server } from "socket.io";
 import { prisma } from "@nolsaf/prisma";
 import { AUTO_DISPATCH_GRACE_MS, AUTO_DISPATCH_LOOKAHEAD_MS } from "../lib/transportPolicy.js";
 import { isDriverApprovedForProtectedAccess } from "../lib/driverAccess.js";
+import { rideSearchStarts } from "../lib/rideNow.js";
 
 const AUTO_DISPATCH_WARN_MS = 5 * 60 * 1000;
 const AUTO_DISPATCH_EARLY_ESCALATION_MS = 2 * 60 * 1000;
@@ -418,6 +419,9 @@ async function tryAutoAssignOne(io?: Server): Promise<boolean> {
   const lookahead = new Date(now.getTime() + AUTO_DISPATCH_LOOKAHEAD_MS);
   const graceStartCutoff = new Date(now.getTime() - AUTO_DISPATCH_GRACE_MS);
 
+  // A ride wanted "now" may have been booked long before it was paid; its search began at the payment.
+  const startedNow = [...(await rideSearchStarts({ since: graceStartCutoff })).keys()];
+
   // Only consider trips that are happening soon, paid, unassigned, and still within auto-dispatch grace.
   const trip = await prisma.transportBooking.findFirst({
     where: {
@@ -425,7 +429,7 @@ async function tryAutoAssignOne(io?: Server): Promise<boolean> {
       driverId: null,
       paymentStatus: "PAID" as any,
       scheduledDate: { gte: now, lte: lookahead },
-      createdAt: { gte: graceStartCutoff },
+      OR: [{ createdAt: { gte: graceStartCutoff } }, { id: { in: startedNow } }],
     } as any,
     orderBy: { createdAt: "asc" },
     select: {
@@ -465,17 +469,17 @@ async function tryAutoAssignOne(io?: Server): Promise<boolean> {
 async function processEscalations(io?: Server) {
   const now = new Date();
   const lookahead = new Date(now.getTime() + AUTO_DISPATCH_LOOKAHEAD_MS);
-  const warnCutoff = new Date(now.getTime() - AUTO_DISPATCH_WARN_MS);
+  const earlyCutoff = new Date(now.getTime() - AUTO_DISPATCH_EARLY_ESCALATION_MS);
   const takeoverCutoff = new Date(now.getTime() - AUTO_DISPATCH_GRACE_MS);
 
-  // Candidates: near-term, paid, unassigned, and old enough to be at least warned.
+  // Candidates: near-term, paid, unassigned, and old enough for the first alert.
   const candidates = await prisma.transportBooking.findMany({
     where: {
       status: "PENDING_ASSIGNMENT",
       driverId: null,
       paymentStatus: "PAID" as any,
       scheduledDate: { gte: now, lte: lookahead },
-      createdAt: { lte: warnCutoff },
+      createdAt: { lte: earlyCutoff },
     } as any,
     orderBy: { createdAt: "asc" },
     take: 50,
@@ -493,6 +497,7 @@ async function processEscalations(io?: Server) {
   });
 
   if (!candidates.length) return;
+  const starts = await rideSearchStarts({ rideIds: candidates.map((ride) => ride.id) });
 
   // Idempotency markers via audit logs (best-effort; schema differs between deployments)
   const alreadyEarly = new Set<number>();
@@ -527,7 +532,7 @@ async function processEscalations(io?: Server) {
     const tripId = Number(trip.id);
     if (!Number.isFinite(tripId)) continue;
 
-    const createdAt = trip.createdAt ? new Date(trip.createdAt) : null;
+    const createdAt = starts.get(tripId) ?? (trip.createdAt ? new Date(trip.createdAt) : null);
     if (!createdAt || !Number.isFinite(createdAt.getTime())) continue;
 
     const ageMs = now.getTime() - createdAt.getTime();

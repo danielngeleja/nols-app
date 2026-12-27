@@ -214,6 +214,8 @@ export async function notifyAdmins(template: string, data: any) {
         title: "Long-stay payment to check",
         body: data.reason === "closed"
           ? `A long-stay first month (${data.currency || ""} ${data.received ?? ""}) arrived for a lease that was already closed (${data.status || "closed"}). Refund it to the tenant. Payment ref ${data.paymentRef || ""}.`
+          : data.reason === "twice"
+          ? `A tenant paid the same long-stay first month twice (${data.currency || ""} ${data.received ?? ""}, lease ${data.tenancyRef || ""}). The booking is safe. Refund the second payment. Payment ref ${data.paymentRef || ""}.`
           : `A long-stay payment did not match the lease amount (expected ${data.currency || ""} ${data.expected ?? ""}). The home was not reserved. Check payment ref ${data.paymentRef || ""} in the Coral portal.`
         },
         long_stay_access_requested: {

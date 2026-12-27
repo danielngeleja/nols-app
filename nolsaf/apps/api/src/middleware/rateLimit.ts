@@ -607,25 +607,14 @@ export const limitLoginAttempts = rateLimit({
   skipSuccessfulRequests: true, // Don't count successful logins
 });
 
-// Rate limiter for public transport booking creation (prevents spam/abuse)
+// A guest adding a ride to a booked stay
 export const limitTransportBooking = rateLimit({
-  windowMs: 15 * 60_000, // 15 minutes
-  limit: 10, // 10 bookings per IP per 15 minutes
+  windowMs: 15 * 60_000,
+  limit: 10,
   standardHeaders: true,
   legacyHeaders: false,
-  message: { error: "Too many booking requests. Please wait 15 minutes before creating another booking." },
-  keyGenerator: (req) => {
-    // Rate limit by IP, but also consider phone/email if provided
-    const phone = req.body?.guestPhone || req.body?.phone;
-    const email = req.body?.guestEmail || req.body?.email;
-    if (phone) {
-      return `transport-booking:${String(phone)}`;
-    }
-    if (email) {
-      return `transport-booking:${String(email)}`;
-    }
-    return req.ip || req.socket.remoteAddress || "unknown";
-  },
+  message: { error: "Too many tries. Please wait 15 minutes and try again." },
+  keyGenerator: (req) => `transport-booking:${(req as any).user?.id || req.ip || req.socket.remoteAddress || "unknown"}`,
 });
 
 // Rate limiter for authenticated driver trip list endpoints (prevents scraping/spam)

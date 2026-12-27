@@ -14,6 +14,8 @@ import { blockImpersonated, requireAuth } from "../middleware/auth.js";
 import { decodePublicInvoiceAccessToken } from "../lib/publicInvoiceAccess.js";
 import { checkTenancyPayable, isTenancyPaymentRef, newTenancyPaymentRef, settleTenancyPayment } from "../lib/longStay/payment.js";
 import { isTenancyRef, loadOwnTenancy, TenancyError } from "../lib/longStay/tenancyService.js";
+import { failRidePayment, payableRide, RideAddonError, RIDE_PAYMENT_REF, rideOfPayment, settleRidePayment, startRidePayment } from "../lib/rideAddon.js";
+import { findOwnRide } from "../lib/rideOwner.js";
 import { computeDraftBookingAvailability, unavailableDraftPaymentResponse } from "../lib/draftBookingAvailability.js";
 import { getPaymentMethodAvailability } from "../lib/serviceAvailability.js";
 import {
@@ -27,7 +29,7 @@ import {
   parseCoralEncryptedJson,
   parseCoralInitiateResponse,
 } from "../lib/coralcommerce.helpers.js";
-import { markInvoicePaid, markGroupBookingDepositPaid, markTourBookingPaid } from "./webhooks.payments.js";
+import { markInvoicePaid, markGroupBookingDepositPaid, markTourBookingPaid, recordPaymentVariance } from "./webhooks.payments.js";
 import { markNrmsPaymentFailed, reconcileNrmsPaymentAndAccrue } from "../lib/nrmsBilling.js";
 import { nrmsTokenFromCoralInitiationPayload } from "../lib/nrmsCoral.js";
 import { releaseFailedBookingPayment } from "../lib/bookingPaymentAttempt.js";
@@ -592,6 +594,59 @@ router.post("/tenancy/initiate", requireAuth, noSupportSession, coralUserLimiter
 });
 
 
+/**
+ * POST /api/payments/coralcommerce/card/ride/initiate { ride, client? }
+ * A ride added to a booked stay (lib/rideAddon.ts): only its own guest, never
+ * during a support session, and only for the frozen amount.
+ */
+const rideInitiateSchema = z.object({ ride: z.string().min(1).max(80), client: z.literal("app").optional() }).strict();
+
+router.post("/ride/initiate", requireAuth, noSupportSession, coralUserLimiter, async (req, res) => {
+  let open: string | null = null;
+  try {
+    const parsed = rideInitiateSchema.safeParse(req.body ?? {});
+    if (!parsed.success) return res.status(400).json({ error: "validation_error" });
+    const userId = Number((req as any).user?.id);
+    const cardGate = await getPaymentMethodAvailability("CARD");
+    if (!cardGate.enabled) return res.status(400).json({ error: "payment_method_unavailable", message: cardGate.reason });
+    const config = requiredCoralConfig();
+    if (!config) return res.status(503).json({ error: "payment_unavailable", message: "Card payments are not configured" });
+    const ride = await findOwnRide(parsed.data.ride, userId);
+    if (!ride) return res.status(404).json({ error: "not_found", message: "Ride not found" });
+    const amount = payableRide(ride);
+    const payer = await prisma.user.findUnique({ where: { id: userId }, select: { fullName: true, name: true, email: true, phone: true } });
+
+    const paymentRef = open = await startRidePayment(ride.id, amount, { provider: "CORALCOMMERCE", channel: "CARD", client: parsed.data.client });
+    const order = buildCoralOrder({
+      invoice: { id: paymentRef, booking: { property: { title: `NoLSAF ride to ${ride.property?.title || "your stay"}` }, user: { name: payer?.fullName || payer?.name, email: payer?.email, phone: payer?.phone } } },
+      amount, currency: "TZS", paymentRef, config,
+    });
+    order.Transaction.Order.Products[0].Code = "RIDE";
+
+    let answer;
+    try {
+      answer = await coralPostJson64(order);
+    } catch (error: any) {
+      console.error("[CoralCommerce/Card] ride request failed:", error?.message ?? "unknown");
+      return res.status(503).json({ error: "payment_unavailable", message: "Payment service temporarily unavailable" });
+    }
+    let result: ReturnType<typeof parseCoralInitiateResponse> | null = null;
+    try { result = answer.ok ? parseCoralInitiateResponse(answer.body) : null; } catch { /* Refused just below. */ }
+    if (result?.code !== "000" || !result.redirectUrl) {
+      console.error("[CoralCommerce/Card] ride initiation rejected", JSON.stringify({ paymentRef, httpStatus: answer.status, code: result?.code, message: result?.message }));
+      return res.status(502).json({ error: "payment_failed", message: result?.message || "Card payment could not be started" });
+    }
+    open = null;
+    return res.json({ ok: true, paymentRef, checkoutUrl: result.redirectUrl, status: "PENDING" });
+  } catch (error: any) {
+    if (error instanceof RideAddonError) return res.status(error.status).json({ error: error.code, message: error.message });
+    console.error("[CoralCommerce/Card] /ride/initiate unhandled error:", error?.message ?? "unknown");
+    return res.status(500).json({ error: "internal_error", message: "An unexpected error occurred" });
+  } finally {
+    if (open) await failRidePayment(open).catch(() => undefined);
+  }
+});
+
 function getCallbackValue(req: any, name: string): string | null {
   const body = req.body || {};
   const query = req.query || {};
@@ -649,7 +704,11 @@ function postbackSettleWaitMs(): number {
 }
 
 /** Read-only: has our own record of this payment target already settled? */
-async function coralTargetSettled(target: { invoice: any; tourBooking: any; groupBooking: any; nrmsPaymentToken: any; tenancy?: any }): Promise<boolean> {
+async function coralTargetSettled(target: { invoice: any; tourBooking: any; groupBooking: any; nrmsPaymentToken: any; tenancy?: any; ride?: any }): Promise<boolean> {
+  if (target.ride) {
+    const row = await prisma.transportBooking.findUnique({ where: { id: target.ride.id }, select: { paymentStatus: true, paymentRef: true } });
+    return row?.paymentStatus === "PAID" && row.paymentRef === target.ride.paymentRef;
+  }
   if (target.tenancy) {
     const row = await prisma.tenancy.findUnique({ where: { id: target.tenancy.id }, select: { paidAt: true } });
     return Boolean(row?.paidAt);
@@ -725,7 +784,10 @@ async function handleCoralNotification(kind: "callback" | "postback", encryptedV
     }
   }
 
-  const invoice = (isNrmsReference || tenancy) ? null : await prisma.invoice.findFirst({
+  // A ride added to a booked stay has its own RDE- reference (lib/rideAddon.ts).
+  const ride = RIDE_PAYMENT_REF.test(paymentRef) ? await rideOfPayment(paymentRef) : null;
+
+  const invoice = (isNrmsReference || tenancy || ride) ? null : await prisma.invoice.findFirst({
     where: { paymentRef },
     select: {
       id: true,
@@ -736,7 +798,7 @@ async function handleCoralNotification(kind: "callback" | "postback", encryptedV
     },
   });
 
-  const tourBooking = (isNrmsReference || tenancy || invoice) ? null : await prisma.tourBooking.findFirst({
+  const tourBooking = (isNrmsReference || tenancy || ride || invoice) ? null : await prisma.tourBooking.findFirst({
     where: { paymentRef },
     select: {
       id: true,
@@ -747,7 +809,7 @@ async function handleCoralNotification(kind: "callback" | "postback", encryptedV
     },
   });
 
-  const groupBooking = (isNrmsReference || tenancy || invoice || tourBooking) ? null : await prisma.groupBooking.findFirst({
+  const groupBooking = (isNrmsReference || tenancy || ride || invoice || tourBooking) ? null : await prisma.groupBooking.findFirst({
     where: { paymentRef },
     select: {
       id: true,
@@ -804,7 +866,7 @@ async function handleCoralNotification(kind: "callback" | "postback", encryptedV
     }
   }
 
-  if (!invoice && !tourBooking && !groupBooking && !nrmsPaymentToken && !tenancy) {
+  if (!invoice && !tourBooking && !groupBooking && !nrmsPaymentToken && !tenancy && !ride) {
     throw new Error("coral_payment_target_not_found");
   }
 
@@ -824,7 +886,7 @@ async function handleCoralNotification(kind: "callback" | "postback", encryptedV
   //     admins to check it against the Coral portal.
   //   "off" (once callbacks are confirmed arriving): display-only; only the
   //     server-to-server callback, which the payer never sees, settles.
-  const target = { invoice, tourBooking, groupBooking, nrmsPaymentToken, tenancy };
+  const target = { invoice, tourBooking, groupBooking, nrmsPaymentToken, tenancy, ride };
   const postbackApproval = kind === "postback" && postbackIsStrictApproval(notice);
   const postbackDecline = kind === "postback" && Boolean(notice.code) && notice.code !== "000";
   const settledBeforeNotice = kind === "postback" ? await coralTargetSettled(target) : false;
@@ -847,7 +909,7 @@ async function handleCoralNotification(kind: "callback" | "postback", encryptedV
     // a human, so never let it pass silently.
     if (looksSuccessful && !settled) {
       await notifyAdmins("coral_postback_unverified", {
-        kind: invoice ? "Room booking" : tourBooking ? "Tour booking" : groupBooking ? "Group stay deposit" : tenancy ? "Long-stay first month" : "NRMS billing",
+        kind: invoice ? "Room booking" : tourBooking ? "Tour booking" : groupBooking ? "Group stay deposit" : tenancy ? "Long-stay first month" : ride ? "Ride to a stay" : "NRMS billing",
         coralTransactionId: notice.transactionId || null,
         paymentRef,
         reason: coralPostbackMode() === "off" ? "postback settlement is off and no callback arrived" : "the approval fields did not all agree",
@@ -886,6 +948,8 @@ async function handleCoralNotification(kind: "callback" | "postback", encryptedV
     ? Math.round(Number(groupBooking?.depositAmount ?? 0))
     : tenancy
     ? Number(tenancy.bookingAmount ?? 0)
+    : ride
+    ? ride.expected
     : Math.round(Number(nrmsPaymentToken?.amount ?? 0));
 
   // For NRMS, a provider success is not yet a settled payment. Keep its event
@@ -909,13 +973,15 @@ async function handleCoralNotification(kind: "callback" | "postback", encryptedV
           ? resolveCoralCurrency(groupBooking.currency)
           : tenancy
           ? resolveCoralCurrency(tenancy.currency)
+          : ride
+          ? "TZS"
           : resolveCoralCurrency(nrmsPaymentToken?.currency),
         status: statusBeforeSettlement,
         paymentChannel: "CARD",
         rawStatus: notice.status || notice.code || null,
         // PaymentEvent has no tenancy column: the target rides in the payload
         // and is compared below, so one Coral transaction can never settle two.
-        payload: tenancy ? { ...(notice.raw as any), nolsafTenancyRef: tenancy.publicRef } : notice.raw,
+        payload: tenancy ? { ...(notice.raw as any), nolsafTenancyRef: tenancy.publicRef } : ride ? { ...(notice.raw as any), rideId: ride.id, paymentRef } : notice.raw,
       },
     });
     createdEvent = true;
@@ -934,7 +1000,8 @@ async function handleCoralNotification(kind: "callback" | "postback", encryptedV
       (existing.invoiceId ?? null) === (invoice?.id ?? null) &&
       (existing.tourBookingId ?? null) === (tourBooking?.id ?? null) &&
       (existing.groupBookingId ?? null) === (groupBooking?.id ?? null) &&
-      (((existing.payload as any)?.nolsafTenancyRef ?? null) === (tenancy?.publicRef ?? null));
+      (((existing.payload as any)?.nolsafTenancyRef ?? null) === (tenancy?.publicRef ?? null)) &&
+      (((existing.payload as any)?.rideId ?? null) === (ride?.id ?? null));
     if (!sameTarget) {
       console.error("[CoralCommerce/Card] transaction already bound to another target; refusing", { eventId, kind });
       throw new Error("coral_transaction_bound_to_other_target");
@@ -950,7 +1017,7 @@ async function handleCoralNotification(kind: "callback" | "postback", encryptedV
       data: {
         status: statusBeforeSettlement,
         rawStatus: notice.status || notice.code || undefined,
-        payload: tenancy ? { ...(notice.raw as any), nolsafTenancyRef: tenancy.publicRef } : notice.raw,
+        payload: tenancy ? { ...(notice.raw as any), nolsafTenancyRef: tenancy.publicRef } : ride ? { ...(notice.raw as any), rideId: ride.id, paymentRef } : notice.raw,
       },
     });
   }
@@ -1027,6 +1094,23 @@ async function handleCoralNotification(kind: "callback" | "postback", encryptedV
     }
   }
 
+  let ridePaid = false;
+  if (isFailure && ride) await failRidePayment(paymentRef);
+  if (isSuccess && ride) {
+    try {
+      // Coral sends no amount: what was paid is what this checkout was opened for.
+      const done = await settleRidePayment({ rideId: ride.id, paymentRef, amount, method: "CARD" });
+      ridePaid = done.ok;
+      if (!done.ok) {
+        const event = await prisma.paymentEvent.findUnique({ where: { eventId }, select: { id: true } });
+        if (event) await recordPaymentVariance(event.id, done.expected, amount, done.expected ? `Ride ${ride.id}` : `Ride ${ride.id}, already paid or closed`, "held");
+      }
+    } catch (err: any) {
+      // The payment is written down, so the settling worker finishes it.
+      console.error(`[CoralCommerce/Card] Failed to settle ride payment ${paymentRef}:`, err?.message ?? err);
+    }
+  }
+
   let tenancyPaid = Boolean(tenancy?.paidAt);
   if (isFailure && tenancy && !tenancy.paidAt) {
     await prisma.paymentEvent.updateMany({
@@ -1034,16 +1118,17 @@ async function handleCoralNotification(kind: "callback" | "postback", encryptedV
       data: { status: "FAILED", rawStatus: notice.code || notice.status || undefined },
     });
   }
-  if (isSuccess && tenancy && !tenancy.paidAt) {
+  // A lease that is already paid is still checked: a second payment must be refunded, not kept.
+  if (isSuccess && tenancy) {
     try {
       // Coral notices carry no amount: the price was set by us at checkout from
       // the frozen tenancy, so settlement checks that frozen amount again.
       const settled = await settleTenancyPayment(
         prisma,
-        { paymentRef: tenancy.paymentRef ?? paymentRef, amount, currency: resolveCoralCurrency(tenancy.currency), providerRef: notice.transactionId || notice.gatewayId || paymentRef },
+        { paymentRef: tenancy.paymentRef ?? paymentRef, attemptRef: paymentRef, amount, currency: resolveCoralCurrency(tenancy.currency), providerRef: notice.transactionId || notice.gatewayId || paymentRef },
         (alertKind, data) => notifyAdmins(alertKind, { ...data, href: "/admin/payments" }),
       );
-      tenancyPaid = settled.ok;
+      tenancyPaid = tenancyPaid || settled.ok;
       if (settled.ok && settled.outcome === "RESERVED") {
         const row = await prisma.tenancy.findUnique({ where: { id: tenancy.id }, select: { publicRef: true, tenantId: true, landlordId: true, property: { select: { title: true } } } });
         if (row) {
@@ -1061,13 +1146,14 @@ async function handleCoralNotification(kind: "callback" | "postback", encryptedV
   // ever slips past the strict checks is caught within minutes.
   if (kind === "postback" && isSuccess) {
     await notifyAdmins("coral_postback_settlement", {
-      kind: invoice ? "Room booking" : tourBooking ? "Tour booking" : groupBooking ? "Group stay deposit" : tenancy ? "Long-stay first month" : "NRMS billing",
+      kind: invoice ? "Room booking" : tourBooking ? "Tour booking" : groupBooking ? "Group stay deposit" : tenancy ? "Long-stay first month" : ride ? "Ride to a stay" : "NRMS billing",
       amount,
       currency: invoice
         ? resolveCoralCurrency(invoice.booking?.property?.currency)
         : tourBooking ? resolveCoralCurrency(tourBooking.currency)
         : groupBooking ? resolveCoralCurrency(groupBooking.currency)
         : tenancy ? resolveCoralCurrency(tenancy.currency)
+        : ride ? "TZS"
         : resolveCoralCurrency(nrmsPaymentToken?.currency),
       coralTransactionId: notice.transactionId,
       paymentRef,
@@ -1082,7 +1168,7 @@ async function handleCoralNotification(kind: "callback" | "postback", encryptedV
     groupBookingId: groupBooking?.id ?? null,
     nrmsToken: nrmsPaymentToken?.token ?? null,
     tenancyRef: tenancy?.publicRef ?? null,
-    status: tenancyPaid ? "SUCCESS" as const : tenancy && isSuccess ? "PENDING" as const : eventStatus,
+    status: tenancyPaid || ridePaid ? "SUCCESS" as const : (tenancy || ride) && isSuccess ? "PENDING" as const : eventStatus,
     paymentRef,
     message: notice.message || null,
   };

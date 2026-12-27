@@ -14,7 +14,7 @@ import { monthlyPriorityRefusal } from "../lib/longStay/leaseBlock.js";
 import { sanitizeText } from "../lib/sanitize.js";
 import { maybeAuth } from "../middleware/auth.js";
 import { AUTO_DISPATCH_LOOKAHEAD_MS, MIN_TRANSPORT_LEAD_MS } from "../lib/transportPolicy.js";
-import { calculateDistance, estimateTravelTimeForVehicle, getTransportPricing, type TransportVehicleType } from "../lib/rideFare.js";
+import { calculateDistance, getTransportPricing, rideFareAt, type TransportVehicleType } from "../lib/rideFare.js";
 import { generateTransportTripCode } from "../lib/tripCode.js";
 import { AVAILABILITY_BLOCKING_BOOKING_STATUSES } from "../lib/bookingStatus.js";
 import { filterPayableAvailabilityBlocks } from "../lib/groupStayAvailabilityBlocks.js";
@@ -104,34 +104,6 @@ function toFiniteNumber(value: unknown, fallback: number): number {
 function toFiniteInt(value: unknown, fallback: number): number {
   const n = Math.floor(toFiniteNumber(value, fallback));
   return Number.isFinite(n) ? n : fallback;
-}
-
-function calculateSurgeMultiplier(hourOfDay: number, dayOfWeek: number): number {
-  const isWeekday = dayOfWeek >= 1 && dayOfWeek <= 5;
-  const isMorningRush = hourOfDay >= 7 && hourOfDay < 9;
-  const isEveningRush = hourOfDay >= 17 && hourOfDay < 19;
-
-  if (isWeekday && (isMorningRush || isEveningRush)) return 1.2;
-  if (!isWeekday && hourOfDay >= 18 && hourOfDay < 22) return 1.15;
-  return 1.0;
-}
-
-function getPricingTimeParts(date: Date, timeZone = "Africa/Dar_es_Salaam"): { hour: number; dayOfWeek: number } {
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone,
-    weekday: "short",
-    hour: "2-digit",
-    hour12: false,
-  }).formatToParts(date);
-
-  const rawHour = Number(parts.find((part) => part.type === "hour")?.value ?? "0");
-  const weekday = parts.find((part) => part.type === "weekday")?.value ?? "Sun";
-  const dayOfWeek = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(weekday);
-
-  return {
-    hour: Number.isFinite(rawHour) ? rawHour % 24 : 0,
-    dayOfWeek: dayOfWeek >= 0 ? dayOfWeek : 0,
-  };
 }
 
 /** Find which availability bucket (room type) a roomCode belongs to. Uses prefix match so "Suite-1" maps to "Suite". */
@@ -818,25 +790,14 @@ router.post("/", bookingLimiter, maybeAuth as any, async (req: Request, res: Res
           { latitude: Number(property.latitude), longitude: Number(property.longitude) }
         );
 
-        const estimatedTime = estimateTravelTimeForVehicle(distance, vehicleType);
-
         const pricingTime = (() => {
           if (!data.arrivalTime) return new Date();
           const d = new Date(data.arrivalTime);
           return isNaN(d.getTime()) ? new Date() : d;
         })();
 
-        const { hour, dayOfWeek } = getPricingTimeParts(pricingTime);
-        const surgeMultiplier = calculateSurgeMultiplier(hour, dayOfWeek);
-
-        const baseFare = cfg.baseFare;
-        const distanceFare = distance * cfg.perKmRate;
-        const timeFare = estimatedTime * cfg.perMinuteRate;
-        const subtotal = baseFare + distanceFare + timeFare;
-        const computed = Math.max(baseFare, Math.ceil(subtotal * surgeMultiplier));
-
         // Security: never trust client pricing. Use server-computed fare.
-        transportFare = computed;
+        transportFare = rideFareAt(distance, vehicleType, pricingTime);
       } else {
         // Property coords are missing — compute from haversine origin→origin (0 km) which gives
         // the base fare only. This is conservative but safe: never accept a client-supplied amount.

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { checkTenancyPayable, expireUnpaidTenancies, isTenancyPaymentRef, newTenancyPaymentRef, openMoveInDay, settleTenancyPayment } from "./payment.js";
+import { TenancyError } from "./tenancyService.js";
+import { checkTenancyPayable, expireUnpaidTenancies, isTenancyPaymentRef, newTenancyPaymentRef, openMoveInDay, settleConfirmedPayments, settleTenancyPayment } from "./payment.js";
 
 const NOW = new Date("2026-11-21T10:00:00Z");
 const awaiting = {
@@ -13,7 +14,7 @@ function fakeDb(over: Record<string, any> = {}) {
     longStayTenantProfile: { findUnique: vi.fn(async () => ({ status: "APPROVED", barredAt: null })) },
     longStayLandlordGrant: { findUnique: vi.fn(async () => ({ enabledAt: NOW, pausedAt: null })) },
     tenancy: { findFirst: vi.fn(async () => awaiting), findMany: vi.fn(async () => []), updateMany: vi.fn(async () => ({ count: 1 })) },
-    tenancyEvent: { create: vi.fn() },
+    tenancyEvent: { create: vi.fn(), findMany: vi.fn(async () => []) },
     ...over,
   } as any;
 }
@@ -87,6 +88,69 @@ describe("settleTenancyPayment", () => {
     expect(await settleTenancyPayment(db, input, alert, NOW)).toMatchObject({ ok: false, outcome: "NOT_AWAITING" });
     expect(db.tenancy.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ payoutStatus: "REFUND_DUE" }) }));
     expect(alert).toHaveBeenCalledWith("long_stay_payment_review", expect.objectContaining({ reason: "closed" }));
+  });
+});
+
+describe("two card pages for one lease", () => {
+  const paid = { ...awaiting, status: "RESERVED", paidAt: NOW };
+  const input = { paymentRef: awaiting.paymentRef, attemptRef: "LST-bbbbbbbbbbbbbbbb", amount: 5580, currency: "USD", providerRef: "CORAL-2" };
+  const withEvents = (events: any[]) => fakeDb({
+    tenancy: { findFirst: vi.fn(async () => paid), updateMany: vi.fn() },
+    tenancyEvent: { create: vi.fn(), findMany: vi.fn(async () => events) },
+  });
+
+  it("asks a human to refund the second payment and never touches the booking", async () => {
+    const db = withEvents([{ data: { providerRef: "CORAL-1", attemptRef: "LST-aaaaaaaaaaaaaaaa" } }]);
+    const alert = vi.fn(async () => undefined);
+    expect(await settleTenancyPayment(db, input, alert, NOW)).toEqual({ ok: true, outcome: "ALREADY_RESERVED" });
+    expect(db.tenancy.updateMany).not.toHaveBeenCalled();
+    expect(db.tenancyEvent.create).toHaveBeenCalledWith({ data: expect.objectContaining({ type: "PAYMENT_TWICE" }) });
+    expect(alert).toHaveBeenCalledWith("long_stay_payment_review", expect.objectContaining({ reason: "twice", paymentRef: input.attemptRef }));
+  });
+
+  it("stays quiet for the same payment told twice, and for one already flagged", async () => {
+    for (const data of [{ providerRef: "CORAL-2" }, { providerRef: "GATEWAY-9", attemptRef: input.attemptRef }]) {
+      const db = withEvents([{ data }]);
+      const alert = vi.fn(async () => undefined);
+      await settleTenancyPayment(db, input, alert, NOW);
+      expect(alert).not.toHaveBeenCalled();
+      expect(db.tenancyEvent.create).not.toHaveBeenCalled();
+    }
+  });
+});
+
+describe("settleConfirmedPayments", () => {
+  const row = { ...awaiting, checkoutSessionId: awaiting.paymentRef };
+  const event = { eventId: "CORAL-7", amount: "5580.00", currency: "USD", tenancy: awaiting.publicRef };
+  const db = (events: any[], over = {}) => fakeDb({
+    tenancy: { findFirst: vi.fn(async () => row), findMany: vi.fn(async () => [row]), updateMany: vi.fn(async () => ({ count: 1 })) },
+    $queryRaw: vi.fn(async () => events), ...over,
+  });
+
+  it("reserves a home whose payment was confirmed but never settled", async () => {
+    const d = db([event]);
+    const told = vi.fn(async () => undefined);
+    expect(await settleConfirmedPayments(d, vi.fn(), NOW, told)).toEqual({ settled: 1 });
+    expect(d.tenancy.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: "RESERVED" }) }));
+    expect(told).toHaveBeenCalledTimes(1);
+  });
+
+  it("ignores another lease and a different amount, and reads nothing when no checkout is open", async () => {
+    const d = db([{ ...event, tenancy: "tn_other" }, { ...event, amount: 1 }]);
+    expect(await settleConfirmedPayments(d, vi.fn(), NOW)).toEqual({ settled: 0 });
+    expect(d.tenancy.updateMany).not.toHaveBeenCalled();
+    const none = db([event], { tenancy: { findMany: vi.fn(async () => []) } });
+    expect(await settleConfirmedPayments(none, vi.fn(), NOW)).toEqual({ settled: 0 });
+    expect(none.$queryRaw).not.toHaveBeenCalled();
+  });
+
+  it("looks again once when the lease moves in the same moment", async () => {
+    const updateMany = vi.fn().mockResolvedValueOnce({ count: 0 }).mockResolvedValue({ count: 1 });
+    const d = db([], { tenancy: { findFirst: vi.fn(async () => row), updateMany } });
+    const input = { paymentRef: awaiting.paymentRef, amount: 5580, currency: "USD", providerRef: "CORAL-1" };
+    expect(await settleTenancyPayment(d, input, vi.fn(), NOW)).toEqual({ ok: true, outcome: "RESERVED" });
+    updateMany.mockReset().mockResolvedValue({ count: 0 });
+    await expect(settleTenancyPayment(d, input, vi.fn(), NOW)).rejects.toBeInstanceOf(TenancyError);
   });
 });
 

@@ -18,7 +18,7 @@ export function sums(sum: Sum): { main: string; more: string | null } {
   return TZS || !rest.length ? { main: money(TZS), more: rest.length ? `and ${rest.join(", ")}` : null } : { main: rest[0], more: rest.length > 1 ? `and ${rest.slice(1).join(", ")}` : null };
 }
 
-export const IN_KINDS: Record<string, string> = { STAY: "Stay", TOUR: "Tour", GROUP: "Group stay", LONG_STAY: "Long stay", EVENT: "Event venue", PLAN: "NoLSAF plan" };
+export const IN_KINDS: Record<string, string> = { STAY: "Stay", TOUR: "Tour", GROUP: "Group stay", LONG_STAY: "Long stay", EVENT: "Event venue", RIDE: "Ride", PLAN: "NoLSAF plan" };
 const OUT_KINDS: Record<string, string> = { OWNER_INVOICE: "Owner", OWNER_WITHDRAWAL: "Owner withdrawal", TOUR_BOOKING: "Tour operator", TOUR_ADVANCE: "Operator advance", DRIVER_TRIP: "Driver", SALES_PAYOUT: "Sales partner", TENANCY: "Landlord", EVENT_HIRE: "Venue owner" };
 export const kindInWords = (kind: string) => IN_KINDS[kind] ?? OUT_KINDS[kind] ?? "Not known";
 

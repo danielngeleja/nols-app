@@ -60,6 +60,24 @@ export async function checkTenancyPayable(db: any, tenancy: any, tenantId: numbe
   return { amount, currency: "TZS" as const };
 }
 
+/** `attemptRef` is the checkout that was paid; `paymentRef` always finds the lease. */
+export type SettleInput = { paymentRef: string; attemptRef?: string | null; amount: number; currency: string; providerRef: string };
+
+const PAID_EVENTS = ["STATUS_RESERVED", "PAYMENT_AFTER_CLOSE", "PAYMENT_TWICE"];
+
+/**
+ * A lease can have two card pages (a declined one, then a new one) and both can
+ * end up paid. The second payment is written down once and a human refunds it.
+ */
+async function flagSecondPayment(db: any, tenancy: any, input: SettleInput, alert: (kind: string, data: Record<string, unknown>) => Promise<unknown>) {
+  const seen = await db.tenancyEvent.findMany({ where: { tenancyId: tenancy.id, type: { in: PAID_EVENTS } }, select: { data: true } });
+  // The same payment is told twice (browser and server), sometimes with another id: the checkout names it too.
+  const known = seen.some(({ data }: any) => data?.providerRef === input.providerRef || (input.attemptRef && data?.attemptRef === input.attemptRef));
+  if (known || !seen.length) return;
+  await db.tenancyEvent.create({ data: { tenancyId: tenancy.id, actorRole: "SYSTEM", type: "PAYMENT_TWICE", data: { providerRef: input.providerRef, attemptRef: input.attemptRef ?? null, amount: input.amount } } });
+  await alert("long_stay_payment_review", { reason: "twice", paymentRef: input.attemptRef || input.paymentRef, tenancyRef: tenancy.publicRef, received: input.amount, currency: tenancy.currency });
+}
+
 export type SettleResult =
   | { ok: true; outcome: "RESERVED" | "ALREADY_RESERVED" }
   | { ok: false; outcome: "AMOUNT_MISMATCH" | "NOT_AWAITING" | "NOT_FOUND" };
@@ -71,13 +89,32 @@ export type SettleResult =
  */
 export async function settleTenancyPayment(
   db: any,
-  input: { paymentRef: string; amount: number; currency: string; providerRef: string },
+  input: SettleInput,
   alert: (kind: string, data: Record<string, unknown>) => Promise<unknown>,
   now = new Date(),
 ): Promise<SettleResult> {
+  try {
+    return await settleOnce(db, input, alert, now);
+  } catch (error) {
+    // The lease moved in the same moment (a second notice, a withdrawal): look
+    // again once, so real money is never left without a decision.
+    if (!(error instanceof TenancyError) || error.status !== 409) throw error;
+    return settleOnce(db, input, alert, now);
+  }
+}
+
+async function settleOnce(
+  db: any,
+  input: SettleInput,
+  alert: (kind: string, data: Record<string, unknown>) => Promise<unknown>,
+  now: Date,
+): Promise<SettleResult> {
   const tenancy = await db.tenancy.findFirst({ where: { paymentRef: input.paymentRef } });
   if (!tenancy) return { ok: false, outcome: "NOT_FOUND" };
-  if (tenancy.paidAt) return { ok: true, outcome: "ALREADY_RESERVED" };
+  if (tenancy.paidAt) {
+    await flagSecondPayment(db, tenancy, input, alert);
+    return { ok: true, outcome: "ALREADY_RESERVED" };
+  }
 
   if (!sameMoney(input.amount, tenancy.bookingAmount, tenancy.currency) || String(input.currency).toUpperCase() !== String(tenancy.currency).toUpperCase()) {
     await alert("long_stay_payment_review", { reason: "amount", paymentRef: input.paymentRef, tenancyRef: tenancy.publicRef, received: input.amount, expected: Number(tenancy.bookingAmount), currency: tenancy.currency });
@@ -91,7 +128,7 @@ export async function settleTenancyPayment(
       where: { id: tenancy.id, paidAt: null },
       data: { paidAt: now, paidAmount: input.amount, payoutStatus: "REFUND_DUE" },
     });
-    await db.tenancyEvent.create({ data: { tenancyId: tenancy.id, actorRole: "SYSTEM", type: "PAYMENT_AFTER_CLOSE", data: { providerRef: input.providerRef, amount: input.amount } } });
+    await db.tenancyEvent.create({ data: { tenancyId: tenancy.id, actorRole: "SYSTEM", type: "PAYMENT_AFTER_CLOSE", data: { providerRef: input.providerRef, attemptRef: input.attemptRef ?? null, amount: input.amount } } });
     await alert("long_stay_payment_review", { reason: "closed", paymentRef: input.paymentRef, tenancyRef: tenancy.publicRef, status: tenancy.status, received: input.amount, currency: tenancy.currency });
     return { ok: false, outcome: "NOT_AWAITING" };
   }
@@ -100,8 +137,55 @@ export async function settleTenancyPayment(
     paidAt: now,
     paidAmount: input.amount,
     payoutStatus: "HELD",
-  }, { providerRef: input.providerRef, amount: input.amount, currency: tenancy.currency });
+  }, { providerRef: input.providerRef, attemptRef: input.attemptRef ?? null, amount: input.amount, currency: tenancy.currency });
   return { ok: true, outcome: "RESERVED" };
+}
+
+/** A notice gets this long to settle by itself before the worker finishes it. */
+const SETTLE_SETTLING_MS = 2 * 60 * 1000;
+const SETTLE_LOOKBACK_MS = 30 * 86_400_000;
+
+/**
+ * Worker: card payments that Coral confirmed but that never reached the lease
+ * (a restart or a database error in that moment). Runs before unpaid leases
+ * are closed, so a tenant who paid never loses the home.
+ */
+export async function settleConfirmedPayments(
+  db: any,
+  alert: (kind: string, data: Record<string, unknown>) => Promise<unknown>,
+  now = new Date(),
+  onReserved?: (tenancy: any) => Promise<unknown>,
+) {
+  const open = await db.tenancy.findMany({
+    where: { status: { in: ["AWAITING_PAYMENT", "CANCELLED"] }, paidAt: null, checkoutSessionId: { not: null } },
+    select: { id: true, publicRef: true, paymentRef: true, bookingAmount: true, currency: true, tenantId: true, landlordId: true, propertyId: true },
+    orderBy: { id: "desc" }, take: 500,
+  });
+  if (!open.length) return { settled: 0 };
+  const byRef = new Map<string, any>(open.map((row: any) => [row.publicRef, row]));
+  const events: Array<{ eventId: string; amount: unknown; currency: string; tenancy: string | null }> = await db.$queryRaw`
+    SELECT eventId, amount, currency, JSON_UNQUOTE(JSON_EXTRACT(payload, '$.nolsafTenancyRef')) AS tenancy
+    FROM payment_events
+    WHERE provider = 'CORALCOMMERCE' AND status = 'SUCCESS'
+      AND createdAt > ${new Date(now.getTime() - SETTLE_LOOKBACK_MS)} AND createdAt < ${new Date(now.getTime() - SETTLE_SETTLING_MS)}
+      AND JSON_EXTRACT(payload, '$.nolsafTenancyRef') IS NOT NULL
+    ORDER BY id ASC LIMIT 2000`;
+  let settled = 0;
+  for (const event of events) {
+    const row = event.tenancy ? byRef.get(String(event.tenancy)) : null;
+    // A different amount was already sent to a human when the notice came.
+    if (!row?.paymentRef || !sameMoney(event.amount, row.bookingAmount, row.currency)) continue;
+    try {
+      const result = await settleTenancyPayment(db, { paymentRef: row.paymentRef, amount: Number(event.amount), currency: event.currency, providerRef: event.eventId }, alert, now);
+      if (result.ok && result.outcome === "RESERVED") {
+        settled += 1;
+        await onReserved?.(row).catch(() => undefined);
+      }
+    } catch (error: any) {
+      console.error("[longStay] confirmed payment could not settle:", error?.message ?? "unknown");
+    }
+  }
+  return { settled };
 }
 
 /**

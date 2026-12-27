@@ -40,6 +40,8 @@ import { customerBookingReference } from "../lib/customerBookingReference.js";
 import { releaseFailedBookingPayment } from "../lib/bookingPaymentAttempt.js";
 import { recognizeGroupStayRevenue, recognizeInvoiceRevenue, recognizeTourRevenue, REVENUE_TX_OPTIONS } from "../lib/revenueRecognition.js";
 import { adminRecordReference } from "../lib/adminRecordReference.js";
+import { startPaidRidesNow } from "../lib/rideNow.js";
+import { failRidePayment, rideOfPayment, settleRidePayment } from "../lib/rideAddon.js";
 import {
   expectedInvoicePaymentAmount,
   isPaymentAmountWithinTolerance,
@@ -491,9 +493,7 @@ export async function markInvoicePaid(invId: number, method: string, paymentRef:
         // NOTE: do not broadcast transport offers here.
         // The transport auto-dispatch worker issues targeted offers (top drivers) based on live locations.
 
-        if (activated.count) {
-          // no-op; activation succeeded
-        }
+        if (activated.count) await startPaidRidesNow(pending.map((ride) => ride.id));
       }
     }
   } catch (e) {
@@ -662,7 +662,7 @@ async function adminPaymentAlertExists(notificationKind: string, paymentEventId:
   }
 }
 
-async function recordPaymentVariance(
+export async function recordPaymentVariance(
   paymentEventId: number,
   expected: number,
   received: number,
@@ -1511,10 +1511,13 @@ router.post("/azampay", webhookLimiter, async (req: any, res) => {
       }
     }
 
+    // A ride added to a booked stay carries its own RDE- reference (lib/rideAddon.ts).
+    const ride = invoice || tourBooking || groupBooking || nrmsPaymentToken ? null : await rideOfPayment(paymentRef, existing?.payload);
+
     // Visibility: which entity (if any) this callback resolved to, and via which signal.
     console.info(
       `[Webhook] match status=${normalizedStatus} ` +
-      `invoice=${invoice?.id ?? "-"} tour=${tourBooking?.id ?? "-"} group=${groupBooking?.id ?? "-"} nrms=${nrmsPaymentToken?.id ?? "-"} ` +
+      `invoice=${invoice?.id ?? "-"} tour=${tourBooking?.id ?? "-"} group=${groupBooking?.id ?? "-"} nrms=${nrmsPaymentToken?.id ?? "-"} ride=${ride?.id ?? "-"} ` +
       `(paymentRef=${paymentRef ? "y" : "n"} tourHint=${Number.isInteger(tourIdHint) ? tourIdHint : "-"} ` +
       `groupHint=${Number.isInteger(groupIdHint) ? groupIdHint : "-"} session=${sessionHint ? "y" : "n"})`
     );
@@ -1533,6 +1536,7 @@ router.post("/azampay", webhookLimiter, async (req: any, res) => {
           : tourBooking ? tourBooking.paymentStatus === "PAID"
           : groupBooking ? !!groupBooking.depositPaid
           : nrmsPaymentToken ? !!nrmsPaymentToken.payment
+          : ride ? ride.paymentStatus === "PAID"
           : true);
       if (targetSettled) {
         return res.json({ ok: true, id: existing!.id, message: "Event already processed" });
@@ -1565,6 +1569,7 @@ router.post("/azampay", webhookLimiter, async (req: any, res) => {
           transactionId: eventId,
           paymentRef:    paymentRef ?? null,
           nrmsToken:     nrmsPaymentToken?.token ?? null,
+          ...(ride ? { rideId: ride.id, paymentRef: ride.paymentRef } : {}),
           status:        status ?? null,
           provider:      fields.provider ?? null,
           webhookAuth:   auth.method,
@@ -1580,7 +1585,7 @@ router.post("/azampay", webhookLimiter, async (req: any, res) => {
     // PaymentEvent with all three foreign keys null and surfaced nowhere, so the
     // customer was charged and nobody knew. Alert on the first delivery only
     // (a repeat with no target is acked above, before reaching here).
-    if (normalizedStatus === "SUCCESS" && !invoice && !tourBooking && !groupBooking && !nrmsPaymentToken) {
+    if (normalizedStatus === "SUCCESS" && !invoice && !tourBooking && !groupBooking && !nrmsPaymentToken && !ride) {
       trace.flag("Reconciliation needed", "Successful payment has no matching booking or invoice");
       console.error(
         `[WEBHOOK] UNMATCHED successful payment: paymentEvent=${recorded.id} amount=${amount} ` +
@@ -1656,6 +1661,16 @@ router.post("/azampay", webhookLimiter, async (req: any, res) => {
     if (invoice && normalizedStatus === "FAILED") {
       await releaseFailedBookingPayment(invoice.id, [eventId ? String(eventId) : null, paymentRef ? String(paymentRef) : null], "AZAMPAY");
     }
+
+    if (ride && normalizedStatus === "SUCCESS") {
+      // An error here answers "bad request", so AzamPay sends the notice again.
+      const done = await settleRidePayment({ rideId: ride.id, paymentRef: ride.paymentRef, amount, method: String((existing?.payload as any)?.provider || fields.provider || "AZAMPAY").slice(0, 40) });
+      if (!done.ok) {
+        trace.flag("Reconciliation needed", done.expected ? "Amount mismatch on a ride" : "Payment for a ride that is already paid or closed");
+        await recordPaymentVariance(recorded.id, done.expected, amount, done.expected ? `Ride ${ride.id}` : `Ride ${ride.id}, already paid or closed`, "held");
+      }
+    }
+    if (ride && normalizedStatus === "FAILED") await failRidePayment(ride.paymentRef);
 
     // ── Tour booking payment success ──────────────────────────────────────────
     if (tourBooking && normalizedStatus === "SUCCESS" && tourBooking.paymentStatus !== "PAID") {

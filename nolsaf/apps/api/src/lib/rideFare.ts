@@ -50,3 +50,39 @@ export function usualFare(distanceKm: number, vehicleType: TransportVehicleType)
   const cfg = getTransportPricing(vehicleType);
   return Math.ceil(cfg.baseFare + distanceKm * cfg.perKmRate + estimateTravelTimeForVehicle(distanceKm, vehicleType) * cfg.perMinuteRate);
 }
+
+function calculateSurgeMultiplier(hourOfDay: number, dayOfWeek: number): number {
+  const isWeekday = dayOfWeek >= 1 && dayOfWeek <= 5;
+  const isMorningRush = hourOfDay >= 7 && hourOfDay < 9;
+  const isEveningRush = hourOfDay >= 17 && hourOfDay < 19;
+
+  if (isWeekday && (isMorningRush || isEveningRush)) return 1.2;
+  if (!isWeekday && hourOfDay >= 18 && hourOfDay < 22) return 1.15;
+  return 1.0;
+}
+
+function getPricingTimeParts(date: Date, timeZone = "Africa/Dar_es_Salaam"): { hour: number; dayOfWeek: number } {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    weekday: "short",
+    hour: "2-digit",
+    hour12: false,
+  }).formatToParts(date);
+
+  const rawHour = Number(parts.find((part) => part.type === "hour")?.value ?? "0");
+  const weekday = parts.find((part) => part.type === "weekday")?.value ?? "Sun";
+  const dayOfWeek = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(weekday);
+
+  return {
+    hour: Number.isFinite(rawHour) ? rawHour % 24 : 0,
+    dayOfWeek: dayOfWeek >= 0 ? dayOfWeek : 0,
+  };
+}
+
+/** What a ride costs at a given moment: busy hours cost more. Charged at booking and for a ride added later. */
+export function rideFareAt(distanceKm: number, vehicleType: TransportVehicleType, at: Date): number {
+  const cfg = getTransportPricing(vehicleType);
+  const { hour, dayOfWeek } = getPricingTimeParts(at);
+  const usual = cfg.baseFare + distanceKm * cfg.perKmRate + estimateTravelTimeForVehicle(distanceKm, vehicleType) * cfg.perMinuteRate;
+  return Math.max(cfg.baseFare, Math.ceil(usual * calculateSurgeMultiplier(hour, dayOfWeek)));
+}

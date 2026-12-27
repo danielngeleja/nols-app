@@ -70,6 +70,7 @@ const BALANCE: Record<Row["balance"]["state"], { label: string; cls: string }> =
 const EVENT_LABEL: Record<string, string> = {
   RESERVED: "Card payment received, home reserved",
   PAYMENT_AFTER_CLOSE: "Payment arrived after the lease closed",
+  PAYMENT_TWICE: "The same first month was paid twice",
   ACTIVE: "Move-in confirmed",
   PAYOUT_PAID: "Payout sent to the landlord",
   PAYOUT_RECORDED: "Bank payout recorded",
