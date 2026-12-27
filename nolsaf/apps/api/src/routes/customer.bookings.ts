@@ -1,7 +1,7 @@
 import { Router } from "express";
 import type { RequestHandler } from "express";
 import { prisma } from "@nolsaf/prisma";
-import { AuthedRequest, requireAuth } from "../middleware/auth.js";
+import { AuthedRequest, blockImpersonated, requireAuth } from "../middleware/auth.js";
 import { generateCustomerBookingReceiptPdf } from "../lib/pdfDocuments.js";
 import { generateBookingPDF } from "../lib/pdfGenerator.js";
 import { makeQR } from "../lib/qr.js";
@@ -9,13 +9,36 @@ import { signPublicInvoiceAccessToken } from "../lib/publicInvoiceAccess.js";
 import { computeDraftBookingAvailability } from "../lib/draftBookingAvailability.js";
 import { buildPropertySlug } from "../lib/publicPropertyDto.js";
 import { mapPropertyLifecycle } from "../lib/serviceLifecycle.js";
+import { paymentReportEligibility } from "../lib/bookingPaymentCaseEligibility.js";
+import { bookingPaymentOutcome, PROVIDER_FAILED_STATUSES } from "../lib/bookingPaymentAttempt.js";
 import {
   customerBookingReference,
   isCustomerBookingReference,
   matchesCustomerBookingReference,
 } from "../lib/customerBookingReference.js";
+import { z } from "zod";
+import { StayReviewError, createStayReview, guestReviewSelect, guestReviewView, isFinishedStay } from "../lib/stayReviews.js";
+import { stayBookingStyle } from "../lib/stayBookingStyle.js";
 
 export const router = Router();
+
+const stayReviewSchema = z.object({
+  rating: z.number().int().min(1).max(5),
+  title: z.string().max(200).transform((v) => v.replace(/<[^>]*>/g, "")).optional().nullable(),
+  comment: z.string().max(5000).transform((v) => v.replace(/<[^>]*>/g, "")).optional().nullable(),
+  categoryRatings: z.record(z.string(), z.unknown()).optional().nullable(),
+});
+
+/**
+ * Where a guest stands on reviewing a stay:
+ *  - REVIEWED:   they already reviewed this property (from this stay or an earlier one)
+ *  - CAN_REVIEW: the stay is finished and they have not reviewed the property yet
+ *  - null:       not yet (stay not finished) or not applicable
+ */
+function stayReviewState(booking: { status: string; checkOut: Date; code?: unknown }, reviewed: boolean, now: Date) {
+  if (reviewed) return "REVIEWED" as const;
+  return isFinishedStay(booking, now) ? ("CAN_REVIEW" as const) : null;
+}
 router.use(requireAuth as RequestHandler);
 
 /** Hours an unpaid booking draft stays payable before it flips to EXPIRED.
@@ -150,8 +173,8 @@ router.get("/", (async (req: AuthedRequest, res) => {
     const excludeDrafts = String(paidOnly ?? "") === "1" || String(paidOnly ?? "").toLowerCase() === "true";
     // activeDraftsOnly=1 keeps payable drafts in summary counts but removes them as
     // soon as their 12 hour payment window closes. The full Bookings page retains
-    // expired attempts for seven days so customers can re-book, then hides them even
-    // if the background purge worker has not run yet.
+    // expired unpaid attempts for seven days so customers can re-book. Payment
+    // evidence and in-flight payments remain visible for reconciliation.
     const excludeExpiredDrafts =
       String(activeDraftsOnly ?? "") === "1" ||
       String(activeDraftsOnly ?? "").toLowerCase() === "true";
@@ -170,13 +193,14 @@ router.get("/", (async (req: AuthedRequest, res) => {
 
     // Two kinds of rows are shown:
     //  - Paid/active stays: CONFIRMED/CHECKED_IN/CHECKED_OUT with a check-in code.
-    //  - Drafts: NEW bookings that reached checkout (have an invoice) but are not yet paid.
-    //    These get a 12h payment window and surface in the "Draft" tab.
+    //  - Payment attempts: NEW bookings that reached checkout. They remain
+    //    separate from stays even when a provider has reported payment.
     const where: any = {
       AND: [
         buildCustomerBookingWhere({ id: userId }, legacyBookingIds),
         {
           OR: [
+            { paymentReconciliationCase: { isNot: null } },
             {
               status: { in: ["CONFIRMED", "CHECKED_IN", "CHECKED_OUT"] },
               code: { isNot: null },
@@ -187,14 +211,12 @@ router.get("/", (async (req: AuthedRequest, res) => {
               OR: [
                 { createdAt: { gte: visibleDraftCutoff } },
                 { invoices: { some: { status: "PAID" } } },
-                {
-                  invoices: {
-                    some: {
-                      status: "CUSTOMER_PAID",
-                      receiptNumber: { not: null },
-                    },
-                  },
-                },
+                { invoices: { some: { paymentEvents: { some: { status: "SUCCESS" } } } } },
+                // A still-PROCESSING invoice stays visible past retention only
+                // while the provider has not answered. Once it reported a failure
+                // the attempt is just expired and is swept like any other.
+                ...(!excludeExpiredDrafts ? [{ invoices: { some: { status: "PROCESSING", paymentEvents: { none: { status: { in: PROVIDER_FAILED_STATUSES } } } } } }] : []),
+                { invoices: { some: { status: "CUSTOMER_PAID" } } },
               ],
             },
           ],
@@ -247,6 +269,7 @@ router.get("/", (async (req: AuthedRequest, res) => {
               issuedAt: true,
             },
           },
+          paymentReconciliationCase: { select: { status: true, resolution: true, createdAt: true, updatedAt: true } },
           invoices: {
             select: {
               id: true,
@@ -256,8 +279,10 @@ router.get("/", (async (req: AuthedRequest, res) => {
               total: true,
               netPayable: true,
               paidAt: true,
+              updatedAt: true,
+              paymentMethod: true,
+              paymentEvents: { orderBy: { createdAt: "desc" }, take: 10, select: { status: true, createdAt: true } },
             },
-            take: 1,
             orderBy: { createdAt: "desc" },
           },
         },
@@ -270,18 +295,35 @@ router.get("/", (async (req: AuthedRequest, res) => {
 
     // Calculate if bookings are valid (not expired)
     const now = new Date();
+    // Properties this guest has already reviewed, for the "Rate your stay" prompt.
+    const reviewedPropertyIds = new Set<number>(
+      (
+        await prisma.propertyReview.findMany({
+          where: { userId, propertyId: { in: [...new Set(bookings.map((b) => b.propertyId))] } },
+          select: { propertyId: true },
+        })
+      ).map((row) => row.propertyId),
+    );
     type BookingRow = (typeof bookings)[number];
     const bookingsWithValidity = await Promise.all(bookings.map(async (booking: BookingRow) => {
       const checkOut = new Date(booking.checkOut);
       const isValid = checkOut >= now && booking.status !== "CANCELED";
-      const invoice = booking.invoices?.[0] || null;
-      const isPaid =
-        invoice?.status === "PAID" ||
-        (invoice?.status === "CUSTOMER_PAID" && Boolean(invoice?.receiptNumber));
+      const invoices = booking.invoices ?? [];
+      const customerInvoices = invoices.filter((item) => item.invoiceNumber?.startsWith("INV-"));
+      const paidInvoice = customerInvoices.find((item) => item.status === "PAID" || (item.status === "CUSTOMER_PAID" && Boolean(item.receiptNumber)));
+      const invoice = paidInvoice || customerInvoices[0] || null;
+      const isPaid = Boolean(paidInvoice);
 
-      // A NEW booking with an unpaid invoice is a "draft" — payable for a fixed
-      // window (mirrors tour-package drafts), after which it shows as EXPIRED.
-      const isDraft = booking.status === "NEW" && !isPaid;
+      // A NEW booking is still an attempt even if the provider has sent a paid
+      // signal. It must not enter the confirmed-stay bucket until finalized.
+      const isDraft = booking.status === "NEW";
+      // "Processing" lasts only while a live attempt is inside its limit
+      // (5 min mobile money, 15 min card). After that it reads as failed or
+      // no result, and the traveller may pay again.
+      const latestInvoice = customerInvoices[0] || null;
+      const paymentOutcome = isDraft && !isPaid ? bookingPaymentOutcome(latestInvoice as any, now) : { state: null, since: null };
+      const paymentProcessing = paymentOutcome.state === "PROCESSING" || paymentOutcome.state === "SLOW";
+      const paymentNeedsReview = isDraft && (isPaid || customerInvoices.some((item) => item.status === "CUSTOMER_PAID" || item.paymentEvents.some((event) => event.status === "SUCCESS")));
       const dashboardBucket = isDraft ? "DRAFT" : "PAID";
 
       let draftExpiresAt: string | null = null;
@@ -293,7 +335,7 @@ router.get("/", (async (req: AuthedRequest, res) => {
         const createdAtMs = new Date(booking.createdAt).getTime();
         const expiresAtMs = createdAtMs + BOOKING_DRAFT_WINDOW_HOURS * 60 * 60 * 1000;
         draftExpiresAt = new Date(expiresAtMs).toISOString();
-        draftExpiryStatus = now.getTime() < expiresAtMs ? "ACTIVE" : "EXPIRED";
+        draftExpiryStatus = paymentProcessing || paymentNeedsReview ? null : now.getTime() < expiresAtMs ? "ACTIVE" : "EXPIRED";
 
         // Only mint a payment-resume token while the draft is still payable.
         if (draftExpiryStatus === "ACTIVE" && invoice?.id) {
@@ -306,7 +348,7 @@ router.get("/", (async (req: AuthedRequest, res) => {
         }
       }
 
-      const draftAvailability = isDraft
+      const draftAvailability = isDraft && !paymentProcessing && !paymentNeedsReview
         ? await computeDraftBookingAvailability(booking, { excludeBookingId: booking.id })
         : null;
 
@@ -331,12 +373,22 @@ router.get("/", (async (req: AuthedRequest, res) => {
         status: booking.status,
         totalAmount: booking.totalAmount,
         roomType: (booking as any).roomType || booking.roomCode || null,
-        rooms: (booking as any).rooms || 1,
+        // The stored count is roomsQty; `rooms` was never a Booking column, so this read 1 for every stay.
+        rooms: Number((booking as any).roomsQty ?? (booking as any).rooms ?? 1) || 1,
+        // Rooms, whole units, or the entire place: lets apps word the count the way it was sold.
+        bookingStyle: stayBookingStyle((booking.property as any)?.roomsSpec),
         services: (booking as any).services || null,
         isValid,
         isPaid,
+        paymentProcessing,
+        paymentNeedsReview,
+        paymentOutcome: paymentOutcome.state,
+        paymentOutcomeSince: paymentOutcome.since,
         bookingCode: booking.code?.code || null,
+        paymentCase: booking.paymentReconciliationCase || null,
+        paymentReportEligibility: paymentReportEligibility(booking, now),
         codeStatus: booking.code?.status || null,
+        reviewState: stayReviewState(booking, reviewedPropertyIds.has(booking.propertyId), now),
         invoice: invoice,
         dashboardBucket,
         draftExpiresAt,
@@ -475,15 +527,59 @@ router.get("/:id", (async (req: AuthedRequest, res) => {
       invoice?.status === "PAID" ||
       (invoice?.status === "CUSTOMER_PAID" && Boolean((invoice as any)?.receiptNumber));
 
+    const myReview = await prisma.propertyReview.findFirst({
+      where: { userId, propertyId: booking.propertyId },
+      select: guestReviewSelect,
+      orderBy: { createdAt: "desc" },
+    });
+
     return res.json({
       ...booking,
       bookingReference: customerBookingReference(booking.id),
+      // Same shape as the list: the stored count plus how the stay is sold.
+      rooms: Number((booking as any).roomsQty ?? 1) || 1,
+      bookingStyle: stayBookingStyle((booking.property as any)?.roomsSpec),
       isValid,
       isPaid,
+      review: {
+        state: stayReviewState(booking, Boolean(myReview), now),
+        mine: guestReviewView(myReview),
+      },
     });
   } catch (error: any) {
     console.error("GET /customer/bookings/:id error:", error);
     return res.status(500).json({ error: "Failed to fetch booking" });
+  }
+}) as RequestHandler);
+
+/**
+ * POST /api/customer/bookings/:reference/review
+ * Rate a finished stay. The review is tied to this booking, so it shows as a verified stay.
+ */
+router.post("/:id/review", blockImpersonated as RequestHandler, (async (req: AuthedRequest, res) => {
+  try {
+    const userId = req.user!.id;
+    const parsed = stayReviewSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: "Choose a star rating from 1 to 5" });
+
+    const userContact = await getUserContact(userId);
+    const tail9 = getTail9Digits(userContact.phone);
+    const legacyBookingIds = tail9 ? await findLegacyBookingIdsByPhoneTail(tail9) : [];
+    const bookingId = await resolveCustomerBookingId(req.params.id, userId, legacyBookingIds);
+    if (!bookingId) return res.status(404).json({ error: "Booking not found" });
+
+    const booking = await prisma.booking.findFirst({
+      where: { id: bookingId, ...buildCustomerBookingWhere({ id: userId }, legacyBookingIds), status: { notIn: ["CANCELED"] } },
+      select: { id: true, propertyId: true, status: true, checkOut: true, code: { select: { id: true } } },
+    });
+    if (!booking) return res.status(404).json({ error: "Booking not found" });
+
+    const created = await createStayReview({ userId, booking, review: parsed.data });
+    return res.status(201).json({ review: guestReviewView(created) });
+  } catch (error: any) {
+    if (error instanceof StayReviewError) return res.status(error.status).json({ error: error.message });
+    console.error("POST /customer/bookings/:id/review error:", error);
+    return res.status(500).json({ error: "Your review was not saved. Please try again." });
   }
 }) as RequestHandler);
 
@@ -571,7 +667,13 @@ router.get("/:id/pdf", (async (req: AuthedRequest, res) => {
         .filter(Boolean).join(", ") || null,
       roomDescription: [
         (booking as any).roomType || (booking.property as any)?.type,
-        booking.roomsQty ? `${booking.roomsQty} room${booking.roomsQty === 1 ? "" : "s"}` : null,
+        (() => {
+          const style = stayBookingStyle((booking.property as any)?.roomsSpec);
+          if (style === "ENTIRE") return "Entire place";
+          if (!booking.roomsQty) return null;
+          const word = style === "UNITS" ? "whole unit" : "room";
+          return `${booking.roomsQty} ${word}${booking.roomsQty === 1 ? "" : "s"}`;
+        })(),
       ].filter(Boolean).join(" | ") || null,
       checkIn: booking.checkIn,
       checkOut: booking.checkOut,
@@ -653,6 +755,7 @@ router.get("/:id/receipt.html", (async (req: AuthedRequest, res) => {
       checkOut: booking.checkOut,
       roomType: (booking as any).roomType || (booking as any).roomCode || undefined,
       rooms: (booking as any).roomsQty || undefined,
+      bookingStyle: stayBookingStyle((booking.property as any)?.roomsSpec),
       nights,
       totalAmount: Number(booking.totalAmount || 0),
       invoice: inv ? {

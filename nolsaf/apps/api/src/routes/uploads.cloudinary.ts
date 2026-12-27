@@ -152,6 +152,15 @@ async function isFolderAllowedForUser(req: any, folder: string): Promise<boolean
     });
     return Boolean(membership);
   }
+  // Assisted listing: a sales partner with the right (granted, not paused) uploads
+  // the property's photos while listing it for the owner.
+  if (folderMatches(folder, "properties") && req.user?.id) {
+    const partner = await (prisma as any).salesPartnerProfile.findUnique({
+      where: { userId: req.user.id },
+      select: { status: true, assistedListingEnabledAt: true, assistedListingPausedAt: true },
+    }).catch(() => null);
+    if (partner?.status === "ACTIVE" && partner.assistedListingEnabledAt && !partner.assistedListingPausedAt) return true;
+  }
   // Stock evidence: whoever receives goods or records a write-off photographs it.
   if (folderMatches(folder, "nrms-stock") && req.user?.id) {
     const membership = await (prisma as any).nrmsStaffMembership.findFirst({
@@ -258,7 +267,7 @@ router.post("/upload", limitUploadPresign as any, parseCloudinaryUpload, async (
           folder,
           overwrite: true,
           resource_type: "auto",
-          ...(authenticatedTravellerDocument ? { type: "authenticated" as const, access_mode: "authenticated" as const } : {}),
+          ...(authenticatedTravellerDocument ? { type: "authenticated" as const, access_mode: "authenticated" as const, context: { uploadedByUserId: String((req as any).user?.id || "") } } : {}),
         },
         (error, result) => {
           if (error || !result?.secure_url || !result.public_id) {

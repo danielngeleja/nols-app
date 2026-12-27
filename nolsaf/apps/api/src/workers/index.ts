@@ -1,9 +1,12 @@
 import type { Server as SocketServer } from "socket.io";
+import { startEventHireRequestsWorker } from "./eventHireRequests.js";
 import { startExpireGroupBookingDeposits } from "./expireGroupBookingDeposits.js";
+import { startLongStayPaymentsWorker } from "./longStayPayments.js";
 import { startCloseUnpaidPastGroupStays } from "./closeUnpaidPastGroupStays.js";
 import { startExpireAgentHoldsWorker } from "./expireAgentHolds.js";
 import { startExpireStaleBookings } from "./expireStaleBookings.js";
 import { startOwnerBusinessLicenceExpiryReminders } from "./ownerBusinessLicenceExpiryReminders.js";
+import { startDriverLicenceExpiryReminders } from "./driverLicenceExpiryReminders.js";
 import { startTransportAutoDispatch } from "./transportAutoDispatch.js";
 import { setLeadershipLostHandler, startLeaderElection } from "./leaderLock.js";
 import { startLifecycleHealthWorker } from "./lifecycleHealth.js";
@@ -28,15 +31,19 @@ import { startSalesCommissionLifecycleWorker } from "./salesCommissionLifecycle.
 import { startNrmsInquiryFollowUpWorker } from "./nrmsInquiryFollowUps.js";
 import { startSalesLeadReminderWorker } from "./salesLeadReminders.js";
 import { startAuditRetentionWorker } from "./auditRetention.js";
+import { startAdminNotificationRetentionWorker } from "../lib/adminNotificationRetention.js";
 import { startTravellerTripReminders } from "./travellerTripReminders.js";
+import { startStayReviewPromptWorker } from "../lib/stayReviews.js";
 import { startDisbursementReconciliationWorker } from "./reconcileProcessingDisbursements.js";
 import { startUnsettledPaymentReconciliationWorker } from "./reconcileUnsettledPayments.js";
 import { startDisbursementBatchWorker } from "./processAuthorizedBatches.js";
+import { disbursementSendingEnabled } from "../services/payouts/senderSwitch.js";
 import { startPayoutReleaseWorker } from "./payoutRelease.js";
 import { startGuestCodeRequestReminders } from "./guestCodeRequestReminders.js";
 import { startTwigaAutoResolveWorker } from "./twigaAutoResolve.js";
 import { startFinalizeTourCompletionWorker } from "./finalizeTourCompletion.js";
 import { startMobilePushWorker } from "./mobilePush.js";
+import { startBookingPaymentNoResultWorker } from "../lib/bookingPaymentAttempt.js";
 
 /**
  * Decide whether this process is *allowed* to run background workers.
@@ -89,14 +96,14 @@ export function startBackgroundWorkers(io: SocketServer): void {
     () => {
       console.log("[workers] Background workers enabled for this process (worker lease acquired).");
 
-      // Kill-switch for outgoing AzamPay disbursements. Until the production
-      // disbursement credentials are provisioned the feature is not live, so
-      // DISBURSEMENTS_ENABLED=false keeps the batch *sender* dark. The
+      // Kill-switch for outgoing AzamPay disbursements.
+      // DISBURSEMENTS_ENABLED=false keeps the batch sender dark; ledger's
+      // submitToAzamPay also enforces it for manual retries. The
       // reconciliation worker below is intentionally NOT gated: it is a cheap
       // no-op when nothing is in flight, and leaving it on means this flag can
       // never strand an already-submitted payout. Unset or set to "true" (the
       // default) once the disbursement keys are in place.
-      const disbursementSenderEnabled = process.env.DISBURSEMENTS_ENABLED !== "false";
+      const disbursementSenderEnabled = disbursementSendingEnabled();
       if (!disbursementSenderEnabled) {
         console.log("[workers] Disbursement batch sender DISABLED (DISBURSEMENTS_ENABLED=false).");
       }
@@ -105,14 +112,23 @@ export function startBackgroundWorkers(io: SocketServer): void {
       // within the grace window, the trip will later become claimable.
       startTransportAutoDispatch({ io });
       startOwnerBusinessLicenceExpiryReminders({ io });
+      // Approved drivers and admins hear 14 days before a driving licence runs out, and when it has.
+      startDriverLicenceExpiryReminders({ io });
       startTravellerTripReminders({ io });
+      // "How was your stay?" for stays that ended without a check-out press
+      // (NRMS properties, or a forgotten check-out). Each booking is asked once.
+      startStayReviewPromptWorker();
       startMobilePushWorker();
       // Expire NEW bookings that were never paid within 30 minutes (anti-squatting).
       startExpireStaleBookings();
+      // End room-booking payments the provider never answered (5 min mobile money, 15 min card).
+      startBookingPaymentNoResultWorker();
       // Remind admins when a guest code request waits past 30 minutes.
       startGuestCodeRequestReminders();
       // Expire group stay offers whose 24h deposit window has passed.
       startExpireGroupBookingDeposits();
+      // Long stays: close leases unpaid after 48 hours; open move-in day for reserved homes.
+      startLongStayPaymentsWorker();
       // Close unpaid group stays once their arrival day has passed.
       startCloseUnpaidPastGroupStays();
       // Flip lapsed agent request-to-book holds to EXPIRED and free their rooms.
@@ -132,8 +148,11 @@ export function startBackgroundWorkers(io: SocketServer): void {
       startSalesCommissionLifecycleWorker();
       // Sales partners: follow-up dates that have arrived, and lead claims about to lapse.
       startSalesLeadReminderWorker();
+      startEventHireRequestsWorker();
       startNrmsInquiryFollowUpWorker();
       startAuditRetentionWorker();
+      // Admin alerts: read and resolved ones clear after 7 days; nothing unread or unresolved is ever removed.
+      startAdminNotificationRetentionWorker();
       // Twiga threads an agent took and then left go to Resolved after 12 quiet
       // hours, so the Open view only holds chats someone still has to act on.
       startTwigaAutoResolveWorker();

@@ -29,6 +29,9 @@ import { verifyTourDocumentToken, type TourDocumentKind } from "../lib/tourDocum
 import { loadTourReceiptDocument, loadTourVoucherDocument } from "../lib/tourDocuments.js";
 import { generateBookingPDF } from "../lib/pdfGenerator.js";
 import { verifyMnoWalletForCheckout } from "../services/azampay/mnoPreflight.js";
+import { recordAgencyTourAttribution } from "../lib/salesAgencyTours.js";
+import { recordAcquisitionSource } from "../lib/acquisitionSource.js";
+import { publicOperatorProfile } from "../lib/operatorPackages.js";
 
 const router = Router();
 
@@ -241,6 +244,9 @@ const createTourBookingSchema = z
     notes: z.string().max(2000).optional().default(""),
     cancellationPolicyAccepted: z.literal(true),
     metadata: z.record(z.string(), z.unknown()).optional(),
+    // Agency Desk link token. Only ever credits the booking to a sales partner
+    // after it exists; it never changes price, operator or who pays.
+    agencyRef: z.string().max(64).optional().nullable(),
   })
   .strict();
 
@@ -248,13 +254,10 @@ function asProfile(value: unknown): OperatorProfile {
   return value && typeof value === "object" ? (value as OperatorProfile) : {};
 }
 
+/** What travellers can book: the shared public rule (lib/operatorPackages.ts). */
 function approvedProfile(value: unknown): OperatorProfile | null {
-  if (!value || typeof value !== "object") return null;
-  const profile = value as Record<string, any>;
-  const status = String(profile.reviewStatus || profile.review?.status || "").toUpperCase();
-  if (status !== "APPROVED") return null;
-  const approved = profile.approvedSnapshot && typeof profile.approvedSnapshot === "object" ? profile.approvedSnapshot : profile;
-  return asProfile(approved);
+  const approved = publicOperatorProfile(value);
+  return approved ? asProfile(approved) : null;
 }
 
 function asArray<T = unknown>(value: unknown): T[] {
@@ -486,6 +489,17 @@ router.post(
       },
     });
     const bookingAccessToken = signTourBookingAccessToken(booking.id);
+
+    // Agency Desk credit: validated entirely on the server and isolated, so any
+    // failure leaves the booking untouched. The operator is never told.
+    if (data.agencyRef) {
+      await recordAgencyTourAttribution(prisma, { tourBookingId: booking.id, token: data.agencyRef }).catch((error: any) => {
+        console.warn("[sales-agency] tour attribution skipped:", error?.message || String(error));
+      });
+    }
+
+    // Marketing channel (reporting only, needs the visitor's consent cookie).
+    await recordAcquisitionSource(prisma, { type: "TOUR_BOOKING", id: booking.id }, req.headers.cookie);
 
     return res.status(201).json({
       ok: true,
@@ -1011,6 +1025,8 @@ router.post(
           CallbackUrl: coralConfig.callbackUrl,
           CallbackFormat: "json",
           CallbackMethod: "post",
+          // Coral's sender must use TLS 1.2: our hosts refuse older protocols.
+          CallbackProtocol: "tls12",
           CallbackVar: "UCFCallback",
           TransactionType: "03",
           PostBackSuccessUrl: successUrl,

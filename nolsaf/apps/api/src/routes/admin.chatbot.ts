@@ -1,3 +1,4 @@
+import { operatorSupportContext, changeOperatorSupport } from "../lib/operatorSupport.js";
 import { Router, Request, Response } from "express";
 import { z } from "zod";
 import { prisma } from "@nolsaf/prisma";
@@ -22,6 +23,11 @@ const replySchema = z.object({
 function conversationId(req: Request): number | null {
   const id = Number(req.params.id);
   return Number.isInteger(id) && id > 0 ? id : null;
+}
+
+async function supportAction(req:Request,res:Response,id:number,action:"CLAIM"|"REPLY"|"RESOLVE"|"REOPEN"|"ESCALATE",content=""){
+  try{const result=await changeOperatorSupport(prisma,req,id,action,content);if(!result)return false;res.json({success:true,...result});return true;}
+  catch(error:any){res.status(error.status||503).json({error:error.status?error.message:"Support action could not be confirmed. Refresh before retrying."});return true;}
 }
 
 // GET /api/admin/chatbot/follow-up-count - chats waiting on a person nobody has picked up (sidebar badge)
@@ -155,6 +161,7 @@ router.get("/conversations", async (req: Request, res: Response) => {
     const take = Number(pageSize);
 
     const where: any = {};
+    if (req.query.source === "operator") where.sessionId = { startsWith: "partner-support:" };
     // `status` is the lifecycle filter. `needsFollowUp` is kept so existing
     // callers keep working while the console moves across.
     if (typeof status === "string" && status.length > 0) {
@@ -178,17 +185,18 @@ router.get("/conversations", async (req: Request, res: Response) => {
           user: {
             select: {
               id: true,
-              name: true,
+              name: true, fullName: true,
               email: true,
               phone: true,
             },
           },
           messages: {
+            where: { role: { not: "support_context" } },
             orderBy: { createdAt: "desc" },
             take: 1, // Get last message for preview
           },
           _count: {
-            select: { messages: true },
+            select: { messages: { where: { role: { not: "support_context" } } } },
           },
         },
         orderBy: { [sortBy as string]: sortOrder as "asc" | "desc" },
@@ -205,7 +213,7 @@ router.get("/conversations", async (req: Request, res: Response) => {
         id: conv.id,
         sessionId: conv.sessionId,
         userId: conv.userId,
-        userName: conv.user?.name || null,
+        userName: conv.user?.fullName || conv.user?.name || null,
         userEmail: conv.user?.email || null,
         userPhone: conv.user?.phone || null,
         language: conv.language,
@@ -246,7 +254,7 @@ router.get("/conversations/:id", async (req: Request, res: Response) => {
         user: {
           select: {
             id: true,
-            name: true,
+            name: true, fullName: true,
             email: true,
             phone: true,
           },
@@ -274,12 +282,13 @@ router.get("/conversations/:id", async (req: Request, res: Response) => {
     return res.json({
       success: true,
       conversation: {
+        supportContext: await operatorSupportContext(prisma,conversation),
         agentLastReadAt,
         visitorLastReadAt,
         id: conversation.id,
         sessionId: conversation.sessionId,
         userId: conversation.userId,
-        userName: conversation.user?.name || null,
+        userName: conversation.user?.fullName || conversation.user?.name || null,
         userEmail: conversation.user?.email || null,
         userPhone: conversation.user?.phone || null,
         language: conversation.language,
@@ -294,7 +303,7 @@ router.get("/conversations/:id", async (req: Request, res: Response) => {
         handoffAt: conversation.handoffAt,
         resolvedAt: conversation.resolvedAt,
         // The repeated "added to the thread" notices are noise for the agent too.
-        messages: conversation.messages.filter((msg: any) => !isAwaitingNotice(msg.content)).map((msg: any) => ({
+        messages: conversation.messages.filter((msg: any) => !isAwaitingNotice(msg.content) && msg.role !== "support_context").map((msg: any) => ({
           id: msg.id,
           role: msg.role,
           content: msg.content,
@@ -379,7 +388,9 @@ router.post(
 
       const adminId = (req as AuthedRequest).user!.id;
 
-      const conversation = await prisma.chatbotConversation.findUnique({
+      if (await supportAction(req,res,id,"REPLY",parsed.data.content)) return;
+
+    const conversation = await prisma.chatbotConversation.findUnique({
         where: { id },
         select: { id: true, language: true, assignedToId: true },
       });
@@ -440,6 +451,8 @@ router.post("/conversations/:id/claim", blockImpersonated as any, async (req: Re
 
     const adminId = (req as AuthedRequest).user!.id;
 
+    if (await supportAction(req,res,id,"CLAIM","")) return;
+
     const conversation = await prisma.chatbotConversation.update({
       where: { id },
       data: {
@@ -473,6 +486,8 @@ router.post("/conversations/:id/resolve", blockImpersonated as any, async (req: 
     const adminId = (req as AuthedRequest).user!.id;
     const notes = typeof req.body?.notes === "string" ? req.body.notes.slice(0, 5000) : null;
 
+    if (await supportAction(req,res,id,"RESOLVE",typeof req.body?.notes === "string" ? req.body.notes.slice(0,5000) : "")) return;
+
     const conversation = await prisma.chatbotConversation.update({
       where: { id },
       data: {
@@ -500,6 +515,8 @@ router.post("/conversations/:id/reopen", blockImpersonated as any, async (req: R
     const id = conversationId(req);
     if (id === null) return res.status(400).json({ error: "Invalid conversation id" });
 
+    if (await supportAction(req,res,id,"REOPEN","")) return;
+
     const conversation = await prisma.chatbotConversation.update({
       where: { id },
       data: {
@@ -516,6 +533,12 @@ router.post("/conversations/:id/reopen", blockImpersonated as any, async (req: R
     console.error("Reopen conversation error:", error);
     return res.status(500).json({ error: "Failed to reopen conversation" });
   }
+});
+
+router.post("/conversations/:id/support-escalate",blockImpersonated as any,async(req,res)=>{
+  const id=conversationId(req),reason=typeof req.body?.reason==="string"?req.body.reason.trim():"";
+  if(!id||reason.length<5||reason.length>1000)return res.status(400).json({error:"Add an escalation reason of 5 to 1000 characters."});
+  if(!await supportAction(req,res,id,"ESCALATE",reason))return res.status(404).json({error:"Operator support thread not found."});
 });
 
 export default router;

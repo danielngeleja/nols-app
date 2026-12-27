@@ -12,7 +12,8 @@ import { Router, type RequestHandler, type Response } from "express";
 import { prisma } from "@nolsaf/prisma";
 import { requireAuth, type AuthedRequest } from "../middleware/auth.js";
 import { sanitizeText } from "../lib/sanitize.js";
-import { notifyUser } from "../lib/notifications.js";
+import { notifyAdmins, notifyUser } from "../lib/notifications.js";
+import { groupStayCustomerStatus } from "../lib/groupStayExpiry.js";
 import {
   CreateGroupBookingInput,
   UpdateGroupBookingStatusInput,
@@ -217,6 +218,16 @@ const createGroupBooking: RequestHandler = async (req, res) => {
       console.warn("[GroupBooking] Failed to send auto-received message:", e);
     }
     
+    // The admin inbox gets every new request: someone has to invite owners to bid.
+    void notifyAdmins("group_stay_request_created", {
+      groupBookingId: groupBooking.id,
+      customerName: (req as AuthedRequest).user?.name || null,
+      headcount: groupBooking.headcount ?? null,
+      destination: [groupBooking.toDistrict, groupBooking.toRegion].filter(Boolean).join(", ") || null,
+      checkIn: groupBooking.checkIn ? new Date(groupBooking.checkIn).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "Africa/Dar_es_Salaam" }) : null,
+      href: "/admin/group-stays/bookings",
+    }).catch(() => undefined);
+
     // Log successful creation
     console.log(`[GroupBooking] Created booking #${groupBooking.id} for user #${userId}`);
     
@@ -370,9 +381,13 @@ const getGroupBookings: RequestHandler = async (req, res) => {
     // Calculate pagination metadata
     const totalPages = Math.ceil(totalCount / query.pageSize);
     
+    const now = new Date();
     return (res as Response).json({
       success: true,
-      data: bookings,
+      data: bookings.map((booking: any) => {
+        const status = groupStayCustomerStatus(booking, now);
+        return status === booking.status ? booking : { ...booking, status, isOpenForClaims: false };
+      }),
       pagination: {
         page: query.page,
         pageSize: query.pageSize,
@@ -454,9 +469,10 @@ const getGroupBookingById: RequestHandler = async (req, res) => {
       });
     }
     
+    const status = groupStayCustomerStatus(booking);
     return (res as Response).json({
       success: true,
-      data: booking,
+      data: status === booking.status ? booking : { ...booking, status, isOpenForClaims: false },
     });
   } catch (error) {
     console.error("[GroupBooking] Retrieval by ID error:", error);
@@ -511,29 +527,26 @@ const updateGroupBookingStatus: RequestHandler = async (req, res) => {
         error: "Group booking not found",
       });
     }
-    
-    // Prepare update data
-    const updateData: any = {
-      status: validatedInput.status,
-      adminNotes: validatedInput.adminNotes || existing.adminNotes,
-    };
-    
-    // Handle cancellation
-    if (validatedInput.status === "CANCELED") {
-      updateData.cancelReason = validatedInput.cancelReason;
-      updateData.canceledAt = new Date();
+
+    // A guest may only withdraw their own unpaid request. Confirming, completing
+    // or reopening is NoLSAF's and the owner's job, and once money is paid a
+    // cancellation must go through NoLSAF so any refund is recorded.
+    if (validatedInput.status !== "CANCELED") {
+      return (res as Response).status(403).json({ success: false, error: "Only NoLSAF can change this booking's status" });
     }
-    
-    // Handle confirmation
-    if (validatedInput.status === "CONFIRMED" && existing.status !== "CONFIRMED") {
-      updateData.confirmedAt = new Date();
+    if (existing.depositPaid || !["PENDING", "AWAITING_DEPOSIT", "EXPIRED"].includes(String(existing.status).toUpperCase())) {
+      return (res as Response).status(409).json({ success: false, error: "This group stay is paid or in progress. Contact NoLSAF support to cancel it." });
     }
-    
-    // Update booking
-    const updated = await (prisma as any).groupBooking.update({
-      where: { id: bookingId },
-      data: updateData,
+
+    // Guarded write: a payment landing between the read and here wins.
+    const moved = await (prisma as any).groupBooking.updateMany({
+      where: { id: bookingId, userId: r.user!.id, depositPaid: false, status: existing.status },
+      data: { status: "CANCELED", cancelReason: validatedInput.cancelReason ?? null, canceledAt: new Date(), isOpenForClaims: false },
     });
+    if (moved.count !== 1) {
+      return (res as Response).status(409).json({ success: false, error: "This group stay changed. Refresh and try again." });
+    }
+    const updated = await (prisma as any).groupBooking.findUnique({ where: { id: bookingId } });
     
     console.log(`[GroupBooking] Updated booking #${bookingId} status to ${validatedInput.status}`);
     
@@ -610,15 +623,19 @@ const deleteGroupBooking: RequestHandler = async (req, res) => {
       });
     }
     
-    // Soft delete by updating status to CANCELED
-    await (prisma as any).groupBooking.update({
-      where: { id: bookingId },
+    // Soft delete by updating status to CANCELED. Guarded so a paid booking is never withdrawn here.
+    const moved = await (prisma as any).groupBooking.updateMany({
+      where: { id: bookingId, userId: r.user!.id, status: "PENDING", depositPaid: false },
       data: {
         status: "CANCELED",
         cancelReason: "Deleted by user",
         canceledAt: new Date(),
+        isOpenForClaims: false,
       },
     });
+    if (moved.count !== 1) {
+      return (res as Response).status(409).json({ success: false, error: "This group stay changed. Refresh and try again." });
+    }
     
     console.log(`[GroupBooking] Deleted booking #${bookingId}`);
     

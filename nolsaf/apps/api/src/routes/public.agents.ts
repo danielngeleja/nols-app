@@ -14,6 +14,9 @@ import { prisma } from "@nolsaf/prisma";
 import { asyncHandler } from "../middleware/errorHandler.js";
 import { publicCacheKey, withCache } from "../lib/performance.js";
 import { signOperatorVerificationToken, verifyOperatorVerificationToken } from "../lib/operatorVerificationToken.js";
+import { operatorCertificateChecks, operatorCertificateReference } from "../lib/propertyCertificate.js";
+import { publicOperatorProfile } from "../lib/operatorPackages.js";
+import { nolsafTrustByPackage } from "../lib/nolsafTrust.js";
 
 const router = Router();
 
@@ -35,12 +38,9 @@ const FALLBACK_TOURISM_CATEGORIES = [
 const TRIP_CONFIDENCE_WINDOW_DAYS = 365;
 const OPERATOR_PUBLIC_KEY = /^[a-z0-9]{20,40}$/;
 
+/** What travellers see: the shared public rule (lib/operatorPackages.ts). */
 function approvedProfile(value: unknown): any | null {
-  if (!value || typeof value !== "object") return null;
-  const profile = value as Record<string, any>;
-  const status = String(profile.reviewStatus || profile.review?.status || "").toUpperCase();
-  if (status !== "APPROVED") return null;
-  return profile.approvedSnapshot && typeof profile.approvedSnapshot === "object" ? profile.approvedSnapshot : profile;
+  return publicOperatorProfile(value);
 }
 
 /**
@@ -51,13 +51,15 @@ function approvedProfile(value: unknown): any | null {
  */
 function buildPublicOperatorVerification(agent: { id: number; operatorProfile: unknown }) {
   const source = safeObject(agent.operatorProfile);
-  const status = String(source.reviewStatus || safeObject(source.review).status || "").toUpperCase();
-  if (status !== "APPROVED") return null;
+  // Still verified while submitted changes are under review: the approval that
+  // issued the certificate stands until an admin decides.
+  if (!publicOperatorProfile(source)) return null;
 
   const approvedAt = String(source.approvedAt || source.reviewedAt || safeObject(source.review).reviewedAt || "").trim();
   return {
     status: "VERIFIED" as const,
-    certificateId: `NOLS-TO-${String(agent.id).padStart(6, "0")}`,
+    // Signed, never the row id: certificates cannot be guessed or counted.
+    certificateId: approvedAt ? operatorCertificateReference(agent.id, approvedAt) : null,
     approvedAt: approvedAt || null,
     verificationUrl: approvedAt
       ? `/verify/operator?t=${encodeURIComponent(signOperatorVerificationToken(agent.id, approvedAt))}`
@@ -345,17 +347,22 @@ router.get(
 
       const tripConfidenceByAgent = await buildTripConfidenceByAgent(agents.map((agent) => agent.id));
       const visibleAgents = agents
-        .map((a) => ({
-          id: a.id,
-          publicKey: a.publicKey,
-          level: a.level,
-          totalCompletedTrips: a.totalCompletedTrips,
-          verification: buildPublicOperatorVerification(a),
-          profile: (() => {
-            const profile = approvedProfile(a.operatorProfile);
-            return profile ? { ...profile, tripConfidence: tripConfidenceByAgent.get(a.id) || summarizeTripConfidence([]) } : null;
-          })(),
-        }))
+        .map((a) => {
+          const approved = approvedProfile(a.operatorProfile);
+          const tripConfidence = tripConfidenceByAgent.get(a.id) || summarizeTripConfidence([]);
+          const verification = buildPublicOperatorVerification(a);
+          return {
+            id: a.id,
+            publicKey: a.publicKey,
+            level: a.level,
+            totalCompletedTrips: a.totalCompletedTrips,
+            verification,
+            profile: approved ? { ...approved, tripConfidence } : null,
+            nolsafTrust: approved
+              ? nolsafTrustByPackage({ verified: Boolean(verification), level: a.level, totalCompletedTrips: a.totalCompletedTrips, profile: approved, tripConfidence })
+              : {},
+          };
+        })
         .filter((a) => Boolean(a.profile));
 
       return { items: visibleAgents, total: visibleAgents.length, page, pageSize };
@@ -376,25 +383,36 @@ router.get(
 
     const agent = await prisma.agent.findFirst({
       where: { id: payload.agentId, status: "ACTIVE" },
-      select: { id: true, operatorProfile: true },
+      select: { id: true, userId: true, publicKey: true, operatorProfile: true },
     });
     const profile = approvedProfile(agent?.operatorProfile);
     const source = safeObject(agent?.operatorProfile);
-    const reviewStatus = String(source.reviewStatus || safeObject(source.review).status || "").toUpperCase();
     const approvedAt = String(source.approvedAt || source.reviewedAt || safeObject(source.review).reviewedAt || "").trim();
 
-    if (!agent || !profile || reviewStatus !== "APPROVED" || !approvedAt || approvedAt !== payload.approvedAt) {
+    // `profile` is null unless the shared public rule says the operator is on sale.
+    if (!agent || !profile || !approvedAt || approvedAt !== payload.approvedAt) {
       return res.json({ ok: true, valid: false });
     }
 
     const companyName = String(profile.companyName || profile.businessName || profile.operatorName || "NoLSAF Tour Operator").trim();
     const location = String(profile.physicalLocation || profile.businessAddress || "").trim();
+    // What NoLSAF actually approved, by kind only: never a document number or file.
+    const approvedDocs = agent.userId
+      ? await prisma.userDocument.findMany({
+          where: { userId: agent.userId, status: "APPROVED" },
+          select: { type: true },
+        }).catch(() => [] as Array<{ type: string | null }>)
+      : [];
     return res.json({
       ok: true,
       valid: true,
       certificate: {
         issuer: "NoLS Africa Co Ltd",
-        operator: { id: agent.id, companyName, location },
+        reference: operatorCertificateReference(agent.id, approvedAt),
+        checkedAt: new Date().toISOString(),
+        checks: operatorCertificateChecks(approvedDocs.map((doc) => doc.type)),
+        profilePath: agent.publicKey ? `/public/tour-packages/operators/${encodeURIComponent(agent.publicKey)}` : null,
+        operator: { companyName, location },
         verification: {
           status: "VERIFIED",
           verifiedAt: approvedAt,
@@ -430,13 +448,23 @@ router.get(
       if (!agent || !profile) return null;
 
       const tripConfidenceByAgent = await buildTripConfidenceByAgent([agent.id]);
+      const tripConfidence = tripConfidenceByAgent.get(agent.id) || summarizeTripConfidence([]);
+      const verification = buildPublicOperatorVerification(agent);
       return {
         id: agent.id,
         publicKey: agent.publicKey,
         level: agent.level,
         totalCompletedTrips: agent.totalCompletedTrips,
-        verification: buildPublicOperatorVerification(agent),
-        profile: { ...profile, tripConfidence: tripConfidenceByAgent.get(agent.id) || summarizeTripConfidence([]) },
+        verification,
+        profile: { ...profile, tripConfidence },
+        // Where NoLSAF stands on each trip, built server side (lib/nolsafTrust.ts).
+        nolsafTrust: nolsafTrustByPackage({
+          verified: Boolean(verification),
+          level: agent.level,
+          totalCompletedTrips: agent.totalCompletedTrips,
+          profile,
+          tripConfidence,
+        }),
       };
     }, { ttl: 30, tags: ["public:agents"] });
 

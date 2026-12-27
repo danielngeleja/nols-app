@@ -6,7 +6,6 @@ import Redis from "ioredis";
 import { getRedisTlsOptions } from "../lib/redisTls.js";
 import { prisma } from "@nolsaf/prisma";
 import { monitorSocketSessionPolicy, socketAuthMiddleware, verifyToken, type AuthenticatedSocket } from "../middleware/socketAuth.js";
-import { authenticatedInboxRooms } from "./authenticatedInboxRooms.js";
 import { touchActiveUser } from "../lib/activePresence.js";
 import {
   getProtectedDriverAccessDenial,
@@ -23,7 +22,7 @@ type SocketUser = NonNullable<AuthenticatedSocket["data"]["user"]>;
  * more than once — Socket.IO room joins are idempotent.
  */
 async function joinAuthenticatedRooms(socket: AuthenticatedSocket, user: SocketUser): Promise<void> {
-  for (const room of authenticatedInboxRooms(user)) { try { socket.join(room); } catch {} }
+  try { socket.join(`user:${user.id}`); } catch {}
   if (user.role !== "DRIVER") return;
 
   try { socket.join(`driver:${user.id}`); } catch {}

@@ -27,7 +27,7 @@ export const ADMIN_RECORD_BASE: Record<AdminRecordKind, string> = {
   booking: "/admin/bookings",
   user: "/admin/users",
   owner: "/admin/owners",
-  driver: "/admin/drivers/audit",
+  driver: "/admin/drivers/file",
   agent: "/admin/agents",
   tour: "/admin/agents/tour-revenue",
   cancellation: "/admin/cancellations",

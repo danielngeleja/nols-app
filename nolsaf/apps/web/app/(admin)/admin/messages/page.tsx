@@ -11,7 +11,9 @@ import {
   CheckCheck,
   ChevronDown,
   ExternalLink,
+  Handshake,
   Inbox,
+  LifeBuoy,
   Loader2,
   LockKeyhole,
   Mail,
@@ -20,12 +22,14 @@ import {
   Settings2,
   RefreshCw,
   ShieldAlert,
-  Trash2,
+  CheckCircle2,
   Truck,
+  UsersRound,
   Wallet,
   X,
 } from "lucide-react";
 import { adminRefOrId, useAdminHref } from "@/lib/adminRecordRefs";
+import { cleanAlertBody } from "@/lib/adminAlertText";
 
 type Message = {
   id: string;
@@ -36,9 +40,19 @@ type Message = {
   createdAt?: string;
   unread: boolean;
   meta?: any;
+  /** From the server registry (lib/adminNotificationKinds.ts). */
+  category?: string;
+  severity?: "critical" | "attention" | "info";
+  requiresAction?: boolean;
+  state?: "unread" | "open" | "resolved";
+  readBy?: string | null;
+  resolvedBy?: string | null;
+  resolvedAt?: string | null;
+  clearsAt?: string | null;
 };
 
-type Category = "system" | "privacy" | "money" | "bookings" | "properties" | "transport" | "other";
+// Mirrors AdminCategory in apps/api/src/lib/adminNotificationKinds.ts (security and system share one chip).
+type Category = "system" | "privacy" | "money" | "bookings" | "properties" | "sales" | "support" | "people" | "transport" | "other";
 
 const PAGE_SIZE = 50;
 
@@ -48,20 +62,30 @@ const CATEGORIES: Array<{ key: Category; label: string; icon: typeof Bell; text:
   { key: "money", label: "Payments and payouts", icon: Wallet, text: "text-emerald-700", tile: "bg-emerald-50 text-emerald-700", bar: "bg-emerald-500" },
   { key: "bookings", label: "Bookings", icon: CalendarCheck, text: "text-sky-700", tile: "bg-sky-50 text-sky-700", bar: "bg-sky-500" },
   { key: "properties", label: "Properties", icon: Building2, text: "text-indigo-700", tile: "bg-indigo-50 text-indigo-700", bar: "bg-indigo-500" },
+  { key: "sales", label: "Sales", icon: Handshake, text: "text-teal-700", tile: "bg-teal-50 text-teal-700", bar: "bg-teal-500" },
+  { key: "support", label: "Support", icon: LifeBuoy, text: "text-orange-700", tile: "bg-orange-50 text-orange-700", bar: "bg-orange-400" },
+  { key: "people", label: "People", icon: UsersRound, text: "text-cyan-700", tile: "bg-cyan-50 text-cyan-700", bar: "bg-cyan-500" },
   { key: "transport", label: "Transport", icon: Truck, text: "text-amber-700", tile: "bg-amber-50 text-amber-700", bar: "bg-amber-400" },
   { key: "other", label: "Other", icon: Bell, text: "text-neutral-600", tile: "bg-neutral-100 text-neutral-600", bar: "bg-neutral-400" },
 ];
 
 /** Groups the inbox by what the notification is about, from its type and template. */
 function categoryOf(m: Message): Category {
+  // The server's registry decides when it knows the kind.
+  const server = String(m.category || "");
+  if (server === "security" || server === "system") return "system";
+  if (["privacy", "money", "bookings", "properties", "sales", "support", "people", "transport"].includes(server)) return server as Category;
+  if (server) return "other";
   const kind = String(m.meta?.notificationKind || "");
   const type = String(m.type || "");
   // Customer data copies: legal, dispute and locked-download alerts live together.
   if (kind.startsWith("data_export") || kind === "security_data_export_locked") return "privacy";
   if (kind.startsWith("security_") || type === "system") return "system";
+  if (kind.startsWith("booking_payment") || kind.startsWith("coral_")) return "money";
   if (type === "invoice" || kind.startsWith("payment") || kind.includes("payout")) return "money";
   if (type === "booking" || type === "cancellation" || kind.startsWith("group_stay")) return "bookings";
   if (type === "ride" || kind.startsWith("transport")) return "transport";
+  if (kind.startsWith("sales_")) return "sales";
   if (type === "property" && !kind.startsWith("nrms") && !kind.startsWith("sales")) return "properties";
   return "other";
 }
@@ -71,6 +95,9 @@ const URGENT_KINDS = new Set([
   "payment_amount_mismatch",
   "payment_stuck_unsettled",
   "payment_unmatched",
+  "booking_payment_case_reported",
+  "coral_postback_settlement",
+  "coral_postback_unverified",
   "nrms_payment_reconcile_needed",
   "nrms_stop_sell_approval_requested",
   "transport_auto_dispatch_takeover",
@@ -79,6 +106,7 @@ const URGENT_KINDS = new Set([
 
 function isUrgent(m: Message): boolean {
   const kind = String(m.meta?.notificationKind || "");
+  if (kind.startsWith("owner_account_")) return false;
   if (kind.startsWith("security_") || URGENT_KINDS.has(kind)) return true;
   if (kind === "nrms_channel_health_alert" && m.meta?.severity === "CRITICAL") return true;
   return String(m.type || "") === "system";
@@ -131,7 +159,7 @@ export default function Page() {
   const [viewed, setViewed] = useState<Message[]>([]);
   const [loading, setLoading] = useState(false);
   const [fetchError, setFetchError] = useState<string | null>(null);
-  const [deletingIds, setDeletingIds] = useState<Set<string>>(() => new Set());
+  const [resolvingIds, setResolvingIds] = useState<Set<string>>(() => new Set());
   const [openId, setOpenId] = useState<string | null>(null);
   const [category, setCategory] = useState<Category | null>(null);
   const [markingAll, setMarkingAll] = useState(false);
@@ -181,6 +209,15 @@ export default function Page() {
 
   useEffect(() => { refresh(); }, [refresh]);
 
+  useEffect(() => {
+    const refreshOwnerActivity = (event: Event) => {
+      const notification = (event as CustomEvent<Partial<Message>>).detail;
+      if (String(notification?.meta?.notificationKind).startsWith("owner_account_")) void fetchTab("unread");
+    };
+    window.addEventListener("nols:admin-notification", refreshOwnerActivity);
+    return () => window.removeEventListener("nols:admin-notification", refreshOwnerActivity);
+  }, [fetchTab]);
+
   const markRead = useCallback(async (m: Message) => {
     if (!m.unread) return;
     try {
@@ -194,59 +231,49 @@ export default function Page() {
     }
   }, []);
 
-  // No bulk endpoint exists, so this walks the per-item route one at a time.
+  // One server call covers every unread alert in the inbox. Alerts that ask for
+  // action stay listed as "to resolve"; the rest are settled.
   const markAllRead = useCallback(async () => {
-    const targets = (category ? unread.filter((m) => categoryOf(m) === category) : unread).slice();
-    if (!targets.length) return;
+    if (!unread.length) return;
     setMarkingAll(true);
-    let done = 0;
-    for (const m of targets) {
-      try {
-        const r = await fetch(`/api/admin/notifications/${m.id}/mark-read`, { method: "POST", credentials: "include" });
-        if (!r.ok) continue;
-        done += 1;
-        setUnread((u) => u.filter((x) => x.id !== m.id));
-        setViewed((v) => [{ ...m, unread: false }, ...v.filter((x) => x.id !== m.id)]);
-      } catch {
-        // keep going; the count below reports what actually changed
-      }
-    }
-    setMarkingAll(false);
-    if (done === targets.length) toast("success", "All caught up", `${done} ${done === 1 ? "notification" : "notifications"} marked as read.`);
-    else toast("error", "Some were not marked", `${done} of ${targets.length} marked as read. Refresh and try again.`);
-  }, [category, unread]);
-
-  const deleteViewed = useCallback(async (message: Message) => {
-    if (message.unread || deletingIds.has(message.id)) return;
-    const originalIndex = viewed.findIndex((item) => item.id === message.id);
-    setDeletingIds((current) => new Set(current).add(message.id));
-    setViewed((current) => current.filter((item) => item.id !== message.id));
-    setOpenId((current) => (current === message.id ? null : current));
     try {
-      const response = await fetch(`/api/admin/notifications/${message.id}`, { method: "DELETE", credentials: "include" });
-      if (!response.ok) throw new Error(`Delete failed ${response.status}`);
-      toast("success", "Notification deleted", "The viewed notification was removed.");
-    } catch (error) {
-      console.error("delete notification failed", error);
-      setViewed((current) => {
-        if (current.some((item) => item.id === message.id)) return current;
-        const restored = [...current];
-        restored.splice(Math.max(0, originalIndex), 0, message);
-        return restored;
-      });
-      toast("error", "Could not delete notification", "The notification was restored. Please try again.");
+      const r = await fetch("/api/admin/notifications/mark-all-read", { method: "POST", credentials: "include" });
+      if (!r.ok) throw new Error(`Mark all read failed ${r.status}`);
+      const data = await r.json().catch(() => ({}));
+      toast("success", "All caught up", `${data.marked ?? unread.length} marked as read.${data.stillOpen ? ` ${data.stillOpen} still need resolving.` : ""}`);
+    } catch {
+      toast("error", "Not all were marked", "Refresh and try again.");
     } finally {
-      setDeletingIds((current) => {
+      setMarkingAll(false);
+      refresh();
+    }
+  }, [unread.length, refresh]);
+
+  // Admin alerts are never deleted. Resolving records who handled it; the
+  // alert then clears itself 7 days later.
+  const resolve = useCallback(async (message: Message) => {
+    if (resolvingIds.has(message.id)) return;
+    setResolvingIds((current) => new Set(current).add(message.id));
+    try {
+      const response = await fetch(`/api/admin/notifications/${message.id}/resolve`, { method: "POST", credentials: "include", headers: { "Content-Type": "application/json" }, body: "{}" });
+      if (!response.ok) throw new Error(`Resolve failed ${response.status}`);
+      toast("success", "Resolved", "Recorded with your name. It clears automatically in 7 days.");
+      refresh();
+    } catch (error) {
+      console.error("resolve notification failed", error);
+      toast("error", "Could not resolve", "Please try again.");
+    } finally {
+      setResolvingIds((current) => {
         const next = new Set(current);
         next.delete(message.id);
         return next;
       });
     }
-  }, [deletingIds, viewed]);
+  }, [resolvingIds, refresh]);
 
   const currentItems = tab === "unread" ? unread : viewed;
   const counts = useMemo(() => {
-    const out: Record<Category, number> = { system: 0, privacy: 0, money: 0, bookings: 0, properties: 0, transport: 0, other: 0 };
+    const out: Record<Category, number> = { system: 0, privacy: 0, money: 0, bookings: 0, properties: 0, sales: 0, support: 0, people: 0, transport: 0, other: 0 };
     for (const m of currentItems) out[categoryOf(m)] += 1;
     return out;
   }, [currentItems]);
@@ -483,6 +510,8 @@ export default function Page() {
               const isOpen = openId === m.id;
               const when = stamp(m);
               const meta = m.meta || {};
+              const isOwnerActivity = String(meta.notificationKind).startsWith("owner_account_");
+              const href = typeof meta.href === "string" && /^\/admin\/[A-Za-z0-9_\-/%.]*(\?[A-Za-z0-9_\-%.=&]*)?$/.test(meta.href) && !meta.href.includes("..") ? meta.href : null;
               const details: Array<{ label: string; value: React.ReactNode }> = [];
               if (meta.propertyId) {
                 details.push({
@@ -546,26 +575,34 @@ export default function Page() {
                         <span className={`text-sm text-neutral-900 ${m.unread ? "font-bold" : "font-semibold"}`}>{m.title || "Notification"}</span>
                         <span className={`text-[11px] font-semibold ${c.text}`}>{c.label}</span>
                       </span>
-                      {!isOpen && m.body && <span className="mt-0.5 block truncate text-xs text-neutral-500">{m.body}</span>}
+                      {!isOpen && m.body && <span className="mt-0.5 block truncate text-xs text-neutral-500">{cleanAlertBody(m.body)}</span>}
                       <span className="mt-1 block text-[11px] text-neutral-400">{ago(when)}{when ? ` · ${eat(when)}` : ""}</span>
                     </button>
                     <span className="flex shrink-0 items-center gap-1">
+                      {isOwnerActivity && href && (
+                        <Link href={href} onClick={() => { if (m.unread) void markRead(m); }} className="inline-flex min-h-8 items-center gap-1 rounded-lg border border-solid border-emerald-200 bg-white px-2 text-xs font-semibold text-emerald-800 no-underline hover:bg-emerald-50">
+                          <span className="hidden sm:inline">View owner activity</span><span className="sm:hidden">View activity</span> <ExternalLink className="h-3.5 w-3.5" aria-hidden />
+                        </Link>
+                      )}
                       {m.unread && (
                         <button type="button" onClick={() => void markRead(m)} title="Mark as read" className="inline-flex h-8 items-center gap-1 rounded-lg border-0 bg-transparent px-2 text-xs font-semibold text-emerald-700 hover:bg-emerald-50">
                           <Check className="h-3.5 w-3.5" /> <span className="hidden sm:inline">Mark read</span>
                         </button>
                       )}
-                      {!m.unread && (
+                      {meta.category === "partner_support" && href ? <Link href={href} className="inline-flex h-8 items-center rounded-md border border-solid border-emerald-200 bg-white px-3 text-xs font-semibold text-emerald-800 no-underline">Open TWIGA</Link> : null}
+                      {meta.category !== "partner_support" && m.requiresAction && m.state !== "resolved" && (
                         <button
                           type="button"
-                          onClick={() => void deleteViewed(m)}
-                          disabled={deletingIds.has(m.id)}
-                          aria-label={`Delete ${m.title}`}
-                          title="Delete"
-                          className="grid h-8 w-8 place-items-center rounded-lg border-0 bg-transparent text-neutral-400 transition-colors hover:bg-rose-50 hover:text-rose-600 disabled:opacity-50"
+                          onClick={() => void resolve(m)}
+                          disabled={resolvingIds.has(m.id)}
+                          title="The action is done"
+                          className="inline-flex h-8 items-center gap-1 rounded-lg border border-solid border-emerald-200 bg-white px-2 text-xs font-semibold text-emerald-700 hover:bg-emerald-50 disabled:opacity-50"
                         >
-                          {deletingIds.has(m.id) ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
+                          {resolvingIds.has(m.id) ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 className="h-3.5 w-3.5" />} Resolve
                         </button>
+                      )}
+                      {m.state === "resolved" && m.requiresAction && (
+                        <span className="hidden text-[11px] font-semibold text-emerald-700 sm:inline">Resolved{m.resolvedBy ? ` by ${m.resolvedBy}` : ""}</span>
                       )}
                       <button
                         type="button"
@@ -580,7 +617,7 @@ export default function Page() {
 
                   {isOpen && (
                     <div className="px-4 pb-4 sm:pl-[68px] sm:pr-5">
-                      <p className="m-0 whitespace-pre-wrap text-sm leading-6 text-neutral-700">{m.body}</p>
+                      <p className="m-0 whitespace-pre-wrap text-sm leading-6 text-neutral-700">{cleanAlertBody(m.body)}</p>
                       {details.length > 0 && (
                         <dl className="m-0 mt-3 flex flex-wrap gap-px overflow-hidden rounded-lg bg-neutral-200 ring-1 ring-inset ring-neutral-200">
                           {details.map((d) => (
@@ -594,6 +631,11 @@ export default function Page() {
                       {isDataAlert && meta.userId && (
                         <Link href={recordHref("user", meta.userId, { suffix: "?tab=karibu" })} className="mt-3 inline-flex h-9 items-center gap-1.5 rounded-lg border-0 bg-[#0b2420] px-3.5 text-xs font-semibold text-white no-underline transition hover:bg-[#123a33] hover:no-underline">
                           {String(meta.notificationKind) === "security_data_export_locked" ? "Review and unlock" : "Open customer record"} <ExternalLink className="h-3.5 w-3.5" />
+                        </Link>
+                      )}
+                      {!isOwnerActivity && href && (
+                        <Link href={href} className="mt-3 inline-flex h-9 items-center gap-1.5 rounded-lg border-0 bg-[#0b2420] px-3.5 text-xs font-semibold text-white no-underline transition hover:bg-[#123a33] hover:no-underline">
+                          {String(meta.notificationKind).startsWith("booking_payment") ? "Open payment case" : String(meta.notificationKind) === "sales_partner_card_photo_review" ? "Check the photo" : "Open record"} <ExternalLink className="h-3.5 w-3.5" />
                         </Link>
                       )}
                       {(meta.note || meta.reasons) && (

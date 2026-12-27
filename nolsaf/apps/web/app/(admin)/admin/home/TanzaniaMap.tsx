@@ -171,6 +171,7 @@ export default function TanzaniaMap({
   const lake = LAKE_VICTORIA.map(([lon, lat], i) => `${i ? "L" : "M"}${px(lon).toFixed(1)} ${py(lat).toFixed(1)}`).join(" ") + " Z";
   const focus = data.list.find((x) => x.region.key === (hover ?? selected)) ?? null;
   const ranked = data.list.filter((x) => x.bookings > 0);
+  const placedTotal = ranked.reduce((n, x) => n + x.bookings, 0);
   const labelled = new Set(ranked.slice(0, 4).map((x) => x.region.key));
   const leader = ranked[0]?.region.key ?? null;
   // The zone of the focused region comes forward; the others fade.
@@ -259,10 +260,16 @@ export default function TanzaniaMap({
       {/* Readout: the focused region, or the month's ranking you can click into */}
       <div className="mt-2 min-h-[2.75rem] rounded-xl border border-solid border-neutral-100 bg-neutral-50/80 px-3 py-2 text-xs">
         {focus ? (
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
             <span className="text-[13px] font-bold text-neutral-950">{focus.region.name}</span>
-            <span className="text-[11px] font-semibold" style={{ color: ZONES[zoneOf(focus.region.key)].strong }}>{ZONES[zoneOf(focus.region.key)].name} zone</span>
+            <span className="rounded-full px-2 py-0.5 text-[11px] font-semibold" style={{ color: ZONES[zoneOf(focus.region.key)].strong, background: ZONES[zoneOf(focus.region.key)].fill }}>{ZONES[zoneOf(focus.region.key)].name} zone</span>
             <span className="inline-flex items-center gap-1.5 text-neutral-600"><span className="h-2 w-2 rounded-full" style={{ background: ZONES[zoneOf(focus.region.key)].strong }} aria-hidden />{focus.bookings} {focus.bookings === 1 ? "booking" : "bookings"} in 30 days</span>
+            {focus.bookings > 0 && placedTotal > 0 ? (
+              <span className="inline-flex min-w-[150px] flex-1 items-center gap-2 text-[11px] text-neutral-500">
+                <span className="block h-1.5 flex-1 overflow-hidden rounded-full bg-neutral-200/70" aria-hidden><span className="block h-full rounded-full transition-[width] duration-500" style={{ width: `${(focus.bookings / placedTotal) * 100}%`, background: ZONES[zoneOf(focus.region.key)].strong }} /></span>
+                <span className="whitespace-nowrap tabular-nums"><span className="font-semibold text-neutral-800">{Math.round((focus.bookings / placedTotal) * 100)}%</span> of bookings{ranked.length > 1 ? `, #${ranked.findIndex((x) => x.region.key === focus.region.key) + 1} of ${ranked.length}` : ""}</span>
+              </span>
+            ) : null}
             {focus.pending.length ? (
               <span className="inline-flex min-w-0 items-center gap-1.5 text-amber-800"><span className="h-2 w-2 shrink-0 rounded-full bg-amber-600" aria-hidden /><span className="truncate">{focus.pending.length} waiting: {focus.pending.slice(0, 2).join(", ")}{focus.pending.length > 2 ? ` +${focus.pending.length - 2}` : ""}</span></span>
             ) : null}
@@ -273,6 +280,7 @@ export default function TanzaniaMap({
             {ranked.slice(0, 4).map((x, i) => (
               <button key={x.region.key} type="button" onClick={() => onSelect(x.region.key)} onMouseEnter={() => setHover(x.region.key)} onMouseLeave={() => setHover(null)} className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-solid border-neutral-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-neutral-700 hover:border-neutral-300">
                 <span className="text-neutral-400 tabular-nums">{i + 1}</span>{x.region.name}<span className="tabular-nums" style={{ color: ZONES[zoneOf(x.region.key)].strong }}>{x.bookings}</span>
+                <span aria-hidden className="block h-1 w-8 overflow-hidden rounded-full bg-neutral-100"><span className="block h-full rounded-full" style={{ width: `${(x.bookings / data.max) * 100}%`, background: ZONES[zoneOf(x.region.key)].strong }} /></span>
               </button>
             ))}
             {data.unplacedBookings || data.unplacedPending ? (

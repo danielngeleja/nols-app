@@ -2,8 +2,7 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { motion } from "framer-motion";
-import { Building2, Clock3, MapPin, Star } from "lucide-react";
+import { Building2, Clock3, MapPin, Star, Ticket } from "lucide-react";
 import VerifiedIcon from "./VerifiedIcon";
 import { slugifyProfile } from "@/lib/profileSlug";
 
@@ -67,14 +66,7 @@ function tidyPlace(value: string): string {
     .replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
-/**
- * Marketplace card for one verified tour operator.
- *
- * Deliberately the twin of the stay card (PublicApprovedPropertyCard): title
- * on top, an inset square photo with the shared verified badge, one info row
- * (where on the left, price on the right) and one full-width action. The whole
- * card is a single link, so a visitor has exactly one decision to make.
- */
+/** The entire card is one link to the operator. */
 export default function PublicTourOperatorCard({
   agentId,
   agentPublicKey,
@@ -128,7 +120,7 @@ export default function PublicTourOperatorCard({
 
   const hasPublicKey = /^[a-z0-9]{20,40}$/.test(agentPublicKey);
   const href = hasValidAgentId && hasPublicKey
-    ? `/public/tour-packages/operators/${agentPublicKey}/submitted-profile/${slugifyProfile(companyName)}`
+    ? `/public/tour-packages/operators/${agentPublicKey}/${slugifyProfile(companyName)}`
     : null;
 
   const rating = Number(profile.tripConfidence?.averageRating || 0);
@@ -136,14 +128,12 @@ export default function PublicTourOperatorCard({
   const hasRating = rating > 0 && ratingCount > 0;
 
   const card = (
-    <motion.div
-      className="flex h-full flex-col rounded-2xl border border-solid border-slate-200 bg-white shadow-sm"
-      whileHover={href ? { y: -5, boxShadow: "0 16px 40px rgba(2,6,23,0.13)" } : undefined}
-      transition={{ duration: 0.22, ease: [0.2, 0.8, 0.2, 1] }}
+    <div
+      className="flex h-full min-w-0 flex-col rounded-lg border border-solid border-slate-200 bg-white shadow-sm transition-shadow group-hover:shadow-[0_8px_24px_rgba(2,70,65,0.12)]"
     >
       {/* Title at top, rating beside it */}
       <div className="flex items-center justify-between gap-2 px-3 pt-3 sm:px-4 sm:pt-4">
-        <div className="min-w-0 truncate text-sm font-bold text-slate-900 sm:text-base">{companyName}</div>
+        <div title={companyName} className="min-w-0 truncate text-[13px] font-semibold tracking-tight text-slate-900 sm:text-[14px] sm:leading-6">{companyName}</div>
         {hasRating ? (
           <span className="inline-flex flex-shrink-0 items-center gap-0.5 text-xs font-bold text-slate-800" aria-label={`Rated ${rating.toFixed(1)} of 5 from ${ratingCount} ratings`}>
             <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400" aria-hidden />
@@ -154,14 +144,14 @@ export default function PublicTourOperatorCard({
 
       {/* Inset square photo with the shared verified badge */}
       <div className="mt-2 px-3 sm:mt-3 sm:px-4">
-        <div className="relative aspect-square overflow-hidden rounded-2xl bg-slate-100">
+        <div className="relative aspect-square overflow-hidden rounded-md bg-slate-100">
           {photo ? (
             <Image
               src={photo}
               alt={companyName}
               fill
               sizes="(min-width: 1280px) 25vw, (min-width: 1024px) 33vw, (min-width: 640px) 50vw, 100vw"
-              className="object-cover transition-transform duration-500 ease-out group-hover:scale-[1.08]"
+              className="object-cover motion-safe:transition-transform motion-safe:duration-500 motion-safe:group-hover:scale-[1.035]"
               unoptimized
             />
           ) : (
@@ -169,38 +159,37 @@ export default function PublicTourOperatorCard({
               <Building2 className="h-10 w-10 text-slate-400" aria-hidden />
             </div>
           )}
-          <VerifiedIcon />
-          {packageCount > 1 ? (
-            <span className="absolute bottom-2.5 left-2.5 rounded-full bg-white/95 px-2.5 py-1 text-[11px] font-bold text-slate-800 shadow-sm">
-              {packageCount} tours
-            </span>
-          ) : null}
+          <VerifiedIcon className="!bg-white/95" />
+          <div className="absolute inset-x-0 bottom-0 flex items-end gap-1.5 bg-gradient-to-t from-[#002e2c]/95 via-[#002e2c]/60 to-transparent px-2.5 pb-2.5 pt-8 text-white">
+            <MapPin size={14} className="mb-px shrink-0 text-[#a5f3d4]" aria-hidden />
+            <span title={where} className="line-clamp-2 text-xs font-semibold leading-4">{where}</span>
+          </div>
         </div>
       </div>
 
-      {/* Where + price, then the one action */}
+      {/* Duration belongs to the package whose price is shown. */}
       <div className="mt-2 flex flex-1 flex-col px-3 pb-3 sm:mt-3 sm:px-4 sm:pb-4">
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between sm:gap-3">
+        <div className="flex items-center justify-between gap-1.5">
           <div className="min-w-0">
-            <div className="flex items-center gap-1.5 text-xs text-slate-600">
-              <MapPin className="h-3.5 w-3.5 flex-shrink-0" aria-hidden />
-              <span className="truncate">{where}</span>
+            <div className="flex items-center gap-1 text-xs font-semibold text-[#02665e]">
+              <Ticket className="h-3.5 w-3.5 shrink-0" aria-hidden />
+              <span>{packageCount} {packageCount === 1 ? "tour" : "tours"}</span>
             </div>
             {leadDays ? (
-              <div className="mt-1 flex items-center gap-1.5 text-xs text-slate-500">
+              <div className="mt-1 flex items-center gap-1 text-xs text-slate-600">
                 <Clock3 className="h-3.5 w-3.5 flex-shrink-0" aria-hidden />
-                <span className="truncate">{packageCount > 1 ? `From ${leadDays}` : leadDays}</span>
+                <span title={leadDays} className="truncate">{leadDays}</span>
               </div>
             ) : null}
           </div>
-          <div className="flex-shrink-0 sm:text-right">
+          <div className="shrink-0 text-right tabular-nums">
             {cheapest ? (
               <>
-                <div className="text-sm font-bold text-slate-900">
-                  {packageCount > 1 ? <span className="mr-1 text-[11px] font-semibold text-slate-500">from</span> : null}
-                  {cheapest.currency} {Math.round(cheapest.price).toLocaleString("en-US")}
+                <div className="text-[13px] font-bold text-slate-900">
+                  {packageCount > 1 && <span className="mr-1 text-[11px] font-normal text-slate-600">From</span>}
+                  <span className="text-[11px] font-semibold text-slate-600">{cheapest.currency}</span> {Math.round(cheapest.price).toLocaleString("en-US")}
                 </div>
-                <div className="text-[11px] text-slate-500">per person</div>
+                <div className="text-[11px] text-slate-600">per person</div>
               </>
             ) : (
               <div className="text-xs font-semibold text-slate-600">Price on request</div>
@@ -210,23 +199,22 @@ export default function PublicTourOperatorCard({
 
         <div className="mt-auto pt-3">
           <span
-            className={`inline-flex w-full items-center justify-center rounded-xl py-2 text-xs font-semibold transition-colors sm:py-2.5 sm:text-sm ${
+            className={`inline-flex w-full items-center justify-center gap-2 rounded-md py-2 text-xs font-semibold leading-4 transition-colors sm:py-2.5 sm:text-[13px] sm:leading-5 ${
               href ? "bg-[#02665e] text-white group-hover:bg-[#014e47]" : "bg-slate-100 text-slate-400"
             }`}
           >
-            {/* An action, not a peek: the operator page is where the tour is booked */}
             {href ? "Book & Pay" : "Not available"}
           </span>
         </div>
       </div>
-    </motion.div>
+    </div>
   );
 
   return href ? (
     <Link
       href={href}
-      className="group block h-full text-slate-900 no-underline"
-      aria-label={`Book a tour with ${companyName}${cheapest ? `, from ${cheapest.currency} ${Math.round(cheapest.price).toLocaleString("en-US")} per person` : ""}`}
+      className="group block h-full min-w-0 rounded-lg text-slate-900 no-underline hover:no-underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#02665e]"
+      aria-label={`Book a tour with ${companyName}, ${where}${leadDays ? `, ${leadDays}` : ""}${cheapest ? `, from ${cheapest.currency} ${Math.round(cheapest.price).toLocaleString("en-US")} per person` : ""}`}
     >
       {card}
     </Link>

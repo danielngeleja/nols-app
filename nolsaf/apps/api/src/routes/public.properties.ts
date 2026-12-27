@@ -1,7 +1,12 @@
 import { Router } from "express";
+import { currentLongStayRates, publicLongStayPrice, publicLongStayView, todayInEat } from "../lib/longStay/listing.js";
+import { publicInspectionReport } from "../lib/longStay/inspection.js";
+import { isLongStayCurrency, LONG_STAY_MAX_TERM_MONTHS, LONG_STAY_TERM_MONTHS, longStayOpen } from "../lib/longStay/fees.js";
+import { extractPublicKeyFromSlug } from "../lib/publicPropertyKey.js";
 import type { RequestHandler } from "express";
 import { prisma } from "@nolsaf/prisma";
-import { toPublicCard, toPublicDetail } from "../lib/publicPropertyDto.js";
+import { nightlyPriceOptions, serviceTagSet, toPublicCard, toPublicDetail } from "../lib/publicPropertyDto.js";
+import { publicEventHireView, publicEventMultiDayEstimates } from "../lib/eventHirePublic.js";
 import { Prisma } from "@prisma/client";
 import QRCode from "qrcode";
 import { withCache, cacheKeys, cacheTags, measureTime, publicCacheKey } from "../lib/performance.js";
@@ -9,8 +14,17 @@ import { REAL_BOOKING_STATUSES } from "../lib/bookingStatus.js";
 import { calculateAvailability } from "../lib/availabilityCalculator.js";
 import { publicAvailabilityRoomFilter } from "../lib/publicAvailabilityFilter.js";
 import { signPropertyVerificationToken, verifyPropertyVerificationToken } from "../lib/propertyVerificationToken.js";
+import {
+  certificateChecklist,
+  certificateFingerprint,
+  certificateLocation,
+  certificateReference,
+  reviewerCode,
+} from "../lib/propertyCertificate.js";
 import { buildMenuUrl } from "../lib/nrmsOrderPoints.js";
 import { rateLimitWithRedis } from "../lib/redisRateLimitStore.js";
+import { generateLongStayPaymentGuidePdf } from "../lib/pdfDocuments.js";
+import { asyncHandler } from "../middleware/errorHandler.js";
 
 /**
  * Certificate lookups are signature-gated, so this is about protecting the
@@ -23,6 +37,13 @@ const limitPropertyCertificate = rateLimitWithRedis({
   standardHeaders: "draft-7",
   legacyHeaders: false,
   message: { ok: false, error: "Too many requests" },
+});
+
+const limitPaymentGuide = rateLimitWithRedis({
+  windowMs: 60_000,
+  limit: 30,
+  standardHeaders: "draft-7",
+  legacyHeaders: false,
 });
 
 const router = Router();
@@ -82,13 +103,6 @@ function resolveWebOrigin(req?: any): string {
   const proto = String(req?.headers?.["x-forwarded-proto"] || req?.protocol || "http").split(",")[0].trim();
   const host = String(req?.headers?.["x-forwarded-host"] || req?.headers?.host || "localhost:3000").split(",")[0].trim();
   return `${proto}://${host}`.replace(/\/+$/, "");
-}
-
-function formatPublicLocation(p: any): string {
-  return [p?.street, p?.ward, p?.district, p?.regionName, p?.country]
-    .map((item) => (typeof item === "string" ? item.trim() : ""))
-    .filter(Boolean)
-    .join(", ");
 }
 
 function parseCsv(v: any): string[] {
@@ -175,12 +189,6 @@ function parseAmenities(v: any): string[] {
   return out.slice(0, 50);
 }
 
-function extractPublicKeyFromSlug(idOrSlug: string): string | null {
-  const raw = String(idOrSlug || "").trim().toLowerCase();
-  if (!raw) return null;
-  const key = raw.includes("-") ? raw.slice(raw.lastIndexOf("-") + 1) : raw;
-  return /^[a-z0-9]{20,40}$/.test(key) ? key : null;
-}
 
 function bboxFromKm(lat: number, lng: number, radiusKm: number) {
   // Very good approximation for small radii.
@@ -262,6 +270,34 @@ async function batchResolvePrimaryImages(ids: number[]): Promise<Map<number, str
   }
 }
 
+/**
+ * Guest rating for each card: average and count over reviews guests can see.
+ * A property without reviews gets rating null, so the card shows nothing
+ * rather than a misleading zero. Fail-soft: a failed lookup only drops ratings.
+ */
+async function attachReviewRatings<T extends { id: number }>(cards: T[]): Promise<Array<T & { rating: { average: number; count: number } | null }>> {
+  const ids = cards.map((c) => Number(c.id)).filter((n) => Number.isFinite(n) && n > 0);
+  let byId = new Map<number, { average: number; count: number }>();
+  if (ids.length) {
+    try {
+      const rows = await prisma.propertyReview.groupBy({
+        by: ["propertyId"],
+        where: { propertyId: { in: ids }, isPublished: true, isHidden: false },
+        _avg: { rating: true },
+        _count: { _all: true },
+      });
+      byId = new Map(
+        (rows as any[])
+          .filter((r) => r._count?._all > 0 && r._avg?.rating)
+          .map((r) => [Number(r.propertyId), { average: Number(Number(r._avg.rating).toFixed(1)), count: Number(r._count._all) }]),
+      );
+    } catch {
+      byId = new Map();
+    }
+  }
+  return cards.map((c) => ({ ...c, rating: byId.get(Number(c.id)) ?? null }));
+}
+
 /** Merge a primaryImage map into an items array (mutates each item in-place). */
 function applyPrimaryImages(items: any[], imgMap: Map<number, string | null>): any[] {
   if (imgMap.size === 0) return items;
@@ -304,6 +340,29 @@ async function resolveLegacyPhotoUrls(propertyId: number, limit = 24): Promise<s
  * GET /api/public/properties
  * Public browse/search endpoint for APPROVED properties only.
  */
+async function browseCards(rows: Array<any>) {
+  const ids = rows.filter((row) => row.rentalMode === "LONG_STAY").map((row) => Number(row.id));
+  if (!ids.length) return attachReviewRatings(rows.map(toPublicCard));
+
+  const [terms, inspections] = await Promise.all([
+    prisma.longStayListing.findMany({
+      where: { propertyId: { in: ids } },
+      select: { propertyId: true, monthlyRent: true, currency: true },
+    }),
+    prisma.longStayInspection.findMany({
+      where: { propertyId: { in: ids }, status: "PASSED", validUntil: { gte: new Date(`${todayInEat()}T00:00:00Z`) } },
+      select: { propertyId: true },
+    }),
+  ]);
+  const byProperty = new Map(terms.map((row) => [row.propertyId, row]));
+  const inspected = new Set(inspections.map((row) => row.propertyId));
+  return attachReviewRatings(rows.map((row) => toPublicCard({
+    ...row,
+    longStayListing: byProperty.get(Number(row.id)),
+    longStayInspected: inspected.has(Number(row.id)),
+  })));
+}
+
 const listPublicProperties: RequestHandler = async (req, res) => {
   const q = String((req.query as any)?.q ?? "").trim();
   const region = String((req.query as any)?.region ?? "").trim();
@@ -335,9 +394,29 @@ const listPublicProperties: RequestHandler = async (req, res) => {
   const skip = (page - 1) * pageSize;
 
   const sort = String((req.query as any)?.sort ?? "newest");
+  const priceDirection = sort === "price_asc" ? "asc" : sort === "price_desc" ? "desc" : null;
+  const hasPriceRange = minPrice !== undefined || maxPrice !== undefined;
+  const rental = req.query.rental === "long-stay" ? "LONG_STAY"
+    : req.query.rental === "all" && !hasPriceRange && !priceDirection ? null : "NIGHTLY";
+  const rentalClause = rental ? Prisma.sql` AND rentalMode = ${rental}` : Prisma.empty;
+  const qualifiedRentalClause = rental ? Prisma.sql` AND p.rentalMode = ${rental}` : Prisma.empty;
+  const isLongStay = rental === "LONG_STAY";
+  const currencyParam = String(req.query.rentCurrency ?? "").trim().toUpperCase();
+  const rentCurrency = isLongStay && isLongStayCurrency(currencyParam) ? currencyParam : undefined;
+  const furnishingParam = String(req.query.furnishing ?? "");
+  const furnishing = isLongStay && ["FURNISHED", "SEMI", "UNFURNISHED"].includes(furnishingParam) ? furnishingParam : undefined;
+  const bedroomsParam = Number(req.query.minBedrooms);
+  const minBedrooms = isLongStay && Number.isInteger(bedroomsParam) && bedroomsParam > 0 ? bedroomsParam : undefined;
+  const monthsParam = Number(req.query.leaseMonths);
+  const leaseMonths = isLongStay && Number.isInteger(monthsParam)
+    && monthsParam >= LONG_STAY_TERM_MONTHS[0] && monthsParam <= LONG_STAY_MAX_TERM_MONTHS ? monthsParam : undefined;
+  const noDeposit = isLongStay && req.query.noDeposit === "true";
+  const inspectedOn = isLongStay && req.query.inspectedOnly === "true" ? todayInEat() : undefined;
+  const hasLongStayFilters = Boolean(rentCurrency || furnishing || minBedrooms || leaseMonths || noDeposit || inspectedOn);
 
   const where: any = {
     status: "APPROVED",
+    ...(rental ? { rentalMode: rental } : {}),
   };
 
   // IMPORTANT: Do not filter via relation `tourismSite.slug` here.
@@ -438,22 +517,21 @@ const listPublicProperties: RequestHandler = async (req, res) => {
   ];
   if (serviceTags.length > 0) {
     try {
-      const clauses: Prisma.Sql[] = [
-        Prisma.sql`status = 'APPROVED'`,
-      ];
-      for (const tag of serviceTags) {
-        const needle = JSON.stringify(tag); // e.g. "\"Pool\""
-        // Guard against legacy rows or non-JSON column types.
-        clauses.push(
-          Prisma.sql`(services IS NOT NULL AND JSON_VALID(services) AND JSON_CONTAINS(CAST(services AS JSON), ${needle}))`
-        );
-      }
-
-      const servicesWhere = Prisma.join(clauses, " AND ");
-      const idsRows = (await prisma.$queryRaw(
-        Prisma.sql`SELECT id FROM \`property\` WHERE ${servicesWhere}`
-      )) as Array<{ id: number }>;
-      const ids = (idsRows || []).map((r: { id: number }) => Number(r.id)).filter((n: number) => Number.isFinite(n));
+      // Matched in code, not with JSON_CONTAINS: current listings save services
+      // as an object whose tags sit under `tags` (and older objects only carry
+      // yes/no flags), which a top-level JSON_CONTAINS never sees. Every
+      // selected tag must be present.
+      const wanted = serviceTags.map((t) => t.trim().toLowerCase());
+      const rows = await prisma.property.findMany({
+        where: { status: "APPROVED", services: { not: Prisma.DbNull } } as any,
+        select: { id: true, services: true },
+      });
+      const ids = rows
+        .filter((p) => {
+          const have = serviceTagSet(p.services);
+          return wanted.every((t) => have.has(t));
+        })
+        .map((p) => p.id);
       // If no ids match, we can return early.
       if (ids.length === 0) return res.json({ items: [], total: 0, page, pageSize });
       where.id = { in: ids };
@@ -464,11 +542,38 @@ const listPublicProperties: RequestHandler = async (req, res) => {
     }
   }
 
-  if (minPrice !== undefined || maxPrice !== undefined) {
-    where.basePrice = {
-      ...(minPrice !== undefined ? { gte: minPrice } : {}),
-      ...(maxPrice !== undefined ? { lte: maxPrice } : {}),
-    };
+  // Price filter: match the prices guests actually see and book. Many stays have
+  // no basePrice and are priced per room in roomsSpec, so filtering the column
+  // alone hid them even though their card showed a price inside the range.
+  if (isLongStay) {
+    if (rentCurrency || hasPriceRange || furnishing || leaseMonths || noDeposit) {
+      where.longStayListing = { is: {
+        ...(rentCurrency || hasPriceRange ? { currency: rentCurrency ?? "TZS" } : {}),
+        ...(hasPriceRange ? { monthlyRent: { gte: minPrice, lte: maxPrice } } : {}),
+        ...(furnishing ? { furnished: furnishing } : {}),
+        ...(leaseMonths ? {
+          minTermMonths: { lte: leaseMonths },
+          OR: [{ maxTermMonths: null }, { maxTermMonths: { gte: leaseMonths } }],
+        } : {}),
+        ...(noDeposit ? { securityDepositMonths: 0 } : {}),
+      } };
+    }
+    if (minBedrooms) where.totalBedrooms = { gte: minBedrooms };
+    if (inspectedOn) {
+      where.longStayInspections = { some: { status: "PASSED", validUntil: { gte: new Date(`${inspectedOn}T00:00:00Z`) } } };
+    }
+  } else if (hasPriceRange) {
+    const lo = minPrice ?? 0;
+    const hi = maxPrice ?? Number.POSITIVE_INFINITY;
+    const candidates = await prisma.property.findMany({
+      where,
+      select: { id: true, basePrice: true, roomsSpec: true },
+    });
+    const ids = candidates
+      .filter((p) => nightlyPriceOptions(p).some((price) => price >= lo && price <= hi))
+      .map((p) => p.id);
+    if (ids.length === 0) return res.json({ items: [], total: 0, page, pageSize });
+    where.id = { in: ids };
   }
 
   if (guests !== undefined) {
@@ -490,8 +595,8 @@ const listPublicProperties: RequestHandler = async (req, res) => {
   const orderBy: any[] = [];
   // NOTE: Avoid MySQL "Out of sort memory" errors on large tables by sorting on indexed PK.
   // "newest" is approximated by highest id (monotonic in our schema).
-  if (sort === "price_asc") orderBy.push({ basePrice: "asc" }, { id: "desc" });
-  else if (sort === "price_desc") orderBy.push({ basePrice: "desc" }, { id: "desc" });
+  if (priceDirection && rental === "LONG_STAY") orderBy.push({ longStayListing: { currency: "asc" } }, { longStayListing: { monthlyRent: priceDirection } }, { id: "desc" });
+  else if (priceDirection) orderBy.push({ basePrice: priceDirection }, { id: "desc" });
   else orderBy.push({ id: "desc" });
 
   try {
@@ -503,7 +608,8 @@ const listPublicProperties: RequestHandler = async (req, res) => {
       tourismSiteSlug, parkPlacement,
       minPrice, maxPrice, guests,
       nearLat, nearLng, radiusKm,
-      page, pageSize, sort,
+      page, pageSize, sort, rental,
+      ...(hasLongStayFilters ? { rentCurrency, furnishing, minBedrooms, leaseMonths, noDeposit, inspectedOn } : {}),
     });
 
     const { result, duration } = await measureTime('public.properties.list', async () => {
@@ -515,6 +621,7 @@ const listPublicProperties: RequestHandler = async (req, res) => {
 
           try {
             const isParkBrowse =
+              !hasLongStayFilters &&
               !!tourismSiteSlug &&
               !q &&
               !region &&
@@ -532,6 +639,7 @@ const listPublicProperties: RequestHandler = async (req, res) => {
               sort !== "price_desc";
 
             const isSimpleBrowse =
+              !hasLongStayFilters &&
               !q &&
               !region &&
               !district &&
@@ -549,6 +657,7 @@ const listPublicProperties: RequestHandler = async (req, res) => {
               sort !== "price_desc";
 
             const isLatestApprovedTypeBrowse =
+              !hasLongStayFilters &&
               sort === "latest_approved" &&
               types.length > 0 &&
               !q &&
@@ -569,7 +678,7 @@ const listPublicProperties: RequestHandler = async (req, res) => {
               const rows = (await prisma.$queryRaw(
                 Prisma.sql`
                   SELECT
-                    p.id, p.nrmsBookingKey, p.title, p.type, p.parkPlacement, p.regionName,
+                    p.id, p.nrmsBookingKey, p.title, p.type, p.parkPlacement, p.regionName, p.rentalMode,
                     p.district, p.ward, p.street, p.city, p.country,
                     p.services, p.basePrice, p.currency, p.roomsSpec,
                     p.maxGuests, p.totalBedrooms, p.totalBathrooms,
@@ -605,6 +714,7 @@ const listPublicProperties: RequestHandler = async (req, res) => {
                     GROUP BY entityId
                   ) latestApproval ON latestApproval.entityId = p.id
                   WHERE p.status = 'APPROVED'
+                    ${qualifiedRentalClause}
                     AND p.type IN (${Prisma.join(typeFilters.map((t) => Prisma.sql`${t}`))})
                   ORDER BY COALESCE(latestApproval.approvedAt, p.updatedAt, p.createdAt) DESC, p.id DESC
                   LIMIT ${pageSize} OFFSET ${skip}
@@ -634,6 +744,7 @@ const listPublicProperties: RequestHandler = async (req, res) => {
                   FROM \`property\`
                   FORCE INDEX (PRIMARY)
                   WHERE status = 'APPROVED'
+                    ${rentalClause}
                     AND tourismSiteId = ${tourismSiteId}
                     ${placementClause}
                     ${typeClause}
@@ -651,7 +762,7 @@ const listPublicProperties: RequestHandler = async (req, res) => {
                   ? (prisma.$queryRaw(
                       Prisma.sql`
                         SELECT
-                          p.id, p.nrmsBookingKey, p.title, p.type, p.parkPlacement, p.regionName,
+                          p.id, p.nrmsBookingKey, p.title, p.type, p.parkPlacement, p.regionName, p.rentalMode,
                           p.district, p.ward, p.street, p.city, p.country,
                           p.services, p.basePrice, p.currency, p.roomsSpec,
                           p.maxGuests, p.totalBedrooms, p.totalBathrooms,
@@ -704,6 +815,7 @@ const listPublicProperties: RequestHandler = async (req, res) => {
                   FROM \`property\`
                   FORCE INDEX (PRIMARY)
                   WHERE status = 'APPROVED'
+                  ${rentalClause}
                   ${typeClause}
                   ORDER BY id DESC
                   LIMIT ${pageSize} OFFSET ${skip}
@@ -719,7 +831,7 @@ const listPublicProperties: RequestHandler = async (req, res) => {
                   ? (prisma.$queryRaw(
                       Prisma.sql`
                         SELECT
-                          p.id, p.nrmsBookingKey, p.title, p.type, p.parkPlacement, p.regionName,
+                          p.id, p.nrmsBookingKey, p.title, p.type, p.parkPlacement, p.regionName, p.rentalMode,
                           p.district, p.ward, p.street, p.city, p.country,
                           p.services, p.basePrice, p.currency, p.roomsSpec,
                           p.maxGuests, p.totalBedrooms, p.totalBathrooms,
@@ -768,6 +880,7 @@ const listPublicProperties: RequestHandler = async (req, res) => {
                   select: {
                     id: true,
                     nrmsBookingKey: true,
+                    rentalMode: true,
                     title: true,
                     type: true,
                     parkPlacement: true,
@@ -809,6 +922,7 @@ const listPublicProperties: RequestHandler = async (req, res) => {
                   select: {
                     id: true,
                     nrmsBookingKey: true,
+                    rentalMode: true,
                     title: true,
                     type: true,
                     parkPlacement: true,
@@ -833,7 +947,7 @@ const listPublicProperties: RequestHandler = async (req, res) => {
                 (fbItems as any[]).map((p: any) => Number(p.id)).filter((n: number) => Number.isFinite(n))
               );
               const fbItemsWithImages = applyPrimaryImages(fbItems as any[], fbImgMap);
-              const dto = fbItemsWithImages.map(toPublicCard);
+              const dto = await browseCards(fbItemsWithImages);
               return {
                 items: dto,
                 total: fbCnt as number,
@@ -856,6 +970,7 @@ const listPublicProperties: RequestHandler = async (req, res) => {
                 select: {
                   id: true,
                   nrmsBookingKey: true,
+                  rentalMode: true,
                   title: true,
                   type: true,
                   parkPlacement: true,
@@ -881,7 +996,7 @@ const listPublicProperties: RequestHandler = async (req, res) => {
             total = minCnt as number;
           }
 
-          const dto = (items || []).map(toPublicCard);
+          const dto = await browseCards(items);
           return { items: dto, total, page, pageSize };
         },
         {
@@ -950,6 +1065,10 @@ const getPublicProperty: RequestHandler = async (req, res) => {
               ownerId: true, // Include ownerId to check ownership on frontend
               nrmsActivatedAt: true,
               nrmsMenuPublic: true,
+              rentalMode: true,
+              longStayListing: true,
+              photoAreas: true,
+              eventHire: { select: { status: true, terms: true, termsFingerprint: true, approvedFingerprint: true, extraPhotos: true } },
               images: {
                 where: {
                   // Show all uploaded images on public details as long as they're not rejected.
@@ -1033,7 +1152,7 @@ const getPublicProperty: RequestHandler = async (req, res) => {
             physicalVerification: {
               status: "VERIFIED",
               verifiedAt: physicalVerification?.verifiedAt ?? null,
-              method: physicalVerification?.method ?? DEFAULT_PROPERTY_VERIFICATION_METHOD,
+              method: physicalVerification?.method ?? (p.rentalMode === "LONG_STAY" ? "Listing review" : DEFAULT_PROPERTY_VERIFICATION_METHOD),
               note: physicalVerification?.note ?? "This stay is listed publicly after NoLSAF approval.",
               checklist: physicalVerification?.checklist ?? null,
               verifier: physicalVerification?.verifier ?? null,
@@ -1041,6 +1160,27 @@ const getPublicProperty: RequestHandler = async (req, res) => {
               qrCodeDataUrl,
             },
           });
+          // Long stay (docs/LONG_STAY_RENTALS.md): monthly terms instead of nights.
+          if (p.rentalMode === "LONG_STAY") {
+            const [tenancies, inspection, rates] = await Promise.all([
+              prisma.tenancy.findMany({ where: { propertyId: id }, select: { status: true, endDate: true } }),
+              publicInspectionReport(prisma, id, todayInEat()),
+              currentLongStayRates(prisma),
+            ]);
+            const terms = publicLongStayView(p.longStayListing, tenancies);
+            (dto as any).rentalMode = "LONG_STAY";
+            (dto as any).longStay = {
+              ...terms,
+              minimumLeasePrice: terms ? publicLongStayPrice(terms, rates) : null,
+              inspected: inspection.inspected,
+              inspectionReport: inspection.report,
+              open: longStayOpen() && Boolean(inspection.inspected),
+            };
+          } else {
+            (dto as any).rentalMode = "NIGHTLY";
+            // Event hire on this stay, if approved and still on the approved terms (docs/SALES_AGENCY_EVENT_HIRE_STRATEGY.md).
+            (dto as any).eventHire = publicEventHireView(p.eventHire, { photos: legacyPhotos, photoAreas: p.photoAreas });
+          }
           return { property: dto };
         },
         {
@@ -1079,7 +1219,7 @@ const homeSummary: RequestHandler = async (_req, res) => {
   try {
     const { result, duration } = await measureTime("public.properties.homeSummary", async () => {
       return await withCache(
-        publicCacheKey("properties-home-summary", { version: 2 }),
+        publicCacheKey("properties-home-summary", { version: 3 }),
         async () => {
           const aliasesByKey = new Map<string, Set<string>>();
           const allTypeAliases = new Set<string>();
@@ -1108,6 +1248,13 @@ const homeSummary: RequestHandler = async (_req, res) => {
               }
               throw err;
             });
+
+          // Listing totals for the home role cards: stays to book, and the
+          // distinct owners behind them (one owner can list many stays).
+          const listingPromise = Promise.all([
+            prisma.property.count({ where: { status: "APPROVED" } }),
+            prisma.property.groupBy({ by: ["ownerId"], where: { status: "APPROVED" } }),
+          ]).then(([stays, owners]) => ({ stays, owners: owners.length }));
 
           const groupedTypesPromise = allTypeAliasList.length
             ? prisma.property.groupBy({
@@ -1191,11 +1338,12 @@ const homeSummary: RequestHandler = async (_req, res) => {
             })
           );
 
-          const [trustPartners, groupedTypes, typeSampleRows, destinationCounts] = await Promise.all([
+          const [trustPartners, groupedTypes, typeSampleRows, destinationCounts, listing] = await Promise.all([
             trustPartnersPromise,
             groupedTypesPromise,
             typeSampleRowsPromise,
             destinationCountsPromise,
+            listingPromise,
           ]);
 
           const typeCounts: Record<string, number | null> = {};
@@ -1241,6 +1389,7 @@ const homeSummary: RequestHandler = async (_req, res) => {
             featuredDestinations: {
               counts: featuredCityCounts,
             },
+            listing,
           };
         },
         {
@@ -1472,8 +1621,7 @@ router.get("/verification", limitPropertyCertificate as RequestHandler, (async (
           pv.\`method\`,
           pv.\`note\`,
           pv.\`checklist\`,
-          u.\`fullName\` AS \`verifierFullName\`,
-          u.\`name\` AS \`verifierName\`,
+          pv.\`verifiedBy\` AS \`verifierId\`,
           p.\`id\` AS \`propertyId\`,
           p.\`title\`,
           p.\`type\`,
@@ -1486,7 +1634,6 @@ router.get("/verification", limitPropertyCertificate as RequestHandler, (async (
           p.\`updatedAt\`
         FROM \`property_verification\` pv
         INNER JOIN \`property\` p ON p.\`id\` = pv.\`propertyId\`
-        LEFT JOIN \`user\` u ON u.\`id\` = pv.\`verifiedBy\`
         WHERE pv.\`id\` = ${payload.verificationId}
           AND pv.\`propertyId\` = ${payload.propertyId}
           AND pv.\`status\` = 'VERIFIED'
@@ -1503,10 +1650,7 @@ router.get("/verification", limitPropertyCertificate as RequestHandler, (async (
           method: row.method,
           note: row.note,
           checklist: row.checklist,
-          verifier: {
-            fullName: row.verifierFullName,
-            name: row.verifierName,
-          },
+          verifierId: row.verifierId != null ? Number(row.verifierId) : null,
           property: {
             id: row.propertyId,
             title: row.title,
@@ -1525,31 +1669,60 @@ router.get("/verification", limitPropertyCertificate as RequestHandler, (async (
     if (!record?.property) return res.json({ ok: true, valid: false });
 
     const property = record.property;
-    const checklist = Array.isArray(record.checklist)
+    const rawChecklist = Array.isArray(record.checklist)
       ? record.checklist.map((item: any) => String(item || "").trim()).filter(Boolean)
       : [];
+    const method = record.method || DEFAULT_PROPERTY_VERIFICATION_METHOD;
+    const checklist = certificateChecklist(rawChecklist, method);
+    const verifiedAt = record.verifiedAt ? new Date(record.verifiedAt) : null;
+    const reference = certificateReference(Number(property.id), Number(record.id));
+    const location = certificateLocation(property);
+
+    // The operating business, only when its record is active. Never personal data.
+    let operator: string | null = null;
+    try {
+      const link = await prisma.merchantPropertyLink.findFirst({
+        where: { propertyId: Number(property.id), effectiveTo: null, merchant: { status: "ACTIVE" } },
+        orderBy: { effectiveFrom: "desc" },
+        select: { merchant: { select: { legalName: true, tradingName: true } } },
+      });
+      operator = link?.merchant ? (link.merchant.tradingName || link.merchant.legalName || "").trim() || null : null;
+    } catch {
+      operator = null;
+    }
+
+    const printed = {
+      reference,
+      title: property.title,
+      type: property.type,
+      location,
+      operator,
+      verifiedAt: verifiedAt ? verifiedAt.toISOString().slice(0, 10) : null,
+      method,
+      checklist,
+    };
 
     return res.json({
       ok: true,
       valid: true,
       certificate: {
         issuer: "NoLS Africa Co Ltd",
+        reference,
+        fingerprint: certificateFingerprint(printed),
         property: {
-          id: property.id,
           title: property.title,
           type: property.type,
-          location: formatPublicLocation(property),
+          location,
+          operator,
         },
         verification: {
           status: "VERIFIED",
-          verifiedAt: record.verifiedAt ? new Date(record.verifiedAt).toISOString() : null,
-          verifiedBy: record.verifier?.fullName || record.verifier?.name || "NoLSAF Admin",
-          verifiedByRole: "ADMIN",
-          method: record.method || DEFAULT_PROPERTY_VERIFICATION_METHOD,
+          verifiedAt: verifiedAt ? verifiedAt.toISOString() : null,
+          verifiedBy: "NoLSAF Verification Team",
+          reviewerCode: reviewerCode(record.verifierId),
+          method,
           note: record.note || "This stay is listed publicly only after NoLSAF verification and approval.",
-          checklist: checklist.length
-            ? checklist
-            : ["Property details reviewed", "Location and listing information checked", "Photos and stay information reviewed", "Host listing approved"],
+          checklist,
           lastRefreshedAt: property.updatedAt ? new Date(property.updatedAt).toISOString() : null,
         },
       },
@@ -1629,6 +1802,87 @@ router.get("/availability", (async (req, res) => {
  * GET /api/public/properties/:id/booking-count
  * Returns total number of confirmed/paid bookings for a property.
  */
+const publicEventVenueSelect = {
+  status: true,
+  terms: true,
+  termsFingerprint: true,
+  approvedFingerprint: true,
+  extraPhotos: true,
+  property: { select: { id: true, nrmsBookingKey: true, title: true, type: true, rentalMode: true, city: true, ward: true, district: true, regionName: true, country: true, photos: true, photoAreas: true } },
+} satisfies Prisma.PropertyEventHireSelect;
+
+/**
+ * GET /api/public/properties/event-venues
+ * Every stay NoLSAF approved for event hire, as event venue cards for the
+ * "Event venues" browse mode. Same rule as the property page (lib/eventHirePublic.ts);
+ * the set is small, so the web filters it by event type, guests and place.
+ * Location is the card's area line only (no street), as on every public card.
+ */
+router.get("/event-venues", (async (_req, res) => {
+  try {
+    const rows = await prisma.propertyEventHire.findMany({
+      where: { status: "APPROVED", property: { status: "APPROVED", rentalMode: "NIGHTLY" } },
+      select: publicEventVenueSelect,
+      orderBy: { reviewedAt: "desc" },
+      take: 200,
+    });
+    let requestsOpen = false;
+    const items = rows.flatMap((row) => {
+      const view = publicEventHireView(row, { photos: row.property.photos, photoAreas: row.property.photoAreas });
+      if (!view) return [];
+      requestsOpen = view.requestsOpen;
+      const card = toPublicCard(row.property);
+      const eventPhoto = view.photos.find((url) => /^https:\/\//i.test(url)) ?? null;
+      return [{
+        slug: card.slug,
+        title: card.title,
+        location: card.location,
+        regionName: row.property.regionName ?? null,
+        image: eventPhoto ?? card.primaryImage,
+        spaceType: view.spaceType,
+        eventTypes: view.eventTypes,
+        capacitySeated: view.capacitySeated,
+        capacityStanding: view.capacityStanding,
+        earliestStart: view.earliestStart,
+        latestEnd: view.latestEnd,
+        fromPrice: view.fromPrice,
+        packages: view.packages.map((p) => p.key),
+        allowed: view.allowed,
+        photoCount: view.photos.length,
+      }];
+    });
+    res.set("Cache-Control", "public, max-age=60");
+    return res.json({ items, total: items.length, requestsOpen });
+  } catch (e: any) {
+    if (e instanceof Prisma.PrismaClientKnownRequestError && (e.code === "P2021" || e.code === "P2022")) {
+      return res.json({ items: [], total: 0, requestsOpen: false, warning: "db_not_migrated" });
+    }
+    console.error("public.properties.event-venues failed", e);
+    return res.status(500).json({ error: "failed" });
+  }
+}) as RequestHandler);
+
+router.get("/event-venues/:idOrSlug", (async (req, res) => {
+  const publicKey = extractPublicKeyFromSlug(String(req.params.idOrSlug ?? ""));
+  res.set("Cache-Control", "no-store");
+  if (!publicKey) return res.status(404).json({ error: "venue_not_found" });
+
+  try {
+    const row = await prisma.propertyEventHire.findFirst({
+      where: { status: "APPROVED", property: { nrmsBookingKey: publicKey, status: "APPROVED", rentalMode: "NIGHTLY" } },
+      select: publicEventVenueSelect,
+    });
+    const offer = row && publicEventHireView(row, row.property);
+    if (!row || !offer) return res.status(404).json({ error: "venue_not_found" });
+
+    const { slug, title, location } = toPublicCard(row.property);
+    return res.json({ venue: { slug, title, location, offer, multiDayEstimates: publicEventMultiDayEstimates(row) } });
+  } catch (error) {
+    console.error("public.properties.event-venue failed", error);
+    return res.status(503).json({ error: "venue_unavailable" });
+  }
+}) as RequestHandler);
+
 router.get("/:id/booking-count", (async (req, res) => {
   const id = parseInt((req.params as any).id, 10);
   if (isNaN(id)) return res.status(400).json({ error: "invalid_id" });
@@ -1643,6 +1897,32 @@ router.get("/:id/booking-count", (async (req, res) => {
   } catch (err: any) {
     return res.status(500).json({ error: "failed" });
   }
+}) as RequestHandler);
+
+router.get("/:idOrSlug/long-stay-payment-guide.pdf", limitPaymentGuide as RequestHandler, asyncHandler(async (req, res) => {
+  const publicKey = extractPublicKeyFromSlug(String(req.params.idOrSlug ?? ""));
+  if (!publicKey) return res.status(404).json({ error: "Property not found." });
+  const property = await prisma.property.findFirst({
+    where: { nrmsBookingKey: publicKey, status: "APPROVED", rentalMode: "LONG_STAY" },
+    select: { title: true, district: true, regionName: true, longStayListing: true },
+  });
+  const terms = property?.longStayListing ? publicLongStayView(property.longStayListing, []) : null;
+  if (!property || !terms) return res.status(404).json({ error: "Payment guide is unavailable for this property." });
+  const price = publicLongStayPrice(terms, await currentLongStayRates(prisma));
+  if (!price) return res.status(404).json({ error: "Payment guide is unavailable for this property." });
+  const pdf = await generateLongStayPaymentGuidePdf({
+    homeTitle: property.title,
+    area: [property.district, property.regionName].filter(Boolean).join(", "),
+    currency: terms.currency,
+    termMonths: terms.minTermMonths,
+    deposit: terms.depositAmount,
+    utilities: terms.utilities,
+    billEstimates: terms.billEstimates,
+    price,
+  });
+  res.setHeader("Cache-Control", "no-store");
+  res.setHeader("Content-Disposition", 'attachment; filename="NoLSAF-Longstay-Payment-Guide.pdf"');
+  return res.type("application/pdf").send(pdf);
 }) as RequestHandler);
 
 router.get("/:idOrSlug", getPublicProperty);

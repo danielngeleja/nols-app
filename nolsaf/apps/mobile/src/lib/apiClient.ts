@@ -9,6 +9,8 @@ type RequestOptions = {
   token?: string | null;
   /** Extra request headers, e.g. a short-lived grant; cannot override auth or client headers. */
   headers?: Record<string, string>;
+  /** Limit a request that would otherwise leave a screen loading indefinitely. */
+  timeoutMs?: number;
 };
 
 export type ApiError = Error & {
@@ -87,6 +89,8 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
 
   const baseUrl = apiBaseUrl();
   let response: Response;
+  const controller = options.timeoutMs ? new AbortController() : null;
+  const timeout = controller ? setTimeout(() => controller.abort(), options.timeoutMs) : null;
   try {
     response = await fetch(`${baseUrl}${path}`, {
       method: options.method ?? "GET",
@@ -96,14 +100,17 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
       // it, which makes the API treat requests as cookie-authenticated and blocks
       // mutations with a CSRF error.
       credentials: "omit",
-      body: options.body != null ? JSON.stringify(options.body) : undefined
+      body: options.body != null ? JSON.stringify(options.body) : undefined,
+      signal: controller?.signal
     });
   } catch (error) {
     const reason = error instanceof Error ? error.message : "Network request failed";
-    throw Object.assign(new Error(connectionMessage(baseUrl)), {
+    throw Object.assign(new Error(controller?.signal.aborted ? "NoLSAF is taking too long to respond. Try again." : connectionMessage(baseUrl)), {
       status: 0,
       payload: { baseUrl, path, reason }
     }) as ApiError;
+  } finally {
+    if (timeout) clearTimeout(timeout);
   }
 
   const text = await response.text();

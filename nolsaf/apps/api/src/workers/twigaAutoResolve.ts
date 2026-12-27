@@ -29,6 +29,7 @@ export async function autoResolveQuietTwigaThreads(now = new Date()): Promise<nu
   const quiet: Array<{ id: number }> = await prisma.chatbotConversation.findMany({
     where: {
       status: CONVERSATION_STATUS.AGENT_ACTIVE,
+      NOT: { sessionId: { startsWith: "partner-support:" } },
       // Guard for a thread with no messages at all: fall back to its own age.
       createdAt: { lt: cutoff },
       messages: { none: { createdAt: { gte: cutoff } } },
@@ -41,7 +42,7 @@ export async function autoResolveQuietTwigaThreads(now = new Date()): Promise<nu
   // Re-check the status in the write so a reply that lands mid-tick wins.
   // @ts-ignore - Prisma Client needs regeneration after schema changes
   const result = await prisma.chatbotConversation.updateMany({
-    where: { id: { in: quiet.map((c) => c.id) }, status: CONVERSATION_STATUS.AGENT_ACTIVE },
+    where: { id: { in: quiet.map((c) => c.id) }, status: CONVERSATION_STATUS.AGENT_ACTIVE, NOT: { sessionId: { startsWith: "partner-support:" } } },
     data: { status: CONVERSATION_STATUS.RESOLVED, resolvedAt: now, needsFollowUp: false },
   });
   return result.count;

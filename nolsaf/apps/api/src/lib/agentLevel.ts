@@ -37,6 +37,18 @@ export interface AgentTierSpec {
   benefits: AgentTierBenefits;
 }
 
+/** Read-only guide uses the same configured ladder as the live level calculation. */
+export function buildAgentLevelGuide(tiers: AgentTierSpec[]) {
+  return {
+    revenueCurrency: "USD", // Unit of minRevenue in the canonical tier model.
+    tiers: [...tiers].reverse().map(tier => ({
+      level: tier.level,
+      requirements: { tours: tier.minTours, revenue: tier.minRevenue, rating: tier.minRating, reviews: tier.minReviews },
+      benefits: { badge: tier.benefits.badge, visibility: tier.benefits.visibility, payout: tier.benefits.payout },
+    })),
+  };
+}
+
 // Listed HIGHEST FIRST so the first qualifying tier wins.
 export const AGENT_TIERS: AgentTierSpec[] = [
   {

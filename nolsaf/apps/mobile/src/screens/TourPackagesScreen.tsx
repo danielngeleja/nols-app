@@ -46,10 +46,9 @@ export function TourPackagesScreen({ navigation }: Props) {
     else setLoading(true);
     setError(null);
     try {
-      const [ops, cats, ts] = await Promise.all([fetchAllFeaturedTourOperators(), fetchTourCategories(), fetchTourismSites()]);
+      // Operators alone decide whether the page loaded; kinds and places fill in when they arrive.
+      const ops = await fetchAllFeaturedTourOperators();
       setOperators(ops);
-      setCategories(cats);
-      setSites(ts);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to load tour operators.");
     } finally {
@@ -61,6 +60,13 @@ export function TourPackagesScreen({ navigation }: Props) {
   useEffect(() => {
     void load();
   }, [load]);
+
+  useEffect(() => {
+    let active = true;
+    void fetchTourCategories().then((items) => { if (active) setCategories(items); }).catch(() => undefined);
+    void fetchTourismSites().then((items) => { if (active) setSites(items); }).catch(() => undefined);
+    return () => { active = false; };
+  }, []);
 
   const filtered = useMemo(
     () => applyFeaturedTourFilters(operators, { search, category, site, sort }),

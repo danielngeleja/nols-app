@@ -34,9 +34,13 @@ import { PayoutIneligibleError } from "../services/payouts/eligibility.js";
 import { checkDisbursementStatus } from "../services/payouts/reconciliation.js";
 import { recordRecovery, RecoveryError, waiveRecovery } from "../services/payouts/recovery.js";
 import { ownerPayoutStage, payoutReleaseEnabled } from "../services/payouts/release.js";
+import { resolveWithdrawalHandoff, WithdrawalError } from "../services/payouts/withdrawal.js";
+import { resolveAmountWithdrawalHandoff } from "../services/payouts/partialWithdrawal.js";
 import { adminBookingReference, resolveAdminBookingReference } from "../lib/adminBookingReference.js";
 import { retentionFields } from "../lib/auditRetention.js";
+import { reverseAccommodationChargeback, REVENUE_TX_OPTIONS } from "../lib/revenueRecognition.js";
 import { provisionPayoutAccountFromProfile, NoPayoutProfileError } from "../services/payouts/provisioning.js";
+import { READY_TO_BATCH_WHERE, readyToBatchSummary, syncReadyToBatchAlert } from "../services/payouts/readyToBatch.js";
 import { AzamPayDisburseError } from "../services/azampay/disbursement/errors.js";
 import {
   formBatch,
@@ -61,10 +65,20 @@ import {
 } from "../services/payouts/report.js";
 import {
   consumeBatchReleaseChallenge,
+  consumePasskeyRelease,
   issueBatchReleaseChallenge,
+  issuePasskeyReleaseOptions,
+  releaseMethodFor,
   twoPersonReleaseRequired,
   ReleaseChallengeError,
 } from "../services/payouts/releaseChallenge.js";
+
+/** HTTP status for a refused release challenge. */
+function challengeStatus(err: ReleaseChallengeError, fallback: number): number {
+  if (err.reason === "LOCKED") return 429;
+  if (err.reason === "PASSKEY_REQUIRED" || err.reason === "NO_PASSKEY") return 409;
+  return fallback;
+}
 
 /**
  * Payout destinations are shown truncated in list views. The queue is a
@@ -112,6 +126,12 @@ async function writeAdminAudit(
 
 export const router = Router();
 router.use(requireAuth as RequestHandler, requireRole("ADMIN") as RequestHandler, blockImpersonated as RequestHandler);
+// A non-numeric :id is a missing record, not a server error. Page data requests
+// such as "db_<ref>.rsc" used to reach these routes and fail idSchema with a 500.
+router.param("id", (_req, res, next, value) => {
+  if (!/^[1-9]\d{0,15}$/.test(String(value))) return void res.status(404).json({ error: "Not found" });
+  next();
+});
 
 // ---------------------------------------------------------------------------
 // Owner payout recoveries (owner policy 6.3.3; docs/OWNER_PAYOUT_WITHDRAWAL_PLAN.md
@@ -136,11 +156,16 @@ router.get(
     const rows = await prisma.payoutRelease.findMany({
       orderBy: { updatedAt: "desc" },
       take: 500,
-      include: { booking: { select: { checkIn: true, checkOut: true, guestName: true, property: { select: { title: true } } } } },
+      include: {
+        booking: { select: { checkIn: true, checkOut: true, guestName: true, property: { select: { title: true } } } },
+        withdrawalJobs: { orderBy: { id: "desc" }, take: 1, select: {
+          status: true, attempts: true, lastError: true, payoutAccountId: true, plannedDeduction: true,
+        } },
+      },
     });
     const claimIds = rows.map((r) => r.sourceId);
     const ownerIds = [...new Set(rows.map((r) => r.ownerId))];
-    const [claims, owners, recovered, otpGuards] = await Promise.all([
+    const [claims, owners, recovered, otpGuards, allocations] = await Promise.all([
       prisma.invoice.findMany({ where: { id: { in: claimIds } }, select: { id: true, netPayable: true, status: true, paidAt: true, invoiceNumber: true } }),
       prisma.user.findMany({
         where: { id: { in: ownerIds } },
@@ -148,18 +173,44 @@ router.get(
       }),
       prisma.ownerPayoutRecoveryApplication.groupBy({ by: ["invoiceId"], where: { invoiceId: { in: claimIds } }, _sum: { amount: true } }),
       prisma.payoutWithdrawalOtpGuard.findMany({ where: { ownerId: { in: ownerIds } }, select: { ownerId: true, lockedAt: true, failedAttempts: true } }),
+      prisma.payoutWithdrawalAllocation.findMany({ where: { releaseId: { in: rows.map((row) => row.id) }, cancelledAt: null },
+        select: { releaseId: true, grossAmount: true, recoveryDeduction: true, challengeId: true } }),
     ]);
     const claimById = new Map<number, (typeof claims)[number]>(claims.map((c) => [c.id, c]));
     const ownerName = new Map(owners.map((o) => [o.id, o.fullName || o.name || o.email || `Owner ${o.id}`]));
     const recoveredById = new Map(recovered.map((r) => [r.invoiceId, Number(r._sum.amount ?? 0)]));
     const otpByOwner = new Map<number, { lockedAt: Date | null }>(otpGuards.map((g) => [g.ownerId, g]));
+    const transfers = await prisma.disbursement.findMany({
+      where: { sourceType: "OWNER_WITHDRAWAL", sourceId: { in: [...new Set(allocations.map((row) => row.challengeId))] } },
+      select: { sourceId: true, status: true },
+    });
+    const transferStatus = new Map(transfers.map((transfer) => [transfer.sourceId, transfer.status]));
+    const allocationsByRelease = new Map<number, typeof allocations>();
+    for (const allocation of allocations) allocationsByRelease.set(allocation.releaseId, [
+      ...(allocationsByRelease.get(allocation.releaseId) ?? []), allocation,
+    ]);
 
     const all = rows.map((r) => {
       const claim = claimById.get(r.sourceId);
-      const stage = ownerPayoutStage({ status: r.status, lane: r.lane, holdReason: r.holdReason, claimStatus: claim?.status ?? null });
+      const parts = allocationsByRelease.get(r.id) ?? [];
+      const remaining = Math.max(0, Math.round((Number(claim?.netPayable ?? 0) - parts.reduce((sum, part) => sum + Number(part.grossAmount), 0)) * 100) / 100);
+      const inProgressAmount = parts.filter((part) => transferStatus.get(part.challengeId) !== "PAID")
+        .reduce((sum, part) => sum + Number(part.grossAmount) - Number(part.recoveryDeduction), 0);
+      const paidAmount = parts.filter((part) => transferStatus.get(part.challengeId) === "PAID")
+        .reduce((sum, part) => sum + Number(part.grossAmount) - Number(part.recoveryDeduction), 0);
+      const baseStage = ownerPayoutStage({ status: r.status, lane: r.lane, holdReason: r.holdReason, claimStatus: claim?.status ?? null, handoffStatus: r.withdrawalJobs[0]?.status ?? null });
+      const stage = parts.length && r.status === "AVAILABLE"
+        ? remaining > 0 ? "READY" : inProgressAmount > 0 ? "UNDER_REVIEW" : "PAID"
+        : baseStage;
       return {
         id: r.id,
+        status: r.status,
         stage,
+        handoffStatus: r.withdrawalJobs[0]?.status ?? null,
+        handoffAttempts: r.withdrawalJobs[0]?.attempts ?? null,
+        handoffError: r.withdrawalJobs[0]?.lastError ?? null,
+        handoffPayoutAccountId: r.withdrawalJobs[0]?.payoutAccountId ?? null,
+        handoffPlannedDeduction: r.withdrawalJobs[0]?.plannedDeduction ?? null,
         ownerId: r.ownerId,
         withdrawalOtpLockedAt: otpByOwner.get(r.ownerId)?.lockedAt ?? null,
         ownerName: ownerName.get(r.ownerId) ?? null,
@@ -169,12 +220,14 @@ router.get(
         checkOut: r.booking.checkOut,
         bookingReference: adminBookingReference(r.bookingId),
         claimNumber: claim?.invoiceNumber ?? null,
-        amount: claim?.netPayable ?? null,
+        amount: parts.length ? (stage === "READY" ? remaining : stage === "PAID" ? paidAmount : inProgressAmount) : claim?.netPayable ?? null,
+        partialPaidAmount: paidAmount,
+        partialInProgressAmount: inProgressAmount,
         recoveryDeducted: recoveredById.get(r.sourceId) ?? 0,
         rule: r.rule,
         releaseAt: r.releaseAt,
         availableAt: r.availableAt,
-        reason: r.holdReason,
+        reason: r.status === "WITHDRAWING" && stage === "UNDER_REVIEW" ? "Withdrawal handoff needs finance reconciliation" : r.holdReason,
         lane: r.lane,
         releasedAt: r.releasedAt,
         paidAt: claim?.paidAt ?? null,
@@ -233,6 +286,94 @@ router.post(
       return;
     }
     res.json({ ok: true, ownerId, message: "Withdrawal OTP unlocked. The owner must request a new code." });
+  })
+);
+
+const resolveWithdrawalHandoffSchema = z.object({
+  action: z.enum(["RETRY", "RESET"]),
+  note: z.string().trim().min(20).max(1000),
+}).strict();
+
+router.get(
+  "/owner-payouts/amount-withdrawals/review",
+  limitDisbursementAdminRead,
+  asyncHandler(async (_req: AuthedRequest, res: Response) => {
+    const rows = await prisma.payoutWithdrawalChallenge.findMany({
+      where: { planVersion: 2, handoffStatus: "REVIEW_REQUIRED" },
+      orderBy: { createdAt: "desc" }, take: 100,
+      select: {
+        id: true, userId: true, totalAmount: true, destinationMasked: true, handoffAttempts: true, createdAt: true,
+        allocations: { where: { cancelledAt: null }, select: {
+          releaseId: true, invoiceId: true, grossAmount: true, recoveryDeduction: true,
+        } },
+      },
+    });
+    const owners = await prisma.user.findMany({
+      where: { id: { in: rows.map((row) => row.userId) } },
+      select: { id: true, name: true, fullName: true, email: true },
+    });
+    const names = new Map(owners.map((row) => [row.id, row.fullName || row.name || row.email || `Owner ${row.id}`]));
+    const invoiceIds = [...new Set(rows.flatMap((row) => row.allocations.map((part) => part.invoiceId)))];
+    const [invoices, transfers, recovered] = await Promise.all([
+      prisma.invoice.findMany({ where: { id: { in: invoiceIds } }, select: { id: true, invoiceNumber: true, bookingId: true } }),
+      prisma.disbursement.findMany({ where: { sourceType: "OWNER_WITHDRAWAL", sourceId: { in: rows.map((row) => row.id) } },
+        select: { id: true, sourceId: true, status: true, amount: true, externalReferenceId: true, pgReferenceId: true } }),
+      prisma.ownerPayoutRecoveryApplication.groupBy({ by: ["invoiceId"], where: { invoiceId: { in: invoiceIds } }, _sum: { amount: true } }),
+    ]);
+    const invoiceById = new Map<number, (typeof invoices)[number]>(invoices.map((row) => [row.id, row]));
+    const recoveredById = new Map(recovered.map((row) => [row.invoiceId, Number(row._sum.amount ?? 0)]));
+    res.json({ ok: true, reviews: rows.map((row) => ({
+      ...row, ownerName: names.get(row.userId) ?? null,
+      allocations: row.allocations.map((part) => ({
+        ...part, bookingId: invoiceById.get(part.invoiceId)?.bookingId ?? null,
+        invoiceNumber: invoiceById.get(part.invoiceId)?.invoiceNumber ?? null,
+        recoveredOnInvoice: recoveredById.get(part.invoiceId) ?? 0,
+      })),
+      transfers: transfers.filter((transfer) => transfer.sourceId === row.id),
+    })) });
+  })
+);
+
+router.post(
+  "/owner-payouts/amount-withdrawals/:challengeId/handoff/resolve",
+  limitDisbursementAdminWrite,
+  requireAdminFinanceGrant as RequestHandler,
+  asyncHandler(async (req: AuthedRequest, res: Response) => {
+    const challengeId = Number(req.params.challengeId);
+    const parsed = resolveWithdrawalHandoffSchema.safeParse(req.body);
+    if (!Number.isSafeInteger(challengeId) || challengeId <= 0 || !parsed.success) {
+      res.status(400).json({ error: "A withdrawal, action and finance note of at least 20 characters are required." });
+      return;
+    }
+    try {
+      const action = await resolveAmountWithdrawalHandoff({ challengeId, adminId: req.user!.id, ...parsed.data });
+      res.json({ ok: true, challengeId, action });
+    } catch (error) {
+      if (!(error instanceof WithdrawalError)) throw error;
+      res.status(error.httpStatus).json({ error: error.message, code: error.code });
+    }
+  })
+);
+
+/** Finance retries a reviewed handoff or returns it for a new OTP only when no money step exists. */
+router.post(
+  "/owner-payouts/:releaseId/withdrawal-handoff/resolve",
+  limitDisbursementAdminWrite,
+  requireAdminFinanceGrant as RequestHandler,
+  asyncHandler(async (req: AuthedRequest, res: Response) => {
+    const releaseId = Number(req.params.releaseId);
+    const parsed = resolveWithdrawalHandoffSchema.safeParse(req.body);
+    if (!Number.isSafeInteger(releaseId) || releaseId <= 0 || !parsed.success) {
+      res.status(400).json({ error: "A payout release, action and finance note of at least 20 characters are required." });
+      return;
+    }
+    try {
+      const action = await resolveWithdrawalHandoff({ releaseId, adminId: req.user!.id, ...parsed.data });
+      res.json({ ok: true, releaseId, action });
+    } catch (error) {
+      if (!(error instanceof WithdrawalError)) throw error;
+      res.status(error.httpStatus).json({ error: error.message, code: error.code });
+    }
   })
 );
 
@@ -316,6 +457,8 @@ router.post(
         createdById: req.user!.id,
         note: body.data.note ?? `Chargeback ${body.data.providerReference}`,
       });
+      // Idempotent on the recovery id, so a retried request cannot reverse twice.
+      await prisma.$transaction((tx: any) => reverseAccommodationChargeback(tx, recovery), REVENUE_TX_OPTIONS);
       res.status(201).json({ ok: true, recovery });
     } catch (err) {
       if (err instanceof RecoveryError) {
@@ -362,7 +505,7 @@ const listSchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
   pageSize: z.coerce.number().int().min(1).max(100).default(25),
   status: z.string().trim().max(20).optional(),
-  sourceType: z.enum(["OWNER_INVOICE", "TOUR_BOOKING", "TOUR_ADVANCE", "DRIVER_TRIP", "SALES_PAYOUT"]).optional(),
+  sourceType: z.enum(["OWNER_INVOICE", "OWNER_WITHDRAWAL", "TOUR_BOOKING", "TOUR_ADVANCE", "DRIVER_TRIP", "SALES_PAYOUT", "TENANCY", "EVENT_HIRE"]).optional(),
   q: z.string().trim().max(120).optional(),
   // AUTO: approved by the system under the automatic caps. ADMIN: everything a
   // person approves, including rows created before lanes existed (null).
@@ -389,7 +532,7 @@ const DISBURSEMENT_STATUSES: readonly string[] = [
 
 const createSchema = z
   .object({
-    sourceType: z.enum(["OWNER_INVOICE", "TOUR_BOOKING", "TOUR_ADVANCE", "DRIVER_TRIP", "SALES_PAYOUT"]),
+    sourceType: z.enum(["OWNER_INVOICE", "OWNER_WITHDRAWAL", "TOUR_BOOKING", "TOUR_ADVANCE", "DRIVER_TRIP", "SALES_PAYOUT", "TENANCY", "EVENT_HIRE"]),
     sourceId: z.coerce.number().int().positive(),
     payoutAccountId: z.coerce.number().int().positive(),
     remarks: z.string().trim().max(300).optional(),
@@ -398,7 +541,7 @@ const createSchema = z
 
 const provisionSchema = z
   .object({
-    sourceType: z.enum(["OWNER_INVOICE", "TOUR_BOOKING", "TOUR_ADVANCE", "DRIVER_TRIP", "SALES_PAYOUT"]),
+    sourceType: z.enum(["OWNER_INVOICE", "OWNER_WITHDRAWAL", "TOUR_BOOKING", "TOUR_ADVANCE", "DRIVER_TRIP", "SALES_PAYOUT", "TENANCY", "EVENT_HIRE"]),
     sourceId: z.coerce.number().int().positive(),
   })
   .strict();
@@ -482,7 +625,11 @@ router.get(
     const scope = query.sourceType ? { sourceType: query.sourceType } : {};
     const staleCutoff = new Date(Date.now() - STALE_THRESHOLD_MINUTES * 60 * 1000);
 
-    const [total, disbursements, stuck, failed, autoWaiting, adminToApprove] = await Promise.all([
+    // Start of today in Tanzania time (UTC+3, no DST), for "paid today".
+    const eatNow = new Date(Date.now() + 3 * 60 * 60 * 1000);
+    const startOfTodayEat = new Date(Date.UTC(eatNow.getUTCFullYear(), eatNow.getUTCMonth(), eatNow.getUTCDate()) - 3 * 60 * 60 * 1000);
+
+    const [total, disbursements, stuck, failed, autoWaiting, adminToApprove, byStatus, paidToday, batchesAwaitingRelease] = await Promise.all([
       prisma.disbursement.count({ where }),
       prisma.disbursement.findMany({
         where,
@@ -499,6 +646,15 @@ router.get(
       // and payouts waiting for a person to approve them.
       prisma.disbursement.count({ where: { ...scope, status: "APPROVED", batchId: null, releaseLane: "AUTO" } }),
       prisma.disbursement.count({ where: { ...scope, status: "REQUESTED" } }),
+      // How many payouts, and how much money, sit at each pipeline stage.
+      prisma.disbursement.groupBy({ by: ["status"], where: scope, _count: { _all: true }, _sum: { amount: true } }),
+      prisma.disbursement.aggregate({
+        where: { ...scope, status: "PAID", paidAt: { gte: startOfTodayEat } },
+        _count: { _all: true },
+        _sum: { amount: true },
+      }),
+      // Manual batches formed and waiting for a person to release them.
+      prisma.disbursementBatch.count({ where: { status: "DRAFT", mode: { not: "AUTO" } } }),
     ]);
 
     const masked = disbursements.map((d) => ({
@@ -506,7 +662,27 @@ router.get(
       payoutAccount: { ...d.payoutAccount, accountNumber: maskAccountNumber(d.payoutAccount.accountNumber) },
     }));
 
-    res.json({ ok: true, total, page: query.page, pageSize: query.pageSize, disbursements: masked, stats: { stuck, failed, autoWaiting, adminToApprove } });
+    const pipeline: Record<string, { count: number; amount: number }> = {};
+    for (const row of byStatus) {
+      pipeline[row.status] = { count: row._count._all, amount: Number(row._sum.amount ?? 0) };
+    }
+
+    res.json({
+      ok: true,
+      total,
+      page: query.page,
+      pageSize: query.pageSize,
+      disbursements: masked,
+      stats: {
+        stuck,
+        failed,
+        autoWaiting,
+        adminToApprove,
+        pipeline,
+        paidToday: { count: paidToday._count._all, amount: Number(paidToday._sum.amount ?? 0) },
+        batchesAwaitingRelease,
+      },
+    });
   })
 );
 
@@ -623,6 +799,8 @@ router.post(
   asyncHandler(async (req: AuthedRequest, res: Response) => {
     try {
       const result = await formBatch(req.user!.id);
+      // Batched payouts no longer wait; resolve or refresh the admin alert.
+      await syncReadyToBatchAlert(req.user!.id);
       res.status(result.batches.length ? 201 : 200).json({ ok: true, ...result });
     } catch (err) {
       handlePayoutServiceError(err, res);
@@ -663,7 +841,39 @@ router.get(
       }),
       prisma.disbursementBatch.count({ where: { status: "ABANDONED" } }),
     ]);
-    res.json({ ok: true, batches, abandonedCount, status: status ?? null });
+
+    // What the next "Form batch" would pick up, so the page can say it plainly.
+    const [ready, readyPreview, autoWaiting] = await Promise.all([
+      readyToBatchSummary(),
+      prisma.disbursement.findMany({
+        where: READY_TO_BATCH_WHERE,
+        orderBy: { approvedAt: "asc" },
+        take: 8,
+        select: {
+          id: true, externalReferenceId: true, amount: true, currency: true, sourceType: true, approvedAt: true, riskLevel: true,
+          payoutAccount: { select: { accountName: true, provider: true, accountNumber: true } },
+        },
+      }),
+      prisma.disbursement.count({ where: { status: "APPROVED", batchId: null, releaseLane: "AUTO" } }),
+    ]);
+
+    res.json({
+      ok: true,
+      batches,
+      abandonedCount,
+      status: status ?? null,
+      readyToBatch: {
+        ...ready,
+        autoWaiting,
+        preview: readyPreview.map((d) => ({
+          ...d,
+          amount: Number(d.amount),
+          payoutAccount: d.payoutAccount
+            ? { ...d.payoutAccount, accountNumber: maskAccountNumber(d.payoutAccount.accountNumber) }
+            : null,
+        })),
+      },
+    });
   })
 );
 
@@ -687,7 +897,10 @@ router.get(
     // present the release-code step instead of discovering the requirement
     // through a 403 after the admin clicks Authorize.
     const self = describeSelfRelease(batch, req.user!.id);
+    const { method } = await releaseMethodFor(req.user!.id);
     const release = {
+      /** PASSKEY when this admin has one; CODE (emailed) only when they do not. */
+      method,
       isSelfRelease: self.isSelfRelease,
       formedByActor: self.formedByActor,
       approvedByActorCount: self.approvedByActor.length,
@@ -725,7 +938,27 @@ router.get(
  * minute. It used to run inline here, which meant a gateway timeout partway
  * through a batch stranded the remainder with no way back in.
  */
-const authorizeSchema = z.object({ releaseCode: z.string().trim().regex(/^\d{6}$/).optional() }).strict();
+const authorizeSchema = z
+  .object({
+    releaseCode: z.string().trim().regex(/^\d{6}$/).optional(),
+    /** A WebAuthn assertion over the batch-bound challenge from /release-passkey/options. */
+    passkey: z
+      .object({
+        id: z.string().max(1024),
+        rawId: z.string().max(1024),
+        type: z.literal("public-key"),
+        response: z.object({
+          authenticatorData: z.string().max(4096),
+          clientDataJSON: z.string().max(4096),
+          signature: z.string().max(4096),
+          userHandle: z.string().max(1024).nullable().optional(),
+        }),
+        clientExtensionResults: z.record(z.string(), z.unknown()).optional(),
+        authenticatorAttachment: z.string().max(40).nullable().optional(),
+      })
+      .optional(),
+  })
+  .strict();
 
 /** Loads a DRAFT batch and works out whether this caller would be releasing their own work. */
 async function loadDraftBatchForRelease(batchId: number, actorId: number) {
@@ -791,7 +1024,46 @@ router.post(
       res.json({ ok: true, ...issued });
     } catch (err) {
       if (err instanceof ReleaseChallengeError) {
-        return res.status(err.reason === "LOCKED" ? 429 : 409).json({ error: err.message, reason: err.reason });
+        return res.status(challengeStatus(err, 409)).json({ error: err.message, reason: err.reason });
+      }
+      throw err;
+    }
+  })
+);
+
+/**
+ * POST /admin/disbursements/batches/:id/release-passkey/options — WebAuthn
+ * request options whose challenge is committed to this batch's id,
+ * fingerprint and total. The admin's passkey signs it in the browser and the
+ * assertion goes to /authorize as `passkey`.
+ */
+router.post(
+  "/batches/:id/release-passkey/options",
+  limitDisbursementAdminWrite,
+  requireAdminFinanceGrant,
+  asyncHandler(async (req: AuthedRequest, res: Response) => {
+    const { id } = idSchema.parse(req.params);
+    const { batch, self } = await loadDraftBatchForRelease(id, req.user!.id);
+    if (!batch) return res.status(404).json({ error: "Not found" });
+    if (batch.status !== "DRAFT") {
+      return res.status(409).json({ error: `Batch ${id} is ${batch.status}, expected DRAFT` });
+    }
+    if (!self!.isSelfRelease) {
+      return res.status(409).json({ error: "Another admin formed this batch, so you can release it directly.", challengeRequired: false });
+    }
+    if (twoPersonReleaseRequired()) {
+      return res.status(403).json({ error: "Two-person release is required. A different admin must release this batch.", separationOfDuties: true });
+    }
+    try {
+      const issued = await issuePasskeyReleaseOptions(
+        req.user!.id,
+        { id: batch.id, batchReference: batch.batchReference, itemCount: batch.itemCount, totalAmount: batch.totalAmount.toString(), currency: batch.currency },
+        batch.batchFingerprint
+      );
+      res.json({ ok: true, ...issued });
+    } catch (err) {
+      if (err instanceof ReleaseChallengeError) {
+        return res.status(challengeStatus(err, 409)).json({ error: err.message, reason: err.reason });
       }
       throw err;
     }
@@ -827,31 +1099,50 @@ router.post(
     if (!batch) return res.status(404).json({ error: "Not found" });
 
     let releaseChallengePassed = false;
+    let releasedWith: "PASSKEY" | "CODE" | null = null;
 
-    // Spend the code before authorizing. A code proves possession of the
-    // second channel at this moment; it must be burned whether or not the
+    // Spend the challenge before authorizing. It proves possession of the
+    // second factor at this moment; it must be burned whether or not the
     // authorization that follows succeeds, so it cannot be reused after a
-    // fingerprint mismatch or a state conflict.
+    // fingerprint mismatch or a state conflict. An admin with a passkey must
+    // use it; the emailed code is only for an admin without one.
     if (self!.isSelfRelease && batch.status === "DRAFT" && !twoPersonReleaseRequired()) {
-      if (!body.releaseCode) {
-        return res.status(403).json({
-          error:
-            "Releasing your own batch requires a release code sent to your registered email or phone. " +
-            "Request one for this batch, then authorize again with the code.",
-          separationOfDuties: true,
-          challengeRequired: true,
-        });
-      }
+      const { method } = await releaseMethodFor(req.user!.id);
+      const target = { id: batch.id, batchReference: batch.batchReference };
       try {
-        await consumeBatchReleaseChallenge(req.user!.id, id, batch.batchFingerprint, body.releaseCode);
+        if (method === "PASSKEY") {
+          if (!body.passkey) {
+            return res.status(403).json({
+              error: "Releasing your own batch requires confirming with your passkey.",
+              separationOfDuties: true,
+              challengeRequired: true,
+              method,
+            });
+          }
+          await consumePasskeyRelease(req.user!.id, target, batch.batchFingerprint, body.passkey);
+        } else {
+          if (!body.releaseCode) {
+            return res.status(403).json({
+              error:
+                "Releasing your own batch requires a release code sent to your registered email or phone. " +
+                "Request one for this batch, then authorize again with the code.",
+              separationOfDuties: true,
+              challengeRequired: true,
+              method,
+            });
+          }
+          await consumeBatchReleaseChallenge(req.user!.id, target, batch.batchFingerprint, body.releaseCode);
+        }
         releaseChallengePassed = true;
+        releasedWith = method;
       } catch (err) {
         if (err instanceof ReleaseChallengeError) {
-          await writeAdminAudit(req, "DISBURSEMENT_BATCH_RELEASE_CHALLENGE_FAILED", id, { reason: err.reason });
-          return res.status(err.reason === "LOCKED" ? 429 : 403).json({
+          await writeAdminAudit(req, "DISBURSEMENT_BATCH_RELEASE_CHALLENGE_FAILED", id, { reason: err.reason, method });
+          return res.status(challengeStatus(err, 403)).json({
             error: err.message,
             reason: err.reason,
             challengeRequired: true,
+            method,
           });
         }
         throw err;
@@ -864,7 +1155,9 @@ router.post(
         ok: true,
         batch: authorized,
         queued: true,
-        releaseAuthority: self!.isSelfRelease ? "SELF_RELEASE_WITH_CHALLENGE" : "TWO_PERSON",
+        releaseAuthority: self!.isSelfRelease
+          ? releasedWith === "PASSKEY" ? "SELF_RELEASE_WITH_PASSKEY" : "SELF_RELEASE_WITH_CHALLENGE"
+          : "TWO_PERSON",
         message: "Batch authorized. Submission to AzamPay runs in the background and starts within a minute.",
       });
     } catch (err) {
@@ -894,7 +1187,7 @@ const reportFilterSchema = z.object({
   payoutAccountId: z.coerce.number().int().positive().optional(),
   currency: z.string().trim().length(3).optional(),
   /** Institution, mobile money or bank alike: this is PayoutAccount.provider as copied onto the disbursement. */
-  bankName: z.string().trim().max(30).optional(),
+  bankName: z.string().trim().max(160).optional(),
   destinationType: z.enum(DESTINATION_TYPES).optional(),
   batchReference: z.string().trim().max(40).optional(),
   q: z.string().trim().max(120).optional(),

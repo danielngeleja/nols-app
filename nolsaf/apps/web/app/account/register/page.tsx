@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useRef, useCallback, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useState, useEffect, useRef, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import apiClient, { saveAuthToken } from "@/lib/apiClient";
 import { fetchAccountSession } from "@/lib/accountSession";
 import {
@@ -9,249 +9,15 @@ import {
   shouldResolveWorkspaceSelection,
   validatedPostAuthTarget,
 } from "@/lib/postAuthRouting";
-import { AlertCircle, Check, UserPlus, Lock, LogIn, User, Truck, Building2, Mail, ArrowLeft, ArrowRight, Phone, Eye, EyeOff, Shield, Fingerprint, ShieldX, AlertTriangle, ChevronDown, MessageSquareText, Compass } from 'lucide-react';
+import { AlertCircle, Check, Copy, KeyRound, UserPlus, Lock, LogIn, User, Truck, Building2, Mail, ArrowLeft, ArrowRight, Phone, Eye, EyeOff, Shield, Fingerprint, ShieldX, AlertTriangle, MessageSquareText, Compass } from 'lucide-react';
 import { useRouter, useSearchParams } from "next/navigation";
 import LogoSpinner from "@/components/LogoSpinner";
 import AdminMfaLoginGate, { type AdminMfaStart } from "@/components/security/AdminMfaLoginGate";
 import AccountMfaLoginGate, { type AccountMfaStart } from "@/components/security/AccountMfaLoginGate";
+import DriverGetAppScreen from "@/components/driver/DriverGetAppScreen";
+import ResetSteps from "@/components/auth/ResetSteps";
 import { formatOtpCountdown, getOtpRetryAfterSeconds, getOtpSendErrorMessage } from "@/lib/otpRateLimit";
-
-const COUNTRY_CODES = [
-  // East Africa — primary markets
-  { code: '+255', country: 'TZ', flag: '🇹🇿', label: 'Tanzania' },
-  { code: '+254', country: 'KE', flag: '🇰🇪', label: 'Kenya' },
-  { code: '+256', country: 'UG', flag: '🇺🇬', label: 'Uganda' },
-  { code: '+250', country: 'RW', flag: '🇷🇼', label: 'Rwanda' },
-  // East & Central Africa — expansion
-  { code: '+251', country: 'ET', flag: '🇪🇹', label: 'Ethiopia' },
-  { code: '+257', country: 'BI', flag: '🇧🇮', label: 'Burundi' },
-  { code: '+243', country: 'CD', flag: '🇨🇩', label: 'DR Congo' },
-  { code: '+252', country: 'SO', flag: '🇸🇴', label: 'Somalia' },
-  { code: '+211', country: 'SS', flag: '🇸🇸', label: 'South Sudan' },
-  // Southern Africa
-  { code: '+265', country: 'MW', flag: '🇲🇼', label: 'Malawi' },
-  { code: '+258', country: 'MZ', flag: '🇲🇿', label: 'Mozambique' },
-  { code: '+260', country: 'ZM', flag: '🇿🇲', label: 'Zambia' },
-  { code: '+263', country: 'ZW', flag: '🇿🇼', label: 'Zimbabwe' },
-  { code: '+27',  country: 'ZA', flag: '🇿🇦', label: 'South Africa' },
-  // Indian Ocean & safari circuit
-  { code: '+269', country: 'KM', flag: '🇰🇲', label: 'Comoros' },
-  { code: '+248', country: 'SC', flag: '🇸🇨', label: 'Seychelles' },
-  { code: '+230', country: 'MU', flag: '🇲🇺', label: 'Mauritius' },
-  { code: '+267', country: 'BW', flag: '🇧🇼', label: 'Botswana' },
-  { code: '+264', country: 'NA', flag: '🇳🇦', label: 'Namibia' },
-  { code: '+244', country: 'AO', flag: '🇦🇴', label: 'Angola' },
-  // West & North Africa
-  { code: '+234', country: 'NG', flag: '🇳🇬', label: 'Nigeria' },
-  { code: '+233', country: 'GH', flag: '🇬🇭', label: 'Ghana' },
-  { code: '+221', country: 'SN', flag: '🇸🇳', label: 'Senegal' },
-  { code: '+237', country: 'CM', flag: '🇨🇲', label: 'Cameroon' },
-  { code: '+225', country: 'CI', flag: '🇨🇮', label: "Côte d'Ivoire" },
-  { code: '+249', country: 'SD', flag: '🇸🇩', label: 'Sudan' },
-  { code: '+212', country: 'MA', flag: '🇲🇦', label: 'Morocco' },
-  { code: '+213', country: 'DZ', flag: '🇩🇿', label: 'Algeria' },
-  { code: '+216', country: 'TN', flag: '🇹🇳', label: 'Tunisia' },
-  { code: '+20',  country: 'EG', flag: '🇪🇬', label: 'Egypt' },
-  // Europe — top tourism sources for East Africa
-  { code: '+44',  country: 'GB', flag: '🇬🇧', label: 'United Kingdom' },
-  { code: '+49',  country: 'DE', flag: '🇩🇪', label: 'Germany' },
-  { code: '+33',  country: 'FR', flag: '🇫🇷', label: 'France' },
-  { code: '+39',  country: 'IT', flag: '🇮🇹', label: 'Italy' },
-  { code: '+31',  country: 'NL', flag: '🇳🇱', label: 'Netherlands' },
-  { code: '+34',  country: 'ES', flag: '🇪🇸', label: 'Spain' },
-  { code: '+351', country: 'PT', flag: '🇵🇹', label: 'Portugal' },
-  { code: '+32',  country: 'BE', flag: '🇧🇪', label: 'Belgium' },
-  { code: '+41',  country: 'CH', flag: '🇨🇭', label: 'Switzerland' },
-  { code: '+43',  country: 'AT', flag: '🇦🇹', label: 'Austria' },
-  { code: '+48',  country: 'PL', flag: '🇵🇱', label: 'Poland' },
-  { code: '+420', country: 'CZ', flag: '🇨🇿', label: 'Czechia' },
-  { code: '+353', country: 'IE', flag: '🇮🇪', label: 'Ireland' },
-  { code: '+46',  country: 'SE', flag: '🇸🇪', label: 'Sweden' },
-  { code: '+47',  country: 'NO', flag: '🇳🇴', label: 'Norway' },
-  { code: '+45',  country: 'DK', flag: '🇩🇰', label: 'Denmark' },
-  { code: '+7',   country: 'RU', flag: '🇷🇺', label: 'Russia' },
-  { code: '+380', country: 'UA', flag: '🇺🇦', label: 'Ukraine' },
-  { code: '+90',  country: 'TR', flag: '🇹🇷', label: 'Turkey' },
-  // Middle East
-  { code: '+971', country: 'AE', flag: '🇦🇪', label: 'UAE' },
-  { code: '+972', country: 'IL', flag: '🇮🇱', label: 'Israel' },
-  { code: '+966', country: 'SA', flag: '🇸🇦', label: 'Saudi Arabia' },
-  { code: '+974', country: 'QA', flag: '🇶🇦', label: 'Qatar' },
-  { code: '+968', country: 'OM', flag: '🇴🇲', label: 'Oman' },
-  { code: '+965', country: 'KW', flag: '🇰🇼', label: 'Kuwait' },
-  // Asia-Pacific
-  { code: '+91',  country: 'IN', flag: '🇮🇳', label: 'India' },
-  { code: '+86',  country: 'CN', flag: '🇨🇳', label: 'China' },
-  { code: '+81',  country: 'JP', flag: '🇯🇵', label: 'Japan' },
-  { code: '+82',  country: 'KR', flag: '🇰🇷', label: 'South Korea' },
-  { code: '+65',  country: 'SG', flag: '🇸🇬', label: 'Singapore' },
-  { code: '+60',  country: 'MY', flag: '🇲🇾', label: 'Malaysia' },
-  { code: '+62',  country: 'ID', flag: '🇮🇩', label: 'Indonesia' },
-  { code: '+66',  country: 'TH', flag: '🇹🇭', label: 'Thailand' },
-  { code: '+63',  country: 'PH', flag: '🇵🇭', label: 'Philippines' },
-  { code: '+92',  country: 'PK', flag: '🇵🇰', label: 'Pakistan' },
-  { code: '+61',  country: 'AU', flag: '🇦🇺', label: 'Australia' },
-  { code: '+64',  country: 'NZ', flag: '🇳🇿', label: 'New Zealand' },
-  // Americas
-  { code: '+1',   country: 'US', flag: '🇺🇸', label: 'United States / Canada' },
-  { code: '+52',  country: 'MX', flag: '🇲🇽', label: 'Mexico' },
-  { code: '+55',  country: 'BR', flag: '🇧🇷', label: 'Brazil' },
-  { code: '+54',  country: 'AR', flag: '🇦🇷', label: 'Argentina' },
-] as const;
-
-const PHONE_RULES: Record<string, { min: number; max: number; example: string }> = {
-  '+255': { min: 9, max: 9, example: '712345678' },
-  '+254': { min: 9, max: 9, example: '712345678' },
-  '+256': { min: 9, max: 9, example: '712345678' },
-  '+250': { min: 9, max: 9, example: '788123456' },
-  '+251': { min: 9, max: 9, example: '911234567' },
-  '+257': { min: 8, max: 8, example: '79123456' },
-  '+243': { min: 9, max: 9, example: '991234567' },
-  '+252': { min: 8, max: 9, example: '612345678' },
-  '+211': { min: 9, max: 9, example: '912345678' },
-  '+265': { min: 9, max: 9, example: '991234567' },
-  '+258': { min: 9, max: 9, example: '841234567' },
-  '+260': { min: 9, max: 9, example: '971234567' },
-  '+263': { min: 9, max: 9, example: '771234567' },
-  '+27': { min: 9, max: 9, example: '821234567' },
-  '+234': { min: 10, max: 10, example: '8012345678' },
-  '+233': { min: 9, max: 9, example: '241234567' },
-  '+212': { min: 9, max: 9, example: '612345678' },
-  '+20': { min: 10, max: 10, example: '1012345678' },
-  '+269': { min: 7, max: 7, example: '3212345' },
-  '+248': { min: 7, max: 7, example: '2510123' },
-  '+230': { min: 8, max: 8, example: '52512345' },
-  '+267': { min: 8, max: 8, example: '71123456' },
-  '+264': { min: 9, max: 9, example: '811234567' },
-  '+244': { min: 9, max: 9, example: '923123456' },
-  '+221': { min: 9, max: 9, example: '701234567' },
-  '+237': { min: 9, max: 9, example: '671234567' },
-  '+225': { min: 10, max: 10, example: '0123456789' },
-  '+249': { min: 9, max: 9, example: '911231234' },
-  '+213': { min: 9, max: 9, example: '551234567' },
-  '+216': { min: 8, max: 8, example: '20123456' },
-  '+44': { min: 10, max: 10, example: '7400123456' },
-  '+49': { min: 10, max: 11, example: '15123456789' },
-  '+33': { min: 9, max: 9, example: '612345678' },
-  '+39': { min: 9, max: 10, example: '3123456789' },
-  '+31': { min: 9, max: 9, example: '612345678' },
-  '+34': { min: 9, max: 9, example: '612345678' },
-  '+351': { min: 9, max: 9, example: '912345678' },
-  '+32': { min: 8, max: 9, example: '470123456' },
-  '+41': { min: 9, max: 9, example: '781234567' },
-  '+43': { min: 10, max: 11, example: '6641234567' },
-  '+48': { min: 9, max: 9, example: '512345678' },
-  '+420': { min: 9, max: 9, example: '601123456' },
-  '+353': { min: 9, max: 9, example: '851234567' },
-  '+46': { min: 9, max: 9, example: '701234567' },
-  '+47': { min: 8, max: 8, example: '40612345' },
-  '+45': { min: 8, max: 8, example: '20123456' },
-  '+7': { min: 10, max: 10, example: '9123456789' },
-  '+380': { min: 9, max: 9, example: '501234567' },
-  '+90': { min: 10, max: 10, example: '5012345678' },
-  '+971': { min: 9, max: 9, example: '501234567' },
-  '+972': { min: 9, max: 9, example: '501234567' },
-  '+966': { min: 9, max: 9, example: '512345678' },
-  '+974': { min: 8, max: 8, example: '33123456' },
-  '+968': { min: 8, max: 8, example: '92123456' },
-  '+965': { min: 8, max: 8, example: '50012345' },
-  '+91': { min: 10, max: 10, example: '9876543210' },
-  '+86': { min: 11, max: 11, example: '13800138000' },
-  '+81': { min: 10, max: 10, example: '9012345678' },
-  '+82': { min: 9, max: 10, example: '1012345678' },
-  '+65': { min: 8, max: 8, example: '81234567' },
-  '+60': { min: 9, max: 10, example: '123456789' },
-  '+62': { min: 9, max: 12, example: '81234567890' },
-  '+66': { min: 9, max: 9, example: '812345678' },
-  '+63': { min: 10, max: 10, example: '9171234567' },
-  '+92': { min: 10, max: 10, example: '3001234567' },
-  '+61': { min: 9, max: 9, example: '412345678' },
-  '+64': { min: 8, max: 10, example: '211234567' },
-  '+1': { min: 10, max: 10, example: '2015550123' },
-  '+52': { min: 10, max: 10, example: '5512345678' },
-  '+55': { min: 10, max: 11, example: '11912345678' },
-  '+54': { min: 10, max: 11, example: '91123456789' },
-};
-
-const getPhoneRule = (code: string) => PHONE_RULES[code] || { min: 6, max: 12, example: '123456789' };
-const getPhonePlaceholder = (code: string) => getPhoneRule(code).example;
-const getCountryLabel = (code: string) => COUNTRY_CODES.find((c) => c.code === code)?.label || 'selected country';
-const getPhoneMaxLength = (code: string) => getPhoneRule(code).max;
-const sanitizePhoneInput = (value: string, code: string) => value.replace(/[^0-9]/g, '').slice(0, getPhoneMaxLength(code));
-const isPhoneLengthValid = (value: string, code: string) => {
-  const digits = String(value || '').replace(/[^0-9]/g, '');
-  const { min, max } = getPhoneRule(code);
-  return digits.length >= min && digits.length <= max;
-};
-const getPhoneLengthHint = (code: string) => {
-  const { min, max } = getPhoneRule(code);
-  return min === max ? `Enter ${min} digits for ${getCountryLabel(code)}` : `Enter ${min}-${max} digits for ${getCountryLabel(code)}`;
-};
-
-function CountryCodePicker({ value, onChange, embedded = false }: { value: string; onChange: (v: string) => void; embedded?: boolean }) {
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-  const selected = COUNTRY_CODES.find((c) => c.code === value) ?? COUNTRY_CODES[0];
-
-  const close = useCallback(() => setOpen(false), []);
-
-  useEffect(() => {
-    if (!open) return;
-    const handler = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) close();
-    };
-    document.addEventListener('mousedown', handler);
-    return () => document.removeEventListener('mousedown', handler);
-  }, [open, close]);
-
-  useEffect(() => {
-    if (!open) return;
-    const handler = (e: KeyboardEvent) => { if (e.key === 'Escape') close(); };
-    document.addEventListener('keydown', handler);
-    return () => document.removeEventListener('keydown', handler);
-  }, [open, close]);
-
-  return (
-    <div ref={ref} className={embedded ? "relative h-full flex-shrink-0" : "relative w-[122px] min-w-[122px] flex-shrink-0"}>
-      <button
-        type="button"
-        onClick={() => setOpen((o) => !o)}
-        aria-haspopup="listbox"
-        aria-expanded={open}
-        aria-label={`Country code ${selected.code}`}
-        className={embedded
-          ? "flex h-full items-center gap-1.5 rounded-l-xl border-0 bg-transparent pl-3.5 pr-2.5 text-[14.5px] font-semibold text-slate-800 transition hover:bg-slate-50 focus:outline-none"
-          : "flex w-full items-center justify-between gap-1.5 rounded-xl border-2 border-solid border-slate-200 bg-white px-3 py-2.5 text-sm font-medium text-slate-800 transition-all hover:border-[#02665e]/40 focus:outline-none focus:ring-2 focus:ring-[#02665e]/20 focus:border-[#02665e] shadow-sm"}
-      >
-        <span className="text-base leading-none">{selected.flag}</span>
-        <span>{selected.code}</span>
-        <ChevronDown className={`w-3.5 h-3.5 text-slate-400 transition-transform ${open ? 'rotate-180' : ''}`} />
-      </button>
-      {open && (
-        <div className="absolute top-full left-0 mt-1.5 z-50 min-w-[150px] rounded-xl border border-solid border-slate-200 bg-white ring-1 ring-black/5 shadow-xl overflow-hidden">
-          <div className="max-h-[260px] overflow-y-auto overscroll-contain">
-            {COUNTRY_CODES.map((c) => (
-              <button
-                key={c.code}
-                type="button"
-                onClick={() => { onChange(c.code); close(); }}
-                className={`w-full flex items-center gap-2.5 border-0 px-3.5 py-2 text-sm transition-colors whitespace-nowrap ${
-                  c.code === value
-                    ? 'bg-[#02665e]/10 text-[#02665e] font-semibold'
-                    : 'bg-white text-slate-700 hover:bg-slate-50 hover:text-slate-900'
-                }`}
-              >
-                <span className="text-base leading-none">{c.flag}</span>
-                <span className="font-medium">{c.code}</span>
-                {c.code === value && <Check className="w-3.5 h-3.5 text-[#02665e] flex-shrink-0" />}
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
-    </div>
-  );
-}
+import { CountryCodePicker, joinPhoneByCountry, stripTrunkZero, getPhoneLengthHint, getPhoneMaxLength, getPhonePlaceholder, isPhoneLengthValid, sanitizePhoneInput } from "@/components/auth/phoneCountry";
 
 function useSecondCountdown() {
   const [seconds, setSeconds] = useState(0);
@@ -263,6 +29,50 @@ function useSecondCountdown() {
   }, [seconds]);
 
   return [seconds, setSeconds] as const;
+}
+
+/** Animated header mark for the auth card: sign in walks an arrow into a door,
+ *  register pops a plus beside a person, message pulses while a code is on its way.
+ *  Still for anyone who asked their device for reduced motion. */
+function AuthMarkIcon({ kind }: { kind: 'signin' | 'register' | 'message' }) {
+  return (
+    <span className="relative flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-xl bg-[#02665e]/[0.08] text-[#02665e]" aria-hidden>
+      <style>{`
+        @keyframes nolsafMarkArrow{0%{transform:translateX(-7px);opacity:0}22%{opacity:1}50%,78%{transform:translateX(0);opacity:1}100%{transform:translateX(0);opacity:0}}
+        @keyframes nolsafMarkPlus{0%,12%{transform:scale(0) rotate(-90deg);opacity:0}38%,80%{transform:scale(1) rotate(0);opacity:1}100%{transform:scale(1) rotate(0);opacity:0}}
+        @keyframes nolsafMarkHalo{0%,45%{transform:scale(1);opacity:0}55%{opacity:.45}100%{transform:scale(1.35);opacity:0}}
+        .nolsaf-mark-arrow{animation:nolsafMarkArrow 2.4s cubic-bezier(.22,1,.36,1) infinite}
+        .nolsaf-mark-plus{transform-box:fill-box;transform-origin:center;animation:nolsafMarkPlus 2.4s cubic-bezier(.34,1.56,.64,1) infinite}
+        .nolsaf-mark-halo{animation:nolsafMarkHalo 2.4s ease-out infinite}
+        @media (prefers-reduced-motion: reduce){.nolsaf-mark-arrow,.nolsaf-mark-plus,.nolsaf-mark-halo{animation:none}.nolsaf-mark-halo{opacity:0}}
+      `}</style>
+      <span className="nolsaf-mark-halo absolute inset-0 rounded-xl ring-2 ring-[#02665e]/40" />
+      {kind === 'message' ? (
+        <MessageSquareText className="h-[22px] w-[22px]" strokeWidth={2} />
+      ) : (
+        <svg viewBox="0 0 24 24" className="h-[22px] w-[22px]" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+          {kind === 'signin' ? (
+            <>
+              <path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4" />
+              <g className="nolsaf-mark-arrow">
+                <path d="m10 17 5-5-5-5" />
+                <path d="M15 12H3" />
+              </g>
+            </>
+          ) : (
+            <>
+              <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+              <circle cx="9" cy="7" r="4" />
+              <g className="nolsaf-mark-plus">
+                <path d="M19 8v6" />
+                <path d="M22 11h-6" />
+              </g>
+            </>
+          )}
+        </svg>
+      )}
+    </span>
+  );
 }
 
 export default function RegisterPage() {
@@ -320,14 +130,20 @@ export default function RegisterPage() {
   const [lockoutUntil, setLockoutUntil] = useState<number | null>(null);
   const [lockoutTotalSeconds, setLockoutTotalSeconds] = useState<number>(0);
   const [lockoutRemainingSeconds, setLockoutRemainingSeconds] = useState<number>(0);
-  const [lockoutMessage, setLockoutMessage] = useState<string | null>(null);
+  // The server's lockout text names a fixed duration ("30 minutes") that goes
+  // stale as the timer runs, so the panel shows its own live wording instead.
+  const [, setLockoutMessage] = useState<string | null>(null);
   const [passkeyLoading, setPasskeyLoading] = useState<boolean>(false);
   const [adminMfa, setAdminMfa] = useState<AdminMfaStart | null>(null);
   const [accountMfa, setAccountMfa] = useState<AccountMfaStart | null>(null);
   /** Account has the authenticator on but nothing to verify against: needs a support reset. */
   const [mfaResetNeeded, setMfaResetNeeded] = useState(false);
   const [blockedAccount, setBlockedAccount] = useState<null | { name: string; email?: string | null; caseRef?: string | null; reason: string; nextSteps: string; payoutMessage: string }>(null);
-  
+  const [blockedRefCopied, setBlockedRefCopied] = useState(false);
+  // An approved driver signed in on the website: show the Driver app, no session was made.
+  const [driverAppOnly, setDriverAppOnly] = useState<null | { firstName: string | null }>(null);
+  const isDriverAppOnly = (status: number | undefined, data: any) => status === 403 && data?.code === 'DRIVER_APP_ONLY';
+
   // Returning visitors land on the sign-in method they used last (per browser only).
   useEffect(() => {
     if (roleParam === 'admin') return;
@@ -412,6 +228,10 @@ export default function RegisterPage() {
         credentials: 'include',
       });
       const verifyData = await verifyRes.json().catch(() => ({}));
+      if (isDriverAppOnly(verifyRes.status, verifyData)) {
+        setDriverAppOnly({ firstName: (verifyData as any)?.firstName ?? null });
+        return;
+      }
       if (!verifyRes.ok) {
         const serverError = (verifyData as any)?.error;
         const serverDetails = (verifyData as any)?.details;
@@ -426,7 +246,7 @@ export default function RegisterPage() {
       await redirectAfterAuth((verifyData as any)?.user?.role);
     } catch (e: any) {
       if (e?.name === 'NotAllowedError') {
-        setError('Passkey sign-in was cancelled or no passkey was found on this device. Sign in another way, then add a passkey from your security settings.');
+        setError('No passkey used. Sign in another way, then add one in your security settings.');
       } else {
         setError(e?.message || 'Passkey sign-in failed');
       }
@@ -451,13 +271,7 @@ export default function RegisterPage() {
   const router = useRouter();
   const [visible, setVisible] = useState<boolean>(true);
 
-  const normalizeLoginPhone = (raw: string, code: string = '+255') => {
-    const v = String(raw || '').trim().replace(/[^0-9]/g, '');
-    if (!v) return '';
-    if (String(raw || '').trim().startsWith('+')) return String(raw || '').trim();
-    if (v.startsWith('0')) return `${code}${v.slice(1)}`;
-    return `${code}${v}`;
-  };
+  const normalizeLoginPhone = (raw: string, code: string = '+255') => joinPhoneByCountry(code, raw);
 
   const isLockedOut = lockoutRemainingSeconds > 0;
 
@@ -584,7 +398,7 @@ export default function RegisterPage() {
     try {
       const destination =
         registerMethod === 'phone'
-          ? { phone: `${countryCode}${phone}` }
+          ? { phone: joinPhoneByCountry(countryCode, phone) }
           : { email: registerEmail.trim().toLowerCase() };
       const resp = await fetch('/api/auth/send-otp', {
         method: 'POST',
@@ -625,7 +439,7 @@ export default function RegisterPage() {
     try {
       const destination =
         registerMethod === 'phone'
-          ? { phone: `${countryCode}${phone}` }
+          ? { phone: joinPhoneByCountry(countryCode, phone) }
           : { email: registerEmail.trim().toLowerCase() };
       // Verify OTP with API
       const resp = await fetch('/api/auth/verify-otp', {
@@ -674,233 +488,351 @@ export default function RegisterPage() {
 
   // Register Page
   const renderRegisterPage = () => {
-    return (
-      <div className="w-full flex flex-col bg-white relative box-border">
-        <div className="sticky top-0 z-10 bg-[#02665e] shadow-md">
-          <div className="px-6 py-4">
-            <div className="flex items-center gap-4">
-              <div className="w-10 h-10 rounded-xl bg-white/15 flex items-center justify-center">
-                <UserPlus className="w-5 h-5 text-white" />
+    // Code step: one compact, centered screen in the same family as "Account
+    // created". The destination sits in the heading, so the green "code sent"
+    // banner and the big header are not needed here.
+    if (step === 'otp') {
+      const byEmail = registerMethod === 'email';
+      const destination = byEmail ? registerEmail : `${countryCode} ${stripTrunkZero(phone, countryCode)}`;
+      const canSubmit = !loading && agreed && otp.length === 6;
+      return (
+        <div className="relative box-border flex w-full flex-col items-center bg-white px-6 pb-6 pt-8 text-center sm:px-8">
+          <span className="relative grid h-14 w-14 place-items-center">
+            <span className="absolute inset-0 rounded-full bg-[#02665e]/[0.07]" aria-hidden />
+            <span className="relative grid h-10 w-10 place-items-center rounded-full bg-[#02665e]/[0.12] text-[#02665e]">
+              {byEmail ? <Mail className="h-5 w-5" strokeWidth={1.9} aria-hidden /> : <MessageSquareText className="h-5 w-5" strokeWidth={1.9} aria-hidden />}
+            </span>
+          </span>
+          <h1 className="m-0 mt-3 text-[20px] font-bold leading-tight tracking-tight text-slate-950">
+            {byEmail ? 'Check your email' : 'Check your phone'}
+          </h1>
+          <p className="m-0 mt-1 max-w-[20rem] text-[13px] leading-relaxed text-slate-500">
+            Enter the 6-digit code sent to <span className="font-semibold text-slate-800">{destination}</span>{' '}
+            <button
+              type="button"
+              onClick={() => { setStep('phone'); setOtp(''); setError(null); setSuccess(null); }}
+              className="cursor-pointer border-0 bg-transparent p-0 text-[13px] font-semibold text-[#02665e] hover:underline"
+            >
+              Change
+            </button>
+          </p>
+
+          {/* Sign-up steps: details done, verifying now, profile next. */}
+          <ol className="m-0 mt-5 flex w-full max-w-[18rem] list-none items-center p-0 text-[10.5px] font-semibold" aria-label="Sign-up steps">
+            <li className="flex flex-none items-center gap-1 text-emerald-700">
+              <span className="grid h-4 w-4 place-items-center rounded-full bg-emerald-600 text-white"><Check className="h-2.5 w-2.5" strokeWidth={3.5} aria-hidden /></span>
+              Details
+            </li>
+            <li className="mx-2 h-px flex-1 bg-emerald-300" aria-hidden />
+            <li className="flex flex-none items-center gap-1 text-[#02665e]" aria-current="step">
+              <span className="grid h-4 w-4 place-items-center rounded-full bg-[#02665e] text-[9px] text-white">2</span>
+              Verify
+            </li>
+            <li className="mx-2 h-px flex-1 bg-slate-200" aria-hidden />
+            <li className="flex flex-none items-center gap-1 text-slate-400">
+              <span className="grid h-4 w-4 place-items-center rounded-full bg-slate-200 text-[9px] text-slate-500">3</span>
+              Profile
+            </li>
+          </ol>
+
+          <form
+            className="m-0 mt-5 w-full"
+            noValidate
+            onSubmit={(e) => { e.preventDefault(); if (canSubmit) void verifyOtp(); }}
+          >
+            {error && (
+              <div role="alert" className="mb-3 flex items-start gap-2 rounded-md border border-solid border-rose-200 bg-rose-50 px-3 py-2.5 text-left text-[12.5px] text-rose-800">
+                <AlertCircle className="mt-px h-4 w-4 flex-none text-rose-500" aria-hidden />
+                <span className="min-w-0 flex-1">{error}</span>
               </div>
-              <div className="flex-1">
-                <h1 className="text-xl font-bold text-white">Create Account</h1>
-                <p className="text-xs text-white/70 mt-0.5">Sign up to get started</p>
+            )}
+
+            {/* Six boxes over one real input: typing, paste and SMS autofill
+                all go into the input; the boxes only show it. */}
+            <label htmlFor="register-otp" className="sr-only">6-digit code</label>
+            <div className="relative mx-auto w-full max-w-[19rem]">
+              <div className="grid grid-cols-6 gap-2" aria-hidden>
+                {Array.from({ length: 6 }).map((_, i) => {
+                  const digit = otp[i] ?? '';
+                  const active = i === Math.min(otp.length, 5) && otp.length < 6;
+                  return (
+                    <span
+                      key={i}
+                      className={`grid h-12 place-items-center rounded-md border border-solid font-mono text-[20px] font-semibold text-slate-900 transition-colors ${
+                        active
+                          ? 'border-[#02665e] bg-white shadow-[0_0_0_3px_rgba(2,102,94,0.14)]'
+                          : digit
+                            ? 'border-slate-300 bg-white'
+                            : 'border-slate-300 bg-slate-50'
+                      }`}
+                    >
+                      {digit}
+                    </span>
+                  );
+                })}
               </div>
-              {step !== 'phone' && (
-                <div className="px-2.5 py-1 rounded-md bg-white/15 text-xs font-semibold text-white border border-white/20">
-                  {step === 'otp' ? 'Step 2' : 'Done ✓'}
-                </div>
-              )}
-            </div>
-          </div>
-          <div className="px-6 pb-3">
-            <div className="h-1.5 bg-white/20 rounded-full overflow-hidden">
-              <div 
-                className={`h-full bg-white rounded-full transition-all duration-500 ${step === 'phone' ? 'w-1/3' : step === 'otp' ? 'w-2/3' : 'w-full'}`} 
+              <input
+                id="register-otp"
+                ref={otpRef}
+                type="text"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                value={otp}
+                onChange={(e) => setOtp(e.target.value.replace(/[^0-9]/g, '').slice(0, 6))}
+                maxLength={6}
+                className="absolute inset-0 h-full w-full cursor-text border-0 bg-transparent p-0 text-transparent caret-transparent outline-none"
+                style={{ letterSpacing: '2.4em' }}
               />
             </div>
+
+            <label className="mx-auto mt-4 flex w-fit cursor-pointer items-center gap-2 text-[12.5px] text-slate-600">
+              <input type="checkbox" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} className="sr-only" />
+              <span
+                className={`grid h-4 w-4 flex-none place-items-center rounded border border-solid transition-colors ${agreed ? 'border-[#02665e] bg-[#02665e] text-white' : 'border-slate-400 bg-white'}`}
+                aria-hidden
+              >
+                {agreed ? <Check className="h-3 w-3" strokeWidth={3.5} /> : null}
+              </span>
+              <span>
+                I agree to the{' '}
+                <a
+                  href="/terms"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={(e) => e.stopPropagation()}
+                  className="font-semibold text-[#02665e] hover:underline"
+                >
+                  Terms and Conditions
+                </a>
+              </span>
+            </label>
+
+            <button
+              type="submit"
+              disabled={!canSubmit}
+              aria-busy={loading || undefined}
+              className="mt-4 inline-flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-md border-0 bg-[#02665e] px-4 text-[14.5px] font-semibold text-white transition-colors hover:bg-[#014e47] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#02665e]/25 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              {loading ? (
+                <><span className="h-4 w-4 animate-spin rounded-full border-2 border-solid border-white/40 border-t-white" aria-hidden />Verifying</>
+              ) : 'Verify and continue'}
+            </button>
+
+            <p className="m-0 mt-3 text-[12px] text-slate-400">
+              {countdown > 0 ? (
+                <>Didn&apos;t get it? Resend in <span className="tabular-nums text-slate-500">{formatOtpCountdown(countdown)}</span></>
+              ) : (
+                <>
+                  Didn&apos;t get it?{' '}
+                  <button type="button" onClick={resend} className="cursor-pointer border-0 bg-transparent p-0 text-[12px] font-semibold text-[#02665e] hover:underline">
+                    Send a new code
+                  </button>
+                </>
+              )}
+            </p>
+          </form>
+        </div>
+      );
+    }
+    // Done: a compact success state on its own. The sign-up header, progress
+    // bar and the stale "code sent" banner no longer apply here.
+    if (step === 'done') {
+      return (
+        <div className="relative box-border flex w-full flex-col items-center bg-white px-6 pb-7 pt-8 text-center sm:px-8" role="status" aria-live="polite">
+          <style>{`@keyframes nolsafSlide{0%{transform:translateX(-100%)}100%{transform:translateX(250%)}}`}</style>
+          <span className="relative grid h-14 w-14 place-items-center">
+            <span className="absolute inset-0 rounded-full bg-emerald-500/10" aria-hidden />
+            <span className="relative grid h-10 w-10 place-items-center rounded-full bg-[#02665e] text-white shadow-[0_6px_16px_-6px_rgba(2,102,94,0.7)]">
+              <Check className="h-5 w-5" strokeWidth={3} aria-hidden />
+            </span>
+          </span>
+          <h2 className="m-0 mt-3 text-[20px] font-bold leading-tight tracking-tight text-slate-950">Account created</h2>
+          <p className="m-0 mt-1 text-[13px] text-slate-500">Taking you to set up your profile.</p>
+
+          {/* Where they are: signed up and verified, profile is next. */}
+          <ol className="m-0 mt-5 flex w-full max-w-[18rem] list-none items-center p-0 text-[10.5px] font-semibold" aria-label="Sign-up steps">
+            <li className="flex flex-none items-center gap-1 text-emerald-700">
+              <span className="grid h-4 w-4 place-items-center rounded-full bg-emerald-600 text-white"><Check className="h-2.5 w-2.5" strokeWidth={3.5} aria-hidden /></span>
+              Details
+            </li>
+            <li className="mx-2 h-px flex-1 bg-emerald-300" aria-hidden />
+            <li className="flex flex-none items-center gap-1 text-emerald-700">
+              <span className="grid h-4 w-4 place-items-center rounded-full bg-emerald-600 text-white"><Check className="h-2.5 w-2.5" strokeWidth={3.5} aria-hidden /></span>
+              Verified
+            </li>
+            <li className="mx-2 h-px flex-1 bg-slate-200" aria-hidden />
+            <li className="flex flex-none items-center gap-1 text-[#02665e]" aria-current="step">
+              <span className="grid h-4 w-4 place-items-center rounded-full bg-[#02665e] text-[9px] text-white">3</span>
+              Profile
+            </li>
+          </ol>
+
+          {/* Slim running bar instead of bouncing dots. */}
+          <div className="mt-5 h-1 w-full max-w-[18rem] overflow-hidden rounded-full bg-slate-100" aria-hidden>
+            <div className="h-full w-2/5 rounded-full bg-[#02665e]" style={{ animation: 'nolsafSlide 1.2s ease-in-out infinite' }} />
           </div>
         </div>
+      );
+    }
+    return (
+      <div className="w-full flex flex-col bg-white relative box-border">
+        {/* Header: the same calm white header as sign in, with a slim progress bar */}
+        <div className="px-6 pt-6 sm:px-8">
+          <div className="flex items-center gap-3">
+            <AuthMarkIcon kind="register" />
+            <div className="min-w-0 flex-1">
+              <h1 className="m-0 text-[20px] font-bold leading-tight tracking-tight text-slate-950">Create account</h1>
+              <p className="m-0 mt-0.5 text-[13px] leading-snug text-slate-500">Book stays, drive or list your property.</p>
+            </div>
+          </div>
+          {/* Numbered stepper: you are on step 1, verifying comes next. */}
+          <ol className="m-0 mt-4 flex list-none items-center gap-2.5 p-0" aria-label="Sign-up progress">
+            <li className="flex flex-none items-center gap-2" aria-current="step">
+              <span className="grid h-6 w-6 place-items-center rounded-full bg-[#02665e] text-[11.5px] font-bold text-white shadow-[0_0_0_4px_rgba(2,102,94,0.12)]">1</span>
+              <span className="text-[12.5px] font-semibold text-slate-900">Your details</span>
+            </li>
+            <li className="h-0.5 min-w-[1.5rem] flex-1 overflow-hidden rounded-full bg-slate-200" aria-hidden>
+              <span className="block h-full w-1/2 rounded-full bg-[#02665e]" />
+            </li>
+            <li className="flex flex-none items-center gap-2">
+              <span className="box-border grid h-6 w-6 place-items-center rounded-full border-[1.5px] border-solid border-slate-300 bg-white text-[11.5px] font-bold text-slate-400">2</span>
+              <span className="text-[12.5px] font-semibold text-slate-400">Verify</span>
+            </li>
+          </ol>
+        </div>
 
-        <div className="px-6 py-5">
+        <div className="px-6 pb-5 pt-4 sm:px-8">
           {error && (
-            <div className="mb-4 p-3 bg-red-50 border border-red-200 rounded-xl flex items-start gap-2.5 text-sm text-red-700">
-              <AlertCircle className="w-4 h-4 mt-0.5 flex-shrink-0 text-red-500" />
-              <span className="flex-1">{error}</span>
+            <div role="alert" className="mb-3 flex items-start gap-2 rounded-md border border-solid border-rose-200 bg-rose-50 px-3 py-2 text-[12.5px] leading-snug text-rose-800">
+              <AlertCircle className="mt-px h-3.5 w-3.5 flex-shrink-0 text-rose-500" />
+              <span className="min-w-0 flex-1 break-words">{error}</span>
             </div>
           )}
 
           {success && (
-            <div className="mb-4 p-3 bg-emerald-50 border border-emerald-200 rounded-xl flex items-start gap-2.5 text-sm text-emerald-700">
-              <Check className="w-4 h-4 mt-0.5 flex-shrink-0 text-emerald-500" />
-              <span className="flex-1">{success}</span>
+            <div role="status" className="mb-3 flex items-start gap-2 rounded-md border border-solid border-emerald-200 bg-emerald-50 px-3 py-2 text-[12.5px] leading-snug text-emerald-800">
+              <Check className="mt-px h-3.5 w-3.5 flex-shrink-0 text-emerald-600" />
+              <span className="min-w-0 flex-1 break-words">{success}</span>
             </div>
           )}
 
-          <div className={`space-y-3 transition-opacity duration-300 ${visible ? 'opacity-100' : 'opacity-0'}`}>
+          <div className={`space-y-4 transition-opacity duration-300 ${visible ? 'opacity-100' : 'opacity-0'}`}>
             {step === 'phone' && (
               <>
-                <div
-                  className="grid grid-cols-2 gap-1 rounded-xl border border-slate-200 bg-slate-100 p-1"
-                  aria-label="Choose where to receive your verification code"
-                >
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setRegisterMethod('phone');
-                      setError(null);
-                      setSuccess(null);
-                    }}
-                    aria-pressed={registerMethod === 'phone'}
-                    className={`flex items-center justify-center gap-2 rounded-lg px-3 py-2 text-sm font-semibold transition-colors ${
-                      registerMethod === 'phone'
-                        ? 'bg-[#02665e] text-white shadow-sm'
-                        : 'bg-transparent text-slate-600 hover:bg-white'
-                    }`}
-                  >
-                    <Phone className="h-4 w-4" />
-                    Phone
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setRegisterMethod('email');
-                      setError(null);
-                      setSuccess(null);
-                    }}
-                    aria-pressed={registerMethod === 'email'}
-                    className={`flex items-center justify-center gap-2 rounded-lg px-3 py-2 text-sm font-semibold transition-colors ${
-                      registerMethod === 'email'
-                        ? 'bg-[#02665e] text-white shadow-sm'
-                        : 'bg-transparent text-slate-600 hover:bg-white'
-                    }`}
-                  >
-                    <Mail className="h-4 w-4" />
-                    Email
-                  </button>
+                {/* Where the code goes: a segmented switch */}
+                <div className="grid grid-cols-2 gap-1 rounded-lg bg-slate-100 p-1" role="radiogroup" aria-label="Choose where to receive your verification code">
+                  {([
+                    { key: 'phone', label: 'Phone', Icon: Phone },
+                    { key: 'email', label: 'Email', Icon: Mail },
+                  ] as const).map(({ key, label, Icon }) => {
+                    const on = registerMethod === key;
+                    return (
+                      <button
+                        key={key}
+                        type="button"
+                        role="radio"
+                        aria-checked={on}
+                        onClick={() => {
+                          setRegisterMethod(key);
+                          setError(null);
+                          setSuccess(null);
+                        }}
+                        className={`flex h-8 items-center justify-center gap-1.5 rounded-md border-0 text-[13px] font-semibold [font-family:inherit] transition-colors ${
+                          on ? 'bg-white text-[#02665e] shadow-sm ring-1 ring-slate-200' : 'bg-transparent text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        <Icon className="h-3.5 w-3.5" aria-hidden />
+                        {label}
+                      </button>
+                    );
+                  })}
                 </div>
 
                 {registerMethod === 'phone' ? (
-                <div className="space-y-3 min-w-0">
-                  <label className="block text-sm font-semibold text-slate-700">Phone Number</label>
-                  <div className="flex items-center gap-2 w-full">
-                    <CountryCodePicker value={countryCode} onChange={setCountryCode} />
+                <div className="min-w-0">
+                  <label htmlFor="register-phone" className="mb-1.5 block text-[12.5px] font-semibold text-slate-700">Phone number</label>
+                  <div className="flex h-11 w-full min-w-0 items-stretch rounded-lg border border-solid border-slate-300 bg-white transition hover:border-slate-400 focus-within:border-[#02665e] focus-within:shadow-[0_0_0_4px_rgba(2,102,94,0.12)]">
+                    <CountryCodePicker value={countryCode} onChange={setCountryCode} embedded />
+                    <span className="my-2.5 w-px flex-shrink-0 bg-slate-200" aria-hidden />
                     <input
+                      id="register-phone"
                       type="tel"
+                      inputMode="tel"
+                      autoComplete="tel-national"
                       value={phone}
                       onChange={(e) => setPhone(sanitizePhoneInput(e.target.value, countryCode))}
                       placeholder={getPhonePlaceholder(countryCode)}
                       maxLength={getPhoneMaxLength(countryCode)}
-                      className="flex-1 min-w-0 px-4 py-2.5 text-sm bg-white text-slate-900 border-2 border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#02665e]/20 focus:border-[#02665e] transition-all duration-200 placeholder:text-slate-400 shadow-sm hover:border-slate-300 box-border"
+                      className="box-border h-full min-w-0 flex-1 rounded-r-lg border-0 bg-transparent px-3.5 text-[14px] font-medium tracking-wide text-slate-900 outline-none placeholder:font-normal placeholder:text-slate-400"
                     />
                   </div>
-                  <p className="text-xs text-slate-500 flex items-center gap-1.5">
-                    <span className="w-1 h-1 bg-[#02665e] rounded-full flex-shrink-0" />
-                    <span>We&apos;ll send you a verification code</span>
+                  <p className="m-0 mt-1.5 flex items-center gap-1.5 text-[12px] text-slate-500">
+                    <MessageSquareText className="h-3.5 w-3.5 flex-shrink-0 text-[#02665e]" aria-hidden />
+                    We&apos;ll text you a 6-digit code.
                   </p>
                   {phone.length > 0 && !isPhoneLengthValid(phone, countryCode) ? (
-                    <p className="text-[11px] text-amber-600 font-medium">{getPhoneLengthHint(countryCode)}</p>
+                    <p className="m-0 mt-1 text-[12px] font-medium text-amber-700">{getPhoneLengthHint(countryCode)}</p>
                   ) : null}
                 </div>
                 ) : (
-                  <div className="space-y-3 min-w-0">
-                    <label className="block text-sm font-semibold text-slate-700">Email Address</label>
+                  <div className="min-w-0">
+                    <label htmlFor="register-email" className="mb-1.5 block text-[12.5px] font-semibold text-slate-700">Email address</label>
                     <input
+                      id="register-email"
                       type="email"
                       value={registerEmail}
                       onChange={(e) => setRegisterEmail(e.target.value)}
                       placeholder="you@example.com"
                       autoComplete="email"
-                      className="w-full max-w-full px-4 py-2.5 text-sm bg-white text-slate-900 border-2 border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#02665e]/20 focus:border-[#02665e] transition-all duration-200 placeholder:text-slate-400 shadow-sm hover:border-slate-300 box-border"
+                      className="box-border h-11 w-full max-w-full rounded-lg border border-solid border-slate-300 bg-white px-3.5 text-[14px] text-slate-900 outline-none transition placeholder:text-slate-400 hover:border-slate-400 focus:border-[#02665e] focus:shadow-[0_0_0_4px_rgba(2,102,94,0.12)]"
                     />
-                    <p className="text-xs text-slate-500 flex items-center gap-1.5">
-                      <span className="w-1 h-1 bg-[#02665e] rounded-full flex-shrink-0" />
-                      <span>We&apos;ll email you a verification code</span>
+                    <p className="m-0 mt-1.5 flex items-center gap-1.5 text-[12px] text-slate-500">
+                      <Mail className="h-3.5 w-3.5 flex-shrink-0 text-[#02665e]" aria-hidden />
+                      We&apos;ll email you a 6-digit code.
                     </p>
                     {registerEmail.length > 0 && !isValidEmail(registerEmail) ? (
-                      <p className="text-[11px] text-amber-600 font-medium">Enter a valid email address</p>
+                      <p className="m-0 mt-1 text-[12px] font-medium text-amber-700">Enter a valid email address</p>
                     ) : null}
                   </div>
                 )}
 
-                <div className="space-y-3">
-                  <label className="block text-sm font-semibold text-slate-700">I am a</label>
-                  <div className="grid grid-cols-3 gap-2.5">
-                    {/* Traveller card */}
-                    <button
-                      type="button"
-                      onClick={() => setRole('traveller')}
-                      aria-pressed={role === 'traveller'}
-                      style={role === 'traveller' ? {
-                        backgroundImage: `radial-gradient(circle, rgba(255,255,255,0.18) 1.5px, transparent 1.5px)`,
-                        backgroundSize: '16px 16px'
-                      } : undefined}
-                      className={[
-                        "relative flex flex-col items-start gap-2 rounded-xl border-2 p-4 text-left transition-all duration-200 focus:outline-none overflow-hidden",
-                        role === 'traveller'
-                          ? "border-[#02665e] bg-[#02665e] shadow-lg shadow-[#02665e]/20"
-                          : "border-slate-200 bg-white hover:border-[#02665e]/40 hover:shadow-md",
-                      ].join(" ")}
-                    >
-                      {role === 'traveller' && (
-                        <div className="absolute top-2 right-2">
-                          <div className="h-5 w-5 rounded-full bg-white/25 flex items-center justify-center">
-                            <Check className="w-3 h-3 text-white" strokeWidth={3} />
-                          </div>
-                        </div>
-                      )}
-                      <div className={["h-9 w-9 rounded-lg flex items-center justify-center flex-shrink-0", role === 'traveller' ? "bg-white/20" : "bg-[#02665e]/10"].join(" ")}>
-                        <User className={["w-4 h-4", role === 'traveller' ? "text-white" : "text-[#02665e]"].join(" ")} />
-                      </div>
-                      <div>
-                        <p className={["text-sm font-bold", role === 'traveller' ? "text-white" : "text-slate-800"].join(" ")}>Traveller</p>
-                        <p className={["text-xs mt-0.5 leading-tight", role === 'traveller' ? "text-white/75" : "text-slate-500"].join(" ")}>Book stays &amp; tours</p>
-                      </div>
-                    </button>
-
-                    {/* Driver card */}
-                    <button
-                      type="button"
-                      onClick={() => setRole('driver')}
-                      aria-pressed={role === 'driver'}
-                      style={role === 'driver' ? {
-                        backgroundImage: `radial-gradient(circle, rgba(255,255,255,0.18) 1.5px, transparent 1.5px)`,
-                        backgroundSize: '16px 16px'
-                      } : undefined}
-                      className={[
-                        "relative flex flex-col items-start gap-2 rounded-xl border-2 p-4 text-left transition-all duration-200 focus:outline-none overflow-hidden",
-                        role === 'driver'
-                          ? "border-[#02665e] bg-[#02665e] shadow-lg shadow-[#02665e]/20"
-                          : "border-slate-200 bg-white hover:border-[#02665e]/40 hover:shadow-md",
-                      ].join(" ")}
-                    >
-                      {role === 'driver' && (
-                        <div className="absolute top-2 right-2">
-                          <div className="h-5 w-5 rounded-full bg-white/25 flex items-center justify-center">
-                            <Check className="w-3 h-3 text-white" strokeWidth={3} />
-                          </div>
-                        </div>
-                      )}
-                      <div className={["h-9 w-9 rounded-lg flex items-center justify-center flex-shrink-0", role === 'driver' ? "bg-white/20" : "bg-[#02665e]/10"].join(" ")}>
-                        <Truck className={["w-4 h-4", role === 'driver' ? "text-white" : "text-[#02665e]"].join(" ")} />
-                      </div>
-                      <div>
-                        <p className={["text-sm font-bold", role === 'driver' ? "text-white" : "text-slate-800"].join(" ")}>Driver</p>
-                        <p className={["text-xs mt-0.5 leading-tight", role === 'driver' ? "text-white/75" : "text-slate-500"].join(" ")}>Drive and earn</p>
-                      </div>
-                    </button>
-
-                    {/* Owner card */}
-                    <button
-                      type="button"
-                      onClick={() => setRole('owner')}
-                      aria-pressed={role === 'owner'}
-                      style={role === 'owner' ? {
-                        backgroundImage: `radial-gradient(circle, rgba(255,255,255,0.18) 1.5px, transparent 1.5px)`,
-                        backgroundSize: '16px 16px'
-                      } : undefined}
-                      className={[
-                        "relative flex flex-col items-start gap-2 rounded-xl border-2 p-4 text-left transition-all duration-200 focus:outline-none overflow-hidden",
-                        role === 'owner'
-                          ? "border-[#02665e] bg-[#02665e] shadow-lg shadow-[#02665e]/20"
-                          : "border-slate-200 bg-white hover:border-[#02665e]/40 hover:shadow-md",
-                      ].join(" ")}
-                    >
-                      {role === 'owner' && (
-                        <div className="absolute top-2 right-2">
-                          <div className="h-5 w-5 rounded-full bg-white/25 flex items-center justify-center">
-                            <Check className="w-3 h-3 text-white" strokeWidth={3} />
-                          </div>
-                        </div>
-                      )}
-                      <div className={["h-9 w-9 rounded-lg flex items-center justify-center flex-shrink-0", role === 'owner' ? "bg-white/20" : "bg-[#02665e]/10"].join(" ")}>
-                        <Building2 className={["w-4 h-4", role === 'owner' ? "text-white" : "text-[#02665e]"].join(" ")} />
-                      </div>
-                      <div>
-                        <p className={["text-sm font-bold", role === 'owner' ? "text-white" : "text-slate-800"].join(" ")}>Owner</p>
-                        <p className={["text-xs mt-0.5 leading-tight", role === 'owner' ? "text-white/75" : "text-slate-500"].join(" ")}>List property</p>
-                      </div>
-                    </button>
+                {/* Who is signing up: one radio card per role */}
+                <div>
+                  <p id="register-role-label" className="m-0 mb-1.5 text-[12.5px] font-semibold text-slate-700">I am a</p>
+                  <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-labelledby="register-role-label">
+                    {([
+                      { key: 'traveller', label: 'Traveller', sub: 'Stays and tours', Icon: User },
+                      { key: 'driver', label: 'Driver', sub: 'Drive and earn', Icon: Truck },
+                      { key: 'owner', label: 'Owner', sub: 'List a property', Icon: Building2 },
+                    ] as const).map(({ key, label, sub, Icon }) => {
+                      const on = role === key;
+                      return (
+                        <button
+                          key={key}
+                          type="button"
+                          role="radio"
+                          aria-checked={on}
+                          onClick={() => setRole(key)}
+                          className={`relative flex min-w-0 flex-col items-start gap-1.5 rounded-lg border border-solid px-2.5 py-2.5 text-left [font-family:inherit] transition-all duration-200 focus:outline-none focus-visible:ring-4 focus-visible:ring-[#02665e]/15 ${
+                            on ? 'border-[#02665e] bg-[#02665e]/[0.05] shadow-[0_6px_16px_-10px_rgba(2,102,94,0.55)]' : 'border-slate-200 bg-white hover:-translate-y-px hover:border-slate-300 hover:shadow-sm'
+                          }`}
+                        >
+                          <span
+                            aria-hidden
+                            className={`absolute right-2 top-2 inline-flex h-4 w-4 items-center justify-center rounded-full transition-colors ${on ? 'bg-[#02665e] text-white' : 'border border-solid border-slate-300 bg-white'}`}
+                          >
+                            {on ? <Check className="h-2.5 w-2.5" strokeWidth={3.5} /> : null}
+                          </span>
+                          <span className={`inline-flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-md transition-colors ${on ? 'bg-[#02665e] text-white' : 'bg-[#02665e]/[0.08] text-[#02665e]'}`}>
+                            <Icon className="h-3.5 w-3.5" />
+                          </span>
+                          <span className="min-w-0 max-w-full">
+                            <span className={`block truncate text-[13px] font-semibold ${on ? 'text-[#02665e]' : 'text-slate-900'}`}>{label}</span>
+                            <span className="mt-0.5 block truncate text-[11px] leading-tight text-slate-500">{sub}</span>
+                          </span>
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
 
@@ -913,7 +845,7 @@ export default function RegisterPage() {
                       ? !isPhoneLengthValid(phone, countryCode)
                       : !isValidEmail(registerEmail))
                   }
-                  className="w-full mt-5 px-4 py-2.5 bg-[#02665e] text-white text-sm font-medium rounded-lg hover:bg-[#014e47] transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
+                  className="flex h-11 w-full items-center justify-center gap-2 rounded-lg border-0 bg-[#02665e] px-4 text-[14.5px] font-semibold text-white [font-family:inherit] transition-colors hover:bg-[#014e47] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#02665e]/25 disabled:cursor-not-allowed disabled:bg-[#02665e]/35"
                 >
                   {loading ? (
                     <>
@@ -923,108 +855,15 @@ export default function RegisterPage() {
                   ) : countdown > 0 ? (
                     `Try again in ${formatOtpCountdown(countdown)}`
                   ) : (
-                    registerMethod === 'phone' ? 'Send code by phone' : 'Send code by email'
+                    <>
+                      {registerMethod === 'phone' ? 'Send code by phone' : 'Send code by email'}
+                      <ArrowRight className="h-4 w-4" aria-hidden />
+                    </>
                   )}
                 </button>
               </>
             )}
 
-            {step === 'done' && (
-              <div className="flex flex-col items-center justify-center py-12 gap-6 text-center">
-                <div className="relative flex items-center justify-center">
-                  <div className="absolute w-24 h-24 rounded-full bg-[#02665e]/10 animate-ping" style={{ animationDuration: '1.5s' }} />
-                  <div className="relative w-20 h-20 rounded-full bg-[#02665e]/15 flex items-center justify-center">
-                    <div className="w-14 h-14 rounded-full bg-[#02665e]/25 flex items-center justify-center">
-                      <Check className="w-8 h-8 text-[#02665e]" strokeWidth={2.5} />
-                    </div>
-                  </div>
-                </div>
-                <div className="space-y-2">
-                  <h2 className="text-2xl font-bold text-slate-900 tracking-tight">Account Created!</h2>
-                  <p className="text-sm text-slate-500">Redirecting you to profile setup…</p>
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <span className="w-2 h-2 rounded-full bg-[#02665e] animate-bounce" style={{ animationDelay: '0ms' }} />
-                  <span className="w-2 h-2 rounded-full bg-[#02665e] animate-bounce" style={{ animationDelay: '150ms' }} />
-                  <span className="w-2 h-2 rounded-full bg-[#02665e] animate-bounce" style={{ animationDelay: '300ms' }} />
-                </div>
-              </div>
-            )}
-
-            {step === 'otp' && (
-              <>
-                <div className="space-y-2 min-w-0">
-                  <label className="block text-sm font-semibold text-slate-700">
-                    Enter the code sent to your {registerMethod}
-                  </label>
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    value={otp}
-                    onChange={(e) => setOtp(e.target.value.replace(/[^0-9]/g, ''))}
-                    ref={otpRef}
-                    placeholder="123456"
-                    maxLength={6}
-                    className="w-full max-w-full px-4 py-3 text-xl tracking-[0.35em] text-center font-mono bg-white text-slate-900 border-2 border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#02665e]/20 focus:border-[#02665e] box-border placeholder:text-slate-300 shadow-sm"
-                  />
-                </div>
-
-                <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 hover:border-[#02665e]/30 transition-colors min-w-0">
-                  <label className="flex items-center gap-3 cursor-pointer min-w-0">
-                    <div className="relative flex-shrink-0">
-                      <input
-                        type="checkbox"
-                        checked={agreed}
-                        onChange={(e) => setAgreed(e.target.checked)}
-                        className="sr-only peer"
-                      />
-                      {/* Toggle switch */}
-                      <div className={`w-10 h-6 rounded-full transition-colors duration-200 ${agreed ? 'bg-[#02665e]' : 'bg-slate-300'}`}>
-                        <div className={`absolute top-0.5 left-0.5 w-5 h-5 bg-white rounded-full shadow transition-transform duration-200 ${agreed ? 'translate-x-4' : 'translate-x-0'}`} />
-                      </div>
-                    </div>
-                    <span className="text-xs text-slate-700 leading-relaxed min-w-0 break-words flex-1">
-                      I agree to the{' '}
-                      <a
-                        href="/terms"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="text-[#02665e] hover:underline font-semibold transition-colors"
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        Terms and Conditions
-                      </a>
-                    </span>
-                  </label>
-                </div>
-
-                <div className="flex items-center justify-between gap-3 min-w-0">
-                  <div className="text-xs text-slate-500 min-w-0 flex-shrink-0">
-                    {countdown > 0 ? (
-                      <span className="flex items-center gap-1.5">
-                        <span className="w-1.5 h-1.5 bg-slate-400 rounded-full animate-pulse flex-shrink-0" />
-                        <span className="whitespace-nowrap">Resend in {formatOtpCountdown(countdown)}</span>
-                      </span>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={resend}
-                        className="text-[#02665e] hover:underline font-medium whitespace-nowrap"
-                      >
-                        Resend OTP
-                      </button>
-                    )}
-                  </div>
-                  <button
-                    onClick={verifyOtp}
-                    disabled={loading || !agreed}
-                    className="px-4 py-2.5 bg-[#02665e] text-white text-sm font-semibold rounded-lg hover:bg-[#014e47] transition-colors shadow-[0_0_0_1px_rgba(20,184,166,0.18)] disabled:opacity-50 disabled:cursor-not-allowed flex-shrink-0 box-border"
-                  >
-                    {loading ? 'Verifying...' : 'Continue'}
-                  </button>
-                </div>
-              </>
-            )}
           </div>
         </div>
 
@@ -1035,52 +874,70 @@ export default function RegisterPage() {
   const renderBlockedAccountCard = () => {
     if (!blockedAccount) return null;
 
+    // Same shape as the lockout panel: it takes the form's place, one centered
+    // mark, the facts, then a single way forward. The server sends this for
+    // any suspended account, so the wording is not driver specific.
+    const ref = blockedAccount.caseRef;
+    const mailSubject = encodeURIComponent(ref ? `Account review ${ref}` : 'Account review');
     return (
-      <div className="mb-4 overflow-hidden rounded-2xl border border-red-200 bg-white shadow-lg">
-        <div className="bg-gradient-to-r from-red-600 to-red-500 px-6 py-5 text-center">
-          <div className="mx-auto mb-3 flex h-16 w-16 items-center justify-center rounded-full bg-white/20">
-            <ShieldX className="h-9 w-9 text-white" />
-          </div>
-          <h2 className="text-xl font-bold text-white">Driver Access Revoked</h2>
-          <p className="mt-1 text-sm text-red-100">This account cannot access the NoLSAF driver portal right now.</p>
-        </div>
-        <div className="space-y-4 p-6">
-          <div className="rounded-xl border border-red-100 bg-white p-4">
-            <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-red-500">Account holder</p>
-            <p className="mt-1 text-base font-bold text-slate-900">{blockedAccount.name}</p>
-            {blockedAccount.email ? <p className="mt-1 text-xs text-slate-500">{blockedAccount.email}</p> : null}
-            {blockedAccount.caseRef ? (
-              <div className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2">
-                <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-red-500">Reference Number</p>
-                <p className="mt-1 font-mono text-xs font-bold text-red-800">{blockedAccount.caseRef}</p>
-              </div>
-            ) : null}
-          </div>
-          <div className="flex items-start gap-3 rounded-xl border border-red-200 bg-red-50 p-4">
-            <AlertTriangle className="mt-0.5 h-5 w-5 flex-shrink-0 text-red-500" />
-            <div>
-              <p className="mb-1 text-sm font-medium text-red-800">Why you cannot access this account</p>
-              <p className="text-xs leading-relaxed text-red-700">{blockedAccount.reason}</p>
-            </div>
-          </div>
-          <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
-            <p className="mb-2 text-sm font-medium text-slate-800">What to do next</p>
-            <p className="text-xs leading-relaxed text-slate-600">
-              {blockedAccount.nextSteps}
-              {blockedAccount.caseRef ? ` Use reference number ${blockedAccount.caseRef} when contacting support.` : ''}
-            </p>
-          </div>
-          <div className="rounded-xl border border-amber-200 bg-amber-50 p-4">
-            <p className="mb-1 text-sm font-medium text-amber-900">Payout handling</p>
-            <p className="text-xs leading-relaxed text-amber-800">{blockedAccount.payoutMessage}</p>
-          </div>
-          <a
-            href="mailto:support@nolsaf.com"
-            className="flex w-full items-center justify-center gap-2 rounded-xl bg-red-600 py-2.5 text-sm font-medium text-white no-underline transition-colors hover:bg-red-700 animate-pulse hover:animate-none"
+      <div role="alert" className="flex flex-col items-center py-2 text-center">
+        <span className="relative grid h-[76px] w-[76px] place-items-center">
+          <span className="absolute inset-0 rounded-full border-4 border-solid border-red-100" aria-hidden />
+          <span className="grid h-11 w-11 place-items-center rounded-full bg-red-50 text-red-600">
+            <ShieldX className="h-5 w-5" strokeWidth={2} aria-hidden />
+          </span>
+        </span>
+
+        <p className="m-0 mt-3 text-[13px] font-semibold text-slate-500">Access suspended</p>
+        <p className="m-0 mt-0.5 max-w-[20rem] truncate text-[20px] font-bold leading-tight tracking-tight text-slate-900">
+          {blockedAccount.name}
+        </p>
+        {blockedAccount.email ? (
+          <p className="m-0 mt-0.5 max-w-[20rem] truncate text-[12px] text-slate-400">{blockedAccount.email}</p>
+        ) : null}
+
+        <p className="m-0 mt-3 max-w-[20rem] text-[12.5px] leading-relaxed text-slate-600">{blockedAccount.reason}</p>
+
+        {ref ? (
+          <button
+            type="button"
+            onClick={() => {
+              void navigator.clipboard?.writeText(ref).then(() => {
+                setBlockedRefCopied(true);
+                window.setTimeout(() => setBlockedRefCopied(false), 1800);
+              }).catch(() => {});
+            }}
+            title="Copy reference"
+            className="mt-3 inline-flex cursor-pointer items-center gap-2 rounded-full border border-solid border-slate-200 bg-slate-50 px-3 py-1 text-[11.5px] text-slate-500 transition hover:border-slate-300 hover:bg-white"
           >
-            Contact Support
-          </a>
-        </div>
+            Reference
+            <span className="font-mono font-semibold text-slate-800">{ref}</span>
+            {blockedRefCopied ? (
+              <Check className="h-3.5 w-3.5 text-emerald-600" aria-hidden />
+            ) : (
+              <Copy className="h-3.5 w-3.5 text-slate-400" aria-hidden />
+            )}
+            <span className="sr-only" aria-live="polite">{blockedRefCopied ? 'Copied' : ''}</span>
+          </button>
+        ) : null}
+
+        <p className="m-0 mt-3 max-w-[20rem] text-[11.5px] leading-relaxed text-slate-400">
+          {blockedAccount.nextSteps} {blockedAccount.payoutMessage}
+        </p>
+
+        <a
+          href={`mailto:support@nolsaf.com?subject=${mailSubject}`}
+          className="mt-4 inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-[#02665e] px-5 text-[13px] font-semibold text-white no-underline transition-colors hover:bg-[#014e47]"
+        >
+          <Mail className="h-4 w-4" aria-hidden /> Contact support
+        </a>
+        <button
+          type="button"
+          onClick={() => { setBlockedAccount(null); setError(null); }}
+          className="mt-2.5 cursor-pointer border-0 bg-transparent p-0 text-xs font-semibold text-slate-500 hover:text-slate-800 hover:underline"
+        >
+          Use another account
+        </button>
       </div>
     );
   };
@@ -1134,11 +991,25 @@ export default function RegisterPage() {
 
   // Login Page
   const renderLoginPage = () => {
+    if (driverAppOnly) {
+      return (
+        <div className="px-4 py-6 sm:px-6">
+          <DriverGetAppScreen
+            firstName={driverAppOnly.firstName}
+            secondary={{
+              label: 'Use another account',
+              onClick: () => { setDriverAppOnly(null); setLoginPassword(''); setLoginOtp(''); setLoginSent(false); setError(null); },
+            }}
+          />
+        </div>
+      );
+    }
     if (accountMfa) {
       return <AccountMfaLoginGate initial={accountMfa} onVerified={async (data) => {
         saveAuthToken(data.token);
         await redirectAfterAuth(data.user.role);
-      }} onCancel={() => { setAccountMfa(null); setLoginPassword(''); setLoginOtp(''); setError(null); }} />;
+      }} onCancel={() => { setAccountMfa(null); setLoginPassword(''); setLoginOtp(''); setError(null); }}
+        onDriverAppOnly={(firstName) => { setAccountMfa(null); setLoginPassword(''); setLoginOtp(''); setDriverAppOnly({ firstName }); }} />;
     }
     if (adminMfa) {
       return (
@@ -1158,15 +1029,51 @@ export default function RegisterPage() {
     }
     return (
       <div className="relative flex w-full flex-col bg-white">
-        <div className="px-6 pb-1 pt-7 sm:px-8 md:pt-8">
-          <span className="mb-4 flex h-10 w-10 items-center justify-center rounded-xl bg-white shadow-[0_1px_2px_rgba(15,23,42,0.06)] ring-1 ring-slate-200">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src="/assets/NoLS2025-04.png" alt="NoLSAF" className="h-6 w-6 object-contain" />
-          </span>
-          <h1 className="m-0 text-[24px] font-bold leading-tight tracking-tight text-slate-950">
+        {loginSent && !isLockedOut && !blockedAccount ? (
+          /* Code step: the same centered mark, heading and step line as the sign-up code step. */
+          <div className="flex flex-col items-center px-6 pt-8 text-center sm:px-8">
+            <span className="relative grid h-14 w-14 place-items-center">
+              <span className="absolute inset-0 rounded-full bg-[#02665e]/[0.07]" aria-hidden />
+              <span className="relative grid h-10 w-10 place-items-center rounded-full bg-[#02665e]/[0.12] text-[#02665e]">
+                <MessageSquareText className="h-5 w-5" strokeWidth={1.9} aria-hidden />
+              </span>
+            </span>
+            <h1 className="m-0 mt-3 text-[20px] font-bold leading-tight tracking-tight text-slate-950">Check your phone</h1>
+            <p className="m-0 mt-1 max-w-[20rem] text-[13px] leading-relaxed text-slate-500">
+              Enter the 6-digit code sent to <span className="font-semibold tabular-nums text-slate-800">{maskedLoginPhone}</span>{' '}
+              <button
+                type="button"
+                onClick={() => { setLoginSent(false); setLoginOtp(''); setError(null); }}
+                className="cursor-pointer border-0 bg-transparent p-0 text-[13px] font-semibold text-[#02665e] [font-family:inherit] hover:underline"
+              >
+                Change
+              </button>
+            </p>
+            <ol className="m-0 mt-5 flex w-full max-w-[18rem] list-none items-center p-0 text-[10.5px] font-semibold" aria-label="Sign-in steps">
+              <li className="flex flex-none items-center gap-1 text-emerald-700">
+                <span className="grid h-4 w-4 place-items-center rounded-full bg-emerald-600 text-white"><Check className="h-2.5 w-2.5" strokeWidth={3.5} aria-hidden /></span>
+                Phone
+              </li>
+              <li className="mx-2 h-px flex-1 bg-emerald-300" aria-hidden />
+              <li className="flex flex-none items-center gap-1 text-[#02665e]" aria-current="step">
+                <span className="grid h-4 w-4 place-items-center rounded-full bg-[#02665e] text-[9px] text-white">2</span>
+                Code
+              </li>
+              <li className="mx-2 h-px flex-1 bg-slate-200" aria-hidden />
+              <li className="flex flex-none items-center gap-1 text-slate-400">
+                <span className="grid h-4 w-4 place-items-center rounded-full bg-slate-200 text-[9px] text-slate-500">3</span>
+                Signed in
+              </li>
+            </ol>
+          </div>
+        ) : (
+        <div className="flex items-center gap-3 px-6 pb-0 pt-6 sm:px-8">
+          <AuthMarkIcon kind={loginSent ? 'message' : 'signin'} />
+          <div className="min-w-0">
+          <h1 className="m-0 text-[20px] font-bold leading-tight tracking-tight text-slate-950">
             {loginSent ? 'Check your phone' : 'Sign in'}
           </h1>
-          <p className="m-0 mt-1.5 text-[14px] leading-snug text-slate-500">
+          <p className="m-0 mt-0.5 text-[13px] leading-snug text-slate-500">
             {loginSent
               ? 'Enter the 6-digit code we just sent. It fills in automatically on most phones.'
               : roleParam === 'owner'
@@ -1175,62 +1082,77 @@ export default function RegisterPage() {
                   ? 'Welcome back. Sign in to see your trips.'
                   : 'Welcome back. Good to see you again.'}
           </p>
+          </div>
         </div>
+        )}
 
-        <div className="min-w-0 px-6 pb-6 pt-5 sm:px-8">
+        <div className="min-w-0 px-6 pb-5 pt-4 sm:px-8">
           {renderBlockedAccountCard()}
 
-          {isLockedOut && (
-            <div role="status" aria-live="polite" className="mb-4 rounded-xl border border-amber-200 bg-amber-50 p-4">
-              <div className="flex items-start gap-3">
-                <div className="w-10 h-10 rounded-lg bg-amber-100 flex items-center justify-center" aria-hidden>
-                  <Lock className="w-5 h-5 text-amber-600" />
-                </div>
-                <div className="flex-1 min-w-0">
-                  <div className="text-sm font-semibold text-slate-800">Account temporarily locked</div>
-                  <div className="mt-1 text-xs text-slate-600 leading-relaxed">
-                    {lockoutMessage ?? 'Too many failed login attempts. Please wait before trying again.'}
-                  </div>
-
-                  <div className="mt-3 flex items-center justify-between gap-3">
-                    <div className="text-xs text-slate-500">Time remaining</div>
-                    <div className="font-mono text-sm font-semibold text-amber-800 tabular-nums" aria-live="off">
-                      {formatRemaining(lockoutRemainingSeconds)}
-                    </div>
-                  </div>
-
-                  <div
-                    className="mt-2 h-2 rounded-full bg-amber-200 overflow-hidden"
-                    role="progressbar"
-                    aria-label="Time until you can try again"
-                    aria-valuemin={0}
-                    aria-valuemax={Math.max(1, lockoutTotalSeconds)}
-                    aria-valuenow={lockoutRemainingSeconds}
-                    aria-valuetext={formatRemaining(lockoutRemainingSeconds)}
-                  >
-                    <div
-                      className="h-full bg-amber-500 transition-all duration-500"
-                      style={{
-                        width:
-                          lockoutTotalSeconds > 0
-                            ? `${Math.max(0, Math.min(100, (lockoutRemainingSeconds / lockoutTotalSeconds) * 100))}%`
-                            : '100%',
-                      }}
+          {/* Locked out: every field is disabled anyway, so the countdown takes
+              the form's place instead of stacking a banner on top of it. The
+              form returns by itself when the timer ends. */}
+          {isLockedOut && !blockedAccount && (() => {
+            const fraction = lockoutTotalSeconds > 0 ? Math.max(0, Math.min(1, lockoutRemainingSeconds / lockoutTotalSeconds)) : 1;
+            const radius = 30;
+            const circumference = 2 * Math.PI * radius;
+            return (
+              <div role="status" aria-live="polite" className="flex flex-col items-center py-2 text-center">
+                <div
+                  className="relative grid h-[76px] w-[76px] place-items-center"
+                  role="progressbar"
+                  aria-label="Time until you can try again"
+                  aria-valuemin={0}
+                  aria-valuemax={Math.max(1, lockoutTotalSeconds)}
+                  aria-valuenow={lockoutRemainingSeconds}
+                  aria-valuetext={formatRemaining(lockoutRemainingSeconds)}
+                >
+                  <svg viewBox="0 0 76 76" className="absolute inset-0 h-full w-full -rotate-90" aria-hidden>
+                    <circle cx="38" cy="38" r={radius} fill="none" stroke="#fde68a" strokeWidth="4" />
+                    <circle
+                      cx="38"
+                      cy="38"
+                      r={radius}
+                      fill="none"
+                      stroke="#d97706"
+                      strokeWidth="4"
+                      strokeLinecap="round"
+                      strokeDasharray={circumference}
+                      strokeDashoffset={circumference * (1 - fraction)}
+                      style={{ transition: 'stroke-dashoffset 1s linear' }}
                     />
-                  </div>
-
-                  <div className="mt-2 text-[11px] text-slate-400">
-                    Tip: If you forgot your password, use “Forgot password?” to reset it.
-                  </div>
+                  </svg>
+                  <span className="grid h-11 w-11 place-items-center rounded-full bg-amber-50 text-amber-600">
+                    <Lock className="h-5 w-5" strokeWidth={2} aria-hidden />
+                  </span>
                 </div>
-              </div>
-            </div>
-          )}
 
-          {mfaResetNeeded ? (
-            <div className="mb-4 overflow-hidden rounded-2xl border border-solid border-amber-200 bg-amber-50">
+                <p className="m-0 mt-3 text-[13px] font-semibold text-slate-500">Sign-in paused</p>
+                <p className="m-0 mt-0.5 font-mono text-[28px] font-bold leading-none tracking-tight text-slate-900 tabular-nums" aria-live="off">
+                  {formatRemaining(lockoutRemainingSeconds)}
+                </p>
+                <p className="m-0 mt-2.5 max-w-[19rem] text-[12.5px] leading-relaxed text-slate-500">
+                  Too many failed attempts, so we paused sign-in to protect this account. You can try again when the timer ends.
+                </p>
+
+                <p className="m-0 mt-4 text-xs text-slate-400">
+                  Forgot your password?{' '}
+                  <button
+                    type="button"
+                    onClick={() => setAuthMode('forgot')}
+                    className="cursor-pointer border-0 bg-transparent p-0 text-xs font-semibold text-[#02665e] hover:underline"
+                  >
+                    Reset it
+                  </button>
+                </p>
+              </div>
+            );
+          })()}
+
+          {isLockedOut || blockedAccount ? null : mfaResetNeeded ? (
+            <div className="mb-4 overflow-hidden rounded-lg border border-solid border-amber-200 bg-amber-50">
               <div className="flex items-start gap-3 p-3.5">
-                <span className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-xl bg-amber-400 text-amber-950">
+                <span className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-lg bg-amber-400 text-amber-950">
                   <Shield className="h-[18px] w-[18px]" />
                 </span>
                 <div className="min-w-0 flex-1">
@@ -1253,13 +1175,13 @@ export default function RegisterPage() {
               </div>
             </div>
           ) : error ? (
-            <div id="login-error" role="alert" className="mb-4 flex items-start gap-2.5 rounded-xl border border-solid border-rose-200 bg-rose-50 px-3.5 py-3 text-[13px] leading-snug text-rose-800">
-              <AlertCircle className="mt-px h-4 w-4 flex-shrink-0 text-rose-500" />
+            <div id="login-error" role="alert" className="mb-3 flex items-start gap-2 rounded-md border border-solid border-rose-200 bg-rose-50 px-3 py-2 text-[12.5px] leading-snug text-rose-800">
+              <AlertCircle className="mt-px h-3.5 w-3.5 flex-shrink-0 text-rose-500" />
               <span className="min-w-0 flex-1 break-words">{error}</span>
             </div>
           ) : null}
 
-          <div className={`min-w-0 space-y-4 transition-opacity duration-300 ${visible ? 'opacity-100' : 'opacity-0'}`}>
+          <div className={`min-w-0 space-y-4 transition-opacity duration-300 ${visible ? 'opacity-100' : 'opacity-0'} ${isLockedOut || blockedAccount ? 'hidden' : ''}`}>
             {!loginSent ? (
               <>
 
@@ -1280,7 +1202,7 @@ export default function RegisterPage() {
                   >
                     <div className="min-w-0 space-y-1.5">
                       <label htmlFor="login-phone" className="block text-[12.5px] font-semibold text-slate-700">Phone number</label>
-                      <div className="flex h-12 min-w-0 items-stretch rounded-xl border border-solid border-slate-200 bg-white transition hover:border-slate-300 focus-within:border-[#02665e] focus-within:shadow-[0_0_0_4px_rgba(2,102,94,0.12)]">
+                      <div className="flex h-11 min-w-0 items-stretch rounded-lg border border-solid border-slate-300 bg-white transition hover:border-slate-400 focus-within:border-[#02665e] focus-within:shadow-[0_0_0_4px_rgba(2,102,94,0.12)]">
                         <CountryCodePicker value={loginCountryCode} onChange={setLoginCountryCode} embedded />
                         <span className="my-2.5 w-px flex-shrink-0 bg-slate-200" aria-hidden />
                         <input
@@ -1312,7 +1234,7 @@ export default function RegisterPage() {
                       type="submit"
                       aria-busy={loginLoading || undefined}
                       disabled={loginLoading || loginOtpCountdown > 0 || !isPhoneLengthValid(loginPhone, loginCountryCode)}
-                      className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-xl border-0 bg-gradient-to-b from-[#037a70] to-[#02665e] px-4 text-[15px] font-semibold text-white shadow-[0_10px_22px_-12px_rgba(2,102,94,0.9),inset_0_1px_0_rgba(255,255,255,0.18)] transition hover:from-[#02665e] hover:to-[#014e47] disabled:cursor-not-allowed disabled:opacity-40 disabled:shadow-none"
+                      className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-lg border-0 bg-[#02665e] px-4 text-[14.5px] font-semibold text-white transition hover:bg-[#014e47] disabled:cursor-not-allowed disabled:opacity-40 disabled:shadow-none"
                     >
                       {loginLoading ? (
                         <><span className="h-4 w-4 animate-spin rounded-full border-2 border-solid border-white/40 border-t-white" />Sending code</>
@@ -1327,7 +1249,7 @@ export default function RegisterPage() {
                   <>
                     {/* A real form, so Enter signs in and password managers recognise it. */}
                     <form className="min-w-0 space-y-4" onSubmit={(e) => e.preventDefault()} noValidate>
-                    <div className="space-y-3.5 min-w-0">
+                    <div className="space-y-3 min-w-0">
                       <div className="space-y-1.5 min-w-0">
                         <label htmlFor="login-email" className="block text-[12.5px] font-semibold text-slate-700">Email address</label>
                         <div className="relative">
@@ -1347,7 +1269,7 @@ export default function RegisterPage() {
                             onChange={(e) => setLoginIdentifier(e.target.value)}
                             placeholder="you@example.com"
                             disabled={isLockedOut}
-                            className="box-border h-12 w-full max-w-full rounded-xl border border-solid border-slate-200 bg-white pl-4 text-[15px] text-slate-900 outline-none transition placeholder:text-slate-400 hover:border-slate-300 focus:border-[#02665e] focus:shadow-[0_0_0_4px_rgba(2,102,94,0.12)] disabled:cursor-not-allowed disabled:bg-slate-50 [&:-webkit-autofill]:shadow-[inset_0_0_0_1000px_#ffffff] [&:-webkit-autofill]:[-webkit-text-fill-color:#0f172a] pr-4"
+                            className="box-border h-11 w-full max-w-full rounded-lg border border-solid border-slate-300 bg-white pl-3.5 text-[14px] text-slate-900 outline-none transition placeholder:text-slate-400 hover:border-slate-400 focus:border-[#02665e] focus:shadow-[0_0_0_4px_rgba(2,102,94,0.12)] disabled:cursor-not-allowed disabled:bg-slate-50 [&:-webkit-autofill]:shadow-[inset_0_0_0_1000px_#ffffff] [&:-webkit-autofill]:[-webkit-text-fill-color:#0f172a] pr-4"
                           />
                         </div>
                       </div>
@@ -1381,7 +1303,7 @@ export default function RegisterPage() {
                             aria-invalid={error && !loginPassword ? true : undefined}
                             aria-describedby={[capsLockOn ? 'login-capslock' : '', error ? 'login-error' : ''].filter(Boolean).join(' ') || undefined}
                             disabled={isLockedOut}
-                            className="box-border h-12 w-full max-w-full rounded-xl border border-solid border-slate-200 bg-white pl-4 text-[15px] text-slate-900 outline-none transition placeholder:text-slate-400 hover:border-slate-300 focus:border-[#02665e] focus:shadow-[0_0_0_4px_rgba(2,102,94,0.12)] disabled:cursor-not-allowed disabled:bg-slate-50 [&:-webkit-autofill]:shadow-[inset_0_0_0_1000px_#ffffff] [&:-webkit-autofill]:[-webkit-text-fill-color:#0f172a] pr-12"
+                            className="box-border h-11 w-full max-w-full rounded-lg border border-solid border-slate-300 bg-white pl-3.5 text-[14px] text-slate-900 outline-none transition placeholder:text-slate-400 hover:border-slate-400 focus:border-[#02665e] focus:shadow-[0_0_0_4px_rgba(2,102,94,0.12)] disabled:cursor-not-allowed disabled:bg-slate-50 [&:-webkit-autofill]:shadow-[inset_0_0_0_1000px_#ffffff] [&:-webkit-autofill]:[-webkit-text-fill-color:#0f172a] pr-12"
                           />
                           <button
                             type="button"
@@ -1455,6 +1377,13 @@ export default function RegisterPage() {
                               return;
                             }
 
+                            if (isDriverAppOnly(r.status, data)) {
+                              setLoginPassword('');
+                              setDriverAppOnly({ firstName: (data as any)?.firstName ?? null });
+                              setError(null);
+                              return;
+                            }
+
                             // Enabled authenticator with nothing behind it: explain, do not just shout.
                             if (code === 'MFA_UNAVAILABLE' && r.status === 403) {
                               setMfaResetNeeded(true);
@@ -1499,6 +1428,10 @@ export default function RegisterPage() {
                             return;
                           }
                           saveAuthToken(data.token);
+                          if ((data as any)?.mfaSetupRequired) {
+                            window.location.replace('/account/secure-your-account');
+                            return;
+                          }
                           await redirectAfterAuth((data as any)?.user?.role);
                         } catch (e: any) {
                           setError(e?.message || 'Failed to sign in');
@@ -1508,7 +1441,7 @@ export default function RegisterPage() {
                       }}
                       disabled={loginLoading || isLockedOut}
                       aria-busy={loginLoading || undefined}
-                      className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-xl border-0 bg-[#02665e] px-4 text-[15px] font-semibold text-white shadow-[0_1px_2px_rgba(2,102,94,0.3),inset_0_1px_0_rgba(255,255,255,0.12)] transition-colors hover:bg-[#014e47] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#02665e]/25 disabled:cursor-not-allowed disabled:opacity-40 disabled:shadow-none"
+                      className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-lg border-0 bg-[#02665e] px-4 text-[14.5px] font-semibold text-white transition-colors hover:bg-[#014e47] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#02665e]/25 disabled:cursor-not-allowed disabled:opacity-40 disabled:shadow-none"
                     >
                       {isLockedOut ? (
                         <><Lock className="h-4 w-4" aria-hidden />Locked ({formatRemaining(lockoutRemainingSeconds)})</>
@@ -1523,7 +1456,7 @@ export default function RegisterPage() {
                 )}
                 </div>
 
-                <div className="flex items-center gap-3 pt-1" aria-hidden>
+                <div className="flex items-center gap-3" aria-hidden>
                   <span className="h-px flex-1 bg-slate-200" />
                   <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-500">or</span>
                   <span className="h-px flex-1 bg-slate-200" />
@@ -1534,7 +1467,7 @@ export default function RegisterPage() {
                     type="button"
                     onClick={handlePasskeySignIn}
                     disabled={passkeyLoading || isLockedOut}
-                    className="inline-flex h-11 min-w-0 items-center justify-center gap-2 rounded-xl border border-solid border-slate-200 bg-white px-3 text-[14px] font-semibold text-slate-800 outline-none transition-colors hover:border-slate-300 hover:bg-slate-50 focus-visible:border-[#02665e] focus-visible:shadow-[0_0_0_4px_rgba(2,102,94,0.12)] disabled:cursor-not-allowed disabled:opacity-40"
+                    className="inline-flex h-10 min-w-0 items-center justify-center gap-2 rounded-lg border border-solid border-slate-300 bg-white px-3 text-[13.5px] font-semibold text-slate-800 outline-none transition-colors hover:border-slate-400 hover:bg-slate-50 focus-visible:border-[#02665e] focus-visible:shadow-[0_0_0_4px_rgba(2,102,94,0.12)] disabled:cursor-not-allowed disabled:opacity-40"
                     aria-label="Sign in with a passkey using face, fingerprint or screen lock"
                     aria-busy={passkeyLoading || undefined}
                   >
@@ -1550,7 +1483,7 @@ export default function RegisterPage() {
                       type="button"
                       onClick={() => selectLoginMethod(loginMethod === 'phone' ? 'credentials' : 'phone')}
                       disabled={isLockedOut}
-                      className="order-first inline-flex h-11 min-w-0 items-center justify-center gap-2 rounded-xl border border-solid border-slate-200 bg-white px-3 text-[14px] font-semibold text-slate-800 outline-none transition-colors hover:border-slate-300 hover:bg-slate-50 focus-visible:border-[#02665e] focus-visible:shadow-[0_0_0_4px_rgba(2,102,94,0.12)] disabled:cursor-not-allowed disabled:opacity-40"
+                      className="order-first inline-flex h-10 min-w-0 items-center justify-center gap-2 rounded-lg border border-solid border-slate-300 bg-white px-3 text-[13.5px] font-semibold text-slate-800 outline-none transition-colors hover:border-slate-400 hover:bg-slate-50 focus-visible:border-[#02665e] focus-visible:shadow-[0_0_0_4px_rgba(2,102,94,0.12)] disabled:cursor-not-allowed disabled:opacity-40"
                       aria-label={loginMethod === 'phone' ? 'Sign in with email instead' : 'Sign in with phone instead'}
                     >
                       {loginMethod === 'phone' ? (
@@ -1587,6 +1520,10 @@ export default function RegisterPage() {
                           }
                           if (response.status === 200) {
                             saveAuthToken(response.data?.token);
+                            if (response.data?.mfaSetupRequired) {
+                              window.location.replace('/account/secure-your-account');
+                              return;
+                            }
                             // Auth cookie is set httpOnly by the API; redirect to authenticated area.
                             await redirectAfterAuth(response.data?.user?.role);
                           }
@@ -1595,8 +1532,12 @@ export default function RegisterPage() {
                           if (err?.response?.status === 403 && data?.code === 'ACCOUNT_SUSPENDED' && data?.blockedAccount) {
                             setBlockedAccount(data.blockedAccount);
                             setError(null);
+                          } else if (isDriverAppOnly(err?.response?.status, data)) {
+                            setLoginOtp('');
+                            setDriverAppOnly({ firstName: data?.firstName ?? null });
+                            setError(null);
                           } else {
-                            setError(data?.error || 'That code did not work. Check it and try again.');
+                            setError(data?.code === 'OWNER_PASSKEY_SIGNIN_REQUIRED' ? data.message : (data?.error || 'That code did not work. Check it and try again.'));
                             setTimeout(() => loginOtpInputRef.current?.select(), 50);
                           }
                       } finally {
@@ -1604,8 +1545,32 @@ export default function RegisterPage() {
                       }
                 }}
               >
-                <div className="space-y-1.5 min-w-0">
-                  <label htmlFor="login-otp" className="block text-[12.5px] font-semibold text-slate-700">6-digit code</label>
+                {/* Six boxes over one real input: typing, paste and SMS autofill
+                    all go into the input; the boxes only show it. */}
+                <label htmlFor="login-otp" className="sr-only">6-digit code</label>
+                <div className="relative mx-auto w-full max-w-[19rem]">
+                  <div className="grid grid-cols-6 gap-2" aria-hidden>
+                    {Array.from({ length: 6 }).map((_, i) => {
+                      const digit = loginOtp[i] ?? '';
+                      const active = i === Math.min(loginOtp.length, 5) && loginOtp.length < 6;
+                      return (
+                        <span
+                          key={i}
+                          className={`grid h-12 place-items-center rounded-md border border-solid font-mono text-[20px] font-semibold text-slate-900 transition-colors ${
+                            error
+                              ? 'border-rose-300 bg-rose-50/40'
+                              : active
+                                ? 'border-[#02665e] bg-white shadow-[0_0_0_3px_rgba(2,102,94,0.14)]'
+                                : digit
+                                  ? 'border-slate-300 bg-white'
+                                  : 'border-slate-300 bg-slate-50'
+                          }`}
+                        >
+                          {digit}
+                        </span>
+                      );
+                    })}
+                  </div>
                   <input
                     ref={loginOtpInputRef}
                     id="login-otp"
@@ -1614,38 +1579,28 @@ export default function RegisterPage() {
                     inputMode="numeric"
                     pattern="[0-9]*"
                     value={loginOtp}
-                    onChange={(e) => setLoginOtp(e.target.value.replace(/[^0-9]/g, '').slice(0, 6))}
-                    placeholder="000000"
+                    onChange={(e) => { setLoginOtp(e.target.value.replace(/[^0-9]/g, '').slice(0, 6)); if (error) setError(null); }}
                     maxLength={6}
                     autoComplete="one-time-code"
                     autoFocus
                     required
                     aria-required="true"
                     aria-invalid={error ? true : undefined}
-                    aria-describedby={`login-otp-help${error ? ' login-error' : ''}`}
-                    className="box-border h-14 w-full max-w-full rounded-xl border-2 border-solid border-slate-200 bg-white px-4 text-center font-mono text-[22px] font-bold tracking-[0.4em] text-slate-900 outline-none transition placeholder:text-slate-300 focus:border-[#02665e] focus:shadow-[0_0_0_4px_rgba(2,102,94,0.12)]"
+                    aria-describedby={error ? 'login-error' : undefined}
+                    className="absolute inset-0 h-full w-full cursor-text border-0 bg-transparent p-0 text-transparent caret-transparent outline-none"
+                    style={{ letterSpacing: '2.4em' }}
                   />
-                  <p id="login-otp-help" className="m-0 text-[12px] text-slate-500">
-                    Sent by SMS to <span className="font-semibold text-slate-700 tabular-nums">{maskedLoginPhone}</span>
-                  </p>
                 </div>
-                <div className="flex items-center gap-3 min-w-0">
-                  <button
-                    type="button"
-                    onClick={() => { setLoginSent(false); setLoginOtp(''); setError(null); }}
-                    className="box-border inline-flex h-12 min-w-0 flex-1 items-center justify-center rounded-xl border border-solid border-slate-200 bg-white px-3 text-[14px] font-semibold text-slate-700 transition-colors hover:bg-slate-50"
-                  >
-                    Edit phone
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={loginLoading || loginOtp.length !== 6}
-                    aria-busy={loginLoading || undefined}
-                    className="box-border inline-flex h-12 min-w-0 flex-1 items-center justify-center rounded-xl border-0 bg-gradient-to-b from-[#037a70] to-[#02665e] px-4 text-[14px] font-semibold text-white transition hover:from-[#02665e] hover:to-[#014e47] disabled:cursor-not-allowed disabled:opacity-40"
-                  >
-                    {loginLoading ? 'Verifying...' : 'Verify and sign in'}
-                  </button>
-                </div>
+                <button
+                  type="submit"
+                  disabled={loginLoading || loginOtp.length !== 6}
+                  aria-busy={loginLoading || undefined}
+                  className="inline-flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-md border-0 bg-[#02665e] px-4 text-[14.5px] font-semibold text-white transition-colors [font-family:inherit] hover:bg-[#014e47] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#02665e]/25 disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  {loginLoading ? (
+                    <><span className="h-4 w-4 animate-spin rounded-full border-2 border-solid border-white/40 border-t-white" aria-hidden />Verifying</>
+                  ) : 'Verify and sign in'}
+                </button>
                 <div className="flex items-center justify-center text-[12.5px] text-slate-500" aria-live="polite">
                   {loginOtpCountdown > 0 ? (
                     <span className="tabular-nums">Resend code in {formatOtpCountdown(loginOtpCountdown)}</span>
@@ -1670,6 +1625,8 @@ export default function RegisterPage() {
   };
 
   const renderModeToggleFooter = () => {
+    // The admin security gate is a sign-in in progress, not a place to sign up.
+    if (adminMfa) return null;
     if (authMode === 'register') {
       if (step !== 'phone') return null;
       return (
@@ -1691,7 +1648,7 @@ export default function RegisterPage() {
 
     if (authMode === 'login') {
       return (
-        <div className="shrink-0 border-0 border-t border-solid border-slate-100 bg-slate-50/60 px-6 py-4 sm:px-8">
+        <div className="shrink-0 border-0 border-t border-solid border-slate-100 bg-slate-50/60 px-6 py-3 sm:px-8">
           <div className="flex flex-wrap items-center justify-center gap-2 text-[13px] text-slate-600">
             <span>New to NoLSAF?</span>
             <button
@@ -1729,7 +1686,7 @@ export default function RegisterPage() {
       const resp = await fetch('/api/auth/send-otp', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ phone: `${forgotCountryCode}${forgotPhone}`, role: 'RESET' }),
+        body: JSON.stringify({ phone: joinPhoneByCountry(forgotCountryCode, forgotPhone), role: 'RESET' }),
       });
       const data = await resp.json().catch(() => ({}));
       if (!resp.ok) {
@@ -1764,7 +1721,7 @@ export default function RegisterPage() {
       const resp = await fetch('/api/auth/verify-otp', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ phone: `${forgotCountryCode}${forgotPhone}`, otp: forgotOtp, role: 'RESET' }),
+        body: JSON.stringify({ phone: joinPhoneByCountry(forgotCountryCode, forgotPhone), otp: forgotOtp, role: 'RESET' }),
       });
       if (!resp.ok) {
         const data = await resp.json().catch(() => ({}));
@@ -1820,241 +1777,254 @@ export default function RegisterPage() {
   };
 
   // Forgot Password Page
+  // Same language as the sign-in card: logo tile, plain heading, one input,
+  // one green action, and a quiet way back. No coloured header band.
   const renderForgotPasswordPage = () => {
+    const backToSignIn = () => {
+      setAuthMode('login');
+      setForgotStep('input');
+      setForgotMethod('email');
+      setForgotEmail('');
+      setForgotPhone('');
+      setForgotOtp('');
+      setForgotSent(false);
+      setError(null);
+      setSuccess(null);
+    };
+    const emailInvalid = forgotEmail.length > 0 && !isValidEmail(forgotEmail);
+    const phoneInvalid = forgotPhone.length > 0 && !isPhoneLengthValid(forgotPhone, forgotCountryCode);
+    const primaryBtn =
+      'inline-flex h-12 w-full items-center justify-center gap-2 rounded-lg border-0 bg-[#02665e] px-4 text-[15px] font-semibold text-white transition-colors hover:bg-[#014e47] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#02665e]/25 disabled:cursor-not-allowed disabled:opacity-40';
+    const spinner = <span className="h-4 w-4 animate-spin rounded-full border-2 border-solid border-white/40 border-t-white" aria-hidden />;
+
+    const title =
+      forgotStep === 'sent' && forgotMethod === 'email'
+        ? 'Check your email'
+        : forgotStep === 'otp'
+          ? 'Check your phone'
+          : 'Reset password';
+    const subtitle =
+      forgotStep === 'sent' && forgotMethod === 'email'
+        ? 'If an account uses this email, a reset link is on its way.'
+        : forgotStep === 'otp'
+          ? `Enter the 6-digit code we sent to ${forgotCountryCode} ${stripTrunkZero(forgotPhone, forgotCountryCode)}.`
+          : forgotMethod === 'email'
+            ? "Enter your account email and we'll send you a reset link."
+            : "Enter your phone number and we'll text you a code.";
+
+    // Three steps: find the account here, verify (link or code) here, then
+    // choose the new password on /account/reset-password.
+    const currentStep = forgotStep === 'input' && !forgotSent ? 1 : 2;
+    const HeaderIcon = currentStep === 1 ? KeyRound : forgotMethod === 'email' ? Mail : MessageSquareText;
+
     return (
-      <div className="w-full flex flex-col bg-white relative box-border">
-        <div className="sticky top-0 z-10 bg-[#02665e] shadow-md">
-          <div className="px-6 py-4">
-            <div className="flex items-center gap-4">
-              <button
-                onClick={() => {
-                  setAuthMode('login');
-                  setForgotStep('input');
-                  setForgotMethod('email');
-                  setForgotEmail('');
-                  setForgotPhone('');
-                  setForgotOtp('');
-                  setForgotSent(false);
-                }}
-                className="w-10 h-10 rounded-xl bg-white/15 flex items-center justify-center hover:bg-white/25 transition-colors flex-shrink-0"
-              >
-                <ArrowLeft className="w-5 h-5 text-white" />
-              </button>
-              <div className="flex-1 min-w-0">
-                <h1 className="text-xl font-bold text-white">Reset Password</h1>
-                <p className="text-xs text-white/70 mt-0.5">
-                  {forgotMethod === 'email' ? 'Enter your email to reset' : 'Enter your phone to reset'}
-                </p>
-              </div>
-            </div>
-          </div>
+      <div className="relative flex w-full flex-col bg-white">
+        <div className="flex flex-col items-center px-6 pb-2 pt-8 text-center sm:px-8">
+          <span className="relative grid h-14 w-14 place-items-center">
+            <span className="absolute inset-0 rounded-full bg-[#02665e]/[0.07]" aria-hidden />
+            <span className="relative grid h-10 w-10 place-items-center rounded-full bg-[#02665e]/[0.12] text-[#02665e]">
+              <HeaderIcon className="h-5 w-5" strokeWidth={1.9} aria-hidden />
+            </span>
+          </span>
+          <h1 className="m-0 mt-3 text-[22px] font-bold leading-tight tracking-tight text-slate-950">{title}</h1>
+          <p className="m-0 mt-1.5 max-w-[21rem] text-[13px] leading-relaxed text-slate-500">{subtitle}</p>
+
+          {/* Step tracker: done steps get a tick, the current one is filled. */}
+          <ResetSteps current={currentStep} className="mt-5" />
         </div>
 
-        <div className="px-6 py-4 min-w-0">
+        <div className="min-w-0 px-6 pb-6 pt-5 sm:px-8">
           {error && (
-            <div className="mb-3 p-3 bg-red-50 border border-red-200 rounded-xl flex items-start gap-2.5 text-sm text-red-700">
-              <AlertCircle className="w-4 h-4 mt-0.5 flex-shrink-0 text-red-500" />
-              <span className="flex-1 min-w-0 break-words">{error}</span>
+            <div role="alert" className="mb-4 flex items-start gap-2.5 rounded-lg border border-solid border-rose-200 bg-rose-50 px-3.5 py-3 text-[13px] leading-snug text-rose-800">
+              <AlertCircle className="mt-px h-4 w-4 flex-shrink-0 text-rose-500" aria-hidden />
+              <span className="min-w-0 flex-1 break-words">{error}</span>
             </div>
           )}
 
-          {success && !error && (
-            <div className="mb-3 p-3 bg-emerald-50 border border-emerald-200 rounded-xl flex items-start gap-2.5 text-sm text-emerald-700">
-              <Check className="w-4 h-4 mt-0.5 flex-shrink-0 text-emerald-500" />
-              <span className="flex-1 min-w-0 break-words">{success}</span>
-            </div>
-          )}
-
-          {/* Method Selection */}
+          {/* Method switch: a small centered pill, so it reads as an option of
+              step 1 rather than competing with the step tracker. */}
           {forgotStep === 'input' && !forgotSent && (
-            <div className="mb-4 flex gap-1.5 p-1.5 bg-slate-100 ring-1 ring-slate-200 rounded-xl">
-              <button
-                type="button"
-                onClick={() => setForgotMethod('email')}
-                className={`flex-1 px-3 py-2 text-xs font-semibold rounded-lg transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#02665e]/20 ${
-                  forgotMethod === 'email'
-                    ? 'bg-[#02665e] text-white shadow-sm'
-                    : 'bg-white text-slate-600 hover:text-slate-900 border border-slate-200'
-                }`}
-              >
-                <Mail className="w-3.5 h-3.5 inline-block mr-1.5" />
-                Email
-              </button>
-              <button
-                type="button"
-                onClick={() => setForgotMethod('otp')}
-                className={`flex-1 px-3 py-2 text-xs font-semibold rounded-lg transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#02665e]/20 ${
-                  forgotMethod === 'otp'
-                    ? 'bg-[#02665e] text-white shadow-sm'
-                    : 'bg-white text-slate-600 hover:text-slate-900 border border-slate-200'
-                }`}
-              >
-                <Phone className="w-3.5 h-3.5 inline-block mr-1.5" />
-                OTP
-              </button>
+            <div className="mb-5 flex justify-center">
+              <div role="tablist" aria-label="Reset method" className="inline-flex rounded-full bg-slate-100 p-1">
+                {([
+                  { key: 'email', label: 'Email', icon: Mail },
+                  { key: 'otp', label: 'Phone', icon: Phone },
+                ] as const).map(({ key, label, icon: Icon }) => {
+                  const active = forgotMethod === key;
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => { setForgotMethod(key); setError(null); }}
+                      className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border-0 px-4 py-1.5 text-[12.5px] font-semibold transition ${
+                        active ? 'bg-white text-[#02665e] shadow-[0_1px_3px_rgba(15,23,42,0.12)]' : 'bg-transparent text-slate-500 hover:text-slate-800'
+                      }`}
+                    >
+                      <Icon className="h-3.5 w-3.5" aria-hidden />
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           )}
 
           {forgotStep === 'sent' && forgotMethod === 'email' ? (
-            <div className="space-y-3 min-w-0">
-              <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-xl text-center min-w-0">
-                <Mail className="w-8 h-8 text-emerald-600 mx-auto mb-2" />
-                <h3 className="text-sm font-semibold text-emerald-800 mb-1">Check your email</h3>
-                <p className="text-xs text-emerald-700 break-words">
-                  A reset link has been sent to <span className="font-semibold">{forgotEmail}</span>.
-                </p>
-              </div>
-              <button
-                onClick={() => {
-                  setForgotSent(false);
-                  setForgotEmail('');
-                  setForgotStep('input');
-                }}
-                className="w-full max-w-full px-4 py-2.5 bg-[#02665e] text-white text-sm font-medium rounded-lg hover:bg-[#014e47] transition-colors box-border"
-              >
-                Resend Email
-              </button>
-            </div>
-          ) : forgotStep === 'otp' ? (
-            <div className="space-y-3 min-w-0">
-              <div className="space-y-2 min-w-0">
-                <label className="block text-sm font-semibold text-slate-700">Enter OTP</label>
-                <input
-                  ref={forgotOtpRef}
-                  type="text"
-                  inputMode="numeric"
-                  value={forgotOtp}
-                  onChange={(e) => setForgotOtp(e.target.value.replace(/[^0-9]/g, ''))}
-                  placeholder="123456"
-                  maxLength={6}
-                  className="w-full max-w-full px-4 py-3 text-lg tracking-widest text-center font-mono bg-white text-slate-900 border-2 border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#02665e]/20 focus:border-[#02665e] box-border placeholder:text-slate-300"
-                />
-                <p className="text-xs text-slate-500 text-center">
-                  Code sent to <span className="font-semibold text-slate-700">{forgotCountryCode}{forgotPhone}</span>
-                </p>
-              </div>
-              <div className="flex items-center gap-3 min-w-0">
-                <button
-                  onClick={() => {
-                    setForgotStep('input');
-                    setForgotOtp('');
-                  }}
-                  className="flex-1 min-w-0 px-3 py-2 text-sm font-semibold text-slate-700 border border-slate-200 rounded-xl hover:bg-slate-50 transition-colors box-border"
-                >
-                  Edit phone
-                </button>
-                <button
-                  onClick={verifyForgotOtp}
-                  disabled={forgotLoading || !forgotOtp || forgotOtp.length < 6}
-                  className="flex-1 min-w-0 px-4 py-2.5 bg-[#02665e] text-white text-sm font-medium rounded-lg hover:bg-[#014e47] transition-colors disabled:opacity-50 disabled:cursor-not-allowed box-border"
-                >
-                  {forgotLoading ? 'Verifying...' : 'Verify OTP'}
-                </button>
-              </div>
-              {forgotCountdown > 0 && (
-                <button
-                  type="button"
-                  disabled={true}
-                  className="w-full text-xs text-slate-400 py-1"
-                >
-                  Resend OTP in {formatOtpCountdown(forgotCountdown)}
-                </button>
-              )}
-              {forgotCountdown === 0 && forgotStep === 'otp' && (
-                <button
-                  type="button"
-                  onClick={sendForgotOtp}
-                  className="w-full text-xs font-semibold text-[#02665e] hover:underline py-1"
-                >
-                  Resend OTP
-                </button>
-              )}
-            </div>
-          ) : (
-            <div className="space-y-3 min-w-0">
-              {forgotMethod === 'email' ? (
-                <>
-                  <div className="space-y-2 min-w-0">
-                    <label className="block text-sm font-semibold text-slate-700">Email Address</label>
-                    <input
-                      type="email"
-                      value={forgotEmail}
-                      onChange={(e) => {
-                        setForgotEmail(e.target.value);
-                        setError(null); // Clear error on input change
-                      }}
-                      placeholder="your@email.com"
-                        className={`w-full max-w-full px-4 py-2.5 text-sm bg-white text-slate-900 border-2 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#02665e]/20 box-border transition-all shadow-sm placeholder:text-slate-400 ${
-                        forgotEmail && !isValidEmail(forgotEmail)
-                            ? 'border-red-300 focus:border-red-500'
-                            : 'border-slate-200 focus:border-[#02665e] hover:border-slate-300'
-                      }`}
-                    />
-                    {forgotEmail && !isValidEmail(forgotEmail) && (
-                      <p className="text-xs text-red-600 flex items-center gap-1">
-                        <AlertCircle className="w-3 h-3" />
-                        Please enter a valid email address
-                      </p>
-                    )}
-                  </div>
-                  <button
-                    onClick={sendForgotEmail}
-                    disabled={forgotLoading || !isValidEmail(forgotEmail)}
-                    className={`w-full max-w-full px-4 py-2.5 text-white text-sm font-medium rounded-lg transition-colors box-border ${
-                      forgotLoading || !isValidEmail(forgotEmail)
-                        ? 'bg-slate-300 cursor-not-allowed opacity-60'
-                        : 'bg-[#02665e] hover:bg-[#014e47]'
-                    }`}
-                  >
-                    {forgotLoading ? 'Sending...' : 'Send Reset Link'}
-                  </button>
-                </>
-              ) : (
-                <>
-                  <div className="space-y-2.5 min-w-0">
-                    <label className="block text-sm font-semibold text-slate-700">Phone Number</label>
-                    <div className="flex items-center gap-2 min-w-0">
-                      <CountryCodePicker value={forgotCountryCode} onChange={setForgotCountryCode} />
-                      <input
-                        type="tel"
-                        value={forgotPhone}
-                        onChange={(e) => setForgotPhone(sanitizePhoneInput(e.target.value, forgotCountryCode))}
-                        placeholder={getPhonePlaceholder(forgotCountryCode)}
-                        maxLength={getPhoneMaxLength(forgotCountryCode)}
-                        className="flex-1 min-w-0 px-4 py-2.5 text-sm bg-white text-slate-900 border-2 border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#02665e]/20 focus:border-[#02665e] shadow-sm hover:border-slate-300 placeholder:text-slate-400 box-border"
-                      />
-                    </div>
-                    {forgotPhone.length > 0 && !isPhoneLengthValid(forgotPhone, forgotCountryCode) ? (
-                      <p className="text-[11px] text-amber-600 font-medium">{getPhoneLengthHint(forgotCountryCode)}</p>
-                    ) : null}
-                  </div>
-                  <button
-                    onClick={sendForgotOtp}
-                    disabled={forgotLoading || forgotCountdown > 0 || !isPhoneLengthValid(forgotPhone, forgotCountryCode)}
-                    className="w-full max-w-full px-4 py-2.5 bg-[#02665e] text-white text-sm font-medium rounded-lg hover:bg-[#014e47] transition-colors disabled:opacity-50 disabled:cursor-not-allowed box-border"
-                  >
-                    {forgotLoading ? 'Sending...' : forgotCountdown > 0 ? `Try again in ${formatOtpCountdown(forgotCountdown)}` : 'Send OTP'}
-                  </button>
-                </>
-              )}
+            <div className="flex flex-col items-center py-1 text-center">
+              <span className="inline-flex max-w-full items-center gap-2 rounded-full border border-solid border-slate-200 bg-slate-50 px-3.5 py-1.5 text-[13px] font-semibold text-slate-800">
+                <Mail className="h-3.5 w-3.5 flex-none text-[#02665e]" aria-hidden />
+                <span className="truncate">{forgotEmail}</span>
+              </span>
+              <p className="m-0 mt-3 max-w-[20rem] text-[12.5px] leading-relaxed text-slate-500">
+                Open the link in the email to choose a new password. Check spam if it does not arrive in a few minutes.
+              </p>
               <button
                 type="button"
                 onClick={() => {
-                  setAuthMode('login');
-                  setForgotStep('input');
-                  setForgotMethod('email');
-                  setForgotEmail('');
-                  setForgotPhone('');
-                  setForgotOtp('');
                   setForgotSent(false);
+                  setForgotStep('input');
+                  setSuccess(null);
                 }}
-                className="w-full max-w-full text-sm font-semibold text-slate-500 hover:text-slate-700 py-2.5 flex items-center justify-center gap-2 transition-colors box-border"
+                className="mt-4 cursor-pointer border-0 bg-transparent p-0 text-xs font-semibold text-[#02665e] hover:underline"
               >
-                <ArrowLeft className="w-4 h-4 flex-shrink-0" />
-                <span>Back to Sign In</span>
+                Use a different email or send again
               </button>
             </div>
+          ) : forgotStep === 'otp' ? (
+            <form
+              className="m-0 min-w-0 space-y-4"
+              noValidate
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!forgotLoading && forgotOtp.length === 6) void verifyForgotOtp();
+              }}
+            >
+              <div className="min-w-0 space-y-1.5">
+                <label htmlFor="forgot-otp" className="block text-[12.5px] font-semibold text-slate-700">Verification code</label>
+                <input
+                  id="forgot-otp"
+                  ref={forgotOtpRef}
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  value={forgotOtp}
+                  onChange={(e) => setForgotOtp(e.target.value.replace(/[^0-9]/g, ''))}
+                  placeholder="000000"
+                  maxLength={6}
+                  className="box-border h-12 w-full rounded-lg border border-solid border-slate-300 bg-white px-4 text-center font-mono text-lg tracking-[0.4em] text-slate-900 outline-none transition placeholder:text-slate-300 hover:border-slate-400 focus:border-[#02665e] focus:shadow-[0_0_0_4px_rgba(2,102,94,0.12)]"
+                />
+              </div>
+              <button type="submit" disabled={forgotLoading || forgotOtp.length < 6} aria-busy={forgotLoading || undefined} className={primaryBtn}>
+                {forgotLoading ? <>{spinner}Verifying</> : 'Verify code'}
+              </button>
+              <div className="flex items-center justify-center gap-2 text-xs">
+                <button
+                  type="button"
+                  onClick={() => { setForgotStep('input'); setForgotOtp(''); setError(null); }}
+                  className="cursor-pointer border-0 bg-transparent p-0 font-semibold text-slate-500 hover:text-slate-800 hover:underline"
+                >
+                  Change number
+                </button>
+                <span className="text-slate-300" aria-hidden>&middot;</span>
+                {forgotCountdown > 0 ? (
+                  <span className="text-slate-400">Resend in <span className="tabular-nums">{formatOtpCountdown(forgotCountdown)}</span></span>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={sendForgotOtp}
+                    disabled={forgotLoading}
+                    className="cursor-pointer border-0 bg-transparent p-0 font-semibold text-[#02665e] hover:underline disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    Resend code
+                  </button>
+                )}
+              </div>
+            </form>
+          ) : forgotMethod === 'email' ? (
+            <form
+              className="m-0 min-w-0 space-y-4"
+              noValidate
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!forgotLoading && isValidEmail(forgotEmail)) void sendForgotEmail();
+              }}
+            >
+              <div className="min-w-0 space-y-1.5">
+                <label htmlFor="forgot-email" className="block text-[12.5px] font-semibold text-slate-700">Email address</label>
+                <input
+                  id="forgot-email"
+                  type="email"
+                  value={forgotEmail}
+                  onChange={(e) => { setForgotEmail(e.target.value); setError(null); }}
+                  placeholder="you@example.com"
+                  autoComplete="email"
+                  aria-invalid={emailInvalid || undefined}
+                  className={`box-border h-12 w-full max-w-full rounded-lg border border-solid bg-white px-4 text-[15px] text-slate-900 outline-none transition placeholder:text-slate-400 focus:shadow-[0_0_0_4px_rgba(2,102,94,0.12)] ${
+                    emailInvalid ? 'border-rose-300 focus:border-rose-500' : 'border-slate-300 hover:border-slate-400 focus:border-[#02665e]'
+                  }`}
+                />
+                {emailInvalid && (
+                  <p className="m-0 text-[12px] font-medium text-rose-600">Enter a valid email address.</p>
+                )}
+              </div>
+              <button type="submit" disabled={forgotLoading || !isValidEmail(forgotEmail)} aria-busy={forgotLoading || undefined} className={primaryBtn}>
+                {forgotLoading ? <>{spinner}Sending link</> : 'Send reset link'}
+              </button>
+            </form>
+          ) : (
+            <form
+              className="m-0 min-w-0 space-y-4"
+              noValidate
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!forgotLoading && forgotCountdown === 0 && isPhoneLengthValid(forgotPhone, forgotCountryCode)) void sendForgotOtp();
+              }}
+            >
+              <div className="min-w-0 space-y-1.5">
+                <label htmlFor="forgot-phone" className="block text-[12.5px] font-semibold text-slate-700">Phone number</label>
+                <div className="flex h-12 min-w-0 items-stretch rounded-lg border border-solid border-slate-300 bg-white transition hover:border-slate-400 focus-within:border-[#02665e] focus-within:shadow-[0_0_0_4px_rgba(2,102,94,0.12)]">
+                  <CountryCodePicker value={forgotCountryCode} onChange={setForgotCountryCode} embedded />
+                  <span className="my-2.5 w-px flex-shrink-0 bg-slate-200" aria-hidden />
+                  <input
+                    id="forgot-phone"
+                    type="tel"
+                    value={forgotPhone}
+                    onChange={(e) => setForgotPhone(sanitizePhoneInput(e.target.value, forgotCountryCode))}
+                    placeholder={getPhonePlaceholder(forgotCountryCode)}
+                    maxLength={getPhoneMaxLength(forgotCountryCode)}
+                    autoComplete="tel-national"
+                    inputMode="tel"
+                    aria-invalid={phoneInvalid || undefined}
+                    className="box-border h-full min-w-0 flex-1 rounded-r-xl border-0 bg-transparent px-3.5 text-[15px] font-medium tracking-wide text-slate-900 outline-none placeholder:font-normal placeholder:text-slate-400"
+                  />
+                </div>
+                {phoneInvalid ? (
+                  <p className="m-0 text-[12px] font-medium text-amber-800">{getPhoneLengthHint(forgotCountryCode)}</p>
+                ) : null}
+              </div>
+              <button
+                type="submit"
+                disabled={forgotLoading || forgotCountdown > 0 || !isPhoneLengthValid(forgotPhone, forgotCountryCode)}
+                aria-busy={forgotLoading || undefined}
+                className={primaryBtn}
+              >
+                {forgotLoading ? <>{spinner}Sending code</> : forgotCountdown > 0 ? `Try again in ${formatOtpCountdown(forgotCountdown)}` : 'Send code'}
+              </button>
+            </form>
           )}
+
+          <div className="mt-5 flex justify-center">
+            <button
+              type="button"
+              onClick={backToSignIn}
+              className="inline-flex cursor-pointer items-center gap-1.5 border-0 bg-transparent p-0 text-[13px] font-semibold text-slate-500 transition-colors hover:text-slate-900"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" aria-hidden />
+              Back to sign in
+            </button>
+          </div>
         </div>
       </div>
     );
@@ -2141,7 +2111,7 @@ export default function RegisterPage() {
         id="nolsaf-auth-card"
         className="relative z-10 w-full max-w-[440px]"
       >
-        <div className="overflow-hidden rounded-[26px] bg-white shadow-[0_28px_80px_rgba(0,30,27,0.34)] ring-1 ring-white/40">
+        <div className="overflow-hidden rounded-xl bg-white shadow-[0_24px_64px_-12px_rgba(0,30,27,0.4)] ring-1 ring-white/40">
           <div>
             <div className="flex min-w-0 flex-col bg-white">
               <div className="flex-1">

@@ -159,6 +159,23 @@ export async function updateAccount2fa(token: string, input: { action: "enable" 
   });
 }
 
+/** SMS 2FA uses a dedicated challenge; its code cannot be used in the TOTP endpoint. */
+export async function sendAccountSms2faCode(token: string) {
+  return apiRequest<{ data?: { phoneMasked?: string; expiresAt?: number; cooldownUntil?: number } }>("/api/account/2fa/sms/send", {
+    method: "POST",
+    token,
+    body: {}
+  });
+}
+
+export async function disableAccountSms2fa(token: string, code: string) {
+  return apiRequest<{ ok?: boolean }>("/api/account/2fa/sms/disable", {
+    method: "POST",
+    token,
+    body: { code }
+  });
+}
+
 /** New backup codes replace every old one; the current authenticator code is required. */
 export async function regenerateBackupCodes(token: string, code: string) {
   const res = await apiRequest<{ data?: { backupCodes?: string[] }; backupCodes?: string[] }>("/api/account/2fa/codes/regenerate", {

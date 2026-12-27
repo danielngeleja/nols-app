@@ -48,7 +48,8 @@ beforeAll(async () => {
   process.env.NODE_ENV = "test";
   const mod = await import("../index");
   app = (mod as any).app;
-}, 30000);
+  // Loading the whole API now takes just over 30 s to transform on a cold run.
+}, 120000);
 
 afterEach(() => {
   findUniqueMock.mockReset();

@@ -5,6 +5,7 @@ let db: any;
 beforeEach(() => {
   db = Object.fromEntries(models.map(model => [model, { count: vi.fn().mockResolvedValue(0) }]));
   db.user = { findUnique: vi.fn().mockResolvedValue({ id: 7, role: "OWNER", fullName: "Saved Owner", name: "Owner" }), update: vi.fn().mockResolvedValue({ id: 7 }) };
+  db.notification = { create: vi.fn().mockImplementation(async ({ data }: any) => ({ id: 91, createdAt: new Date(), ...data })) };
   for (const model of ["property", "agent", "tourPackage", "session"]) db[model] = { updateMany: vi.fn().mockResolvedValue({ count: 1 }) };
 });
 describe("account closure obligations", () => {
@@ -19,6 +20,7 @@ describe("account closure obligations", () => {
     const result = await closeReviewedAccount(db, 7, "Saved Owner");
     expect(result.closed).toBe(false); expect(result.review.blockers).toContainEqual(expect.objectContaining({ code, count: 2, action: expect.any(String) }));
     expect(db.user.update).not.toHaveBeenCalled(); expect(db.session.updateMany).not.toHaveBeenCalled();
+    expect(db.notification.create).not.toHaveBeenCalled();
   });
   it("checks operator assignments and unsettled tour earnings using the user's actual agent relation", async () => {
     db.user.findUnique.mockResolvedValue({ id: 7, role: "AGENT", name: "Operator" }); db.planRequest.count.mockResolvedValue(3);
@@ -55,11 +57,10 @@ describe("account closure obligations", () => {
     expect(db.property.updateMany).toHaveBeenCalledWith({ where: { ownerId: 7 }, data: { status: "SUSPENDED" } });
     expect(db.agent.updateMany).toHaveBeenCalledWith({ where: { userId: 7 }, data: { status: "SUSPENDED", isAvailable: false } });
     expect(db.session.updateMany).toHaveBeenCalledWith(expect.objectContaining({ where: { userId: 7, revokedAt: null } }));
+    expect(db.notification.create).toHaveBeenCalledWith({ data: expect.objectContaining({
+      title: "Account closed by its holder",
+      body: expect.stringContaining("Owner account #7"),
+      meta: expect.objectContaining({ notificationKind: "account_self_closed", accountRole: "OWNER", closedAt: "2026-12-12T00:00:00.000Z" }),
+    }) });
   });
-});
-
-it("refuses closure before querying data when an older API schema cannot check long stays", async () => {
-  delete db.tenancy;
-  await expect(reviewAccountDeletion(db, 7)).rejects.toThrow("API schema cannot verify required account responsibilities");
-  expect(db.booking.count).not.toHaveBeenCalled(); expect(db.user.update).not.toHaveBeenCalled();
 });

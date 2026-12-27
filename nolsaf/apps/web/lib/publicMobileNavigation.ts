@@ -1,3 +1,7 @@
+export function isSharedTripPage(pathname: string) {
+  return pathname === "/share/trip" || pathname.startsWith("/share/trip/");
+}
+
 export function hidesPublicMobileNavigation(pathname: string) {
   return (
     pathname.startsWith("/admin") ||
@@ -10,6 +14,7 @@ export function hidesPublicMobileNavigation(pathname: string) {
     pathname === "/account/agent" ||
     pathname.startsWith("/account/agent/") ||
     pathname === "/nrms" ||
-    pathname.startsWith("/nrms/")
+    pathname.startsWith("/nrms/") ||
+    isSharedTripPage(pathname)
   );
 }

@@ -413,9 +413,23 @@ router.get("/", async (req, res) => {
       diamond: filteredDrivers.filter((d) => d.currentLevel === 3).length,
     };
 
+    // The same rules calculateDriverLevel applies, so the admin page can explain them.
+    const { getDriverLevelThresholds } = await import("../lib/business-config.js");
+    const thresholds = await getDriverLevelThresholds();
+    const rules = {
+      gold: { earnings: thresholds.gold, trips: 200, rating: 4.6 },
+      diamond: { earnings: thresholds.diamond, trips: 500, rating: 4.8 },
+      benefits: {
+        1: ["Standard support", "Standard commission rate", "Access to basic features", "Basic trip assignments"],
+        2: ["Priority support", "10% bonus on earnings", "Access to premium features", "Priority trip assignments", "Early access to new features"],
+        3: ["Elite support", "20% bonus on earnings", "Access to all features", "Highest priority assignments", "Exclusive partnerships", "Lifetime benefits", "Brand Ambassador", "Invited to events"],
+      },
+    };
+
     return res.json({
       drivers: filteredDrivers,
       summary,
+      rules,
       total: filteredDrivers.length,
       page: Number(page),
       pageSize: take,

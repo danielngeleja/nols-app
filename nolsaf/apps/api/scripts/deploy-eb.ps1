@@ -46,6 +46,10 @@ $RuntimeArtifacts = @(
         Destination = "$DocsDir\NoLSAF_Operator_Mutual_NDA.md"
     },
     [PSCustomObject]@{
+        Source = "$RepoRoot\docs\NoLSAF_Operator_Mutual_NDA.v1.0.0.md"
+        Destination = "$DocsDir\NoLSAF_Operator_Mutual_NDA.v1.0.0.md"
+    },
+    [PSCustomObject]@{
         Source = "$RepoRoot\docs\NoLSAF_Operator_Mutual_NDA.fields.json"
         Destination = "$DocsDir\NoLSAF_Operator_Mutual_NDA.fields.json"
     }
@@ -235,6 +239,12 @@ try {
         }
     }
     Write-Host "   Bundle contains $($compiledJavaScript.Count) production JavaScript files with adjacent source maps."
+
+    # The EB CLI's actual Windows source packaging must exclude local
+    # node_modules. Otherwise EB skips npm install, even when the lock and
+    # manifest correctly declare Prisma as a production dependency.
+    python "$ApiDir\scripts\validate-eb-archive.py" $ApiDir
+    Assert-CommandSucceeded "Validating EB source archive"
 
     if ($ValidateOnly) {
         Write-Host "`n-- ValidateOnly selected; skipping Elastic Beanstalk deployment."

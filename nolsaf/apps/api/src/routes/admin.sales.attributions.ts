@@ -13,12 +13,23 @@ import { requireAdminFinanceGrant } from "../middleware/financeGrant.js";
 import { limitSalesAdminRead, limitSalesAdminWrite } from "../middleware/rateLimit.js";
 import { notifyUser } from "../lib/notifications.js";
 import { sanitizeText } from "../lib/sanitize.js";
+import { loadPartnerIdentity, partnerOwnsPropertyReason } from "../lib/salesSelfDealing.js";
+import { loadPropertiesListedAt, loadPropertyListedAt, marketplaceListingCheck } from "../lib/salesListingHistory.js";
+import { serializeVisit, visitSelect } from "../lib/salesVisitView.js";
+import {
+  deliverOwnerConfirmationNotices,
+  latestOwnerConfirmation,
+  requestOwnerConfirmations,
+  type OwnerConfirmationNotice,
+} from "../lib/salesOwnerConfirmation.js";
 import {
   attributionCommissionStart,
   canActivateAttribution,
   canReassignAttribution,
   canRevokeAttribution,
   currentAttributionContract,
+  nrmsActivationCheck,
+  nrmsLapsesAt,
   requestedAttributionProducts,
 } from "../lib/salesAttribution.js";
 import {
@@ -60,6 +71,8 @@ const approveSchema = z.object({
   propertyId: z.coerce.number().int().positive(),
   reason,
   duplicateDecision: z.enum(["CLEAR", "MATCH"]).optional(),
+  /** Marketplace claim on a property that was live before the lead: only with proof, in the reason. */
+  listedBeforeOverride: z.boolean().optional(),
 }).strict();
 const rejectSchema = z.object({
   reason,
@@ -81,6 +94,17 @@ const attributionListSchema = z.object({
   q: z.string().trim().max(120).optional(),
 });
 const actionSchema = z.object({ reason }).strict();
+/**
+ * Activation normally needs the owner's "yes". When the owner never answered
+ * (expired) or the attribution predates owner confirmation, an administrator
+ * may override with the finance grant and a written reason, recorded in audit.
+ */
+/**
+ * An NRMS claim also needs NRMS switched on for the property. When NRMS was
+ * already on before the partner registered the lead, only `nrmsOverride` with
+ * the written reason activates it (lib/salesAttribution.ts, "NRMS adoption").
+ */
+const activateSchema = z.object({ reason, ownerOverride: z.boolean().optional(), nrmsOverride: z.boolean().optional() }).strict();
 const reassignSchema = z.object({
   salesPartnerId: z.coerce.number().int().positive(),
   leadId: z.coerce.number().int().positive().nullable().optional(),
@@ -185,7 +209,42 @@ router.get("/leads/conversion-requests", limitSalesAdminRead, asyncHandler(async
       },
     }),
   ]);
-  res.json({ total, page, pageSize, leads });
+  // Visit evidence for each request: how many check-ins, how many need review.
+  const leadIds = leads.map((lead: any) => lead.id);
+  const visitRows = leadIds.length
+    ? await db.salesLeadVisit.groupBy({ by: ["leadId", "status"], where: { leadId: { in: leadIds } }, _count: { _all: true } })
+    : [];
+  const visitsByLead = new Map<number, { verified: number; flagged: number }>();
+  for (const row of visitRows) {
+    const entry = visitsByLead.get(row.leadId) ?? { verified: 0, flagged: 0 };
+    if (row.status === "VERIFIED") entry.verified += row._count._all;
+    else entry.flagged += row._count._all;
+    visitsByLead.set(row.leadId, entry);
+  }
+  // Listed by the partner for the owner: the property to bind is already known.
+  // Looked up apart so the queue never depends on the assisted-listing table.
+  const assistedByLead = new Map<number, any>();
+  if (leadIds.length) {
+    try {
+      const rows = await db.salesAssistedListing.findMany({
+        where: { leadId: { in: leadIds } },
+        select: { leadId: true, propertyId: true, status: true, property: { select: { title: true, status: true } } },
+      });
+      for (const row of rows) assistedByLead.set(row.leadId, { propertyId: row.propertyId, status: row.status, property: row.property });
+    } catch {
+      // Not migrated yet: no assisted hints.
+    }
+  }
+  res.json({
+    total,
+    page,
+    pageSize,
+    leads: leads.map((lead: any) => ({
+      ...lead,
+      visitSummary: visitsByLead.get(lead.id) ?? { verified: 0, flagged: 0 },
+      assistedListing: assistedByLead.get(lead.id) ?? null,
+    })),
+  });
 }));
 
 /** Narrow existing-property lookup used while binding a conversion. */
@@ -226,7 +285,10 @@ router.get("/properties/search", limitSalesAdminRead, asyncHandler(async (req: A
       },
     },
   });
-  res.json({ properties });
+  const listedAt = await loadPropertiesListedAt(db, properties.map((property: any) => property.id));
+  res.json({
+    properties: properties.map((property: any) => ({ ...property, listedAt: listedAt.get(property.id) ?? null })),
+  });
 }));
 
 /** POST /api/admin/sales/leads/:id/approve-conversion */
@@ -249,6 +311,7 @@ router.post("/leads/:id/approve-conversion", limitSalesAdminWrite, asyncHandler(
           proposedProduct: true,
           status: true,
           duplicateReviewStatus: true,
+          createdAt: true,
           salesPartner: {
             select: {
               id: true,
@@ -283,7 +346,23 @@ router.post("/leads/:id/approve-conversion", limitSalesAdminWrite, asyncHandler(
         select: { id: true, title: true, status: true },
       });
       if (!property) throw new AttributionNotFoundError("Property not found");
+      // A partner cannot be credited for their own property.
+      const identity = await loadPartnerIdentity(tx, lead.salesPartnerId);
+      const ownsReason = identity ? await partnerOwnsPropertyReason(tx, identity, property.id) : null;
+      if (ownsReason) throw new AttributionConflictError(`${ownsReason} A partner cannot earn from their own property.`);
       const products = requestedAttributionProducts(lead.proposedProduct);
+      // A property already public before the lead was visible to anyone:
+      // copying it into a lead proves nothing about who brought it.
+      let listing: { check: string; listedAt: Date | null } | null = null;
+      if (products.includes("MARKETPLACE")) {
+        const listedAt = await loadPropertyListedAt(tx, property.id);
+        listing = { check: marketplaceListingCheck({ listedAt, claimedAt: lead.createdAt }), listedAt };
+        if (listing.check === "LISTED_BEFORE_CLAIM" && input.listedBeforeOverride !== true) {
+          throw new AttributionConflictError(
+            `This property was already live on NoLSAF on ${listedAt!.toISOString().slice(0, 10)}, before this partner registered the lead on ${new Date(lead.createdAt).toISOString().slice(0, 10)}, so the listing alone does not show they brought it. Reject the request, or tick the override and give the proof in the reason. The owner will then have to confirm the partner themselves.`,
+          );
+        }
+      }
       const existing = await tx.propertySalesAttribution.findMany({
         where: { propertyId: property.id, productType: { in: products } },
         select: {
@@ -294,15 +373,48 @@ router.post("/leads/:id/approve-conversion", limitSalesAdminWrite, asyncHandler(
           salesPartner: { select: { agentCode: true } },
         },
       });
-      if (existing.length) {
-        const labels = existing.map((item: any) => `${item.productType} (${item.salesPartner.agentCode}, ${item.status})`);
+      // A lapsed NRMS claim no longer holds the property: the new claim takes
+      // its row over in place (one row per property and product). Anything else
+      // still needs the explicit reassignment workflow.
+      const held = existing.filter((item: any) => item.status !== "LAPSED");
+      if (held.length) {
+        const labels = held.map((item: any) => `${item.productType} (${item.salesPartner.agentCode}, ${item.status})`);
         throw new AttributionConflictError(
           `Property attribution already exists for ${labels.join(", ")}. Use the explicit reassignment workflow.`,
         );
       }
+      const lapsedByProduct = new Map<string, any>(existing.map((item: any) => [item.productType, item]));
 
+      const attributionSelect = { id: true, propertyId: true, salesPartnerId: true, productType: true, status: true, verifiedAt: true };
       const attributions: any[] = [];
+      const takenOver: Array<{ id: number; productType: string; fromPartnerId: number }> = [];
       for (const productType of products) {
+        const lapsed = lapsedByProduct.get(productType);
+        if (lapsed) {
+          const moved = await tx.propertySalesAttribution.updateMany({
+            where: { id: lapsed.id, status: "LAPSED" },
+            data: {
+              salesPartnerId: lead.salesPartnerId,
+              leadId: lead.id,
+              contractId: contract.id,
+              status: "VERIFIED",
+              attributedAt: now,
+              verifiedAt: now,
+              verifiedById: req.user!.id,
+              commissionStartsAt: null,
+              commissionEndsAt: null,
+              reassignedAt: now,
+              reassignedToPartnerId: lead.salesPartnerId,
+              revokedAt: null,
+              disputeReason: null,
+              notes: input.reason,
+            },
+          });
+          if (moved.count !== 1) throw new AttributionConflictError("The lapsed claim on this property was changed by another administrator");
+          takenOver.push({ id: lapsed.id, productType, fromPartnerId: lapsed.salesPartnerId });
+          attributions.push(await tx.propertySalesAttribution.findUnique({ where: { id: lapsed.id }, select: attributionSelect }));
+          continue;
+        }
         attributions.push(await tx.propertySalesAttribution.create({
           data: {
             propertyId: property.id,
@@ -315,14 +427,7 @@ router.post("/leads/:id/approve-conversion", limitSalesAdminWrite, asyncHandler(
             verifiedById: req.user!.id,
             notes: input.reason,
           },
-          select: {
-            id: true,
-            propertyId: true,
-            salesPartnerId: true,
-            productType: true,
-            status: true,
-            verifiedAt: true,
-          },
+          select: attributionSelect,
         }));
       }
       const updated = await tx.salesLead.updateMany({
@@ -357,12 +462,20 @@ router.post("/leads/:id/approve-conversion", limitSalesAdminWrite, asyncHandler(
             propertyId: property.id,
             attributionIds: attributions.map((item: any) => item.id),
             products,
+            ...(takenOver.length ? { takenOverLapsedClaims: takenOver } : {}),
+            ...(listing ? {
+              listingCheck: listing.check,
+              listedAt: listing.listedAt,
+              listedBeforeOverride: listing.check === "LISTED_BEFORE_CLAIM",
+            } : {}),
             reason: input.reason,
           }),
       });
-      return { lead, property, contract, attributions };
+      const ownerNotices = await requestOwnerConfirmations(tx, attributions.map((item: any) => item.id), now);
+      return { lead, property, contract, attributions, ownerNotices };
     });
 
+    await deliverOwnerConfirmationNotices(result.ownerNotices);
     await notifyUser(result.lead.salesPartner.userId, "sales_partner_attribution_verified", {
       propertyName: result.property.title,
       productType: result.attributions.map((item: any) => item.productType).join(" and "),
@@ -450,6 +563,41 @@ router.post("/leads/:id/reject-conversion", limitSalesAdminWrite, asyncHandler(a
   return res.json({ ok: true, lead: { id, status: input.returnStatus } });
 }));
 
+/** GET /api/admin/sales/leads/:id/visits: the partner's check-ins on a lead, with evidence. */
+router.get("/leads/:id/visits", limitSalesAdminRead, asyncHandler(async (req: AuthedRequest, res: Response) => {
+  const params = idParams.safeParse(req.params);
+  if (invalid(res, params)) return;
+  const visits = await db.salesLeadVisit.findMany({
+    where: { leadId: params.data!.id },
+    orderBy: { receivedAt: "desc" },
+    take: 100,
+    select: visitSelect,
+  });
+  res.setHeader("Cache-Control", "no-store");
+  res.json({ visits: visits.map(serializeVisit) });
+}));
+
+/** POST /api/admin/sales/visits/:id/review: record that a flagged visit was looked at, and what was decided. */
+router.post("/visits/:id/review", limitSalesAdminWrite, asyncHandler(async (req: AuthedRequest, res: Response) => {
+  const params = idParams.safeParse(req.params);
+  const parsed = actionSchema.safeParse(req.body);
+  if (invalid(res, params) || invalid(res, parsed)) return;
+  const id = params.data!.id;
+  const now = new Date();
+  const changed = await db.salesLeadVisit.updateMany({
+    where: { id, reviewedAt: null },
+    data: { reviewedAt: now, reviewedById: req.user!.id, reviewNote: parsed.data!.reason },
+  });
+  if (changed.count !== 1) {
+    const exists = await db.salesLeadVisit.findUnique({ where: { id }, select: { id: true } });
+    return res.status(exists ? 409 : 404).json({ error: exists ? "This visit was already reviewed" : "Visit not found" });
+  }
+  await db.auditLog.create({
+    data: auditData(req, "SALES_LEAD_VISIT_REVIEW", "SALES_LEAD_VISIT", id, null, { reviewedAt: now, note: parsed.data!.reason }),
+  });
+  res.json({ ok: true, visit: { id, reviewedAt: now } });
+}));
+
 /** GET /api/admin/sales/attributions */
 router.get("/attributions", limitSalesAdminRead, asyncHandler(async (req: AuthedRequest, res: Response) => {
   const parsed = attributionListSchema.safeParse(req.query);
@@ -482,21 +630,47 @@ router.get("/attributions", limitSalesAdminRead, asyncHandler(async (req: Authed
         commissionEndsAt: true,
         reassignedAt: true,
         revokedAt: true,
-        property: { select: { id: true, title: true, status: true } },
+        disputeReason: true,
+        lead: { select: { createdAt: true } },
+        property: { select: { id: true, title: true, status: true, nrmsActivatedAt: true } },
         salesPartner: {
           select: { id: true, agentCode: true, status: true, user: { select: { name: true, email: true } } },
         },
         contract: { select: { id: true, contractNumber: true, status: true, expiresAt: true } },
+        ownerConfirmations: {
+          orderBy: { id: "desc" },
+          take: 1,
+          select: { status: true, expiresAt: true, respondedAt: true, responseNote: true, contactChannel: true },
+        },
       },
     }),
   ]);
-  res.json({ total, page, pageSize, attributions });
+  res.json({
+    total,
+    page,
+    pageSize,
+    attributions: attributions.map(({ ownerConfirmations, lead, ...item }: any) => {
+      const switchedOnAt = item.property?.nrmsActivatedAt ?? null;
+      return {
+        ...item,
+        ownerConfirmation: ownerConfirmations?.[0] ?? null,
+        // NRMS claims only: is NRMS on, did it start before the claim, and when an unadopted claim lapses.
+        nrms: item.productType === "NRMS"
+          ? {
+              switchedOnAt,
+              check: nrmsActivationCheck({ nrmsActivatedAt: switchedOnAt, claimedAt: lead?.createdAt ?? item.attributedAt }),
+              lapsesAt: nrmsLapsesAt(item, switchedOnAt),
+            }
+          : null,
+      };
+    }),
+  });
 }));
 
 /** POST /api/admin/sales/attributions/:id/activate */
 router.post("/attributions/:id/activate", limitSalesAdminWrite, requireAdminFinanceGrant, asyncHandler(async (req: AuthedRequest, res: Response) => {
   const params = idParams.safeParse(req.params);
-  const parsed = actionSchema.safeParse(req.body);
+  const parsed = activateSchema.safeParse(req.body);
   if (invalid(res, params) || invalid(res, parsed)) return;
   const id = params.data!.id;
   const input = parsed.data!;
@@ -510,7 +684,10 @@ router.post("/attributions/:id/activate", limitSalesAdminWrite, requireAdminFina
         propertyId: true,
         productType: true,
         salesPartnerId: true,
-        property: { select: { title: true } },
+        attributedAt: true,
+        verifiedAt: true,
+        lead: { select: { createdAt: true } },
+        property: { select: { title: true, nrmsActivatedAt: true } },
         salesPartner: {
           select: {
             userId: true,
@@ -530,8 +707,57 @@ router.post("/attributions/:id/activate", limitSalesAdminWrite, requireAdminFina
     if (!canActivateAttribution(attribution.status)) {
       throw new AttributionConflictError("Only a VERIFIED attribution can be activated");
     }
+    // An NRMS claim earns only from NRMS the partner actually brought.
+    let nrmsCheck: string | null = null;
+    if (attribution.productType === "NRMS") {
+      nrmsCheck = nrmsActivationCheck({
+        nrmsActivatedAt: attribution.property?.nrmsActivatedAt ?? null,
+        claimedAt: attribution.lead?.createdAt ?? attribution.attributedAt,
+      });
+      if (nrmsCheck === "NOT_SWITCHED_ON") {
+        const lapses = nrmsLapsesAt(attribution, null);
+        throw new AttributionConflictError(
+          `NRMS is not switched on for this property yet. Activate the NRMS claim once the owner switches it on.${lapses ? ` If that has not happened by ${lapses.toISOString().slice(0, 10)}, the claim lapses and the property is free again.` : ""}`,
+        );
+      }
+      if (nrmsCheck === "ON_BEFORE_CLAIM" && input.nrmsOverride !== true) {
+        throw new AttributionConflictError(
+          "NRMS was already switched on before this partner registered the lead, so they did not bring it. Tick the NRMS override and explain in the reason only if you have proof they did.",
+        );
+      }
+    }
     if (attribution.salesPartner.status !== "ACTIVE") {
       throw new AttributionConflictError("The attributed sales partner is not active");
+    }
+    // Ownership can change between verification and activation: check again.
+    const identity = await loadPartnerIdentity(tx, attribution.salesPartnerId);
+    const ownsReason = identity ? await partnerOwnsPropertyReason(tx, identity, attribution.propertyId) : null;
+    if (ownsReason) throw new AttributionConflictError(`${ownsReason} A partner cannot earn from their own property.`);
+    // The owner's own answer decides. Only "no answer" can be overridden.
+    const ownerConfirmation = await latestOwnerConfirmation(tx, id);
+    const ownerStatus: string = ownerConfirmation?.status ?? "NONE";
+    if (ownerStatus === "PENDING") {
+      throw new AttributionConflictError("Waiting for the owner to confirm this partner. Activate after they answer or the request expires.");
+    }
+    if (ownerStatus === "DENIED" || ownerStatus === "UNKNOWN_PARTNER") {
+      throw new AttributionConflictError("The owner did not confirm this partner. Revoke or reassign the attribution, or ask the owner again.");
+    }
+    const ownerOverride = ownerStatus !== "CONFIRMED";
+    let listingCheck: string | null = null;
+    if (attribution.productType === "MARKETPLACE") {
+      listingCheck = marketplaceListingCheck({
+        listedAt: await loadPropertyListedAt(tx, attribution.propertyId),
+        claimedAt: attribution.lead?.createdAt ?? attribution.attributedAt,
+      });
+      // Already public before the claim: only the owner's own "yes" can activate it.
+      if (listingCheck === "LISTED_BEFORE_CLAIM" && ownerOverride) {
+        throw new AttributionConflictError(
+          "This property was already live on NoLSAF before the partner registered the lead. Only the owner's own confirmation can activate this claim; the override is not available.",
+        );
+      }
+    }
+    if (ownerOverride && input.ownerOverride !== true) {
+      throw new AttributionConflictError("The owner has not confirmed this partner. Ask the owner, or tick the override and give a reason.");
     }
     const contract = currentAttributionContract(attribution.salesPartner.contracts, now);
     if (!contract) throw new AttributionConflictError("The sales partner has no active earning contract");
@@ -557,6 +783,10 @@ router.post("/attributions/:id/activate", limitSalesAdminWrite, requireAdminFina
           contractId: contract.id,
           commissionStartsAt,
           commissionEndsAt: contract.expiresAt,
+          ownerConfirmation: ownerStatus,
+          ownerOverride,
+          ...(nrmsCheck ? { nrmsCheck, nrmsOverride: nrmsCheck === "ON_BEFORE_CLAIM", nrmsActivatedAt: attribution.property?.nrmsActivatedAt ?? null } : {}),
+          ...(listingCheck ? { listingCheck } : {}),
           reason: input.reason,
         }),
     });
@@ -576,6 +806,44 @@ router.post("/attributions/:id/activate", limitSalesAdminWrite, requireAdminFina
       commissionEndsAt: result.contract.expiresAt,
     },
   });
+}));
+
+/**
+ * POST /api/admin/sales/attributions/:id/owner-confirmation
+ * Ask the owner again: for attributions created before owner confirmation,
+ * expired requests, or a "no" the owner wants to correct.
+ */
+router.post("/attributions/:id/owner-confirmation", limitSalesAdminWrite, asyncHandler(async (req: AuthedRequest, res: Response) => {
+  const params = idParams.safeParse(req.params);
+  const parsed = actionSchema.safeParse(req.body);
+  if (invalid(res, params) || invalid(res, parsed)) return;
+  const id = params.data!.id;
+  const now = new Date();
+  let notices: OwnerConfirmationNotice[];
+  try {
+    notices = await runSalesAdminTx(async (tx: any) => {
+      const attribution = await tx.propertySalesAttribution.findUnique({ where: { id }, select: { id: true, status: true } });
+      if (!attribution) throw new AttributionNotFoundError("Attribution not found");
+      if (!["VERIFIED", "DISPUTED", "ACTIVE"].includes(attribution.status)) {
+        throw new AttributionConflictError("The owner can only be asked about a current attribution");
+      }
+      const created = await requestOwnerConfirmations(tx, [id], now);
+      if (!created.length) throw new AttributionConflictError("This property has no owner account to ask");
+      await tx.auditLog.create({
+        data: auditData(req, "SALES_OWNER_CONFIRMATION_REQUEST", "PROPERTY_SALES_ATTRIBUTION", id, null, {
+          confirmationIds: created.flatMap((notice) => notice.confirmationIds),
+          reason: parsed.data!.reason,
+        }),
+      });
+      return created;
+    });
+  } catch (error: any) {
+    if (error instanceof AttributionNotFoundError) return res.status(404).json({ error: error.message });
+    if (error instanceof AttributionConflictError) return res.status(409).json({ error: error.message });
+    throw error;
+  }
+  await deliverOwnerConfirmationNotices(notices);
+  return res.json({ ok: true, expiresAt: notices[0]?.expiresAt ?? null });
 }));
 
 /** POST /api/admin/sales/attributions/:id/revoke */
@@ -675,6 +943,9 @@ router.post("/attributions/:id/reassign", limitSalesAdminWrite, requireAdminFina
     if (target.status !== "ACTIVE") throw new AttributionConflictError("Target sales partner is not active");
     const contract = currentAttributionContract(target.contracts, now);
     if (!contract) throw new AttributionConflictError("Target sales partner has no active earning contract");
+    const targetIdentity = await loadPartnerIdentity(tx, target.id);
+    const ownsReason = targetIdentity ? await partnerOwnsPropertyReason(tx, targetIdentity, attribution.propertyId) : null;
+    if (ownsReason) throw new AttributionConflictError(`${ownsReason} A partner cannot earn from their own property.`);
     if (input.leadId) {
       const targetLead = await tx.salesLead.findFirst({
         where: { id: input.leadId, salesPartnerId: target.id },
@@ -717,8 +988,10 @@ router.post("/attributions/:id/reassign", limitSalesAdminWrite, requireAdminFina
           reason: input.reason,
         }),
     });
-    return { attribution, target };
+    const ownerNotices = await requestOwnerConfirmations(tx, [id], now);
+    return { attribution, target, ownerNotices };
   });
+  await deliverOwnerConfirmationNotices(result.ownerNotices);
   await Promise.all([
     notifyUser(result.attribution.salesPartner.userId, "sales_partner_attribution_reassigned_away", {
       propertyName: result.attribution.property.title,

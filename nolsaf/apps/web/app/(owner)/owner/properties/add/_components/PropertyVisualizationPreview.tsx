@@ -3,6 +3,7 @@
 import React, { useState, useMemo, useEffect, useCallback, useRef } from "react";
 import { Building2, ChevronUp, ChevronDown, ChevronRight, BedDouble, Home, Layers, Grid3x3, MousePointerClick } from "lucide-react";
 import { floorUseLabel, type FloorUses } from "./floorUses";
+import PropertyDiagramConnector from "@/components/PropertyDiagramConnector";
 
 interface Room {
   roomType: string;
@@ -56,8 +57,9 @@ const ROOM_TYPE_TONES = [
   { tile: "bg-orange-50 text-orange-700", bar: "bg-orange-500", view: "bg-orange-50 text-orange-700 group-hover:bg-orange-600", ring: "hover:border-orange-300" },
 ] as const;
 
-// Distribute rooms across floors based on building type and floor distribution
-function distributeRoomsToFloors(
+// Distribute rooms across floors based on building type and floor distribution.
+// Exported so the phone floor switcher on the public page agrees with this chart.
+export function distributeRoomsToFloors(
   rooms: Room[],
   totalFloors: number,
   buildingType: string
@@ -249,7 +251,7 @@ export function PropertyVisualizationPreview({
 
   if (rooms.length === 0) {
     return (
-      <div className="box-border rounded-xl border border-solid border-slate-200 bg-white p-8 text-center">
+      <div className="box-border rounded-md border border-solid border-slate-200 bg-white p-8 text-center">
         <BedDouble className="mx-auto mb-3 h-10 w-10 text-slate-300" />
         <p className="m-0 font-medium text-slate-600">No rooms configured yet</p>
         <p className="m-0 mt-1 text-sm text-slate-500">Add room types to see the building layout</p>
@@ -287,14 +289,14 @@ export function PropertyVisualizationPreview({
   const floorLabel = (f: number) => (f === 0 ? "Ground floor" : `${getFloorName(f)} floor`);
 
   return (
-    <div className={`${showHeader ? "box-border overflow-hidden rounded-2xl border border-solid border-slate-200 bg-white" : ""}${tone === "dark" ? " pvp-dark" : ""}`}>
+    <div className={`${showHeader ? "box-border overflow-hidden rounded-lg border border-solid border-slate-200 bg-white" : ""}${tone === "dark" ? " pvp-dark" : ""}`}>
       {showHeader ? (
         <div
           className={`flex items-center justify-between gap-4 px-5 py-4 ${headerVariant === "hero" ? "text-white" : "border-0 border-b border-solid border-slate-100"}`}
           style={headerVariant === "hero" ? { background: "linear-gradient(135deg, #013d38 0%, #02665e 60%, #037a70 100%)" } : undefined}
         >
           <div className="flex min-w-0 items-center gap-3">
-            <span className={`flex h-10 w-10 flex-none items-center justify-center rounded-xl ${headerVariant === "hero" ? "bg-white/15" : "bg-[#02665e]/10 text-[#02665e]"}`}>
+            <span className={`flex h-10 w-10 flex-none items-center justify-center rounded-md ${headerVariant === "hero" ? "bg-white/15" : "bg-[#02665e]/10 text-[#02665e]"}`}>
               <Home className="h-5 w-5" />
             </span>
             <h3 className={`m-0 truncate text-lg font-bold ${headerVariant === "hero" ? "" : "text-slate-900"}`}>{title || "Property"}</h3>
@@ -327,12 +329,12 @@ export function PropertyVisualizationPreview({
           return (
             <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div className="flex min-w-0 items-center gap-3">
-                <span className="flex h-10 w-10 flex-none items-center justify-center rounded-xl bg-[#02665e]/10 text-[#02665e]">
+                <span className="flex h-10 w-10 flex-none items-center justify-center rounded-md bg-[#02665e]/10 text-[#02665e]">
                   <Building2 className="h-5 w-5" aria-hidden />
                 </span>
                 <div className="min-w-0">
                   {sectionEyebrow && (
-                    <p className="m-0 text-[10.5px] font-bold uppercase tracking-[0.14em] text-[#02665e]">{sectionEyebrow}</p>
+                    <p className="m-0 text-[11px] font-bold text-[#02665e]">{sectionEyebrow}</p>
                   )}
                   <h2 className="m-0 truncate text-[17px] font-bold leading-tight text-slate-900">{sectionTitle}</h2>
                 </div>
@@ -347,24 +349,8 @@ export function PropertyVisualizationPreview({
 
         <div ref={gridRef} className="relative grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_360px] lg:items-stretch lg:gap-10">
           {/* Connector: selected floor → floor card */}
-          {panelPos && (
-            <svg aria-hidden className="pointer-events-none absolute inset-0 z-10 hidden h-full w-full overflow-visible lg:block">
-              {(() => {
-                const { sx, sy, ex, ey } = panelPos;
-                const mid = sx + Math.max(16, (ex - sx) * 0.55);
-                const d = `M ${sx + 6} ${sy} L ${mid - 8} ${sy} Q ${mid} ${sy} ${mid} ${sy + Math.sign(ey - sy) * Math.min(8, Math.abs(ey - sy))} L ${mid} ${ey - Math.sign(ey - sy) * Math.min(8, Math.abs(ey - sy))} Q ${mid} ${ey} ${mid + 8} ${ey} L ${ex - 2} ${ey}`;
-                return (
-                  <g className="motion-safe:transition-all motion-safe:duration-300">
-                    <path d={d} fill="none" stroke="#02665e" strokeOpacity="0.18" strokeWidth="6" strokeLinecap="round" strokeLinejoin="round" />
-                    <path d={d} fill="none" stroke="#02665e" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" strokeDasharray="5 4" className="nols-connector-flow" />
-                    <circle cx={sx + 6} cy={sy} r="5" fill="#ffffff" stroke="#02665e" strokeWidth="2" />
-                    <circle cx={sx + 6} cy={sy} r="2" fill="#02665e" />
-                    <circle cx={ex - 2} cy={ey} r="4" fill="#02665e" />
-                  </g>
-                );
-              })()}
-            </svg>
-          )}
+          {panelPos && <PropertyDiagramConnector connection={panelPos} className="hidden lg:block" />}
+
           {/* Elevation: the building drawn as stacked floors, top floor first */}
           <div
             role="listbox"
@@ -379,7 +365,7 @@ export function PropertyVisualizationPreview({
                 stepFloor(-1);
               }
             }}
-            className="box-border rounded-xl border border-solid border-slate-200 bg-gradient-to-b from-sky-50/80 via-white to-slate-50 px-3 pt-3 outline-none focus-visible:ring-2 focus-visible:ring-[#02665e]/30 sm:px-5"
+            className="box-border rounded-md border border-solid border-slate-200 bg-gradient-to-b from-sky-50/80 via-white to-slate-50 px-3 pt-3 outline-none focus-visible:ring-2 focus-visible:ring-[#02665e]/30 sm:px-5"
           >
             {/* How to use it, said once and plainly */}
             {availableFloors.length > 1 && (
@@ -397,7 +383,7 @@ export function PropertyVisualizationPreview({
                 }`}
               >
                 {/* Column labels so the numbers read as room counts */}
-                <div aria-hidden className="grid grid-cols-[40px_minmax(0,1fr)_auto] items-center gap-2 border-0 border-b border-solid border-slate-100 px-1.5 pb-1.5 text-[10.5px] font-semibold uppercase tracking-[0.08em] text-slate-400">
+                <div aria-hidden className="grid grid-cols-[40px_minmax(0,1fr)_auto] items-center gap-2 border-0 border-b border-solid border-slate-100 px-1.5 pb-1.5 text-[11px] font-semibold text-slate-400">
                   <span className="text-center">Floor</span>
                   <span />
                   <span className="whitespace-nowrap pr-1 text-right">No. of rooms</span>
@@ -499,7 +485,7 @@ export function PropertyVisualizationPreview({
           <div className="relative" style={panelPos ? { minHeight: panelPos.height } : undefined}>
           <div
             ref={panelRef}
-            className="box-border flex w-full flex-col rounded-xl border-2 border-solid border-[#02665e] bg-white shadow-[0_18px_40px_-22px_rgba(2,40,36,0.45)] lg:absolute lg:inset-x-0"
+            className="box-border flex w-full flex-col rounded-md border-2 border-solid border-[#02665e] bg-white shadow-[0_18px_40px_-22px_rgba(2,40,36,0.45)] lg:absolute lg:inset-x-0"
             style={panelPos ? { top: panelPos.top } : undefined}
           >
             <div
@@ -551,7 +537,7 @@ export function PropertyVisualizationPreview({
 
             {current.types.length > 0 ? (
               <div className="p-3">
-                <p className="m-0 mb-2 px-1 text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-500">Room types on this floor</p>
+                <p className="m-0 mb-2 px-1 text-[11px] font-semibold text-slate-500">Room types on this floor</p>
                 <ul className="m-0 grid list-none gap-2 p-0">
                   {current.types.map((t) => {
                     const share = current.rooms > 0 ? Math.round((t.roomsCount / current.rooms) * 100) : 0;

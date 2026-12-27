@@ -171,6 +171,16 @@ export function middleware(req: NextRequest) {
       return NextResponse.redirect(url);
     }
   } else if (path.startsWith("/owner")) {
+    if (path === "/owner/partner-confirmations" && role !== "OWNER" && role !== "ADMIN") {
+      // An owner arriving from the SMS or email link signs in, then returns to
+      // the question. The link reference only highlights their own request.
+      const next = path + (req.nextUrl.search || "");
+      url.pathname = "/login";
+      url.search = "";
+      url.searchParams.set("next", next);
+      url.searchParams.set("role", "owner");
+      return NextResponse.redirect(url);
+    }
     if (role !== "OWNER" && role !== "ADMIN") {
       url.pathname = "/login";
       return NextResponse.redirect(url);
@@ -228,7 +238,9 @@ export function middleware(req: NextRequest) {
       path === "/account/login" ||
       path === "/account/register" ||
       path === "/account/forgot-password" ||
-      path === "/account/reset-password";
+      path === "/account/reset-password" ||
+      // Opened from the new sign-in email, often on a phone that is signed out.
+      path === "/account/sign-out-device";
 
     // Allow the Agent Portal pages — but require AGENT (or ADMIN) role.
     // Other authenticated roles hitting /account/agent get redirected to their
@@ -237,7 +249,12 @@ export function middleware(req: NextRequest) {
 
     if (!isAccountAuthRoute && !isSignedTourDocument) {
       if (!token) {
+        // Keep the destination (for example the group stay confirmation link a
+        // client opens from SMS) so sign-in lands them back on it.
+        const next = path + (req.nextUrl.search || "");
         url.pathname = "/account/login";
+        url.search = "";
+        if (path !== "/account") url.searchParams.set("next", next);
         return NextResponse.redirect(url);
       }
       // Role-guard the agent portal — non-agents are bounced to their home
@@ -257,6 +274,9 @@ export function middleware(req: NextRequest) {
     path.startsWith("/nrms/guest/payment/") ||
     path.startsWith("/nrms/guest/review/") ||
     path.startsWith("/nrms/supplier-order/") ||
+    path === "/account/sign-out-device" ||
+    path.startsWith("/q/") ||
+    path.startsWith("/event-confirm/") ||
     isSignedTourDocument;
   response.headers.set(
     "Referrer-Policy",

@@ -2,6 +2,9 @@ import { Router, RequestHandler } from 'express';
 import { prisma } from '@nolsaf/prisma';
 import { requireAuth, requireRole, blockImpersonated } from '../middleware/auth.js';
 import { hasFinanceGrant, hasNrmsFinanceRole } from '../middleware/financeGrant.js';
+import { requireAdminFinanceGrant } from '../middleware/financeGrant.js';
+import { applyAccountLifecycle, createLifecycleCaseReference, inspectAccountLifecycle, isLifecycleCaseReference, LifecycleBlocked, type LifecycleAction, type LifecycleVerificationMethod } from '../lib/adminAccountLifecycle.js';
+import { retentionFields } from '../lib/auditRetention.js';
 import { asyncHandler } from '../middleware/errorHandler.js';
 import { audit } from '../lib/audit.js';
 import { referralCodeFor, referralKindForRole } from '../lib/referralCode.js';
@@ -13,9 +16,12 @@ import { resolveUserRoles } from '../lib/userRoles.js';
 import { NRMS_STAFF_ROLES, nrmsStaffRoleLabel } from '../lib/nrmsStaffRoles.js';
 import { buildCustomerStatement } from '../lib/customerStatement.js';
 import { adminBookingReference } from '../lib/adminBookingReference.js';
+import { classifyBookingAttempt } from '../lib/bookingAttemptState.js';
 import { shapeKaribuPreferences } from '../lib/karibuPreferences.js';
 import { mergeNotificationPrefs } from '../lib/notificationPrefs.js';
 import { DATA_EXPORT_REASON_LABEL, DATA_EXPORT_UNLOCKED_ACTION, dataExportLockState } from '../lib/dataExportVerification.js';
+import { proDetailRows, proDivider, proEmail } from '../lib/emailBase.js';
+import { eatDate, esc, mailLink, mutedPara, para, signOff } from '../lib/proEmailParts.js';
 
 export const router = Router();
 router.use(requireAuth as RequestHandler, requireRole('ADMIN') as RequestHandler, blockImpersonated as RequestHandler);
@@ -256,6 +262,7 @@ router.get('/', async (req, res) => {
           twoFactorEnabled: true,
           suspendedAt: true,
           isDisabled: true,
+          deletedAt: true,
           _count: {
             select: {
               bookings: true,
@@ -706,6 +713,7 @@ router.get('/:id', asyncHandler(async (req, res) => {
           twoFactorEnabled: true,
           suspendedAt: true,
           isDisabled: true,
+          deletedAt: true,
           _count: {
             select: {
               bookings: true,
@@ -733,6 +741,7 @@ router.get('/:id', asyncHandler(async (req, res) => {
         user.twoFactorEnabled = false;
         user.suspendedAt = null;
         user.isDisabled = null;
+        user.deletedAt = null;
         user._count = { bookings: 0 };
         user.registrationStatus = 'INCOMPLETE';
         user.registrationSource = 'UNKNOWN';
@@ -773,6 +782,7 @@ router.get('/:id', asyncHandler(async (req, res) => {
               codeVisible: true,
             },
           },
+          invoices: { select: { status: true, receiptNumber: true, paymentEvents: { where: { status: 'SUCCESS' }, select: { status: true }, take: 1 } } },
         },
         orderBy: { createdAt: 'desc' },
         take: 50,
@@ -794,6 +804,7 @@ router.get('/:id', asyncHandler(async (req, res) => {
                 district: true,
               },
             },
+            invoices: { select: { status: true, receiptNumber: true, paymentEvents: { where: { status: 'SUCCESS' }, select: { status: true }, take: 1 } } },
           },
           orderBy: { createdAt: 'desc' },
           take: 50,
@@ -816,6 +827,7 @@ router.get('/:id', asyncHandler(async (req, res) => {
                   district: true,
                 },
               },
+              invoices: { select: { status: true, receiptNumber: true, paymentEvents: { where: { status: 'SUCCESS' }, select: { status: true }, take: 1 } } },
             },
             orderBy: { createdAt: 'desc' },
             take: 50,
@@ -876,7 +888,7 @@ router.get('/:id', asyncHandler(async (req, res) => {
     // profile can render one product-shaped table per tab instead of a single
     // flattened feed.
     const activities = [
-      ...bookings.map((item: any) => ({
+      ...bookings.filter((item: any) => String(item.status).toUpperCase() !== 'NEW').map((item: any) => ({
         type: 'ACCOMMODATION_BOOKING',
         id: item.id,
         // Opaque id for the admin booking URL; `reference` below is the check-in code.
@@ -1031,7 +1043,7 @@ router.get('/:id', asyncHandler(async (req, res) => {
       currency: string;
       fxTzsPerUnit: number | null;
     }[] = [
-      ...bookings.map((row: any) => ({
+      ...bookings.filter((row: any) => String(row.status).toUpperCase() !== 'NEW').map((row: any) => ({
         product: 'stays',
         status: String(row.status || ''),
         amount: Number(row.totalAmount || 0),
@@ -1156,10 +1168,19 @@ router.get('/:id', asyncHandler(async (req, res) => {
     const responsePayload = {
       user,
       roles,
-      bookings: bookings.map((b: any) => ({ ...b, reference: adminBookingReference(b.id) })),
+      bookings: bookings.map((b: any) => {
+        const attempt = classifyBookingAttempt(b);
+        return {
+          ...b,
+          reference: adminBookingReference(b.id),
+          attemptState: attempt?.state ?? null,
+          attemptNeedsReview: attempt?.needsReview ?? false,
+          draftExpiresAt: attempt?.expiresAt.toISOString() ?? null,
+        };
+      }),
       activities,
       activityCounts: {
-        accommodationBookings: bookings.length,
+        accommodationBookings: bookings.filter((b: any) => String(b.status).toUpperCase() !== 'NEW').length,
         tourBookings: tourBookings.length,
         transportBookings: transportBookings.length,
         groupBookings: groupBookings.length,
@@ -1414,7 +1435,7 @@ router.get('/:id/audit', async (req, res) => {
     const rows = await prisma.adminAudit.findMany({
       where: {
         targetUserId: id,
-        action: { in: ['DISABLE_USER', 'ENABLE_USER', 'RESET_2FA'] },
+        action: { in: ['DISABLE_USER', 'ENABLE_USER', 'RESET_2FA', 'CORRECT_USER_TO_TRAVELLER', 'RETIRE_UNUSED_USER', 'ACCOUNT_LIFECYCLE_NOTICE_FAILED'] },
       },
       orderBy: { createdAt: 'desc' },
       take: limit,
@@ -1646,7 +1667,7 @@ router.get('/:id/behaviour', asyncHandler(async (req: any, res: any) => {
     restrictions,
   ] = await Promise.all([
     wants('stays') ? prisma.booking.findMany({
-      where: { userId: id, createdAt: createdInWindow },
+      where: { userId: id, createdAt: createdInWindow, status: { in: ['CONFIRMED', 'PENDING_CHECKIN', 'CHECKED_IN', 'CHECKED_OUT', 'CANCELED'] } },
       select: {
         id: true, status: true, totalAmount: true, createdAt: true,
         property: { select: { regionName: true, city: true } },
@@ -2223,9 +2244,10 @@ router.post(
 
     const target = await prisma.user.findUnique({
       where: { id },
-      select: { id: true, role: true, email: true, phone: true, name: true, suspendedAt: true, isDisabled: true },
+      select: { id: true, role: true, email: true, phone: true, name: true, suspendedAt: true, isDisabled: true, deletedAt: true },
     });
     if (!target) return res.status(404).json({ error: 'user_not_found' });
+    if (target.deletedAt) return res.status(409).json({ error: 'Retired accounts cannot be promoted' });
 
     const before = { role: target.role };
     const currentRole = String(target.role ?? '').toUpperCase();
@@ -2238,7 +2260,7 @@ router.post(
     }
 
     const updated = await prisma.user.update({
-      where: { id },
+      where: { id, deletedAt: null },
       data: { role: 'ADMIN' as any },
       select: { id: true, role: true, email: true, phone: true, name: true, suspendedAt: true, isDisabled: true },
     });
@@ -2353,6 +2375,76 @@ router.post(
   })
 );
 
+router.get('/:id/lifecycle', asyncHandler(async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isSafeInteger(id) || id <= 0) return res.status(400).json({ error: 'Invalid user id' });
+  const inspection = await inspectAccountLifecycle(prisma, id);
+  if (!inspection) return res.status(404).json({ error: 'User not found' });
+  return res.json({
+    data: {
+      role: inspection.user.role, blockers: inspection.blockers, actions: inspection.actions,
+      caseReference: createLifecycleCaseReference(id),
+      verifiedChannels: { email: Boolean(inspection.user.emailVerifiedAt), phone: Boolean(inspection.user.phoneVerifiedAt) },
+    },
+  });
+}));
+
+router.post('/:id/lifecycle', requireAdminFinanceGrant as RequestHandler, asyncHandler(async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isSafeInteger(id) || id <= 0) return res.status(400).json({ error: 'Invalid user id' });
+  const action = String(req.body?.action || '') as LifecycleAction;
+  const caseReference = String(req.body?.caseReference || '').trim();
+  const reason = String(req.body?.reason || '').trim();
+  const verificationMethod = String(req.body?.verificationMethod || '') as LifecycleVerificationMethod;
+  if (!['CORRECT_TO_TRAVELLER', 'RETIRE_UNUSED'].includes(action)) return res.status(400).json({ error: 'Invalid lifecycle action' });
+  if (!isLifecycleCaseReference(caseReference, id)) return res.status(400).json({ error: 'Reopen the account to get a valid case reference' });
+  if (!['VERIFIED_EMAIL', 'VERIFIED_PHONE', 'SUPPORT_IDENTITY_CHECK'].includes(verificationMethod)) return res.status(400).json({ error: 'Select how the account holder was verified' });
+  if (reason.length < 30 || reason.length > 1000) return res.status(400).json({ error: 'Case notes must be 30–1000 characters' });
+  if (req.body?.confirm !== action) return res.status(400).json({ error: 'Confirm the exact action before submitting' });
+
+  try {
+    const result = await applyAccountLifecycle({ userId: id, adminId: Number((req.user as any).id), action, caseReference, reason, verificationMethod });
+    if (!result) return res.status(404).json({ error: 'User not found' });
+    const message = result.retired
+      ? 'Your NoLSAF account has been retired following a support request. Contact support if this was unexpected.'
+      : 'Your NoLSAF account has been corrected to a traveller account. Please sign in again. Contact support if this was unexpected.';
+    // Security notice is best effort after the committed transaction. Failed
+    // delivery is surfaced to operations without rolling back a completed action.
+    const delivery = await Promise.allSettled([
+      result.email ? sendMail(
+        result.email,
+        'NoLSAF account change',
+        proEmail(result.retired ? 'Your account has been retired' : 'Your account type has changed', `
+          ${para(message)}
+          ${proDetailRows('', [['Case reference', esc(caseReference)], ['Changed on', esc(eatDate(new Date(), true))]])}
+          ${proDivider()}
+          ${mutedPara(`If you did not ask for this, contact ${mailLink('support@nolsaf.com')} straight away and quote the case reference.`)}
+          ${signOff('NoLSAF Support')}
+        `),
+        undefined,
+        { bypassEligibilityCheck: true, sensitiveContent: true },
+      ) : Promise.resolve(null),
+      result.phone ? sendSms(result.phone, message, { bypassEligibilityCheck: true, sensitiveContent: true }) : Promise.resolve(null),
+    ]);
+    const noticeFailed = (!result.email && !result.phone) || delivery.some((item) => item.status === 'rejected' || (item.value && item.value.success === false));
+    if (noticeFailed) {
+      console.warn('Account lifecycle notice delivery failed', { userId: id, action, caseReference });
+      await prisma.adminAudit.create({
+        data: {
+          adminId: Number((req.user as any).id), targetUserId: id,
+          action: 'ACCOUNT_LIFECYCLE_NOTICE_FAILED',
+          details: { caseReference, action, emailAvailable: Boolean(result.email), phoneAvailable: Boolean(result.phone) },
+          ...retentionFields('SECURITY'),
+        },
+      }).catch((auditError) => console.error('Failed to record account lifecycle notice incident', auditError));
+    }
+    return res.json({ ok: true, data: { id, role: result.role, retired: result.retired, noticeFailed } });
+  } catch (error) {
+    if (error instanceof LifecycleBlocked) return res.status(409).json({ error: error.message, blockers: error.blockers });
+    throw error;
+  }
+}));
+
 router.patch('/:id', async (req, res) => {
   try {
     const id = Number(req.params.id);
@@ -2360,6 +2452,9 @@ router.patch('/:id', async (req, res) => {
 
     const { role, reset2FA, disable, nrmsFinanceRole } = req.body as any;
     const me = (req.user as any)?.id;
+    const lifecycleState = await prisma.user.findUnique({ where: { id }, select: { deletedAt: true } });
+    if (!lifecycleState) return res.status(404).json({ error: 'user_not_found' });
+    if (lifecycleState.deletedAt) return res.status(409).json({ error: 'Retired accounts cannot be reactivated or edited' });
 
     const update: any = {};
     // Role changes are not permitted via this endpoint.
@@ -2409,7 +2504,7 @@ router.patch('/:id', async (req, res) => {
 
     const ops: any[] = [
       prisma.user.update({
-        where: { id },
+        where: { id, deletedAt: null },
         data: update,
         select: { id: true, name: true, email: true, phone: true, role: true, nrmsFinanceRole: true, twoFactorEnabled: true, isDisabled: true } as any,
       }),

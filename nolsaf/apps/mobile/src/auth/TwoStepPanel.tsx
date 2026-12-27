@@ -10,7 +10,7 @@ import { getErrorMessage } from "../lib/apiClient";
 import { backupCodeInput } from "../lib/backupCode";
 import { useSecureScreen } from "../lib/secureScreen";
 import { colors, radius, spacing } from "../theme";
-import { Account2faStatus, fetchAccount2faStatus, provisionAccountTotp, regenerateBackupCodes, updateAccount2fa } from "./authApi";
+import { Account2faStatus, disableAccountSms2fa, fetchAccount2faStatus, provisionAccountTotp, regenerateBackupCodes, sendAccountSms2faCode, updateAccount2fa } from "./authApi";
 import { useAuth } from "./AuthProvider";
 
 const PICTURE = [KeyRound, Smartphone, Home];
@@ -34,7 +34,7 @@ export function TwoStepPanel() {
   const [codes, setCodes] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ text: string; good: boolean } | null>(null);
-  const [sheet, setSheet] = useState<"codes" | "off" | null>(null);
+  const [sheet, setSheet] = useState<"codes" | "off" | "sms" | null>(null);
 
   const load = useCallback(async () => {
     if (!token) return;
@@ -177,6 +177,10 @@ export function TwoStepPanel() {
             <Row Icon={FileKey} text="Get new backup codes" onPress={() => { setNote(null); setSheet("codes"); }} />
             <Row Icon={ShieldOff} text="Turn it off" onPress={() => { setNote(null); setSheet("off"); }} line />
           </View>
+        ) : status.smsEnabled ? (
+          <View>
+            <Row Icon={ShieldOff} text="Turn it off" onPress={() => { setNote(null); setSheet("sms"); }} />
+          </View>
         ) : null
       ) : (
         <View>
@@ -187,7 +191,21 @@ export function TwoStepPanel() {
       {said}
       {on ? null : <AppButton title="Turn it on" loading={busy} onPress={() => void start()} />}
 
-      {sheet && token ? (
+      {sheet === "sms" && token ? (
+        <SmsOffSheet
+          onClose={() => setSheet(null)}
+          sendCode={async () => (await sendAccountSms2faCode(token)).data?.phoneMasked || null}
+          turnOff={async (value) => {
+            await disableAccountSms2fa(token, value);
+            setStatus({ totpEnabled: false, smsEnabled: false });
+            setNote({ text: "Two-step verification is off.", good: true });
+            void refreshProfile().catch(() => undefined);
+            setSheet(null);
+          }}
+        />
+      ) : null}
+
+      {(sheet === "codes" || sheet === "off") && token ? (
         <CodeSheet
           kind={sheet}
           onClose={() => setSheet(null)}
@@ -247,6 +265,62 @@ function CodeSheet({ kind, send, onClose }: { kind: "codes" | "off"; send: (code
         {problem ? <AppText accessibilityLiveRegion="polite" variant="bodySmall" weight="semiBold" tone="warning">{problem}</AppText> : null}
         <AppButton title={off ? "Turn off" : "Get new codes"} loading={busy} disabled={!full} onPress={() => void go(code)} />
         {off ? <AppButton title={backup ? "Use the authenticator app" : "Use a backup code"} variant="ghost" disabled={busy} onPress={() => { setBackup(!backup); setCode(""); setProblem(null); }} /> : null}
+      </View>
+    </ActionSheet>
+  );
+}
+
+/** SMS verification is turned off with a code sent to the phone on the account, never with the password alone. */
+function SmsOffSheet({ sendCode, turnOff, onClose }: { sendCode: () => Promise<string | null>; turnOff: (code: string) => Promise<void>; onClose: () => void }) {
+  const [phone, setPhone] = useState<string | null>(null);
+  const [sent, setSent] = useState(false);
+  const [code, setCode] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+
+  async function send() {
+    if (busy) return;
+    setBusy(true);
+    setProblem(null);
+    setCode("");
+    try {
+      setPhone(await sendCode());
+      setSent(true);
+    } catch (error) {
+      setProblem(getErrorMessage(error, "Could not send the code. Try again."));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function go() {
+    if (busy || code.length !== 6) return;
+    setBusy(true);
+    setProblem(null);
+    try {
+      await turnOff(code);
+    } catch (error) {
+      setProblem(getErrorMessage(error, "That code did not work. Use the newest one."));
+      setBusy(false);
+    }
+  }
+
+  return (
+    <ActionSheet title="Turn off two-step verification?" busy={busy} onClose={onClose}>
+      <View style={styles.sheet}>
+        <AppText variant="bodySmall" tone="muted">
+          Your password alone will open your account. {sent ? `Enter the code sent to ${phone || "your phone"}.` : "We send a code to your phone first."}
+        </AppText>
+        {sent ? <CodeBoxes value={code} onChange={(value) => { setCode(digits(value)); setProblem(null); }} error={Boolean(problem)} editable={!busy} /> : null}
+        {problem ? <AppText accessibilityLiveRegion="polite" variant="bodySmall" weight="semiBold" tone="warning">{problem}</AppText> : null}
+        {sent ? (
+          <>
+            <AppButton title="Turn off" loading={busy} disabled={code.length !== 6} onPress={() => void go()} />
+            <AppButton title="Send a new code" variant="ghost" disabled={busy} onPress={() => void send()} />
+          </>
+        ) : (
+          <AppButton title="Send the code" loading={busy} onPress={() => void send()} />
+        )}
       </View>
     </ActionSheet>
   );

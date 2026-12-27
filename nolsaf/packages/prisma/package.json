@@ -23,8 +23,8 @@
     "@prisma/client": "7.9.1"
   },
   "devDependencies": {
-    "@typescript-eslint/eslint-plugin": "8.74.0",
-    "@typescript-eslint/parser": "8.74.0",
+    "@typescript-eslint/eslint-plugin": "8.65.0",
+    "@typescript-eslint/parser": "8.65.0",
     "@types/node": "^20.19.20",
     "eslint": "9.39.5",
     "eslint-plugin-react-hooks": "7.0.1",

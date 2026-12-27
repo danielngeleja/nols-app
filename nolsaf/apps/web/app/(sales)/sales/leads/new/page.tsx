@@ -4,32 +4,34 @@ import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AlertTriangle, ArrowLeft, ArrowRight, ShieldAlert, UserPlus } from "lucide-react";
+import SalesPageHeader from "@/components/sales/SalesPageHeader";
 import apiClient from "@/lib/apiClient";
 import SalesShell from "@/components/SalesShell";
 import SalesLeadForm, { toSalesLeadPayload, type SalesLeadFormValue } from "@/components/sales/SalesLeadForm";
-import SalesPageHeader from "@/components/sales/SalesPageHeader";
 
 export default function NewSalesLeadPage() {
   const router = useRouter();
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
   const [warning, setWarning] = useState<any>(null);
-  const [createdId, setCreatedId] = useState<number | null>(null);
+  const [createdId, setCreatedId] = useState<string | null>(null);
+  const [ownRef, setOwnRef] = useState<string | null>(null);
 
   const submit = async (value: SalesLeadFormValue) => {
     setSubmitting(true);
     setError("");
     try {
       const response = await apiClient.post("/api/sales/leads", toSalesLeadPayload(value));
-      const id = Number(response.data?.lead?.id);
+      const ref = String(response.data?.lead?.ref || "");
       if (response.data?.warning) {
         setWarning(response.data.warning);
-        setCreatedId(id);
+        setCreatedId(ref);
       } else {
-        router.push(`/sales/leads/${id}`);
+        router.push(`/sales/leads/${ref}`);
       }
     } catch (requestError: any) {
       setError(requestError?.response?.data?.error || "Could not register the lead.");
+      setOwnRef(requestError?.response?.data?.ownRef || null);
     } finally {
       setSubmitting(false);
     }
@@ -44,25 +46,30 @@ export default function NewSalesLeadPage() {
           box-sizing: border-box;
         }
       `}</style>
-      <div id="sales-lead-new" className="max-w-6xl">
+      <div id="sales-lead-new" className="w-full min-w-0">
         <SalesPageHeader
           icon={UserPlus}
-          eyebrow="Lead pipeline"
+          eyebrow="Sales workspace · Lead pipeline"
           title="Register a lead"
-          description="Create a protected prospect record. Genuine calls, emails, meetings and supporting documents keep its journey accountable."
-          actions={<Link href="/sales/leads" className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 text-sm font-bold text-slate-700 no-underline transition hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-800 hover:no-underline"><ArrowLeft className="h-4 w-4" />Back to leads</Link>}
+          description="Capture the prospect, where it is and your next step. The lead check on the right shows what is still missing."
+          actions={
+            <Link href="/sales/leads" className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-md border border-solid border-slate-300 bg-white px-3 text-sm font-semibold text-slate-700 no-underline hover:bg-slate-50 sm:w-auto"><ArrowLeft className="h-4 w-4" aria-hidden />Back to leads</Link>
+          }
         />
 
         {error ? (
-          <p className="mb-0 mt-5 flex items-start gap-2 rounded-xl border border-red-100 bg-red-50 px-4 py-3 text-sm text-red-700">
+          <p className="mb-0 mt-4 flex items-start gap-2 rounded-md border border-solid border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-            {error}
+            <span>
+              {error}
+              {ownRef ? <> <Link href={`/sales/leads/${ownRef}`} className="font-semibold text-red-800 underline">Open your lead</Link></> : null}
+            </span>
           </p>
         ) : null}
         {warning ? (
-          <div className="mt-5 flex flex-col gap-4 rounded-2xl border border-amber-200 bg-amber-50 p-5 sm:flex-row sm:items-center sm:justify-between">
+          <div className="mt-4 flex flex-col gap-4 rounded-lg border border-solid border-amber-200 bg-amber-50 p-5 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex items-start gap-3">
-              <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-white text-amber-700 shadow-sm">
+              <span className="grid h-10 w-10 shrink-0 place-items-center rounded-md bg-white text-amber-700">
                 <ShieldAlert className="h-5 w-5" />
               </span>
               <div>
@@ -77,7 +84,7 @@ export default function NewSalesLeadPage() {
               <button
                 type="button"
                 onClick={() => router.push(`/sales/leads/${createdId}`)}
-                className="inline-flex min-h-10 shrink-0 items-center justify-center gap-2 rounded-xl bg-[#073c35] px-4 text-sm font-bold text-white transition hover:bg-emerald-800"
+                className="inline-flex min-h-10 shrink-0 items-center justify-center gap-2 rounded-md border-0 bg-[#02665e] px-4 text-sm font-semibold text-white transition hover:bg-[#014d47]"
               >
                 Open saved lead
                 <ArrowRight className="h-4 w-4" />
@@ -85,7 +92,7 @@ export default function NewSalesLeadPage() {
             ) : null}
           </div>
         ) : (
-          <section className="mt-5 rounded-3xl border border-slate-200 bg-slate-50/70 p-3 shadow-[0_16px_40px_-34px_rgba(15,23,42,0.45)] sm:p-4">
+          <section className="mt-4">
             <SalesLeadForm submitLabel="Register lead" submitting={submitting} onSubmit={submit} />
           </section>
         )}

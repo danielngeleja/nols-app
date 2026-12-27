@@ -127,14 +127,19 @@ export default function SecurityPasskeys(_props: { scope: SecurityScope }) {
           id: typeof cred.id === "string" && cred.id ? cred.id : rawId,
           rawId,
           type: typeof cred.type === "string" && cred.type ? cred.type : "public-key",
-          response: { attestationObject: toB64url(cred.response.attestationObject), clientDataJSON: toB64url(cred.response.clientDataJSON) },
+          response: {
+            attestationObject: toB64url(cred.response.attestationObject),
+            clientDataJSON: toB64url(cred.response.clientDataJSON),
+            transports: typeof cred.response.getTransports === "function" ? cred.response.getTransports() : undefined,
+          },
           clientExtensionResults: typeof cred.getClientExtensionResults === "function" ? cred.getClientExtensionResults() : {},
           name: "My device",
         }),
       })
       if (!verifyRes.ok) {
         const b = await verifyRes.json().catch(() => null)
-        const extra = b?.details || b?.message
+        if (b?.message) { setError(b.message); return }
+        const extra = b?.details
         setError((b?.error || `The passkey could not be saved (status ${verifyRes.status}).`) + (extra ? ` ${extra}` : ""))
         return
       }

@@ -1,3 +1,5 @@
+import { tripSubmission } from "../lib/tourDocumentReview.js";
+import { resetChangedTravellerPermit, saveTravellerRoster } from "../lib/tourTravellerWorkflow.js";
 import { Router } from "express";
 import type { RequestHandler } from "express";
 import crypto from "crypto";
@@ -317,27 +319,29 @@ function isPickupValidated(metadata: unknown): boolean {
 function toDashboardBucket(params: {
   status: string | null | undefined;
   paymentStatus: string | null | undefined;
-  startDate: Date | null;
-  endDate: Date | null;
   packageSnapshot: unknown;
   metadata: unknown;
-  userId?: number | null;
 }): TourDashboardBucket {
   const status = String(params.status || "").trim().toUpperCase();
   const pay = String(params.paymentStatus || "").trim().toUpperCase();
   const pickupValidated = isPickupValidated(params.metadata);
   const hasTimeline = hasTimelineData(params.packageSnapshot, params.metadata);
 
-  if (status.includes("COMPLETE") || status === "DONE" || status === "FINISHED") return "COMPLETED";
-  if (pickupValidated && hasTimeline) {
-    const completion = params.userId ? timelineCompletionForUser(params.packageSnapshot, params.metadata, params.userId) : null;
-    return completion?.isComplete ? "COMPLETED" : "ACTIVE_TIMELINE";
-  }
+  if (["COMPLETED", "OPERATOR_COMPLETED", "DONE", "FINISHED"].includes(status)) return "COMPLETED";
+  if (pickupValidated && hasTimeline) return "ACTIVE_TIMELINE";
 
   const isPaid = pay === "PAID" || pay === "APPROVED" || status === "PAID" || status === "CONFIRMED";
   if (!isPaid) return "DRAFT";
 
   return "PAID_PACKAGES";
+}
+
+function tourRecommendationPath(operator?: { publicKey: string; status: string } | null, packageId?: string | null) {
+  const base = "/public/tour-packages";
+  const key = operator?.publicKey.trim().toLowerCase() ?? "";
+  if (operator?.status !== "ACTIVE" || !/^[a-z0-9]{20,40}$/.test(key)) return base;
+  const path = `${base}/operators/${key}/tour-operator`;
+  return packageId ? `${path}?tour=${encodeURIComponent(packageId)}` : path;
 }
 
 function bookingCodeSuffix(bookingCode: string | null | undefined): string {
@@ -456,6 +460,8 @@ router.get("/", (async (req: AuthedRequest, res) => {
         select: {
           id: true,
           bookingCode: true,
+          packageId: true,
+          operator: { select: { publicKey: true, status: true } },
           title: true,
           destination: true,
           category: true,
@@ -491,11 +497,8 @@ router.get("/", (async (req: AuthedRequest, res) => {
       const dashboardBucket = toDashboardBucket({
         status: item.status,
         paymentStatus: item.paymentStatus,
-        startDate: item.startDate,
-        endDate: item.endDate,
         packageSnapshot: item.packageSnapshot,
         metadata: item.metadata,
-        userId,
       });
       const hasTimeline = hasTimelineData(item.packageSnapshot, item.metadata);
       const timelineCompletion = timelineCompletionForUser(item.packageSnapshot, item.metadata, userId);
@@ -521,6 +524,7 @@ router.get("/", (async (req: AuthedRequest, res) => {
         timelineCompletion,
         timelineRatingSummary: timelineRatingSummary(item.metadata),
         dashboardBucket,
+        recommendationPath: dashboardBucket === "COMPLETED" ? tourRecommendationPath(item.operator, item.packageId) : null,
         hasTimeline,
         pickupValidation: md.pickupValidation || null,
         pickupCheckIn: md.pickupCheckIn || null,
@@ -634,6 +638,7 @@ router.get("/:id", (async (req: AuthedRequest, res) => {
         id: true,
         bookingCode: true,
         packageId: true,
+        operator: { select: { publicKey: true, status: true } },
         packageSnapshot: true,
         operatorSnapshot: true,
         title: true,
@@ -686,11 +691,8 @@ router.get("/:id", (async (req: AuthedRequest, res) => {
     const dashboardBucket = toDashboardBucket({
       status: booking.status,
       paymentStatus: booking.paymentStatus,
-      startDate: booking.startDate,
-      endDate: booking.endDate,
       packageSnapshot: booking.packageSnapshot,
       metadata: booking.metadata,
-      userId,
     });
 
     const pickupTimeline = buildPickupTimeline({ status: booking.status, updatedAt: booking.updatedAt, metadata: booking.metadata });
@@ -719,9 +721,11 @@ router.get("/:id", (async (req: AuthedRequest, res) => {
       });
     }
 
+    const { operator, ...detail } = booking;
     return res.json({
-      ...booking,
+      ...detail,
       tourReference: customerRecordReference("tour", booking.id),
+      recommendationPath: dashboardBucket === "COMPLETED" ? tourRecommendationPath(operator, booking.packageId) : null,
       metadata: md,
       bookingCodeSuffix: bookingCodeSuffix(booking.bookingCode),
       timelineStatus: toCustomerTimelineStatus(booking.status, booking.paymentStatus),
@@ -793,9 +797,10 @@ router.get("/:id/timeline", (async (req: AuthedRequest, res) => {
         destination: true,
         category: true,
         operatorAgentId: true,
-        operator: { select: { publicKey: true } },
+        operator: { select: { publicKey: true, status: true } },
         startDate: true,
         endDate: true,
+        completedAt: true,
         travelerCount: true,
         status: true,
         paymentStatus: true,
@@ -814,11 +819,8 @@ router.get("/:id/timeline", (async (req: AuthedRequest, res) => {
     const dashboardBucket = toDashboardBucket({
       status: booking.status,
       paymentStatus: booking.paymentStatus,
-      startDate: booking.startDate,
-      endDate: booking.endDate,
       packageSnapshot: booking.packageSnapshot,
       metadata: booking.metadata,
-      userId,
     });
     const timelineCompletion = timelineCompletionForUser(booking.packageSnapshot, booking.metadata, userId);
     const pickupTimeline = buildPickupTimeline({ status: booking.status, updatedAt: booking.updatedAt, metadata: booking.metadata });
@@ -835,8 +837,10 @@ router.get("/:id/timeline", (async (req: AuthedRequest, res) => {
       category: booking.category,
       operatorAgentId: booking.operatorAgentId,
       operatorPublicKey: booking.operator.publicKey,
+      recommendationPath: dashboardBucket === "COMPLETED" ? tourRecommendationPath(booking.operator, booking.packageId) : null,
       startDate: booking.startDate,
       endDate: booking.endDate,
+      completedAt: booking.completedAt,
       travelerCount: booking.travelerCount,
       status: booking.status,
       paymentStatus: booking.paymentStatus,
@@ -1136,8 +1140,6 @@ router.post("/:id/start-pickup-checkin", (async (req: AuthedRequest, res) => {
     const dashboardBucket = toDashboardBucket({
       status: booking.status,
       paymentStatus: booking.paymentStatus,
-      startDate: null,
-      endDate: null,
       packageSnapshot: null,
       metadata: booking.metadata,
     });
@@ -1231,8 +1233,6 @@ router.post("/:id/validate-pickup", (async (req: AuthedRequest, res) => {
     const dashboardBucket = toDashboardBucket({
       status: booking.status,
       paymentStatus: booking.paymentStatus,
-      startDate: null,
-      endDate: null,
       packageSnapshot: null,
       metadata: booking.metadata,
     });
@@ -1788,6 +1788,7 @@ router.get("/:id/group-members", (async (req: AuthedRequest, res) => {
       title: booking.title,
       bookingCode: booking.bookingCode,
       travelerCount: booking.travelerCount,
+      bookingDocuments: safeArray(md.travellerDocuments),
       members,
     });
   } catch (error: any) {
@@ -1800,6 +1801,25 @@ router.get("/:id/group-members", (async (req: AuthedRequest, res) => {
  * POST /api/customer/tour-bookings/:id/group-members
  * Adds a traveller to the group roster for this package booking.
  */
+// Trip attachments are shared explicitly with this booking, not inferred from account documents.
+router.put("/:id/documents", (async (req: AuthedRequest, res) => {
+  const idNum = Number(req.params.id), userId = req.user!.id;
+  if (!Number.isSafeInteger(idNum) || idNum <= 0) return res.status(400).json({ error: "Invalid booking id" });
+  const type = cleanText(req.body?.type, 80), label = cleanText(req.body?.label, 160), url = cleanUrl(req.body?.url, 1200), fileName = cleanText(req.body?.fileName, 160);
+  if (!type || !label || !url.startsWith("https://")) return res.status(400).json({ error: "A document type, label and secure upload URL are required" });
+  const booking = await prisma.tourBooking.findFirst({ where: { id: idNum, customerId: userId }, select: { id: true, metadata: true, operatorAgentId: true, bookingCode: true, paymentStatus: true, paidAt: true, status: true, updatedAt: true } });
+  if (!booking) return res.status(404).json({ error: "Tour booking not found" });
+  if (["COMPLETED", "OPERATOR_COMPLETED", "CANCELED", "CANCELLED", "REFUNDED"].includes(booking.status)) return res.status(409).json({ error: "Document submission is closed for this trip" });
+  const md = safeObject(booking.metadata), docs = safeArray(md.travellerDocuments), now = new Date().toISOString();
+  const old = docs.find((doc: any) => doc.type === type);
+  const document = tripSubmission(old, { type, label, url, fileName: fileName || null, uploadedByUserId: userId }, now, crypto.randomUUID());
+  md.travellerDocuments = [...docs.filter((doc: any) => doc.type !== type), document].slice(-50);
+  appendTimelineEvent(md, { type: "TRIP_DOCUMENT_SUBMITTED", label: "Trip document submitted for operator review", at: now, meta: { documentId: document.id, type } });
+  try { await saveTravellerRoster(prisma, booking, userId, md, document.id, "UPDATED", "document"); }
+  catch (error: any) { return res.status(error?.status === 409 ? 409 : 500).json({ error: error?.status === 409 ? error.message : "Trip document could not be saved" }); }
+  return res.json({ ok: true, document });
+}) as RequestHandler);
+
 router.post("/:id/group-members", (async (req: AuthedRequest, res) => {
   try {
     const userId = req.user!.id;
@@ -1825,7 +1845,7 @@ router.post("/:id/group-members", (async (req: AuthedRequest, res) => {
 
     const booking = await prisma.tourBooking.findFirst({
       where: { id: idNum, customerId: userId },
-      select: { id: true, metadata: true, travelerCount: true },
+      select: { id: true, metadata: true, travelerCount: true, operatorAgentId: true, bookingCode: true, paymentStatus: true, paidAt: true, updatedAt: true },
     });
     if (!booking) return res.status(404).json({ error: "Tour booking not found" });
 
@@ -1866,16 +1886,12 @@ router.post("/:id/group-members", (async (req: AuthedRequest, res) => {
       meta: { fullName, relation },
     });
 
-    await prisma.tourBooking.update({
-      where: { id: booking.id },
-      data: { metadata: md as any },
-      select: { id: true },
-    });
+    await saveTravellerRoster(prisma, booking, userId, md, String(entry.id), "ADDED");
 
     return res.json({ ok: true, member: entry, members: md.groupMembers });
   } catch (error: any) {
     console.error("POST /customer/tour-bookings/:id/group-members error:", error);
-    return res.status(500).json({ error: "Failed to add traveller" });
+    return res.status(error?.status === 409 ? 409 : 500).json({ error: error?.status === 409 ? error.message : "Failed to add traveller" });
   }
 }) as RequestHandler);
 
@@ -1912,7 +1928,7 @@ router.patch("/:id/group-members/:memberId", (async (req: AuthedRequest, res) =>
 
     const booking = await prisma.tourBooking.findFirst({
       where: { id: idNum, customerId: userId },
-      select: { id: true, metadata: true },
+      select: { id: true, metadata: true, operatorAgentId: true, bookingCode: true, paymentStatus: true, paidAt: true, updatedAt: true },
     });
     if (!booking) return res.status(404).json({ error: "Tour booking not found" });
 
@@ -1944,7 +1960,7 @@ router.patch("/:id/group-members/:memberId", (async (req: AuthedRequest, res) =>
     };
     if (documents) updated.documents = documents;
     const next = [...prev];
-    next[idx] = updated;
+    next[idx] = resetChangedTravellerPermit(existing, updated, nowIso);
     md.groupMembers = next;
     appendTimelineEvent(md, {
       type: "GROUP_MEMBER_UPDATED",
@@ -1953,16 +1969,12 @@ router.patch("/:id/group-members/:memberId", (async (req: AuthedRequest, res) =>
       meta: { fullName, relation },
     });
 
-    await prisma.tourBooking.update({
-      where: { id: booking.id },
-      data: { metadata: md as any },
-      select: { id: true },
-    });
+    await saveTravellerRoster(prisma, booking, userId, md, memberId, "UPDATED");
 
-    return res.json({ ok: true, member: updated, members: md.groupMembers });
+    return res.json({ ok: true, member: next[idx], members: md.groupMembers });
   } catch (error: any) {
     console.error("PATCH /customer/tour-bookings/:id/group-members/:memberId error:", error);
-    return res.status(500).json({ error: "Failed to update traveller" });
+    return res.status(error?.status === 409 ? 409 : 500).json({ error: error?.status === 409 ? error.message : "Failed to update traveller" });
   }
 }) as RequestHandler);
 
@@ -1981,7 +1993,7 @@ router.delete("/:id/group-members/:memberId", (async (req: AuthedRequest, res) =
 
     const booking = await prisma.tourBooking.findFirst({
       where: { id: idNum, customerId: userId },
-      select: { id: true, metadata: true },
+      select: { id: true, metadata: true, operatorAgentId: true, bookingCode: true, paymentStatus: true, paidAt: true, updatedAt: true },
     });
     if (!booking) return res.status(404).json({ error: "Tour booking not found" });
 
@@ -1999,16 +2011,12 @@ router.delete("/:id/group-members/:memberId", (async (req: AuthedRequest, res) =
       meta: { fullName: removed?.fullName || null },
     });
 
-    await prisma.tourBooking.update({
-      where: { id: booking.id },
-      data: { metadata: md as any },
-      select: { id: true },
-    });
+    await saveTravellerRoster(prisma, booking, userId, md, memberId, "REMOVED");
 
     return res.json({ ok: true, members: md.groupMembers });
   } catch (error: any) {
     console.error("DELETE /customer/tour-bookings/:id/group-members/:memberId error:", error);
-    return res.status(500).json({ error: "Failed to remove traveller" });
+    return res.status(error?.status === 409 ? 409 : 500).json({ error: error?.status === 409 ? error.message : "Failed to remove traveller" });
   }
 }) as RequestHandler);
 
@@ -2023,6 +2031,11 @@ router.get("/:id/voucher", (async (req: AuthedRequest, res) => {
     if (!Number.isFinite(idNum) || idNum <= 0) return res.status(400).json({ error: "Invalid booking id" });
     const result = await loadTourVoucherDocument(idNum, userId);
     if (!result.ok) return res.status(result.status).json({ error: result.error });
+    res.setHeader("Cache-Control", "private, no-store");
+    if (req.query.includeQr === "1" && result.data.voucherStatus === "VALID") {
+      const qrDataUrl = await QRCode.toDataURL(result.data.voucherIdentity.voucherNumber, { errorCorrectionLevel: "M", margin: 2, width: 360 });
+      return res.json({ ...result.data, qrDataUrl });
+    }
     return res.json(result.data);
   } catch (error: any) {
     console.error("GET /customer/tour-bookings/:id/voucher error:", error);
@@ -2041,6 +2054,7 @@ router.get("/:id/receipt", (async (req: AuthedRequest, res) => {
     if (!Number.isFinite(idNum) || idNum <= 0) return res.status(400).json({ error: "Invalid booking id" });
     const result = await loadTourReceiptDocument(idNum, userId);
     if (!result.ok) return res.status(result.status).json({ error: result.error, ...(result.message ? { message: result.message } : {}) });
+    res.setHeader("Cache-Control", "private, no-store");
     return res.json(result.data);
   } catch (error: any) {
     console.error("GET /customer/tour-bookings/:id/receipt error:", error);
@@ -2125,10 +2139,11 @@ router.get("/:id/receipt.html", (async (req: AuthedRequest, res) => {
     if (!html) return res.status(500).json({ error: "Failed to generate receipt" });
 
     const filename = `Tour Receipt - ${receiptNumber}.pdf`.replace(/"/g, '\\"');
-    res.setHeader("Content-Type", "application/pdf");
+    res.setHeader("Content-Type", "text/html; charset=utf-8");
     res.setHeader("Content-Disposition", `inline; filename="${filename}"`);
     res.setHeader("X-NoLSAF-Filename", filename);
     res.setHeader("Cache-Control", "private, no-store");
+    res.setHeader("Content-Security-Policy", "script-src 'none'; object-src 'none'; base-uri 'none'");
     return res.send(html);
   } catch (error: any) {
     console.error("GET /customer/tour-bookings/:id/receipt.html error:", error);

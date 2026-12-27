@@ -1,3 +1,4 @@
+import { operatorNotificationScope } from "../lib/operatorNotificationScope.js";
 import { prisma } from "@nolsaf/prisma";
 import { mayPushNotification } from "../lib/pushPolicy.js";
 import { getRoleSessionMaxMinutes, getSessionIdleMinutes } from "../lib/securitySettings.js";
@@ -10,33 +11,26 @@ const MAX_ATTEMPTS = 5;
 
 type ExpoResult = { status: "ok" | "error"; id?: string; message?: string; details?: { error?: string } };
 
-function isExpiredDriverOffer(type: string | null, meta: unknown): boolean {
-  if (type !== "ride" || !meta || typeof meta !== "object" || Array.isArray(meta)) return false;
-  const expiry = (meta as Record<string, unknown>).offerExpiresAt;
-  if (typeof expiry !== "string") return false;
-  const timestamp = Date.parse(expiry);
-  return Number.isFinite(timestamp) && timestamp <= Date.now();
-}
-
-async function validSessionKeys(sessionIds: string[]): Promise<Set<string>> {
+export async function validSessionKeys(sessionIds: string[]): Promise<Set<string>> {
   if (!sessionIds.length) return new Set();
   const now = Date.now();
-  const [idleMinutes, customerMaxMinutes, driverMaxMinutes] = await Promise.all([
+  const [idleMinutes, maxMinutes, operatorMaxMinutes] = await Promise.all([
     getSessionIdleMinutes(),
     getRoleSessionMaxMinutes("CUSTOMER"),
-    getRoleSessionMaxMinutes("DRIVER"),
+    getRoleSessionMaxMinutes("AGENT"),
   ]);
   const sessions = await prisma.session.findMany({
     where: { id: { in: sessionIds }, revokedAt: null },
     select: { id: true, userId: true, createdAt: true, lastSeenAt: true, user: { select: { role: true, isDisabled: true, suspendedAt: true, deletedAt: true, tokensValidAfter: true } } },
   });
+  const activeAgents = new Set((await prisma.agent.findMany({ where: { userId: { in: sessions.filter(row => row.user.role === "AGENT").map(row => row.userId) }, status: "ACTIVE" }, select: { userId: true } })).map(row => row.userId));
   // Push eligibility follows the same idle and maximum session limits as API auth.
   return new Set(sessions.filter((session) =>
-    ["CUSTOMER", "USER", "DRIVER"].includes(session.user.role) &&
+    (["CUSTOMER", "USER"].includes(session.user.role) || session.user.role === "AGENT" && activeAgents.has(session.userId)) &&
     !session.user.isDisabled && !session.user.suspendedAt && !session.user.deletedAt &&
     (!session.user.tokensValidAfter || session.createdAt >= session.user.tokensValidAfter) &&
     now - session.lastSeenAt.getTime() <= Math.max(1, idleMinutes) * 60_000 &&
-    now - session.createdAt.getTime() <= (session.user.role === "DRIVER" ? driverMaxMinutes : customerMaxMinutes) * 60_000
+    now - session.createdAt.getTime() <= (session.user.role === "AGENT" ? operatorMaxMinutes : maxMinutes) * 60_000
   ).map((session) => `${session.id}:${session.userId}`));
 }
 
@@ -54,7 +48,7 @@ async function postExpo(url: string, body: unknown): Promise<any> {
 }
 
 /** Scan saved inbox rows, including paths that do not call notifyUser(). */
-async function enqueueNewNotifications() {
+export async function enqueueNewNotifications() {
   const cursor = await prisma.pushCursor.findUnique({ where: { id: 1 } });
   if (!cursor) return; // Migration seeds the first cursor at the pre-push inbox maximum.
   const newRows = await prisma.notification.findMany({
@@ -75,14 +69,16 @@ async function enqueueNewNotifications() {
     include: { user: { select: { role: true, notificationPrefs: true } } },
   });
   const rows = [...newRows, ...recentRows];
-  const userIds = [...new Set(rows.filter((row) => ["CUSTOMER", "USER", "DRIVER"].includes(row.user?.role || "")).map((row) => row.userId!))];
+  const userIds = [...new Set(rows.filter((row) => ["CUSTOMER", "USER", "AGENT"].includes(row.user?.role || "")).map((row) => row.userId!))];
   const devices = userIds.length ? await prisma.pushDevice.findMany({ where: { userId: { in: userIds }, active: true } }) : [];
   const sessionIds: string[] = [...new Set<string>(devices.map((device: { sessionId: string }) => device.sessionId))];
   const validSessions = await validSessionKeys(sessionIds);
+  const operatorIds = rows.filter(row => row.user?.role === "AGENT").map(row => row.id);
+  const allowedOperatorIds = new Set(operatorIds.length ? (await prisma.notification.findMany({ where: { id: { in: operatorIds }, AND: [operatorNotificationScope] }, select: { id: true } })).map(row => row.id) : []);
   const candidates: { notificationId: number; deviceId: number }[] = [];
   for (const row of rows) {
-    if (!row.userId || !row.user || !["CUSTOMER", "USER", "DRIVER"].includes(row.user.role)) continue;
-    if (isExpiredDriverOffer(row.type, row.meta)) continue;
+    if (!row.userId || !row.user || !["CUSTOMER", "USER", "AGENT"].includes(row.user.role)) continue;
+    if (row.user.role === "AGENT" && !allowedOperatorIds.has(row.id)) continue;
     if (!mayPushNotification(row.meta, row.type, row.user.notificationPrefs)) continue;
     for (const device of devices) {
       if (device.userId !== row.userId || !validSessions.has(`${device.sessionId}:${device.userId}`)) continue;
@@ -100,32 +96,30 @@ async function retireDevice(deviceId: number) {
   await prisma.pushDevice.updateMany({ where: { id: deviceId }, data: { active: false } });
 }
 
-async function sendPending() {
+export async function sendPending() {
   const now = new Date();
   const pending = await prisma.pushDelivery.findMany({
     where: { status: "PENDING", nextAttemptAt: { lte: now } },
     orderBy: { id: "asc" }, take: BATCH_SIZE,
-    include: { device: true, notification: { include: { user: { select: { role: true, notificationPrefs: true } } } } },
+    include: { device: true, notification: { include: { user: { select: { notificationPrefs: true, role: true } } } } },
   });
   if (!pending.length) return;
   const validSessions = await validSessionKeys([...new Set<string>(pending.map((item: { device: { sessionId: string } }) => item.device.sessionId))]);
+  const operatorIds = pending.filter(item => item.notification.user?.role === "AGENT").map(item => item.notificationId);
+  const allowedOperatorIds = new Set(operatorIds.length ? (await prisma.notification.findMany({where:{id:{in:operatorIds},AND:[operatorNotificationScope]},select:{id:true}})).map(row=>row.id) : []);
   const eligible: typeof pending = [];
   for (const item of pending) {
-    if (!item.device.active || item.device.userId !== item.notification.userId || !validSessions.has(`${item.device.sessionId}:${item.device.userId}`)
-      || !mayPushNotification(item.notification.meta, item.notification.type, item.notification.user?.notificationPrefs)
-      || isExpiredDriverOffer(item.notification.type, item.notification.meta)) {
+    if (item.notification.user?.role === "AGENT" && !allowedOperatorIds.has(item.notificationId) || !item.device.active || item.device.userId !== item.notification.userId || !validSessions.has(`${item.device.sessionId}:${item.device.userId}`)
+      || !mayPushNotification(item.notification.meta, item.notification.type, item.notification.user?.notificationPrefs)) {
       await prisma.pushDelivery.update({ where: { id: item.id }, data: { status: "CANCELLED" } });
     } else eligible.push(item);
   }
   if (!eligible.length) return;
   const messages = eligible.map((item) => ({
     to: item.device.token,
-    title: item.notification.user?.role === "DRIVER" && item.notification.type === "ride" ? "New trip nearby" : "NoLSAF",
-    body: item.notification.user?.role === "DRIVER" && item.notification.type === "ride"
-      ? "Open NoLSAF Driver to review this trip offer."
-      : "You have a new update. Open NoLSAF to view it.",
+    title: "NoLSAF",
+    body: "You have a new update. Open NoLSAF to view it.",
     sound: "default",
-    priority: item.notification.user?.role === "DRIVER" && item.notification.type === "ride" ? "high" : "default",
     channelId: "updates",
     data: { notificationId: item.notification.id },
   }));

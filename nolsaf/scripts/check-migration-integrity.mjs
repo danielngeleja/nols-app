@@ -38,6 +38,18 @@ const correctedMigrationRevisions = new Map([
       current: "39c49a47db3caf6ae5fb216ac248b0481eb0c9e4e687e1ec93832243214e4a7d",
     },
   ],
+  // 20261127120000: the FK referenced `Property`, but the table is `property`.
+  // Case-insensitive Railway dev accepted it; staging MySQL 8 on Linux failed
+  // with ER_FK_CANNOT_OPEN_PARENT (1824), and production MariaDB on Linux would
+  // fail the same way. Only the table name's case changed. Staging and local
+  // keep the previous hash in their history rows (see check-physical-schema.mjs).
+  [
+    "20261127120000_add_property_event_hire",
+    {
+      previous: "bf5ef5a5694429a28050f56ae11b4c5d46a90cb5f489327998b1d39c8aaafc73",
+      current: "7d2890f483a1f9d5e63bc8e1ff5cec103f5f03e5940df5b05337e96480167dac",
+    },
+  ],
 ]);
 
 function isRecordedCorrection(name, expectedHash, actualHash) {

@@ -12,20 +12,29 @@ import { addPasswordToHistory, getPasswordChangeCooldownRemaining, isPasswordReu
 import { getPublicPasswordPolicy, validatePasswordWithSettings } from '../lib/securitySettings.js';
 import { getRoleSessionMaxMinutes } from '../lib/securitySettings.js';
 import { signUserJwt, setAuthCookie, clearAuthCookie, clearImpersonationHandoffCookie } from '../lib/sessionManager.js';
-import { consumeSupportHandoff, getActiveSupportHandoff, supportHandoffMatchesUser } from '../lib/supportImpersonation.js';
+import { consumeSupportHandoff, getActiveSupportHandoff, supportHandoffMatchesUser, supportReturnPath } from '../lib/supportImpersonation.js';
 import { getWebAuthnRp } from '../lib/webauthnRp.js';
-import { verifyOwnerReportPrintHandoff } from '../lib/ownerReportPrintHandoff.js';
-import { audit } from '../lib/audit.js';
+import { recordSuccessfulSignIn } from '../lib/newSignInAlert.js';
+import { OWNER_MFA_SETUP_PATH, OWNER_MFA_SETUP_SESSION_SECONDS, ownerMfaState, ownerWeakSignInOutcome } from '../lib/ownerMfaPolicy.js';
+import { verifySignOutDeviceToken, userAgentsForDevice, LOGIN_DEVICE_FORGOTTEN } from '../lib/loginDevice.js';
+import { audit, auditOrThrow } from '../lib/audit.js';
+import { generateOperatorWelcomeEmail } from '../lib/operatorWelcomeEmail.js';
+import { readContractWorkflow } from '../lib/agentContractWorkflow.js';
 import { hashCode } from '../lib/otp.js';
+import { normalizeEmailForAuth, normalizePhoneForAuth } from '../lib/authDestination.js';
+import { otpAuditDestinationFields, otpAuditEntity } from '../lib/otpAudit.js';
+import { OTP_MAX_ATTEMPTS, registerOtpAttempt, resetOtpAttempts } from '../lib/otpAttempts.js';
 import { maybeAuth, requireAuth, blockImpersonated } from '../middleware/auth.js';
 import { invalidateAuthSessionCacheForUser } from '../lib/authSessionCache.js';
-import { limitAccountCheck, limitOtpSend, limitOtpVerify, limitLoginAttempts, limitRegisterAttempts } from '../middleware/rateLimit.js';
+import { limitAccountCheck, limitOtpSend, limitOtpVerify, limitLoginAttempts, limitRegisterAttempts, limitPasswordResetRequest, limitPasswordResetRequestPerIp, limitPasswordResetSubmit } from '../middleware/rateLimit.js';
+import { findUserByResetToken, maskLogin, passwordSetupLink, sameTokenHash } from '../lib/passwordSetupLink.js';
+import { maskEmail, pendingOwnerEmailFor, preparePendingEmailCode, rejectPendingEmail, verifyPendingEmailCode } from '../lib/ownerPendingEmail.js';
 import { isEmailLocked, recordFailedAttempt, clearFailedAttempts } from '../lib/loginAttemptTracker.js';
 import { asyncHandler } from '../middleware/errorHandler.js';
 import { buildDriverCaseRef } from '../lib/driverCaseRef.js';
 import { getRedis } from '../lib/redis.js';
 import { invalidateAuthSessionCacheForToken } from '../lib/authSessionCache.js';
-import { getLoginAppRoleError, normalizeAccountRole } from '../lib/loginAppRolePolicy.js';
+import { getDriverWebAppGate, getLoginAppRoleError, normalizeAccountRole } from '../lib/loginAppRolePolicy.js';
 import { beginAdminMfaChallenge } from './auth.adminMfa.js';
 import { accountMfaRouter, beginAccountMfaChallenge } from './auth.accountMfa.js';
 import { requiresAccountMfa } from '../lib/accountMfaPolicy.js';
@@ -33,6 +42,8 @@ import { resolveRegistrationSource } from '../lib/registrationLifecycle.js';
 import { attributePropertyShare } from '../lib/propertyShareAttribution.js';
 import { referralCandidates, type ReferralKind } from '../lib/referralCode.js';
 import { wantsNotification } from '../lib/notificationPrefs.js';
+import { notifyAdmins } from '../lib/notifications.js';
+import { notifyOwnerAccountChange } from '../lib/ownerAccountNotifications.js';
 
 /**
  * Who a referral code belongs to. A driver code only credits an actual driver;
@@ -87,12 +98,19 @@ const otpStoreFallback: Record<string, { codeHash: string; expiresAt: number; ro
 // In-memory reset token store (hashedToken -> { userId, expiresAt })
 const resetTokenStore: Record<string, { userId: string; expiresAt: number }> = {};
 
+// Guess budget per issued code (see lib/otpAttempts.ts).
+function otpAttemptsKey(channel: OtpChannel, destination: string): string {
+  return `auth:${otpStoreKey(channel, destination)}`;
+}
+
 // ── OTP store helpers ─────────────────────────────────────────────────────────
 
 async function storeOtp(channel: OtpChannel, destination: string, code: string, role: string | null | undefined): Promise<void> {
   const codeHash = hashCode(code); // SHA-256 hash — never store plain text
   const payload = JSON.stringify({ codeHash, role: role ?? null });
   const key = otpStoreKey(channel, destination);
+  // A fresh code starts with a fresh guess budget.
+  await resetOtpAttempts(otpAttemptsKey(channel, destination));
   try {
     const r = getRedis();
     if (r) {
@@ -125,6 +143,7 @@ async function getOtpEntry(channel: OtpChannel, destination: string): Promise<{ 
 
 async function deleteOtp(channel: OtpChannel, destination: string): Promise<void> {
   const key = otpStoreKey(channel, destination);
+  await resetOtpAttempts(otpAttemptsKey(channel, destination));
   try {
     const r = getRedis();
     if (r) { await r.del(key); return; }
@@ -145,17 +164,6 @@ function generateOtp() {
   return crypto.randomInt(100000, 1000000).toString(); // 6-digit, CSPRNG
 }
 
-function maskOtp(code: string): string {
-  const s = String(code || "");
-  if (s.length <= 2) return "••••••";
-  return `••••${s.slice(-2)}`;
-}
-
-function maskPhoneForAudit(phone: string): string {
-  const value = String(phone || "");
-  if (value.length <= 4) return "******";
-  return `******${value.slice(-4)}`;
-}
 
 function getAuthTokenFromRequest(req: any): string | null {
   const authHeader = String(req.headers?.authorization || "");
@@ -208,11 +216,6 @@ function buildBlockedAccountPayload(user: any) {
     nextSteps: 'If you believe this action was taken in error, contact NoLSAF support and include your registered account details for review.',
     payoutMessage: 'Any active and unpaid payout recorded before the revocation date will still be reviewed and processed under NoLSAF payout policy.',
   };
-}
-
-function otpEntityKey(destinationType: "PHONE" | "EMAIL", destination: string, codeHash: string): string {
-  // Encode enough to support string filtering in admin dashboards without JSON queries.
-  return `OTP:${destinationType}:${destination}:${codeHash}`;
 }
 
 const PHONE_RULES: Record<string, { min: number; max: number }> = {
@@ -289,20 +292,6 @@ const PHONE_RULES: Record<string, { min: number; max: number }> = {
   '+54': { min: 10, max: 11 },
 };
 
-function normalizePhoneForAuth(input: string): string {
-  let cleaned = String(input || '').trim();
-  if (!cleaned) return '';
-  cleaned = cleaned.replace(/[^\d+]/g, '');
-
-  if (cleaned.startsWith('00')) cleaned = `+${cleaned.slice(2)}`;
-  if (cleaned.startsWith('+')) return cleaned;
-
-  const defaultCallingCode = String(process.env.DEFAULT_COUNTRY_CALLING_CODE || '255').replace(/\D/g, '') || '255';
-  if (cleaned.startsWith(defaultCallingCode)) return `+${cleaned}`;
-  if (cleaned.startsWith('0')) return `+${defaultCallingCode}${cleaned.slice(1)}`;
-  return `+${defaultCallingCode}${cleaned}`;
-}
-
 function buildAuthPhoneVariants(input: string): string[] {
   const raw = String(input || '').trim();
   if (!raw) return [];
@@ -349,17 +338,24 @@ function getPhoneValidationMessage(phone: string): string {
   return min === max ? `Phone number must be exactly ${min} digits for that country code.` : `Phone number must be ${min}-${max} digits for that country code.`;
 }
 
-function normalizeEmailForAuth(input: any): string | null {
-  const v = String(input ?? '').trim().toLowerCase();
-  if (!v || v.length > 190) return null;
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v)) return null;
-  return v;
-}
+/** Owners and drivers act for NoLSAF's customers, so every new one reaches the admin inbox. */
+const PARTNER_SIGNUP: Record<string, { roleLabel: string; nextStep: string; href: string }> = {
+  OWNER: { roleLabel: 'Property owner', nextStep: 'Their listings will come to you for approval. Check their details when the first one arrives.', href: '/admin/owners' },
+  DRIVER: { roleLabel: 'Driver', nextStep: 'Check their licence, vehicle and documents before they take trips.', href: '/admin/drivers' },
+};
 
-function maskEmailForAudit(email: string): string {
-  const [local, domain] = String(email || '').split('@');
-  if (!domain) return '******';
-  return `${local.slice(0, 2)}****@${domain}`;
+function alertPartnerSignup(user: { id: number; role?: string | null; name?: string | null; email?: string | null }, source?: string | null) {
+  const partner = PARTNER_SIGNUP[String(user.role || '').toUpperCase()];
+  if (!partner) return;
+  void notifyAdmins('partner_account_registered', {
+    userId: user.id,
+    role: user.role,
+    roleLabel: partner.roleLabel,
+    name: user.name || user.email || null,
+    source: source && source !== 'UNKNOWN' ? String(source).toLowerCase() : null,
+    nextStep: partner.nextStep,
+    href: partner.href,
+  }).catch(() => undefined);
 }
 
 function normalizeSignupRole(input: any): 'CUSTOMER' | 'OWNER' | 'DRIVER' | 'RESET' | null {
@@ -628,6 +624,7 @@ router.post('/send-otp', limitOtpSend, async (req, res) => {
   const { channel, destination } = resolved;
   const destinationWhere = channel === 'PHONE' ? { phone: destination } : { email: destination };
   const destinationLabel = channel === 'PHONE' ? 'phone number' : 'email address';
+  const genericOtpResponse = { ok: true, message: 'If this destination can receive a code, one has been sent.', channel };
 
   const normalizedRole = normalizeSignupRole(role);
   if (role != null && role !== '' && !normalizedRole) {
@@ -635,10 +632,8 @@ router.post('/send-otp', limitOtpSend, async (req, res) => {
   }
   let resumeRegistration = false;
 
-  // If no role is provided, treat this as a LOGIN OTP request. The destination
-  // must already belong to an existing account; if it does not, tell the user
-  // clearly (matching the RESET flow below) rather than silently pretending a
-  // code was sent, which left people stuck on a code screen that never resolves.
+  // If no role is provided, treat this as a LOGIN OTP request.
+  // In this flow, the destination must already belong to an existing account.
   if (!normalizedRole) {
     try {
       const existing = await prisma.user.findFirst({
@@ -646,11 +641,7 @@ router.post('/send-otp', limitOtpSend, async (req, res) => {
         select: { id: true },
       });
       if (!existing) {
-        return res.status(404).json({
-          error: 'account_not_found',
-          message: `No account found for this ${destinationLabel}. Please check the details or register first.`,
-          action: 'register',
-        });
+        return res.json(genericOtpResponse);
       }
     } catch {
       return res.status(503).json({
@@ -729,9 +720,9 @@ router.post('/send-otp', limitOtpSend, async (req, res) => {
   const otp = generateOtp();
   await storeOtp(channel, destination, otp, normalizedRole);
   const expiresAt = new Date(Date.now() + OTP_TTL_MS);
-  const codeHash = hashCode(String(otp));
-  const entity = otpEntityKey(channel, destination, codeHash);
-  const destinationMasked = channel === 'PHONE' ? maskPhoneForAudit(destination) : maskEmailForAudit(destination);
+  // Audit rows carry a keyed reference, never the code, its digits or a plain hash.
+  const entity = otpAuditEntity(channel, destination, otp);
+  const auditDestination = otpAuditDestinationFields(channel, destination);
 
   // The OTP serves three distinct flows — make every message say which one,
   // so a signup code is never mistaken for a sign-in or reset code.
@@ -773,11 +764,8 @@ router.post('/send-otp', limitOtpSend, async (req, res) => {
 
   if (process.env.NODE_ENV === 'production' && sendFailureReason) {
     try {
-      await audit(req, "NO4P_OTP_SEND_FAILED", `OTP:${channel}:${hashCode(destination)}:${codeHash}`, null, {
-        destinationType: channel,
-        destinationMasked,
-        destinationHash: hashCode(destination),
-        codeHash,
+      await audit(req, "NO4P_OTP_SEND_FAILED", entity, null, {
+        ...auditDestination,
         usedFor: authOtpUse(normalizedRole),
         provider,
         reason: sendFailureReason,
@@ -809,10 +797,7 @@ router.post('/send-otp', limitOtpSend, async (req, res) => {
       // ignore lookup failures
     }
     await audit(req, "NO4P_OTP_SENT", entity, null, {
-      destinationType: channel,
-      destination,
-      codeHash,
-      codeMasked: maskOtp(otp),
+      ...auditDestination,
       expiresAt: expiresAt.toISOString(),
       usedFor: authOtpUse(normalizedRole),
       provider,
@@ -856,16 +841,13 @@ router.post('/verify-otp', limitOtpVerify, async (req, res) => {
     return res.status(400).json({ error: 'invalid_role', message: 'Choose a valid account role.' });
   }
 
+  const otpAuditUse = requestedRole === "RESET" ? "AUTH_RESET" : requestedRole ? "AUTH_SIGNUP" : "AUTH_LOGIN";
   const entry = await getOtpEntry(channel, destination);
   if (!entry) {
     try {
-      const codeHash = hashCode(String(otp));
-      const entity = otpEntityKey(channel, destination, codeHash);
-      await audit(req, "NO4P_OTP_VERIFY_FAILED", entity, null, {
-        destinationType: channel,
-        destination,
-        codeHash,
-        usedFor: requestedRole === "RESET" ? "AUTH_RESET" : requestedRole ? "AUTH_SIGNUP" : "AUTH_LOGIN",
+      await audit(req, "NO4P_OTP_VERIFY_FAILED", otpAuditEntity(channel, destination, String(otp)), null, {
+        ...otpAuditDestinationFields(channel, destination),
+        usedFor: otpAuditUse,
         reason: "no_otp",
       });
     } catch {
@@ -873,17 +855,33 @@ router.post('/verify-otp', limitOtpVerify, async (req, res) => {
     }
     return res.status(400).json({ message: `no OTP found for this ${destinationLabel}` });
   }
+
+  // Count this guess before comparing. Past the cap the code is destroyed, so
+  // a 6-digit code can never be brute-forced within its lifetime.
+  const attempt = await registerOtpAttempt(otpAttemptsKey(channel, destination), OTP_TTL_SEC);
+  if (attempt > OTP_MAX_ATTEMPTS) {
+    await deleteOtp(channel, destination);
+    try {
+      await audit(req, "NO4P_OTP_VERIFY_FAILED", otpAuditEntity(channel, destination, String(otp)), null, {
+        ...otpAuditDestinationFields(channel, destination),
+        usedFor: otpAuditUse,
+        reason: "too_many_attempts",
+      });
+    } catch {
+      // swallow
+    }
+    const message = 'Too many incorrect codes. Request a new code and try again.';
+    return res.status(400).json({ error: 'otp_attempts_exceeded', code: 'OTP_ATTEMPTS_EXCEEDED', message });
+  }
+
   // OTP expiry is enforced by Redis TTL / fallback expiresAt — entry being present means it's valid.
   if (!verifyOtpCode(String(otp), entry.codeHash)) {
     try {
-      const codeHash = hashCode(String(otp));
-      const entity = otpEntityKey(channel, destination, codeHash);
-      await audit(req, "NO4P_OTP_VERIFY_FAILED", entity, null, {
-        destinationType: channel,
-        destination,
-        codeHash,
-        usedFor: requestedRole === "RESET" ? "AUTH_RESET" : requestedRole ? "AUTH_SIGNUP" : "AUTH_LOGIN",
+      await audit(req, "NO4P_OTP_VERIFY_FAILED", otpAuditEntity(channel, destination, String(otp)), null, {
+        ...otpAuditDestinationFields(channel, destination),
+        usedFor: otpAuditUse,
         reason: "invalid",
+        attempt,
       });
     } catch {
       // swallow
@@ -952,8 +950,12 @@ router.post('/verify-otp', limitOtpVerify, async (req, res) => {
       }
 
       if (requiresAccountMfa(existing)) return await beginAccountMfaChallenge(req, res, existing.id);
+      const driverAppGate = getDriverWebAppGate(existing, loginApp, req.headers['x-nolsaf-client']);
+      if (driverAppGate) return res.status(403).json(driverAppGate);
+      if (await ownerWeakSignInGate(req, res, existing, channel === 'PHONE' ? 'sms_otp' : 'email_otp')) return;
       const token = await signUserJwt({ id: existing.id, role: existing.role as any, email: existing.email });
       await setAuthCookie(res, token, existing.role as any);
+      await recordSuccessfulSignIn(req, res, existing, { method: channel === 'PHONE' ? 'sms_otp' : 'email_otp', token });
       return res.json({
         ok: true,
         message: 'verified',
@@ -967,12 +969,8 @@ router.post('/verify-otp', limitOtpVerify, async (req, res) => {
   }
 
   try {
-    const codeHash = hashCode(String(otp));
-    const entity = otpEntityKey(channel, destination, codeHash);
-    await audit(req, "NO4P_OTP_USED", entity, null, {
-      destinationType: channel,
-      destination,
-      codeHash,
+    await audit(req, "NO4P_OTP_USED", otpAuditEntity(channel, destination, String(otp)), null, {
+      ...otpAuditDestinationFields(channel, destination),
       usedAt: new Date().toISOString(),
       usedFor: effectiveRole === "RESET" ? "AUTH_RESET" : "AUTH_SIGNUP",
       policyCompliant: true,
@@ -1001,7 +999,7 @@ router.post('/verify-otp', limitOtpVerify, async (req, res) => {
         resetTokenStore[hashed] = { userId: String(user.id), expiresAt };
       }
       const origin = process.env.WEB_ORIGIN || process.env.APP_ORIGIN || 'http://localhost:3000';
-      const resetLink = `${origin}/account/reset-password?token=${raw}&id=${user.id}`;
+      const resetLink = passwordSetupLink(origin, raw);
       const out: any = { ok: true, message: 'verified', resetToken: raw, link: resetLink, user: { id: user.id, phone: user.phone, email: user.email } };
       return res.json(out);
     } catch (e) {
@@ -1123,37 +1121,6 @@ router.post('/login', (req, res) => {
   return res.status(400).json({ error: "Use POST /api/auth/login-password for email/password login." });
 });
 
-// ─── Known-device fingerprint store ──────────────────────────────────────────
-// Tracks SHA-256 fingerprints (UA + IP prefix) per userId so login-alert emails
-// are only sent when a truly new device/browser is seen.
-// Resets on server restart — first login after a deploy will alert once per user.
-const knownDeviceStore = new Map<number, Set<string>>();
-const MAX_KNOWN_DEVICES = 20; // cap per user to avoid unbounded growth
-
-function getDeviceFingerprint(ua: string, ip: string): string {
-  // Use first two octets of IPv4 / first segment of IPv6 so minor IP changes
-  // on the same network don't trigger spurious alerts.
-  const ipPrefix = ip.split('.').slice(0, 2).join('.') || ip.split(':')[0] || ip;
-  return crypto.createHash('sha256').update(`${ua}::${ipPrefix}`).digest('hex').slice(0, 16);
-}
-
-function isNewDevice(userId: number, fingerprint: string): boolean {
-  const known = knownDeviceStore.get(userId);
-  if (!known) return true; // first-ever login for this user in this server process
-  return !known.has(fingerprint);
-}
-
-function recordDevice(userId: number, fingerprint: string): void {
-  let known = knownDeviceStore.get(userId);
-  if (!known) { known = new Set(); knownDeviceStore.set(userId, known); }
-  if (known.size >= MAX_KNOWN_DEVICES) {
-    // Evict oldest entry to stay bounded
-    const oldest = known.values().next().value;
-    if (oldest) known.delete(oldest);
-  }
-  known.add(fingerprint);
-}
-
 // POST /api/auth/login-password
 // Body: { email, password }
 // Rate limited: 10 login attempts per IP per 15 minutes
@@ -1213,6 +1180,11 @@ router.post("/login-password", limitLoginAttempts, asyncHandler(async (req, res,
     
     // Get client IP for tracking
     const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
+    const attemptContext = {
+      requestId: String((req as any).requestId || ''),
+      userAgent: String(req.get('user-agent') || ''),
+      client: String(req.get('x-nolsaf-client') || ''),
+    };
     
     let user;
     try {
@@ -1263,7 +1235,7 @@ router.post("/login-password", limitLoginAttempts, asyncHandler(async (req, res,
     if (!user || !user.passwordHash) {
       // Record failed attempt even if user doesn't exist (prevents email enumeration)
       try {
-        await recordFailedAttempt(identifier, clientIp);
+        await recordFailedAttempt(identifier, clientIp, attemptContext);
       } catch (err) {
         console.error('[LOGIN] Failed to record failed attempt:', err);
       }
@@ -1280,7 +1252,7 @@ router.post("/login-password", limitLoginAttempts, asyncHandler(async (req, res,
     } catch (verifyError: any) {
       console.error("Password verification error:", verifyError);
       try {
-        await recordFailedAttempt(identifier, clientIp);
+        await recordFailedAttempt(identifier, clientIp, attemptContext);
       } catch (err) {
         console.error('[LOGIN] Failed to record failed attempt:', err);
       }
@@ -1309,7 +1281,7 @@ router.post("/login-password", limitLoginAttempts, asyncHandler(async (req, res,
     if (!ok) {
       // Record failed attempt
       try {
-        await recordFailedAttempt(identifier, clientIp);
+        await recordFailedAttempt(identifier, clientIp, attemptContext);
       } catch (err) {
         console.error('[LOGIN] Failed to record failed attempt:', err);
       }
@@ -1382,6 +1354,9 @@ router.post("/login-password", limitLoginAttempts, asyncHandler(async (req, res,
       return await beginAdminMfaChallenge(req, res, user as any);
     }
     if (requiresAccountMfa(user)) return await beginAccountMfaChallenge(req, res, user.id);
+    const driverAppGate = getDriverWebAppGate(user, loginApp, req.headers['x-nolsaf-client']);
+    if (driverAppGate) return res.status(403).json(driverAppGate);
+    if (await ownerWeakSignInGate(req, res, user, 'password')) return;
 
     // Generate JWT token with error handling
     let token: string;
@@ -1401,69 +1376,8 @@ router.post("/login-password", limitLoginAttempts, asyncHandler(async (req, res,
       // The token is in the response body
     }
 
-    // Audit successful login
-    try {
-      // `audit()` derives actorId/actorRole from `req.user`. During login, middleware
-      // has not attached a user yet, so explicitly attach for attribution.
-      ;(req as any).user = user
-      await audit(req, "USER_LOGIN", `user:${user.id}`, null, { 
-        role: user.role,
-        email: user.email,
-        loginMethod: 'password',
-        event: 'login',
-        success: true,
-      });
-    } catch (auditError) {
-      // Don't block login if audit fails
-      console.warn("Failed to audit login:", auditError);
-    }
-
-    // Send new sign-in alert email — only when the device/browser is new
-    if (user.email) {
-      try {
-        const ua = String(req.headers['user-agent'] || '');
-        const device = (() => {
-          if (/mobile|android|iphone|ipad/i.test(ua)) {
-            if (/iphone/i.test(ua)) return 'iPhone (Mobile)';
-            if (/ipad/i.test(ua)) return 'iPad (Tablet)';
-            if (/android/i.test(ua)) return 'Android (Mobile)';
-            return 'Mobile Device';
-          }
-          if (/windows/i.test(ua)) return 'Windows (Desktop)';
-          if (/macintosh|mac os/i.test(ua)) return 'Mac (Desktop)';
-          if (/linux/i.test(ua)) return 'Linux (Desktop)';
-          return ua.slice(0, 80) || 'Unknown';
-        })();
-        // Country from Cloudflare header (when behind CF CDN) or fallback headers
-        const country = String(
-          req.headers['cf-ipcountry'] ||
-          req.headers['x-country-code'] ||
-          req.headers['x-vercel-ip-country'] ||
-          ''
-        ) || undefined;
-        const appUrl = process.env.APP_URL || process.env.WEB_ORIGIN || 'http://localhost:3000';
-
-        // Fingerprint: hash of UA + IP prefix
-        const fingerprint = getDeviceFingerprint(ua, clientIp);
-        const newDevice = isNewDevice(user.id, fingerprint);
-        // Always record so subsequent logins from same device are silent
-        recordDevice(user.id, fingerprint);
-
-        if (newDevice) {
-          const { subject, html } = getLoginAlertEmail({
-            name: user.email,
-            loginAt: new Date(),
-            ipAddress: clientIp !== 'unknown' ? clientIp : undefined,
-            device,
-            country,
-            resetPasswordUrl: `${appUrl}/account/forgot-password`,
-          });
-          await sendMail(user.email, subject, html, undefined, { from: SECURITY_EMAIL_FROM, replyTo: "support@nolsaf.com" });
-        }
-      } catch (e) {
-        console.warn('[LOGIN] Sign-in alert email failed:', e);
-      }
-    }
+    // Audit the sign-in and alert on a device this account has not used.
+    await recordSuccessfulSignIn(req, res, user, { method: 'password', token });
 
     return res.status(200).json({ ok: true, token, user: { id: user.id, role: user.role, email: user.email } });
   } catch (e: any) {
@@ -1571,14 +1485,122 @@ router.post("/impersonation/end", maybeAuth, async (req, res) => {
     where: { id: handoff.adminSessionId, userId: handoff.adminId, revokedAt: null },
     data: { revokedAt: new Date() },
   });
+  // Restore the admin's original login, not a new one: keep its sign-in time
+  // and expiry so a support round trip never extends the admin session.
   const adminToken = await signUserJwt(
     { id: handoff.adminId, role: "ADMIN" },
-    { adminMfa: handoff.adminMfa as "passkey" | "totp" },
+    {
+      adminMfa: handoff.adminMfa as "passkey" | "totp",
+      issuedAtSeconds: handoff.adminIssuedAt,
+      expiresInSeconds: Math.max(1, handoff.adminExpiresAt - handoff.adminIssuedAt),
+    },
   );
   await setAuthCookie(res, adminToken, "ADMIN");
   res.setHeader("Cache-Control", "private, no-store");
-  const redirectTo = handoff.supportRole === "OWNER" ? `/admin/owners/${current.id}` : "/admin/agents";
+  const redirectTo = await supportReturnPath(handoff.supportRole, current.id);
   return res.json({ ok: true, redirectTo });
+});
+
+/**
+ * Owner MFA policy at sign-in (lib/ownerMfaPolicy.ts). Called for SMS-code and
+ * password sign-ins only, after the authenticator challenge check. Returns
+ * true when it has already answered the request.
+ */
+async function ownerWeakSignInGate(
+  req: any,
+  res: any,
+  user: { id: number; role?: string | null; email?: string | null },
+  method: string,
+): Promise<boolean> {
+  if (String(user.role || '').toUpperCase() !== 'OWNER') return false;
+  let outcome: Awaited<ReturnType<typeof ownerWeakSignInOutcome>>;
+  try {
+    outcome = await ownerWeakSignInOutcome(user);
+  } catch (err) {
+    console.error('[auth] Owner MFA policy lookup failed', err);
+    res.status(503).json({
+      ok: false,
+      code: 'OWNER_MFA_UNAVAILABLE',
+      error: 'We could not check your account security. Please try again.',
+    });
+    return true;
+  }
+  if (outcome === 'FULL') return false;
+  if (outcome === 'PASSKEY_REQUIRED') {
+    res.status(403).json({
+      error: 'passkey_required',
+      code: 'OWNER_PASSKEY_SIGNIN_REQUIRED',
+      message: 'Your account is protected by a passkey, so a code or password alone cannot sign you in. Tap the Passkey button. On a computer without your passkey, pick "Use a phone or tablet" and scan the code with the phone that holds it.',
+    });
+    return true;
+  }
+  const token = await signUserJwt(
+    { id: user.id, role: user.role, email: user.email },
+    { scope: 'owner_mfa_setup', expiresInSeconds: OWNER_MFA_SETUP_SESSION_SECONDS },
+  );
+  await setAuthCookie(res, token, user.role);
+  await recordSuccessfulSignIn(req, res, user, { method: `${method}_setup_only`, token });
+  res.status(200).json({
+    ok: true,
+    token,
+    user: { id: user.id, role: user.role, email: user.email },
+    mfaSetupRequired: true,
+    redirectTo: OWNER_MFA_SETUP_PATH,
+  });
+  return true;
+}
+
+// GET /api/auth/owner-mfa/status
+// What the owner MFA policy means for the signed-in owner right now. Drives
+// the grace banner and the setup screen. Non-owners always get applies:false.
+router.get("/owner-mfa/status", maybeAuth, async (req, res) => {
+  res.setHeader("Cache-Control", "private, no-store");
+  const current = (req as any).user as { id: number; role?: string; strongAuth?: boolean; setupOnly?: boolean } | undefined;
+  if (!current) return res.status(401).json({ error: "Unauthorized" });
+  try {
+    const state = await ownerMfaState(current);
+    return res.json({
+      applies: state.required,
+      satisfied: state.satisfied,
+      hasPasskey: state.hasPasskey,
+      hasAuthenticator: state.hasAuthenticator,
+      graceEndsAt: state.graceEndsAt ? state.graceEndsAt.toISOString() : null,
+      signInEnforced: state.signInEnforced,
+      sessionStrong: Boolean(current.strongAuth),
+      setupOnly: Boolean(current.setupOnly),
+    });
+  } catch {
+    return res.status(503).json({ error: "Your account security could not be checked right now." });
+  }
+});
+
+// POST /api/auth/sign-in-alert/sign-out { token }
+// The "Sign out that device" button in the new sign-in email. The signed link
+// names exactly one session of one account; opening it in a browser only shows
+// a confirm page (mail scanners prefetch links), and this POST does the work.
+// The device also stops being recognised, so its next sign-in alerts again.
+router.post("/sign-in-alert/sign-out", limitAccountCheck, async (req, res) => {
+  const target = verifySignOutDeviceToken(String(req.body?.token || ""));
+  if (!target) {
+    return res.status(400).json({ error: "link_invalid", message: "This link has expired. Sign in and review your devices instead." });
+  }
+  try {
+    const result = await prisma.session.updateMany({
+      where: { id: target.sessionId, userId: target.userId, revokedAt: null },
+      data: { revokedAt: new Date() },
+    });
+    await invalidateAuthSessionCacheForUser(target.userId).catch(() => {});
+    (req as any).user = { id: target.userId };
+    if (target.deviceTag) {
+      const userAgents = await userAgentsForDevice(target.userId, target.deviceTag).catch(() => [] as string[]);
+      await audit(req, LOGIN_DEVICE_FORGOTTEN, `user:${target.userId}`, null, { deviceTag: target.deviceTag, userAgents, via: "sign_in_alert" });
+    }
+    await audit(req, "SIGN_IN_ALERT_SESSION_REVOKED", `session:${target.sessionId}`, null, { revoked: result.count === 1 });
+    return res.json({ ok: true, alreadySignedOut: result.count === 0 });
+  } catch (e) {
+    console.error("[AUTH] sign-in alert sign-out failed", e);
+    return res.status(503).json({ error: "unavailable", message: "We could not sign that device out right now. Please try again." });
+  }
 });
 
 function safeNextPath(raw: any): string {
@@ -1589,33 +1611,6 @@ function safeNextPath(raw: any): string {
   return v;
 }
 
-function safeOwnerReportPrintNext(raw: any): string {
-  const fallback = "/owner/reports/stays";
-  const v = typeof raw === "string" ? raw.trim() : "";
-  if (!v || !v.startsWith("/") || v.startsWith("//")) return fallback;
-  if (!v.startsWith("/owner/reports/stays")) return fallback;
-  return v;
-}
-
-router.get("/owner-report-print-handoff", maybeAuth, blockImpersonated, asyncHandler(async (req, res) => {
-  const rawToken = String((req as any).query?.token || "").trim();
-  if (!rawToken) return res.status(400).send("Missing print handoff token.");
-
-  const handoff = verifyOwnerReportPrintHandoff(rawToken);
-  if (!handoff) return res.status(401).send("Invalid or expired print handoff token.");
-
-  const user = await prisma.user.findUnique({
-    where: { id: handoff.userId },
-    select: { id: true, role: true, email: true, suspendedAt: true },
-  });
-  if (!user || user.suspendedAt || String(user.role || "").toUpperCase() !== "OWNER") {
-    return res.status(403).send("Owner account is not allowed to print this report.");
-  }
-
-  const sessionToken = await signUserJwt({ id: user.id, role: user.role, email: user.email });
-  await setAuthCookie(res, sessionToken, user.role);
-  return res.redirect(302, safeOwnerReportPrintNext((req as any).query?.next));
-}));
 
 // GET /api/auth/logout?next=/account/login
 // Useful for reliable cookie clearing via top-level navigation.
@@ -1864,6 +1859,8 @@ router.post('/register', limitRegisterAttempts, async (req, res) => {
       }
     }
 
+    alertPartnerSignup({ id: created.id, role: created.role, name: created.name, email: created.email }, registrationSource);
+
     return res.status(201).json({
       ok: true,
       id: created.id,
@@ -1958,6 +1955,10 @@ router.post('/profile', requireAuth, blockImpersonated, upload.none(), async (re
     let currentName: string | null = null;
     let currentRegistrationSource = 'UNKNOWN';
     let currentProfileCompletedAt: Date | null = null;
+    let currentDriverSnapshot: Record<string, any> | null = null;
+    // Set when a driver answers a change request: what each flagged item became.
+    let resubmitChanges: Record<string, 'updated' | 'unchanged'> | null = null;
+    let resubmitLabels: Array<{ label: string; state: 'updated' | 'unchanged' }> = [];
     try {
       const dbUser = await prisma.user.findUnique({
         where: { id: userId },
@@ -1977,6 +1978,21 @@ router.post('/profile', requireAuth, blockImpersonated, upload.none(), async (re
         } as any,
       });
       if (!dbUser) return res.status(401).json({ error: 'Unauthorized' });
+      if (normalizeSignupRole(dbUser.role) === 'DRIVER' || String(dbUser.role || '').toUpperCase() === 'DRIVER') {
+        // What the review locked, read apart so a missing column cannot block the save.
+        try {
+          currentDriverSnapshot = (await prisma.user.findUnique({
+            where: { id: userId },
+            select: {
+              kycNote: true, kycFieldApprovals: true, gender: true, nationality: true, dateOfBirth: true,
+              nin: true, licenseNumber: true, plateNumber: true, vehicleType: true, region: true,
+              district: true, operationArea: true,
+            } as any,
+          })) as any;
+        } catch (snapErr) {
+          console.warn('[auth/profile] driver review snapshot unavailable', snapErr);
+        }
+      }
       currentKycStatus = (dbUser as any)?.kycStatus ?? null;
       currentEmail = (dbUser as any)?.email ?? null;
       currentPhone = (dbUser as any)?.phone ?? null;
@@ -2170,6 +2186,36 @@ router.post('/profile', requireAuth, blockImpersonated, upload.none(), async (re
           String(isVipDriver) === 'true' || String(isVipDriver) === '1';
       }
 
+      if (dbRole === 'DRIVER' && currentDriverSnapshot) {
+        const snap: Record<string, any> = { ...currentDriverSnapshot, name: currentName };
+        // While a change request is open, only what the team flagged (or what is
+        // still empty) may change. Approved details never change here.
+        const approvals = (snap.kycFieldApprovals && typeof snap.kycFieldApprovals === 'object'
+          ? snap.kycFieldApprovals
+          : {}) as Record<string, string>;
+        const fixRound = Boolean(String(snap.kycNote ?? '').trim()) &&
+          Object.values(approvals).some((v) => v === 'flagged');
+        const filled = (v: unknown) => v instanceof Date || Boolean(String(v ?? '').trim());
+        const locked = (key: string) =>
+          approvals[key] === 'approved' || (fixRound && approvals[key] !== 'flagged' && filled(snap[key]));
+        const areaKeys = ['region', 'district', 'operationArea'];
+        const areaLocked = areaKeys.every(locked);
+        for (const key of ['name', 'gender', 'nationality', 'dateOfBirth', 'nin', 'licenseNumber', 'plateNumber', 'vehicleType']) {
+          if (locked(key)) {
+            delete dataToUpdate[key];
+            if (key === 'plateNumber') delete dataToUpdate.vehiclePlate;
+          }
+        }
+        if (areaLocked) for (const key of areaKeys) delete dataToUpdate[key];
+
+        // VIP class is for cars and vans only.
+        const finalVehicleType = String(
+          (typeof dataToUpdate.vehicleType === 'string' ? dataToUpdate.vehicleType : snap.vehicleType) ?? '',
+        ).trim();
+        if (hasField('isVipDriver') && finalVehicleType !== 'Vehicle') dataToUpdate.isVipDriver = false;
+        else if (locked('vehicleType')) delete dataToUpdate.isVipDriver;
+      }
+
       // Only move driver to PENDING_KYC when they explicitly submit for review.
       const submitForReview = String(body?.submitForReview ?? '') === 'true';
       if ((dbRole === 'DRIVER') && submitForReview) {
@@ -2181,11 +2227,9 @@ router.post('/profile', requireAuth, blockImpersonated, upload.none(), async (re
         if (!(typeof region === 'string' && region.trim())) missingProfileFields.push('region');
         if (!(typeof district === 'string' && district.trim())) missingProfileFields.push('district');
         if (!(typeof operationArea === 'string' && operationArea.trim())) missingProfileFields.push('operation area');
-        if (!(typeof paymentPhone === 'string' && paymentPhone.trim())) missingProfileFields.push('payment phone');
-
-        const paymentIsVerified =
-          String(paymentVerified) === '1' || String(paymentVerified).toLowerCase() === 'true';
-        if (!paymentIsVerified) missingProfileFields.push('verified payment phone');
+        // Payout details are not part of the application any more: drivers set
+        // their payout account (mobile money or bank, with name lookup) from the
+        // driver dashboard after approval, and no payout goes out without it.
 
         if (missingProfileFields.length > 0) {
           return res.status(400).json({
@@ -2210,7 +2254,7 @@ router.post('/profile', requireAuth, blockImpersonated, upload.none(), async (re
 
         const docs = await prisma.userDocument.findMany({
           where: { userId, url: { not: null } } as any,
-          select: { type: true, url: true } as any,
+          select: { type: true, url: true, updatedAt: true } as any,
         });
         const presentTypes = new Set((docs as any[]).map((doc) => String(doc?.type ?? '').toUpperCase()));
         const missingDocuments = requiredDocumentGroups
@@ -2222,6 +2266,69 @@ router.post('/profile', requireAuth, blockImpersonated, upload.none(), async (re
             error: 'missing_driver_documents',
             message: `Upload all required driver documents before submission. Missing: ${missingDocuments.join(', ')}.`,
           });
+        }
+
+        // Answering a change request: flagged documents must be new copies, and the
+        // admin is told exactly what changed. Flags clear so each item is checked again.
+        const snap = currentDriverSnapshot;
+        const approvals = (snap?.kycFieldApprovals && typeof snap.kycFieldApprovals === 'object'
+          ? snap.kycFieldApprovals
+          : {}) as Record<string, string>;
+        const flaggedKeys = Object.keys(approvals).filter((k) => approvals[k] === 'flagged');
+        if (snap && String(snap.kycNote ?? '').trim() && flaggedKeys.length > 0) {
+          let requestedAt: Date | null = null;
+          try {
+            const lastRequest = await (prisma as any).kycAuditLog.findFirst({
+              where: { driverId: userId, action: 'request_info' },
+              orderBy: { createdAt: 'desc' },
+              select: { createdAt: true },
+            });
+            requestedAt = lastRequest?.createdAt ?? null;
+          } catch {
+            requestedAt = null;
+          }
+          const docGroups: Record<string, { label: string; types: string[] }> = {
+            drivingLicense: { label: 'Driving licence', types: requiredDocumentGroups[0].types },
+            nationalId: { label: 'National ID', types: requiredDocumentGroups[1].types },
+            latra: { label: 'LATRA certificate', types: requiredDocumentGroups[2].types },
+            insurance: { label: 'Insurance certificate', types: requiredDocumentGroups[3].types },
+          };
+          const fieldLabels: Record<string, string> = {
+            name: 'Full name', gender: 'Gender', nationality: 'Nationality', dateOfBirth: 'Date of birth',
+            nin: 'NIN', licenseNumber: 'Licence number', plateNumber: 'Plate number', vehicleType: 'Vehicle type',
+            region: 'Region', district: 'District', operationArea: 'Operating area',
+          };
+          const docReplacedSinceRequest = (key: string) =>
+            (docs as any[]).some((doc) =>
+              docGroups[key].types.includes(String(doc?.type ?? '').toUpperCase()) &&
+              (!requestedAt || (doc?.updatedAt && new Date(doc.updatedAt).getTime() > new Date(requestedAt).getTime())));
+          const staleDocs = flaggedKeys.filter((k) => docGroups[k] && !docReplacedSinceRequest(k));
+          if (staleDocs.length > 0) {
+            return res.status(400).json({
+              error: 'flagged_documents_unchanged',
+              message: `Upload a new copy of: ${staleDocs.map((k) => docGroups[k].label).join(', ')}.`,
+              fields: staleDocs,
+            });
+          }
+          const asText = (v: unknown) =>
+            v instanceof Date ? v.toISOString().slice(0, 10) : String(v ?? '').trim().toLowerCase();
+          const incoming: Record<string, unknown> = { name: cleanName, gender, nationality, dateOfBirth, nin, licenseNumber, plateNumber, vehicleType, region, district, operationArea };
+          const changed: Record<string, 'updated' | 'unchanged'> = {};
+          for (const key of flaggedKeys) {
+            if (docGroups[key]) changed[key] = 'updated';
+            else if (fieldLabels[key]) {
+              const before = key === 'name' ? currentName : snap[key];
+              changed[key] = asText(incoming[key]) !== asText(before) && asText(incoming[key]) ? 'updated' : 'unchanged';
+            }
+          }
+          const nextApprovals: Record<string, string> = {};
+          for (const [k, v] of Object.entries(approvals)) if (v !== 'flagged') nextApprovals[k] = v;
+          (dataToUpdate as any).kycFieldApprovals = nextApprovals;
+          resubmitChanges = changed;
+          resubmitLabels = Object.entries(changed).map(([k, state]) => ({
+            label: docGroups[k]?.label ?? fieldLabels[k] ?? k,
+            state,
+          }));
         }
       }
       if (
@@ -2256,21 +2363,35 @@ router.post('/profile', requireAuth, blockImpersonated, upload.none(), async (re
         }
       });
 
-      // After a successful resubmit, write an audit log entry so admin can see it
+      // After a successful submit, record it and tell the admins what to look at.
       if ((dbRole === 'DRIVER') && submitForReview) {
+        const updatedLabels = resubmitLabels.filter((c) => c.state === 'updated').map((c) => c.label);
+        const unchangedLabels = resubmitLabels.filter((c) => c.state === 'unchanged').map((c) => c.label);
         try {
           await (prisma as any).kycAuditLog.create({
             data: {
               driverId: userId,
               adminId: null,
               action: 'resubmitted',
-              note: 'Driver resubmitted application for review.',
-              fieldApprovals: null,
+              note: resubmitChanges
+                ? [
+                    updatedLabels.length ? `Updated: ${updatedLabels.join(', ')}.` : '',
+                    unchangedLabels.length ? `Kept as before: ${unchangedLabels.join(', ')}.` : '',
+                  ].filter(Boolean).join(' ') || 'Driver resubmitted application for review.'
+                : 'Driver submitted application for review.',
+              fieldApprovals: resubmitChanges,
             },
           });
         } catch {
-          // non-fatal — audit log table may not exist on older DBs
+          // non-fatal: audit log table may not exist on older DBs
         }
+        void notifyAdmins('driver_application_submitted', {
+          driverName: updatedUser?.name || cleanName || currentName || null,
+          resubmitted: Boolean(resubmitChanges),
+          updated: updatedLabels,
+          unchanged: unchangedLabels,
+          href: '/admin/drivers/vetting',
+        }).catch(() => undefined);
       }
     } catch (e: any) {
       if (e?.code === 'P2002') {
@@ -2403,6 +2524,11 @@ router.post('/profile', requireAuth, blockImpersonated, upload.none(), async (re
       } catch (e) {
         console.warn('Failed to create referral notification', e);
       }
+    }
+
+    // First completion of a code-based sign-up only; later profile edits do not re-alert.
+    if (updatedUser && !currentProfileCompletedAt) {
+      alertPartnerSignup({ id: updatedUser.id, role: updatedUser.role, name: updatedUser.name, email: updatedUser.email }, updatedUser.registrationSource);
     }
 
     return res.json({ ok: true, user: updatedUser });
@@ -2601,11 +2727,14 @@ router.post('/passkeys/verify', async (req, res) => {
 
     const isAdmin = String((user as any).role || '').toUpperCase() === 'ADMIN';
     if (requiresAccountMfa(user)) return await beginAccountMfaChallenge(req, res, (user as any).id);
+    const driverAppGate = getDriverWebAppGate(user as any, loginApp, req.headers['x-nolsaf-client']);
+    if (driverAppGate) return res.status(403).json(driverAppGate);
     const token = await signUserJwt(
       { id: (user as any).id, role: (user as any).role, email: (user as any).email },
-      isAdmin ? { adminMfa: 'passkey' } : undefined,
+      isAdmin ? { adminMfa: 'passkey' } : { passkey: true },
     );
     await setAuthCookie(res, token, (user as any).role);
+    await recordSuccessfulSignIn(req, res, user as any, { method: 'passkey', token, mfa: isAdmin });
 
     // Native apps cannot read the httpOnly cookie; they consume the token from
     // the body (same contract as the OTP login response).
@@ -2618,7 +2747,7 @@ router.post('/passkeys/verify', async (req, res) => {
 export default router;
 
 // POST /api/auth/forgot-password
-router.post('/forgot-password', async (req, res) => {
+router.post('/forgot-password', limitPasswordResetRequestPerIp, limitPasswordResetRequest, async (req, res) => {
   const { email, phone, resetApp } = req.body || {};
   if (!email && !phone) return res.status(400).json({ message: 'email or phone required' });
 
@@ -2662,7 +2791,7 @@ router.post('/forgot-password', async (req, res) => {
 
     // Build reset link
     const origin = process.env.WEB_ORIGIN || process.env.APP_ORIGIN || 'http://localhost:3000';
-    const resetLink = `${origin}/account/reset-password?token=${raw}&id=${user.id}`;
+    const resetLink = passwordSetupLink(origin, raw);
 
     // Send via email if available, otherwise via SMS
     if (user.email) {
@@ -2687,26 +2816,142 @@ router.post('/forgot-password', async (req, res) => {
   }
 });
 
+/** The operator welcome email, or null when the account has no operator record. */
+async function buildOperatorWelcome(userId: number, user: any, origin: string) {
+  try {
+    const agent = await prisma.agent.findFirst({ where: { userId }, select: { operatorProfile: true } as any });
+    if (!agent) return null;
+    const profile = ((agent as any).operatorProfile ?? {}) as Record<string, any>;
+    const workflow = readContractWorkflow(profile);
+    return generateOperatorWelcomeEmail({
+      name: String(user.fullName || user.name || '').split(' ')[0] || 'there',
+      companyName: typeof profile.companyName === 'string' && profile.companyName.trim() ? profile.companyName.trim() : null,
+      origin,
+      createdAt: new Date(),
+      agreementToSign: workflow?.status === 'PENDING_AGENT_SIGNATURE',
+    });
+  } catch {
+    return null;
+  }
+}
+
+// POST /api/auth/reset-password/check
+// Lets the password page say up front whether a link still works, instead of
+// after the user has typed a password. Answers only about the token itself.
+router.post('/reset-password/check', limitPasswordResetSubmit, async (req, res) => {
+  const token = String((req.body || {}).token || '').trim();
+  if (!token) return res.json({ ok: true, valid: false, reason: 'missing' });
+  try {
+    const user: any = await findUserByResetToken(token);
+    if (!user) return res.json({ ok: true, valid: false, reason: 'invalid' });
+    const expires = user.resetPasswordExpires ? new Date(user.resetPasswordExpires).getTime() : 0;
+    if (Date.now() > expires) return res.json({ ok: true, valid: false, reason: 'expired' });
+    // An owner listed by a sales partner: the email the partner gave waits
+    // here for the owner to prove it (lib/ownerPendingEmail.ts).
+    const pending = await pendingOwnerEmailFor(user).catch(() => null);
+    return res.json({
+      ok: true,
+      valid: true,
+      firstPassword: !user.passwordHash,
+      // Masked: enough for the owner to recognise, not a lookup for anyone else.
+      login: maskLogin(user.email || user.phone),
+      name: String(user.fullName || user.name || '').split(' ')[0] || null,
+      expiresAt: new Date(expires).toISOString(),
+      contacts: {
+        phone: user.phone ? maskLogin(user.phone) : null,
+        email: user.email ? maskEmail(user.email) : pending ? maskEmail(pending.email) : null,
+        emailState: user.email ? (user.emailVerifiedAt ? 'VERIFIED' : 'UNVERIFIED') : pending ? 'PENDING' : null,
+      },
+    });
+  } catch {
+    return res.json({ ok: true, valid: false, reason: 'unavailable' });
+  }
+});
+
+/** A setup or reset token that still works, or null. */
+async function liveResetTokenUser(raw: unknown): Promise<any | null> {
+  const token = String(raw || '').trim();
+  if (!token) return null;
+  const user: any = await findUserByResetToken(token);
+  if (!user) return null;
+  const expires = user.resetPasswordExpires ? new Date(user.resetPasswordExpires).getTime() : 0;
+  return Date.now() > expires ? null : user;
+}
+
+// POST /api/auth/reset-password/email/send { token }
+// Emails a 6-digit code to the email the sales partner gave for this owner.
+router.post('/reset-password/email/send', limitOtpSend, async (req, res) => {
+  try {
+    const user = await liveResetTokenUser(req.body?.token);
+    if (!user) return res.status(400).json({ message: 'invalid token' });
+    const prepared = await preparePendingEmailCode(user);
+    if (!prepared.ok) {
+      return res.status(409).json({ message: prepared.reason === 'TAKEN' ? 'email_taken' : 'no_pending_email' });
+    }
+    const { subject, html } = getVerificationCodeEmail(prepared.code, { purpose: 'contact', expiryMinutes: 5 });
+    await sendMail(prepared.email, subject, html, undefined, { bypassEligibilityCheck: true, from: SECURITY_EMAIL_FROM, replyTo: 'support@nolsaf.com' });
+    return res.json({ ok: true, sentTo: maskEmail(prepared.email) });
+  } catch (err) {
+    console.error('reset-password email send failed', (err as any)?.message || err);
+    return res.status(500).json({ message: 'failed' });
+  }
+});
+
+// POST /api/auth/reset-password/email/verify { token, code }
+router.post('/reset-password/email/verify', limitPasswordResetSubmit, async (req, res) => {
+  try {
+    const user = await liveResetTokenUser(req.body?.token);
+    if (!user) return res.status(400).json({ message: 'invalid token' });
+    const code = String(req.body?.code || '').replace(/\D/g, '');
+    if (code.length !== 6) return res.status(400).json({ message: 'invalid_code' });
+    const result = await verifyPendingEmailCode(user, code);
+    if (result === 'VERIFIED') return res.json({ ok: true, emailState: 'VERIFIED' });
+    const status = result === 'INVALID' ? 400 : 409;
+    return res.status(status).json({ message: { INVALID: 'invalid_code', LOCKED: 'too_many_attempts', EXPIRED: 'code_expired', NONE: 'no_pending_email', TAKEN: 'email_taken' }[result] });
+  } catch (err) {
+    console.error('reset-password email verify failed', (err as any)?.message || err);
+    return res.status(500).json({ message: 'failed' });
+  }
+});
+
+// POST /api/auth/reset-password/email/reject { token }: "Not my email"
+router.post('/reset-password/email/reject', limitPasswordResetSubmit, async (req, res) => {
+  try {
+    const user = await liveResetTokenUser(req.body?.token);
+    if (!user) return res.status(400).json({ message: 'invalid token' });
+    const rejected = await rejectPendingEmail(user);
+    return res.json({ ok: true, removed: rejected });
+  } catch (err) {
+    console.error('reset-password email reject failed', (err as any)?.message || err);
+    return res.status(500).json({ message: 'failed' });
+  }
+});
+
 // POST /api/auth/reset-password
-router.post('/reset-password', async (req, res) => {
+// Accepts the token alone (current links) or token + user id (links sent before
+// ids were taken out of the address).
+router.post('/reset-password', limitPasswordResetSubmit, async (req, res) => {
   const { token, userId, id, password } = req.body || {};
   const rawUserId = typeof userId !== 'undefined' ? userId : id;
-  if (!token || !rawUserId || !password) return res.status(400).json({ message: 'token, userId and password required' });
-
-  const userIdStr = String(rawUserId);
-  const normalizedUserId: any = /^\d+$/.test(userIdStr) ? Number(userIdStr) : rawUserId;
+  if (!token || !password) return res.status(400).json({ message: 'token and password required' });
 
   const hashed = crypto.createHash('sha256').update(String(token)).digest('hex');
+  let userIdStr = rawUserId != null && String(rawUserId).trim() ? String(rawUserId) : '';
+  let normalizedUserId: any = /^\d+$/.test(userIdStr) ? Number(userIdStr) : rawUserId;
 
   try {
     // Check DB first
     let user: any = null;
     try {
-      user = await prisma.user.findUnique({ where: { id: normalizedUserId as any } });
+      user = userIdStr ? await prisma.user.findUnique({ where: { id: normalizedUserId as any } }) : await findUserByResetToken(String(token));
+      if (user && !userIdStr) {
+        userIdStr = String(user.id);
+        normalizedUserId = user.id;
+      }
       if (user && user.resetPasswordToken) {
         const dbToken = String(user.resetPasswordToken);
         const expires = user.resetPasswordExpires ? new Date(user.resetPasswordExpires).getTime() : 0;
-        if (dbToken !== hashed) return res.status(400).json({ message: 'invalid token' });
+        if (!sameTokenHash(dbToken, hashed)) return res.status(400).json({ message: 'invalid token' });
         if (Date.now() > expires) return res.status(400).json({ message: 'token expired' });
       } else if (user && !user.resetPasswordToken) {
         // Token was already consumed — password was already set
@@ -2721,6 +2966,11 @@ router.post('/reset-password', async (req, res) => {
     // If not persisted, check in-memory store
     if (!user) {
       const rec = resetTokenStore[hashed];
+      // Token-only links carry no id: the stored record says whose token it is.
+      if (rec && !userIdStr) {
+        userIdStr = String(rec.userId);
+        normalizedUserId = /^\d+$/.test(userIdStr) ? Number(userIdStr) : rec.userId;
+      }
       if (!rec || String(rec.userId) !== userIdStr) return res.status(400).json({ message: 'invalid token' });
       if (Date.now() > rec.expiresAt) { delete resetTokenStore[hashed]; return res.status(400).json({ message: 'token expired' }); }
       // fetch user record to update password
@@ -2766,11 +3016,21 @@ router.post('/reset-password', async (req, res) => {
 
     // Hash and update password
     const pwHash = await hashPassword(String(password));
+    const passwordAction = user.passwordHash ? "ACCOUNT_PASSWORD_RESET" : "ACCOUNT_PASSWORD_CREATED";
+    const passwordChangeAudit = { via: "emailed_link" };
+    const passwordUpdate = { where: { id: normalizedUserId }, data: { passwordHash: pwHash, resetPasswordToken: null, resetPasswordExpires: null, tokensValidAfter: new Date() } };
     try {
       // Bump tokensValidAfter so every JWT issued before now is rejected — this
       // is the account-recovery path, so any token an attacker still holds must
       // stop working the moment the rightful owner resets the password.
-      await prisma.user.update({ where: { id: normalizedUserId as any }, data: { passwordHash: pwHash as any, resetPasswordToken: null as any, resetPasswordExpires: null as any, tokensValidAfter: new Date() as any } as any });
+      if (user.role === "OWNER") {
+        await prisma.$transaction(async (tx) => {
+          await tx.user.update(passwordUpdate);
+          await auditOrThrow(tx, req, passwordAction, `user:${user.id}`, null, passwordChangeAudit, user.id);
+        });
+      } else {
+        await prisma.user.update(passwordUpdate);
+      }
       await invalidateAuthSessionCacheForUser(Number(user.id)).catch(() => {});
     } catch (e) {
       console.error('[reset-password] Failed to persist new password', e);
@@ -2783,15 +3043,26 @@ router.post('/reset-password', async (req, res) => {
     // Update in-memory history if applicable and start the change cooldown
     try { await addPasswordToHistory(normalizedUserId, pwHash); } catch (e) { /* ignore */ }
     recordPasswordChangeSuccess(user.id);
+    // On record, so admins can see when an invited account was actually set up.
+    if (user.role !== "OWNER") await audit(req, passwordAction, `user:${user.id}`, null, passwordChangeAudit, user.id);
 
     // Remove in-memory token
     if (resetTokenStore[hashed]) delete resetTokenStore[hashed];
+    await notifyOwnerAccountChange(user.role, user.id, passwordAction === "ACCOUNT_PASSWORD_RESET" ? "passwordReset" : "passwordCreated");
 
     // Send password-changed confirmation email (non-blocking)
     try {
       const recipientEmail = user.email || user.phone;
-      if (recipientEmail && recipientEmail.includes('@')) {
-        const appUrl = process.env.WEB_ORIGIN || process.env.APP_ORIGIN || process.env.CORS_ORIGIN?.split(',')[0]?.trim() || 'https://nolsaf.com';
+      const firstPassword = !user.passwordHash;
+      const appUrl = process.env.WEB_ORIGIN || process.env.APP_ORIGIN || process.env.CORS_ORIGIN?.split(',')[0]?.trim() || 'https://nolsaf.com';
+      // A tour operator's first password: the welcome with first steps, which
+      // also carries the security notice, instead of "password changed".
+      const operatorWelcome = firstPassword && String(user.role || '').toUpperCase() === 'AGENT' && recipientEmail && recipientEmail.includes('@')
+        ? await buildOperatorWelcome(Number(user.id), user, appUrl)
+        : null;
+      if (operatorWelcome) {
+        await sendMail(recipientEmail, operatorWelcome.subject, operatorWelcome.html, undefined, { replyTo: 'partners@nolsaf.com' });
+      } else if (recipientEmail && recipientEmail.includes('@')) {
         const { subject: cSubject, html: cHtml } = getPasswordChangedConfirmationEmail({
           name: user.name || user.email || 'User',
           email: user.email,

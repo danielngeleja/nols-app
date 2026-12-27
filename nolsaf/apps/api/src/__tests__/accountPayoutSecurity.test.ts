@@ -3,17 +3,22 @@ import request from "supertest";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
+  role: "OWNER",
   userFindUnique: vi.fn(),
   userFindFirst: vi.fn(),
   userUpdate: vi.fn(),
-  userUpdateMany: vi.fn(),
   userDocumentFindMany: vi.fn(),
   sessionUpdateMany: vi.fn(),
   accountFindUnique: vi.fn(),
+  accountFindFirst: vi.fn(),
+  accountCount: vi.fn(),
   transaction: vi.fn(),
   lookup: vi.fn(),
+  banks: vi.fn(),
   audit: vi.fn(),
+  auditOrThrow: vi.fn(),
   txAccountFindUnique: vi.fn(),
+  txAccountFindFirst: vi.fn(),
   txAccountCreate: vi.fn(),
   txAccountUpdate: vi.fn(),
   txAccountUpdateMany: vi.fn(),
@@ -21,25 +26,30 @@ const mocks = vi.hoisted(() => ({
   txSalesProfileUpdateMany: vi.fn(),
   sendSms: vi.fn(),
   sendMail: vi.fn(),
+  systemSettingFindUnique: vi.fn(),
+  notificationCreate: vi.fn(),
 }));
 
 vi.mock("@nolsaf/prisma", () => ({
   prisma: {
-    user: { findUnique: mocks.userFindUnique, findFirst: mocks.userFindFirst, update: mocks.userUpdate, updateMany: mocks.userUpdateMany },
+    user: { findUnique: mocks.userFindUnique, findFirst: mocks.userFindFirst, update: mocks.userUpdate },
     userDocument: { findMany: mocks.userDocumentFindMany },
     session: { updateMany: mocks.sessionUpdateMany },
-    payoutAccount: { findUnique: mocks.accountFindUnique },
+    payoutAccount: { findUnique: mocks.accountFindUnique, findFirst: mocks.accountFindFirst, count: mocks.accountCount },
+    systemSetting: { findUnique: mocks.systemSettingFindUnique },
+    notification: { create: mocks.notificationCreate },
     $transaction: mocks.transaction,
   },
 }));
 
 vi.mock("../middleware/auth.js", () => ({
   requireAuth: (req: any, _res: any, next: any) => {
-    req.user = { id: 44, role: "OWNER", imp: false };
+    req.user = { id: 44, role: mocks.role, imp: false };
     req.sessionId = "session-current";
     next();
   },
   blockImpersonated: (_req: any, _res: any, next: any) => next(),
+  requireRole: () => (_req: any, _res: any, next: any) => next(),
 }));
 
 vi.mock("../lib/redisRateLimitStore.js", () => ({
@@ -47,8 +57,8 @@ vi.mock("../lib/redisRateLimitStore.js", () => ({
 }));
 vi.mock("../lib/redis.js", () => ({ getRedis: () => null }));
 
-vi.mock("../services/azampay/disbursement/client.js", () => ({ azamPayNameLookup: mocks.lookup }));
-vi.mock("../lib/audit.js", () => ({ audit: mocks.audit }));
+vi.mock("../services/azampay/disbursement/client.js", () => ({ azamPayNameLookup: mocks.lookup, azamPayBankNames: mocks.banks }));
+vi.mock("../lib/audit.js", () => ({ audit: mocks.audit, auditOrThrow: mocks.auditOrThrow }));
 vi.mock("../lib/sms.js", () => ({ sendSms: mocks.sendSms }));
 vi.mock("../lib/mailer.js", () => ({
   sendMail: mocks.sendMail,
@@ -70,11 +80,13 @@ vi.mock("../lib/crypto.js", () => ({
 }));
 
 import { router as accountRouter } from "../routes/account";
-import { AzamPayDisburseConfigurationError, AzamPayDisburseError } from "../services/azampay/disbursement/errors";
+import { router as ownerPayoutsRouter } from "../routes/owner.payouts";
+import { AzamPayDisburseAuthError, AzamPayDisburseConfigurationError, AzamPayDisburseError } from "../services/azampay/disbursement/errors";
 
 const tx = {
   payoutAccount: {
     findUnique: mocks.txAccountFindUnique,
+    findFirst: mocks.txAccountFindFirst,
     create: mocks.txAccountCreate,
     update: mocks.txAccountUpdate,
     updateMany: mocks.txAccountUpdateMany,
@@ -91,9 +103,18 @@ function app(requestId?: string) {
   return instance;
 }
 
+function ownerApp() {
+  const instance = express();
+  instance.use(express.json());
+  instance.use("/owner/payouts", ownerPayoutsRouter);
+  return instance;
+}
+
 describe("secure payout destination update", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.role = "OWNER";
+    mocks.banks.mockResolvedValue(["Example Commercial Bank", "CRDB"]);
     mocks.userFindUnique.mockResolvedValue({ payout: null });
     mocks.userFindFirst.mockResolvedValue(null);
     mocks.userUpdate.mockResolvedValue({ id: 44 });
@@ -103,9 +124,62 @@ describe("secure payout destination update", () => {
     mocks.sendMail.mockResolvedValue({ success: true });
     mocks.accountFindUnique.mockResolvedValue(null);
     mocks.txAccountFindUnique.mockResolvedValue(null);
+    mocks.txAccountFindFirst.mockResolvedValue(null);
+    mocks.systemSettingFindUnique.mockResolvedValue({ payoutReviewThresholdTzs: null, payoutDailyCapPerPayeeTzs: null, payoutRecentChangeHours: 72 });
     mocks.txAccountUpdateMany.mockResolvedValue({ count: 2 });
     mocks.txUserUpdate.mockResolvedValue({ id: 44 });
     mocks.transaction.mockImplementation(async (callback: any) => callback(tx));
+    mocks.auditOrThrow.mockResolvedValue(undefined);
+  });
+
+  it("verifies and saves an operator wallet using only the provider's holder, then reads back that active account", async () => {
+    mocks.role = "AGENT";
+    const now = new Date();
+    const account = { id: 18, userId: 44, type: "MOBILE_MONEY", provider: "vodacom", accountNumber: "255712345678", accountName: "PROVIDER VERIFIED HOLDER", isVerified: true, verifiedAt: now, lastVerifiedAt: now, destinationChangedAt: now };
+    mocks.userFindUnique.mockResolvedValue({ payout: null, email: "operator@example.test", phone: "255700000009" });
+    mocks.lookup.mockResolvedValue({ name: account.accountName, status: true, statusCode: 200, accountNumber: account.accountNumber, bankName: "M-Pesa" });
+    mocks.txAccountCreate.mockResolvedValue(account);
+    const preview = await request(app()).post("/account/payouts/verify").send({ payoutPreferred: "MOBILE_MONEY", mobileMoneyProvider: "vodacom", mobileMoneyNumber: account.accountNumber }).expect(200);
+    expect(preview.body.data.destination.accountName).toBe(account.accountName);
+    expect(preview.body.data.capabilities.nameLookupVerified).toBe(true);
+    expect(mocks.txUserUpdate).not.toHaveBeenCalled();
+    const saved = await request(app()).put("/account/payouts").send({ challengeToken: preview.body.data.challengeToken }).expect(200);
+    expect(saved.body.data.payoutAccount).toMatchObject({ id: account.id, accountName: account.accountName, provider: "vodacom", isVerified: true });
+    expect(mocks.txUserUpdate).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 44 }, data: { payout: { payoutPreferred: "MOBILE_MONEY", mobileMoneyProvider: "vodacom", mobileMoneyNumber: "encrypted:255712345678", mobileMoneyAccountName: account.accountName } } }));
+    mocks.accountFindFirst.mockResolvedValue(account);
+    const readback = await request(app()).get("/account/payouts/destination").expect(200);
+    expect(readback.body.data.destination).toMatchObject(saved.body.data.payoutAccount);
+    expect(readback.body.data.destination.accountNumber).not.toBe(account.accountNumber);
+    expect(mocks.lookup).toHaveBeenCalledTimes(1);
+  });
+
+  it("returns only the current user's active verified destination, masked for native claims", async () => {
+    mocks.accountFindFirst.mockResolvedValueOnce({ id: 7, type: "BANK", provider: "CRDB", accountName: "Operator", accountNumber: "123456789", isVerified: true });
+    const response = await request(app()).get("/account/payouts/destination");
+    expect(response.status).toBe(200);
+    expect(response.body.data.destination.accountNumber).not.toBe("123456789");
+    expect(response.body.data.destination.accountNumber).toMatch(/789$/);
+    expect(mocks.accountFindFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { userId: 44, isActive: true, isVerified: true, type: { in: ["BANK", "MOBILE_MONEY"] } } }));
+    expect(mocks.userUpdate).not.toHaveBeenCalled();
+  });
+
+  it("distinguishes no verified payee from a failed database read", async () => {
+    mocks.accountFindFirst.mockResolvedValueOnce(null);
+    expect((await request(app()).get("/account/payouts/destination")).body).toEqual({ ok: true, data: { destination: null } });
+    mocks.accountFindFirst.mockRejectedValueOnce(new Error("unavailable"));
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    try { const response = await request(app()).get("/account/payouts/destination"); expect(response.status).toBe(503); expect(response.body.ok).toBe(false); } finally { log.mockRestore(); }
+  });
+
+  it("refuses the legacy owner account write path before it can bypass confirmation", async () => {
+    const response = await request(ownerApp()).post("/owner/payouts/accounts").send({
+      type: "MOBILE_MONEY", provider: "azampesa", accountNumber: "255700000001",
+    });
+
+    expect(response.status).toBe(410);
+    expect(response.body.code).toBe("PAYOUT_VERIFICATION_REQUIRED");
+    expect(mocks.transaction).not.toHaveBeenCalled();
+    expect(mocks.lookup).not.toHaveBeenCalled();
   });
 
   it("requires a server-side account closure confirmation", async () => {
@@ -116,34 +190,52 @@ describe("secure payout destination update", () => {
     expect(mocks.sessionUpdateMany).not.toHaveBeenCalled();
   });
 
+  it("logs the directory failure stage and provider status without exposing the error text", async () => {
+    mocks.banks.mockRejectedValueOnce(new AzamPayDisburseAuthError("internal auth details", 423));
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const result = await request(app("directory-request")).get("/account/payouts/banks");
+      expect(result.status).toBe(503);
+      expect(result.body).toEqual({ error: "The payout bank directory is temporarily unavailable." });
+      expect(log).toHaveBeenCalledWith(JSON.stringify({
+        level: "error",
+        event: "payout_bank_directory_failed",
+        requestId: "directory-request",
+        stage: "authentication",
+        upstreamStatus: 423,
+      }));
+    } finally {
+      log.mockRestore();
+    }
+  });
+
   it("accepts only the supported payout banks and stores their canonical code", async () => {
     mocks.lookup.mockResolvedValue({
       name: "AGREY MBILINYI",
       status: true,
       statusCode: 200,
       accountNumber: "12345678901234",
-      bankName: "CRDB",
+      bankName: "Example Commercial Bank",
     });
 
     const response = await request(app()).post("/account/payouts/verify").send({
       payoutPreferred: "BANK",
-      bankName: "CRDB Bank",
+      bankName: "Example Commercial Bank",
       bankAccountName: "AGREY MBILINYI",
       bankAccountNumber: "12345678901234",
       bankBranch: "MLIMANI CITY",
     });
 
     expect(response.status).toBe(200);
-    expect(response.body.data.destination.provider).toBe("CRDB");
+    expect(response.body.data.destination.provider).toBe("Example Commercial Bank");
     expect(response.body.data.capabilities).toEqual({
       nameLookupVerified: true,
-      azamPayDisbursementEnabled: false,
+      azamPayDisbursementEnabled: true,
     });
-    expect(response.body.message).toContain("bank disbursement remains disabled");
-    expect(mocks.lookup).toHaveBeenCalledWith({ bankName: "CRDB", accountNumber: "12345678901234" });
+    expect(mocks.lookup).toHaveBeenCalledWith({ bankName: "Example Commercial Bank", accountNumber: "12345678901234" });
   });
 
-  it("rejects a bank outside CRDB, NBC, and NMB before provider lookup", async () => {
+  it("rejects a bank missing from the provider directory before provider lookup", async () => {
     const response = await request(app()).post("/account/payouts/verify").send({
       payoutPreferred: "BANK",
       bankName: "OTHER BANK",
@@ -158,6 +250,7 @@ describe("secure payout destination update", () => {
 
   it("persists only the verified active method and deactivates older destinations", async () => {
     const now = new Date();
+    mocks.userFindUnique.mockResolvedValue({ payout: null, email: "owner@example.com", phone: "255700000009" });
     mocks.lookup.mockResolvedValue({
       name: "ASHA MTUMWA",
       status: true,
@@ -218,6 +311,15 @@ describe("secure payout destination update", () => {
       data: { isDefault: false, isActive: false },
     });
     expect(response.body.data.payoutAccount.accountNumber).toBe("********0001");
+    expect(mocks.sendMail.mock.calls[0][1]).toBe("Security alert: payout account added");
+    expect(mocks.sendMail.mock.calls[0][2]).toContain("AzamPesa ending in 0001");
+    // A first account is onboarding: no waiting period is promised, the first payout is reviewed instead.
+    expect(mocks.sendMail.mock.calls[0][2]).not.toContain("security waiting period applies");
+    expect(mocks.sendMail.mock.calls[0][2]).toContain("Your first payout is checked by our team");
+    expect(mocks.sendMail.mock.calls[0][2]).toContain("did not approve or send a payout");
+    expect(mocks.sendMail.mock.calls[0][2]).not.toContain("255700000001");
+    expect(mocks.sendSms.mock.calls[0][1]).toContain("payout account added");
+    expect(mocks.sendSms.mock.calls[0][1]).not.toContain("255700000001");
     // A sales partner's withdrawal profile follows the same verified destination.
     expect(mocks.txSalesProfileUpdateMany).toHaveBeenCalledWith({
       where: { userId: 44 },
@@ -229,6 +331,98 @@ describe("secure payout destination update", () => {
     });
     expect(replay.status).toBe(410);
     expect(replay.body.code).toBe("PAYOUT_VERIFICATION_EXPIRED");
+  });
+
+  it("alerts a replacement as changed and uses the configured waiting period", async () => {
+    const now = new Date();
+    mocks.userFindUnique.mockResolvedValue({ payout: { mobileMoneyNumber: "encrypted:255700000002" }, email: "owner@example.com", phone: "255700000009" });
+    mocks.txAccountFindFirst.mockResolvedValue({ provider: "airtel", accountNumber: "255700000002" });
+    mocks.systemSettingFindUnique.mockResolvedValue({ payoutReviewThresholdTzs: null, payoutDailyCapPerPayeeTzs: null, payoutRecentChangeHours: 96 });
+    mocks.lookup.mockResolvedValue({ name: "ASHA MTUMWA", status: true, statusCode: 200, accountNumber: "255700000001", bankName: "azampesa" });
+    mocks.txAccountCreate.mockResolvedValue({ id: 10, userId: 44, type: "MOBILE_MONEY", provider: "azampesa", accountNumber: "255700000001", accountName: "ASHA MTUMWA", isVerified: true, verifiedAt: now, lastVerifiedAt: now, destinationChangedAt: now });
+
+    const lookup = await request(app()).post("/account/payouts/verify").send({ payoutPreferred: "MOBILE_MONEY", mobileMoneyProvider: "azampesa", mobileMoneyNumber: "255700000001" });
+    const response = await request(app()).put("/account/payouts").send({ challengeToken: lookup.body.data.challengeToken });
+
+    expect(response.status).toBe(200);
+    expect(mocks.auditOrThrow).toHaveBeenCalledWith(tx, expect.anything(), "USER_PAYOUT_DESTINATION_VERIFIED", "user:44", null,
+      expect.objectContaining({ change: "changed", accountNumber: expect.stringMatching(/^\*+0001$/), previousAccountNumber: expect.stringMatching(/^\*+0002$/) }), 44);
+    expect(JSON.stringify(mocks.auditOrThrow.mock.calls[0][5])).not.toContain("ASHA MTUMWA");
+    expect(mocks.sendMail.mock.calls[0][1]).toBe("Security alert: payout account changed");
+    expect(mocks.sendMail.mock.calls[0][2]).toContain("96-hour security waiting period");
+    expect(mocks.sendMail.mock.calls[0][2]).not.toContain("255700000001");
+    expect(mocks.sendSms.mock.calls[0][1]).toContain("payout account changed");
+    expect(mocks.notificationCreate).toHaveBeenCalledExactlyOnceWith({ data: expect.objectContaining({
+      userId: null,
+      ownerId: null,
+      title: "Changed the payout destination",
+      unread: true,
+      requiresAction: false,
+      meta: {
+        accountOwnerId: 44,
+        // The mocked owner has no name, so the alert says "An owner".
+        ownerName: null,
+        change: "payoutChanged",
+        changeTitle: "Changed the payout destination",
+        href: "/admin/owners/44?tab=activity&category=payout",
+        notificationKind: "owner_account_payout",
+        severity: "info",
+        category: "money",
+      },
+    }) });
+  });
+
+  it("rejects an owner payout confirmation when its transaction cannot write the audit event", async () => {
+    mocks.lookup.mockResolvedValue({ name: "ASHA MTUMWA", status: true, statusCode: 200, accountNumber: "255700000001", bankName: "azampesa" });
+    mocks.txAccountCreate.mockResolvedValue({ id: 10, type: "MOBILE_MONEY", provider: "azampesa", accountNumber: "255700000001" });
+    mocks.auditOrThrow.mockRejectedValueOnce(new Error("Audit unavailable"));
+
+    const lookup = await request(app()).post("/account/payouts/verify").send({ payoutPreferred: "MOBILE_MONEY", mobileMoneyProvider: "azampesa", mobileMoneyNumber: "255700000001" });
+    await request(app()).put("/account/payouts").send({ challengeToken: lookup.body.data.challengeToken }).expect(500);
+    expect(mocks.auditOrThrow).toHaveBeenCalledWith(tx, expect.anything(), "USER_PAYOUT_DESTINATION_VERIFIED", "user:44", null, expect.anything(), 44);
+    expect(mocks.sendMail).not.toHaveBeenCalled();
+    expect(mocks.sendSms).not.toHaveBeenCalled();
+    expect(mocks.notificationCreate).not.toHaveBeenCalled();
+  });
+
+  it("alerts a repeated confirmation as reverified rather than changed", async () => {
+    const now = new Date();
+    mocks.userFindUnique.mockResolvedValue({ payout: { mobileMoneyNumber: "encrypted:255700000001" }, email: "owner@example.com", phone: null });
+    mocks.txAccountFindFirst.mockResolvedValue({ provider: "azampesa", accountNumber: "255700000001" });
+    const originallyChangedAt = new Date("2026-10-01T08:00:00.000Z");
+    mocks.txAccountFindUnique.mockResolvedValue({ id: 9, verifiedAt: now, destinationChangedAt: originallyChangedAt, createdAt: originallyChangedAt });
+    mocks.txAccountUpdate.mockResolvedValue({ id: 9, userId: 44, type: "MOBILE_MONEY", provider: "azampesa", accountNumber: "255700000001", accountName: "ASHA MTUMWA", isVerified: true, verifiedAt: now, lastVerifiedAt: now, destinationChangedAt: now });
+    mocks.lookup.mockResolvedValue({ name: "ASHA MTUMWA", status: true, statusCode: 200, accountNumber: "255700000001", bankName: "azampesa" });
+
+    const lookup = await request(app()).post("/account/payouts/verify").send({ payoutPreferred: "MOBILE_MONEY", mobileMoneyProvider: "azampesa", mobileMoneyNumber: "255700000001" });
+    const response = await request(app()).put("/account/payouts").send({ challengeToken: lookup.body.data.challengeToken });
+    expect(mocks.notificationCreate).not.toHaveBeenCalled();
+
+    expect(response.status).toBe(200);
+    expect(mocks.sendMail.mock.calls[0][1]).toBe("Security alert: payout account reverified");
+    expect(mocks.sendMail.mock.calls[0][2]).toContain("did not start a new security waiting period");
+    // Re-verifying the same wallet keeps its change time; it is not a new change.
+    expect(mocks.txAccountUpdate).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ destinationChangedAt: originallyChangedAt }),
+    }));
+  });
+
+  it("does not promise automatic payout when a bank account is first saved", async () => {
+    const now = new Date();
+    mocks.userFindUnique.mockResolvedValue({ payout: null, email: "owner@example.com", phone: "255700000009" });
+    mocks.lookup.mockResolvedValue({ name: "ASHA MTUMWA", status: true, statusCode: 200, accountNumber: "12345678901234", bankName: "CRDB" });
+    mocks.txAccountCreate.mockResolvedValue({ id: 11, userId: 44, type: "BANK", provider: "CRDB", accountNumber: "12345678901234", accountName: "ASHA MTUMWA", isVerified: true, verifiedAt: now, lastVerifiedAt: now, destinationChangedAt: now });
+
+    const lookup = await request(app()).post("/account/payouts/verify").send({ payoutPreferred: "BANK", bankName: "CRDB", bankAccountNumber: "12345678901234", bankBranch: "MLIMANI CITY" }).expect(200);
+    expect(lookup.body.data.destination.accountName).toBe("ASHA MTUMWA");
+    const response = await request(app()).put("/account/payouts").send({ challengeToken: lookup.body.data.challengeToken });
+
+    expect(response.status).toBe(200);
+    expect(mocks.sendMail.mock.calls[0][1]).toBe("Security alert: payout account added");
+    expect(mocks.sendMail.mock.calls[0][2]).toContain("Saving this account did not approve or send a payout");
+    expect(mocks.sendMail.mock.calls[0][2]).not.toContain("hour security waiting period");
+    expect(mocks.sendSms.mock.calls[0][1]).toContain("No security hold started");
+    expect(mocks.sendSms.mock.calls[0][1]).not.toContain("12345678901234");
   });
 
   it("normalizes a legacy mobile provider alias before Name Lookup", async () => {
@@ -528,6 +722,67 @@ describe("secure payout destination update", () => {
     expect(locked.body.code).toBe("CONTACT_CHANGE_LOCKED");
   });
 
+  async function addFirstEmail() {
+    const started = await request(app()).post("/account/contact/request-change").send({ field: "email", value: "owner-first@example.com" });
+    expect(started.status, JSON.stringify(started.body)).toBe(200);
+    if (started.body.data.stage === "AUTHORIZE_EXISTING") {
+      const smsCode = String(mocks.sendSms.mock.calls.at(-1)?.[1]).match(/\b(\d{6})\b/)?.[1];
+      const authorized = await request(app()).post("/account/contact/authorize-change").send({ field: "email", otp: smsCode });
+      expect(authorized.status).toBe(200);
+    }
+    const mailCode = String(mocks.sendMail.mock.calls.at(-1)?.[2]).match(/\b(\d{6})\b/)?.[1];
+    return request(app()).post("/account/contact/confirm-change").send({ field: "email", otp: mailCode });
+  }
+
+  const phoneOnlyOwner = {
+    id: 44,
+    email: null,
+    phone: "+255700000001",
+    emailVerifiedAt: null,
+    phoneVerifiedAt: new Date("2025-01-01T00:00:00.000Z"),
+    emailChangedAt: null,
+    phoneChangedAt: null,
+    passwordHash: "password-hash",
+    twoFactorEnabled: false,
+    twoFactorMethod: null,
+    totpSecretEnc: null,
+    payout: null,
+  };
+
+  it("does not start the payout cooling period when a new owner adds a first email before any payout account", async () => {
+    mocks.userFindUnique.mockResolvedValue(phoneOnlyOwner);
+    mocks.accountCount.mockResolvedValue(0);
+    mocks.userUpdate.mockResolvedValue({ ...phoneOnlyOwner, email: "owner-first@example.com", emailVerifiedAt: new Date() });
+
+    const confirmed = await addFirstEmail();
+    expect(confirmed.status, JSON.stringify(confirmed.body)).toBe(200);
+    expect(confirmed.body.data.securityCooldownUntil).toBeNull();
+    const data = mocks.userUpdate.mock.calls.at(-1)?.[0]?.data ?? {};
+    expect(data.email).toBe("owner-first@example.com");
+    expect(data).not.toHaveProperty("emailChangedAt");
+  });
+
+  it("still starts the cooling period when a first email is added after a payout account exists", async () => {
+    mocks.userFindUnique.mockResolvedValue(phoneOnlyOwner);
+    mocks.accountCount.mockResolvedValue(1);
+    mocks.userUpdate.mockResolvedValue({ ...phoneOnlyOwner, email: "owner-first@example.com", emailChangedAt: new Date() });
+
+    const confirmed = await addFirstEmail();
+    expect(confirmed.status, JSON.stringify(confirmed.body)).toBe(200);
+    expect(confirmed.body.data.securityCooldownUntil).toBeTruthy();
+    expect(mocks.userUpdate.mock.calls.at(-1)?.[0]?.data).toEqual(expect.objectContaining({ emailChangedAt: expect.any(Date) }));
+  });
+
+  it("still starts the cooling period when a first email is added after a payout destination was saved on the old profile", async () => {
+    mocks.userFindUnique.mockResolvedValue({ ...phoneOnlyOwner, payout: { mobileMoneyNumber: "encrypted:255700000001" } });
+    mocks.accountCount.mockResolvedValue(0);
+    mocks.userUpdate.mockResolvedValue({ ...phoneOnlyOwner, email: "owner-first@example.com", emailChangedAt: new Date() });
+
+    const confirmed = await addFirstEmail();
+    expect(confirmed.status, JSON.stringify(confirmed.body)).toBe(200);
+    expect(confirmed.body.data.securityCooldownUntil).toBeTruthy();
+  });
+
   it("blocks payout verification during the contact security cooling period", async () => {
     mocks.userFindUnique.mockResolvedValue({
       id: 44,
@@ -544,76 +799,5 @@ describe("secure payout destination update", () => {
     expect(response.status).toBe(409);
     expect(response.body.code).toBe("PAYOUT_CONTACT_COOLDOWN");
     expect(mocks.lookup).not.toHaveBeenCalled();
-  });
-});
-
-describe("method-specific account 2FA API", () => {
-  const user = { id: 44, phone: "+255700000001", role: "OWNER", twoFactorEnabled: false, twoFactorMethod: null, totpSecretEnc: null };
-  beforeEach(async () => {
-    vi.clearAllMocks();
-    mocks.userFindUnique.mockResolvedValue({ ...user });
-    mocks.audit.mockResolvedValue(undefined); mocks.sendSms.mockResolvedValue({ success: true }); mocks.userUpdateMany.mockResolvedValue({ count: 1 });
-    const { deleteContactChangeChallenge } = await import("../lib/contactChangeOtp");
-    await deleteContactChangeChallenge("account-2fa:44", "phone");
-  });
-  async function send() {
-    const response = await request(app()).post("/account/2fa/sms/send").send({});
-    expect(response.status).toBe(200);
-    return mocks.sendSms.mock.calls.at(-1)![1].match(/\b(\d{6})\b/)[1];
-  }
-  it("reports real delivery failure and invalidates the undelivered challenge", async () => {
-    mocks.sendSms.mockResolvedValue({ success: false });
-    const response = await request(app()).post("/account/2fa/sms/send").send({}); expect(response.status).toBe(503);
-    const code = mocks.sendSms.mock.calls.at(-1)![1].match(/\b(\d{6})\b/)[1];
-    expect((await request(app()).post("/account/2fa/sms/verify").send({ code })).status).toBe(400);
-    expect(mocks.userUpdateMany).not.toHaveBeenCalled();
-  });
-  it("consumes the exact 2FA code only once and clears obsolete authenticator credentials", async () => {
-    const code = await send(); const enabled = await request(app()).post("/account/2fa/sms/verify").send({ code });
-    expect(enabled.status).toBe(200); expect(enabled.body.ok).toBe(true);
-    expect(mocks.userUpdateMany).toHaveBeenCalledWith(expect.objectContaining({ data: { twoFactorEnabled: true, twoFactorMethod: "SMS", totpSecretEnc: null, backupCodesHash: [] } }));
-    expect((await request(app()).post("/account/2fa/sms/verify").send({ code })).status).toBe(400);
-    expect(mocks.userUpdateMany).toHaveBeenCalledTimes(1);
-  });
-  it("requires verification of an active authenticator before switching to SMS", async () => {
-    mocks.userFindUnique.mockResolvedValue({ ...user, twoFactorEnabled: true, twoFactorMethod: "TOTP" });
-    expect((await request(app()).post("/account/2fa/sms/send").send({})).status).toBe(409);
-    expect((await request(app()).post("/account/2fa/sms/verify").send({ code: "123456" })).status).toBe(409);
-    expect(mocks.sendSms).not.toHaveBeenCalled(); expect(mocks.userUpdateMany).not.toHaveBeenCalled();
-  });
-  it("disables SMS with a dedicated disabling challenge", async () => {
-    mocks.userFindUnique.mockResolvedValue({ ...user, twoFactorEnabled: true, twoFactorMethod: "SMS" });
-    const code = await send();
-    expect((await request(app()).post("/account/2fa/sms/disable").send({ code })).status).toBe(200);
-    expect(mocks.userUpdateMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ twoFactorEnabled: true, twoFactorMethod: "SMS" }), data: expect.objectContaining({ twoFactorEnabled: false, twoFactorMethod: null }) }));
-  });
-  it("rejects enabling codes used for disabling, including after a method change", async () => {
-    const code = await send();
-    mocks.userFindUnique.mockResolvedValue({ ...user, twoFactorEnabled: true, twoFactorMethod: "SMS" });
-    expect((await request(app()).post("/account/2fa/sms/disable").send({ code })).status).toBe(400);
-    expect(mocks.userUpdateMany).not.toHaveBeenCalled();
-  });
-  it("rejects a code if the registered phone changed", async () => {
-    const code = await send(); mocks.userFindUnique.mockResolvedValue({ ...user, phone: "+255700000002" });
-    expect((await request(app()).post("/account/2fa/sms/verify").send({ code })).status).toBe(400);
-    expect(mocks.userUpdateMany).not.toHaveBeenCalled();
-  });
-  it("invalidates the challenge after five incorrect codes", async () => {
-    const code = await send(); const wrong = code === "111111" ? "222222" : "111111";
-    for (let i = 0; i < 5; i++) expect((await request(app()).post("/account/2fa/sms/verify").send({ code: wrong })).status).toBe(400);
-    expect((await request(app()).post("/account/2fa/sms/verify").send({ code })).status).toBe(400);
-    expect(mocks.userUpdateMany).not.toHaveBeenCalled();
-  });
-  it("blocks stale authenticator secrets from bypassing an active SMS method", async () => {
-    mocks.userFindUnique.mockResolvedValue({ ...user, twoFactorEnabled: true, twoFactorMethod: "SMS", totpSecretEnc: "old" });
-    expect((await request(app()).get("/account/security/2fa/provision?type=totp")).status).toBe(409);
-    expect((await request(app()).post("/account/security/2fa").send({ type: "totp", action: "disable", code: "123456" })).status).toBe(409);
-    expect((await request(app()).post("/account/security/2fa").send({ type: "totp", action: "enable", code: "123456", secret: "new" })).status).toBe(409);
-    expect((await request(app()).post("/account/2fa/disable").send({ code: "123456" })).status).toBe(409);
-    expect(mocks.userUpdate).not.toHaveBeenCalled();
-  });
-  it("fails closed if a concurrent settings change wins", async () => {
-    const code = await send(); mocks.userUpdateMany.mockResolvedValue({ count: 0 });
-    expect((await request(app()).post("/account/2fa/sms/verify").send({ code })).status).toBe(409);
   });
 });

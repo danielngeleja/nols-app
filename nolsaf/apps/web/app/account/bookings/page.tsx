@@ -5,10 +5,11 @@ import {
   Calendar, Download, CheckCircle, XCircle, Eye,
   ArrowRight, BookOpen, MapPin, Clock, CreditCard,
   Hash, BedDouble, DoorOpen, ChevronLeft, ChevronRight, ChevronDown,
-  Search, SlidersHorizontal, X, ArrowUpDown,
+  Search, SlidersHorizontal, X, ArrowUpDown, Star,
 } from "lucide-react";
 import Link from "next/link";
 import DatePicker from "@/components/ui/DatePicker";
+import BookingTypeNav from "@/components/longStay/BookingTypeNav";
 
 const api = apiClient;
 const PAGE_SIZE = 10;
@@ -24,7 +25,7 @@ const BOOKING_TABS: Array<{ key: BookingTab; label: string; meaning: string; emp
   { key: "draft", label: "Awaiting payment", meaning: "Reserved but not paid yet. Pay before the timer runs out to keep the room.", empty: "Nothing is waiting for payment." },
   { key: "active", label: "Upcoming", meaning: "Paid stays that have not ended yet, including one you are staying at now.", empty: "You have no upcoming stays right now." },
   { key: "completed", label: "Completed", meaning: "Paid stays whose check-out date has passed.", empty: "Stays move here after check-out." },
-  { key: "expired", label: "Expired", meaning: "Bookings that were not paid in time. No money was taken; book again to stay.", empty: "No expired bookings." },
+  { key: "expired", label: "Expired", meaning: "Payment windows that have closed. If you paid, report it from the booking card.", empty: "No expired bookings." },
 ];
 
 const BOOKING_SORTS = [
@@ -84,11 +85,20 @@ type Booking = {
   totalAmount: number;
   roomType?: string;
   rooms?: number;
+  /** How the stay is sold: by the room, the entire place, or separate units. */
+  bookingStyle?: "ROOM" | "ENTIRE" | "UNITS";
   services?: any;
   isValid: boolean;
   isPaid: boolean;
+  paymentProcessing?: boolean;
+  paymentNeedsReview?: boolean;
+  paymentOutcome?: "PROCESSING" | "SLOW" | "FAILED" | "NO_RESULT" | null;
   bookingCode: string | null;
+  paymentCase?: { reference?: string; status: string; resolution?: string | null; createdAt: string; updatedAt: string } | null;
+  paymentReportEligibility?: { state: "CODE_AVAILABLE" | "READY" | "WAITING" | "UNVERIFIED"; availableAt: string | null };
   codeStatus: string | null;
+  /** CAN_REVIEW once the stay is finished and not yet reviewed; REVIEWED after. */
+  reviewState?: "CAN_REVIEW" | "REVIEWED" | null;
   invoice?: {
     invoiceNumber?: string;
     receiptNumber?: string;
@@ -117,6 +127,92 @@ type Booking = {
 const isDraftBooking = (b: Booking) => String(b.dashboardBucket || "").toUpperCase() === "DRAFT";
 const isExpiredDraftBooking = (b: Booking) =>
   isDraftBooking(b) && String(b.draftExpiryStatus || "").toUpperCase() === "EXPIRED";
+
+function PaymentCasePanel({ booking, nowTick, onCreated }: { booking: Booking; nowTick: number; onCreated: (reference: string, paymentCase: NonNullable<Booking["paymentCase"]>) => void }) {
+  const [open, setOpen] = useState(false);
+  const [transactionReference, setTransactionReference] = useState("");
+  const [paymentMethod, setPaymentMethod] = useState("");
+  const [approximatePaidAt, setApproximatePaidAt] = useState("");
+  const [payerPhoneLast4, setPayerPhoneLast4] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  if (booking.bookingCode && !booking.paymentCase) return null;
+  const paymentCase = booking.paymentCase;
+  const eligibility = booking.paymentReportEligibility;
+  const waiting = eligibility?.state === "WAITING" && Boolean(eligibility.availableAt) && new Date(eligibility.availableAt!).getTime() > nowTick;
+  const unverified = eligibility?.state === "UNVERIFIED";
+  const waitMinutes = waiting ? Math.max(1, Math.ceil((new Date(eligibility!.availableAt!).getTime() - nowTick) / 60_000)) : 0;
+  const caseMessage = paymentCase?.status === "RESOLVED" && paymentCase.resolution === "NOT_PAID"
+    ? "We checked with the payment provider and no payment reached NoLSAF, so no code was issued. If money left your account, contact NoLSAF support with your provider receipt."
+    : paymentCase?.status === "RESOLVED"
+    ? "Your confirmation was sent to your account and verified contact."
+    : paymentCase?.status === "INVENTORY_CONFLICT" || paymentCase?.status === "REFUND_REQUIRED"
+    ? "We verified the payment, but the original room needs a rebooking or refund decision. Our team is handling it."
+    : paymentCase?.status === "CODE_READY"
+    ? "Your code is ready. Our team is checking secure delivery."
+    : paymentCase?.status === "UNVERIFIED_REPORT"
+    ? "We have your payment details. Our team will check them with the provider before confirming the booking."
+    : "Our team is checking the payment with the provider. Please do not pay again while this is open.";
+  return (
+    <div className="mt-3 rounded-xl border border-solid border-teal-200 bg-teal-50/70 p-3 text-[12.5px] text-slate-700">
+      {paymentCase ? (
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <strong className="text-teal-900">Payment help request</strong>
+          <span>{caseMessage}</span>
+        </div>
+      ) : waiting ? (
+        <div className="flex items-start gap-2"><Clock className="mt-0.5 h-4 w-4 shrink-0 text-teal-700" aria-hidden /><div><strong className="block text-teal-900">Payment is processing</strong><span>The provider may still confirm it automatically. If you have paid and no code arrives, you can report it in about {waitMinutes} {waitMinutes === 1 ? "minute" : "minutes"}.</span></div></div>
+      ) : (
+        <>
+          <button type="button" onClick={() => setOpen((value) => !value)} className="cursor-pointer border-0 bg-transparent p-0 font-semibold text-teal-800 underline underline-offset-2">
+            Paid but did not get a check-in code?
+          </button>
+          {open ? (
+            <form className="mt-3 grid gap-3 sm:grid-cols-2" onSubmit={async (event) => {
+              event.preventDefault();
+              setBusy(true); setError("");
+              try {
+                const paidAt = approximatePaidAt ? new Date(approximatePaidAt) : null;
+                if (unverified && (!paymentMethod || !paidAt || !Number.isFinite(paidAt.getTime()))) {
+                  setError("Choose how and approximately when you paid.");
+                  return;
+                }
+                const response = await api.post("/api/customer/booking-payment-cases", {
+                  bookingReference: booking.bookingReference,
+                  transactionReference: transactionReference.trim() || undefined,
+                  paymentMethod: paymentMethod || undefined,
+                  approximatePaidAt: paidAt && Number.isFinite(paidAt.getTime()) ? paidAt.toISOString() : undefined,
+                  payerPhoneLast4: payerPhoneLast4 || undefined,
+                });
+                onCreated(booking.bookingReference, response.data.paymentCase);
+                setOpen(false);
+              } catch (cause: any) {
+                setError(cause?.response?.data?.error || "We could not send your report. Please try again.");
+              } finally { setBusy(false); }
+            }}>
+              <p className="m-0 text-slate-600 sm:col-span-2">{unverified ? "We have no completed payment attempt on record. Please share details only if money left your account. We will verify with the provider before confirming your stay." : "Tell us if you paid and still have no code. We will check the provider result."}</p>
+              <label className="min-w-0 font-medium text-slate-700">
+                Transaction reference <span className="font-normal text-slate-500">(optional)</span>
+                <input value={transactionReference} onChange={(event) => setTransactionReference(event.target.value)} maxLength={100} placeholder="From your payment message" className="mt-1 box-border block h-9 w-full min-w-0 max-w-full rounded-lg border border-solid border-slate-300 bg-white px-3 text-sm text-slate-900" />
+              </label>
+              {unverified ? <label className="min-w-0 font-medium text-slate-700">Payment method
+                <select value={paymentMethod} onChange={(event) => setPaymentMethod(event.target.value)} className="mt-1 box-border block h-9 w-full min-w-0 max-w-full rounded-lg border border-solid border-slate-300 bg-white px-3 text-sm text-slate-900"><option value="">Choose method</option><option value="MOBILE_MONEY">Mobile money</option><option value="CARD">Card</option><option value="BANK">Bank transfer</option><option value="OTHER">Other</option></select>
+              </label> : null}
+              {unverified ? <label className="min-w-0 font-medium text-slate-700">Approximate payment time
+                <input type="datetime-local" value={approximatePaidAt} onChange={(event) => setApproximatePaidAt(event.target.value)} className="mt-1 box-border block h-9 w-full min-w-0 max-w-full rounded-lg border border-solid border-slate-300 bg-white px-3 text-sm text-slate-900" />
+              </label> : null}
+              {unverified && paymentMethod === "MOBILE_MONEY" ? <label className="min-w-0 font-medium text-slate-700">Payer phone last 4 digits <span className="font-normal text-slate-500">(optional)</span>
+                <input inputMode="numeric" pattern="[0-9]{4}" value={payerPhoneLast4} onChange={(event) => setPayerPhoneLast4(event.target.value.replace(/\D/g, "").slice(0, 4))} placeholder="1234" className="mt-1 box-border block h-9 w-full min-w-0 max-w-full rounded-lg border border-solid border-slate-300 bg-white px-3 text-sm text-slate-900" />
+              </label> : null}
+              <div className="flex items-end sm:col-span-2"><button type="submit" disabled={busy} className="h-9 cursor-pointer rounded-lg border-0 bg-teal-800 px-4 font-semibold text-white disabled:opacity-50">{busy ? "Sending…" : "Report payment"}</button></div>
+            </form>
+          ) : null}
+          {error ? <p role="alert" className="m-0 mt-2 text-rose-700">{error}</p> : null}
+        </>
+      )}
+    </div>
+  );
+}
 
 function canRequestCancellation(b: Booking): boolean {
   if (!b.bookingCode) return false;
@@ -355,6 +451,7 @@ export default function MyBookingsPage() {
   if (loading) {
     return (
       <div className="w-full space-y-4" aria-busy="true">
+        <BookingTypeNav current="nightly" />
         <span role="status" className="sr-only">Loading bookings</span>
         <div className="rounded-2xl bg-[#0a1110] px-5 py-5 sm:px-6">
           <div className="h-3 w-24 rounded bg-white/10" />
@@ -386,6 +483,7 @@ export default function MyBookingsPage() {
 
   return (
     <div className={["w-full space-y-4 transition-all duration-300 ease-out", entered ? "opacity-100 translate-y-0" : "opacity-0 translate-y-1"].join(" ")}>
+      <BookingTypeNav current="nightly" />
       {/* ── Header band ── */}
       <div className="relative overflow-hidden rounded-2xl bg-[#0a1110] text-white shadow-[0_18px_40px_-26px_rgba(0,0,0,0.8)]" style={{ isolation: "isolate" }}>
         <div aria-hidden className="pointer-events-none absolute -right-20 -top-28 -z-10 h-72 w-72 rounded-full" style={{ background: "radial-gradient(closest-side, rgba(2,102,94,0.6), rgba(2,102,94,0))" }} />
@@ -716,15 +814,25 @@ export default function MyBookingsPage() {
               `${formatDate(booking.checkIn)} to ${formatDate(booking.checkOut)}`,
               nightCount > 0 ? `${nightCount} ${nightCount === 1 ? "night" : "nights"}` : "",
               booking.roomType || "",
-              booking.rooms ? `${booking.rooms} ${booking.rooms === 1 ? "room" : "rooms"}` : "",
+              booking.bookingStyle === "ENTIRE"
+                ? "Entire place"
+                : booking.rooms
+                  ? booking.bookingStyle === "UNITS"
+                    ? `${booking.rooms} ${booking.rooms === 1 ? "whole unit" : "whole units"}`
+                    : `${booking.rooms} ${booking.rooms === 1 ? "room" : "rooms"}`
+                  : "",
             ].filter(Boolean);
 
             // ── Awaiting payment ──
             if (isDraftBooking(booking)) {
               const expired = String(booking.draftExpiryStatus || "").toUpperCase() === "EXPIRED";
+              const paymentPending = Boolean(booking.paymentProcessing || booking.paymentNeedsReview);
               const timeLeft = draftTimeLeft(booking);
               const unavailable = booking.draftAvailability && !booking.draftAvailability.available;
-              const canPay = !expired && !unavailable && Boolean(booking.invoiceId && booking.invoiceAccessToken);
+              // A case NoLSAF closed as "not paid" no longer blocks paying again.
+              const caseClosedNotPaid = booking.paymentCase?.status === "RESOLVED" && booking.paymentCase.resolution === "NOT_PAID";
+              const caseOpen = Boolean(booking.paymentCase) && !caseClosedNotPaid;
+              const canPay = !caseOpen && !expired && !unavailable && !paymentPending && Boolean(booking.invoiceId && booking.invoiceAccessToken);
               const payHref = canPay
                 ? `/public/booking/payment?invoiceId=${encodeURIComponent(String(booking.invoiceId))}&accessToken=${encodeURIComponent(String(booking.invoiceAccessToken))}`
                 : null;
@@ -751,7 +859,7 @@ export default function MyBookingsPage() {
                             ].join(" ")}
                           >
                             {blocked ? <XCircle className="h-3.5 w-3.5" aria-hidden /> : <Clock className="h-3.5 w-3.5" aria-hidden />}
-                            {expired ? "Payment window closed" : unavailable ? "Room no longer available" : "Awaiting payment"}
+                            {caseOpen ? "Payment help open" : caseClosedNotPaid && !expired ? "No payment received" : booking.paymentNeedsReview ? "Payment under review" : booking.paymentOutcome === "SLOW" ? "Waiting for your network" : booking.paymentProcessing ? "Payment processing" : expired ? "Payment window closed" : unavailable ? "Room no longer available" : booking.paymentOutcome === "FAILED" ? "Payment failed" : booking.paymentOutcome === "NO_RESULT" ? "Payment not completed" : "Awaiting payment"}
                           </span>
                         </div>
                         {location ? (
@@ -771,7 +879,7 @@ export default function MyBookingsPage() {
                         <div className="text-[18px] font-extrabold tabular-nums text-slate-900">
                           {formatAmount(booking.totalAmount)} <span className="text-[12px] font-semibold text-slate-500">TZS</span>
                         </div>
-                        {!expired && timeLeft ? (
+                        {!paymentPending && !expired && timeLeft ? (
                           <div className="text-[12px] font-semibold text-amber-700">Pay within {timeLeft}</div>
                         ) : null}
                       </div>
@@ -783,6 +891,10 @@ export default function MyBookingsPage() {
                           <CreditCard className="h-4 w-4" aria-hidden />
                           Complete payment
                         </Link>
+                      ) : caseOpen ? (
+                        <span className="inline-flex h-10 items-center rounded-lg bg-teal-50 px-4 text-[13px] font-semibold text-teal-800">We are checking</span>
+                      ) : paymentPending ? (
+                        <span className="inline-flex h-10 items-center rounded-lg bg-sky-50 px-4 text-[13px] font-semibold text-sky-800">Awaiting payment result</span>
                       ) : (
                         <Link
                           href={reselectHref}
@@ -795,12 +907,29 @@ export default function MyBookingsPage() {
                     </div>
                   </div>
                   <p className="m-0 mt-3 rounded-lg bg-slate-50 px-3 py-2 text-[12.5px] text-slate-600">
-                    {expired
-                      ? "This payment window has closed. Please make a new booking."
+                    {caseOpen
+                      ? "Your payment report is being reviewed. Do not pay again while it is open."
+                      : caseClosedNotPaid
+                      ? expired
+                        ? "We checked with the payment provider: no payment reached NoLSAF for this booking. This payment window has closed, so please make a new booking."
+                        : "We checked with the payment provider: no payment reached NoLSAF for this booking. You can pay again."
+                      : booking.paymentNeedsReview
+                      ? "Your payment needs verification. We will update this booking after confirming the provider result; do not pay again."
+                      : booking.paymentOutcome === "SLOW"
+                      ? "We have not heard back from your bank or mobile network yet. Do not pay again; this updates within a few minutes."
+                      : booking.paymentProcessing
+                      ? "Your payment is processing. Please wait a moment; do not pay again."
+                      : expired
+                      ? `${booking.paymentOutcome === "FAILED" || booking.paymentOutcome === "NO_RESULT" ? "Your last payment attempt did not go through. " : ""}This payment window has closed. Please make a new booking.`
+                      : !unavailable && booking.paymentOutcome === "FAILED"
+                      ? "Your last payment attempt did not go through. You can try again."
+                      : !unavailable && booking.paymentOutcome === "NO_RESULT"
+                      ? "Your last payment attempt was not completed. If money left your account, tell us below. Otherwise you can pay again."
                       : unavailable
                         ? booking.draftAvailability?.message || "Payment is disabled because live availability changed after this draft was created."
                         : "Complete payment to confirm this booking and receive your check-in code."}
                   </p>
+                  <PaymentCasePanel booking={booking} nowTick={nowTick} onCreated={(reference, paymentCase) => setBookings((items) => items.map((item) => item.bookingReference === reference ? { ...item, paymentCase } : item))} />
                 </div>
               );
             }
@@ -853,6 +982,19 @@ export default function MyBookingsPage() {
                       <div className="text-[11.5px] text-slate-500">Paid</div>
                     </div>
                     <div className="flex items-center gap-1.5">
+                      {booking.reviewState === "CAN_REVIEW" ? (
+                        <Link
+                          href={`/account/bookings/${encodeURIComponent(booking.bookingReference)}#rate`}
+                          className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-solid border-amber-200 bg-amber-50 px-3 text-[13px] font-semibold text-amber-800 no-underline transition-colors hover:border-amber-300 hover:bg-amber-100"
+                        >
+                          <Star className="h-4 w-4 fill-amber-400 text-amber-400" aria-hidden />
+                          Rate your stay
+                        </Link>
+                      ) : booking.reviewState === "REVIEWED" ? (
+                        <span title="You reviewed this property" className="inline-flex h-9 items-center gap-1 px-1.5 text-[12px] font-semibold text-slate-500">
+                          <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400" aria-hidden /> Reviewed
+                        </span>
+                      ) : null}
                       {canRequestCancellation(booking) ? (
                         <Link
                           href={`/account/cancellations?code=${encodeURIComponent(booking.bookingCode!)}`}
@@ -883,6 +1025,9 @@ export default function MyBookingsPage() {
                     </div>
                   </div>
                 </div>
+                {!booking.bookingCode || booking.paymentCase ? (
+                  <PaymentCasePanel booking={booking} nowTick={nowTick} onCreated={(reference, paymentCase) => setBookings((items) => items.map((item) => item.bookingReference === reference ? { ...item, paymentCase } : item))} />
+                ) : null}
               </div>
             );
           })}

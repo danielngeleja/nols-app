@@ -16,6 +16,9 @@ import {
 } from "../middleware/salesWorkspace.js";
 import { ATTRIBUTION_STATUSES, COMMISSION_STATUSES, PRODUCT_TYPES } from "../lib/salesPartner.js";
 import { loadOnboarding } from "../lib/salesOnboarding.js";
+import { nrmsLapsesAt } from "../lib/salesAttribution.js";
+import { leadRef, propertyRef, resolvePartnerProperty } from "../lib/salesReference.js";
+import { bookingStickerSelect, buildBookingSticker, stickerUnavailableReason } from "../lib/propertyBookingSticker.js";
 
 const router = Router();
 const db = prisma as any;
@@ -24,10 +27,26 @@ router.use(
   requireAuth as RequestHandler,
   requireWorkspaceAccess("SALES"),
   requireActivePartnerContract,
-  limitSalesPropertyRead,
 );
+// Scoped: a path-less limiter on a shared /api/sales mount throttles every later sales router too.
+router.use("/properties", limitSalesPropertyRead);
 
 const idSchema = z.object({ propertyId: z.coerce.number().int().positive() });
+
+// Page addresses carry an opaque property reference (pp_…), never a row id,
+// resolved within the properties attributed to this partner.
+router.param("propertyId", (async (req: SalesAuthedRequest, res: Response, next: (err?: any) => void, value: string) => {
+  try {
+    const scoped = partnerIdFor(req);
+    if (!scoped) return res.status(403).json({ error: "Sales partner context required" });
+    const id = await resolvePartnerProperty(db, value, scoped);
+    if (!id) return res.status(404).json({ error: "Attributed property not found" });
+    req.params.propertyId = String(id);
+    next();
+  } catch (error) {
+    next(error);
+  }
+}) as any);
 const listSchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
   pageSize: z.coerce.number().int().min(1).max(100).default(25),
@@ -185,6 +204,9 @@ router.get("/properties", asyncHandler(async (req: SalesAuthedRequest, res: Resp
       const progress = onboarding.get(property.id);
       return {
         ...property,
+        // An unadopted NRMS claim shows the partner when it lapses.
+        salesAttributions: property.salesAttributions.map((a: any) => ({ ...a, nrmsLapsesAt: nrmsLapsesAt(a, property.nrmsActivatedAt ?? null) })),
+        ref: propertyRef(property.id),
         totalEarnings: earningsByProperty.get(property.id) || 0,
         currency: "TZS",
         onboarding: progress
@@ -219,7 +241,11 @@ router.get("/properties/:propertyId", asyncHandler(async (req: SalesAuthedReques
     loadOnboarding(db, partnerId, [property]),
   ]);
   res.json({
-    property,
+    property: {
+      ...property,
+      ref: propertyRef(property.id),
+      salesAttributions: (property.salesAttributions ?? []).map((a: any) => (a.lead ? { ...a, lead: { ...a.lead, ref: leadRef(a.lead.id) } } : a)),
+    },
     onboarding: onboarding.get(property.id) ?? null,
     totals: {
       commissionAmount: Number(totals._sum.commissionAmount || 0),
@@ -228,6 +254,27 @@ router.get("/properties/:propertyId", asyncHandler(async (req: SalesAuthedReques
       currency: "TZS",
     },
   });
+}));
+
+/**
+ * GET /api/sales/properties/:propertyId/booking-sticker
+ * The printable "Book this place on NoLSAF" sticker, for a property attributed
+ * to this partner. Same public link as the owner's sticker.
+ */
+router.get("/properties/:propertyId/booking-sticker", asyncHandler(async (req: SalesAuthedRequest, res: Response) => {
+  const parsed = idSchema.safeParse(req.params);
+  if (invalid(res, parsed)) return;
+  const partnerId = scopedPartnerId(req, res);
+  if (!partnerId) return;
+  const property = await db.property.findFirst({
+    where: { id: parsed.data!.propertyId, salesAttributions: { some: { salesPartnerId: partnerId } } },
+    select: bookingStickerSelect,
+  });
+  if (!property) return res.status(404).json({ error: "Attributed property not found" });
+  const reason = stickerUnavailableReason(property);
+  if (reason) return res.status(409).json({ error: reason });
+  res.setHeader("Cache-Control", "no-store");
+  res.json({ sticker: await buildBookingSticker(property) });
 }));
 
 /** GET /api/sales/properties/:propertyId/earnings */

@@ -111,6 +111,8 @@ export const LEAD_ACTIVITY_TYPES = [
   "PROPOSAL_SENT",
   "STATUS_CHANGED",
   "ADMIN_COMMENT",
+  /** Written only by a visit-mode check-in, never typed by hand. */
+  "VISIT",
 ] as const;
 export type LeadActivityType = (typeof LEAD_ACTIVITY_TYPES)[number];
 
@@ -119,6 +121,7 @@ export type LeadActivityType = (typeof LEAD_ACTIVITY_TYPES)[number];
  * protection window. A note to self does not hold a claim open; a meeting does.
  */
 export const PROTECTION_EXTENDING_ACTIVITIES: readonly LeadActivityType[] = [
+  "VISIT",
   "CALL",
   "EMAIL",
   "MEETING",
@@ -128,6 +131,35 @@ export const PROTECTION_EXTENDING_ACTIVITIES: readonly LeadActivityType[] = [
 
 /** Claim protection window, in days, from registration or last real activity. */
 export const LEAD_PROTECTION_DAYS = 60;
+
+/** Logged contact with the owner that a conversion request must show at least once. */
+export const CONVERSION_CONTACT_ACTIVITIES: readonly LeadActivityType[] = ["VISIT", "CALL", "MEETING", "EMAIL"];
+
+/** A lead younger than this cannot ask for conversion: a real deal takes longer than one sitting. */
+export const CONVERSION_MIN_LEAD_AGE_HOURS = 24;
+
+/**
+ * What a lead still lacks before the partner may ask NoLSAF to verify it.
+ * Empty means it may be submitted. Each entry is a sentence fragment shown
+ * to the partner as is.
+ */
+export function conversionEvidenceMissing(
+  lead: { contactPhone: string | null; contactEmail: string | null; createdAt: Date | string; contactActivities: number },
+  now: Date = new Date(),
+): string[] {
+  const missing: string[] = [];
+  if (!String(lead.contactPhone ?? "").trim() && !String(lead.contactEmail ?? "").trim()) {
+    missing.push("add the owner's phone or email");
+  }
+  if (lead.contactActivities < 1) {
+    missing.push("log at least one call, meeting, email or visit with the owner");
+  }
+  const ageMs = now.getTime() - new Date(lead.createdAt).getTime();
+  if (!(ageMs >= CONVERSION_MIN_LEAD_AGE_HOURS * 60 * 60 * 1000)) {
+    missing.push(`wait until the lead is ${CONVERSION_MIN_LEAD_AGE_HOURS} hours old`);
+  }
+  return missing;
+}
 
 export const PROPOSED_PRODUCTS = ["NRMS", "MARKETPLACE", "NRMS_AND_MARKETPLACE"] as const;
 export type ProposedProduct = (typeof PROPOSED_PRODUCTS)[number];
@@ -148,6 +180,8 @@ export const ATTRIBUTION_STATUSES = [
   "REASSIGNED",
   "EXPIRED",
   "REVOKED",
+  /** An NRMS claim the owner never adopted in time. The property is free again. */
+  "LAPSED",
 ] as const;
 export type AttributionStatus = (typeof ATTRIBUTION_STATUSES)[number];
 
@@ -182,6 +216,18 @@ export type SalesMaterialCategory = (typeof SALES_MATERIAL_CATEGORIES)[number];
 export const COMMISSION_TYPES = [
   "NRMS_USAGE",
   "MARKETPLACE_BOOKING",
+  /** Agency Desk: a stay a hand-picked partner brought in (demand side). */
+  "AGENCY_STAY",
+  /** Agency Desk: a fully prepaid group stay the partner coordinated. */
+  "AGENCY_GROUP",
+  /** Agency Desk: a listed operator tour the partner sent a client to. */
+  "AGENCY_TOUR",
+  /** Flat fee for a long-stay home inspection NoLSAF accepted (pass or fail). */
+  "LONG_STAY_INSPECTION",
+  /** Share of NoLSAF's long-stay fees on a home the partner brought, earned at move-in. */
+  "LONG_STAY_TENANCY",
+  /** A Regional lead's override on their region's partners' commissions (docs/SALES_REGIONS.md). */
+  "REGIONAL_OVERRIDE",
   "PERFORMANCE_BONUS",
   "MANUAL_ADJUSTMENT",
 ] as const;
@@ -284,7 +330,7 @@ export const CONTRACT_TERM_DAYS = 365;
  * of a double payout, so every writer must go through this function.
  */
 export function commissionSourceKey(
-  source: "NRMS_STATEMENT" | "INVOICE" | "BONUS" | "ADJUSTMENT",
+  source: "NRMS_STATEMENT" | "INVOICE" | "AGENCY_INVOICE" | "AGENCY_GROUP" | "AGENCY_TOUR" | "TENANCY" | "BONUS" | "ADJUSTMENT",
   id: number | string,
 ): string {
   return `${source}:${id}`;

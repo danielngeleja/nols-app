@@ -15,6 +15,7 @@ export type PayoutStage =
   | "WAITING"
   | "ON_HOLD"
   | "READY"
+  | "PROCESSING"
   | "SENDING"
   | "UNDER_REVIEW"
   | "PAID"
@@ -29,6 +30,10 @@ export type OwnerPayout = {
   checkIn: string;
   checkOut: string;
   amount: number | string | null;
+  originalAmount?: number | string | null;
+  readyAmount?: number;
+  inProgressAmount?: number;
+  paidAmount?: number;
   recoveryDeducted: number;
   currency: string;
   stage: PayoutStage;
@@ -40,12 +45,48 @@ export type OwnerPayout = {
   paidAt: string | null;
 };
 
+/** One confirmed withdrawal as the API reports it (services/payouts/ownerWithdrawalView.ts). */
+export type OwnerWithdrawalState = "PREPARING" | "CHECKING" | "SENDING" | "PAID" | "RETURNED";
+
+export type OwnerWithdrawal = {
+  reference: string;
+  amount: number;
+  currency: string;
+  /** "vodacom ***846": provider key plus the last three digits. */
+  destination: string;
+  state: OwnerWithdrawalState;
+  requestedAt: string | null;
+  checkedAt: string | null;
+  sendingAt: string | null;
+  paidAt: string | null;
+  returnedAt: string | null;
+};
+
+export const PROVIDER_NAMES: Record<string, string> = {
+  vodacom: "M-Pesa",
+  mpesa: "M-Pesa",
+  airtel: "Airtel Money",
+  yas: "Mixx by Yas",
+  tigo: "Mixx by Yas",
+  halotel: "HaloPesa",
+  halopesa: "HaloPesa",
+  azampesa: "AzamPesa",
+};
+
+/** "vodacom ***846" becomes "M-Pesa ***846". */
+export function readableDestination(destination: string): string {
+  const [provider, ...rest] = destination.split(" ");
+  const name = PROVIDER_NAMES[provider.toLowerCase()] ?? provider;
+  return [name, ...rest].join(" ");
+}
+
 export const STAGES: Record<PayoutStage, { label: string; chip: string; dot: string; active: boolean }> = {
   UNLOCKING: { label: "Unlocking", chip: "bg-slate-100 text-slate-700", dot: "bg-slate-400", active: true },
   WAITING: { label: "Waiting", chip: "bg-slate-100 text-slate-700", dot: "bg-slate-400", active: true },
   ON_HOLD: { label: "On hold", chip: "bg-amber-50 text-amber-800", dot: "bg-amber-500", active: true },
   READY: { label: "Ready", chip: "bg-emerald-50 text-emerald-800", dot: "bg-emerald-500", active: true },
-  SENDING: { label: "Sending", chip: "bg-sky-50 text-sky-800", dot: "bg-sky-500", active: true },
+  PROCESSING: { label: "Processing request", chip: "bg-sky-50 text-sky-800", dot: "bg-sky-500", active: true },
+  SENDING: { label: "Queued for payout", chip: "bg-sky-50 text-sky-800", dot: "bg-sky-500", active: true },
   UNDER_REVIEW: { label: "Under review", chip: "bg-sky-50 text-sky-800", dot: "bg-sky-500", active: true },
   PAID: { label: "Paid", chip: "bg-emerald-50 text-emerald-800", dot: "bg-emerald-600", active: false },
   SETTLED: { label: "Settled against a refund", chip: "bg-slate-100 text-slate-700", dot: "bg-slate-500", active: false },
@@ -101,17 +142,25 @@ export function sum(payouts: OwnerPayout[], stages: PayoutStage[]): number {
 /** Loads the owner's payouts. `enabled` is false until the new flow is switched on. */
 export function useOwnerPayouts() {
   const [payouts, setPayouts] = useState<OwnerPayout[]>([]);
+  const [withdrawals, setWithdrawals] = useState<OwnerWithdrawal[]>([]);
   const [enabled, setEnabled] = useState(false);
   const [recoveryDue, setRecoveryDue] = useState(0);
+  const [dailyLimit, setDailyLimit] = useState(0);
+  const [dailyRemaining, setDailyRemaining] = useState(0);
+  const [dailyResetAt, setDailyResetAt] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   const reload = useCallback(async () => {
     try {
-      const res = await apiClient.get<{ enabled: boolean; releases: OwnerPayout[]; recoveryDue?: number }>("/api/owner/payouts/releases");
+      const res = await apiClient.get<{ enabled: boolean; releases: OwnerPayout[]; withdrawals?: OwnerWithdrawal[]; recoveryDue?: number; dailyLimit?: number; dailyRemaining?: number; dailyResetAt?: string }>("/api/owner/payouts/releases");
       setEnabled(Boolean(res.data?.enabled));
       setPayouts(res.data?.enabled ? res.data.releases ?? [] : []);
+      setWithdrawals(res.data?.enabled ? res.data.withdrawals ?? [] : []);
       setRecoveryDue(res.data?.enabled ? Number(res.data.recoveryDue ?? 0) : 0);
+      setDailyLimit(res.data?.enabled ? Number(res.data.dailyLimit ?? 0) : 0);
+      setDailyRemaining(res.data?.enabled ? Number(res.data.dailyRemaining ?? 0) : 0);
+      setDailyResetAt(res.data?.enabled ? res.data.dailyResetAt ?? null : null);
       setError(null);
     } catch {
       setError("Your payouts could not be loaded. Refresh to try again.");
@@ -124,7 +173,7 @@ export function useOwnerPayouts() {
     void reload();
   }, [reload]);
 
-  return { payouts, enabled, recoveryDue, loading, error, reload };
+  return { payouts, withdrawals, enabled, recoveryDue, dailyLimit, dailyRemaining, dailyResetAt, loading, error, reload };
 }
 
 /** Re-renders every minute so countdowns stay current. */

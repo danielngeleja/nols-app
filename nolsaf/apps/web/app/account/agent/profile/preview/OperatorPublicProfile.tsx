@@ -1,15 +1,22 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { createPortal } from "react-dom";
 import Image from "next/image";
 import Link from "next/link";
+import tourStyle from "./TourChoice.module.css";
 import {
   BadgeCheck,
+  BedDouble,
   Building2,
+  BookOpen,
+  Bus,
   CalendarClock,
   Car,
+  CarFront,
+  Ship,
+  Truck,
   Check,
   ChevronDown,
   ChevronLeft,
@@ -18,6 +25,7 @@ import {
   Clock3,
   Compass,
   Camera,
+  Download,
   HeartPulse,
   Languages,
   Radio,
@@ -32,6 +40,11 @@ import {
   Sun,
   Sunrise,
   Award,
+  Bird,
+  Fish,
+  Footprints,
+  ShoppingBasket,
+  Sprout,
   Plus,
   PawPrint,
   Plane,
@@ -58,6 +71,7 @@ import {
   X,
 } from "lucide-react";
 import "@/styles/photo-tour.css";
+import { printTourItinerary } from "@/lib/tourItineraryPdf";
 
 // ── Types: the slice of the operator profile this view reads ──────────────
 
@@ -170,10 +184,10 @@ function discountText(pkg: PublicPackage): string | null {
 /** Section card in the stay page's language: header band with icon, eyebrow and title. */
 function SectionCard({ icon, eyebrow, title, children, action }: { icon: ReactNode; eyebrow: string; title: string; children: ReactNode; action?: ReactNode }) {
   return (
-    <section className="overflow-hidden rounded-2xl border border-solid border-slate-200 bg-white shadow-sm">
+    <section className="overflow-hidden rounded-lg border border-solid border-slate-200 bg-white shadow-sm">
       <div className="flex items-start justify-between gap-4 border-0 border-b border-solid border-slate-100 bg-slate-50/70 px-5 py-4 sm:px-6">
         <div className="flex min-w-0 items-center gap-2.5">
-          <span className="inline-flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl bg-white text-[#02665e] shadow-sm ring-1 ring-[#02665e]/10">{icon}</span>
+          <span className="inline-flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-md bg-white text-[#02665e] shadow-sm ring-1 ring-[#02665e]/10">{icon}</span>
           <div className="min-w-0">
             <div className="text-xs font-bold tracking-[0.08em] text-[#02665e]">{eyebrow}</div>
             <h2 className="m-0 mt-1 text-lg font-semibold text-slate-950">{title}</h2>
@@ -200,6 +214,7 @@ export default function OperatorPublicProfile({
   verification,
   bookingKey,
   displayPrice,
+  recommendedTour = null,
   previewOnly = false,
 }: {
   profile: PublicOperatorProfileData;
@@ -208,13 +223,40 @@ export default function OperatorPublicProfile({
   verification: { certificateId: string; approvedAt: string | null; verificationUrl: string | null } | null;
   bookingKey: string | null;
   displayPrice: (raw: unknown) => number;
+  recommendedTour?: string | null;
   previewOnly?: boolean;
 }) {
   const [lightbox, setLightbox] = useState<number | null>(null);
   const [aboutOpen, setAboutOpen] = useState(false);
+  const [expandedPlaceKinds, setExpandedPlaceKinds] = useState<string[]>([]);
   const [shareNote, setShareNote] = useState<string | null>(null);
   const [mounted, setMounted] = useState(false);
   useEffect(() => setMounted(true), []);
+  // Twiga already lifts above sticky booking bars when this height is supplied.
+  const stickyBarCleanup = useRef<(() => void) | null>(null);
+  const liftChatAboveBar = useCallback((el: HTMLDivElement | null) => {
+    stickyBarCleanup.current?.();
+    stickyBarCleanup.current = null;
+    const root = document.documentElement;
+    if (!el) {
+      delete root.dataset.stickyBar;
+      root.style.removeProperty("--sticky-bar-lift");
+      return;
+    }
+    const measure = () => {
+      const top = el.getBoundingClientRect().top;
+      root.style.setProperty("--sticky-bar-lift", `${Math.max(0, Math.round(window.innerHeight - top))}px`);
+    };
+    root.dataset.stickyBar = "1";
+    measure();
+    const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : null;
+    observer?.observe(el);
+    window.addEventListener("resize", measure);
+    stickyBarCleanup.current = () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, []);
 
   // Photo tour sections, in the order a traveller cares about: where they go,
   // what they ride in, who guides them. Each photo belongs to its first section.
@@ -306,6 +348,7 @@ export default function OperatorPublicProfile({
   }, [allPhotosOpen, photoSections]);
 
   const tours = p.packageItems || [];
+  const recommendedIndex = recommendedTour == null ? -1 : tours.findIndex((tour, index) => String(tour.id ?? index) === recommendedTour);
   const priced = tours
     .map((pkg, index) => ({ pkg, index, price: displayPrice(pkg.pricePerPerson), currency: String(pkg.currency || "USD").toUpperCase() }))
     .filter((row) => Number.isFinite(row.price) && row.price > 0);
@@ -325,7 +368,17 @@ export default function OperatorPublicProfile({
   const otherServices = (p.services || []).filter((s) => !grouped.has(s));
   const hasOffer = serviceGroups.length > 0 || otherServices.length > 0 || (p.specializations?.length ?? 0) > 0 || (p.addOns?.length ?? 0) > 0;
   const hasPlanning = Boolean(p.maxTripsPerDay || p.minimumBookingNotice || p.guidesAvailable || p.peakSeasonAvailability) || (p.seasonalPrices?.length ?? 0) > 0;
-  const aboutLong = String(p.description || "").length > 360;
+  const aboutRef = useRef<HTMLParagraphElement>(null);
+  const [aboutLong, setAboutLong] = useState(false);
+  useEffect(() => {
+    const bio = aboutRef.current;
+    if (!bio || aboutOpen) return;
+    const measure = () => setAboutLong(bio.scrollHeight > bio.clientHeight + 1);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(bio);
+    return () => observer.disconnect();
+  }, [p.description, aboutOpen]);
 
   const fleet = {
     units: (p.vehicles || []).reduce((sum, v) => sum + (Number(v.quantity) || 1), 0),
@@ -352,14 +405,28 @@ export default function OperatorPublicProfile({
     .split(/\s*(?:,|\/|&|\band\b)\s*/i)
     .map((l) => l.trim())
     .filter(Boolean)
-    .map((l) => l.charAt(0).toUpperCase() + l.slice(1));
+    .map((l) => languageLook(l).name)
+    .filter((l, i, all) => all.indexOf(l) === i);
+  // Each figure carries one line of proof from the profile, and the tours
+  // figure jumps to the booking panel.
+  const guides = Number(p.guidesAvailable) || 0;
   const keyFacts = [
-    typeof p.yearsInOperation === "number" ? { Icon: CalendarClock, value: `${p.yearsInOperation}+`, label: "years operating", hex: "#02665e" } : null,
-    typeof p.teamSize === "number" ? { Icon: Users, value: String(p.teamSize), label: p.teamSize === 1 ? "team member" : "team members", hex: "#02665e" } : null,
-    languages.length ? { Icon: Languages, value: String(languages.length), label: languages.length === 1 ? "language" : "languages", hex: "#02665e" } : null,
-    tours.length ? { Icon: Package, value: String(tours.length), label: tours.length === 1 ? "tour" : "tours", hex: "#02665e" } : null,
-    p.vehicles?.length ? { Icon: Car, value: String(fleet.units), label: fleet.units === 1 ? "vehicle" : "vehicles", hex: "#02665e" } : null,
-  ].filter((f): f is { Icon: typeof Users; value: string; label: string; hex: string } => Boolean(f));
+    typeof p.yearsInOperation === "number"
+      ? { Icon: CalendarClock, value: `${p.yearsInOperation}+`, label: "years operating", detail: p.yearsInOperation > 0 ? `Since ${new Date().getFullYear() - p.yearsInOperation} or earlier` : "" }
+      : null,
+    typeof p.teamSize === "number"
+      ? { Icon: Users, value: String(p.teamSize), label: p.teamSize === 1 ? "team member" : "team members", detail: guides ? `${guides} guide${guides === 1 ? "" : "s"}` : "" }
+      : null,
+    languages.length
+      ? { Icon: Languages, value: String(languages.length), label: languages.length === 1 ? "language" : "languages", detail: languages.join(", ") }
+      : null,
+    tours.length
+      ? { Icon: Package, value: String(tours.length), label: tours.length === 1 ? "tour" : "tours", detail: cheapest ? `From ${money(cheapest.price, cheapest.currency)}` : "", href: "#toursSection" }
+      : null,
+    p.vehicles?.length
+      ? { Icon: Car, value: String(fleet.units), label: fleet.units === 1 ? "vehicle" : "vehicles", detail: fleet.seats ? `${fleet.seats} seats in total` : "" }
+      : null,
+  ].filter((f): f is { Icon: typeof Users; value: string; label: string; detail: string; href?: string } => Boolean(f));
 
   const share = async () => {
     const url = typeof window !== "undefined" ? window.location.href : "";
@@ -378,9 +445,9 @@ export default function OperatorPublicProfile({
 
   // Tour chooser: one selected tour, a traveller count inside its group limits,
   // and an estimated total. Starts on the lowest-priced tour.
-  const [pickedTour, setPickedTour] = useState<number | null>(null);
+  const [pickedTour, setPickedTour] = useState<number | null>(() => recommendedIndex >= 0 ? recommendedIndex : null);
   const [travellers, setTravellers] = useState(1);
-  const [detailsFor, setDetailsFor] = useState<number | null>(null);
+  const [detailsFor, setDetailsFor] = useState<number | null>(() => recommendedIndex >= 0 ? recommendedIndex : null);
   const selectedIdx = pickedTour ?? cheapest?.index ?? 0;
   const selected = tours[selectedIdx] || null;
   const selMin = Math.max(1, Number(selected?.minPax) || 1);
@@ -392,7 +459,7 @@ export default function OperatorPublicProfile({
   const selHref = selected ? bookHref(selected, selectedIdx) : null;
   const pickTour = (index: number) => {
     setPickedTour(index);
-    setTravellers(Math.max(1, Number(tours[index]?.minPax) || 1));
+    setTravellers(selTravellers);
   };
   useEffect(() => {
     if (detailsFor == null) return;
@@ -410,15 +477,11 @@ export default function OperatorPublicProfile({
     <div id="operator-public-profile">
       <style>{"#operator-public-profile, #operator-public-profile * { box-sizing: border-box; }"}</style>
 
-      {/* ── Header card ── */}
-      <div className="relative overflow-hidden rounded-2xl border border-solid border-slate-100 bg-white shadow-[0_4px_24px_rgba(2,102,94,0.10)] sm:rounded-3xl">
-        <div className="relative px-5 pb-6 pt-5 sm:px-8 sm:pb-7 sm:pt-6">
-          <div className="mb-5 flex items-center justify-between gap-3">
-            <Link
-              href="/public/tour-packages"
-              className="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold no-underline"
-              style={{ color: BRAND, background: "rgba(2,102,94,0.07)", border: "1px solid rgba(2,102,94,0.15)" }}
-            >
+      {/* ── Header: who they are, the facts a traveller checks first, and proof of verification ── */}
+      <div className="overflow-hidden rounded-lg border border-solid border-slate-300/80 bg-white">
+        <div className="px-4 pb-4 pt-3 sm:px-6 sm:pb-5 sm:pt-4">
+          <div className="mb-3 flex items-center justify-between gap-3">
+            <Link href="/public/tour-packages" className="inline-flex items-center gap-1 text-[12.5px] font-semibold text-slate-500 no-underline hover:text-[#02665e]">
               <ChevronRight className="h-3.5 w-3.5 rotate-180" aria-hidden />
               All tours
             </Link>
@@ -428,96 +491,94 @@ export default function OperatorPublicProfile({
                 type="button"
                 onClick={share}
                 aria-label="Share this operator"
-                className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-full"
-                style={{ background: "rgba(2,102,94,0.07)", border: "1px solid rgba(2,102,94,0.15)", color: BRAND }}
+                className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-md border border-solid border-slate-300 bg-white text-slate-600 transition-colors hover:border-slate-400 hover:text-[#02665e]"
               >
                 <Share2 className="h-4 w-4" aria-hidden />
               </button>
             </div>
           </div>
 
-          <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between lg:gap-8">
-            {/* Identity: logo, what they are, who they are, the three things a traveller checks first */}
-            <div className="flex min-w-0 items-start gap-4 sm:gap-5">
+          <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between lg:gap-8">
+            {/* Identity */}
+            <div className="flex min-w-0 items-center gap-3.5">
               {logoUrl ? (
-                <span className="relative mt-1 h-16 w-16 flex-shrink-0 overflow-hidden rounded-2xl bg-white shadow-[0_6px_18px_-10px_rgba(2,40,36,0.45)] ring-1 ring-slate-200 sm:h-[76px] sm:w-[76px]">
-                  <Image src={logoUrl} alt={`${p.companyName} logo`} fill sizes="76px" className="object-contain p-1.5" unoptimized />
+                <span className="relative h-14 w-14 flex-shrink-0 overflow-hidden rounded-lg bg-white ring-1 ring-slate-200">
+                  <Image src={logoUrl} alt={`${p.companyName} logo`} fill sizes="56px" className="object-contain p-1" unoptimized />
                 </span>
               ) : null}
               <div className="min-w-0">
-                <p className="m-0 mb-1.5 text-[10px] font-bold uppercase tracking-[0.20em] sm:text-xs" style={{ color: BRAND }}>
+                <p className="m-0 text-[12px] font-medium text-[#02665e]">
                   Tour operator
                   {typeof p.yearsInOperation === "number" && p.yearsInOperation > 0 ? (
-                    <span className="font-semibold text-slate-400"> · {p.yearsInOperation}+ years</span>
+                    <span className="text-slate-400"> · {p.yearsInOperation}+ years in business</span>
                   ) : null}
                 </p>
-                <h1 className="m-0 break-words text-3xl font-bold leading-[1.1] tracking-tight text-slate-900 sm:text-4xl lg:text-[2.75rem]">{p.companyName || "Tour operator"}</h1>
-                <div className="mt-3 flex min-w-0 flex-wrap items-center gap-2">
+                <h1 className="m-0 mt-0.5 break-words text-[22px] font-bold leading-tight tracking-tight text-slate-900 sm:text-[28px]">{p.companyName || "Tour operator"}</h1>
+                {/* The three facts a traveller checks first, as one line */}
+                <p className="m-0 mt-1.5 flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 text-[13px] text-slate-600">
                   {ratingCount > 0 ? (
-                    <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-50 px-2.5 py-1 text-[13px] text-amber-900 ring-1 ring-inset ring-amber-200/70">
+                    <span className="inline-flex items-center gap-1">
                       <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400" aria-hidden />
-                      <span className="font-bold tabular-nums">{rating.toFixed(1)}</span>
-                      <span className="font-semibold">{ratingWord(rating)}</span>
-                      <span className="text-amber-800/70">· {ratingCount} rating{ratingCount === 1 ? "" : "s"}</span>
+                      <span className="font-semibold tabular-nums text-slate-900">{rating.toFixed(1)}</span>
+                      <span>{ratingWord(rating)}</span>
+                      <span className="text-slate-400">({ratingCount} rating{ratingCount === 1 ? "" : "s"})</span>
                     </span>
                   ) : (
-                    <span className="inline-flex items-center gap-1.5 rounded-full bg-[#02665e]/[0.07] px-2.5 py-1 text-[13px] font-semibold text-[#02665e]">
+                    <span className="inline-flex items-center gap-1 font-medium text-[#02665e]">
                       <Sparkles className="h-3.5 w-3.5" aria-hidden /> New on NoLSAF
                     </span>
                   )}
                   {location ? (
-                    <span className="inline-flex min-w-0 items-center gap-1.5 rounded-full bg-slate-50 px-2.5 py-1 text-[13px] font-medium text-slate-700 ring-1 ring-inset ring-slate-200">
-                      <MapPin className="h-3.5 w-3.5 flex-shrink-0 text-[#02665e]" aria-hidden />
-                      <span className="truncate">{location}</span>
-                    </span>
+                    <>
+                      <span aria-hidden className="text-slate-300">·</span>
+                      <span className="inline-flex min-w-0 items-center gap-1">
+                        <MapPin className="h-3.5 w-3.5 flex-shrink-0 text-slate-400" aria-hidden />
+                        <span className="truncate">{location}</span>
+                      </span>
+                    </>
                   ) : null}
                   {tours.length ? (
-                    <button
-                      type="button"
-                      onClick={scrollToTours}
-                      className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border-0 bg-slate-50 px-2.5 py-1 text-[13px] font-medium text-slate-700 ring-1 ring-inset ring-slate-200 transition-colors hover:bg-[#02665e]/[0.07] hover:text-[#02665e]"
-                    >
-                      <Package className="h-3.5 w-3.5 text-[#02665e]" aria-hidden />
-                      {tours.length} tour{tours.length === 1 ? "" : "s"}
-                    </button>
+                    <>
+                      <span aria-hidden className="text-slate-300">·</span>
+                      <button
+                        type="button"
+                        onClick={scrollToTours}
+                        className="inline-flex cursor-pointer items-center gap-1 border-0 bg-transparent p-0 text-[13px] font-semibold text-[#02665e] [font-family:inherit] hover:underline"
+                      >
+                        <Package className="h-3.5 w-3.5" aria-hidden />
+                        {tours.length} tour{tours.length === 1 ? "" : "s"}
+                      </button>
+                    </>
                   ) : null}
-                </div>
+                </p>
               </div>
             </div>
 
-            {/* Verification: one clear statement, the certificate as proof */}
+            {/* Verification: one slim proof strip */}
             {verified ? (
-              <div className="w-full flex-none overflow-hidden rounded-2xl border border-solid border-[#02665e]/15 bg-white shadow-[0_10px_28px_-18px_rgba(2,40,36,0.45)] sm:w-auto lg:w-[320px]">
-                <div className="flex items-center gap-3 px-4 py-3.5">
-                  <span className="relative flex h-10 w-10 flex-none items-center justify-center rounded-full bg-[#02665e] text-white">
-                    <ShieldCheck className="h-5 w-5" aria-hidden />
-                    <span className="absolute -bottom-0.5 -right-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-emerald-400 ring-2 ring-white">
-                      <Check className="h-2.5 w-2.5 text-white" strokeWidth={3.5} aria-hidden />
-                    </span>
-                  </span>
-                  <div className="min-w-0 leading-tight">
-                    <p className="m-0 text-[14px] font-bold text-slate-900">Verified by NoLSAF</p>
-                    <p className="m-0 mt-0.5 text-[12px] text-slate-500">Company and profile checked before listing</p>
-                  </div>
-                </div>
-                <div className="flex items-center justify-between gap-3 border-0 border-t border-solid border-[#02665e]/10 bg-[#02665e]/[0.04] px-4 py-2">
-                  <span className="min-w-0 truncate text-[11.5px] text-slate-500">
+              <div className="flex w-full flex-none items-center gap-3 rounded-lg border border-solid border-[#02665e]/20 bg-[#02665e]/[0.04] px-3 py-2.5 sm:w-auto lg:max-w-[340px]">
+                <span className="flex h-8 w-8 flex-none items-center justify-center rounded-md bg-[#02665e] text-white">
+                  <ShieldCheck className="h-4 w-4" aria-hidden />
+                </span>
+                <div className="min-w-0 flex-1 leading-tight">
+                  <p className="m-0 text-[13px] font-semibold text-slate-900">Verified by NoLSAF</p>
+                  <p className="m-0 mt-0.5 truncate text-[11.5px] text-slate-500">
                     {verification?.certificateId ? (
-                      <>Certificate <span className="font-semibold tabular-nums text-slate-700">{verification.certificateId}</span></>
+                      <>Certificate <span className="font-medium tabular-nums text-slate-700">{verification.certificateId}</span></>
                     ) : (
-                      "Active NoLSAF partner"
+                      "Company and profile checked before listing"
                     )}
-                  </span>
-                  {verification?.verificationUrl ? (
-                    <a href={verification.verificationUrl} target="_blank" rel="noopener noreferrer" className="inline-flex flex-shrink-0 items-center gap-0.5 text-[12px] font-semibold text-[#02665e] no-underline hover:underline">
-                      View <ChevronRight className="h-3.5 w-3.5" aria-hidden />
-                    </a>
-                  ) : (
-                    <Link href="/verification-policy" className="inline-flex flex-shrink-0 items-center gap-0.5 text-[12px] font-semibold text-[#02665e] no-underline hover:underline">
-                      How we verify <ChevronRight className="h-3.5 w-3.5" aria-hidden />
-                    </Link>
-                  )}
+                  </p>
                 </div>
+                {verification?.verificationUrl ? (
+                  <a href={verification.verificationUrl} target="_blank" rel="noopener noreferrer" className="inline-flex flex-shrink-0 items-center gap-0.5 text-[12px] font-semibold text-[#02665e] no-underline hover:underline">
+                    View <ChevronRight className="h-3.5 w-3.5" aria-hidden />
+                  </a>
+                ) : (
+                  <Link href="/verification-policy" className="inline-flex flex-shrink-0 items-center gap-0.5 text-[12px] font-semibold text-[#02665e] no-underline hover:underline">
+                    How we verify <ChevronRight className="h-3.5 w-3.5" aria-hidden />
+                  </Link>
+                )}
               </div>
             ) : null}
           </div>
@@ -526,8 +587,8 @@ export default function OperatorPublicProfile({
 
       {/* ── Gallery: one large, two stacked ── */}
       {photos.length ? (
-        <div className="mt-6 grid grid-cols-1 gap-3 overflow-hidden rounded-2xl border border-solid border-slate-200 md:grid-cols-3">
-          <button type="button" onClick={() => setLightbox(0)} aria-label="Open photo gallery" className={`relative aspect-[16/10] cursor-pointer overflow-hidden rounded-2xl border-0 bg-slate-100 p-0 md:col-span-2 ${TILE_MOTION}`}>
+        <div className="mt-6 grid grid-cols-1 gap-3 overflow-hidden rounded-lg border border-solid border-slate-200 md:grid-cols-3">
+          <button type="button" onClick={() => setLightbox(0)} aria-label="Open photo gallery" className={`relative aspect-[16/10] cursor-pointer overflow-hidden rounded-lg border-0 bg-slate-100 p-0 md:col-span-2 ${TILE_MOTION}`}>
             <Image src={photos[0]} alt={`${p.companyName} photo 1`} fill sizes="(min-width: 768px) 66vw, 100vw" className="object-cover" unoptimized priority />
             <div className="absolute inset-0 bg-gradient-to-t from-black/55 via-black/0 to-black/0" />
           </button>
@@ -540,12 +601,12 @@ export default function OperatorPublicProfile({
                   type="button"
                   onClick={() => (opensTour ? openAllPhotos() : setLightbox(i))}
                   aria-label={opensTour ? "View all photos" : `Open photo ${i + 1}`}
-                  className={`relative aspect-[16/10] cursor-pointer overflow-hidden rounded-xl border-0 bg-slate-100 p-0 ${TILE_MOTION}`}
+                  className={`relative aspect-[16/10] cursor-pointer overflow-hidden rounded-lg border-0 bg-slate-100 p-0 ${TILE_MOTION}`}
                 >
                   <Image src={photos[i]} alt={`${p.companyName} photo ${i + 1}`} fill sizes="(min-width: 768px) 22vw, 50vw" className="object-cover" unoptimized priority />
                   {opensTour ? (
                     <div className="absolute bottom-3 right-3">
-                      <div className="inline-flex items-center gap-1.5 rounded-full bg-black/60 px-2.5 py-1.5 shadow-sm ring-1 ring-white/10 backdrop-blur-sm">
+                      <div className="inline-flex items-center gap-1.5 rounded bg-black/60 px-2.5 py-1.5 shadow-sm ring-1 ring-white/10 backdrop-blur-sm">
                         <Eye className="h-3.5 w-3.5 flex-shrink-0 text-white/90" aria-hidden />
                         <span className="text-[11px] font-semibold leading-none text-white tabular-nums">{photos.length}</span>
                       </div>
@@ -553,7 +614,7 @@ export default function OperatorPublicProfile({
                   ) : null}
                 </button>
               ) : (
-                <div key={i} className="relative aspect-[16/10] overflow-hidden rounded-xl bg-slate-100">
+                <div key={i} className="relative aspect-[16/10] overflow-hidden rounded-lg bg-slate-100">
                   <div className="absolute inset-0 bg-[radial-gradient(circle_at_25%_25%,rgba(2,102,94,0.10),transparent_55%),linear-gradient(135deg,#f8fafc,#e2e8f0)]" />
                   <div className="absolute inset-0 shadow-[inset_0_0_0_1px_rgba(15,23,42,0.06)]" />
                   <div className="absolute inset-0 flex items-center justify-center">
@@ -570,69 +631,104 @@ export default function OperatorPublicProfile({
         {/* ── Main ── */}
         <div className="space-y-6 lg:col-span-2">
           {keyFacts.length ? (
-            <div className="flex flex-wrap items-center gap-x-6 gap-y-2.5 rounded-2xl border border-solid border-slate-200 bg-white px-5 py-3.5">
-              {keyFacts.map(({ Icon, value, label }) => (
-                <span key={`fact-${label}`} className="inline-flex items-center gap-2 text-[14px] text-slate-700">
-                  <Icon className="h-[18px] w-[18px] flex-none text-[#02665e]" strokeWidth={1.8} aria-hidden />
-                  <span><span className="font-semibold text-slate-900">{value}</span> {label}</span>
-                </span>
-              ))}
-            </div>
+            // Figures as small cards: icon, number, label, and one line of proof.
+            // Hairline gaps form the grid; it reflows to 2 or 3 columns on small screens.
+            <dl
+              className={`m-0 grid gap-px overflow-hidden rounded-lg border border-solid border-slate-200 bg-slate-200 ${keyFacts.length === 1 ? "grid-cols-1" : "grid-cols-2"} ${keyFacts.length >= 5 ? "md:grid-cols-5" : keyFacts.length === 4 ? "md:grid-cols-4" : keyFacts.length === 3 ? "md:grid-cols-3" : ""}`}
+            >
+              {keyFacts.map(({ Icon, value, label, detail, href }, i) => {
+                const lastAlone = keyFacts.length % 2 === 1 && i === keyFacts.length - 1;
+                const body = (
+                  <>
+                    <span className="inline-flex h-8 w-8 flex-none items-center justify-center rounded-md bg-[#02665e]/[0.08] text-[#02665e] transition-colors group-hover:bg-[#02665e] group-hover:text-white">
+                      <Icon className="h-4 w-4" strokeWidth={1.9} aria-hidden />
+                    </span>
+                    {/* dt before dd for valid markup; flex order shows the number first */}
+                    <span className="flex min-w-0 flex-col">
+                      <dt className="order-2 mt-1 truncate text-[11.5px] font-medium leading-tight text-slate-600">{label.charAt(0).toUpperCase() + label.slice(1)}</dt>
+                      <dd className="order-1 m-0 text-[20px] font-bold leading-none tabular-nums text-slate-900">{value}</dd>
+                      {detail ? <dd className="order-3 m-0 mt-0.5 truncate text-[11px] leading-tight text-slate-400" title={detail}>{detail}</dd> : null}
+                    </span>
+                  </>
+                );
+                return (
+                  <div
+                    key={`fact-${label}`}
+                    className={`nols-entrance min-w-0 bg-white ${lastAlone && keyFacts.length > 1 ? "col-span-2 md:col-span-1" : ""}`}
+                    style={{ animationDelay: `${i * 40}ms` }}
+                  >
+                    {href ? (
+                      <a href={href} className="group flex h-full min-w-0 items-start gap-2.5 px-3 py-3 text-inherit no-underline transition-colors hover:bg-[#02665e]/[0.03]">
+                        {body}
+                        <ChevronRight className="ml-auto mt-1 h-3.5 w-3.5 flex-none text-slate-300 transition-transform group-hover:translate-x-0.5 group-hover:text-[#02665e]" aria-hidden />
+                      </a>
+                    ) : (
+                      <div className="flex h-full min-w-0 items-start gap-2.5 px-3 py-3">{body}</div>
+                    )}
+                  </div>
+                );
+              })}
+            </dl>
           ) : null}
 
-          {p.description ? (
-            <SectionCard
-              icon={<FileText className="h-5 w-5" aria-hidden />}
-              eyebrow="Operator overview"
-              title={`About ${p.companyName || "this operator"}`}
-              action={aboutLong ? (
-                <button type="button" onClick={() => setAboutOpen((v) => !v)} aria-label={aboutOpen ? "Show less" : "Read more"} className="inline-flex h-9 w-9 flex-shrink-0 cursor-pointer items-center justify-center rounded-full border border-solid border-slate-200 bg-white text-slate-700 shadow-sm hover:bg-slate-50">
-                  {aboutOpen ? <ChevronUp className="h-3.5 w-3.5" aria-hidden /> : <ChevronDown className="h-3.5 w-3.5" aria-hidden />}
-                </button>
-              ) : undefined}
-            >
-              <p className={`m-0 whitespace-pre-wrap text-[15px] leading-7 text-slate-700 ${aboutOpen || !aboutLong ? "" : "line-clamp-4"}`}>{p.description}</p>
-              {aboutLong && !aboutOpen ? (
-                <button type="button" onClick={() => setAboutOpen(true)} className="mt-1 cursor-pointer border-0 bg-transparent p-0 text-[13px] font-semibold text-[#02665e] hover:underline">Read more</button>
-              ) : null}
-
-              {/* Who you travel with: the languages they guide in and the kinds of trips they run */}
+          {p.description || languages.length || p.tourismTypes?.length ? (
+            <section className="min-w-0 rounded-md border border-solid border-slate-200 bg-white px-4 py-3 sm:px-5">
+              <h2 className="m-0 flex items-center gap-2 text-base font-semibold leading-snug tracking-tight text-slate-950">
+                <span aria-hidden className="h-4 w-1 shrink-0 rounded-sm bg-[#078276]" />
+                About {p.companyName || "this operator"}
+              </h2>
+              {p.description && (
+                <div className="mt-1.5">
+                  <p ref={aboutRef} className={`m-0 whitespace-pre-line break-words text-[13.5px] leading-[21px] text-slate-600 ${aboutOpen ? "" : "line-clamp-2"}`}>
+                    {p.description}
+                  </p>
+                  {aboutLong && (
+                    <button type="button" aria-expanded={aboutOpen} onClick={() => setAboutOpen(v => !v)}
+                      className="inline-flex min-h-7 cursor-pointer items-center gap-1 rounded border-0 bg-transparent p-0 text-xs font-semibold text-[#02665e] hover:text-[#014d47]">
+                      {aboutOpen ? "Show less" : "Read more"}
+                      {aboutOpen ? <ChevronUp size={14} aria-hidden /> : <ChevronDown size={14} aria-hidden />}
+                    </button>
+                  )}
+                </div>
+              )}
               {languages.length || p.tourismTypes?.length ? (
-                <dl className="m-0 mt-4 grid grid-cols-1 gap-3 border-0 border-t border-solid border-slate-100 pt-4 sm:grid-cols-[7rem_minmax(0,1fr)] sm:gap-x-4">
+                <dl className="m-0 mt-2 grid gap-2.5 border-0 border-t border-solid border-slate-100 pt-2.5 text-[12.5px] leading-5">
                   {languages.length ? (
-                    <>
-                      <dt className="pt-1 text-[11px] font-bold uppercase tracking-[0.1em] text-slate-400">Speaks</dt>
-                      <dd className="m-0 flex flex-wrap gap-1.5">
-                        {languages.map((lang) => (
-                          <span key={lang} className="inline-flex items-center gap-1.5 rounded-full bg-white py-0.5 pl-0.5 pr-2.5 text-[12.5px] font-medium text-slate-700 ring-1 ring-inset ring-slate-200">
-                            <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-rose-50 text-[9.5px] font-black uppercase tracking-wide text-rose-700">{lang.slice(0, 2)}</span>
+                    <div className="grid gap-1 sm:grid-cols-[110px_minmax(0,1fr)] sm:gap-3">
+                      <dt className="flex items-center gap-1.5 font-semibold text-[#075e55]">
+                        <Languages size={15} aria-hidden /> Guides in
+                      </dt>
+                      <dd className="m-0 flex flex-wrap gap-x-4 gap-y-1 text-slate-800">
+                        {languages.map(lang => (
+                          <span key={lang} className="inline-flex items-center gap-1.5">
+                            <span aria-hidden className="rounded bg-[#edf7f4] px-1 text-[10px] font-bold text-[#02665e]">{languageLook(lang).code}</span>
                             {lang}
                           </span>
                         ))}
                       </dd>
-                    </>
+                    </div>
                   ) : null}
                   {p.tourismTypes?.length ? (
-                    <>
-                      <dt className="pt-1 text-[11px] font-bold uppercase tracking-[0.1em] text-slate-400">Tour styles</dt>
-                      <dd className="m-0 flex flex-wrap gap-1.5">
-                        {p.tourismTypes.map((t) => {
-                          const { Icon, hex } = experienceLook(t);
+                    <div className="grid gap-1 sm:grid-cols-[110px_minmax(0,1fr)] sm:gap-3">
+                      <dt className="flex items-center gap-1.5 self-start font-semibold text-[#075e55]">
+                        <Compass size={15} aria-hidden /> Tour styles
+                      </dt>
+                      <dd className="m-0 flex flex-wrap gap-x-4 gap-y-1.5 text-slate-800">
+                        {p.tourismTypes.map(style => {
+                          const { Icon, hex } = experienceLook(style);
                           return (
-                            <span key={t} className="inline-flex items-center gap-1.5 rounded-full py-0.5 pl-0.5 pr-2.5 text-[12.5px] font-semibold" style={{ backgroundColor: `${hex}12`, color: hex }}>
-                              <span className="inline-flex h-6 w-6 items-center justify-center rounded-full text-white" style={{ backgroundColor: hex }}>
-                                <Icon className="h-3.5 w-3.5" aria-hidden />
-                              </span>
-                              {t}
+                            <span key={style} className="inline-flex min-w-0 items-center gap-1.5">
+                              <Icon size={15} className="shrink-0" style={{ color: hex }} aria-hidden />
+                              {style}
                             </span>
                           );
                         })}
                       </dd>
-                    </>
+                    </div>
                   ) : null}
                 </dl>
               ) : null}
-            </SectionCard>
+            </section>
           ) : null}
 
           {hasOffer ? (
@@ -646,26 +742,66 @@ export default function OperatorPublicProfile({
           ) : null}
 
           {sites.length ? (
-            <SectionCard icon={<Mountain className="h-5 w-5" aria-hidden />} eyebrow="Where they guide" title="Parks and places covered">
-              {/* Each place as a typed stop: what kind of place it is, at a glance */}
-              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                {sites.map((site, i) => {
-                  const { Icon, kind, hex } = placeLook(site);
-                  return (
-                    <div key={site} className="flex min-w-0 items-center gap-3 rounded-xl border border-solid border-slate-200 bg-white px-3 py-2.5 transition-colors hover:border-slate-300">
-                      <span className="relative inline-flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl" style={{ backgroundColor: `${hex}14`, color: hex }}>
-                        <Icon className="h-5 w-5" aria-hidden />
-                        <span className="absolute -right-1 -top-1 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-white px-1 text-[9.5px] font-bold tabular-nums text-slate-600 shadow ring-1 ring-slate-200">{i + 1}</span>
-                      </span>
-                      <div className="min-w-0 leading-tight">
-                        <div className="truncate text-[14px] font-semibold text-slate-900" title={site}>{site === site.toUpperCase() ? tidyPlace(site) : site}</div>
-                        <div className="mt-0.5 text-[11.5px] font-medium" style={{ color: hex }}>{kind}</div>
+            <section aria-labelledby="operator-places-title" className="overflow-hidden rounded-2xl border border-solid border-[#dce6dc] bg-white shadow-sm">
+              {(() => {
+                const byKind = new Map<string, { look: ReturnType<typeof placeLook>; places: string[] }>();
+                for (const site of sites) {
+                  const look = placeLook(site);
+                  const entry = byKind.get(look.kind) ?? { look, places: [] };
+                  entry.places.push(site === site.toUpperCase() ? tidyPlace(site) : site);
+                  byKind.set(look.kind, entry);
+                }
+                const kinds = [...byKind.values()].sort((a, b) => b.places.length - a.places.length);
+                const plural = (kind: string, n: number) => {
+                  const k = kind.toLowerCase();
+                  if (n === 1) return `1 ${k}`;
+                  if (k === "national park") return `${n} national parks`;
+                  if (k === "reserve") return `${n} reserves`;
+                  if (k === "mountain") return `${n} mountains`;
+                  if (k === "destination") return `${n} destinations`;
+                  if (k === "lake and water") return `${n} lakes and rivers`;
+                  if (k === "island and coast") return `${n} islands and coast`;
+                  return `${n} ${k}`;
+                };
+                return (
+                  <>
+                    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 pb-2 pt-4 sm:px-5 sm:pt-5">
+                      <div className="flex min-w-0 items-center gap-3">
+                        <span className="flex h-8 w-8 flex-none items-center justify-center rounded-lg bg-[#eaf3ee] text-[#02665e]"><Mountain className="h-[17px] w-[17px]" aria-hidden /></span>
+                        <div className="min-w-0"><div className="text-[10px] font-bold uppercase tracking-[0.13em] text-[#02665e]">Where they guide</div><h2 id="operator-places-title" className="m-0 text-[17px] font-semibold leading-snug text-slate-950">Parks and places covered</h2></div>
                       </div>
+                      <span className="rounded-full bg-[#edf5ef] px-3 py-1 text-[11px] font-semibold tabular-nums text-[#245c47]">{sites.length} place{sites.length === 1 ? "" : "s"}</span>
                     </div>
-                  );
-                })}
-              </div>
-            </SectionCard>
+                    <ul className="m-0 grid list-none grid-cols-1 gap-2.5 p-4 pt-2 sm:grid-cols-2 sm:px-5 sm:pb-5">
+                      {kinds.map(({ look: { Icon, kind, hex }, places }, index) => {
+                        const expanded = expandedPlaceKinds.includes(kind);
+                        const orderedPlaces = [...places].sort((a, b) => placePreviewRank(a) - placePreviewRank(b));
+                        const shown = expanded ? orderedPlaces : orderedPlaces.slice(0, 3);
+                        const featured = kinds.length > 2 && index === 0 && places.length > 3;
+                        return (
+                          <li key={kind} className={`group relative min-w-0 overflow-hidden rounded-xl border border-solid p-3.5 motion-safe:transition-[transform,box-shadow] motion-safe:duration-200 motion-safe:hover:-translate-y-0.5 hover:shadow-[0_10px_22px_-17px_rgba(15,23,42,0.45)] sm:p-4 ${featured ? "sm:col-span-2" : ""}`} style={{ backgroundColor: `${hex}0b`, borderColor: `${hex}24` }}>
+                            <div className="pointer-events-none absolute -right-10 -top-16 h-36 w-36 rounded-full border-2 opacity-[0.12]" style={{ borderColor: hex, boxShadow: `0 0 0 19px ${hex}12, 0 0 0 39px ${hex}0a` }} aria-hidden />
+                            <div className="relative flex items-center gap-2.5">
+                              <span className="flex h-8 w-8 flex-none items-center justify-center rounded-lg bg-white/80 shadow-sm"><Icon className="h-4 w-4" style={{ color: hex }} aria-hidden /></span>
+                              <span className="min-w-0 flex-1 text-[11px] font-bold uppercase tracking-[0.09em] text-slate-600">{places.length === 1 ? kind : plural(kind, places.length).replace(/^\d+\s/, "").replace(/^./, (c) => c.toUpperCase())}</span>
+                              <span className="text-[11px] font-semibold tabular-nums text-slate-500">{String(places.length).padStart(2, "0")}</span>
+                            </div>
+                            <div className={`relative mt-3 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5 ${featured ? "sm:gap-x-5" : ""}`}>
+                              {shown.map((place, placeIndex) => <span key={place} className={`inline-flex max-w-full items-center gap-1.5 leading-snug ${placeIndex === 0 ? "text-[16px] font-semibold text-slate-950" : "text-[12px] font-medium text-slate-700"}`}>
+                                {placeIndex > 0 ? <span className="h-1 w-1 flex-none rounded-full" style={{ backgroundColor: hex }} aria-hidden /> : null}{place}
+                              </span>)}
+                              {places.length > 3 ? <button type="button" aria-expanded={expanded} onClick={() => setExpandedPlaceKinds((current) => {
+                                return current.includes(kind) ? current.filter((value) => value !== kind) : [...current, kind];
+                              })} className="rounded-md px-1 py-0.5 text-[12px] font-semibold motion-safe:transition-colors hover:bg-white/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#02665e]/40" style={{ color: hex }}>{expanded ? "Show less" : `+${places.length - 3} more`}</button> : null}
+                            </div>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </>
+                );
+              })()}
+            </section>
           ) : null}
 
           {p.vehicles?.length || p.tools?.length ? (
@@ -682,54 +818,20 @@ export default function OperatorPublicProfile({
             >
               {p.vehicles?.length ? (
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  {p.vehicles.map((v) => {
-                    const seats = Math.max(0, Math.min(14, Number(v.seatsPerVehicle) || 0));
-                    const modes = String(v.serviceMode || "").split(/\s*(?:,|\/|\band\b|&)\s*/i).map((m) => m.trim()).filter(Boolean);
-                    return (
-                      <div key={v.id} className="rounded-2xl border border-solid border-slate-200 bg-gradient-to-br from-slate-50 to-white p-4">
-                        <div className="flex items-start gap-3">
-                          <span className="relative inline-flex h-12 w-12 flex-shrink-0 items-center justify-center rounded-2xl bg-[#02665e] text-white shadow-sm">
-                            <Car className="h-6 w-6" aria-hidden />
-                            <span className="absolute -bottom-1.5 -right-1.5 inline-flex h-6 min-w-6 items-center justify-center rounded-full bg-white px-1.5 text-[11px] font-black tabular-nums text-[#02665e] shadow ring-1 ring-slate-200">×{v.quantity || 1}</span>
-                          </span>
-                          <div className="min-w-0 flex-1">
-                            <div className="text-[15px] font-bold leading-snug text-slate-900">{v.type || "Tour vehicle"}</div>
-                            {modes.length ? (
-                              <div className="mt-1 flex flex-wrap gap-1">
-                                {modes.map((m) => (
-                                  <span key={m} className="rounded-md bg-[#02665e]/[0.08] px-1.5 py-0.5 text-[11px] font-semibold capitalize text-[#024d47]">{m}</span>
-                                ))}
-                              </div>
-                            ) : null}
-                          </div>
-                        </div>
-                        {seats ? (
-                          <div className="mt-3.5 flex items-center justify-between gap-3 border-0 border-t border-dashed border-slate-200 pt-3">
-                            {/* One mark per seat, so capacity is seen, not read */}
-                            <div className="flex flex-wrap gap-1" aria-hidden>
-                              {Array.from({ length: seats }).map((_, s) => (
-                                <span key={s} className="h-3.5 w-3 rounded-t-md rounded-b-sm bg-[#02665e]/70" />
-                              ))}
-                            </div>
-                            <span className="flex-shrink-0 text-[12.5px] font-semibold tabular-nums text-slate-700">{v.seatsPerVehicle} seats each</span>
-                          </div>
-                        ) : null}
-                      </div>
-                    );
-                  })}
+                  {p.vehicles.map((v) => <VehicleCard key={v.id} vehicle={v} />)}
                 </div>
               ) : null}
               {p.tools?.length ? (
                 <div className={p.vehicles?.length ? "mt-5" : ""}>
                   <div className="mb-2.5 flex items-baseline justify-between gap-2">
-                    <span className="text-[11px] font-bold uppercase tracking-[0.1em] text-slate-400">On board and on hand</span>
+                    <span className="text-[12px] font-semibold text-slate-500">On board and on hand</span>
                     <span className="text-[11.5px] tabular-nums text-slate-400">{p.tools.length} items</span>
                   </div>
                   <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
                     {p.tools.map((tool) => {
                       const ToolIcon = toolIcon(tool);
                       return (
-                        <div key={tool} className="flex min-w-0 items-center gap-2 rounded-xl bg-slate-50 px-2.5 py-2 ring-1 ring-inset ring-slate-200/80">
+                        <div key={tool} className="flex min-w-0 items-center gap-2 rounded-lg bg-slate-50 px-2.5 py-2 ring-1 ring-inset ring-slate-200/80">
                           <span className="inline-flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-lg bg-white text-[#02665e] shadow-sm ring-1 ring-slate-200">
                             <ToolIcon className="h-3.5 w-3.5" aria-hidden />
                           </span>
@@ -753,8 +855,8 @@ export default function OperatorPublicProfile({
                     { label: "Daily capacity", value: p.maxTripsPerDay ? `${p.maxTripsPerDay} tour${p.maxTripsPerDay === "1" ? "" : "s"}` : "", Icon: Route, hint: "run per day" },
                     { label: "Peak season", value: p.peakSeasonAvailability, Icon: Sun, hint: "availability" },
                   ].filter((row) => row.value).map(({ label, value, Icon, hint }) => (
-                    <div key={label} className="min-w-0 rounded-xl border border-solid border-slate-200 bg-white px-3 py-3">
-                      <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.08em] text-slate-400">
+                    <div key={label} className="min-w-0 rounded-lg border border-solid border-slate-200 bg-white px-3 py-3">
+                      <div className="flex items-center gap-1.5 text-[12px] font-semibold text-slate-500">
                         <Icon className="h-3.5 w-3.5 text-[#02665e]" aria-hidden />
                         {label}
                       </div>
@@ -767,7 +869,7 @@ export default function OperatorPublicProfile({
 
               {/* Seasons on a 12-month ruler: when to go, at a glance */}
               {seasons.length ? (
-                <div className="mt-4 rounded-xl border border-solid border-slate-200 bg-white p-3 sm:p-4">
+                <div className="mt-4 rounded-lg border border-solid border-slate-200 bg-white p-3 sm:p-4">
                   <div className="grid grid-cols-[5.5rem_minmax(0,1fr)] gap-x-3 sm:grid-cols-[7.5rem_minmax(0,1fr)]">
                     <span />
                     <div className="grid grid-cols-12">
@@ -824,7 +926,7 @@ export default function OperatorPublicProfile({
         {/* ── Side: booking card, payments, contact ── */}
         <aside className="h-fit min-w-0 space-y-6">
           {tours.length ? (
-            <div id="booking-card" className="scroll-mt-24 rounded-2xl border border-solid border-slate-200 bg-white p-5 shadow-[0_18px_40px_-24px_rgba(2,40,36,0.35)]">
+            <div id="booking-card" className="scroll-mt-24 rounded-lg border border-solid border-slate-200 bg-white p-5 shadow-[0_18px_40px_-24px_rgba(2,40,36,0.35)]">
               <div className="flex items-baseline gap-1.5">
                 <span className="text-[13px] text-slate-500">From</span>
                 <span className="text-[24px] font-bold leading-none tracking-tight text-slate-900">{cheapest ? money(cheapest.price, cheapest.currency) : "On request"}</span>
@@ -835,12 +937,12 @@ export default function OperatorPublicProfile({
                 {cheapest?.pkg.duration ? ` · from ${durationText(cheapest.pkg.duration)}` : ""}
               </p>
               {singleBookHref ? (
-                <Link href={singleBookHref} className="mt-4 inline-flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#02665e] text-[15px] font-semibold text-white no-underline shadow-sm transition-colors hover:bg-[#014e47]">
+                <Link href={singleBookHref} className="mt-4 inline-flex h-12 w-full items-center justify-center gap-2 rounded-md bg-[#02665e] text-[15px] font-semibold text-white no-underline shadow-sm transition-colors hover:bg-[#014e47]">
                   Book this tour
                   <ChevronRight className="h-4 w-4" aria-hidden />
                 </Link>
               ) : (
-                <button type="button" onClick={scrollToTours} className="mt-4 inline-flex h-12 w-full cursor-pointer items-center justify-center gap-2 rounded-xl border-0 bg-[#02665e] text-[15px] font-semibold text-white shadow-sm transition-colors hover:bg-[#014e47]">
+                <button type="button" onClick={scrollToTours} className="mt-4 inline-flex h-12 w-full cursor-pointer items-center justify-center gap-2 rounded-md border-0 bg-[#02665e] text-[15px] font-semibold text-white shadow-sm transition-colors hover:bg-[#014e47]">
                   {tours.length > 1 ? "Choose a tour" : "See the tour"}
                   <ChevronRight className="h-4 w-4" aria-hidden />
                 </button>
@@ -854,7 +956,7 @@ export default function OperatorPublicProfile({
               {/* Phones and tablets: keep price and the next step one tap away */}
               {mounted
                 ? createPortal(
-                    <div className="fixed inset-x-0 bottom-[calc(60px+env(safe-area-inset-bottom,0px))] z-40 border-0 border-t border-solid border-slate-200 bg-white/95 px-4 py-2.5 shadow-[0_-8px_24px_-12px_rgba(15,23,42,0.18)] backdrop-blur md:bottom-0 lg:hidden">
+                    <div ref={liftChatAboveBar} className="fixed inset-x-0 bottom-[calc(60px+env(safe-area-inset-bottom,0px))] z-40 border-0 border-t border-solid border-slate-200 bg-white/95 px-4 py-2.5 shadow-[0_-8px_24px_-12px_rgba(15,23,42,0.18)] backdrop-blur md:bottom-0 lg:hidden">
                       <div className="mx-auto flex max-w-3xl items-center gap-3">
                         <div className="min-w-0 flex-1">
                           <p className="m-0 flex items-baseline gap-1 text-[15px] font-bold text-slate-900">
@@ -864,9 +966,9 @@ export default function OperatorPublicProfile({
                           <p className="m-0 truncate text-[12px] text-slate-500">{p.companyName}</p>
                         </div>
                         {singleBookHref ? (
-                          <Link href={singleBookHref} className="inline-flex h-11 flex-none items-center gap-1.5 rounded-xl bg-[#02665e] px-4 text-[14px] font-semibold text-white no-underline">Book now</Link>
+                          <Link href={singleBookHref} className="inline-flex h-11 flex-none items-center gap-1.5 rounded-md bg-[#02665e] px-4 text-[14px] font-semibold text-white no-underline">Book now</Link>
                         ) : (
-                          <button type="button" onClick={scrollToTours} className="inline-flex h-11 flex-none cursor-pointer items-center gap-1.5 rounded-xl border-0 bg-[#02665e] px-4 text-[14px] font-semibold text-white">
+                          <button type="button" onClick={scrollToTours} className="inline-flex h-11 flex-none cursor-pointer items-center gap-1.5 rounded-md border-0 bg-[#02665e] px-4 text-[14px] font-semibold text-white">
                             {tours.length > 1 ? "Choose a tour" : "See the tour"}
                           </button>
                         )}
@@ -878,12 +980,12 @@ export default function OperatorPublicProfile({
             </div>
           ) : null}
 
-          <div className="hidden rounded-2xl border border-solid border-slate-200 bg-white p-5 lg:block">
+          <div className="hidden rounded-lg border border-solid border-slate-200 bg-white p-5 lg:block">
             <div className="flex items-center gap-2">
-              <span className="inline-flex h-11 w-11 items-center justify-center rounded-xl bg-[#02665e]/10 text-[#02665e]">
-                <CreditCard className="h-6 w-6" aria-hidden />
+              <span className="inline-flex h-9 w-9 items-center justify-center rounded-md bg-[#02665e]/10 text-[#02665e]">
+                <CreditCard className="h-5 w-5" aria-hidden />
               </span>
-              <h2 className="m-0 text-2xl font-semibold text-slate-900">Payment Methods</h2>
+              <h2 className="m-0 text-lg font-semibold text-slate-900">Payment methods</h2>
             </div>
             {/* Same rows as the stay page: method name left, the real brand marks right */}
             <div className="mt-4 grid grid-cols-1 gap-3">
@@ -899,7 +1001,7 @@ export default function OperatorPublicProfile({
               </PaymentRow>
               <PaymentRow label="Bank transfer">
                 <span className="inline-flex items-center justify-center rounded-md bg-white/90 p-1.5 shadow-sm ring-1 ring-black/5">
-                  <Building2 className="h-[28px] w-[28px] flex-shrink-0 text-blue-600" aria-hidden />
+                  <Building2 className="h-6 w-6 flex-shrink-0 text-blue-600" aria-hidden />
                 </span>
               </PaymentRow>
             </div>
@@ -907,174 +1009,128 @@ export default function OperatorPublicProfile({
 
           {/* ── Tour chooser: pick one, see what matters, set travellers, book ── */}
           {selected ? (
-            <div id="toursSection" className="scroll-mt-24 overflow-hidden rounded-2xl border border-solid border-slate-200 bg-white shadow-[0_18px_40px_-24px_rgba(2,40,36,0.35)]">
-              <div className="flex items-center gap-2 px-5 pt-5">
-                <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-[#02665e]/10 text-[#02665e]">
-                  <Package className="h-5 w-5" aria-hidden />
-                </span>
-                <div className="min-w-0 leading-tight">
-                  <h2 className="m-0 text-lg font-semibold text-slate-900">{tours.length > 1 ? "Choose your tour" : "Your tour"}</h2>
-                  {tours.length > 1 ? <p className="m-0 mt-0.5 text-[12px] text-slate-500">{tours.length} options from this operator</p> : null}
-                </div>
+            <section id="toursSection" aria-label="Tour planner" className="scroll-mt-28 min-w-0">
+              <div className="flex flex-wrap items-center justify-between gap-2 px-1 pb-3">
+                <h2 className="m-0 text-base font-bold tracking-tight text-slate-950">{tours.length === 1 ? "Your tour" : "Choose your tour"}</h2>
+                <span className="text-xs text-slate-600">Per person</span>
               </div>
-
-              {/* Options: one decision, compared on duration and price */}
-              {tours.length > 1 ? (
-                <div role="radiogroup" aria-label="Tour packages" className="mt-4 space-y-2 px-5">
-                  {tours.map((pkg, idx) => {
-                    const active = idx === selectedIdx;
-                    const price = displayPrice(pkg.pricePerPerson);
-                    const hasPrice = Number.isFinite(price) && price > 0;
-                    const meta = [durationText(pkg.duration), pkg.destination].filter(Boolean).join(" · ");
-                    return (
-                      <button
-                        key={pkg.id || idx}
-                        type="button"
-                        role="radio"
-                        aria-checked={active}
-                        onClick={() => pickTour(idx)}
-                        className={[
-                          "flex w-full cursor-pointer items-center gap-3 rounded-xl border border-solid px-3 py-2.5 text-left transition-colors",
-                          active ? "border-[#02665e] bg-[#02665e]/[0.05] ring-1 ring-[#02665e]" : "border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50",
-                        ].join(" ")}
-                      >
-                        <span className={`flex h-[18px] w-[18px] flex-shrink-0 items-center justify-center rounded-full border-2 border-solid ${active ? "border-[#02665e]" : "border-slate-300"}`}>
-                          {active ? <span className="h-2 w-2 rounded-full bg-[#02665e]" /> : null}
+              {recommendedTour && recommendedIndex < 0 && <p className="m-0 px-4 pb-2 text-xs text-slate-600">The recommended tour is no longer listed.</p>}
+              <fieldset className="m-0 min-w-0 border-0 px-0 pb-4 pt-0">
+                <legend className="sr-only">Select a tour</legend>
+                {tours.map((pkg, idx) => {
+                  const active = idx === selectedIdx;
+                  const price = displayPrice(pkg.pricePerPerson);
+                  const hasPrice = Number.isFinite(price) && price > 0;
+                  const currency = String(pkg.currency || "USD").toUpperCase();
+                  const days = tourDays(pkg);
+                  const duration = durationText(pkg.duration);
+                  const itinerary = pkg.itinerary || [];
+                  const planned = new Set(itinerary.map((d, i) => Number(d.day) || i + 1));
+                  const name = pkg.name || `Tour ${idx + 1}`;
+                  const action = planned.size ? "View full itinerary" : "View tour details";
+                  const coverage = planned.size && days > planned.size ? `${planned.size} of ${days} days listed` : "";
+                  return (
+                    <div key={pkg.id || idx} data-selected={active} className={tourStyle.option}>
+                      <label className={tourStyle.body}>
+                        <input type="radio" name="operator-tour" className="sr-only" checked={active} onChange={() => pickTour(idx)} />
+                        <span className={tourStyle.mark} aria-hidden>{active && <Check size={12} strokeWidth={3} />}</span>
+                        <span className={tourStyle.content}>
+                          <strong>{name}</strong>
+                          <span>{[duration, pkg.destination].filter(Boolean).join(" · ")}</span>
                         </span>
-                        <span className="min-w-0 flex-1 leading-tight">
-                          <span className="block truncate text-[14px] font-semibold text-slate-900">{pkg.name || `Tour ${idx + 1}`}</span>
-                          <span className="mt-1 block truncate text-[12px] text-slate-500">{meta || "Guided tour"}</span>
+                        <span className={tourStyle.fare}>
+                          <strong>{hasPrice ? money(price, currency) : "On request"}</strong>
+                          {hasPrice && days > 1 && <span>{money(price / days, currency)}/day</span>}
                         </span>
-                        <span className="flex flex-shrink-0 flex-col items-end leading-tight">
-                          {cheapest && cheapest.index === idx && priced.length > 1 ? (
-                            <span className="mb-1 rounded-full bg-emerald-100 px-1.5 py-px text-[10px] font-bold uppercase tracking-[0.04em] text-emerald-800">Lowest price</span>
-                          ) : null}
-                          <span className="text-[14.5px] font-bold tabular-nums text-slate-900">{hasPrice ? money(price, String(pkg.currency || "USD").toUpperCase()) : "On request"}</span>
-                          {hasPrice ? <span className="mt-0.5 text-[11px] text-slate-500">per person</span> : null}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              ) : null}
-
-              {/* The selected tour at a glance */}
-              <div className="mt-4 border-0 border-t border-solid border-slate-100 px-5 pt-4">
-                {tours.length === 1 ? (
-                  <h3 className="m-0 text-[16px] font-bold text-slate-900">{selected.name || "Tour"}</h3>
-                ) : (
-                  <div className="mb-2.5 text-[11px] font-bold uppercase tracking-[0.1em] text-slate-400">In this tour</div>
-                )}
-                <div className="flex flex-wrap gap-1.5">
-                  {[
-                    durationText(selected.duration) ? { Icon: Clock3, text: durationText(selected.duration) } : null,
-                    groupText(selected) ? { Icon: Users, text: groupText(selected) } : null,
-                    selected.mode ? { Icon: Car, text: selected.mode } : null,
-                    selected.accommodation ? { Icon: Landmark, text: selected.accommodation } : selected.mealPlan ? { Icon: Utensils, text: selected.mealPlan } : null,
-                  ].filter((c): c is { Icon: typeof Clock3; text: string } => Boolean(c)).map(({ Icon, text }) => (
-                    <span key={text} className={`inline-flex max-w-full items-center gap-1.5 rounded-lg bg-slate-50 px-2.5 py-1 text-[12.5px] font-medium text-slate-700 ring-1 ring-inset ring-slate-200 ${tours.length === 1 ? "mt-2" : ""}`}>
-                      <Icon className="h-3.5 w-3.5 flex-shrink-0 text-[#02665e]" aria-hidden />
-                      <span className="truncate">{text}</span>
-                    </span>
-                  ))}
-                </div>
-                {selected.included?.length ? (
-                  <ul className="m-0 mt-3 grid list-none grid-cols-2 gap-x-3 gap-y-2 p-0">
-                    {selected.included.slice(0, 4).map((item) => (
-                      <li key={item} className="flex min-w-0 items-center gap-2 text-[13px] text-slate-700">
-                        <span className="inline-flex h-4 w-4 flex-shrink-0 items-center justify-center rounded-full bg-[#02665e]/10">
-                          <Check className="h-2.5 w-2.5 text-[#02665e]" strokeWidth={3.2} aria-hidden />
-                        </span>
-                        <span className="truncate" title={item}>{item}</span>
-                      </li>
-                    ))}
-                  </ul>
-                ) : null}
-                <button
-                  type="button"
-                  onClick={() => setDetailsFor(selectedIdx)}
-                  className="group mt-3.5 flex w-full cursor-pointer items-center gap-3 rounded-xl border border-solid border-[#02665e]/20 bg-[#02665e]/[0.04] px-3 py-2.5 text-left transition-colors hover:border-[#02665e]/45 hover:bg-[#02665e]/[0.07]"
-                >
-                  <span className="inline-flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-lg bg-[#02665e] text-white">
-                    <Route className="h-4 w-4" aria-hidden />
-                  </span>
-                  <span className="min-w-0 flex-1 leading-tight">
-                    <span className="block text-[13.5px] font-semibold text-slate-900">{selected.itinerary?.length ? "See the day-by-day plan" : "Full tour details"}</span>
-                    {selected.itinerary?.length ? (() => {
-                      const dayCount = selected.itinerary.length;
-                      const perDay = selected.itinerary.map((d) => d.events?.length || 0);
-                      const total = perDay.reduce((a, b) => a + b, 0);
-                      const peak = Math.max(1, ...perDay);
-                      return (
-                        <span className="mt-1 flex items-center gap-2">
-                          {/* A tiny preview of how full each day is */}
-                          <span className="flex h-3.5 items-end gap-[3px]" aria-hidden>
-                            {perDay.slice(0, 10).map((count, i) => (
-                              <span key={i} className="w-1.5 rounded-sm bg-[#02665e]/60" style={{ height: `${Math.max(25, (count / peak) * 100)}%` }} />
+                      </label>
+                      <button type="button" className={tourStyle.itinerary} aria-haspopup="dialog"
+                        aria-label={`${action} for ${name}${coverage ? ", " + coverage : ""}`}
+                        onClick={() => setDetailsFor(idx)}>
+                        <BookOpen size={15} aria-hidden />
+                        <strong>{action}</strong>
+                        {planned.size > 0 && days > 1 && days <= 12 && (
+                          <span aria-hidden className={tourStyle.days}>
+                            {Array.from({ length: days }, (_, i) => (
+                              <i key={i} data-listed={planned.has(i + 1)} style={{ animationDelay: `${i * 45}ms` }} />
                             ))}
                           </span>
-                          <span className="truncate text-[11.5px] text-slate-500">
-                            {dayCount} day{dayCount === 1 ? "" : "s"}{total ? ` · ${total} timed activit${total === 1 ? "y" : "ies"}` : ""}
-                          </span>
-                        </span>
-                      );
-                    })() : (
-                      <span className="mt-0.5 block text-[11.5px] text-slate-500">Inclusions, meeting point and more</span>
-                    )}
-                  </span>
-                  <ChevronRight className="h-4 w-4 flex-shrink-0 text-[#02665e] transition-transform group-hover:translate-x-0.5" aria-hidden />
-                </button>
-                {discountText(selected) ? (
-                  <div className="mt-3 flex items-center gap-1.5 rounded-lg bg-[#02665e]/[0.07] px-2.5 py-1.5 text-[12px] font-semibold text-[#02665e]">
-                    <BadgeCheck className="h-3.5 w-3.5 flex-shrink-0" aria-hidden />
-                    {discountText(selected)}
+                        )}
+                        {coverage && <span className={tourStyle.coverage}>{coverage}</span>}
+                        <ChevronRight size={15} aria-hidden />
+                      </button>
+                    </div>
+                  );
+                })}
+              </fieldset>
+              <section className={tourStyle.summary} aria-label="Selected tour details">
+                <h3 className={tourStyle.caption} aria-live="polite">
+                  <span className={tourStyle.emblem}><Compass size={17} aria-hidden /></span>
+                  {selected.name || `Tour ${selectedIdx + 1}`}
+                </h3>
+                <div key={selectedIdx} className={tourStyle.summaryBody}>
+                  {(selected.mode || selected.accommodation || selected.mealPlan) && (
+                    <dl className={tourStyle.facts}>
+                      {[
+                        { Icon: Car, label: "Transport", value: selected.mode },
+                        { Icon: /camp|tent/i.test(selected.accommodation || "") ? Tent : BedDouble, label: "Stay", value: selected.accommodation },
+                        { Icon: Utensils, label: "Meals", value: selected.mealPlan },
+                      ].map(({ Icon, label, value }) => value ? (
+                        <div key={label}>
+                          <dt><Icon size={15} aria-hidden />{label}</dt>
+                          <dd>{value}</dd>
+                        </div>
+                      ) : null)}
+                    </dl>
+                  )}
+                  {selected.included?.length ? (
+                    <div className={tourStyle.inclusions}>
+                      <strong>Included</strong>
+                      <ul>
+                        {selected.included.slice(0, 4).map(item => (
+                          <li key={item}><Check size={13} strokeWidth={2.5} aria-hidden />{item}</li>
+                        ))}
+                        {selected.included.length > 4 && (
+                          <li><button type="button" aria-haspopup="dialog" onClick={() => setDetailsFor(selectedIdx)}>
+                            +{selected.included.length - 4} more
+                          </button></li>
+                        )}
+                      </ul>
+                    </div>
+                  ) : null}
+                  {discountText(selected) && <div className={tourStyle.discount}><BadgeCheck size={15} aria-hidden />{discountText(selected)}</div>}
+                </div>
+              </section>
+              <div className="relative rounded-b-md border border-solid border-slate-200 [border-top-style:dashed] bg-[#f4f9f7] px-4 py-3">
+                <span aria-hidden className="absolute -left-2 -top-2 h-4 w-4 rounded-full border border-solid border-[#cbded9] bg-white" />
+                <span aria-hidden className="absolute -right-2 -top-2 h-4 w-4 rounded-full border border-solid border-[#cbded9] bg-white" />
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <strong className="block text-[13px] text-slate-900">Travellers</strong>
+                    <span className="text-xs text-slate-600">{groupText(selected) || `Up to ${selMax} people`}</span>
                   </div>
-                ) : null}
-              </div>
-
-              {/* Travellers and the estimated total */}
-              <div className="mt-4 bg-slate-50/70 px-5 py-4">
-                <div className="flex items-center justify-between gap-3">
-                  <div className="leading-tight">
-                    <div className="text-[14px] font-semibold text-slate-900">Travellers</div>
-                    <div className="mt-0.5 text-[11.5px] text-slate-500">{selected.maxPax ? `Group of ${selMin} to ${selMax}` : `Minimum ${selMin}`}</div>
-                  </div>
-                  <div className="inline-flex items-center rounded-full border border-solid border-slate-200 bg-white shadow-sm">
-                    <button type="button" aria-label="Fewer travellers" disabled={selTravellers <= selMin} onClick={() => setTravellers(selTravellers - 1)} className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-lg font-semibold text-slate-700 disabled:cursor-not-allowed disabled:text-slate-300">−</button>
-                    <span className="w-7 text-center text-[15px] font-bold tabular-nums text-slate-900" aria-live="polite">{selTravellers}</span>
-                    <button type="button" aria-label="More travellers" disabled={selTravellers >= selMax} onClick={() => setTravellers(selTravellers + 1)} className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-lg font-semibold text-slate-700 disabled:cursor-not-allowed disabled:text-slate-300">+</button>
+                  <div className="inline-flex items-center rounded-md border border-solid border-[#cbded9] bg-white text-[#02665e]">
+                    <button type="button" aria-label="Fewer travellers" disabled={selTravellers <= selMin} onClick={() => setTravellers(selTravellers - 1)} className="h-10 w-10 cursor-pointer border-0 bg-transparent text-lg text-inherit disabled:cursor-default disabled:text-slate-300">−</button>
+                    <span className="w-7 text-center text-sm font-bold tabular-nums text-slate-950">{selTravellers}</span>
+                    <button type="button" aria-label="More travellers" disabled={selTravellers >= selMax} onClick={() => setTravellers(selTravellers + 1)} className="h-10 w-10 cursor-pointer border-0 bg-transparent text-lg text-inherit disabled:cursor-default disabled:text-slate-300">+</button>
                   </div>
                 </div>
-                {selHasPrice ? (
-                  <div className="mt-3.5 flex items-end justify-between gap-3 border-0 border-t border-dashed border-slate-200 pt-3.5">
-                    <div className="leading-tight">
-                      <div className="text-[13px] font-semibold text-slate-900">Estimated total</div>
-                      <div className="mt-0.5 text-[11.5px] tabular-nums text-slate-500">
-                        {money(selPrice, selCurrency)} × {selTravellers} traveller{selTravellers === 1 ? "" : "s"}
-                      </div>
-                    </div>
-                    <div className="text-[22px] font-black leading-none tabular-nums tracking-tight text-slate-900">{money(selPrice * selTravellers, selCurrency)}</div>
+                <div className="my-3 flex flex-wrap items-end justify-between gap-1 text-slate-950" aria-live="polite" aria-atomic="true">
+                  <div>
+                    <span className="block text-[13px] font-semibold">Estimated total</span>
+                    <span className="text-xs text-slate-600">{selHasPrice ? `${money(selPrice, selCurrency)} × ` : ""}{selTravellers} traveller{selTravellers === 1 ? "" : "s"}</span>
                   </div>
-                ) : null}
+                  <strong className="text-[21px] leading-tight tracking-tight text-[#064c45] tabular-nums">{selHasPrice ? money(selPrice * selTravellers, selCurrency) : "On request"}</strong>
+                </div>
                 {selHref ? (
-                  <Link
-                    href={`${selHref}&travelers=${selTravellers}`}
-                    className="mt-3 inline-flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#02665e] text-[15px] font-semibold text-white no-underline shadow-sm transition-colors hover:bg-[#014e47]"
-                  >
-                    Book this tour
-                    <ChevronRight className="h-4 w-4" aria-hidden />
+                  <Link href={`${selHref}&travelers=${selTravellers}`} className="flex min-h-12 items-center justify-center gap-2 rounded-md bg-[#02665e] px-3 text-sm font-semibold text-white no-underline transition-colors hover:bg-[#014e47] hover:no-underline">
+                    <CalendarClock size={17} aria-hidden /> Choose a date
                   </Link>
                 ) : (
-                  <span className="mt-3 inline-flex h-12 w-full items-center justify-center rounded-xl bg-slate-200 text-[13px] font-semibold text-slate-500">
-                    {previewOnly ? "Booking opens on your live profile" : "Booking unavailable"}
-                  </span>
+                  <span className="block text-center text-sm font-semibold text-slate-600">{previewOnly ? "Booking opens on your live profile" : "Booking unavailable"}</span>
                 )}
-                <p className="m-0 mt-2 flex items-center justify-center gap-1.5 text-[11.5px] text-slate-500">
-                  <Lock className="h-3 w-3 text-emerald-600" aria-hidden />
-                  Pick your date next. Final price confirmed at checkout.
-                </p>
+                {selHref && <p className="m-0 mt-2 flex items-center justify-center gap-1.5 text-center text-[11.5px] text-slate-600"><Lock size={12} aria-hidden /> Final price confirmed at checkout.</p>}
               </div>
-            </div>
+            </section>
           ) : null}
         </aside>
       </div>
@@ -1087,6 +1143,7 @@ export default function OperatorPublicProfile({
       {mounted && detailsFor != null && tours[detailsFor] ? createPortal(
         <TourDetailsModal
           pkg={tours[detailsFor]}
+          operatorName={p.companyName || ""}
           priceText={(() => { const v = displayPrice(tours[detailsFor].pricePerPerson); return Number.isFinite(v) && v > 0 ? money(v, String(tours[detailsFor].currency || "USD").toUpperCase()) : null; })()}
           bookUrl={(() => {
             // Straight to checkout: the chosen traveller count if this is the selected tour, else its minimum
@@ -1122,12 +1179,12 @@ export default function OperatorPublicProfile({
                   setLightbox(null);
                   openAllPhotos();
                 }}
-                className="hidden h-10 cursor-pointer items-center gap-2 rounded-full border-0 bg-white/10 px-4 text-[13px] font-semibold text-white transition-colors hover:bg-white/20 sm:inline-flex"
+                className="hidden h-10 cursor-pointer items-center gap-2 rounded-md border-0 bg-white/10 px-4 text-[13px] font-semibold text-white transition-colors hover:bg-white/20 sm:inline-flex"
               >
                 <LayoutGrid className="h-4 w-4" aria-hidden />
                 All photos
               </button>
-              <button type="button" onClick={() => setLightbox(null)} aria-label="Close photo gallery" className="inline-flex h-10 w-10 cursor-pointer items-center justify-center rounded-full border-0 bg-white/10 text-white transition-colors hover:bg-white/20">
+              <button type="button" onClick={() => setLightbox(null)} aria-label="Close photo gallery" className="inline-flex h-10 w-10 cursor-pointer items-center justify-center rounded-md border-0 bg-white/10 text-white transition-colors hover:bg-white/20">
                 <X className="h-4 w-4" aria-hidden />
               </button>
             </div>
@@ -1149,7 +1206,7 @@ export default function OperatorPublicProfile({
                   type="button"
                   onClick={() => setLightbox((i) => (i == null ? i : i <= 0 ? photos.length - 1 : i - 1))}
                   aria-label="Previous photo"
-                  className="absolute left-2 top-1/2 flex h-12 w-12 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full border-0 bg-white/10 text-white transition-colors hover:bg-white/25 sm:left-5"
+                  className="absolute left-2 top-1/2 flex h-12 w-12 -translate-y-1/2 cursor-pointer items-center justify-center rounded-md border-0 bg-white/10 text-white transition-colors hover:bg-white/25 sm:left-5"
                 >
                   <ChevronLeft className="h-6 w-6" aria-hidden />
                 </button>
@@ -1157,7 +1214,7 @@ export default function OperatorPublicProfile({
                   type="button"
                   onClick={() => setLightbox((i) => (i == null ? i : i >= photos.length - 1 ? 0 : i + 1))}
                   aria-label="Next photo"
-                  className="absolute right-2 top-1/2 flex h-12 w-12 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full border-0 bg-white/10 text-white transition-colors hover:bg-white/25 sm:right-5"
+                  className="absolute right-2 top-1/2 flex h-12 w-12 -translate-y-1/2 cursor-pointer items-center justify-center rounded-md border-0 bg-white/10 text-white transition-colors hover:bg-white/25 sm:right-5"
                 >
                   <ChevronRight className="h-6 w-6" aria-hidden />
                 </button>
@@ -1211,7 +1268,7 @@ export default function OperatorPublicProfile({
                     {photoSections.length > 1 ? ` · ${photoSections.length} sections` : ""}
                   </div>
                 </div>
-                <button type="button" onClick={closeAllPhotos} aria-label="Close" className="inline-flex h-10 w-10 flex-shrink-0 cursor-pointer items-center justify-center rounded-full border border-solid border-slate-200 bg-white text-slate-700 shadow-sm hover:bg-slate-50">
+                <button type="button" onClick={closeAllPhotos} aria-label="Close" className="inline-flex h-10 w-10 flex-shrink-0 cursor-pointer items-center justify-center rounded-md border border-solid border-slate-200 bg-white text-slate-700 shadow-sm hover:bg-slate-50">
                   <X className="h-4 w-4" aria-hidden />
                 </button>
               </div>
@@ -1310,9 +1367,9 @@ export default function OperatorPublicProfile({
 /** Payment rows copied from the stay page (PaymentModePill / PaymentLogo). */
 function PaymentLogo({ src, alt }: { src: string; alt: string }) {
   return (
-    <span className="inline-flex items-center justify-center rounded-md bg-white/90 p-1.5 shadow-sm ring-1 ring-black/5">
-      <span className="relative block h-[28px] w-[28px]">
-        <Image src={src} alt={alt} fill sizes="28px" className="object-contain" />
+    <span className="inline-flex items-center justify-center rounded-md bg-white p-1 ring-1 ring-black/5">
+      <span className="relative block h-6 w-6">
+        <Image src={src} alt={alt} fill sizes="24px" className="object-contain" />
       </span>
     </span>
   );
@@ -1322,10 +1379,10 @@ function PaymentRow({ label, children }: { label: string; children: ReactNode })
   return (
     <div
       title={label}
-      className="group box-border inline-flex w-full select-none items-center justify-between gap-2 whitespace-nowrap rounded-xl border border-solid border-slate-200 bg-slate-50 px-3 py-2 text-slate-800 shadow-sm shadow-transparent hover:border-slate-300 hover:bg-white active:scale-[0.98] motion-safe:transition-all motion-safe:duration-200 motion-safe:ease-out motion-safe:hover:-translate-y-0.5 motion-safe:hover:shadow-sm"
+      className="group box-border flex w-full min-w-0 select-none flex-wrap items-center justify-between gap-2 rounded-md border border-solid border-slate-200 bg-slate-50 px-3 py-2 text-slate-800 shadow-sm shadow-transparent hover:border-slate-300 hover:bg-white active:scale-[0.98] motion-safe:transition-all motion-safe:duration-200 motion-safe:ease-out motion-safe:hover:-translate-y-0.5 motion-safe:hover:shadow-sm"
     >
-      <span className="text-sm font-semibold text-slate-700">{label}</span>
-      <span className="inline-flex items-center gap-2">{children}</span>
+      <span className="whitespace-nowrap text-sm font-semibold text-slate-700">{label}</span>
+      <span className="flex min-w-0 flex-wrap items-center justify-end gap-1.5">{children}</span>
     </div>
   );
 }
@@ -1356,6 +1413,169 @@ function monthIndex(value: string): number | null {
   return i >= 0 ? i : null;
 }
 
+
+function tourDays(pkg: PublicPackage) {
+  const match = durationText(pkg.duration).match(/^(\d+)\s*days?\b/i);
+  return match ? Number(match[1]) : 0;
+}
+
+
+/**
+ * Languages are typed freely by operators. Show the proper name and its
+ * ISO 639-1 code (so Portuguese reads PT, not PO), fixing common spellings.
+ */
+const LANGUAGE_CODES: Array<[RegExp, string, string]> = [
+  [/^english$/i, "English", "EN"],
+  [/^(ki)?swahili$/i, "Swahili", "SW"],
+  [/^fran(c|ç)ais$|^french$/i, "French", "FR"],
+  [/^german$|^deutsch$/i, "German", "DE"],
+  [/^spanish$|^espa(n|ñ)ol$/i, "Spanish", "ES"],
+  [/^italian(o)?$/i, "Italian", "IT"],
+  [/^portugu(e|ê)s(e)?$/i, "Portuguese", "PT"],
+  [/^dutch$/i, "Dutch", "NL"],
+  [/^russian$/i, "Russian", "RU"],
+  [/^(mandarin|chinese)$/i, "Chinese", "ZH"],
+  [/^japanese$/i, "Japanese", "JA"],
+  [/^korean$/i, "Korean", "KO"],
+  [/^arabic$/i, "Arabic", "AR"],
+  [/^hindi$/i, "Hindi", "HI"],
+  [/^hebrew$/i, "Hebrew", "HE"],
+  [/^polish$/i, "Polish", "PL"],
+  [/^swedish$/i, "Swedish", "SV"],
+  [/^turkish$/i, "Turkish", "TR"],
+];
+
+function languageLook(raw: string): { name: string; code: string } {
+  const value = raw.trim();
+  for (const [pattern, name, code] of LANGUAGE_CODES) {
+    if (pattern.test(value)) return { name, code };
+  }
+  const name = value.charAt(0).toUpperCase() + value.slice(1);
+  return { name, code: name.slice(0, 2).toUpperCase() };
+}
+
+type PublicVehicle = PublicOperatorProfileData["vehicles"][number];
+
+/** The right silhouette for the vehicle type. */
+function vehicleIcon(type: string): typeof Check {
+  const t = type.toLowerCase();
+  if (/boat|ferry|dhow|ship/.test(t)) return Ship;
+  if (/bus|coaster|minibus|van/.test(t)) return Bus;
+  if (/truck|overland/.test(t)) return Truck;
+  if (/suv|saloon|sedan|private car/.test(t)) return CarFront;
+  return Car;
+}
+
+/** What each service mode means for the traveller, in plain words. */
+function vehicleModeLook(mode: string): { label: string; hint: string; Icon: typeof Check } {
+  const m = mode.toLowerCase();
+  if (/private/.test(m)) return { label: "Private", hint: "Only your group", Icon: Lock };
+  if (/shared|group/.test(m)) return { label: "Shared", hint: "Ride with other travellers", Icon: Users };
+  if (/schedul/.test(m)) return { label: "Scheduled", hint: "Set departure times", Icon: CalendarClock };
+  if (/demand|request/.test(m)) return { label: "On request", hint: "Arranged when you book", Icon: Clock3 };
+  if (/corporate|contract/.test(m)) return { label: "Corporate", hint: "Company and contract trips", Icon: Building2 };
+  return { label: mode, hint: "", Icon: Route };
+}
+
+/** Ownership as a traveller would read it; unknown values are not shown. */
+function vehicleOwnership(ownedBy: string): { label: string; strong: boolean } | null {
+  const o = ownedBy.toLowerCase();
+  if (/company|own fleet|self/.test(o)) return { label: "Operator's own vehicle", strong: true };
+  if (/partner/.test(o)) return { label: "Partner vehicle", strong: false };
+  if (/rent|hire/.test(o)) return { label: "Hired for your trip", strong: false };
+  return null;
+}
+
+/**
+ * Top-down seat plan: the cabin seen from above, front to the right, with the
+ * driver's seat apart. Capacity is seen at a glance instead of read.
+ */
+function SeatPlan({ seats }: { seats: number }) {
+  const perRow = seats <= 6 ? 2 : seats <= 12 ? 3 : 4;
+  const rows: number[] = [];
+  for (let left = seats; left > 0; left -= perRow) rows.push(Math.min(perRow, left));
+  const seat = "h-3.5 w-3.5 rounded-[4px]";
+  return (
+    <div className="relative inline-flex min-w-0 items-center rounded-l-[10px] rounded-r-[20px] border-2 border-solid border-slate-300 bg-white py-1.5 pl-2 pr-3.5" aria-hidden>
+      <div className="flex items-center gap-1.5">
+        {rows.map((n, r) => (
+          <div key={r} className="flex flex-col gap-1">
+            {Array.from({ length: perRow }).map((_, s) => (
+              <span key={s} className={`${seat} ${s < n ? "bg-[#02665e] transition-transform duration-200 group-hover:scale-105" : "bg-transparent"}`} />
+            ))}
+          </div>
+        ))}
+        <span className="mx-0.5 w-px self-stretch bg-slate-200" />
+        <div className="flex flex-col gap-1">
+          {Array.from({ length: perRow }).map((_, s) => (
+            <span key={s} className={`${seat} ${s === 0 ? "bg-slate-300" : "bg-transparent"}`} />
+          ))}
+        </div>
+      </div>
+      {/* Windscreen */}
+      <span className="absolute bottom-2 right-1 top-2 w-[3px] rounded-full bg-sky-200" />
+    </div>
+  );
+}
+
+function VehicleCard({ vehicle: v }: { vehicle: PublicVehicle }) {
+  const quantity = Math.max(1, Number(v.quantity) || 1);
+  const seats = Math.max(0, Math.min(14, Number(v.seatsPerVehicle) || 0));
+  const Icon = vehicleIcon(v.type || "");
+  const modes = String(v.serviceMode || "")
+    .split(/\s*(?:,|\/|\band\b|&)\s*/i)
+    .map((m) => m.trim())
+    .filter(Boolean)
+    .map(vehicleModeLook);
+  const ownership = vehicleOwnership(String(v.ownedBy || ""));
+  return (
+    <article className="group flex min-w-0 flex-col rounded-xl border border-solid border-slate-200 bg-white p-4 transition-[border-color,box-shadow] duration-200 hover:border-slate-300 hover:shadow-[0_6px_20px_-12px_rgba(15,23,42,0.35)]">
+      <div className="flex items-start gap-3">
+        <span className="inline-flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-lg bg-[#02665e]/[0.08] text-[#02665e]">
+          <Icon className="h-5 w-5" aria-hidden />
+        </span>
+        <div className="min-w-0 flex-1">
+          <h3 className="m-0 text-[15px] font-bold leading-snug text-slate-900">{v.type || "Tour vehicle"}</h3>
+          <p className="m-0 mt-0.5 text-[12.5px] text-slate-500">
+            <span className="font-semibold tabular-nums text-slate-700">{quantity}</span> {quantity === 1 ? "vehicle" : "vehicles"}
+            {seats ? <> · <span className="font-semibold tabular-nums text-slate-700">{seats}</span> seats each</> : null}
+          </p>
+        </div>
+      </div>
+
+      {seats ? (
+        <div className="mt-3.5 flex items-center justify-between gap-3 rounded-lg bg-slate-50 px-3 py-2.5">
+          <SeatPlan seats={seats} />
+          <div className="flex-shrink-0 text-right leading-tight">
+            <div className="text-[20px] font-black tabular-nums text-slate-900">{seats * quantity}</div>
+            <div className="text-[11px] text-slate-500">seats in total</div>
+          </div>
+          <span className="sr-only">{`${seats} passenger seats in each vehicle, ${seats * quantity} in total.`}</span>
+        </div>
+      ) : null}
+
+      {modes.length ? (
+        <ul className="m-0 mt-3 flex list-none flex-wrap gap-1.5 p-0">
+          {modes.map(({ label, hint, Icon: ModeIcon }) => (
+            <li key={label} className="inline-flex min-w-0 items-center gap-1.5 rounded-md bg-[#02665e]/[0.06] px-2 py-1 text-[11.5px] text-[#024d47]">
+              <ModeIcon className="h-3.5 w-3.5 flex-shrink-0" aria-hidden />
+              <span className="font-semibold">{label}</span>
+              {hint ? <span className="text-[#024d47]/70">{hint}</span> : null}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+
+      {ownership ? (
+        <p className={`m-0 mt-auto flex items-center gap-1.5 pt-3 text-[11.5px] font-medium ${ownership.strong ? "text-emerald-700" : "text-slate-500"}`}>
+          {ownership.strong ? <ShieldCheck className="h-3.5 w-3.5" aria-hidden /> : <Car className="h-3.5 w-3.5" aria-hidden />}
+          {ownership.label}
+        </p>
+      ) : null}
+    </article>
+  );
+}
+
 /** An icon that says what each piece of equipment is. */
 function toolIcon(name: string): typeof Check {
   const n = name.toLowerCase();
@@ -1383,134 +1603,209 @@ function placeLook(name: string): { Icon: typeof Check; kind: string; hex: strin
   return { Icon: MapPin, kind: "Destination", hex: "#02665e" };
 }
 
+/** Familiar landmarks lead each category's short preview when the operator covers them. */
+function placePreviewRank(name: string): number {
+  const place = name.toLowerCase();
+  if (place.includes("serengeti")) return 0;
+  if (place.includes("kilimanjaro")) return 1;
+  if (place.includes("zanzibar")) return 2;
+  if (place.includes("ngorongoro")) return 3;
+  return 4;
+}
+
+/** A service's own icon, so the list reads at a glance instead of as a checklist. Order matters. */
+function serviceIcon(name: string): typeof Check {
+  const n = name.toLowerCase();
+  if (/airport|flight|pickup|pick-up|drop-off/.test(n)) return Plane;
+  if (/cross-border|inter-city|road/.test(n)) return Route;
+  if (/transfer|transport|shuttle/.test(n)) return Car;
+  if (/night/.test(n)) return Moon;
+  if (/bird/.test(n)) return Bird;
+  if (/photo|film|camera/.test(n)) return Camera;
+  if (/walk/.test(n)) return Footprints;
+  if (/game drive/.test(n)) return CarFront;
+  if (/migration|wildlife|safari/.test(n)) return PawPrint;
+  if (/snorkel|diving|scuba|swim/.test(n)) return Waves;
+  if (/fishing/.test(n)) return Fish;
+  if (/boat|dhow|cruise|ferry|sail/.test(n)) return Ship;
+  if (/island|beach|zanzibar/.test(n)) return Palmtree;
+  if (/kilimanjaro|meru|trek|climb|summit/.test(n)) return Mountain;
+  if (/hike|nature|forest/.test(n)) return Trees;
+  if (/hotel|lodge|accommodation/.test(n)) return Building2;
+  if (/camp/.test(n)) return Tent;
+  if (/emergency|24\/7|medical|first aid/.test(n)) return HeartPulse;
+  if (/insurance/.test(n)) return ShieldCheck;
+  if (/visa|document|permit/.test(n)) return FileText;
+  if (/meet|greet|guide/.test(n)) return UserCheck;
+  if (/village|maasai|community|cultur/.test(n)) return Users;
+  if (/spice|farm|coffee|garden/.test(n)) return Sprout;
+  if (/cook|food|dining|meal/.test(n)) return Utensils;
+  if (/market|shopping/.test(n)) return ShoppingBasket;
+  if (/museum|landmark|histor|heritage/.test(n)) return Landmark;
+  if (/city|sightseeing|town/.test(n)) return MapPin;
+  return Check;
+}
+
 /**
  * "What this operator offers", read in three steps: the experiences they run
- * (each a tile with its own checklist), what they are known for, and what can
- * be added to a trip.
+ * (an explorer: pick an experience, see every service in it), what they are
+ * known for, and what can be added to a trip.
  */
 function OfferOverview({ groups, specialities, extras }: { groups: Array<[string, string[]]>; specialities: string[]; extras: string[] }) {
   const serviceCount = groups.reduce((sum, [, items]) => sum + items.length, 0);
-  const summary = [
-    serviceCount ? `${serviceCount} service${serviceCount === 1 ? "" : "s"}` : null,
-    groups.length > 1 ? `across ${groups.length} areas` : null,
-  ].filter(Boolean).join(" ");
-  // Two cards by default; everything else waits behind "View more"
-  const [showAll, setShowAll] = useState(false);
-  const cards = [
-    ...groups.map(([group, items]) => ({ kind: "group" as const, key: group, group, items })),
-    ...(specialities.length ? [{ kind: "known" as const, key: "__known" }] : []),
-    ...(extras.length ? [{ kind: "extras" as const, key: "__extras" }] : []),
-  ];
-  const visible = new Set((showAll ? cards : cards.slice(0, 2)).map((c) => c.key));
-  const hiddenCount = cards.length - 2;
-  const shownGroups = groups.filter(([group]) => visible.has(group));
-  const showKnown = visible.has("__known");
-  const showExtras = visible.has("__extras");
+  const [active, setActive] = useState(0);
+  const activeIdx = Math.min(active, Math.max(groups.length - 1, 0));
+  const current = groups[activeIdx];
+  const multi = groups.length > 1;
   return (
     <div>
-      {summary ? (
-        <p className="m-0 mb-4 text-[14px] text-slate-600">
-          <span className="font-semibold text-slate-900">{summary}</span>
-          {extras.length ? `, plus ${extras.length} optional extra${extras.length === 1 ? "" : "s"}.` : "."}
-        </p>
-      ) : null}
+      {groups.length && current ? (
+        <div className="nols-entrance">
+          <div className="mb-3 flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
+            <span className="text-[32px] font-bold leading-none tracking-tight tabular-nums text-slate-900">{serviceCount}</span>
+            <span className="text-[14px] leading-5 text-slate-600">
+              service{serviceCount === 1 ? "" : "s"}
+              {multi ? (
+                <>
+                  {" "}across <span className="font-semibold text-slate-900">{groups.length} experiences</span>
+                </>
+              ) : null}
+              {extras.length ? `, plus ${extras.length} optional extra${extras.length === 1 ? "" : "s"}` : ""}
+            </span>
+          </div>
 
-      {shownGroups.length ? (
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          {shownGroups.map(([group, items]) => {
-            const { Icon, hex } = experienceLook(group);
-            return (
-              <div
-                key={group}
-                className="group relative overflow-hidden rounded-2xl border border-solid bg-white p-4 transition-all duration-200 hover:-translate-y-0.5 hover:shadow-[0_14px_30px_-18px_rgba(15,23,42,0.35)]"
-                style={{ borderColor: `${hex}33`, backgroundImage: `linear-gradient(160deg, ${hex}14 0%, #ffffff 55%)` }}
-              >
-                {/* Large faint mark: each area is recognisable before it is read */}
-                <Icon aria-hidden className="pointer-events-none absolute -right-4 -top-4 h-28 w-28 opacity-[0.07] transition-transform duration-300 group-hover:rotate-6" style={{ color: hex }} strokeWidth={1.4} />
-                <div className="relative flex items-center gap-3">
-                  <span className="inline-flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-2xl text-white shadow-sm" style={{ backgroundColor: hex }}>
-                    <Icon className="h-5 w-5" aria-hidden />
-                  </span>
-                  <div className="min-w-0 flex-1 leading-tight">
-                    <div className="truncate text-[15.5px] font-bold text-slate-900">{group}</div>
-                    <div className="mt-0.5 text-[12px] font-medium" style={{ color: hex }}>{items.length} service{items.length === 1 ? "" : "s"}</div>
-                  </div>
-                </div>
-                <ul className="relative m-0 mt-3.5 list-none space-y-1.5 p-0">
-                  {items.map((item) => (
-                    <li key={item} className="flex items-center gap-2.5 rounded-lg bg-white/80 px-2.5 py-1.5 text-[13.5px] leading-snug text-slate-800 ring-1 ring-slate-200/70">
-                      <span className="inline-flex h-[18px] w-[18px] flex-shrink-0 items-center justify-center rounded-full" style={{ backgroundColor: `${hex}1f` }}>
-                        <Check className="h-3 w-3" style={{ color: hex }} strokeWidth={3} aria-hidden />
+          {multi ? (
+            <div className="mb-4 flex h-2 w-full gap-[3px]" aria-hidden>
+              {groups.map(([group, items], i) => {
+                const { hex } = experienceLook(group);
+                return (
+                  <span
+                    key={group}
+                    className="h-full rounded-full motion-safe:transition-all motion-safe:duration-300"
+                    style={{ flexGrow: Math.max(items.length, 1), flexBasis: 0, backgroundColor: hex, opacity: i === activeIdx ? 1 : 0.28 }}
+                  />
+                );
+              })}
+            </div>
+          ) : null}
+
+          <div className={`grid grid-cols-1 gap-3 ${multi ? "md:grid-cols-[minmax(0,230px)_minmax(0,1fr)]" : ""}`}>
+            {multi ? (
+              <div role="tablist" aria-label="Experiences" className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1 md:mx-0 md:flex-col md:overflow-visible md:px-0 md:pb-0">
+                {groups.map(([group, items], i) => {
+                  const { Icon, hex } = experienceLook(group);
+                  const on = i === activeIdx;
+                  return (
+                    <button
+                      key={group}
+                      type="button"
+                      role="tab"
+                      aria-selected={on}
+                      onClick={() => setActive(i)}
+                      className={`box-border flex min-w-[190px] flex-shrink-0 cursor-pointer items-center gap-2.5 rounded-xl border border-solid px-2.5 py-2 text-left motion-safe:transition-all motion-safe:duration-200 md:min-w-0 ${
+                        on ? "bg-white shadow-[0_10px_28px_-16px_rgba(15,23,42,0.4)]" : "border-transparent bg-slate-50 hover:bg-slate-100"
+                      }`}
+                      style={on ? { borderColor: `${hex}59` } : undefined}
+                    >
+                      <span
+                        className="inline-flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-lg motion-safe:transition-colors motion-safe:duration-200"
+                        style={{ backgroundColor: on ? hex : `${hex}14` }}
+                      >
+                        <Icon className="h-4 w-4" style={{ color: on ? "#ffffff" : hex }} strokeWidth={2.2} aria-hidden />
                       </span>
-                      {item}
-                    </li>
-                  ))}
-                </ul>
+                      <span className="min-w-0 flex-1">
+                        <span className={`block truncate text-[13px] leading-5 ${on ? "font-semibold text-slate-900" : "font-medium text-slate-700"}`} title={group}>{group}</span>
+                        <span className="block text-[11.5px] leading-4 tabular-nums text-slate-500">{items.length} service{items.length === 1 ? "" : "s"}</span>
+                      </span>
+                      <ChevronRight className="hidden h-4 w-4 flex-shrink-0 md:block" style={{ color: on ? hex : "#cbd5e1" }} aria-hidden />
+                    </button>
+                  );
+                })}
               </div>
-            );
-          })}
+            ) : null}
+
+            {(() => {
+              const [group, items] = current;
+              const { Icon, hex } = experienceLook(group);
+              return (
+                <div key={group} role={multi ? "tabpanel" : undefined} className="nols-entrance box-border min-w-0 rounded-2xl border border-solid border-slate-200 bg-white p-4 sm:p-5">
+                  <div className="mb-4 flex items-center gap-3">
+                    <span className="inline-flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-xl" style={{ backgroundColor: hex, boxShadow: `0 8px 18px -8px ${hex}99` }}>
+                      <Icon className="h-5 w-5 text-white" strokeWidth={2.2} aria-hidden />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <p className="m-0 truncate text-[17px] font-semibold leading-6 tracking-tight text-slate-900">{group}</p>
+                      <p className="m-0 text-[12.5px] leading-5 text-slate-500">
+                        {items.length ? `${items.length} service${items.length === 1 ? "" : "s"} included with this experience` : "Listed as an experience, with no services named yet"}
+                      </p>
+                    </div>
+                    {multi ? (
+                      <span className="hidden flex-shrink-0 text-[11.5px] tabular-nums text-slate-400 sm:inline">
+                        {activeIdx + 1} of {groups.length}
+                      </span>
+                    ) : null}
+                  </div>
+                  {items.length ? (
+                    <ul className="m-0 grid list-none grid-cols-1 gap-2 p-0 sm:grid-cols-2">
+                      {items.map((item, i) => {
+                        const ItemIcon = serviceIcon(item);
+                        return (
+                          <li
+                            key={item}
+                            className="nols-entrance group box-border flex min-w-0 items-center gap-3 rounded-xl border border-solid border-slate-100 bg-slate-50/70 px-3 py-2.5 motion-safe:transition-all motion-safe:duration-200 hover:border-slate-200 hover:bg-white hover:shadow-[0_6px_16px_-12px_rgba(15,23,42,0.35)]"
+                            style={{ animationDelay: `${Math.min(i, 10) * 35}ms` }}
+                          >
+                            <span className="inline-flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full border border-solid border-slate-200 bg-white motion-safe:transition-transform motion-safe:duration-200 group-hover:scale-105">
+                              <ItemIcon className="h-4 w-4" style={{ color: hex }} strokeWidth={2.2} aria-hidden />
+                            </span>
+                            <span className="min-w-0 text-[13.5px] font-medium leading-5 text-slate-800">{item}</span>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  ) : null}
+                </div>
+              );
+            })()}
+          </div>
         </div>
       ) : null}
 
-      {showKnown || showExtras ? (
-        <div className={`grid grid-cols-1 gap-3 sm:grid-cols-2 ${shownGroups.length ? "mt-3" : ""}`}>
-          {showKnown ? (
-            <div className="min-w-0 rounded-xl border border-solid border-amber-200/70 bg-amber-50/40 p-4">
-              <div className="flex items-center gap-3">
-                <span className="inline-flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl bg-amber-100 text-amber-700">
-                  <Award className="h-5 w-5" aria-hidden />
-                </span>
-                <div className="min-w-0 leading-tight">
-                  <div className="text-[15px] font-semibold text-slate-900">Known for</div>
-                  <div className="mt-0.5 text-[12px] text-slate-500">What they do best</div>
-                </div>
+      {specialities.length || extras.length ? (
+        <div className={`grid grid-cols-1 gap-2.5 ${specialities.length && extras.length ? "md:grid-cols-2" : ""} ${groups.length ? "mt-3" : ""}`}>
+          {specialities.length ? (
+            <div className="nols-entrance nols-delay-2 min-w-0 rounded-lg border border-solid border-slate-200 bg-white px-3.5 py-3">
+              <div className="mb-2 flex items-center gap-1.5 text-[12.5px] font-semibold text-slate-900">
+                <Award className="h-3.5 w-3.5 text-amber-600" aria-hidden /> Known for
               </div>
-              <ul className="m-0 mt-3 grid list-none grid-cols-2 gap-x-3 gap-y-2 border-0 border-t border-solid border-amber-200/60 p-0 pt-3">
+              <ul className="m-0 flex list-none flex-wrap gap-1.5 p-0">
                 {specialities.map((item) => (
-                  <li key={item} className="flex min-w-0 items-start gap-2 text-[13.5px] leading-snug text-slate-700">
-                    <Star className="mt-0.5 h-3.5 w-3.5 flex-shrink-0 fill-amber-400 text-amber-400" aria-hidden />
+                  <li key={item} className="inline-flex min-w-0 items-center gap-1.5 rounded-md bg-amber-50 px-2 py-1 text-[12.5px] font-medium text-amber-900">
+                    <Star className="h-3 w-3 flex-shrink-0 fill-amber-400 text-amber-400" aria-hidden />
                     <span className="min-w-0">{item}</span>
                   </li>
                 ))}
               </ul>
             </div>
           ) : null}
-          {showExtras ? (
-            <div className="min-w-0 rounded-xl border border-solid border-violet-200/70 bg-violet-50/40 p-4">
-              <div className="flex items-center gap-3">
-                <span className="inline-flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl bg-violet-100 text-violet-700">
-                  <PlusCircle className="h-5 w-5" aria-hidden />
+          {extras.length ? (
+            <div className="nols-entrance nols-delay-3 min-w-0 rounded-lg border border-solid border-slate-200 bg-white px-3.5 py-3">
+              <div className="mb-2 flex items-center justify-between gap-2">
+                <span className="flex items-center gap-1.5 text-[12.5px] font-semibold text-slate-900">
+                  <PlusCircle className="h-3.5 w-3.5 text-[#02665e]" aria-hidden /> Add to your trip
                 </span>
-                <div className="min-w-0 leading-tight">
-                  <div className="text-[15px] font-semibold text-slate-900">Add to your trip</div>
-                  <div className="mt-0.5 text-[12px] text-slate-500">{extras.length} extra{extras.length === 1 ? "" : "s"} · on request</div>
-                </div>
+                <span className="text-[11px] text-slate-400">Priced separately, ask when you book</span>
               </div>
-              <ul className="m-0 mt-3 grid list-none grid-cols-2 gap-x-3 gap-y-2 border-0 border-t border-solid border-violet-200/60 p-0 pt-3">
+              <ul className="m-0 flex list-none flex-wrap gap-1.5 p-0">
                 {extras.map((item) => (
-                  <li key={item} className="flex min-w-0 items-start gap-2 text-[13.5px] leading-snug text-slate-700">
-                    <Plus className="mt-0.5 h-3.5 w-3.5 flex-shrink-0 text-violet-600" strokeWidth={2.6} aria-hidden />
+                  <li key={item} className="inline-flex min-w-0 items-center gap-1.5 rounded-md border border-dashed border-[#02665e]/30 bg-white px-2 py-1 text-[12.5px] text-slate-700">
+                    <Plus className="h-3 w-3 flex-shrink-0 text-[#02665e]" strokeWidth={2.6} aria-hidden />
                     <span className="min-w-0">{item}</span>
                   </li>
                 ))}
               </ul>
-              <p className="m-0 mt-3 text-[11.5px] text-slate-500">Priced separately. Ask when you book.</p>
             </div>
           ) : null}
-        </div>
-      ) : null}
-
-      {hiddenCount > 0 ? (
-        <div className="mt-4 flex justify-center">
-          <button
-            type="button"
-            onClick={() => setShowAll((v) => !v)}
-            aria-expanded={showAll}
-            className="inline-flex h-10 cursor-pointer items-center gap-2 rounded-full border border-solid border-slate-200 bg-white px-4 text-[13px] font-semibold text-slate-800 shadow-sm transition-colors hover:border-[#02665e]/40 hover:text-[#02665e]"
-          >
-            {showAll ? "Show less" : `View ${hiddenCount} more`}
-            {showAll ? <ChevronUp className="h-4 w-4" aria-hidden /> : <ChevronDown className="h-4 w-4" aria-hidden />}
-          </button>
         </div>
       ) : null}
     </div>
@@ -1558,11 +1853,13 @@ function difficultyTone(value: string): string {
  */
 function TourDetailsModal({
   pkg,
+  operatorName,
   priceText,
   bookUrl,
   onClose,
 }: {
   pkg: PublicPackage;
+  operatorName: string;
   priceText: string | null;
   bookUrl: string | null;
   onClose: () => void;
@@ -1570,7 +1867,42 @@ function TourDetailsModal({
   const days = [...(pkg.itinerary || [])].sort((a, b) => (Number(a.day) || 0) - (Number(b.day) || 0));
   const [activeDay, setActiveDay] = useState(0);
   const [storyOpen, setStoryOpen] = useState(false);
+  const [pdfBlocked, setPdfBlocked] = useState(false);
   const moments = days.reduce((sum, d) => sum + (d.events?.length || 0), 0);
+
+  // The whole package on one print-ready document, so it can be saved as a PDF and reviewed offline.
+  const savePdf = async () => {
+    setPdfBlocked(false);
+    const tripDays = Math.max(days.length, Number(String(pkg.duration || "").match(/\d+/)?.[0]) || 0);
+    const ok = await printTourItinerary({
+      name: pkg.name,
+      operatorName,
+      category: pkg.category,
+      destination: pkg.destination,
+      duration: durationText(pkg.duration),
+      group: groupText(pkg),
+      travel: pkg.mode,
+      stay: pkg.accommodation,
+      meals: pkg.mealPlan,
+      difficulty: pkg.difficulty,
+      meetingPoint: pkg.meetingPoint,
+      priceText,
+      discount: discountText(pkg),
+      description: pkg.description || "",
+      notes: pkg.notes || "",
+      included: pkg.included || [],
+      excluded: pkg.excluded || [],
+      tripDays,
+      days: days.map((d, i) => ({
+        n: Number(d.day) || i + 1,
+        title: d.title || "",
+        description: d.description || "",
+        events: (d.events || []).map((ev) => ({ startTime: ev.startTime || "", endTime: ev.endTime || "", activity: ev.activity || "", difficulty: ev.difficulty || "" })),
+      })),
+      pageUrl: window.location.href.split("#")[0],
+    });
+    if (!ok) setPdfBlocked(true);
+  };
 
   // Keep the day tabs in step with the day being read
   useEffect(() => {
@@ -1628,7 +1960,7 @@ function TourDetailsModal({
       aria-label={pkg.name || "Tour details"}
       onClick={(e) => e.target === e.currentTarget && onClose()}
     >
-      <div id="tour-details-modal" className="flex h-[96dvh] w-full max-w-7xl flex-col overflow-hidden rounded-t-3xl bg-white shadow-2xl sm:h-[94dvh] sm:rounded-3xl">
+      <div id="tour-details-modal" className="flex h-[96dvh] w-full max-w-7xl flex-col overflow-hidden rounded-t-lg bg-white shadow-2xl sm:h-[94dvh] sm:rounded-lg">
         <style>{"#tour-details-modal, #tour-details-modal * { box-sizing: border-box; }"}</style>
 
         {/* Header */}
@@ -1637,21 +1969,34 @@ function TourDetailsModal({
             <div className="text-[11px] font-bold tracking-[0.08em] text-[#02665e]">{[pkg.category, pkg.destination].filter(Boolean).join(" · ") || "Tour package"}</div>
             <h2 className="m-0 mt-0.5 text-lg font-bold leading-tight tracking-tight text-slate-950 sm:text-xl">{pkg.name || "Tour"}</h2>
           </div>
-          <button type="button" onClick={onClose} aria-label="Close" className="inline-flex h-9 w-9 flex-shrink-0 cursor-pointer items-center justify-center rounded-full border border-solid border-slate-200 bg-white text-slate-700 hover:bg-slate-50">
-            <X className="h-4 w-4" aria-hidden />
-          </button>
+          <div className="flex flex-shrink-0 items-center gap-2">
+            {pdfBlocked ? <span className="hidden text-[11.5px] text-rose-600 sm:inline">Allow pop-ups to save the PDF</span> : null}
+            <button
+              type="button"
+              onClick={savePdf}
+              title="Opens a print-ready copy of the full itinerary. Choose Save as PDF."
+              className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-md border border-solid border-[#02665e] bg-white px-3 text-[13px] font-semibold text-[#02665e] transition-colors hover:bg-[#02665e]/[0.05] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#02665e]"
+            >
+              <Download className="h-4 w-4" aria-hidden />
+              <span className="hidden sm:inline">Save as PDF</span>
+              <span className="sm:hidden">PDF</span>
+            </button>
+            <button type="button" onClick={onClose} aria-label="Close" className="inline-flex h-9 w-9 flex-shrink-0 cursor-pointer items-center justify-center rounded-md border border-solid border-slate-200 bg-white text-slate-700 hover:bg-slate-50">
+              <X className="h-4 w-4" aria-hidden />
+            </button>
+          </div>
         </div>
 
         <div className="grid min-h-0 flex-1 grid-cols-1 overflow-y-auto lg:grid-cols-[minmax(0,340px)_minmax(0,1fr)] lg:overflow-hidden">
           {/* ── Left: what the tour is ── */}
           <aside className="space-y-3.5 border-0 border-b border-solid border-slate-100 bg-slate-50/60 px-5 py-3.5 sm:px-6 lg:overflow-y-auto lg:border-b-0 lg:border-r lg:px-4">
             {/* Facts: one compact strip */}
-            <div className="grid grid-cols-2 overflow-hidden rounded-xl border border-solid border-slate-200 bg-white">
+            <div className="grid grid-cols-2 overflow-hidden rounded-lg border border-solid border-slate-200 bg-white">
               {facts.map(({ label, value, Icon }, i) => (
                 <div key={label} className={["flex min-w-0 items-start gap-2 border-0 border-solid border-slate-100 px-3 py-2", i % 2 === 1 ? "border-l" : "", i >= 2 ? "border-t" : ""].join(" ")}>
                   <Icon className="mt-0.5 h-3.5 w-3.5 flex-shrink-0 text-[#02665e]" aria-hidden />
                   <div className="min-w-0 leading-tight">
-                    <div className="text-[9.5px] font-bold uppercase tracking-[0.08em] text-slate-400">{label}</div>
+                    <div className="text-[11px] text-slate-500">{label}</div>
                     <div className="line-clamp-2 break-words text-[12.5px] font-semibold text-slate-800" title={value || ""}>{value || "Not set"}</div>
                   </div>
                 </div>
@@ -1660,9 +2005,9 @@ function TourDetailsModal({
 
             {/* The journey in one look: activity per day, and how the days are spent */}
             {glance ? (
-              <div className="rounded-xl border border-solid border-slate-200 bg-white p-3">
+              <div className="rounded-lg border border-solid border-slate-200 bg-white p-3">
                 <div className="flex items-baseline justify-between gap-2">
-                  <span className="text-[10px] font-bold uppercase tracking-[0.1em] text-[#02665e]">Journey at a glance</span>
+                  <span className="text-[12px] font-semibold text-[#02665e]">Journey at a glance</span>
                   <span className="text-[11px] tabular-nums text-slate-500">{glance.total} activit{glance.total === 1 ? "y" : "ies"}</span>
                 </div>
 
@@ -1706,13 +2051,13 @@ function TourDetailsModal({
                   <div className="mt-2.5 grid grid-cols-2 gap-2">
                     {glance.earliest ? (
                       <div className="rounded-lg bg-amber-50/70 px-2.5 py-1.5 leading-tight">
-                        <div className="text-[9.5px] font-bold uppercase tracking-[0.08em] text-amber-700/80">Earliest start</div>
+                        <div className="text-[11px] font-medium text-amber-800">Earliest start</div>
                         <div className="text-[13px] font-bold tabular-nums text-slate-900">{glance.earliest}</div>
                       </div>
                     ) : null}
                     {glance.latest ? (
                       <div className="rounded-lg bg-indigo-50/70 px-2.5 py-1.5 leading-tight">
-                        <div className="text-[9.5px] font-bold uppercase tracking-[0.08em] text-indigo-700/80">Latest finish</div>
+                        <div className="text-[11px] font-medium text-indigo-800">Latest finish</div>
                         <div className="text-[13px] font-bold tabular-nums text-slate-900">{glance.latest}</div>
                       </div>
                     ) : null}
@@ -1741,31 +2086,50 @@ function TourDetailsModal({
 
             {/* Covered or not, as two tight rows of tags */}
             {pkg.included?.length || pkg.excluded?.length ? (
-              <div className="space-y-2.5 rounded-xl border border-solid border-slate-200 bg-white p-3">
+              <div className="overflow-hidden rounded-xl border border-solid border-slate-200 bg-white">
                 {pkg.included?.length ? (
-                  <div>
-                    <div className="mb-1.5 text-[10px] font-bold uppercase tracking-[0.1em] text-[#02665e]">Included · {pkg.included.length}</div>
-                    <div className="flex flex-wrap gap-1">
-                      {pkg.included.map((item) => (
-                        <span key={item} className="inline-flex items-center gap-1 rounded-md bg-[#02665e]/[0.07] px-2 py-0.5 text-[12px] font-medium text-[#024d47]">
-                          <Check className="h-3 w-3" strokeWidth={3} aria-hidden />
-                          {item}
+                  <div className="px-3.5 py-3">
+                    <div className="mb-2.5 flex items-center justify-between gap-2">
+                      <span className="flex items-center gap-2 text-[13px] font-semibold text-slate-900">
+                        <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-emerald-600 text-white">
+                          <Check className="h-3.5 w-3.5" strokeWidth={3} aria-hidden />
                         </span>
-                      ))}
+                        Included
+                      </span>
+                      <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold tabular-nums text-emerald-700">{pkg.included.length}</span>
                     </div>
+                    <ul className="m-0 grid list-none grid-cols-2 gap-x-3 gap-y-2 p-0">
+                      {pkg.included.map((item) => (
+                        <li key={item} className="flex min-w-0 items-start gap-2 text-[12.5px] leading-[18px] text-slate-800">
+                          <Check className="mt-0.5 h-3.5 w-3.5 flex-shrink-0 text-emerald-600" strokeWidth={2.8} aria-hidden />
+                          <span className="min-w-0">{item}</span>
+                        </li>
+                      ))}
+                    </ul>
                   </div>
                 ) : null}
                 {pkg.excluded?.length ? (
-                  <div className={pkg.included?.length ? "border-0 border-t border-dashed border-slate-200 pt-2.5" : ""}>
-                    <div className="mb-1.5 text-[10px] font-bold uppercase tracking-[0.1em] text-slate-400">Not included · {pkg.excluded.length}</div>
-                    <div className="flex flex-wrap gap-1">
-                      {pkg.excluded.map((item) => (
-                        <span key={item} className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-0.5 text-[12px] text-slate-500">
-                          <X className="h-3 w-3 text-rose-400" strokeWidth={3} aria-hidden />
-                          {item}
+                  <div className={`bg-slate-50/80 px-3.5 py-3 ${pkg.included?.length ? "border-0 border-t border-solid border-slate-100" : ""}`}>
+                    <div className="mb-2.5 flex items-center justify-between gap-2">
+                      <span className="flex min-w-0 items-center gap-2 text-[13px] font-semibold text-slate-900">
+                        <span className="inline-flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-full bg-white text-rose-500 ring-1 ring-inset ring-rose-200">
+                          <X className="h-3.5 w-3.5" strokeWidth={3} aria-hidden />
                         </span>
-                      ))}
+                        <span className="min-w-0">
+                          Not included
+                          <span className="ml-1.5 text-[11.5px] font-normal text-slate-500">budget for these</span>
+                        </span>
+                      </span>
+                      <span className="flex-shrink-0 rounded-full bg-white px-2 py-0.5 text-[11px] font-semibold tabular-nums text-slate-500 ring-1 ring-inset ring-slate-200">{pkg.excluded.length}</span>
                     </div>
+                    <ul className="m-0 grid list-none grid-cols-2 gap-x-3 gap-y-2 p-0">
+                      {pkg.excluded.map((item) => (
+                        <li key={item} className="flex min-w-0 items-start gap-2 text-[12.5px] leading-[18px] text-slate-600">
+                          <X className="mt-0.5 h-3.5 w-3.5 flex-shrink-0 text-rose-400" strokeWidth={2.8} aria-hidden />
+                          <span className="min-w-0">{item}</span>
+                        </li>
+                      ))}
+                    </ul>
                   </div>
                 ) : null}
               </div>
@@ -1781,11 +2145,11 @@ function TourDetailsModal({
 
           {/* ── Right: the journey ── */}
           <section id="tour-journey-scroll" className="relative min-w-0 lg:overflow-y-auto">
-            <div className="sticky top-0 z-10 border-0 border-b border-solid border-slate-100 bg-white/95 px-5 pb-2.5 pt-3 backdrop-blur sm:px-6">
+            <div className="sticky top-0 z-10 border-0 border-b border-solid border-slate-100 bg-white/95 px-5 pb-3 pt-3.5 backdrop-blur sm:px-6">
               <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
                 <div className="min-w-0 leading-tight">
-                  <h3 className="m-0 inline text-[15.5px] font-bold text-slate-950">Your journey, day by day</h3>
-                  <p className="m-0 ml-2 inline text-[12px] text-slate-500">
+                  <h3 className="m-0 text-[16px] font-bold tracking-tight text-slate-950">Your journey, day by day</h3>
+                  <p className="m-0 mt-1 text-[12px] text-slate-500">
                     {days.length ? `${days.length} day${days.length === 1 ? "" : "s"} planned` : "Itinerary shared after booking"}
                     {moments ? ` · ${moments} scheduled moment${moments === 1 ? "" : "s"}` : ""}
                   </p>
@@ -1793,7 +2157,7 @@ function TourDetailsModal({
                 {/* NoLSAF's part in this plan, said once and plainly */}
                 <div
                   title="Kept on record with your booking and followed live in your NoLSAF account. If the trip differs from this plan, NoLSAF steps in."
-                  className="flex max-w-full items-center gap-1.5 rounded-full bg-[#02665e]/[0.07] py-0.5 pl-0.5 pr-2.5 ring-1 ring-inset ring-[#02665e]/15"
+                  className="flex max-w-full items-center gap-1.5 rounded-md bg-[#02665e]/[0.07] py-0.5 pl-0.5 pr-2.5 ring-1 ring-inset ring-[#02665e]/15"
                 >
                   <span className="inline-flex h-5 w-5 flex-shrink-0 items-center justify-center rounded-full bg-[#02665e] text-white">
                     <ShieldCheck className="h-3 w-3" aria-hidden />
@@ -1803,27 +2167,31 @@ function TourDetailsModal({
                 </div>
               </div>
               {days.length > 1 ? (
-                <div className="mt-2 flex items-center gap-3">
-                  <div className="flex min-w-0 flex-1 gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-                    {days.map((day, idx) => {
-                      const count = day.events?.length || 0;
-                      const active = idx === activeDay;
-                      return (
-                        <button
-                          key={day.id || idx}
-                          type="button"
-                          onClick={() => goToDay(idx)}
-                          title={day.title || undefined}
-                          className={[
-                            "inline-flex h-8 flex-shrink-0 cursor-pointer items-center gap-2 rounded-full border border-solid pl-3 pr-1 text-[12.5px] font-semibold transition-colors",
-                            active ? "border-[#02665e] bg-[#02665e] text-white shadow-sm" : "border-slate-200 bg-white text-slate-700 hover:border-slate-300",
-                          ].join(" ")}
-                        >
-                          Day {day.day || idx + 1}
-                          <span className={`inline-flex h-6 min-w-6 items-center justify-center rounded-full px-1.5 text-[10.5px] font-bold tabular-nums ${active ? "bg-white/20 text-white" : "bg-slate-100 text-slate-500"}`}>{count}</span>
-                        </button>
-                      );
-                    })}
+                <div className="mt-3 flex items-center justify-between gap-3">
+                  <div className="min-w-0 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                    <div role="tablist" aria-label="Jump to a day" className="inline-flex gap-1 rounded-full bg-slate-100 p-1">
+                      {days.map((day, idx) => {
+                        const count = day.events?.length || 0;
+                        const active = idx === activeDay;
+                        return (
+                          <button
+                            key={day.id || idx}
+                            type="button"
+                            role="tab"
+                            aria-selected={active}
+                            onClick={() => goToDay(idx)}
+                            title={day.title || undefined}
+                            className={[
+                              "inline-flex h-8 flex-shrink-0 cursor-pointer items-center gap-2 rounded-full border-0 pl-3.5 pr-1.5 text-[12.5px] font-semibold transition-all duration-200",
+                              active ? "bg-white text-[#02665e] shadow-[0_2px_8px_-2px_rgba(15,23,42,0.2)]" : "bg-transparent text-slate-600 hover:text-slate-900",
+                            ].join(" ")}
+                          >
+                            Day {day.day || idx + 1}
+                            <span className={`inline-flex h-5 min-w-5 items-center justify-center rounded-full px-1.5 text-[10.5px] font-bold tabular-nums ${active ? "bg-[#02665e] text-white" : "bg-white text-slate-500"}`}>{count}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
                   <div className="hidden flex-shrink-0 items-center gap-3 text-[11px] text-slate-500 sm:flex">
                     {[dayPart(8 * 60), dayPart(13 * 60), dayPart(19 * 60)].map((part) => (
@@ -1847,17 +2215,17 @@ function TourDetailsModal({
                       {/* The spine joining the days */}
                       {!last ? <span aria-hidden className="absolute bottom-0 left-[21px] top-12 w-0.5 bg-[repeating-linear-gradient(to_bottom,#cbd5e1_0_6px,transparent_6px_11px)] sm:left-[23px]" /> : null}
                       {/* Day marker */}
-                      <span className="absolute left-0 top-0 flex h-11 w-11 flex-col items-center justify-center rounded-2xl bg-[#02665e] text-white shadow-[0_8px_18px_-10px_rgba(2,102,94,0.8)] sm:h-12 sm:w-12">
-                        <span className="text-[9px] font-bold uppercase tracking-[0.12em] text-white/70">Day</span>
+                      <span className="absolute left-0 top-0 flex h-11 w-11 flex-col items-center justify-center rounded-full bg-[#02665e] text-white shadow-[0_8px_18px_-10px_rgba(2,102,94,0.8)] sm:h-12 sm:w-12">
+                        <span className="text-[10px] font-medium text-white/75">Day</span>
                         <span className="text-[17px] font-black leading-none tabular-nums">{String(day.day || idx + 1).padStart(2, "0")}</span>
                       </span>
 
-                      <div className="overflow-hidden rounded-2xl border border-solid border-slate-200 bg-white shadow-sm">
+                      <div className="overflow-hidden rounded-lg border border-solid border-slate-200 bg-white shadow-sm">
                         <div className="px-4 pb-3 pt-3.5 sm:px-5">
                           <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
                             <h4 className="m-0 text-[16px] font-bold leading-snug text-slate-900">{day.title || `Day ${day.day || idx + 1}`}</h4>
                             {span || events.length ? (
-                              <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-100 px-2.5 py-0.5 text-[11.5px] font-semibold tabular-nums text-slate-600">
+                              <span className="inline-flex items-center gap-1.5 rounded-md bg-slate-100 px-2.5 py-0.5 text-[11.5px] font-semibold tabular-nums text-slate-600">
                                 <Clock3 className="h-3 w-3" aria-hidden />
                                 {[span, events.length ? `${events.length} activit${events.length === 1 ? "y" : "ies"}` : ""].filter(Boolean).join(" · ")}
                               </span>
@@ -1900,18 +2268,18 @@ function TourDetailsModal({
                                   </div>
                                   {/* Activity */}
                                   <div className={`min-w-0 ${lastEvt ? "" : "pb-2.5"}`}>
-                                    <div className="rounded-xl bg-white px-3 py-2 ring-1 ring-slate-200/80 sm:px-3.5 sm:py-2.5">
+                                    <div className="rounded-md bg-white px-3 py-2 ring-1 ring-slate-200/80 sm:px-3.5 sm:py-2.5">
                                       {/* Activity left, its tags right: the row reads edge to edge */}
                                       <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
                                         <div className="min-w-0 text-[14px] font-semibold leading-snug text-slate-900">{evt.activity || "Activity"}</div>
                                         <div className="flex flex-shrink-0 flex-wrap items-center gap-1.5 sm:justify-end">
-                                          <span className={`inline-flex items-center gap-1 rounded-full px-2 py-px text-[10.5px] font-semibold ${part.soft} ${part.text}`}>
+                                          <span className={`inline-flex items-center gap-1 rounded px-2 py-px text-[10.5px] font-semibold ${part.soft} ${part.text}`}>
                                             <part.Icon className="h-3 w-3" aria-hidden />
                                             {part.label}
                                           </span>
-                                          {length ? <span className="rounded-full bg-slate-100 px-2 py-px text-[10.5px] font-semibold tabular-nums text-slate-600">{length}</span> : null}
+                                          {length ? <span className="rounded bg-slate-100 px-2 py-px text-[10.5px] font-semibold tabular-nums text-slate-600">{length}</span> : null}
                                           {evt.difficulty ? (
-                                            <span className={`rounded-full px-2 py-px text-[10.5px] font-semibold ring-1 ring-inset ${difficultyTone(evt.difficulty)}`}>{evt.difficulty}</span>
+                                            <span className={`rounded px-2 py-px text-[10.5px] font-semibold ring-1 ring-inset ${difficultyTone(evt.difficulty)}`}>{evt.difficulty}</span>
                                           ) : null}
                                         </div>
                                       </div>
@@ -1945,7 +2313,7 @@ function TourDetailsModal({
                 })}
                 {/* Journey end */}
                 <li className="relative pl-14 sm:pl-16">
-                  <span className="absolute left-0 top-0 flex h-11 w-11 items-center justify-center rounded-2xl border-2 border-dashed border-[#02665e]/40 bg-[#02665e]/[0.06] text-[#02665e] sm:h-12 sm:w-12">
+                  <span className="absolute left-0 top-0 flex h-11 w-11 items-center justify-center rounded-md border-2 border-dashed border-[#02665e]/40 bg-[#02665e]/[0.06] text-[#02665e] sm:h-12 sm:w-12">
                     <Flag className="h-5 w-5" aria-hidden />
                   </span>
                   <div className="flex min-h-[44px] flex-col justify-center leading-tight sm:min-h-[48px]">
@@ -1956,7 +2324,7 @@ function TourDetailsModal({
               </ol>
             ) : (
               <div className="px-5 py-10 text-center sm:px-7">
-                <span className="mx-auto inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-[#02665e]/10 text-[#02665e]"><Route className="h-6 w-6" aria-hidden /></span>
+                <span className="mx-auto inline-flex h-12 w-12 items-center justify-center rounded-lg bg-[#02665e]/10 text-[#02665e]"><Route className="h-6 w-6" aria-hidden /></span>
                 <p className="m-0 mt-3 text-[14px] font-semibold text-slate-900">Day plan coming from the operator</p>
                 <p className="m-0 mt-1 text-[13px] text-slate-500">You will get the full timeline in your account once you book.</p>
               </div>
@@ -1971,7 +2339,7 @@ function TourDetailsModal({
             {priceText ? <div className="text-[11.5px] text-slate-500">per person{durationText(pkg.duration) ? ` · ${durationText(pkg.duration)}` : ""}</div> : null}
           </div>
           {bookUrl ? (
-            <Link href={bookUrl} className="inline-flex h-11 items-center gap-1.5 rounded-xl bg-[#02665e] px-6 text-[15px] font-semibold text-white no-underline shadow-sm hover:bg-[#014e47]">
+            <Link href={bookUrl} className="inline-flex h-11 items-center gap-1.5 rounded-lg bg-[#02665e] px-6 text-[15px] font-semibold text-white no-underline shadow-sm hover:bg-[#014e47]">
               Continue to book
               <ChevronRight className="h-4 w-4" aria-hidden />
             </Link>

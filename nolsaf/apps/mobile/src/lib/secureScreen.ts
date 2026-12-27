@@ -20,13 +20,13 @@ import { allowScreenCaptureAsync, preventScreenCaptureAsync } from "expo-screen-
  */
 let mountCounter = 0;
 
-export function useSecureScreen(): void {
+export function useSecureScreen(enabled = true): void {
   useEffect(() => {
-    if (Platform.OS === "web") return;
+    if (!enabled || Platform.OS === "web") return;
     const key = `nolsaf-secure-${mountCounter++}`;
     void preventScreenCaptureAsync(key).catch(() => {});
     return () => {
       void allowScreenCaptureAsync(key).catch(() => {});
     };
-  }, []);
+  }, [enabled]);
 }

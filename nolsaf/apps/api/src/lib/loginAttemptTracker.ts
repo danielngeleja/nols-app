@@ -1,3 +1,4 @@
+import { recordLoginProtection } from "./loginProtectionAudit.js";
 import { getMaxLoginAttempts, getAccountLockoutDurationMinutes, shouldLogFailedLoginAttempts } from './securitySettings.js';
 import { getRedis } from './redis.js';
 import { raiseSecurityAlert } from './securityAlerts.js';
@@ -11,8 +12,9 @@ const REDIS_LOCK_PREFIX    = 'login:lock:';
 const REDIS_IP_PREFIX      = 'login:ip:';
 
 // ─── In-memory fallback (used when Redis is unavailable) ─────────────────────
-interface EmailAttempt { count: number; lockedUntil: number | null; lastAttempt: number; }
+interface EmailAttempt { count: number; lockedUntil: number | null; lastAttempt: number; windowExpiresAt: number; }
 interface IpAttempt    { count: number; lastAttempt: number; }
+export interface LoginAttemptContext { requestId?: string; userAgent?: string; client?: string; }
 const memEmail = new Map<string, EmailAttempt>();
 const memIp    = new Map<string, IpAttempt>();
 setInterval(() => {
@@ -67,8 +69,12 @@ export async function isEmailLocked(email: string): Promise<{ locked: boolean; l
 /**
  * Record a failed login attempt
  */
-export async function recordFailedAttempt(email: string, ip: string): Promise<void> {
+export async function recordFailedAttempt(email: string, ip: string, context: LoginAttemptContext = {}): Promise<void> {
   const key = email.toLowerCase();
+  // Both values originate in request headers. Keep alerts and logs bounded and
+  // single-line so a forged user agent cannot inject a fake security event.
+  const requestId = String(context.requestId || "").replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 64);
+  const userAgent = String(context.userAgent || "").replace(/[\x00-\x1f\x7f]/g, " ").slice(0, 100);
   try {
     const maxAttempts = await getMaxLoginAttempts();
     const lockoutSec  = (await getAccountLockoutDurationMinutes()) * 60;
@@ -86,16 +92,17 @@ export async function recordFailedAttempt(email: string, ip: string): Promise<vo
       if (count === 1) await r.expire(attemptKey, windowSec);
 
       if (shouldLog) {
-        console.warn(`[SECURITY] Failed login: ${email} from ${ip} (attempt ${count}/${maxAttempts})`);
+        console.warn(`[SECURITY] Failed login: ${email} from ${ip} (attempt ${count}/${maxAttempts})${requestId ? ` requestId=${requestId}` : ""}`);
       }
 
       if (count >= maxAttempts) {
-        await r.set(lockKey, '1', 'EX', lockoutSec || 300);
+        const firstLock = await r.set(lockKey, '1', 'EX', lockoutSec || 300, 'NX');
         await r.del(attemptKey); // reset counter after locking
         if (shouldLog) {
           console.warn(`[SECURITY] Account locked: ${email} for ${lockoutSec}s after ${count} failed attempts`);
         }
-        void raiseSecurityAlert('security_account_locked', key, { identifier: email, ip, attempts: count, lockoutMinutes: Math.round((lockoutSec || 300) / 60) });
+        if(firstLock === 'OK') await recordLoginProtection({identifier:email,ip,userAgent,client:context.client,requestId},{action:'LOGIN_ACCOUNT_LOCKED',until:Date.now()+(lockoutSec||300)*1000,attempts:count,limit:maxAttempts});
+        void raiseSecurityAlert('security_account_locked', key, { identifier: email, ip, attempts: count, lockoutMinutes: Math.round((lockoutSec || 300) / 60), requestId, userAgent });
       }
 
       // IP tracking (1 h window); crossing the burst threshold alerts once
@@ -113,26 +120,31 @@ export async function recordFailedAttempt(email: string, ip: string): Promise<vo
   // Fallback: in-memory
   try {
     const maxAttempts    = await getMaxLoginAttempts();
-    const lockoutMs      = (await getAccountLockoutDurationMinutes()) * 60 * 1000;
+    const lockoutMs      = ((await getAccountLockoutDurationMinutes()) || 5) * 60 * 1000;
     const shouldLog      = await shouldLogFailedLoginAttempts();
     const now            = Date.now();
-    const emailAttempt   = memEmail.get(key) || { count: 0, lockedUntil: null, lastAttempt: now };
+    const previous=memEmail.get(key);
+    const expired=previous && (!previous.lockedUntil && now>=previous.windowExpiresAt || previous.lockedUntil!=null && previous.lockedUntil<=now);
+    const emailAttempt   = previous&&!expired?previous:{ count: 0, lockedUntil: null, lastAttempt: now, windowExpiresAt:now+lockoutMs };
     emailAttempt.count  += 1;
     emailAttempt.lastAttempt = now;
-    if (emailAttempt.count >= maxAttempts) {
+    // Publish the counter before audit I/O so overlapping requests share it.
+    memEmail.set(key, emailAttempt);
+    if (emailAttempt.count >= maxAttempts && !(emailAttempt.lockedUntil && emailAttempt.lockedUntil > now)) {
       emailAttempt.lockedUntil = now + lockoutMs;
       if (shouldLog) console.warn(`[SECURITY] Account locked (mem): ${email} until ${new Date(emailAttempt.lockedUntil).toISOString()}`);
-      void raiseSecurityAlert('security_account_locked', key, { identifier: email, ip, attempts: emailAttempt.count, lockoutMinutes: Math.round(lockoutMs / 60000) });
+      await recordLoginProtection({identifier:email,ip,userAgent,client:context.client,requestId},{action:"LOGIN_ACCOUNT_LOCKED",until:emailAttempt.lockedUntil,attempts:emailAttempt.count,limit:maxAttempts});
+      void raiseSecurityAlert('security_account_locked', key, { identifier: email, ip, attempts: emailAttempt.count, lockoutMinutes: Math.round(lockoutMs / 60000), requestId, userAgent });
     }
-    memEmail.set(key, emailAttempt);
-    const ipAttempt = memIp.get(ip) || { count: 0, lastAttempt: now };
+    const previousIp=memIp.get(ip);
+    const ipAttempt = previousIp&&now-previousIp.lastAttempt<3600000?previousIp:{ count: 0, lastAttempt: now };
     ipAttempt.count += 1;
     ipAttempt.lastAttempt = now;
     memIp.set(ip, ipAttempt);
     if (ipAttempt.count === IP_BURST_ALERT_THRESHOLD) {
       void raiseSecurityAlert('security_ip_burst', ip, { ip, attempts: ipAttempt.count });
     }
-    if (shouldLog) console.warn(`[SECURITY] Failed login (mem): ${email} from ${ip} (attempt ${emailAttempt.count}/${maxAttempts})`);
+    if (shouldLog) console.warn(`[SECURITY] Failed login (mem): ${email} from ${ip} (attempt ${emailAttempt.count}/${maxAttempts})${requestId ? ` requestId=${requestId}` : ""}`);
   } catch (err) {
     console.error('[recordFailedAttempt] Fallback error:', err);
   }
@@ -164,10 +176,13 @@ export async function getRemainingAttempts(email: string): Promise<number> {
     const maxAttempts = await getMaxLoginAttempts();
     const r = getRedis();
     if (r && await redisAvailable()) {
+      if(await r.pttl(`${REDIS_LOCK_PREFIX}${key}`)>0)return 0;
       const raw = await r.get(`${REDIS_ATTEMPT_PREFIX}${key}`);
       return Math.max(0, maxAttempts - (parseInt(raw ?? '0', 10) || 0));
     }
     const attempt = memEmail.get(key);
+    if(attempt?.lockedUntil && attempt.lockedUntil>Date.now())return 0;
+    if(attempt && Date.now()>=attempt.windowExpiresAt)return maxAttempts;
     return Math.max(0, maxAttempts - (attempt?.count ?? 0));
   } catch (err) {
     console.error('[getRemainingAttempts] Error:', err);

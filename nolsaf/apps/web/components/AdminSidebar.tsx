@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import React from "react";
-import { Home, LayoutDashboard, Users, Truck, LineChart, Building2, Calendar, FileText, Wallet, Settings, ChevronDown, ChevronLeft, ChevronRight, ShieldCheck, Receipt, ListFilter, Award, Megaphone, UserPlus, Trophy, Bell, BarChart3, Activity, Eye, Briefcase, MessageSquare, Ban, Bot, Gift, KeyRound, Play, Calculator, AlertTriangle, TrendingUp, Coins, MapPin, Hotel, Send, Handshake, BadgeCheck, Smartphone } from "lucide-react";
+import { Home, LayoutDashboard, Users, Truck, LineChart, Building2, Calendar, FileText, Wallet, Settings, ChevronDown, ChevronLeft, ChevronRight, ShieldCheck, Receipt, ListFilter, Award, Megaphone, UserPlus, Trophy, Bell, BarChart3, Activity, Eye, Briefcase, MessageSquare, Ban, Bot, Gift, KeyRound, Play, Calculator, AlertTriangle, TrendingUp, Coins, MapPin, Hotel, Send, Handshake, BadgeCheck, Smartphone, ClipboardCheck, MessageCircleQuestion, CalendarRange, PartyPopper } from "lucide-react";
 import { useEffect, useState } from "react";
 import apiClient from "@/lib/apiClient";
 import { useAdminNavCounts } from "@/lib/useAdminNavCounts";
@@ -40,9 +40,22 @@ function useTwigaQueueCount() {
   return count;
 }
 
+/** Motion for the dark rail; all of it stops under reduced motion. */
+const SIDEBAR_MOTION_CSS = `
+  @keyframes sbNotch { from { transform: scaleY(0); opacity: 0; } to { transform: none; opacity: 1; } }
+  @keyframes sbIn { from { opacity: 0; transform: translateX(-6px); } to { opacity: 1; transform: none; } }
+  @keyframes sbPop { from { opacity: 0; transform: scale(.6); } to { opacity: 1; transform: none; } }
+  @keyframes sbPing { 0% { transform: scale(1); opacity: .7; } 80%, 100% { transform: scale(2.6); opacity: 0; } }
+  .sb-notch { transform-origin: center; animation: sbNotch .35s cubic-bezier(.2,.8,.2,1) both; }
+  .sb-in { animation: sbIn .28s cubic-bezier(.2,.8,.2,1) both; }
+  .sb-pop { animation: sbPop .3s cubic-bezier(.3,1.4,.5,1) both; }
+  .sb-ping { animation: sbPing 2s cubic-bezier(0,0,.2,1) infinite; }
+  @media (prefers-reduced-motion: reduce) { .sb-notch, .sb-in, .sb-pop, .sb-ping { animation: none !important; } }
+`;
+
 /** The glowing notch that marks the page you are on (dark rail). */
 function ActiveNotch() {
-  return <span className="pointer-events-none absolute -left-px top-1.5 bottom-1.5 w-[3px] rounded-r-full bg-emerald-300 shadow-[0_0_10px_2px_rgba(110,231,183,0.55)]" aria-hidden />;
+  return <span className="pointer-events-none sb-notch absolute -left-px top-1.5 bottom-1.5 w-[3px] rounded-r-full bg-emerald-300 shadow-[0_0_10px_2px_rgba(110,231,183,0.55)]" aria-hidden />;
 }
 
 /** Small count pill for a sidebar row. */
@@ -50,8 +63,8 @@ function CountBadge({ count, dark }: { count: number; dark: boolean }) {
   if (count <= 0) return null;
   if (dark) {
     return (
-      <span aria-label={`${count} waiting`} className="inline-flex shrink-0 items-center gap-1.5 text-[11px] font-semibold tabular-nums text-amber-200">
-        <span className="h-1.5 w-1.5 rounded-full bg-amber-400 shadow-[0_0_6px_1px_rgba(251,191,36,0.7)]" aria-hidden />
+      <span aria-label={`${count} waiting`} className="sb-pop inline-flex h-[18px] shrink-0 items-center gap-1 rounded-full bg-amber-400/[0.14] px-1.5 text-[10.5px] font-bold tabular-nums text-amber-200 ring-1 ring-inset ring-amber-300/25">
+        <span className="relative flex h-1.5 w-1.5" aria-hidden><span className="sb-ping absolute inset-0 rounded-full bg-amber-400" /><span className="relative h-1.5 w-1.5 rounded-full bg-amber-400" /></span>
         {count > 99 ? "99+" : count}
       </span>
     );
@@ -73,6 +86,8 @@ type Item = {
   href: string;
   label: string;
   Icon: React.ComponentType<React.SVGProps<SVGSVGElement>>;
+  /** Other pages this row stands for, e.g. the tabs of one workspace. */
+  also?: string[];
 };
 
 type SidebarVariant = "light" | "dark";
@@ -87,6 +102,7 @@ function Item({
   variant,
   badge = 0,
   exact = false,
+  also = [],
 }: {
   href: string;
   label: string;
@@ -98,8 +114,9 @@ function Item({
   badge?: number;
   /** Only the exact path is active, not pages below it that have their own item. */
   exact?: boolean;
+  also?: string[];
 }) {
-  const active = path === href || (!exact && path?.startsWith(href + "/"));
+  const active = path === href || (!exact && path?.startsWith(href + "/")) || also.some((p) => path === p || Boolean(path?.startsWith(p + "/")));
   const dark = variant === "dark";
 
   // Dark variant mirrors the NRMS workspace sidebar exactly (see
@@ -107,8 +124,8 @@ function Item({
   // glyph inherits the row's text colour instead of a fixed teal.
   const iconWrapClass = dark
     ? active
-      ? "bg-emerald-300/15 text-emerald-200 shadow-[0_0_14px_rgba(110,231,183,0.22)]"
-      : "bg-white/[0.04] group-hover:bg-white/[0.08]"
+      ? "bg-emerald-300/15 text-emerald-200 shadow-[0_0_14px_rgba(110,231,183,0.22)] duration-200 group-hover:scale-110"
+      : "bg-white/[0.04] duration-200 group-hover:scale-110 group-hover:bg-white/[0.1] group-hover:text-emerald-100"
     : active
       ? "bg-[#02665e]/10 border border-[#02665e]/15"
       : "bg-[#02665e]/5 border border-[#02665e]/10";
@@ -129,7 +146,7 @@ function Item({
               // default (light grey) and hides the label.
               : "border-transparent bg-transparent text-emerald-50/65 hover:border-white/5 hover:bg-white/[0.07] hover:text-white"}
             focus:outline-none focus-visible:ring-2 focus-visible:ring-white/20`
-          : `group relative no-underline flex items-center justify-center rounded-2xl p-3 text-sm font-medium transition-colors duration-200
+          : `group relative no-underline flex items-center justify-center rounded-lg p-3 text-sm font-medium transition-colors duration-200
             bg-white/70 border shadow-sm backdrop-blur-[2px]
             ${active
               ? "text-[#02665e] border-[#02665e]/20 bg-[#02665e]/5"
@@ -143,7 +160,7 @@ function Item({
               <Icon className="h-3.5 w-3.5" aria-hidden />
             </span>
           ) : (
-            <span className={`grid place-items-center rounded-xl h-12 w-12 ${iconWrapClass}`}>
+            <span className={`grid place-items-center rounded-md h-12 w-12 ${iconWrapClass}`}>
               <Icon className={`h-6 w-6 ${iconClass}`} aria-hidden />
             </span>
           )
@@ -164,7 +181,7 @@ function Item({
       href={href}
       title={label}
       className={dark
-        ? `group relative no-underline hover:no-underline flex min-h-9 items-center gap-2.5 rounded-lg border px-2.5 text-[13px] font-semibold transition
+        ? `group relative no-underline hover:no-underline flex min-h-9 items-center gap-2.5 rounded-lg border px-2.5 text-[13px] font-semibold transition-all duration-200 ease-out
           ${active
             ? isSubItem
               ? "border-transparent bg-white/[0.07] text-white"
@@ -172,7 +189,7 @@ function Item({
             : "border-transparent bg-transparent text-emerald-50/65 hover:border-white/5 hover:bg-white/[0.07] hover:text-white"}
           focus:outline-none focus-visible:ring-2 focus-visible:ring-white/20
           ${isSubItem ? `min-h-8 ${active ? "font-semibold" : "font-medium text-emerald-50/55"}` : ""}`
-        : `group no-underline flex items-center justify-between gap-3 rounded-2xl px-4 py-3 text-sm font-medium
+        : `group no-underline flex items-center justify-between gap-3 rounded-lg px-4 py-3 text-sm font-medium
           transition-colors duration-200 border bg-white/90 shadow-sm
           ${active
             ? "text-[#02665e] border-[#02665e]/20 bg-[#02665e]/5"
@@ -201,14 +218,14 @@ function Item({
               <Icon className="h-3.5 w-3.5" aria-hidden />
             </span>
           ) : null}
-          <span className="min-w-0 flex-1 truncate whitespace-nowrap">{label}</span>
+          <span className="min-w-0 flex-1 truncate whitespace-nowrap transition-transform duration-200 ease-out group-hover:translate-x-0.5">{label}</span>
           <CountBadge count={badge} dark />
         </>
       ) : (
         <>
           <div className="flex items-center gap-3 min-w-0">
             {Icon ? (
-              <span className={`grid place-items-center rounded-xl h-9 w-9 ${iconWrapClass}`}>
+              <span className={`grid place-items-center rounded-md h-9 w-9 ${iconWrapClass}`}>
                 <Icon className={`h-4 w-4 ${iconClass}`} aria-hidden />
               </span>
             ) : null}
@@ -236,21 +253,42 @@ const adminDetails: Item[] = [
   { href: "/admin/payments", label: "Payments", Icon: Wallet },
 ];
 
+/**
+ * Event hire is a self-contained workspace (own sidebar, see
+ * components/events/admin/EventHireShell.tsx). The sidebar shows one entry;
+ * this list only feeds the header's jump search, with the workspace's names.
+ */
+const eventHireDetails: Item[] = [
+  { href: "/admin/event-hire", label: "Command centre", Icon: LayoutDashboard },
+  { href: "/admin/event-hire/venues", label: "Venue approvals", Icon: Building2 },
+  { href: "/admin/event-hire/requests", label: "Date requests", Icon: Handshake },
+  { href: "/admin/event-hire/bookings", label: "Event bookings", Icon: Calendar },
+  { href: "/admin/event-hire/availability", label: "Event calendar", Icon: CalendarRange },
+  { href: "/admin/event-hire/payments", label: "Collections & deposits", Icon: Wallet },
+  { href: "/admin/event-hire/settlements", label: "Payouts & refunds", Icon: ShieldCheck },
+  { href: "/admin/event-hire/reconciliation", label: "Revenue check", Icon: ClipboardCheck },
+];
+
+/** Long stays are their own program (like Group Stay and No4P Agents), not part of Owners. */
+const longStayDetails: Item[] = [
+  { href: "/admin/long-stay", label: "Dashboard", Icon: LayoutDashboard },
+  { href: "/admin/long-stay/requests", label: "Partner requests", Icon: Handshake },
+  { href: "/admin/long-stay/tenancies", label: "Tenancies", Icon: Home },
+  { href: "/admin/long-stay/payments", label: "Payments", Icon: Wallet },
+  { href: "/admin/long-stay/inspections", label: "Inspections", Icon: ClipboardCheck },
+  { href: "/admin/long-stay/tenants", label: "Tenant IDs", Icon: ShieldCheck },
+  { href: "/admin/long-stay/enquiries", label: "Ask NoLSAF", Icon: MessageCircleQuestion },
+];
+
 const driverDetails: Item[] = [
-  { href: "/admin/drivers", label: "Dashboard", Icon: LayoutDashboard },
-  { href: "/admin/drivers/vetting", label: "Driver Vetting", Icon: ShieldCheck },
-  { href: "/admin/drivers/all", label: "All Drivers", Icon: Truck },
+  { href: "/admin/drivers", label: "Overview", Icon: LayoutDashboard, also: ["/admin/drivers/dashboard"] },
+  { href: "/admin/drivers/vetting", label: "Vetting", Icon: ShieldCheck },
+  { href: "/admin/drivers/all", label: "Drivers", Icon: Truck, also: ["/admin/drivers/file", "/admin/drivers/audit"] },
   { href: "/admin/drivers/trips", label: "Trips", Icon: Calendar },
-  { href: "/admin/drivers/trips/scheduled", label: "Scheduled Trips", Icon: Calendar },
-  { href: "/admin/drivers/invoices", label: "Invoices", Icon: FileText },
-  { href: "/admin/drivers/paid", label: "Paid", Icon: Wallet },
-  { href: "/admin/drivers/revenues", label: "Revenues", Icon: LineChart },
-  { href: "/admin/drivers/referrals", label: "Referrals", Icon: UserPlus },
-  { href: "/admin/drivers/bonuses", label: "Bonuses", Icon: Award },
-  { href: "/admin/drivers/levels", label: "Levels", Icon: Trophy },
-  { href: "/admin/drivers/reminders", label: "Reminders", Icon: Bell },
-  { href: "/admin/drivers/stats", label: "Stats", Icon: BarChart3 },
-  { href: "/admin/drivers/activities", label: "All Activities", Icon: Activity },
+  { href: "/admin/drivers/trips/scheduled", label: "Scheduled trips", Icon: CalendarRange },
+  { href: "/admin/drivers/invoices", label: "Payouts", Icon: Wallet, also: ["/admin/drivers/paid", "/admin/drivers/revenues"] },
+  { href: "/admin/drivers/levels", label: "Rewards", Icon: Trophy, also: ["/admin/drivers/bonuses", "/admin/drivers/referrals"] },
+  { href: "/admin/drivers/reminders", label: "Notices", Icon: Bell },
 ];
 
 const groupStayDetails: Item[] = [
@@ -298,7 +336,10 @@ const nrmsDetails: Item[] = [
 const salesDetails: Item[] = [
   { href: "/admin/sales/partners", label: "Sales partners", Icon: Users },
   { href: "/admin/sales", label: "Conversion review", Icon: ShieldCheck },
+  { href: "/admin/sales/teams", label: "Team health", Icon: Trophy },
+  { href: "/admin/sales/leaderboard", label: "Leaderboard", Icon: Trophy },
   { href: "/admin/sales/finance", label: "Finance", Icon: Wallet },
+  { href: "/admin/sales/agency", label: "Agency Desk", Icon: Briefcase },
   { href: "/admin/sales/materials", label: "Learning materials", Icon: FileText },
 ];
 
@@ -340,6 +381,7 @@ const managementDetails: Item[] = [
 export const ADMIN_NAV_PAGES: Array<{ href: string; label: string; section: string }> = [
   { href: "/admin/home", label: "Home", section: "Pages" },
   { href: "/admin/finance", label: "All Revenue", section: "Pages" },
+  { href: "/admin/channels", label: "Channels", section: "Pages" },
   { href: "/admin/expenses", label: "Expenses", section: "Pages" },
   { href: "/admin/action-center", label: "Action Center", section: "Pages" },
   { href: "/admin/disbursements", label: "Disbursements", section: "Pages" },
@@ -348,6 +390,8 @@ export const ADMIN_NAV_PAGES: Array<{ href: string; label: string; section: stri
     ["Drivers", driverDetails],
     ["Users", userDetails],
     ["Group Stay", groupStayDetails],
+    ["Long Stay", longStayDetails],
+    ["Event hire", eventHireDetails],
     ["No4P Agents", agentsDetails],
     ["NRMS", nrmsDetails],
     ["Sales partners", salesDetails],
@@ -370,16 +414,23 @@ export default function AdminNav({ variant = "light", collapsed = false }: { var
   const [agentsOpen, setAgentsOpen] = useState(false);
   const twigaWaiting = useTwigaQueueCount();
   const nav = useAdminNavCounts();
+  const ownerQueueCount = nav?.listings ?? 0;
+  const longStayQueueCount = (nav?.tenantIds ?? 0) + (nav?.longStays ?? 0) + (nav?.inspections ?? 0) + (nav?.enquiries ?? 0) + (nav?.longStayRequests ?? 0);
+  const [longStayOpen, setLongStayOpen] = useState(false);
   const badges: Record<string, number> = {
     "/admin/agents/ai": twigaWaiting,
     "/admin/properties/previews": nav?.listings ?? 0,
+    "/admin/long-stay/requests": nav?.longStayRequests ?? 0,
+    "/admin/long-stay/tenants": nav?.tenantIds ?? 0,
+    "/admin/long-stay/tenancies": nav?.longStays ?? 0,
+    "/admin/long-stay/inspections": nav?.inspections ?? 0,
+    "/admin/long-stay/enquiries": nav?.enquiries ?? 0,
     "/admin/payments": nav?.payouts ?? 0,
     "/admin/group-stays/requests": nav?.groupStays ?? 0,
     "/admin/cancellations": nav?.cancellations ?? 0,
   };
   const [cancellationsOpen, setCancellationsOpen] = useState(false);
   const [nrmsOpen, setNrmsOpen] = useState(false);
-  const [salesOpen, setSalesOpen] = useState(false);
 
   const activeSection = (() => {
     if (!path) return null;
@@ -390,6 +441,8 @@ export default function AdminNav({ variant = "light", collapsed = false }: { var
     if (path.startsWith("/admin/drivers")) return "Drivers";
     if (path.startsWith("/admin/users")) return "Users";
     if (path.startsWith("/admin/group-stays")) return "Group Stay";
+    if (path === "/admin/event-hire" || path.startsWith("/admin/event-hire/")) return "Event hire";
+    if (path === "/admin/long-stay" || path.startsWith("/admin/long-stay/")) return "Long Stay";
     if (path.startsWith("/admin/agents")) return "No4P Agents";
     if (path.startsWith("/admin/cancellations")) return "Cancellations";
     if (path.startsWith("/admin/observability")) return "Management";
@@ -437,12 +490,14 @@ export default function AdminNav({ variant = "light", collapsed = false }: { var
     );
   };
 
-  const GroupHeader = ({ title }: { title: string }) => {
-    if (collapsed) return null;
+  const GroupHeader = ({ title, waiting = 0 }: { title: string; waiting?: number }) => {
+    if (collapsed) return dark ? <span className="mx-auto my-2 block h-px w-6 bg-white/10" aria-hidden /> : null;
     if (dark) {
       return (
-        <p className="mb-1.5 mt-2 px-2.5 text-[9px] font-bold uppercase tracking-[0.18em] text-emerald-100/45">
-          {title}
+        <p className="mb-1.5 mt-3 flex items-center gap-2 px-2.5 text-[9px] font-bold uppercase tracking-[0.18em] text-emerald-100/45 first:mt-1">
+          <span>{title}</span>
+          <span className="h-px flex-1 bg-white/[0.07]" aria-hidden />
+          {waiting > 0 ? <span className="normal-case tracking-normal text-[10px] font-semibold text-amber-200/80">{waiting} waiting</span> : null}
         </p>
       );
     }
@@ -469,7 +524,6 @@ export default function AdminNav({ variant = "light", collapsed = false }: { var
     const isAgents = path.startsWith("/admin/agents");
     const isCancellations = path.startsWith("/admin/cancellations");
     const isNrms = path.startsWith("/admin/nrms");
-    const isSales = path.startsWith("/admin/sales");
     // Owner (admin) mini-sidebar: open when on /admin (owners dashboard) or admin child routes
     // but NOT on /admin/home (which is the admin , not owners)
     const isAdminChildRoute = (path === "/admin" ||
@@ -489,6 +543,8 @@ export default function AdminNav({ variant = "light", collapsed = false }: { var
     // Group Stay mini-sidebar: open when on group stay routes
     if (isGroupStay) setGroupStayOpen(true);
     else setGroupStayOpen(false);
+    // Long Stay mini-sidebar
+    setLongStayOpen(path === "/admin/long-stay" || path.startsWith("/admin/long-stay/"));
     // Agents mini-sidebar: open when on agents routes
     if (isAgents) setAgentsOpen(true);
     else setAgentsOpen(false);
@@ -498,7 +554,6 @@ export default function AdminNav({ variant = "light", collapsed = false }: { var
     // NRMS mini-sidebar
     if (isNrms) setNrmsOpen(true);
     else setNrmsOpen(false);
-    setSalesOpen(isSales);
     // Visual chevrons for Users
     setUsersOpen(isUsers);
   }, [path]);
@@ -536,7 +591,7 @@ export default function AdminNav({ variant = "light", collapsed = false }: { var
               // disabled, so a <button> with no background falls back to the UA
               // default (light grey) and hides the label.
               : "border-transparent bg-transparent text-emerald-50/65 hover:border-white/5 hover:bg-white/[0.07] hover:text-white"}`
-            : `group relative w-full flex items-center justify-center rounded-2xl p-3 text-sm font-medium border transition-colors duration-200 focus:outline-none focus-visible:ring-2
+            : `group relative w-full flex items-center justify-center rounded-lg p-3 text-sm font-medium border transition-colors duration-200 focus:outline-none focus-visible:ring-2
               text-[#02665e] bg-white/70 border-[#02665e]/10
               ${active
                 ? "bg-[#02665e]/6 border-[#02665e]/25"
@@ -545,11 +600,11 @@ export default function AdminNav({ variant = "light", collapsed = false }: { var
         >
           {dark && active ? <ActiveNotch /> : null}
           {dark ? (
-            <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-md transition ${active ? "bg-emerald-300/15 text-emerald-200 shadow-[0_0_14px_rgba(110,231,183,0.22)]" : "bg-white/[0.04] group-hover:bg-white/[0.08]"}`}>
+            <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-md transition ${active ? "bg-emerald-300/15 text-emerald-200 shadow-[0_0_14px_rgba(110,231,183,0.22)] duration-200 group-hover:scale-110" : "bg-white/[0.04] duration-200 group-hover:scale-110 group-hover:bg-white/[0.1] group-hover:text-emerald-100"}`}>
               <Icon className="h-3.5 w-3.5" aria-hidden />
             </span>
           ) : (
-            <span className={`grid place-items-center rounded-xl h-12 w-12 border ${active ? "bg-[#02665e]/10 border-[#02665e]/20" : "bg-[#02665e]/5 border-[#02665e]/10"}`}>
+            <span className={`grid place-items-center rounded-md h-12 w-12 border ${active ? "bg-[#02665e]/10 border-[#02665e]/20" : "bg-[#02665e]/5 border-[#02665e]/10"}`}>
               <Icon className="h-6 w-6 text-[#02665e]" aria-hidden />
             </span>
           )}
@@ -566,14 +621,14 @@ export default function AdminNav({ variant = "light", collapsed = false }: { var
         onClick={onClick}
         title={label}
         className={dark
-          ? `group relative w-full appearance-none flex min-h-9 items-center justify-between gap-2.5 rounded-lg border px-2.5 text-[13px] font-semibold transition focus:outline-none focus-visible:ring-2 focus-visible:ring-white/20
+          ? `group relative w-full appearance-none flex min-h-9 items-center justify-between gap-2.5 rounded-lg border px-2.5 text-[13px] font-semibold transition-all duration-200 ease-out focus:outline-none focus-visible:ring-2 focus-visible:ring-white/20
             ${active
               ? "border-transparent bg-transparent bg-gradient-to-r from-emerald-300/[0.16] via-emerald-300/[0.04] to-transparent text-white"
               // bg-transparent is required, not redundant: Tailwind preflight is
               // disabled, so a <button> with no background falls back to the UA
               // default (light grey) and hides the label.
               : "border-transparent bg-transparent text-emerald-50/65 hover:border-white/5 hover:bg-white/[0.07] hover:text-white"}`
-          : `group w-full flex items-center justify-between gap-3 rounded-2xl px-4 py-3 text-sm font-semibold border transition-colors duration-200 focus:outline-none focus-visible:ring-2
+          : `group w-full flex items-center justify-between gap-3 rounded-lg px-4 py-3 text-sm font-semibold border transition-colors duration-200 focus:outline-none focus-visible:ring-2
             text-[#02665e] bg-white/90 border-[#02665e]/10 shadow-sm
             ${active
               ? "bg-[#02665e]/6 border-[#02665e]/25"
@@ -583,15 +638,15 @@ export default function AdminNav({ variant = "light", collapsed = false }: { var
         <span className={`flex min-w-0 items-center ${dark ? "gap-2.5" : "gap-3"}`}>
           {dark && active ? <ActiveNotch /> : null}
           {dark ? (
-            <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-md transition ${active ? "bg-emerald-300/15 text-emerald-200 shadow-[0_0_14px_rgba(110,231,183,0.22)]" : "bg-white/[0.04] group-hover:bg-white/[0.08]"}`}>
+            <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-md transition ${active ? "bg-emerald-300/15 text-emerald-200 shadow-[0_0_14px_rgba(110,231,183,0.22)] duration-200 group-hover:scale-110" : "bg-white/[0.04] duration-200 group-hover:scale-110 group-hover:bg-white/[0.1] group-hover:text-emerald-100"}`}>
               <Icon className="h-3.5 w-3.5" aria-hidden />
             </span>
           ) : (
-            <span className={`grid place-items-center rounded-xl h-9 w-9 border ${active ? "bg-[#02665e]/10 border-[#02665e]/20" : "bg-[#02665e]/5 border-[#02665e]/10"}`}>
+            <span className={`grid place-items-center rounded-md h-9 w-9 border ${active ? "bg-[#02665e]/10 border-[#02665e]/20" : "bg-[#02665e]/5 border-[#02665e]/10"}`}>
               <Icon className="h-4 w-4 text-[#02665e]" aria-hidden />
             </span>
           )}
-          <span className="flex min-w-0 flex-col items-start text-left">
+          <span className="flex min-w-0 flex-col items-start text-left transition-transform duration-200 ease-out group-hover:translate-x-0.5">
             <span className="truncate whitespace-nowrap">{label}</span>
             {dark && isOpen && pages > 0 ? (
               <span className="truncate text-[10px] font-medium leading-tight text-emerald-100/45">
@@ -604,10 +659,12 @@ export default function AdminNav({ variant = "light", collapsed = false }: { var
         <span className="flex shrink-0 items-center gap-2">
           {/* Folded group: the waiting count rides on the header. Open: the sub-item shows it. */}
           {!isOpen && <CountBadge count={badge} dark={dark} />}
-          {isOpen ? (
-            <ChevronDown className={dark ? "h-3.5 w-3.5 shrink-0 opacity-50" : `h-4 w-4 text-[#02665e] ${active ? "opacity-90" : "opacity-70"}`} aria-hidden />
+          {dark ? (
+            <ChevronRight className={`h-3.5 w-3.5 shrink-0 transition-transform duration-300 ease-out ${isOpen ? "rotate-90 opacity-80" : "opacity-45 group-hover:translate-x-0.5 group-hover:opacity-80"}`} aria-hidden />
+          ) : isOpen ? (
+            <ChevronDown className={`h-4 w-4 text-[#02665e] ${active ? "opacity-90" : "opacity-70"}`} aria-hidden />
           ) : (
-            <ChevronRight className={dark ? "h-3.5 w-3.5 shrink-0 opacity-50" : `h-4 w-4 text-[#02665e] ${active ? "opacity-90" : "opacity-70"}`} aria-hidden />
+            <ChevronRight className={`h-4 w-4 text-[#02665e] ${active ? "opacity-90" : "opacity-70"}`} aria-hidden />
           )}
         </span>
       </button>
@@ -637,8 +694,8 @@ export default function AdminNav({ variant = "light", collapsed = false }: { var
         <div className="mt-2">
           <SectionHeader title={title} active={active} />
           <div className="mt-2 space-y-2">
-            {items.map(({ href, label, Icon }) => (
-              <Item key={href} href={href} label={label} Icon={Icon} isSubItem collapsed={collapsed} path={path} variant={variant} badge={badges[href] ?? 0} exact={items.some((o) => o.href !== href && o.href.startsWith(href + "/"))} />
+            {items.map(({ href, label, Icon, also }) => (
+              <Item key={href} href={href} label={label} Icon={Icon} isSubItem collapsed={collapsed} path={path} variant={variant} badge={badges[href] ?? 0} also={also} exact={items.some((o) => o.href !== href && o.href.startsWith(href + "/"))} />
             ))}
           </div>
         </div>
@@ -654,8 +711,10 @@ export default function AdminNav({ variant = "light", collapsed = false }: { var
       >
         <div className="min-h-0 overflow-hidden">
           <div className="mb-1 ml-[1.35rem] mt-1 space-y-0.5 border-0 border-l border-solid border-white/10 pl-2.5">
-            {items.map(({ href, label, Icon }) => (
-              <Item key={href} href={href} label={label} Icon={Icon} isSubItem collapsed={collapsed} path={path} variant={variant} badge={badges[href] ?? 0} exact={items.some((o) => o.href !== href && o.href.startsWith(href + "/"))} />
+            {items.map(({ href, label, Icon, also }, i) => (
+              <div key={href} className={open ? "sb-in" : undefined} style={open ? { animationDelay: `${40 + i * 30}ms` } : undefined}>
+                <Item href={href} label={label} Icon={Icon} isSubItem collapsed={collapsed} path={path} variant={variant} badge={badges[href] ?? 0} also={also} exact={items.some((o) => o.href !== href && o.href.startsWith(href + "/"))} />
+              </div>
             ))}
           </div>
         </div>
@@ -671,11 +730,12 @@ export default function AdminNav({ variant = "light", collapsed = false }: { var
           // transparent or it paints a second panel inside the green rail.
           // h-full lets the nav scroll internally while the footer stays pinned.
           ? "flex h-full min-h-0 flex-col"
-          : `rounded-3xl border border-[#02665e]/10 shadow-[0_12px_30px_rgba(2,102,94,0.08)] ${collapsed ? "p-2 bg-gradient-to-b from-white via-white to-[#02665e]/[0.09]" : "p-3 bg-white"}`
+          : `rounded-lg border border-[#02665e]/10 shadow-[0_12px_30px_rgba(2,102,94,0.08)] ${collapsed ? "p-2 bg-gradient-to-b from-white via-white to-[#02665e]/[0.09]" : "p-3 bg-white"}`
       }
     >
+      {dark ? <style>{SIDEBAR_MOTION_CSS}</style> : null}
       <div className={dark ? "sidebar-scroll min-h-0 flex-1 space-y-0.5 overflow-y-auto" : `space-y-2 ${collapsed ? "space-y-1" : ""}`}>
-        <GroupHeader title="PAGES" />
+        <GroupHeader title="PAGES" waiting={(nav?.payouts ?? 0) + ownerQueueCount + (nav?.trips ?? 0)} />
 
         {/* Home */}
         <Item href="/admin/home" label="Home" Icon={Home} collapsed={collapsed} path={path} variant={variant} />
@@ -683,8 +743,17 @@ export default function AdminNav({ variant = "light", collapsed = false }: { var
         {/* Platform-wide revenue across every stream; not owner-specific, so it stands at the top. */}
         <Item href="/admin/finance" label="All Revenue" Icon={TrendingUp} exact collapsed={collapsed} path={path} variant={variant} />
 
+        {/* Which marketing channel brought each booking, and what it earned. */}
+        <Item href="/admin/channels" label="Channels" Icon={BarChart3} collapsed={collapsed} path={path} variant={variant} />
+
         {/* NoLSAF's own costs; turns All Revenue into a contribution and net margin. */}
         <Item href="/admin/expenses" label="Expenses" Icon={Receipt} collapsed={collapsed} path={path} variant={variant} />
+
+        {/* Sales partners, teams and their payouts: a self-contained workspace like Expenses. */}
+        <Item href="/admin/sales/partners" label="Sales partners" Icon={Briefcase} collapsed={collapsed} path={path} variant={variant} />
+
+        {/* Event hire: a self-contained workspace like Sales (opens its own page), so it sits beside it. */}
+        <Item href="/admin/event-hire" label="Event hire" Icon={PartyPopper} collapsed={collapsed} path={path} variant={variant} />
 
         {/* Unified business operations queue; specialist workflows remain in their existing sections. */}
         <Item href="/admin/action-center" label="Action Center" Icon={AlertTriangle} collapsed={collapsed} path={path} variant={variant} />
@@ -696,9 +765,9 @@ export default function AdminNav({ variant = "light", collapsed = false }: { var
 
         {/* Admin/Owners */}
         {collapsed ? (
-          <Item href="/admin" label="Owners" Icon={Building2} collapsed={collapsed} path={path} variant={variant} badge={nav?.listings ?? 0} />
+          <Item href="/admin" label="Owners" Icon={Building2} collapsed={collapsed} path={path} variant={variant} badge={ownerQueueCount} />
         ) : (
-          <div className={dark && adminOpen ? "rounded-xl bg-white/[0.035] p-1 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.06)] transition-colors" : undefined}>
+          <div className={dark && adminOpen ? "rounded-md bg-white/[0.035] p-1 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.06)] transition-colors" : undefined}>
             <CollapsibleButton 
               label="Owners" 
               Icon={Building2} 
@@ -706,7 +775,7 @@ export default function AdminNav({ variant = "light", collapsed = false }: { var
               onClick={() => setAdminOpen(v => !v)}
               collapsed={collapsed}
               active={activeSection === "Owners"}
-              badge={nav?.listings ?? 0}
+              badge={ownerQueueCount}
               pages={adminDetails.length}
             />
             <NestedGroup open={adminOpen} title="Owners" active={activeSection === "Owners"} items={adminDetails} />
@@ -717,7 +786,7 @@ export default function AdminNav({ variant = "light", collapsed = false }: { var
         {collapsed ? (
           <Item href="/admin/drivers" label="Drivers" Icon={Truck} collapsed={collapsed} path={path} variant={variant} badge={nav?.trips ?? 0} />
         ) : (
-          <div className={dark && driverOpen ? "rounded-xl bg-white/[0.035] p-1 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.06)] transition-colors" : undefined}>
+          <div className={dark && driverOpen ? "rounded-md bg-white/[0.035] p-1 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.06)] transition-colors" : undefined}>
             <CollapsibleButton 
               label="Drivers" 
               Icon={Truck} 
@@ -736,7 +805,7 @@ export default function AdminNav({ variant = "light", collapsed = false }: { var
         {collapsed ? (
           <Item href="/admin/users" label="Users" Icon={Users} collapsed={collapsed} path={path} variant={variant} />
         ) : (
-          <div className={dark && usersOpen ? "rounded-xl bg-white/[0.035] p-1 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.06)] transition-colors" : undefined}>
+          <div className={dark && usersOpen ? "rounded-md bg-white/[0.035] p-1 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.06)] transition-colors" : undefined}>
             <CollapsibleButton 
               label="Users" 
               Icon={Users} 
@@ -750,13 +819,13 @@ export default function AdminNav({ variant = "light", collapsed = false }: { var
           </div>
         )}
 
-        <GroupHeader title="PROGRAMS" />
+        <GroupHeader title="PROGRAMS" waiting={(nav?.groupStays ?? 0) + longStayQueueCount + twigaWaiting} />
 
         {/* Group Stay */}
         {collapsed ? (
           <Item href="/admin/group-stays" label="Group Stay" Icon={Users} collapsed={collapsed} path={path} variant={variant} badge={nav?.groupStays ?? 0} />
         ) : (
-          <div className={dark && groupStayOpen ? "rounded-xl bg-white/[0.035] p-1 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.06)] transition-colors" : undefined}>
+          <div className={dark && groupStayOpen ? "rounded-md bg-white/[0.035] p-1 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.06)] transition-colors" : undefined}>
             <CollapsibleButton 
               label="Group Stay" 
               Icon={Users} 
@@ -771,11 +840,30 @@ export default function AdminNav({ variant = "light", collapsed = false }: { var
           </div>
         )}
 
+        {/* Long Stay */}
+        {collapsed ? (
+          <Item href="/admin/long-stay" label="Long Stay" Icon={CalendarRange} collapsed={collapsed} path={path} variant={variant} badge={longStayQueueCount} />
+        ) : (
+          <div className={dark && longStayOpen ? "rounded-md bg-white/[0.035] p-1 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.06)] transition-colors" : undefined}>
+            <CollapsibleButton
+              label="Long Stay"
+              Icon={CalendarRange}
+              isOpen={longStayOpen}
+              onClick={() => setLongStayOpen(v => !v)}
+              collapsed={collapsed}
+              active={activeSection === "Long Stay"}
+              badge={longStayQueueCount}
+              pages={longStayDetails.length}
+            />
+            <NestedGroup open={longStayOpen} title="Long Stay" active={activeSection === "Long Stay"} items={longStayDetails} />
+          </div>
+        )}
+
         {/* Agents */}
         {collapsed ? (
           <Item href="/admin/agents/dashboard" label="No4P Agents" Icon={Bot} collapsed={collapsed} path={path} variant={variant} badge={twigaWaiting} />
         ) : (
-          <div className={dark && agentsOpen ? "rounded-xl bg-white/[0.035] p-1 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.06)] transition-colors" : undefined}>
+          <div className={dark && agentsOpen ? "rounded-md bg-white/[0.035] p-1 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.06)] transition-colors" : undefined}>
             <CollapsibleButton 
               label="No4P Agents" 
               Icon={Bot} 
@@ -794,7 +882,7 @@ export default function AdminNav({ variant = "light", collapsed = false }: { var
         {collapsed ? (
           <Item href="/admin/nrms" label="NRMS" Icon={Hotel} collapsed={collapsed} path={path} variant={variant} />
         ) : (
-          <div className={dark && nrmsOpen ? "rounded-xl bg-white/[0.035] p-1 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.06)] transition-colors" : undefined}>
+          <div className={dark && nrmsOpen ? "rounded-md bg-white/[0.035] p-1 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.06)] transition-colors" : undefined}>
             <CollapsibleButton
               label="NRMS"
               Icon={Hotel}
@@ -808,31 +896,14 @@ export default function AdminNav({ variant = "light", collapsed = false }: { var
           </div>
         )}
 
-        {/* Sales partners */}
-        {collapsed ? (
-          <Item href="/admin/sales" label="Sales partners" Icon={Briefcase} collapsed={collapsed} path={path} variant={variant} />
-        ) : (
-          <div className={dark && salesOpen ? "rounded-xl bg-white/[0.035] p-1 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.06)] transition-colors" : undefined}>
-            <CollapsibleButton
-              label="Sales partners"
-              Icon={Briefcase}
-              isOpen={salesOpen}
-              onClick={() => setSalesOpen((value) => !value)}
-              collapsed={collapsed}
-              active={activeSection === "Sales"}
-              pages={salesDetails.length}
-            />
-            <NestedGroup open={salesOpen} title="Sales partners" active={activeSection === "Sales"} items={salesDetails} />
-          </div>
-        )}
 
-        <GroupHeader title="ADMIN" />
+        <GroupHeader title="ADMIN" waiting={nav?.cancellations ?? 0} />
 
         {/* Cancellations */}
         {collapsed ? (
           <Item href="/admin/cancellations" label="Cancellations" Icon={Ban} collapsed={collapsed} path={path} variant={variant} badge={nav?.cancellations ?? 0} />
         ) : (
-          <div className={dark && cancellationsOpen ? "rounded-xl bg-white/[0.035] p-1 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.06)] transition-colors" : undefined}>
+          <div className={dark && cancellationsOpen ? "rounded-md bg-white/[0.035] p-1 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.06)] transition-colors" : undefined}>
             <CollapsibleButton 
               label="Cancellations" 
               Icon={Ban} 
@@ -851,7 +922,7 @@ export default function AdminNav({ variant = "light", collapsed = false }: { var
         {collapsed ? (
           <Item href="/admin/management" label="Management" Icon={Settings} collapsed={collapsed} path={path} variant={variant} />
         ) : (
-          <div className={dark && managementOpen ? "rounded-xl bg-white/[0.035] p-1 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.06)] transition-colors" : undefined}>
+          <div className={dark && managementOpen ? "rounded-md bg-white/[0.035] p-1 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.06)] transition-colors" : undefined}>
             <CollapsibleButton 
               label="Management" 
               Icon={Settings} 
@@ -875,11 +946,14 @@ export default function AdminNav({ variant = "light", collapsed = false }: { var
           <button
             type="button"
             onClick={() => window.dispatchEvent(new Event("toggle-admin-sidebar"))}
-            className={`hidden h-8 w-8 cursor-pointer appearance-none items-center justify-center rounded-lg border border-solid border-white/[0.06] bg-white/[0.05] text-emerald-100/60 transition hover:bg-white/10 hover:text-white md:flex ${collapsed ? "mx-auto" : "ml-auto"}`}
+            className={`group hidden h-8 cursor-pointer appearance-none items-center gap-2 rounded-lg border border-solid border-white/[0.06] bg-white/[0.05] text-[12px] font-semibold text-emerald-100/60 transition-all duration-200 [font-family:inherit] hover:border-white/10 hover:bg-white/10 hover:text-white md:flex ${collapsed ? "mx-auto w-8 justify-center" : "w-full justify-between px-2.5"}`}
             aria-label={collapsed ? "Expand admin sidebar" : "Collapse admin sidebar"}
             title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
           >
-            {collapsed ? <ChevronRight className="h-4 w-4" aria-hidden /> : <ChevronLeft className="h-4 w-4" aria-hidden />}
+            {collapsed ? null : <span>Collapse</span>}
+            {collapsed
+              ? <ChevronRight className="h-4 w-4 transition-transform duration-200 group-hover:translate-x-0.5" aria-hidden />
+              : <ChevronLeft className="h-4 w-4 transition-transform duration-200 group-hover:-translate-x-0.5" aria-hidden />}
           </button>
         </div>
       )}

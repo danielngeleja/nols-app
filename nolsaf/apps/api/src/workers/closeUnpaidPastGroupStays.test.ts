@@ -8,17 +8,21 @@ const mocks = vi.hoisted(() => ({
   messageCreate: vi.fn(),
   notifyUser: vi.fn(),
 }));
-vi.mock("@nolsaf/prisma", () => ({
-  prisma: {
+vi.mock("@nolsaf/prisma", () => {
+  const db = {
     groupBooking: { findMany: mocks.findMany, updateMany: mocks.updateMany },
     propertyAvailabilityBlock: { deleteMany: mocks.blockDelete },
     groupBookingClaim: { updateMany: mocks.claimUpdate },
     groupBookingMessage: { create: mocks.messageCreate },
-  },
-}));
+  };
+  return { prisma: { ...db, $transaction: async (run: (tx: typeof db) => unknown) => run(db) } };
+});
 vi.mock("../lib/notifications.js", () => ({ notifyUser: mocks.notifyUser }));
+vi.mock("../lib/salesAgencyGroups.js", () => ({ notifyAgencyPartnerAboutGroup: vi.fn() }));
 
 import { closeUnpaidPastGroupStays, shouldCloseUnpaidStay, startOfEatDay } from "./closeUnpaidPastGroupStays.js";
+import { expireGroupBookingDeposits } from "./expireGroupBookingDeposits.js";
+import { groupStayCustomerStatus } from "../lib/groupStayExpiry.js";
 
 // 10:00 EAT on 9 October 2026.
 const NOW = new Date("2026-10-09T07:00:00Z");
@@ -62,13 +66,21 @@ describe("closing unpaid group stays whose dates passed", () => {
     expect(shouldCloseUnpaidStay({ ...paying, updatedAt: new Date("2026-10-09T04:00:00Z") }, NOW)).toBe(true);
   });
 
+  it("shows elapsed deposit windows as expired at the deadline without waiting for the worker", () => {
+    const offer = { ...base, checkIn: null, depositDueAt: NOW };
+    expect(groupStayCustomerStatus(offer, new Date(NOW.getTime() - 1))).toBe("AWAITING_DEPOSIT");
+    expect(groupStayCustomerStatus(offer, NOW)).toBe("EXPIRED");
+    expect(groupStayCustomerStatus({ ...offer, depositPaid: true }, NOW)).toBe("AWAITING_DEPOSIT");
+    expect(shouldCloseUnpaidStay({ ...base, depositDueAt: NOW }, NOW)).toBe(false);
+  });
+
   it("cancels, frees the dates, closes offers and tells both sides", async () => {
     mocks.findMany.mockResolvedValue([{ ...base, id: 41, userId: 5, assignedOwnerId: 9, confirmedPropertyId: 3, toRegion: "Dar es Salaam", toDistrict: null }]);
     mocks.updateMany.mockResolvedValue({ count: 1 });
 
     await expect(closeUnpaidPastGroupStays(NOW)).resolves.toBe(1);
     expect(mocks.updateMany).toHaveBeenCalledWith({
-      where: { id: 41, status: { in: ["PENDING", "AWAITING_DEPOSIT"] }, depositPaid: false },
+      where: { id: 41, status: "AWAITING_DEPOSIT", depositPaid: false, updatedAt: base.updatedAt },
       data: expect.objectContaining({ status: "CANCELED", canceledAt: NOW, isOpenForClaims: false }),
     });
     expect(mocks.blockDelete).toHaveBeenCalledWith({ where: { propertyId: 3, source: "GROUP_STAY", notes: "Reserved for group stay request #41" } });
@@ -83,5 +95,27 @@ describe("closing unpaid group stays whose dates passed", () => {
     await expect(closeUnpaidPastGroupStays(NOW)).resolves.toBe(0);
     expect(mocks.blockDelete).not.toHaveBeenCalled();
     expect(mocks.notifyUser).not.toHaveBeenCalled();
+  });
+
+  it("expires a deposit offer and releases its hold only after the guarded transition", async () => {
+    const offer = { ...base, id: 41, userId: 5, assignedOwnerId: 9, confirmedPropertyId: 3, depositDueAt: NOW };
+    mocks.findMany.mockResolvedValue([offer]);
+    mocks.updateMany.mockResolvedValueOnce({ count: 1 }).mockResolvedValueOnce({ count: 0 });
+
+    await expireGroupBookingDeposits(NOW);
+    await expireGroupBookingDeposits(NOW);
+
+    expect(mocks.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({
+        depositDueAt: { lte: NOW },
+        OR: [{ paymentRef: null, checkoutSessionId: null }, { updatedAt: { lte: new Date(NOW.getTime() - 2 * 60 * 60 * 1000) } }],
+      }),
+    }));
+    expect(mocks.updateMany).toHaveBeenCalledWith({
+      where: { id: 41, status: "AWAITING_DEPOSIT", depositPaid: false, depositDueAt: { lte: NOW }, updatedAt: base.updatedAt },
+      data: { status: "EXPIRED", isOpenForClaims: false },
+    });
+    expect(mocks.blockDelete).toHaveBeenCalledTimes(1);
+    expect(mocks.notifyUser).toHaveBeenCalledTimes(2);
   });
 });

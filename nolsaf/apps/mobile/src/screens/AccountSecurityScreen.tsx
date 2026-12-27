@@ -27,6 +27,7 @@ import { PasswordPanel } from "../auth/PasswordPanel";
 import { TwoStepPanel } from "../auth/TwoStepPanel";
 import { PasskeysPanel } from "../auth/PasskeysPanel";
 import { AppLockPanel } from "../lock/AppLockPanel";
+import { useSecureScreen } from "../lib/secureScreen";
 import { RootStackParamList } from "../navigation/types";
 import { colors, radius, shadows, spacing } from "../theme";
 
@@ -86,6 +87,7 @@ function currentSessionId(token?: string | null) {
 
 export function AccountSecurityScreen({ route, navigation }: Props) {
   const mode = route.params.mode;
+  useSecureScreen(mode === "2fa");
   return (
     <SafeScreen contentStyle={styles.screen}>
       <AppStack gap={4}>

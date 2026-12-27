@@ -18,8 +18,13 @@ import { prisma } from "@nolsaf/prisma";
 // Value import, not `import type`: confirmedCustomerPayment constructs a
 // Prisma.Decimal at runtime when an invoice has no settled payment events.
 import { Prisma } from "@prisma/client";
-import { isAdvanceRow, loadAdvanceTotalsFor } from "../../lib/tourPayouts.js";
-import { ADVANCE_MAX_PERCENT, balanceAfterAdvances } from "../../lib/tourPayoutPolicy.js";
+import { isAdvanceRow, loadAdvanceTotalsFor, loadOperatorStanding } from "../../lib/tourPayouts.js";
+import { checkAdvanceExposure } from "../../lib/tourPayoutControls.js";
+import { balanceAfterAdvances, tourPayoutPolicyAt } from "../../lib/tourPayoutPolicy.js";
+import { quoteBalanceWithRecovery } from "../../lib/tourRecoveryOffset.js";
+import { guestCheckInAlertAccepted } from "../../lib/checkInConfirmationSms.js";
+import { tenancyPayoutSource } from "../../lib/longStay/payout.js";
+import { eligibleEventTransfer } from "../../lib/eventHireBookings.js";
 
 /**
  * TOUR_BOOKING pays a tour's balance after the trip; TOUR_ADVANCE pays one
@@ -27,7 +32,8 @@ import { ADVANCE_MAX_PERCENT, balanceAfterAdvances } from "../../lib/tourPayoutP
  * the advance its own source lets a booking carry two disbursements without
  * breaking the "one live payout per source" guarantee (activeSourceKey).
  */
-export type PayoutSourceType = "OWNER_INVOICE" | "TOUR_BOOKING" | "TOUR_ADVANCE" | "DRIVER_TRIP" | "SALES_PAYOUT";
+/** TENANCY pays a long-stay landlord the first month less commission (lib/longStay/payout.ts). */
+export type PayoutSourceType = "OWNER_INVOICE" | "OWNER_WITHDRAWAL" | "TOUR_BOOKING" | "TOUR_ADVANCE" | "DRIVER_TRIP" | "SALES_PAYOUT" | "TENANCY" | "EVENT_HIRE";
 
 export class PayoutIneligibleError extends Error {
   constructor(
@@ -37,6 +43,18 @@ export class PayoutIneligibleError extends Error {
   ) {
     super(`Payout source ${sourceType}:${sourceId} is not eligible: ${reason}`);
     this.name = "PayoutIneligibleError";
+  }
+}
+
+/**
+ * The operator's unpaid recoveries absorb this whole balance, so there is no
+ * money to send. Approving the balance settles it as an offset instead
+ * (settleBalanceByRecoveryOffset in lib/tourRecoveryOffset.ts).
+ */
+export class BalanceFullyOffsetError extends PayoutIneligibleError {
+  constructor(sourceId: number, readonly grossBalance: number) {
+    super("TOUR_BOOKING", sourceId, `the whole balance of ${grossBalance} settles the operator's unpaid recovery; approving it applies the offset and no money is sent`);
+    this.name = "BalanceFullyOffsetError";
   }
 }
 
@@ -144,6 +162,8 @@ export async function confirmedCustomerPaymentForBooking(
 }
 
 async function loadOwnerInvoice(sourceId: number): Promise<EligiblePayoutSource> {
+  const partial = await prisma.payoutWithdrawalAllocation.findFirst({ where: { invoiceId: sourceId, cancelledAt: null }, select: { id: true } });
+  if (partial) throw new PayoutIneligibleError("OWNER_INVOICE", sourceId, "this invoice already has an amount-based withdrawal; the full invoice cannot also be paid");
   const invoice = await prisma.invoice.findUnique({
     where: { id: sourceId },
     select: { id: true, ownerId: true, bookingId: true, status: true, netPayable: true, total: true },
@@ -213,6 +233,85 @@ async function loadOwnerInvoice(sourceId: number): Promise<EligiblePayoutSource>
   };
 }
 
+async function loadOwnerWithdrawal(sourceId: number): Promise<EligiblePayoutSource> {
+  const challenge = await prisma.payoutWithdrawalChallenge.findUnique({
+    where: { id: sourceId }, include: { allocations: { where: { cancelledAt: null } } },
+  });
+  if (!challenge || challenge.planVersion !== 2 || !challenge.usedAt ||
+    !["PROCESSING", "DONE"].includes(challenge.handoffStatus ?? "") || !challenge.allocations.length ||
+    !challenge.payoutAccountId || !challenge.accountFingerprint) {
+    throw new PayoutIneligibleError("OWNER_WITHDRAWAL", sourceId, "confirmed withdrawal is not ready for payment");
+  }
+  const amount = Number(challenge.totalAmount);
+  if (!Number.isFinite(amount) || amount <= 0 || challenge.currency !== "TZS") {
+    throw new PayoutIneligibleError("OWNER_WITHDRAWAL", sourceId, "withdrawal amount or currency is invalid");
+  }
+  let gross = 0;
+  let recovery = 0;
+  for (const allocation of challenge.allocations) {
+    const [release, invoice] = await Promise.all([
+      prisma.payoutRelease.findUnique({ where: { id: allocation.releaseId }, select: {
+        id: true, sourceId: true, ownerId: true, bookingId: true, status: true,
+      } }),
+      prisma.invoice.findUnique({ where: { id: allocation.invoiceId }, select: {
+        ownerId: true, bookingId: true, status: true, netPayable: true,
+      } }),
+    ]);
+    if (!release || !invoice || release.ownerId !== challenge.userId || invoice.ownerId !== challenge.userId ||
+      release.sourceId !== allocation.invoiceId || release.bookingId !== invoice.bookingId ||
+      release.status !== "AVAILABLE" || invoice.netPayable == null ||
+      !["DRAFT", "REQUESTED", "VERIFIED", "APPROVED"].includes(invoice.status)) {
+      throw new PayoutIneligibleError("OWNER_WITHDRAWAL", sourceId, "one booking claim or release changed");
+    }
+    const [booking, cancellation, recovered, allocated, legacy] = await Promise.all([
+      prisma.booking.findUnique({ where: { id: release.bookingId }, select: {
+        status: true, code: { select: { status: true, usedAt: true, usedByOwner: true } },
+      } }),
+      prisma.cancellationRequest.findFirst({ where: { bookingId: release.bookingId, status: {
+        in: ["SUBMITTED", "REVIEWING", "NEED_INFO", "APPROVED", "REFUND_PENDING", "REFUNDED"],
+      } }, select: { id: true } }),
+      prisma.ownerPayoutRecoveryApplication.aggregate({ where: { invoiceId: allocation.invoiceId }, _sum: { amount: true } }),
+      prisma.payoutWithdrawalAllocation.aggregate({ where: { invoiceId: allocation.invoiceId, cancelledAt: null }, _sum: { grossAmount: true } }),
+      prisma.disbursement.findFirst({ where: { sourceType: "OWNER_INVOICE", sourceId: allocation.invoiceId, status: { not: "FAILED" } }, select: { id: true } }),
+    ]);
+    if (!booking || !["CHECKED_IN", "CHECKED_OUT"].includes(String(booking.status).toUpperCase()) ||
+      booking.code?.status !== "USED" || !booking.code.usedAt || booking.code.usedByOwner !== true ||
+      cancellation || legacy || !(await guestCheckInAlertAccepted(release.bookingId))) {
+      throw new PayoutIneligibleError("OWNER_WITHDRAWAL", sourceId, "booking, dispute, check-in or guest alert changed");
+    }
+    if (Number(allocated._sum.grossAmount ?? 0) > Number(invoice.netPayable) + AMOUNT_TOLERANCE ||
+      Number(recovered._sum.amount ?? 0) + AMOUNT_TOLERANCE < Number(allocation.recoveryTarget)) {
+      throw new PayoutIneligibleError("OWNER_WITHDRAWAL", sourceId, "booking allocation or recovery amount does not reconcile");
+    }
+    const collected = await confirmedCustomerPaymentForBooking(release.bookingId, "TZS");
+    if (Number(collected) + AMOUNT_TOLERANCE < Number(invoice.netPayable)) {
+      throw new PayoutIneligibleError("OWNER_WITHDRAWAL", sourceId, "confirmed guest payment does not cover the owner claim");
+    }
+    gross += Number(allocation.grossAmount);
+    recovery += Number(allocation.recoveryDeduction);
+  }
+  // A withdrawal's gross may include recovery deductions from earlier refunds.
+  // The immutable challenge binds both gross allocations and net cash sent.
+  const plan = challenge.allocationPlan;
+  const savedByRelease = new Map<number, any>(Array.isArray(plan)
+    ? plan.map((row: any) => [Number(row?.releaseId), row]) : []);
+  if (!Array.isArray(plan) || plan.length !== challenge.allocations.length ||
+    savedByRelease.size !== challenge.allocations.length ||
+    Math.abs(gross - recovery - amount) > AMOUNT_TOLERANCE ||
+    challenge.allocations.some((allocation) => {
+      const saved = savedByRelease.get(allocation.releaseId);
+      return !saved || Number(saved.releaseId) !== allocation.releaseId ||
+        Number(saved.invoiceId) !== allocation.invoiceId ||
+        Math.abs(Number(saved.grossAmount) - Number(allocation.grossAmount)) > AMOUNT_TOLERANCE ||
+        Math.abs(Number(saved.recoveryDeduction) - Number(allocation.recoveryDeduction)) > AMOUNT_TOLERANCE ||
+        Math.abs(Number(saved.recoveryTarget) - Number(allocation.recoveryTarget)) > AMOUNT_TOLERANCE;
+    })) {
+    throw new PayoutIneligibleError("OWNER_WITHDRAWAL", sourceId, "withdrawal plan does not reconcile");
+  }
+  return { sourceType: "OWNER_WITHDRAWAL", sourceId, payeeUserId: challenge.userId,
+    amount: new Prisma.Decimal(amount), currency: "TZS" };
+}
+
 async function loadTourBooking(sourceId: number): Promise<EligiblePayoutSource> {
   const booking = await prisma.tourBooking.findUnique({
     where: { id: sourceId },
@@ -220,6 +319,7 @@ async function loadTourBooking(sourceId: number): Promise<EligiblePayoutSource> 
       id: true,
       payoutStatus: true,
       operatorPayoutAmount: true,
+      operatorAgentId: true,
       currency: true,
       operator: { select: { userId: true } },
     },
@@ -260,11 +360,21 @@ async function loadTourBooking(sourceId: number): Promise<EligiblePayoutSource> 
     throw new PayoutIneligibleError("TOUR_BOOKING", sourceId, "advances already cover the full operator share, there is no balance to pay");
   }
 
+  // An unpaid recovery from an earlier cancelled trip is taken from this
+  // balance first (policy 6.4). The ledger applies it when the payout is paid.
+  const quote = await quoteBalanceWithRecovery(prisma, {
+    bookingId: sourceId,
+    operatorAgentId: booking.operatorAgentId,
+    currency: booking.currency,
+    grossBalance: balance,
+  });
+  if (quote.net <= 0.005) throw new BalanceFullyOffsetError(sourceId, balance);
+
   return {
     sourceType: "TOUR_BOOKING",
     sourceId,
     payeeUserId: booking.operator.userId,
-    amount: new Prisma.Decimal(balance),
+    amount: new Prisma.Decimal(quote.net),
     currency: booking.currency,
   };
 }
@@ -289,6 +399,7 @@ async function loadTourAdvance(sourceId: number): Promise<EligiblePayoutSource> 
           id: true,
           status: true,
           operatorPayoutAmount: true,
+          operatorAgentId: true,
           operator: { select: { userId: true } },
         },
       },
@@ -319,13 +430,31 @@ async function loadTourAdvance(sourceId: number): Promise<EligiblePayoutSource> 
     );
   }
   const advances = await loadAdvanceTotalsFor(row.booking.id);
-  const cap = (Number(row.booking.operatorPayoutAmount) * ADVANCE_MAX_PERCENT) / 100;
+  const maxPercent = tourPayoutPolicyAt(new Date()).terms.advanceMaxPercent;
+  const cap = (Number(row.booking.operatorPayoutAmount) * maxPercent) / 100;
   if (advances.paid + Number(row.amount) > cap + AMOUNT_TOLERANCE) {
     throw new PayoutIneligibleError(
       "TOUR_ADVANCE",
       sourceId,
-      `advances would reach ${advances.paid + Number(row.amount)}, above the ${ADVANCE_MAX_PERCENT}% cap of ${cap}`
+      `advances would reach ${advances.paid + Number(row.amount)}, above the ${maxPercent}% cap of ${cap}`
     );
+  }
+
+  // The operator's open advances across all unfinished trips must stay inside
+  // their tier limit. Re-checked here, at payment time, because claims on
+  // different trips can pass their own checks at the same moment and a limit
+  // can be lowered after approval. This row is APPROVED, so it is already
+  // counted in the exposure.
+  const standing = await loadOperatorStanding({ id: row.booking.operatorAgentId, userId: row.booking.operator.userId });
+  const exposure = await checkAdvanceExposure({
+    operatorAgentId: row.booking.operatorAgentId,
+    tier: standing.tier,
+    addAmount: Number(row.amount),
+    currency: row.currency,
+    alreadyCounted: true,
+  });
+  if (!exposure.ok) {
+    throw new PayoutIneligibleError("TOUR_ADVANCE", sourceId, exposure.message);
   }
 
   return {
@@ -420,8 +549,15 @@ export async function loadEligiblePayoutSource(
   sourceId: number
 ): Promise<EligiblePayoutSource> {
   switch (sourceType) {
+    case "EVENT_HIRE": {
+      const source = await eligibleEventTransfer(prisma, sourceId);
+      if (!source.ok) throw new PayoutIneligibleError("EVENT_HIRE", sourceId, source.reason);
+      return { sourceType: "EVENT_HIRE", sourceId, payeeUserId: source.payeeUserId, amount: new Prisma.Decimal(source.amount), currency: source.currency };
+    }
     case "OWNER_INVOICE":
       return loadOwnerInvoice(sourceId);
+    case "OWNER_WITHDRAWAL":
+      return loadOwnerWithdrawal(sourceId);
     case "TOUR_BOOKING":
       return loadTourBooking(sourceId);
     case "TOUR_ADVANCE":
@@ -430,6 +566,11 @@ export async function loadEligiblePayoutSource(
       return loadDriverTrip(sourceId);
     case "SALES_PAYOUT":
       return loadSalesPayout(sourceId);
+    case "TENANCY": {
+      const source = await tenancyPayoutSource(prisma, sourceId);
+      if (!source.ok) throw new PayoutIneligibleError("TENANCY", sourceId, source.reason);
+      return { sourceType: "TENANCY", sourceId, payeeUserId: source.payeeUserId, amount: new Prisma.Decimal(source.amount), currency: source.currency };
+    }
     default:
       throw new PayoutIneligibleError(sourceType, sourceId, `unknown source type`);
   }

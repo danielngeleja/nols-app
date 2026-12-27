@@ -326,7 +326,7 @@ function buildFeaturedOperator(agent: PublicTourAgent, systemCommission: number)
 
 export async function fetchTourSystemCommission() {
   try {
-    const settings = await apiRequest<{ agentCommissionPercent?: number; commissionPercent?: number }>("/api/public/support/system-settings");
+    const settings = await apiRequest<{ agentCommissionPercent?: number; commissionPercent?: number }>("/api/public/support/system-settings", { timeoutMs: 8000 });
     const loaded = toFiniteNumber(settings.agentCommissionPercent ?? settings.commissionPercent);
     return loaded && loaded >= 0 ? loaded : 15;
   } catch {
@@ -340,7 +340,7 @@ export async function fetchFeaturedTourPackages(limit = 10) {
     pageSize: "50"
   });
   const [response, systemCommission] = await Promise.all([
-    apiRequest<PublicTourAgentsResponse>(`/api/public/agents?${query.toString()}`),
+    apiRequest<PublicTourAgentsResponse>(`/api/public/agents?${query.toString()}`, { timeoutMs: 15000 }),
     fetchTourSystemCommission()
   ]);
 
@@ -477,7 +477,7 @@ function buildDiscoveryOperator(agent: PublicTourAgent, systemCommission: number
 /** The categories used by the discovery filter. Falls back to the static list. */
 export async function fetchTourCategories(): Promise<string[]> {
   try {
-    const res = await apiRequest<{ items?: Array<{ name?: string } | string> }>("/api/public/agents/categories");
+    const res = await apiRequest<{ items?: Array<{ name?: string } | string> }>("/api/public/agents/categories", { timeoutMs: 8000 });
     const items = (res.items || [])
       .map((item) => (typeof item === "string" ? item : item?.name))
       .map((item) => String(item || "").trim())
@@ -492,7 +492,7 @@ export async function fetchTourCategories(): Promise<string[]> {
 /** The parks and tourism sites used by the discovery filter. */
 export async function fetchTourismSites(): Promise<TourismSite[]> {
   try {
-    const res = await apiRequest<{ items?: TourismSite[] }>("/api/public/tourism-sites?country=all");
+    const res = await apiRequest<{ items?: TourismSite[] }>("/api/public/tourism-sites?country=all", { timeoutMs: 8000 });
     return (res.items || []).filter((item) => item?.name);
   } catch {
     return [];
@@ -503,7 +503,7 @@ export async function fetchTourismSites(): Promise<TourismSite[]> {
 export async function fetchTourOperators(): Promise<DiscoveryOperator[]> {
   const query = new URLSearchParams({ page: "1", pageSize: "50" });
   const [response, systemCommission] = await Promise.all([
-    apiRequest<PublicTourAgentsResponse>(`/api/public/agents?${query.toString()}`),
+    apiRequest<PublicTourAgentsResponse>(`/api/public/agents?${query.toString()}`, { timeoutMs: 15000 }),
     fetchTourSystemCommission()
   ]);
   return (response.items || [])
@@ -519,7 +519,7 @@ export async function fetchTourOperators(): Promise<DiscoveryOperator[]> {
  */
 export async function fetchTourOperator(operatorKeyOrId: string | number): Promise<DiscoveryOperator | null> {
   const [agent, systemCommission] = await Promise.all([
-    apiRequest<PublicTourAgent>(`/api/public/agents/${encodeURIComponent(String(operatorKeyOrId))}`),
+    apiRequest<PublicTourAgent>(`/api/public/agents/${encodeURIComponent(String(operatorKeyOrId))}`, { timeoutMs: 15000 }),
     fetchTourSystemCommission()
   ]);
   return buildDiscoveryOperator(agent, systemCommission);
@@ -561,7 +561,7 @@ export async function fetchFeaturedTourOperators(limit = 10) {
     pageSize: "50"
   });
   const [response, systemCommission] = await Promise.all([
-    apiRequest<PublicTourAgentsResponse>(`/api/public/agents?${query.toString()}`),
+    apiRequest<PublicTourAgentsResponse>(`/api/public/agents?${query.toString()}`, { timeoutMs: 15000 }),
     fetchTourSystemCommission()
   ]);
 
@@ -582,7 +582,7 @@ export async function fetchFeaturedTourOperators(limit = 10) {
 export async function fetchAllFeaturedTourOperators(): Promise<FeaturedTourOperator[]> {
   const query = new URLSearchParams({ page: "1", pageSize: "50" });
   const [response, systemCommission] = await Promise.all([
-    apiRequest<PublicTourAgentsResponse>(`/api/public/agents?${query.toString()}`),
+    apiRequest<PublicTourAgentsResponse>(`/api/public/agents?${query.toString()}`, { timeoutMs: 15000 }),
     fetchTourSystemCommission()
   ]);
   return (response.items || [])
