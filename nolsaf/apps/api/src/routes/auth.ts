@@ -213,6 +213,7 @@ function formatBlockedReason(note: string | null | undefined): string {
 function buildBlockedAccountPayload(user: any) {
   const caseRef = buildDriverCaseRef(user?.id, user?.suspendedAt);
   return {
+    status: user?.isDisabled ? 'TERMINATED' : 'SUSPENDED',
     name: String(user?.name ?? 'Driver').trim() || 'Driver',
     email: user?.email ?? null,
     caseRef,

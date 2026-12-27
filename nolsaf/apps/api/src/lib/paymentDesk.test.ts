@@ -9,8 +9,8 @@ describe("money with no owner", () => {
     expect(kindOfLoose(loose({ plan: "null" }))).toBe("UNKNOWN");
     expect(lostOf([loose({ id: 4, plan: "null" }), loose({ id: 5, plan: "null", dealt: "2026-12-25T00:00:00Z" })])).toEqual([4]);
   });
-  it("does not count long stays, venues or plans", () => {
-    expect([loose({ tenancy: "ls_1" }), loose({ event: "eh_1" }), loose({ plan: "NRMS-1" }), loose({ provider: "CORALCOMMERCE" })].map(kindOfLoose)).toEqual(["LONG_STAY", "EVENT", "PLAN", "PLAN"]);
+  it("does not count long stays, venues, rides or plans", () => {
+    expect([loose({ tenancy: "ls_1" }), loose({ event: "eh_1" }), loose({ ride: "7" }), loose({ plan: "NRMS-1" }), loose({ provider: "CORALCOMMERCE" })].map(kindOfLoose)).toEqual(["LONG_STAY", "EVENT", "RIDE", "PLAN", "PLAN"]);
   });
 });
 it("starts a period at midnight in Tanzania", () => {

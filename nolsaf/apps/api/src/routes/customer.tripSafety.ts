@@ -26,7 +26,7 @@ router.get("/", (async (req: AuthedRequest, res) => {
     prisma.booking.findMany({ where: { userId, status: { in: ["CONFIRMED", "CHECKED_IN"] }, checkOut: { gte: now } }, select: { id: true } }),
     prisma.tourBooking.findMany({ where: { customerId: userId, status: { in: ["PAID", "CONFIRMED", "IN_PROGRESS"] }, OR: [{ endDate: null }, { endDate: { gte: now } }] }, select: { id: true } }),
     prisma.groupBooking.findMany({ where: { userId, status: { in: ["AWAITING_DEPOSIT", "CONFIRMED", "PROCESSING"] }, OR: [{ checkOut: null }, { checkOut: { gte: now } }] }, select: { id: true } }),
-    prisma.transportBooking.findMany({ where: { userId, status: { in: ["PENDING", "CONFIRMED", "ASSIGNED", "IN_PROGRESS"] }, scheduledDate: { gte: new Date(now.getTime() - 24 * 60 * 60 * 1000) } }, select: { id: true } }),
+    prisma.transportBooking.findMany({ where: { userId, status: { in: ["PENDING", "PENDING_ASSIGNMENT", "PENDING_ADMIN_ASSIGNMENT", "CONFIRMED", "ASSIGNED", "IN_PROGRESS"] }, scheduledDate: { gte: new Date(now.getTime() - 24 * 60 * 60 * 1000) } }, select: { id: true } }),
   ]);
 
   const requested = [

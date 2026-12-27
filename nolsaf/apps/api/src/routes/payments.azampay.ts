@@ -17,10 +17,12 @@ import { prisma } from "@nolsaf/prisma";
 import { z } from "zod";
 import { getAzamPayToken, invalidateAzamPayToken } from "../lib/azampay.auth.js";
 import { decodePublicInvoiceAccessToken } from "../lib/publicInvoiceAccess.js";
-import { requireAuth } from "../middleware/auth.js";
+import { blockImpersonated, requireAuth } from "../middleware/auth.js";
 import { computeDraftBookingAvailability, unavailableDraftPaymentResponse } from "../lib/draftBookingAvailability.js";
 import { getPaymentMethodAvailability } from "../lib/serviceAvailability.js";
 import { verifyMnoWalletForCheckout } from "../services/azampay/mnoPreflight.js";
+import { failRidePayment, payableRide, RideAddonError, startRidePayment } from "../lib/rideAddon.js";
+import { findOwnRide } from "../lib/rideOwner.js";
 import {
   AZAMPAY_API_URL,
   AZAMPAY_MNO_API_URL,
@@ -66,7 +68,7 @@ const paymentTargetLimiter = makePaymentRateLimiter({
   windowMs: PAYMENT_TARGET_WINDOW_MS,
   limit:    PAYMENT_TARGET_LIMIT,
   keyFn:    (req: any) => {
-    const invoiceId = req.body?.invoiceId ?? "unknown-invoice";
+    const invoiceId = req.body?.invoiceId ?? req.body?.ride ?? "unknown-invoice";
     const phone = normalizePhone(String(req.body?.phoneNumber ?? "")) ?? String(req.body?.phoneNumber ?? "unknown-phone");
     const user = req.user?.id || req.ip || "anon";
     return `payment:${user}:${invoiceId}:${phone}`;
@@ -356,6 +358,68 @@ if (parsed.success === false) {
       console.error("[AzamPay] /initiate unhandled error:", err?.message ?? "unknown");
     }
     return res.status(500).json({ error: "internal_error", message: "An unexpected error occurred" });
+  }
+});
+
+// ── POST /api/payments/azampay/ride/initiate ────
+// A ride added to a booked stay (lib/rideAddon.ts). Only its own guest, never a
+// support session, only the frozen amount. The webhook settles it.
+const rideInitiateSchema = initiateSchema.pick({ phoneNumber: true }).extend({ ride: z.string().min(1).max(80), provider: z.enum(["Airtel", "Tigo", "Halopesa", "Azampesa", "Mpesa"]) }).strict();
+const noSupportSession = (req: any, res: any, next: any) => (blockImpersonated as any)(req, res, next);
+
+router.post("/ride/initiate", requireAuth, noSupportSession, paymentUserLimiter, paymentTargetLimiter, async (req, res) => {
+  let open: string | null = null;
+  try {
+    const parsed = rideInitiateSchema.safeParse(req.body);
+    const phone = parsed.success ? normalizePhone(parsed.data.phoneNumber) : null;
+    if (!parsed.success || !phone) return res.status(400).json({ error: "validation_error", message: "Enter a valid Tanzanian mobile money number." });
+    const { provider } = parsed.data;
+
+    const gate = await getPaymentMethodAvailability(provider);
+    if (!gate.enabled) return res.status(400).json({ error: "payment_method_unavailable", message: gate.reason });
+    const ride = await findOwnRide(parsed.data.ride, Number((req as any).user?.id));
+    if (!ride) return res.status(404).json({ error: "not_found", message: "Ride not found" });
+    const amount = payableRide(ride);
+    const wallet = await verifyMnoWalletForCheckout({ phoneNumber: phone, provider });
+    if (!wallet.ok) return res.status(wallet.status).json({ error: wallet.code, message: wallet.message });
+
+    let token: string;
+    try {
+      token = await getAzamPayToken();
+    } catch (error: any) {
+      console.error("[AzamPay] Token acquisition failed:", error?.message ?? "unknown");
+      return res.status(503).json({ error: "payment_unavailable", message: "Payment service temporarily unavailable" });
+    }
+
+    const paymentRef = open = await startRidePayment(ride.id, amount, { provider: "AZAMPAY", channel: "MNO", phone });
+    const body = { accountNumber: phone.replace(/^\+/, ""), amount, currency: "TZS", externalId: paymentRef, provider, additionalProperties: {} };
+    let answer = await azampayMnoPost("/azampay/mno/checkout", body, token);
+    if (answer.status === 401) {
+      await invalidateAzamPayToken();
+      answer = await azampayMnoPost("/azampay/mno/checkout", body, await getAzamPayToken());
+    }
+    // An empty answer or a plain address both mean the request reached the phone.
+    const said = answer.body.trim();
+    let told: any = {};
+    if (said && !/^https?:\/\//.test(said)) { try { told = JSON.parse(said); } catch { told = { success: false }; } }
+    if (!answer.ok || told.success === false) {
+      console.error(`[AzamPay] ride checkout refused HTTP ${answer.status} (ride ${ride.id})`, describeAzamPayResponseBody(answer.body));
+      return res.status(502).json({ error: "payment_failed", message: (answer.ok && told.message) || "Payment could not be started. Please try again." });
+    }
+    open = null;
+
+    // Their notice often names only their own number, so it is written down next to ours.
+    const transactionId = told.transactionId ? String(told.transactionId) : null;
+    if (transactionId) await prisma.paymentEvent.create({ data: {
+      provider: "AZAMPAY", eventId: transactionId, amount, currency: "TZS", status: "PENDING", paymentChannel: "MNO", phone, payload: { transactionId, paymentRef, rideId: ride.id, provider, phoneNumber: phone },
+    } }).catch((error: any) => { if (error?.code !== "P2002") console.error("[AzamPay] ride payment number not saved:", error?.message ?? "unknown"); });
+    return res.json({ ok: true, paymentRef, status: "PENDING" });
+  } catch (error: any) {
+    if (error instanceof RideAddonError) return res.status(error.status).json({ error: error.code, message: error.message });
+    console.error("[AzamPay] /ride/initiate unhandled error:", error?.message ?? "unknown");
+    return res.status(500).json({ error: "internal_error", message: "An unexpected error occurred" });
+  } finally {
+    if (open) await failRidePayment(open).catch(() => undefined);
   }
 });
 

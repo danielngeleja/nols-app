@@ -8,7 +8,7 @@ import { customerBookingReference } from "./customerBookingReference.js";
 
 export const VIEWS = ["IN", "SEND", "SENT", "LOST"] as const;
 export type View = (typeof VIEWS)[number];
-export const KINDS = ["STAY", "TOUR", "GROUP", "LONG_STAY", "EVENT", "PLAN"] as const;
+export const KINDS = ["STAY", "TOUR", "GROUP", "LONG_STAY", "EVENT", "RIDE", "PLAN"] as const;
 export type Kind = (typeof KINDS)[number] | "UNKNOWN";
 export const PERIODS = ["all", "30", "7", "today"] as const;
 export type Period = (typeof PERIODS)[number];
@@ -24,13 +24,14 @@ export function periodStart(period: Period, now = Date.now()): Date | null {
   return new Date(today - (period === "today" ? 0 : Number(period) - 1) * 86_400_000);
 }
 
-/** A payment with no stay, tour or group of its own. Long stays, venues and NoLSAF plans are named inside it. */
-export type Loose = { id: number; provider: string; tenancy: string | null; event: string | null; plan: string | null; dealt: string | null; status?: string };
+/** A payment with no stay, tour or group of its own. Long stays, venues, rides and NoLSAF plans are named inside it. */
+export type Loose = { id: number; provider: string; tenancy: string | null; event: string | null; plan: string | null; ride?: unknown; dealt: string | null; status?: string };
 /** A field saved as empty comes back as the word "null", which is not a name. */
 const named = (value: unknown) => { const text = String(value ?? "").trim(); return text && text.toLowerCase() !== "null" ? text : null; };
 export function kindOfLoose(row: Loose): Kind {
   if (named(row.tenancy)) return "LONG_STAY";
   if (named(row.event)) return "EVENT";
+  if (named(row.ride)) return "RIDE";
   // The card provider refuses money it cannot place, so an unnamed card payment is a NoLSAF plan.
   if (named(row.plan) || row.provider === "CORALCOMMERCE") return "PLAN";
   return "UNKNOWN";
@@ -42,6 +43,7 @@ export async function loosePayments(db: any): Promise<Loose[]> {
       JSON_UNQUOTE(JSON_EXTRACT(payload, '$.nolsafTenancyRef')) AS tenancy,
       JSON_UNQUOTE(JSON_EXTRACT(payload, '$.eventBookingRef')) AS event,
       JSON_UNQUOTE(JSON_EXTRACT(payload, '$.nrmsToken')) AS plan,
+      JSON_UNQUOTE(JSON_EXTRACT(payload, '$.rideId')) AS ride,
       JSON_UNQUOTE(JSON_EXTRACT(payload, '$.dealt.at')) AS dealt
     FROM payment_events
     WHERE status = 'SUCCESS' AND invoiceId IS NULL AND tourBookingId IS NULL AND groupBookingId IS NULL
@@ -195,11 +197,13 @@ async function describeRows(db: any, heads: Head[], lost: Awaited<ReturnType<typ
   const names = (field: "tenancy" | "event" | "plan") => [...new Set(mine.map((row) => named(row[field])).filter(Boolean))];
   const cards = events.filter((row) => loose.has(row.id) && row.provider === "CORALCOMMERCE").map((row) => row.eventId);
   const STATEMENT = { select: { account: { select: { property: PLACE, owner: PERSON } } } };
-  const [tenancies, halls, tokens, planCards] = await Promise.all([
+  const rideIds = [...new Set(mine.map((row) => Number(named(row.ride))).filter((id) => id > 0))];
+  const [tenancies, halls, tokens, planCards, rides] = await Promise.all([
     names("tenancy").length ? db.tenancy.findMany({ where: { publicRef: { in: names("tenancy") } }, select: { publicRef: true, tenant: PERSON, property: PLACE } }) : [],
     names("event").length ? db.eventHireBooking.findMany({ where: { reference: { in: names("event") } }, select: { reference: true, clientName: true, request: { select: { property: PLACE } } } }) : [],
     names("plan").length ? db.nrmsServicePaymentToken.findMany({ where: { token: { in: names("plan") } }, select: { token: true, statement: STATEMENT } }) : [],
     cards.length ? db.nrmsServicePayment.findMany({ where: { providerRef: { in: cards } }, select: { providerRef: true, token: { select: { statement: STATEMENT } } } }) : [],
+    rideIds.length ? db.transportBooking.findMany({ where: { id: { in: rideIds } }, select: { id: true, user: PERSON, property: PLACE } }) : [],
   ]) as any[][];
 
   const held = new Set(lost.held), num = (value: unknown) => Number(value ?? 0) || 0;
@@ -226,9 +230,9 @@ async function describeRows(db: any, heads: Head[], lost: Awaited<ReturnType<typ
     else if (row.tourBooking) { who = row.tourBooking.guestName; what = row.tourBooking.title; }
     else if (row.groupBooking) { who = nameOf(row.groupBooking.user); what = row.groupBooking.confirmedProperty?.title ?? null; }
     else if (own) {
-      const stay = tenancies.find((one) => one.publicRef === own.tenancy), hall = halls.find((one) => one.reference === own.event);
+      const stay = tenancies.find((one) => one.publicRef === own.tenancy), hall = halls.find((one) => one.reference === own.event), ride = rides.find((one) => one.id === Number(named(own.ride)));
       const plan = (tokens.find((one) => one.token === own.plan) ?? planCards.find((one) => one.providerRef === row.eventId)?.token)?.statement?.account;
-      who = stay ? nameOf(stay.tenant) : hall ? hall.clientName : nameOf(plan?.owner); what = (stay?.property ?? hall?.request?.property ?? plan?.property)?.title ?? null;
+      who = stay ? nameOf(stay.tenant) : hall ? hall.clientName : ride ? nameOf(ride.user) : nameOf(plan?.owner); what = (stay?.property ?? hall?.request?.property ?? ride?.property ?? plan?.property)?.title ?? null;
     }
     const variance = row.payload?.variance, wrong = held.has(row.id), amount = num(row.amount);
     return { ...blank, ...(row.invoice ? ofBill(row.invoice) : {}), key: `E${row.id}`, from: "PAYMENT", id: row.id, kind, who, what, at: head.at, amount, currency: row.currency, method: row.paymentChannel || row.provider,

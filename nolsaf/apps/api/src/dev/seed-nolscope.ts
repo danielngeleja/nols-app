@@ -9,7 +9,7 @@
  *  - TANAPA / NCAA (park & conservation area fees, 2025/26 schedule)
  *  - Precision Air / Coastal Aviation / Azam Marine public tariffs
  *  - Bus company published fares (Kilimanjaro Express, Dar Express, etc.)
- *  - Our own TransportBooking fare engine (local city rides via computeTransportFare)
+ *  - Our own TransportBooking fare engine (local city rides via lib/rideFare.ts)
  *
  * Run with:
  *   npm run seed:nolscope
@@ -388,7 +388,7 @@ const parkFees = [
 // ─── 4. TRANSPORT COST AVERAGES ──────────────────────────────────────────────
 // NOTE: These are INTER-CITY / INTER-REGION averages for trip planning purposes.
 // Local city rides (BODA, BAJAJI, CAR) are handled by the existing TransportBooking
-// system (computeTransportFare in transportPolicy.ts) — do NOT duplicate those here.
+// system (lib/rideFare.ts) — do NOT duplicate those here.
 
 const transportRoutes = [
   // ── Ferries ──────────────────────────────────────────────────────────────

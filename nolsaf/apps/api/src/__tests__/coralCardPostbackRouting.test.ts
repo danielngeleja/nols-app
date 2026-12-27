@@ -41,6 +41,7 @@ const mocks = vi.hoisted(() => ({
   tenancyFindUnique: vi.fn(),
   tenancyUpdateMany: vi.fn(),
   tenancyEventCreate: vi.fn(),
+  tenancyEventFindMany: vi.fn(async (): Promise<any[]> => []),
   coralPost: vi.fn(),
   parseInitiate: vi.fn(),
 }));
@@ -57,7 +58,7 @@ vi.mock("@nolsaf/prisma", () => ({
     tourBooking: { findFirst: mocks.tourFindFirst, findUnique: mocks.tourFindUnique, update: vi.fn() },
     groupBooking: { findFirst: mocks.groupFindFirst, findUnique: mocks.groupFindUnique },
     tenancy: { findFirst: mocks.tenancyFindFirst, findUnique: mocks.tenancyFindUnique, updateMany: mocks.tenancyUpdateMany },
-    tenancyEvent: { create: mocks.tenancyEventCreate },
+    tenancyEvent: { create: mocks.tenancyEventCreate, findMany: mocks.tenancyEventFindMany },
     longStayTenantProfile: { findUnique: vi.fn(async () => ({ status: "APPROVED", barredAt: null })) },
     longStayLandlordGrant: { findUnique: vi.fn(async () => ({ enabledAt: new Date(), pausedAt: null })) },
     user: { findUnique: vi.fn(async () => null) },
@@ -386,6 +387,20 @@ describe("Longstay Coral checkout", () => {
     await callback(callbackNotice(first.body.paymentRef));
     const returned = await postback(first.body.paymentRef);
     expect(returned.headers.location).toContain(`${WEB}/account/long-stays/${tenancyRef}`);
+  });
+
+  it("flags a second payment made on an older card page and keeps the booking", async () => {
+    const first = await initiate("app");
+    await callback(callbackNotice(first.body.paymentRef, { Code: "051", ISOCode: "51", Status: "Failure" }));
+    const retry = await initiate("app");
+    await callback(callbackNotice(retry.body.paymentRef, { TransactionID: "TX-GOOD" }));
+    const reserved = { ...tenancy };
+    mocks.tenancyEventFindMany.mockResolvedValueOnce([{ data: { providerRef: "TX-GOOD", attemptRef: retry.body.paymentRef } }]);
+    mocks.tenancyEventCreate.mockClear();
+    const late = await callback(callbackNotice(first.body.paymentRef, { TransactionID: "TX-SECOND" }));
+    expect(late.body.status).toBe("SUCCESS");
+    expect(tenancy).toEqual(reserved);
+    expect(mocks.tenancyEventCreate).toHaveBeenCalledWith({ data: expect.objectContaining({ type: "PAYMENT_TWICE", data: expect.objectContaining({ providerRef: "TX-SECOND", attemptRef: first.body.paymentRef }) }) });
   });
 
   it("releases an attempt that never supplied a checkout URL", async () => {

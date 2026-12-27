@@ -23,6 +23,7 @@
 import { moneyJobDone, moneyJobFailed } from "../lib/moneyJobs.js";
 import { prisma } from "@nolsaf/prisma";
 import { notifyAdmins } from "../lib/notifications.js";
+import { settleStrandedRides } from "../lib/rideAddon.js";
 import {
   markInvoicePaid,
   markTourBookingPaid,
@@ -226,6 +227,8 @@ export function startUnsettledPaymentReconciliationWorker(
     running = true;
     try {
       const r = await reconcileUnsettledPayments();
+      const rides = await settleStrandedRides();
+      if (rides.checked > 0) console.log(`[payment-reconciliation] rides checked ${rides.checked}, settled ${rides.settled}`);
       if (r.checked > 0) {
         console.log(
           `[payment-reconciliation] checked ${r.checked}, settled ${r.settled}, ` +

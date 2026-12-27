@@ -9,6 +9,7 @@ import { signPublicInvoiceAccessToken, verifyPublicInvoiceAccessToken } from "..
 import { computeDraftBookingAvailability, unavailableDraftPaymentResponse } from "../lib/draftBookingAvailability.js";
 import { buildPropertySlug } from "../lib/publicPropertyDto.js";
 import { generateBookingCodeForBooking } from "../lib/bookingCodeService.js";
+import { startPaidRidesNow } from "../lib/rideNow.js";
 import { confirmNoLsafBooking, MARKETPLACE_CONNECT_TX_OPTIONS, NoLsafInventoryConflictError } from "../lib/nolsafMarketplaceNrms.js";
 
 async function getEffectiveCommissionPercent(params: {
@@ -191,6 +192,8 @@ async function publishScheduledTripsForBooking(params: {
       paymentRef: invoicePaymentRef ?? `BOOKING:${bookingId}`,
     },
   });
+
+  await startPaidRidesNow(pending.map((ride) => ride.id));
 
   // Hydrate any missing trip details from Booking/Property so drivers always see usable info.
   if (booking) {
