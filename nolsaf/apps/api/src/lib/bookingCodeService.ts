@@ -190,7 +190,7 @@ function formatBookingDetails(booking: any, property: any, user: any): {
  */
 export async function sendBookingCodeNotification(
   bookingId: number,
-  options: { sendSms?: boolean; sendEmail?: boolean } = {}
+  options: { sendSms?: boolean; sendEmail?: boolean; relocationCodeId?: number } = {}
 ): Promise<{ smsSent: boolean; emailSent: boolean; errors: string[] }> {
   const { sendSms: shouldSendSms = true, sendEmail: shouldSendEmail = true } = options;
   const errors: string[] = [];
@@ -214,6 +214,12 @@ export async function sendBookingCodeNotification(
 
     if (!booking) {
       throw new Error(`Booking ${bookingId} not found`);
+    }
+
+    const relocated = options.relocationCodeId !== undefined;
+    if (relocated && (!booking.code || booking.code.id !== options.relocationCodeId ||
+        booking.code.status !== "ACTIVE" || booking.status !== "CONFIRMED")) {
+      return {smsSent:false,emailSent:false,errors:["Relocation code is no longer active"]};
     }
 
     if (!booking.code) {
@@ -240,14 +246,26 @@ export async function sendBookingCodeNotification(
 
     // Format notification content
     const notification = formatBookingDetails(booking, booking.property, booking.user);
+    if (relocated && booking.code) {
+      const property = booking.property.title;
+      const dates = eatDate(booking.checkIn) + " to " + eatDate(booking.checkOut);
+      notification.sms = `NoLSAF: Your stay has moved to ${property}. New arrival code: ${booking.code.code}. ${dates}. Your old code is invalid. No extra payment is due.`;
+      // The account address can change. Keep the code on the booked phone and authenticated booking page.
+      notification.email = {
+        subject:"Your new stay is confirmed",
+        html:proEmail("Your stay has moved",
+          para(`Your stay at <strong>${esc(property)}</strong> is confirmed for ${esc(dates)}. No extra payment is due.`)+
+          para("Open My Bookings in NoLSAF for the new arrival code. Your previous code is no longer valid. Show the new code only when you arrive."))
+      };
+    }
 
     // Send SMS
     if (shouldSendSms) {
-      const phone = booking.guestPhone || booking.user?.phone;
+      const phone = relocated ? booking.guestPhone?.trim() : booking.guestPhone || booking.user?.phone;
       if (phone) {
         try {
-          const smsResult = await sendSms(phone, notification.sms, { sensitiveContent: true });
-          if (smsResult.success) {
+          const smsResult = await sendSms(phone, notification.sms, { sensitiveContent: true, ...(relocated ? {bypassEligibilityCheck:true} : {}) });
+          if (smsResult.success && (!relocated || (smsResult.provider && !["console","suppressed"].includes(smsResult.provider)))) {
             smsSent = true;
             // Mark code as issued
             if (booking.code) {
@@ -271,12 +289,12 @@ export async function sendBookingCodeNotification(
     if (shouldSendEmail) {
       // Check both user email (for logged-in users) and guestEmail (for public bookings)
       const email = (booking as any).guestEmail || booking.user?.email;
-      if (email) {
+      if (email && (!relocated || !/\.invalid$/i.test(email))) {
         try {
-          await sendMail(email, notification.email.subject, notification.email.html, undefined, { sensitiveContent: true });
-          emailSent = true;
+          const delivery = await sendMail(email, notification.email.subject, notification.email.html, undefined, { sensitiveContent: true });
+          emailSent = !relocated || (delivery.success && !["console","suppressed"].includes(delivery.provider));
           // Mark code as issued if not already
-          if (booking.code && !booking.code.issuedAt) {
+          if (!relocated && booking.code && !booking.code.issuedAt) {
             await prisma.checkinCode.update({
               where: { id: booking.code.id },
               data: { issuedAt: new Date() },

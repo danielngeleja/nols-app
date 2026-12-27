@@ -1,39 +1,27 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   MapPin,
   ArrowRightLeft,
-  Building2,
+  User,
   Hotel,
-  BedDouble,
-  Users,
+  UserRound,
+  Search,
   Check,
   CheckCheck,
   ArrowRight,
-  Phone,
   ShieldCheck,
   X,
   RotateCcw,
 } from "lucide-react";
 import apiClient from "@/lib/apiClient";
+import Person from "./BookingPerson";
+import type { DoorPerson } from "@/components/bookings/Door";
+import record from "./record.module.css";
 import css from "./relocate.module.css";
 
-type Option = {
-  propertyId: number;
-  title: string;
-  ownerId: number;
-  type: string;
-  hotelStar?: string;
-  owner: { name?: string; phone?: string };
-  area: string;
-  km: number | null;
-  room: string;
-  roomCode: string | null;
-  free: number;
-  listTotal: number;
-  ownerNet: number;
-};
+import ReplacementRooms, { type Option } from "./ReplacementRooms";
 type Results = {
   options: Option[];
   more: boolean;
@@ -59,7 +47,7 @@ type SavedOffer = {
   listTotal: string;
   ownerNet: string;
   status: string;
-  owner: { name: string; phone: string };
+  owner: { name: string; phone: string; email?: string };
   ownerNote?: string;
   guestNote?: string;
 };
@@ -208,6 +196,7 @@ function FollowUp({ row, send, busy }: { row: Case; send: Send; busy: boolean })
 }
 
 type Booking = {
+  roomsQty?: number;
   relocationCases?: Case[];
   reference: string;
   status: string;
@@ -227,92 +216,80 @@ const problem = (e: unknown) => {
 function TransferSummary({
   row,
   place,
+  guest,
+  owner,
   guests,
   childrenCount,
+  rooms,
 }: {
   row: Case;
-  place: Option | SavedOffer;
+  place?: Option | SavedOffer;
+  guest: DoorPerson;
+  owner: DoorPerson;
   guests: number;
   childrenCount: number;
+  rooms: number;
 }) {
-  const phone = place.owner.phone?.trim();
-  const distance = "km" in place ? place.km : place.distanceKm;
-  const room = place.roomCode || ("room" in place ? place.room : "Entire property");
-  const name = place.owner.name || "Replacement owner";
+  const distance = place && ("km" in place ? place.km : place.distanceKm);
+  const contact = place
+    ? {
+        name: place.owner.name || null,
+        phone: place.owner.phone || null,
+        email: place.owner.email?.endsWith(".invalid") ? null : place.owner.email || null,
+      }
+    : owner;
   return (
-    <>
-      <div className={css.route}>
-        <div className={css.stop}>
-          <span className={css.eyebrow}>
-            <Building2 size={15} /> Current property
-          </span>
-          <strong>{row.fromTitle}</strong>
-          <span className={css.detail}>
-            <Users size={15} />
-            {guests - childrenCount} {guests - childrenCount === 1 ? "adult" : "adults"}
-            {childrenCount > 0 ? " · " + childrenCount + (childrenCount === 1 ? " child" : " children") : ""} · Same
-            dates
-          </span>
-        </div>
-        <span className={css.direction}>
-          <ArrowRight size={19} aria-label="to" />
+    <section className={record.meet} aria-label="Relocation details">
+      <Person Icon={User} name="Guest" who={guest} />
+      <Person Icon={UserRound} name={place ? "Replacement owner" : "Current owner"} who={contact} side="owner" />
+      <div className={record.place}>
+        <h2>
+          <MapPin aria-hidden /> Current property
+        </h2>
+        <b>{row.fromTitle}</b>
+        <span>
+          {rooms} {rooms === 1 ? "room" : "rooms"} · {guests - childrenCount}{" "}
+          {guests - childrenCount === 1 ? "adult" : "adults"}
+          {childrenCount > 0 ? " · " + childrenCount + (childrenCount === 1 ? " child" : " children") : ""}
         </span>
-        <div className={css.stop}>
-          <span className={css.eyebrow}>
-            <Hotel size={15} /> New property{" "}
-            {distance != null && <span className={css.distance}>{Number(distance).toFixed(1)} km</span>}
-          </span>
-          <strong>{place.title}</strong>
-          <span className={css.detail}>
-            <BedDouble size={16} />
-            {room}
-          </span>
-        </div>
       </div>
-      <div className={css.contact}>
-        <span className={css.avatar} aria-hidden>
-          {name
-            .split(/\s+/)
-            .slice(0, 2)
-            .map((word) => word[0])
-            .join("")
-            .toUpperCase()}
-        </span>
-        <div>
-          <small>Replacement owner</small>
-          <b>{name}</b>
-        </div>
-        {phone ? (
-          <a href={"tel:" + phone.replace(/[^+0-9]/g, "")}>
-            <Phone size={14} />
-            {phone}
-          </a>
-        ) : (
-          <span>Phone unavailable</span>
-        )}
+      <div className={record.key} data-code="ACTIVE">
+        <i aria-hidden>
+          <ShieldCheck />
+        </i>
+        <h2>Guest balance</h2>
+        <b className={css.balance}>TZS 0</b>
+        <span>{money(+row.paid)} paid</span>
       </div>
-      <div className={css.amounts}>
-        <div>
-          <span>Original payment</span>
-          <strong>{money(+row.paid)}</strong>
+      {place ? (
+        <div className={record.room}>
+          <h2>
+            <Hotel aria-hidden />
+            New property{distance != null ? " · " + Number(distance).toFixed(1) + " km" : ""}
+          </h2>
+          <b>{place.title}</b>
+          <span>{place.roomCode || ("room" in place ? place.room : "Entire property")}</span>
         </div>
-        <div>
-          <span>Listed price</span>
-          <strong>{+place.listTotal ? money(+place.listTotal) : "Unavailable"}</strong>
+      ) : (
+        <div className={record.room}>
+          <h2>
+            <ArrowRightLeft aria-hidden />
+            Relocation reason
+          </h2>
+          <span>{row.reason}</span>
         </div>
-        <div>
-          <span>Est. owner payout</span>
-          <strong>{money(+place.ownerNet)}</strong>
-        </div>
-        <div>
+      )}
+      {place && (
+        <div className={css.rates}>
           <span>
-            <ShieldCheck size={15} />
-            Guest owes
+            Listed price <b>{+place.listTotal ? money(+place.listTotal) : "Unavailable"}</b>
           </span>
-          <strong>TZS 0</strong>
+          <span>
+            Estimated owner payout <b>{money(+place.ownerNet)}</b>
+          </span>
         </div>
-      </div>
-    </>
+      )}
+    </section>
   );
 }
 
@@ -330,7 +307,17 @@ function ApprovalSteps({ offer }: { offer: SavedOffer }) {
   );
 }
 
-export default function RelocateStay({ booking: b, reload }: { booking: Booking; reload: () => Promise<void> }) {
+export default function RelocateStay({
+  booking: b,
+  guest,
+  owner,
+  reload,
+}: {
+  guest: DoorPerson;
+  owner: DoorPerson;
+  booking: Booking;
+  reload: () => Promise<void>;
+}) {
   const [open, setOpen] = useState(() => !!b.relocationCases?.some((row) => row.active));
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
@@ -344,6 +331,15 @@ export default function RelocateStay({ booking: b, reload }: { booking: Booking;
   const [page, setPage] = useState(0);
   const [results, setResults] = useState<Results>();
   const [choice, choose] = useState<Option>();
+  const selectedRoom = useRef<HTMLDivElement>(null);
+  function selectRoom(room?: Option) {
+    choose(room);
+    if (room)
+      requestAnimationFrame(() => {
+        selectedRoom.current?.focus({ preventScroll: true });
+        selectedRoom.current?.scrollIntoView({ block: "nearest" });
+      });
+  }
   const [reason, setReason] = useState("");
   const [refusal, setRefusal] = useState(false);
   const [response, setResponse] = useState("");
@@ -408,7 +404,14 @@ export default function RelocateStay({ booking: b, reload }: { booking: Booking;
           "Relocated to " +
             offer?.title +
             ". No new charge. " +
-            (data.sent ? "New code sent." : "Code delivery was not confirmed. Contact the guest with the new code."),
+            [
+              data.sent && "The SMS provider accepted the new code for delivery.",
+              data.inbox && "The traveller has an inbox notice and can view the code in My Bookings.",
+              data.emailSent && "The relocation email was sent.",
+              data.needsReview && "SMS delivery needs review. Open the guest code request.",
+            ]
+              .filter(Boolean)
+              .join(" "),
         );
       } else
         setNotice(
@@ -484,13 +487,15 @@ export default function RelocateStay({ booking: b, reload }: { booking: Booking;
       )}
       {open && active && (
         <>
-          {!offer && (
-            <>
-              <p>
-                <b>{active.fromTitle}</b> · {money(+active.paid)} paid · Guest balance TZS 0
-              </p>
-              <p>{active.reason}</p>
-            </>
+          {!offer && !choice && (
+            <TransferSummary
+              row={active}
+              guest={guest}
+              owner={owner}
+              guests={params.guests}
+              childrenCount={params.children}
+              rooms={b.roomsQty || 1}
+            />
           )}
           {active.status === "INVESTIGATING" && (
             <button disabled={busy} onClick={() => send({ action: "SEARCH" })}>
@@ -505,7 +510,7 @@ export default function RelocateStay({ booking: b, reload }: { booking: Booking;
                   void search(0);
                 }}
               >
-                <fieldset disabled={busy} onChange={reset}>
+                <fieldset className={css.filters} disabled={busy} onChange={reset}>
                   <label>
                     Property name
                     <input
@@ -539,7 +544,9 @@ export default function RelocateStay({ booking: b, reload }: { booking: Booking;
                       />
                     </label>
                   ))}
-                  <button disabled={busy}>{busy ? "Checking…" : "Search"}</button>
+                  <button disabled={busy}>
+                    <Search size={16} aria-hidden /> {busy ? "Checking…" : "Search"}
+                  </button>
                 </fieldset>
                 <small>
                   Confirm guest counts before searching. Properties without GPS are matched by city or district and may
@@ -548,50 +555,26 @@ export default function RelocateStay({ booking: b, reload }: { booking: Booking;
               </form>
               {results && (
                 <>
-                  <strong>
-                    {results.rooms} room(s) · {money(results.paid)} paid · Guest balance TZS 0
-                  </strong>
-                  {!results.options.length && <p>No available rooms on this page. Try another page, name or radius.</p>}
-                  {results.options.map((o, i) => (
-                    <button
-                      type="button"
-                      className={css.row}
-                      disabled={busy}
-                      key={i}
-                      aria-pressed={choice === o}
-                      onClick={() => {
-                        choose(o);
-                      }}
-                    >
-                      <span>
-                        <b>
-                          {o.title} · {o.roomCode || o.room}
-                        </b>
-                        <span>
-                          <MapPin size={13} /> {o.km === null ? "Distance unknown" : o.km.toFixed(1) + " km"} · {o.area}
-                        </span>
-                        <span>{[o.type, o.hotelStar, o.free + " available"].filter(Boolean).join(" · ")}</span>
-                      </span>
-                      <span>
-                        <b>{o.listTotal ? "Listed " + money(o.listTotal) : "Rate unavailable"}</b>
-                        <span>Estimated owner payout {money(o.ownerNet)}</span>
-                      </span>
-                    </button>
-                  ))}
-                  {(results.more || page > 0) && (
-                    <nav>
-                      <button disabled={!page || busy} onClick={() => search(page - 1)}>
-                        Previous
-                      </button>{" "}
-                      Page {page + 1}{" "}
-                      <button disabled={!results.more || busy} onClick={() => search(page + 1)}>
-                        Next
-                      </button>
-                    </nav>
-                  )}
+                  <ReplacementRooms
+                    url={url}
+                    params={params}
+                    version={results.version}
+                    options={results.options}
+                    paid={results.paid}
+                    required={results.rooms}
+                    busy={busy}
+                    choice={choice}
+                    choose={selectRoom}
+                    page={page}
+                    more={results.more}
+                    search={search}
+                  />
                   {choice && (
-                    <div className={css.review}>
+                    <div ref={selectedRoom} tabIndex={-1} className={css.review}>
                       <TransferSummary
+                        guest={guest}
+                        owner={owner}
+                        rooms={b.roomsQty || 1}
                         row={active}
                         place={choice}
                         guests={params.guests}
@@ -632,7 +615,15 @@ export default function RelocateStay({ booking: b, reload }: { booking: Booking;
           )}
           {offer && (
             <div className={css.review}>
-              <TransferSummary row={active} place={offer} guests={offer.guests} childrenCount={offer.children} />
+              <TransferSummary
+                guest={guest}
+                owner={owner}
+                rooms={b.roomsQty || 1}
+                row={active}
+                place={offer}
+                guests={offer.guests}
+                childrenCount={offer.children}
+              />
               <div className={css.decision} key={offer.id + offer.status}>
                 <ApprovalSteps offer={offer} />
                 <details className={css.notes}>

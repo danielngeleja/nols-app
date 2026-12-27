@@ -7,10 +7,11 @@ import { auditOrThrow } from "./audit.js";
 import { invalidateOwnerReports } from "./cache.js";
 import { generateReadableCode, hashCode } from "./codes.js";
 import { sendBookingCodeNotification } from "./bookingCodeService.js";
+import { maskPhone } from "./guestCodeRequests.js";
 import { getRoomTypeAvailability, lockPropertyInventory } from "./nrmsAvailability.js";
 import { resolveMarketplaceRoomType, syncNoLsafBookingToNrms } from "./nolsafMarketplaceNrms.js";
 import { computeDraftBookingAvailability } from "./draftBookingAvailability.js";
-import { effectiveRoomSelectionCode, roomsSpecEntries, roomTypeNameFor } from "./roomSelectionCode.js";
+import { bedsToCodePart, effectiveRoomSelectionCode, roomsSpecEntries, roomTypeNameFor } from "./roomSelectionCode.js";
 import { accommodationTotals, nightlyNetFor } from "./stayPrice.js";
 import { normalizeCommissionPercent, resolveOwnerPayoutAmount } from "./accommodationPayout.js";
 import { monthlyPriorityRefusal } from "./longStay/leaseBlock.js";
@@ -67,7 +68,7 @@ const destination = {
   maxGuests: true,
   totalBedrooms: true,
   nrmsActivatedAt: true,
-  owner: { select: { name: true, phone: true } },
+  owner: { select: { name: true, phone: true, email: true } },
   longStayListing: {
     select: { kind: true, addonStatus: true, monthlyPriority: true, roomCode: true, maxLeases: true, addonRooms: true },
   },
@@ -263,6 +264,86 @@ async function offers(db: Db, b: Stay, p: Place, query: z.infer<typeof search>, 
   return result;
 }
 
+function values(...lists: unknown[]) {
+  return [
+    ...new Set(
+      lists
+        .flatMap((list) => (Array.isArray(list) ? list : []))
+        .filter((item): item is string => typeof item === "string" && Boolean(item.trim()))
+        .map((item) => item.trim()),
+    ),
+  ];
+}
+
+function gallery(...lists: unknown[]) {
+  return values(...lists)
+    .filter((url) => /^(https?:\/\/|\/(?![\/\\]))/i.test(url))
+    .slice(0, 12);
+}
+
+function description(value: unknown) {
+  return typeof value === "string" ? value.trim().slice(0, 2000) : "";
+}
+
+// Fetch photos and room descriptions only for the opened property. Reuse the
+// same inventory, location and pricing checks as search and confirmation.
+export async function inspectReplacement(db: Db, bookingId: number, propertyId: number, query: z.infer<typeof search>) {
+  const { b } = await loadStay(db, bookingId);
+  checkGuests(b, query);
+  const p = await db.property.findFirst({
+    where: { AND: [targetFilter(b), { id: propertyId }] },
+    select: {
+      ...destination,
+      description: true,
+      street: true,
+      photos: true,
+      images: {
+        where: { status: "READY" },
+        select: { url: true, thumbnailUrl: true },
+        orderBy: { id: "asc" },
+        take: 12,
+      },
+    },
+  });
+  if (!p) throw new Conflict("This property is no longer available. Search again.");
+  const available = await offers(db, b, p, query);
+  if (!available.length)
+    throw new Conflict("No rooms are available for this stay at this property. Choose another property.");
+  const entries = roomsSpecEntries(p.roomsSpec);
+  const rooms = available.map((o) => {
+    const spec = (entries.find((entry) => effectiveRoomSelectionCode(entry) === o.roomCode) ?? {}) as Record<
+      string,
+      unknown
+    >;
+    const capacity = Number(spec.maxGuestsPerUnit);
+    return {
+      ...o,
+      description: description(spec.roomDescription || spec.description),
+      beds: bedsToCodePart(spec.beds) || description(spec.bedsSummary || spec.beds),
+      capacity: Number.isInteger(capacity) && capacity > 0 ? capacity : null,
+      amenities: values(
+        spec.amenities,
+        spec.otherAmenities,
+        spec.bathPrivate === "yes" ? ["Private bathroom"] : spec.bathPrivate === "no" ? ["Shared bathroom"] : [],
+      ),
+      photos: gallery(spec.roomImages, spec.photos, spec.images),
+    };
+  });
+  return {
+    version: b.updatedAt.toISOString(),
+    checkIn: b.checkIn,
+    checkOut: b.checkOut,
+    description: p.description,
+    address: values([p.street, p.ward, p.district, p.city, p.regionName, p.country]).join(", "),
+    amenities: values(p.services, (p.services as { tags?: unknown } | null)?.tags),
+    photos: gallery(
+      p.images.map((image) => image.url || image.thumbnailUrl),
+      p.photos,
+    ),
+    rooms,
+  };
+}
+
 export async function nearby(db: Db, bookingId: number, query: z.infer<typeof search>) {
   const { b, invoice } = await loadStay(db, bookingId);
   checkGuests(b, query);
@@ -430,7 +511,11 @@ export async function relocate(db: Db, req: Request, bookingId: number, input: M
               userId: b.userId,
               type: "booking",
               title: "Your new stay is confirmed",
-              body: note + " is now at " + p.title + ". Use the new check-in code. No additional payment is due.",
+              body:
+                "Your stay is now at " +
+                p.title +
+                ". Open My Bookings for your new arrival code. The old code is no longer valid. No extra payment is due.",
+              meta: { bookingId: b.id, kind: "booking_relocated" },
             },
           ]
         : []),
@@ -486,7 +571,7 @@ export async function caseHistory(db: Db, bookingId: number) {
     where: { bookingId },
     orderBy: { id: "desc" },
     include: {
-      offers: { orderBy: { id: "desc" }, include: { owner: { select: { name: true, phone: true } } } },
+      offers: { orderBy: { id: "desc" }, include: { owner: { select: { name: true, phone: true, email: true } } } },
       refusal: true,
       settlement: true,
     },
@@ -505,7 +590,8 @@ export async function caseHistory(db: Db, bookingId: number) {
   }));
 }
 
-export async function changeCase(db: Db, req: Request, bookingId: number, input: Action): Promise<number[] | null> {
+type Dispatch = { owners: number[]; requestId: number; codeId: number; inbox: boolean; phone: string | null };
+export async function changeCase(db: Db, req: Request, bookingId: number, input: Action): Promise<Dispatch | null> {
   const actor = Number(req.user?.id);
   if (!Number.isSafeInteger(actor) || actor < 1) throw new Conflict("Sign in again.");
   const now = new Date();
@@ -557,7 +643,7 @@ export async function changeCase(db: Db, req: Request, bookingId: number, input:
   const current = c.offers[0];
   if (input.action !== "REVIEW" && input.action !== "RECONCILE" && !c.active) throw new Conflict(stale);
   if ("offerId" in input && (!current || current.id !== input.offerId)) throw new Conflict(stale);
-  let owners: number[] | null = null;
+  let dispatch: Dispatch | null = null;
   const data: Prisma.BookingRelocationUpdateInput = {};
   switch (input.action) {
     case "REVIEW":
@@ -688,8 +774,32 @@ export async function changeCase(db: Db, req: Request, bookingId: number, input:
         guestAccepted: true,
         ownerAccepted: true,
       });
-      owners = await relocate(db, req, bookingId, move);
+      const owners = await relocate(db, req, bookingId, move);
       if (owners[0] !== c.fromOwnerId) throw new Conflict(stale);
+      const recipient = await db.booking.findUniqueOrThrow({
+        where: { id: bookingId },
+        select: { guestPhone: true, userId: true, code: { select: { id: true } } },
+      });
+      if (!recipient.code || (!recipient.userId && !recipient.guestPhone?.trim())) {
+        throw new Conflict("Confirm a traveller contact before relocating this stay.");
+      }
+      // Keep a durable follow-up if the app stops between commit and provider dispatch.
+      const request = await db.guestCodeRequest.create({
+        data: {
+          bookingId,
+          ownerId: current.ownerId,
+          status: "NEEDS_REVIEW",
+          reason: "New arrival code after relocation. Check delivery to the traveller.",
+        },
+        select: { id: true },
+      });
+      dispatch = {
+        owners,
+        requestId: request.id,
+        codeId: recipient.code.id,
+        inbox: !!recipient.userId,
+        phone: recipient.guestPhone,
+      };
       await db.bookingRelocationOffer.update({ where: { id: current.id }, data: { status: "CONFIRMED" } });
       await db.relocationSettlement.create({
         data: {
@@ -718,10 +828,53 @@ export async function changeCase(db: Db, req: Request, bookingId: number, input:
     { ...input, status: data.status ?? c.status },
     bookingId,
   );
-  return owners;
+  return dispatch;
+}
+
+export async function deliverRelocation(bookingId: number, job: Dispatch) {
+  const result = await sendBookingCodeNotification(bookingId, { relocationCodeId: job.codeId }).catch(() => null);
+  const sent = !!result?.smsSent;
+  if (sent || (job.inbox && !job.phone?.trim())) {
+    try {
+      await prisma.guestCodeRequest.updateMany({
+        where: { id: job.requestId, bookingId, status: "NEEDS_REVIEW" },
+        data: {
+          status: "SENT",
+          channel: sent ? "SMS" : "IN_APP",
+          destinationMasked: sent ? maskPhone(job.phone) : "NoLSAF inbox",
+          reason: sent
+            ? "New arrival code sent after relocation."
+            : "Relocation notice saved in the traveller inbox. New code available in My Bookings.",
+        },
+      });
+    } catch {
+      console.warn("[relocation] Check delivery record", job.requestId);
+    }
+  }
+  return {
+    ok: true,
+    sent,
+    inbox: job.inbox,
+    emailSent: !!result?.emailSent,
+    needsReview: !sent && (!job.inbox || !!job.phone?.trim()),
+  };
 }
 
 export function registerRelocation(router: Router, blockImpersonated: RequestHandler, finance: RequestHandler) {
+  router.get("/:id/relocation/properties/:propertyId", async (req, res, next) => {
+    const query = search.safeParse(req.query);
+    const booking = Number(req.params.id),
+      property = Number(req.params.propertyId);
+    if (!query.success || !id.safeParse(booking).success || !id.safeParse(property).success)
+      return res.status(400).json({ error: "Check the property, guest count and search radius." });
+    try {
+      res.set("Cache-Control", "no-store");
+      return res.json(await inspectReplacement(prisma, booking, property, query.data));
+    } catch (e) {
+      if (e instanceof Conflict) return res.status(409).json({ error: e.message });
+      next(e);
+    }
+  });
   router.get("/relocation-cases", async (req, res, next) => {
     const page = z.coerce
       .number()
@@ -785,14 +938,13 @@ export function registerRelocation(router: Router, blockImpersonated: RequestHan
       if (!input.success || !id.safeParse(key).success)
         return res.status(400).json({ error: "Check the case details, amounts and required notes." });
       try {
-        const owners = await prisma.$transaction((tx: Db) => changeCase(tx, req, key, input.data), {
+        const job = await prisma.$transaction((tx: Db) => changeCase(tx, req, key, input.data), {
           isolationLevel: "Serializable",
           timeout: 20000,
         });
-        if (!owners) return res.json({ ok: true });
-        owners.forEach(invalidateOwnerReports);
-        const delivery = await sendBookingCodeNotification(key).catch(() => null);
-        return res.json({ ok: true, sent: Boolean(delivery?.smsSent || delivery?.emailSent) });
+        if (!job) return res.json({ ok: true });
+        job.owners.forEach(invalidateOwnerReports);
+        return res.json(await deliverRelocation(key, job));
       } catch (e) {
         if (e instanceof Conflict) return res.status(409).json({ error: e.message });
         if (["P2034", "P2002", "P2025"].includes((e as any)?.code))

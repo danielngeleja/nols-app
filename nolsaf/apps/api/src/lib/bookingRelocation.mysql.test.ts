@@ -2,7 +2,7 @@ import { expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 import { PrismaClient } from "@prisma/client";
 import { PrismaMariaDb } from "@prisma/adapter-mariadb";
-import { caseAction, caseHistory, changeCase, nearby } from "./bookingRelocation.js";
+import { caseAction, caseHistory, changeCase, inspectReplacement, nearby } from "./bookingRelocation.js";
 
 vi.mock("@nolsaf/prisma", () => ({ prisma: {} }));
 vi.mock("./bookingCodeService.js", () => ({ sendBookingCodeNotification: vi.fn() }));
@@ -51,6 +51,24 @@ it.runIf(process.env.RELOCATION_MYSQL_TEST === "1")(
               });
             const source = await property(first.id, 100000),
               target = await property(second.id, 120000);
+            await db.property.update({
+              where: { id: target.id },
+              data: {
+                description: "Garden hotel",
+                roomsSpec: [
+                  { code: "Double", roomType: "Double", pricePerNight: 110000, roomsCount: 1 },
+                  {
+                    code: "Suite",
+                    roomType: "Suite",
+                    pricePerNight: 120000,
+                    roomsCount: 1,
+                    beds: { king: 1 },
+                    roomImages: ["https://example.com/suite.jpg"],
+                    amenities: ["Balcony"],
+                  },
+                ],
+              },
+            });
             const b = await db.booking.create({
               data: {
                 propertyId: source.id,
@@ -89,8 +107,16 @@ it.runIf(process.env.RELOCATION_MYSQL_TEST === "1")(
             await expect(act({ action: "CLOSE", caseId, revision: 0, note: "Old view" })).rejects.toThrow(/changed/);
             const query = { guests: 1, children: 0, radius: 5 };
             const { options } = await nearby(db, b.id, { ...query, q: target.title, page: 0 });
-            expect(options).toHaveLength(1);
-            const { propertyId, ownerId, roomCode, listTotal, ownerNet } = options[0];
+            expect(options).toHaveLength(2);
+            const detail = await inspectReplacement(db, b.id, target.id, { ...query, q: target.title, page: 0 });
+            expect(detail.description).toBe("Garden hotel");
+            expect(detail.rooms.map((room) => room.roomCode)).toEqual(["Double", "Suite"]);
+            expect(detail.rooms[1]).toMatchObject({
+              beds: "1 King",
+              photos: ["https://example.com/suite.jpg"],
+              amenities: ["Balcony"],
+            });
+            const { propertyId, ownerId, roomCode, listTotal, ownerNet } = detail.rooms[1];
             const offer = { action: "OFFER", caseId, ...query, propertyId, ownerId, roomCode, listTotal, ownerNet };
             await act({ ...offer, revision: 1 });
             await act({
@@ -129,6 +155,7 @@ it.runIf(process.env.RELOCATION_MYSQL_TEST === "1")(
               include: { invoices: { include: { paymentEvents: true } }, code: true },
             });
             expect(moved.propertyId).toBe(target.id);
+            expect(moved.roomCode).toBe("Suite");
             expect(moved.invoices).toHaveLength(1);
             expect(moved.invoices[0]).toMatchObject({
               id: inv.id,
